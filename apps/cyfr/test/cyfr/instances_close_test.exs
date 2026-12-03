@@ -151,7 +151,7 @@ defmodule Cyfr.InstancesCloseTest do
     suite = Cyfr.RuntimeConfig.instance_description()
     # Registered first, so it runs last: every setting and term a case
     # changes is put back first.
-    on_exit(fn -> reopen!(suite) end)
+    on_exit(&reopen!/0)
     :ok = close!(suite.id)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
@@ -201,15 +201,12 @@ defmodule Cyfr.InstancesCloseTest do
 
   # ── the fixtures ─────────────────────────────────────────────────────
 
-  defp reopen!(suite) do
+  defp reopen! do
     for {_id, owner, _type, _modules} <- DynamicSupervisor.which_children(Instances.Supervisor),
         is_pid(owner),
         do: DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
 
-    {:ok, instance} = Instances.open(suite)
-    :ok = Arca.Test.SuiteBoot.manual!(instance)
-    Arca.PlatformSettings.invalidate(instance, :all)
-    Cyfr.Test.Settings.install!()
+    Cyfr.Test.Instances.reopen_suite!()
   end
 
   defp close!(id) do
@@ -2326,9 +2323,6 @@ defmodule Cyfr.InstancesCloseTest do
 
   describe "the server's stop" do
     setup do
-      # A stop keeps every gate of this BEAM from opening again
-      # (`Gate.stop/1`); the suite's gates open again after the case.
-      Prima.Test.Env.erase_persistent_term({Gate, :stopping})
       Prima.Test.Env.put_app_env(:sanctum, :proxy_trust, {:cidrs, ["127.0.0.1"]})
 
       Prima.Test.Env.put_app_env(:cyfr, Endpoint,

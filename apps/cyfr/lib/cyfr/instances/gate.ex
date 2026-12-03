@@ -35,10 +35,6 @@ defmodule Cyfr.Instances.Gate do
   alias Cyfr.Instances.Registry, as: Openings
   alias Prima.Instance
 
-  # Written once by the server's stop (`stop/1`), never erased: no gate of
-  # this BEAM opens again after it.
-  @stopping {__MODULE__, :stopping}
-
   @typedoc "What a gate answers: issuing tickets, or why not."
   @type state :: :open | :closing | :closed
 
@@ -163,17 +159,14 @@ defmodule Cyfr.Instances.Gate do
   def reopen(%Instance{} = instance), do: control(instance, :reopen)
 
   @doc """
-  The server is stopping: each gate of `instances` turns `:closing`
-  (`begin_close/1`), and from then on no gate of this BEAM opens again,
-  one a close had turned closing before the stop included, whose failure
-  would otherwise reopen it (`reopen/1`).
+  The server is stopping: each gate of `instances` turns `:closing` and
+  stays so, one a close had turned closing before the stop included, whose
+  failure would otherwise open it again (`reopen/1`). A gate that has ended
+  is passed over.
   """
   @spec stop([Instance.t()]) :: :ok
   def stop(instances) when is_list(instances) do
-    # Written before any gate turns: a gate handles a close's reopen either
-    # before the stop's turn, which then closes it, or after, reading this.
-    :persistent_term.put(@stopping, true)
-    Enum.each(instances, &begin_close/1)
+    Enum.each(instances, &control(&1, :stop))
   end
 
   # No deadline, as `shut/1`: the answer reports the gate's own state.
@@ -216,6 +209,8 @@ defmodule Cyfr.Instances.Gate do
          Keyword.get(opts, :held?, fn ->
            Arca.ControlPlane.owner?(instance, instance.activation)
          end),
+       # Set by the server's stop (`stop/1`): the gate never opens again.
+       stopping: false,
        # ticket reference => holder's monitor; monitor => ticket reference
        tickets: %{},
        holders: %{}
@@ -255,11 +250,21 @@ defmodule Cyfr.Instances.Gate do
 
   def handle_call(:begin_close, _from, state), do: {:reply, {:error, :closed}, state}
 
-  def handle_call(:reopen, _from, %{state: :closing} = state) do
-    if :persistent_term.get(@stopping, false),
-      do: {:reply, {:error, :closing}, state},
-      else: {:reply, :ok, put_state(state, :open)}
-  end
+  # The gate's mailbox orders a close's reopen against the stop: one
+  # handled before the stop is closed by it, one after is refused.
+  def handle_call(:stop, _from, %{state: :closed} = state), do: {:reply, :ok, state}
+
+  def handle_call(:stop, _from, %{state: :closing} = state),
+    do: {:reply, :ok, %{state | stopping: true}}
+
+  def handle_call(:stop, _from, state),
+    do: {:reply, :ok, %{put_state(state, :closing) | stopping: true}}
+
+  def handle_call(:reopen, _from, %{state: :closing, stopping: true} = state),
+    do: {:reply, {:error, :closing}, state}
+
+  def handle_call(:reopen, _from, %{state: :closing} = state),
+    do: {:reply, :ok, put_state(state, :open)}
 
   def handle_call(:reopen, _from, %{state: :open} = state), do: {:reply, :ok, state}
   def handle_call(:reopen, _from, state), do: {:reply, {:error, :closed}, state}

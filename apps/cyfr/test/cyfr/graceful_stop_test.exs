@@ -39,10 +39,13 @@ defmodule Cyfr.GracefulStopTest do
   setup do
     instance = CyfrWeb.ServedInstance.serve()
     live = Cyfr.Instances.open_instances()
-    on_exit(fn -> Enum.each(live, &Gate.reopen/1) end)
-    # A stop also keeps every gate from opening again (`Gate.stop/1`):
-    # registered after the gates' reopen, this restore runs before it.
-    Prima.Test.Env.erase_persistent_term({Gate, :stopping})
+    # A gate the stop turned closing never opens again (`Gate.stop/1`): the
+    # suite's CYFR is then opened anew, as a restarted server opens it.
+    on_exit(fn ->
+      if Enum.any?(live, &(Gate.reopen(&1) == {:error, :closing})),
+        do: Cyfr.Test.Instances.reopen_suite!()
+    end)
+
     {:ok, instance: instance}
   end
 
@@ -427,7 +430,7 @@ defmodule Cyfr.GracefulStopTest do
       assert {"HTTP/1.1 200 OK", "ok"} = recv_response(open)
 
       # The stop's first two steps, in `prep_stop/1`'s order.
-      assert {:ok, _tickets} = Gate.begin_close(instance)
+      assert Gate.stop([instance]) == :ok
       assert App.suspend_endpoint(Endpoint) == :ok
       assert {:error, :econnrefused} = connect(port)
 
@@ -562,7 +565,7 @@ defmodule Cyfr.GracefulStopTest do
     # the gates' closing, so a tab told to reconnect meets a closed port.
     test "prep_stop turns each open CYFR's gate closing, then suspends the application's endpoint, once",
          %{instance: instance} do
-      close = {Gate, :begin_close, 1}
+      close = {Gate, :stop, 1}
       suspend = {App, :suspend_endpoint, 1}
       live = Cyfr.Instances.open_instances()
       assert instance in live and Arca.Test.SuiteBoot.instance() in live
@@ -570,8 +573,7 @@ defmodule Cyfr.GracefulStopTest do
       calls = traced([close, suspend], fn -> assert App.prep_stop(:state) == :state end)
 
       assert calls ==
-               Enum.map(live, &{Gate, :begin_close, [&1]}) ++
-                 [{App, :suspend_endpoint, [CyfrWeb.Endpoint]}]
+               [{Gate, :stop, [live]}, {App, :suspend_endpoint, [CyfrWeb.Endpoint]}]
     end
   end
 
