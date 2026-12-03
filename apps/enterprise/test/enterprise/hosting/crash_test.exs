@@ -175,8 +175,13 @@ defmodule Enterprise.Hosting.CrashTest do
 
   # The names of the entries under the CYFR `id`'s folder, whether its rows
   # lie in a write-ahead log or in the file alone.
-  defp names(files, id),
-    do: files |> of(id) |> Map.keys() |> Enum.reject(&String.ends_with?(&1, "-wal")) |> Enum.sort()
+  defp names(files, id) do
+    files
+    |> of(id)
+    |> Map.keys()
+    |> Enum.reject(&String.ends_with?(&1, "-wal"))
+    |> Enum.sort()
+  end
 
   # The file names of a finished create of `to`, as `from`'s are.
   defp names_like(files, from, to),
