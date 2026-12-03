@@ -308,32 +308,67 @@ defmodule Cyfr.RuntimeConfig do
     setup_token: "CYFR_SETUP_TOKEN"
   }
 
+  # The CYFR's own settings, which `config/runtime.exs` hands over as
+  # written and the description alone reads and refuses.
+  @instance_settings ~w(
+    CYFR_CRYPTO_KEYRING CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT CYFR_LINK_PUBLIC
+    CYFR_SETUP_TOKEN CYFR_STORAGE CYFR_S3_BUCKET CYFR_S3_REGION CYFR_S3_ACCESS_KEY_ID
+    CYFR_S3_SECRET_ACCESS_KEY CYFR_S3_ENDPOINT CYFR_S3_PREFIX CYFR_S3_PATH_STYLE
+    CYFR_S3_RECEIVE_TIMEOUT_MS
+  )
+
+  @doc """
+  The CYFR's own settings `getenv` sets, as written, for
+  `config/runtime.exs` to keep under `:cyfr, :instance_settings`: its
+  keyring and the fingerprint it accepts, its link's public key, its setup
+  token and its storage. The boot parses none of them, so a host whose
+  environment names no CYFR boots; `instance_description/0` parses and
+  refuses them by name. The map holds the keyring, the setup token and the
+  S3 secret as written: nothing logs or inspects it, and a refusal names a
+  setting, never its value.
+  """
+  @spec instance_settings(getenv) :: %{String.t() => String.t()}
+  def instance_settings(getenv) when is_function(getenv, 1) do
+    @instance_settings
+    |> Enum.map(&{&1, getenv.(&1)})
+    |> Enum.reject(fn {_name, value} -> value in [nil, ""] end)
+    |> Map.new()
+  end
+
   @doc """
   The description of the CYFR this environment configures
-  (`Cyfr.Instances.Description`), from what `config/runtime.exs` parsed of
-  its keys into the application environment (the suite's config writes
-  the same keys): its id (`CYFR_INSTANCE_ID`, as written, refused here and
-  nowhere earlier), its database file, its storage, its keyring and the
-  fingerprint it accepts, its private and browser addresses, its link and
-  its setup token. It reads the environment and starts nothing. A
-  description the environment cannot make raises, naming the setting.
+  (`Cyfr.Instances.Description`). Its own settings (`instance_settings/1`,
+  kept by `config/runtime.exs`) are parsed here and nowhere earlier: its
+  keyring (`crypto_keyring/2`, required of a release; unset elsewhere, the
+  config file's `:sanctum, :crypto_keyring`) and the fingerprint it
+  accepts, its private address (`resolve_link/3` on the loopback
+  listener's port), its link's public key when the host's link is on
+  (`:cyfr, :link`), its setup token, and its storage (`resolve_storage/1`,
+  local under `:cyfr, :data_path`). Its id, its database file and its
+  browser address are the application environment's (`CYFR_INSTANCE_ID`,
+  the paths and the access settings). It starts nothing. A description the
+  environment cannot make raises, naming the setting and never a value.
   """
   @spec instance_description() :: Cyfr.Instances.Description.t()
   def instance_description do
+    settings = Application.get_env(:cyfr, :instance_settings, %{})
+    getenv = &Map.get(settings, &1)
+
     fields = %{
       id: Application.get_env(:cyfr, :instance_id),
       database: Application.get_env(:cyfr, :database),
-      storage: Application.get_env(:cyfr, :storage),
+      storage: instance_storage!(getenv),
       keyring: %{
-        ring: Application.get_env(:sanctum, :crypto_keyring),
-        accept: Application.get_env(:cyfr, :crypto_keyring_fingerprint_accept)
+        ring: instance_keyring!(getenv),
+        accept: getenv.("CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT")
       },
-      addresses: %{
-        private: Application.get_env(:sanctum, :private_address),
-        browser: configured_browser()
-      },
-      link: Application.get_env(:cyfr, :link, :off),
-      setup_token: Application.get_env(:sanctum, :setup_token)
+      addresses: %{private: private_address!(getenv), browser: configured_browser()},
+      link:
+        if(Application.get_env(:cyfr, :link, :off) == :on,
+          do: {:on, link_public(getenv.("CYFR_LINK_PUBLIC"))},
+          else: :off
+        ),
+      setup_token: instance_setup_token!(getenv)
     }
 
     case Cyfr.Instances.Description.new(fields) do
@@ -343,6 +378,48 @@ defmodule Cyfr.RuntimeConfig do
       {:error, {field, sentence}} ->
         raise "[Cyfr] FATAL: #{sentence} Its setting is " <>
                 Map.get(@description_settings, field, "unknown") <> "."
+    end
+  end
+
+  defp instance_storage!(getenv) do
+    case resolve_storage(getenv) do
+      {:ok, :local} -> {:local, Application.get_env(:cyfr, :data_path)}
+      {:ok, s3} -> s3
+      {:error, message} -> raise "[Cyfr] FATAL: " <> message
+    end
+  end
+
+  defp instance_keyring!(getenv) do
+    case crypto_keyring(getenv, release?()) do
+      {:ok, nil} -> Application.get_env(:sanctum, :crypto_keyring)
+      {:ok, ring} -> ring
+      {:error, message} -> raise "[Cyfr] FATAL: " <> message
+    end
+  end
+
+  # The setup token `cyfr init` writes, optional: it admits the CYFR's
+  # first person (`Sanctum.Newcomer`), and unset, setup opens nothing.
+  defp instance_setup_token!(getenv) do
+    token = getenv.("CYFR_SETUP_TOKEN")
+
+    if is_nil(token) or Prima.Device.setup_token?(token),
+      do: token,
+      else:
+        raise(
+          "[Cyfr] FATAL: CYFR_SETUP_TOKEN must be exactly 64 lowercase hexadecimal " <>
+            "characters (32 random bytes)."
+        )
+  end
+
+  defp private_address!(getenv) do
+    port = Application.fetch_env!(:cyfr, :loopback_port)
+
+    case resolve_link(getenv.("CYFR_LINK_PUBLIC"), port, release?()) do
+      {:ok, address} ->
+        address
+
+      {:error, %{code: code, payload: payload}} ->
+        raise "[Cyfr] FATAL: " <> Prima.Refusal.message({code, payload})
     end
   end
 
@@ -386,11 +463,19 @@ defmodule Cyfr.RuntimeConfig do
         {:ok, nil}
 
       json ->
-        parse_crypto_keyring(json)
+        crypto_keyring_json(json)
     end
   end
 
-  defp parse_crypto_keyring(json) do
+  @doc """
+  The keyring a JSON text holds, in `CYFR_CRYPTO_KEYRING`'s form and
+  under its rules (`crypto_keyring/2`): the one reader of a keyring, which
+  the ordinary release's description and a hosted CYFR's secrets folder
+  share. A refusal shows no value, label or fragment of the text.
+  """
+  @spec crypto_keyring_json(String.t()) ::
+          {:ok, %{primary: String.t(), keys: %{String.t() => binary()}}} | {:error, String.t()}
+  def crypto_keyring_json(json) when is_binary(json) do
     with {:ok, %{"primary" => primary, "keys" => keys}}
          when is_binary(primary) and primary != "" and is_map(keys) and map_size(keys) > 0 <-
            Jason.decode(json),

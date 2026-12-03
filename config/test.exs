@@ -31,10 +31,13 @@ config :sanctum, directory_request_ms: 5_000
 # production figure and read `Arca.DecisionLog.budget_ms/0`.
 config :arca, decision_log_budget_ms: 5_000
 
-# The server's private address on the endpoint's port above, the first
-# tunnel key of tests/fixtures/link.json's, which `config/runtime.exs`
-# resolves for every other boot (`Cyfr.RuntimeConfig.resolve_link/3`), and
-# no browser address: a test that needs one sets `:browser_address`.
+# The loopback listener's port, the endpoint's above, which the suite's
+# CYFR's private address carries: its description resolves it with the
+# development key, the first tunnel key of tests/fixtures/link.json's
+# (`Cyfr.RuntimeConfig.resolve_link/3`), and Sanctum's suite hands Sanctum
+# the same address (`Sanctum.TestContext.open_values!/1`). No browser
+# address: a test that needs one sets `:browser_address`.
+config :cyfr, :loopback_port, 4002
 config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4002"
 
 # The MCP Origin check's extras beside the entry's own address
@@ -267,11 +270,12 @@ suite_storage = {:local, Path.join(test_run_root, "data")}
 config :arca, seed_path: Path.join(test_run_root, "seed")
 
 # The suite's CYFR (`Cyfr.RuntimeConfig.instance_description/0`): its
-# database and its storage, the ones above; Arca's suite opens it on the
-# same two (`Arca.Test.SuiteBoot`, test support's alone).
+# database, and the data root its local storage is, the ones above; Arca's
+# suite opens it on the same two (`Arca.Test.SuiteBoot`, test support's
+# alone).
 config :cyfr,
   database: Path.join(test_run_root, "test.db"),
-  storage: suite_storage
+  data_path: Path.join(test_run_root, "data")
 
 config :arca, Arca.Test.SuiteBoot, storage: suite_storage
 

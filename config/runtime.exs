@@ -152,26 +152,19 @@ if config_env() != :test do
         raise "[Cyfr] FATAL: " <> Prima.Refusal.message({code, payload})
     end
 
-  # The private address every server has, after the access settings
-  # (`Cyfr.RuntimeConfig.resolve_link/3`): `http://<private name>.localhost:<CYFR_PORT>`,
-  # from CYFR_LINK_PUBLIC, the public half of the tunnel key `cyfr init`
-  # mints. A release without it, or a value that is no public key, refuses
-  # the boot with the sentence that names its fix; a development or test
-  # boot without it takes the development key's.
+  # The CYFR's own settings (its keyring and the fingerprint it accepts,
+  # its link's public key, its setup token, its storage), kept as written:
+  # its description parses and refuses them when it opens
+  # (`Cyfr.RuntimeConfig.instance_description/0`), so a host whose
+  # environment names no CYFR boots. They hold secrets: nothing logs or
+  # inspects them.
+  config :cyfr, :instance_settings, Cyfr.RuntimeConfig.instance_settings(getenv)
+
+  # The loopback listener's port, which the CYFR's private address
+  # `http://<private name>.localhost:<port>` carries
+  # (`Cyfr.RuntimeConfig.resolve_link/3`).
   {_address, loopback_port} = access.listeners.loopback
-
-  private_address =
-    case Cyfr.RuntimeConfig.resolve_link(
-           sourced["CYFR_LINK_PUBLIC"],
-           loopback_port,
-           Cyfr.RuntimeConfig.release?()
-         ) do
-      {:ok, address} ->
-        address
-
-      {:error, %{code: code, payload: payload}} ->
-        raise "[Cyfr] FATAL: " <> Prima.Refusal.message({code, payload})
-    end
+  config :cyfr, :loopback_port, loopback_port
 
   # Every platform setting whose variable is set: read by the strict
   # reader, validated by the roster's validator (a set value that does
@@ -213,15 +206,6 @@ if config_env() != :test do
     end
   end
 
-  # The at-rest keyring, this CYFR's own and never derived: required in
-  # production, where unset refuses the boot naming it; development keeps
-  # its config file's keyring when unset (`Cyfr.RuntimeConfig.crypto_keyring/2`).
-  case Cyfr.RuntimeConfig.crypto_keyring(getenv, config_env() == :prod) do
-    {:ok, nil} -> :ok
-    {:ok, keyring} -> config :sanctum, :crypto_keyring, keyring
-    {:error, message} -> raise "[Cyfr] FATAL: #{message}"
-  end
-
   # This CYFR's id, minted once by `cyfr init`, handed to its description
   # as written: the description refuses it missing or of another form when
   # the CYFR opens (`Cyfr.RuntimeConfig.instance_description/0`), so a cold
@@ -230,14 +214,6 @@ if config_env() != :test do
     nil -> :ok
     id -> config :cyfr, :instance_id, id
   end
-
-  # Accept a keyring whose primary differs from the one this database was
-  # sealed with, by naming its fingerprint — one boot, on purpose. See
-  # `Cyfr.KeyringFingerprint`: accepting records the change, it does not
-  # restore decryptability.
-  config :cyfr,
-         :crypto_keyring_fingerprint_accept,
-         env_str.("CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT", nil)
 
   # The Locus backends service that runs stdio MCP servers
   # (`Opus.Programs`): CYFR_LOCUS_BACKENDS_URL, the base URL
@@ -335,10 +311,11 @@ if config_env() != :test do
   # The endpoint serves on its loopback listener whatever the kind, and
   # with a browser address on the proxy listener too, the one its proxy
   # forwards to (`CyfrWeb.Ingress`): each at the address and port the
-  # access settings name. Its URL is the server's shared address: the
-  # private address with no browser address, otherwise the browser
-  # address, `https://<CYFR_HOST>`, on its port: 443 unless a proxy's host
-  # names another. A socket's Origin is compared with its listener's own
+  # access settings name. Its URL is the host's: the loopback listener's,
+  # `http://localhost:<port>`, with no browser address (a CYFR's private
+  # address is its description's), otherwise the browser address,
+  # `https://<CYFR_HOST>`, on its port: 443 unless a proxy's host names
+  # another. A socket's Origin is compared with its listener's own
   # address by the ingress, not by the endpoint (`config/config.exs`).
   listener = fn {address, port} ->
     {:ok, ip} = :inet.parse_strict_address(String.to_charlist(address))
@@ -348,7 +325,7 @@ if config_env() != :test do
   config :cyfr, CyfrWeb.Endpoint,
     url:
       if(access.browser == :none,
-        do: [scheme: "http", host: URI.parse(private_address).host, port: loopback_port],
+        do: [scheme: "http", host: "localhost", port: loopback_port],
         else:
           (
             %URI{host: host, port: port} = URI.parse(access.browser_address)
@@ -366,14 +343,9 @@ if config_env() != :test do
     proxy -> config :cyfr, CyfrWeb.Endpoint, proxy: listener.(proxy)
   end
 
-  # Whether this CYFR's link is on, and its tunnel key's public half:
-  # its description's `link` (`Cyfr.RuntimeConfig.instance_description/0`).
-  config :cyfr,
-         :link,
-         if(access.listeners.tunnel == :none,
-           do: :off,
-           else: {:on, Cyfr.RuntimeConfig.link_public(sourced["CYFR_LINK_PUBLIC"])}
-         )
+  # Whether the link is on, `:on` or `:off`: the CYFR's description takes
+  # its link's public key with it (`Cyfr.RuntimeConfig.instance_description/0`).
+  config :cyfr, :link, if(access.listeners.tunnel == :none, do: :off, else: :on)
 
   # The link (CYFR_LINK): while it is on, the endpoint serves its tunnel
   # listener on the Unix socket the link service reaches it at
@@ -411,15 +383,13 @@ if config_env() != :test do
   # (`CyfrWeb.Plugs.ApiSecurityHeaders.maybe_hsts/1`).
   config :cyfr, :hsts, access.hsts
 
-  # The server's two addresses: the private address always
-  # (`Sanctum.private_address/0`), the loopback entry's, and the browser
-  # address, `https://<CYFR_HOST>`, when it has one
-  # (`Sanctum.browser_address/0`), the proxy entry's. A request's address
+  # The browser address, `https://<CYFR_HOST>`, when the server has one
+  # (`Sanctum.browser_address/0`), the proxy entry's; the private address,
+  # the loopback entry's, is the CYFR's description's. A request's address
   # is its entry's (`Sanctum.address/1`); a value no request names, a
   # webhook's URL, a copied address, an invitation, reads the browser
   # address when there is one and the private address otherwise
   # (`Sanctum.shared_address/0`).
-  config :sanctum, :private_address, private_address
   config :sanctum, :browser_address, access.browser_address
   # The browser address's kind (`Sanctum.browser/0`), which Settings shows.
   config :sanctum, :browser, access.browser
@@ -471,6 +441,10 @@ if config_env() != :test do
   # This CYFR's database file, its description's (`Cyfr.Instances.Description`),
   # which its opening hands to Arca.
   config :cyfr, :database, paths.database_path
+
+  # The data root, where the CYFR's storage lives when it is local
+  # (`Cyfr.RuntimeConfig.instance_description/0`).
+  config :cyfr, :data_path, paths.base_path
 
   # The host's state (`Cyfr.HostState`): `host` under the data root, which
   # no CYFR's file holds and the machine's backup carries.
@@ -570,20 +544,6 @@ if config_env() != :test do
 
   config :sanctum, :directory_url, directory_url
 
-  # The installation's setup token (`cyfr init` writes it), exactly 64
-  # lowercase hexadecimal characters and optional: it admits the
-  # installation's first person (`Sanctum.Newcomer`), and unset, setup
-  # opens nothing. A malformed value refuses the boot naming the
-  # variable, never the value.
-  {:ok, setup_token} = Prima.EnvValue.text(getenv, "CYFR_SETUP_TOKEN")
-
-  unless is_nil(setup_token) or Prima.Device.setup_token?(setup_token) do
-    raise "[Cyfr] FATAL: CYFR_SETUP_TOKEN must be exactly 64 lowercase hexadecimal " <>
-            "characters (32 random bytes)."
-  end
-
-  config :sanctum, :setup_token, setup_token
-
   # Unset, the OCI host is `registry.` before the registry's host and port,
   # without the path a proxy serves the registry's API under.
   [registry_authority | _path] = String.split(registry_url_config, "/", parts: 2)
@@ -599,20 +559,6 @@ if config_env() != :test do
   end
 
   config :cyfr, :oci_registry_url, oci_registry_url_config
-
-  # This CYFR's storage, its description's: the local tree under the data
-  # root, or with `CYFR_STORAGE=s3` the bucket, which requires the S3
-  # credentials and fails loud if they are partial.
-  case Cyfr.RuntimeConfig.resolve_storage(getenv) do
-    {:ok, :local} ->
-      config :cyfr, :storage, {:local, paths.base_path}
-
-    {:ok, {:s3, s3_opts}} ->
-      config :cyfr, :storage, {:s3, s3_opts}
-
-    {:error, message} ->
-      raise message
-  end
 
   # Sigstore Configuration. Keyless verification checks the signing
   # certificate against a named identity and issuer (regexps); without both,

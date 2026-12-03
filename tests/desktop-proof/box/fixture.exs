@@ -35,7 +35,7 @@ fn args ->
       ["admit", identifier] ->
         directory = Sanctum.directory_url()
 
-        with token when is_binary(token) <- Application.get_env(:sanctum, :setup_token),
+        with token when is_binary(token) <- Cyfr.RuntimeConfig.instance_description().setup_token,
              {:ok, digest} <- Sanctum.Newcomer.setup_digest(token),
              {:ok, head} <- Sanctum.IdentityFreshness.fresh!(instance, identifier, directory: directory),
              {:ok, %{person: person}} <-
