@@ -11,14 +11,15 @@ defmodule Opus.Brain.Cleanup do
 
   It works an athanor's pending records under its job claim
   (`Arca.JobClaims`, kind `brain_cleanup`, keyed by the athanor id), so of
-  the members that hear of the same work exactly one does it. It drains
+  the drains that hear of the same work exactly one does it. It drains
   when it is told the athanor owes removals (`wake/1`, after a forgetting
   transaction commits), at each opening, and on a tick, which is how a record
-  owed while the box was away is tried again once it answers. Each record
+  owed while the box was away is tried again once it answers, each drain
+  under a ticket of the CYFR's opening (`drain/3`). Each record
   is sent to the holder's cleanup path (`Opus.Brain.forget/1`), which
   reads it again from the store and asks the row's driver to forget that
   one session; the receipt (`Arca.ConsumerReceipts`) is written after the
-  answer, under the claim and this member's slot:
+  answer, under the claim and the opening's slot:
 
     * `applied` — the driver answered `forgot`: the session's transcript
       is gone from the folder, or was proved absent. A forget repeated
@@ -142,17 +143,14 @@ defmodule Opus.Brain.Cleanup do
     {:noreply, state}
   end
 
-  @doc "Drain every athanor of `instance` that owes a removal. Never raises."
+  @doc """
+  Drain every athanor of `instance` that owes a removal, under one ticket
+  of its opening (`drain/3`). A closing or ended opening drains nothing,
+  and the answer is empty. Never raises.
+  """
   @spec drain_all(Prima.Instance.t()) :: %{String.t() => term()}
   def drain_all(%Prima.Instance{} = instance) do
-    case Arca.Outbox.pending_athanors(instance, @consumer, @kind) do
-      {:ok, athanors} ->
-        Map.new(athanors, &{&1, drain(instance, &1)})
-
-      {:error, reason} ->
-        Logger.warning("[Brain.Cleanup] pending records not read: #{inspect(reason)}")
-        %{}
-    end
+    with {:error, _refused} <- admitted(instance, fn -> each_athanor(instance) end), do: %{}
   catch
     # A tick has no caller to answer to: a read that raises must not take
     # the consumer down, since one restarted ticks again at once.
@@ -165,6 +163,17 @@ defmodule Opus.Brain.Cleanup do
       %{}
   end
 
+  defp each_athanor(instance) do
+    case Arca.Outbox.pending_athanors(instance, @consumer, @kind) do
+      {:ok, athanors} ->
+        Map.new(athanors, &{&1, claimed(instance, &1, [])})
+
+      {:error, reason} ->
+        Logger.warning("[Brain.Cleanup] pending records not read: #{inspect(reason)}")
+        %{}
+    end
+  end
+
   @doc """
   Work `instance`'s `athanor_id`'s pending records under the consumer's claim on it,
   oldest first. Answers how many records it did each thing for, by the
@@ -174,6 +183,12 @@ defmodule Opus.Brain.Cleanup do
   `{:stopped, reason}` when the claim or the slot was lost, after the
   outcomes before it. The claim is given up when the drain ends. Never
   raises.
+
+  A drain is work of `instance`'s opening that no request carries, so it
+  holds a ticket of the opening's gate (`Cyfr.Instances.Gate`) from before
+  it reads anything to its end, and a close counts it. A closing opening
+  refuses it `{:error, :closing}`, and one that has ended
+  `{:error, :not_owner}`: it reads, claims, opens and writes nothing.
 
   `opts`: `:owner`, the claim's owner, by default the activation that
   acts for `instance` (`Arca.ControlPlane.owner/1`), read at each drain;
@@ -186,7 +201,29 @@ defmodule Opus.Brain.Cleanup do
           | {:stopped, term()}
           | {:error, term()}
   def drain(%Prima.Instance{} = instance, athanor_id, opts \\ [])
-      when is_binary(athanor_id) and athanor_id != "" do
+      when is_binary(athanor_id) and athanor_id != "",
+      do: admitted(instance, fn -> claimed(instance, athanor_id, opts) end)
+
+  # `fun` under a ticket of `instance`'s opening, returned when it ends;
+  # this process outlives every drain, so its death returns none.
+  defp admitted(instance, fun) do
+    case Cyfr.Instances.Gate.admit(instance) do
+      {:ok, ticket} ->
+        try do
+          fun.()
+        after
+          Cyfr.Instances.Gate.release(ticket)
+        end
+
+      {:error, :closing} = closing ->
+        closing
+
+      {:error, :closed} ->
+        {:error, :not_owner}
+    end
+  end
+
+  defp claimed(instance, athanor_id, opts) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     with {:ok, [_ | _]} <- Arca.Outbox.pending(actor, @consumer, @kind),
