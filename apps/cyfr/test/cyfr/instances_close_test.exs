@@ -38,6 +38,7 @@ defmodule Cyfr.InstancesCloseTest do
 
   @hosts %{a: "a.cyfr.test", b: "b.cyfr.test"}
   @probe "close_test_probe"
+  @ended {__MODULE__, :ended_at}
 
   defmodule Participant do
     @moduledoc false
@@ -137,6 +138,18 @@ defmodule Cyfr.InstancesCloseTest do
   end
 
   setup %{tmp_dir: dir} do
+    # The owners' supervisor stops, every CYFR's opening with it, at a
+    # fourth restart of any owner within five seconds (its default
+    # intensity): a case that ended an opening other than by a close
+    # restarted one, so the next case starts outside that window.
+    with ended when is_integer(ended) <- :persistent_term.get(@ended, nil) do
+      Wait.wait_until(
+        fn -> System.monotonic_time(:millisecond) - ended > 5_500 end,
+        6_000,
+        "the owners' restart window passed"
+      )
+    end
+
     suite = Cyfr.RuntimeConfig.instance_description()
     # Registered first, so it runs last: every setting and term a case
     # changes is put back first.
@@ -460,6 +473,11 @@ defmodule Cyfr.InstancesCloseTest do
 
   defp go(owner, stage), do: send(owner, {:go, stage})
 
+  # An opening of the case ended other than by a close, and its owner is
+  # started again by the owners' supervisor: when, so the next case starts
+  # outside that supervisor's restart window (the setup's wait).
+  defp ended!, do: :persistent_term.put(@ended, System.monotonic_time(:millisecond))
+
   # A participant's callback that tells the test `message` and answers `:ok`.
   defp told(test, message) do
     fn _instance ->
@@ -580,6 +598,118 @@ defmodule Cyfr.InstancesCloseTest do
       {:ok, bytes} -> read_to_close(socket, acc <> bytes)
       {:error, :closed} -> acc
     end
+  end
+
+  # ── retention ────────────────────────────────────────────────────────
+
+  # The retention scheduler for the case, started once its first runs,
+  # one cycle of each open CYFR, are done, or only `pending` runs.
+  defp retention!(pending \\ []) do
+    Prima.Test.Env.put_app_env(:cyfr, :retention_scheduler_enabled, true)
+    scheduler = start_supervised!(Cyfr.RetentionScheduler)
+
+    Wait.wait_until(
+      fn -> Map.keys(:sys.get_state(scheduler).running) == pending end,
+      15_000,
+      "the first retention cycles done"
+    )
+
+    scheduler
+  end
+
+  # `instance`'s retention claim as its file holds it now.
+  defp retention_claim(instance),
+    do: Arca.JobClaims.read(instance, "retention", Arca.JobClaims.instance_key())
+
+  # A cycle of `instance`'s opening ran to its end: the claim is its own,
+  # no longer live, and records no step left.
+  defp retention_ran?(instance) do
+    case retention_claim(instance) do
+      {:ok, %{owner: owner, detail: detail} = claim} ->
+        owner == instance.activation and not Arca.JobClaims.live?(instance, claim) and
+          is_binary(detail) and Jason.decode!(detail)["step"] == nil
+
+      _none ->
+        false
+    end
+  end
+
+  # Holds the retention cycle of the CYFR `id`, run by `scheduler`, at its
+  # first query after its claim committed: it tells the test
+  # `{:cycle_held, pid}` and waits there until it is killed. Once.
+  defp hold_cycle!(id, scheduler_name) do
+    handler = "close-hold-#{System.unique_integer([:positive])}"
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        &__MODULE__.hold_cycle_query/4,
+        {self(), handler, id, scheduler_name}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  @doc false
+  def hold_cycle_query(_event, _measurements, metadata, {test, handler, id, scheduler_name}) do
+    scheduler = Process.whereis(scheduler_name)
+
+    with true <- is_pid(scheduler),
+         true <- scheduler in List.wrap(Process.get(:"$ancestors")),
+         {:ok, %Instance{id: ^id}, _role} <- Arca.Instance.binding() do
+      if Map.get(metadata, :source) == "job_claims", do: Process.put(:claim_seen, true)
+
+      if Process.get(:claim_seen, false) and not Arca.Repo.in_transaction?() do
+        :telemetry.detach(handler)
+        send(test, {:cycle_held, self()})
+
+        receive do
+          :never -> :ok
+        after
+          30_000 -> :ok
+        end
+      end
+    end
+
+    :ok
+  end
+
+  # A device channel of `side`'s host in a process of its own, as the
+  # transport runs one: admitted and started there, it hands the first
+  # message it receives to `handle_info/2` and reports the answer.
+  defp device!(side) do
+    test = self()
+
+    pid =
+      spawn(fn ->
+        {:ok, state} =
+          Emissary.Web.DeviceChannel.connect(%{
+            endpoint: CyfrWeb.Endpoint,
+            transport: :websocket,
+            options: [],
+            params: %{},
+            connect_info: %{
+              connect_info(side)
+              | uri: URI.parse("https://#{@hosts[side]}/device/websocket")
+            }
+          })
+
+        {:ok, state} = Emissary.Web.DeviceChannel.init(state)
+        send(test, {:device_up, self()})
+
+        receive do
+          message ->
+            send(
+              test,
+              {:device_answer, self(), Emissary.Web.DeviceChannel.handle_info(message, state)}
+            )
+        end
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    assert_receive {:device_up, ^pid}, 5_000
+    pid
   end
 
   # ── idle and operator's closes ───────────────────────────────────────
@@ -788,6 +918,7 @@ defmodule Cyfr.InstancesCloseTest do
       go(owner, :close)
 
       assert {:error, {:failed, :close, {Participant, _raised}}} = Task.await(closing, 15_000)
+      ended!()
       assert_receive {:closed_seen, ^a, lookup}, 5_000
       refute lookup == {:ok, a}
 
@@ -895,6 +1026,7 @@ defmodule Cyfr.InstancesCloseTest do
 
       Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
       Process.exit(owner, :kill)
+      ended!()
 
       assert Task.await(closing, 10_000) == {:error, :not_open}
       assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 10_000
@@ -924,6 +1056,7 @@ defmodule Cyfr.InstancesCloseTest do
         end)
 
       send(lease, :renew)
+      ended!()
 
       assert Task.await(closing, 10_000) == {:error, :not_open}
       refute_received {:persisted, _state}
@@ -988,6 +1121,7 @@ defmodule Cyfr.InstancesCloseTest do
         end)
 
       send(lease, :renew)
+      ended!()
       send(owner, :lease_lost)
 
       assert_receive {:round_met, _pools}, 10_000
@@ -1065,6 +1199,161 @@ defmodule Cyfr.InstancesCloseTest do
       assert_receive {:read, ^request, read}, 5_000
       assert read == [["in flight"]]
       assert {:ok, %DateTime{}} = Task.await(closing, 15_000)
+      b_serves!(ctx)
+    end
+  end
+
+  # ── what an opening starts from ──────────────────────────────────────
+
+  describe "the cache" do
+    test "rows an opening killed left are not read by the next opening; B's stay",
+         %{a: a, b: b} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      key = fn instance -> Arca.Cache.Keys.identity_unreachable(instance, "close-probe") end
+      :ok = Arca.Cache.put(key.(a), :paused)
+      :ok = Arca.Cache.put(key.(b), :paused)
+
+      {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
+      Process.exit(owner, :kill)
+      ended!()
+
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: %Instance{id: id} = next}
+                     when id == a.id,
+                     15_000
+
+      refute next.activation == a.activation
+      assert Arca.Cache.get(key.(next)) == :miss
+      assert Arca.Cache.get(key.(b)) == {:ok, :paused}
+      b_serves!(ctx)
+    end
+
+    test "rows a closed opening left are not read by the next opening; B's stay",
+         %{a: a, b: b} = ctx do
+      key = fn instance -> Arca.Cache.Keys.identity_unreachable(instance, "close-probe") end
+      :ok = Arca.Cache.put(key.(a), :paused)
+      :ok = Arca.Cache.put(key.(b), :paused)
+
+      assert {:ok, _wake_at} = Instances.close(a.id, :idle, persist())
+      next = request!(:a)
+
+      refute next.activation == a.activation
+      assert Arca.Cache.get(key.(next)) == :miss
+      assert Arca.Cache.get(key.(b)) == {:ok, :paused}
+      b_serves!(ctx)
+    end
+  end
+
+  describe "the outbox" do
+    test "an operator's close that leaves a record pending stores a wake time of now",
+         %{a: a} = ctx do
+      athanor = Sanctum.TestContext.athanor_id()
+
+      record =
+        Prima.OutboxRecord.schedule_outcome(%{
+          occurrence: %{
+            id: "occ_close_#{System.unique_integer([:positive])}",
+            athanor_id: athanor,
+            scheduled_for: ~U[2026-10-16 12:00:00.000000Z],
+            execution_id: "exec_close",
+            note_revision_read: nil
+          },
+          schedule: %{
+            id: "sched_close",
+            profile_id: "prof_close",
+            updated_at: ~U[2026-10-16 12:00:01.000001Z]
+          },
+          consent_revision: 3,
+          keep: {true, "nightly"},
+          output: %{"rows" => 1}
+        })
+
+      :ok = on_file(a, fn -> Arca.Outbox.put!(Prima.Actor.in_athanor(a, athanor), record) end)
+
+      before = DateTime.utc_now()
+      persist = persist()
+      assert {:ok, wake_at} = Instances.close(a.id, :operator, persist)
+      later = DateTime.utc_now()
+
+      assert DateTime.compare(wake_at, before) != :lt
+      assert DateTime.compare(wake_at, later) != :gt
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      b_serves!(ctx)
+    end
+  end
+
+  describe "retention" do
+    test "an opening after a close runs a retention cycle", %{a: a} = ctx do
+      _scheduler = retention!()
+      assert retention_ran?(a)
+
+      assert {:ok, _wake_at} = Instances.close(a.id, :idle, persist())
+      next = request!(:a)
+
+      Wait.wait_until(fn -> retention_ran?(next) end, 15_000, "the next opening's cycle run")
+      b_serves!(ctx)
+    end
+
+    test "an operator's close ends a held cycle, and the next opening's cycle takes the claim " <>
+           "and runs",
+         %{a: a} = ctx do
+      hold_cycle!(a.id, Cyfr.RetentionScheduler)
+      _scheduler = retention!([a.id])
+      assert_receive {:cycle_held, cycle}, 15_000
+
+      # The held cycle holds A's ticket and A's live claim.
+      assert Gate.tickets(a) == 1
+      assert {:ok, %{owner: owner} = claim} = retention_claim(a)
+      assert owner == a.activation
+      assert Arca.JobClaims.live?(a, claim)
+      cycle_ref = Process.monitor(cycle)
+
+      persist = persist()
+      assert {:ok, _wake_at} = Instances.close(a.id, :operator, persist)
+      assert_received {:DOWN, ^cycle_ref, :process, ^cycle, :killed}
+
+      next = request!(:a)
+      Wait.wait_until(fn -> retention_ran?(next) end, 15_000, "the next opening's cycle run")
+      b_serves!(ctx)
+    end
+  end
+
+  describe "an operator's close of A's other connections" do
+    test "ends A's frame connection and device socket, and leaves B's", %{a: a, b: b} = ctx do
+      a_frame =
+        Cyfr.Test.FrameSocket.connect(:shared, Prima.UUID7.request_id(),
+          instance: a,
+          entry: :proxy
+        )
+
+      b_frame =
+        Cyfr.Test.FrameSocket.connect(:shared, Prima.UUID7.request_id(),
+          instance: b,
+          entry: :proxy
+        )
+
+      for frame <- [a_frame, b_frame], do: Cyfr.Test.FrameSocket.state(frame)
+
+      a_device = device!(:a)
+      b_device = device!(:b)
+      assert CyfrWeb.LiveInstances.pids(:device, a) == [a_device]
+      assert CyfrWeb.LiveInstances.pids(:frame, a) == [a_frame]
+
+      persist = persist()
+      assert {:ok, _wake_at} = Instances.close(a.id, :operator, persist)
+
+      assert_receive {:socket_closed, ^a_frame, 1001, "closing"}, 5_000
+
+      assert_receive {:device_answer, ^a_device, {:stop, :normal, {1001, "closing"}, _state}},
+                     5_000
+
+      refute_received {:socket_closed, ^b_frame, _code, _reason}
+      refute_received {:device_answer, ^b_device, _answer}
+      assert %{instance: ^b} = Cyfr.Test.FrameSocket.state(b_frame)
+      assert Process.alive?(b_device)
+      assert CyfrWeb.LiveInstances.pids(:device, b) == [b_device]
+
+      Process.exit(b_device, :kill)
+      Wait.wait_until(fn -> Gate.tickets(b) == 1 end, 5_000, "B's device ticket returned")
       b_serves!(ctx)
     end
   end
