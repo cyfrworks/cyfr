@@ -42,6 +42,21 @@ defmodule Enterprise.Hosting.OperatorTest do
     Sanctum.Newcomer.setup_open(instance, token) == :ok
   end
 
+  # What `fun` answers and everything logged while it runs, at every
+  # level: the suite's own level is `:warning`, and a secret must appear in
+  # no line at all.
+  defp logged(fun) do
+    level = Logger.level()
+    on_exit(fn -> Logger.configure(level: level) end)
+    Logger.configure(level: :debug)
+
+    try do
+      with_log([level: :debug], fun)
+    after
+      Logger.configure(level: level)
+    end
+  end
+
   # Whether any of `secrets` appears in `text`: answered as a boolean, so a
   # failing assertion prints no secret.
   defp leaks?(text, secrets), do: Enum.any?(secrets, &String.contains?(text, &1))
@@ -62,7 +77,7 @@ defmodule Enterprise.Hosting.OperatorTest do
       end)
 
       {result, log} =
-        with_log(fn -> Operator.create(%{address: "https://a.hosting.test"}, open: false) end)
+        logged(fn -> Operator.create(%{address: "https://a.hosting.test"}, open: false) end)
 
       assert_received {:at_row, :creating, false}
       assert {:ok, %{id: id, setup_link: link}} = result
@@ -175,7 +190,7 @@ defmodule Enterprise.Hosting.OperatorTest do
         Operator.create(%{address: "https://a.hosting.test"}, open: false)
 
       {tokens, log} =
-        with_log(fn ->
+        logged(fn ->
           # Re-issued while A is closed: its next opening reads it.
           {:ok, second} = Operator.setup_link(id)
           assert :ok = Operator.open(id)
