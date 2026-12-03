@@ -1172,6 +1172,12 @@ bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
   S3 prefix) and its row. It is refused with `{:error, :pending_work}`
   while the CYFR has work due now: the due opening finishes it, and the
   removal is asked again.
+- One command runs on a CYFR at a time: a second command on a CYFR whose
+  command is still under way is refused with
+  `{:error, :command_under_way}`, and is asked again once the first has
+  answered. A command the release's restart ended answers
+  `{:error, :ended}` and no link; the start finishes or undoes what it
+  left.
 
 **Seeing and clearing a CYFR that failed.**
 `bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`
@@ -1185,7 +1191,8 @@ stopped is finished at the release's next start; one whose finishing
 fails keeps its state and its `operation`, is logged with its id, and is
 tried again at each start, so the operator mends the cause (a folder's
 permissions, the bucket's reach) and restarts the release, or asks
-`remove` again for a removal.
+`remove` again for a removal. A failed CYFR whose keyring cannot be
+read refuses the machine's restore until that CYFR is mended or removed.
 
 ## CLI Reference
 
