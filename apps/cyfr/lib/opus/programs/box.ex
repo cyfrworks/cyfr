@@ -945,9 +945,10 @@ defmodule Opus.Programs.Box do
   # file is still open: every claim whose owner the service has released,
   # whose give-back the stop's closing gate refused, is given back here
   # with no ticket, so a successor takes it at once. A CYFR whose close has
-  # drained the box holds no claim here any more, and one whose close has
-  # committed deleted its claims (`Arca.JobClaims.close/1`). Any other end
-  # gives nothing back, and the claims wait out their leases.
+  # committed deleted its claims (`Arca.JobClaims.close/1`), and the
+  # give-back finds none; under a close not yet committed it ends only the
+  # lease of a claim that close deletes. Any other end gives nothing back,
+  # and the claims wait out their leases.
   @impl true
   def terminate(:shutdown, state), do: give_back_released(state)
   def terminate({:shutdown, _why}, state), do: give_back_released(state)
