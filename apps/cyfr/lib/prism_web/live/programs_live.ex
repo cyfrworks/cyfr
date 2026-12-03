@@ -114,8 +114,8 @@ defmodule PrismWeb.ProgramsLive do
   seconds. The page says what it is doing until the answer comes, takes
   no other of these meanwhile, and the call runs to its end if the person
   leaves (`PrismWeb.Ops.run_to_end/2`), holding a ticket of its CYFR's
-  opening throughout (`Cyfr.HeldTask`): a CYFR that is closing refuses it
-  before anything runs, and the page says so. A program's Close waits off the
+  opening throughout: a CYFR that is closing refuses it before anything
+  runs, and the page says so. A program's Close waits off the
   page's process too, until its place is back or the close is unanswered.
   """
 
@@ -472,9 +472,13 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  # A row's call answered (`call/5`). Only the node's shutdown stops one
-  # (`run_to_end/2`).
-  def handle_info({:call, tag, call, outcome}, socket),
+  def handle_info(msg, socket) do
+    Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async(:call, {:ok, {tag, call, outcome}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
         assign(socket, :working, nil),
@@ -482,10 +486,8 @@ defmodule PrismWeb.ProgramsLive do
         &{:noreply, called(&1, call, outcome)}
       )
 
-  def handle_info(msg, socket) do
-    Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
-    {:noreply, socket}
-  end
+  # Only the node's shutdown stops a call (`run_to_end/2`).
+  def handle_async(:call, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # ————— a row's call —————
 
@@ -493,30 +495,28 @@ defmodule PrismWeb.ProgramsLive do
   # and the row it names read again when it is the one expanded. A change
   # a program's definition confirms carries the ask the page holds for it
   # (`PrismWeb.SystemLayer.repeating/2`), and its answer is the layer's to
-  # settle (`settle/3`). The call can start a program's holder and outlive
-  # the page, so its task holds a ticket of the CYFR's opening, taken
-  # before this socket's ends (`Cyfr.HeldTask`); a closing CYFR refuses
-  # it, and the call is answered so with nothing run.
+  # settle (`settle/3`).
   defp call(socket, working, answer, tool, args) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     expand = expanded_after(answer)
     repeat = if confirmed?(answer), do: SystemLayer.repeating(socket, answer), else: []
-    call = {answer, tool, args}
-    page = self()
 
-    case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
-           outcome =
-             run_to_end(ctx.instance, fn ->
-               result = call_tool(ctx, tool, args, repeat)
-               {result, servers(ctx), expand && detail(ctx, expand)}
-             end)
+    socket
+    |> assign(:working, working)
+    |> start_async(
+      :call,
+      fn ->
+        outcome =
+          run_to_end(ctx.instance, fn ->
+            result = call_tool(ctx, tool, args, repeat)
+            {result, servers(ctx), expand && detail(ctx, expand)}
+          end)
 
-           send(page, {:call, tag, call, outcome})
-         end) do
-      {:ok, _task} -> assign(socket, :working, working)
-      {:error, reason} -> called(socket, call, {:error, reason})
-    end
+        {tag, {answer, tool, args}, outcome}
+      end,
+      supervisor: Prism.TaskSupervisor
+    )
   end
 
   # The changes a program's definition may need confirmed.

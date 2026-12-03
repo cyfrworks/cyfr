@@ -10,7 +10,8 @@ defmodule Cyfr.Instances.Gate do
   A gate is `:open` from its start, once every check of its opening has
   passed, and `:closing` while a close waits for its tickets
   (`begin_close/1`): a close that fails before it commits opens it again
-  (`reopen/1`). `:closed` is final: the opening has ended, and the next opening of the same CYFR has
+  (`reopen/1`), unless the server is stopping (`stop/1`), whose closing
+  no close undoes. `:closed` is final: the opening has ended, and the next opening of the same CYFR has
   a gate of its own under a new activation. A gate that is gone is closed
   too, and its opening stops it before any other piece. Its state is the
   value it registers beside its key (`Cyfr.Instances.Registry`), so
@@ -33,6 +34,10 @@ defmodule Cyfr.Instances.Gate do
 
   alias Cyfr.Instances.Registry, as: Openings
   alias Prima.Instance
+
+  # Written once by the server's stop (`stop/1`), never erased: no gate of
+  # this BEAM opens again after it.
+  @stopping {__MODULE__, :stopping}
 
   @typedoc "What a gate answers: issuing tickets, or why not."
   @type state :: :open | :closing | :closed
@@ -150,10 +155,26 @@ defmodule Cyfr.Instances.Gate do
   @doc """
   Open `instance`'s closing gate again: the close failed before it
   committed, and the opening serves as before. A gate that was shut, or is
-  gone, stays closed (`{:error, :closed}`); one already open is `:ok`.
+  gone, stays closed (`{:error, :closed}`); one already open is `:ok`; while
+  the server stops (`stop/1`) a closing gate stays closing
+  (`{:error, :closing}`).
   """
-  @spec reopen(Instance.t()) :: :ok | {:error, :closed}
+  @spec reopen(Instance.t()) :: :ok | {:error, :closing | :closed}
   def reopen(%Instance{} = instance), do: control(instance, :reopen)
+
+  @doc """
+  The server is stopping: each gate of `instances` turns `:closing`
+  (`begin_close/1`), and from then on no gate of this BEAM opens again,
+  one a close had turned closing before the stop included, whose failure
+  would otherwise reopen it (`reopen/1`).
+  """
+  @spec stop([Instance.t()]) :: :ok
+  def stop(instances) when is_list(instances) do
+    # Written before any gate turns: a gate handles a close's reopen either
+    # before the stop's turn, which then closes it, or after, reading this.
+    :persistent_term.put(@stopping, true)
+    Enum.each(instances, &begin_close/1)
+  end
 
   # No deadline, as `shut/1`: the answer reports the gate's own state.
   defp control(instance, request) do
@@ -234,8 +255,11 @@ defmodule Cyfr.Instances.Gate do
 
   def handle_call(:begin_close, _from, state), do: {:reply, {:error, :closed}, state}
 
-  def handle_call(:reopen, _from, %{state: :closing} = state),
-    do: {:reply, :ok, put_state(state, :open)}
+  def handle_call(:reopen, _from, %{state: :closing} = state) do
+    if :persistent_term.get(@stopping, false),
+      do: {:reply, {:error, :closing}, state},
+      else: {:reply, :ok, put_state(state, :open)}
+  end
 
   def handle_call(:reopen, _from, %{state: :open} = state), do: {:reply, :ok, state}
   def handle_call(:reopen, _from, state), do: {:reply, {:error, :closed}, state}
