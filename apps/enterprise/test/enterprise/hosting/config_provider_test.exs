@@ -21,7 +21,7 @@ defmodule Enterprise.Hosting.ConfigProviderTest do
   test "names the hosting resolver, the data root and local storage" do
     config =
       load(%{"CYFR_DATA_PATH" => "/srv/cyfr"},
-        cyfr: [instance_resolver: Cyfr.Instances.Configured, other: 1]
+        cyfr: [instance_resolver: :the_configured_resolver, other: 1]
       )
 
     assert config[:cyfr][:instance_resolver] == Enterprise.Hosting.Resolver
