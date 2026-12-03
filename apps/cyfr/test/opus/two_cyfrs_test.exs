@@ -25,10 +25,16 @@ defmodule Opus.TwoCyfrsTest do
     {:ok, b: Instances.open_b!()}
   end
 
-  setup %{b: b} do
+  setup %{b: b} = context do
     Arca.Cache.init()
-    owners = Instances.checkout!()
-    {:ok, a: Instances.a(), b: b, owners: owners}
+
+    # Registered before the owners, so it runs once `checkout!/1`'s stop of
+    # the test's work has run: no run a scheduler started is left.
+    if context[:runs_checked],
+      do: on_exit(fn -> assert Task.Supervisor.children(Opus.Schedules.TaskSupervisor) == [] end)
+
+    _owners = Instances.checkout!()
+    {:ok, a: Instances.a(), b: b}
   end
 
   # A process holding `value` under `id` in `registry`, as a run's own
@@ -295,20 +301,8 @@ defmodule Opus.TwoCyfrsTest do
   end
 
   describe "the scheduler" do
-    setup %{a: a, b: b, owners: owners} = context do
+    setup %{a: a, b: b} do
       Prima.Test.Env.put_app_env(:cyfr, :cron_scheduler_enabled, true)
-
-      # Checked once the stop below has run, before the owners go.
-      if context[:runs_checked],
-        do: on_exit(fn -> assert Task.Supervisor.children(Opus.Schedules.TaskSupervisor) == [] end)
-
-      # A run a case's scheduler starts, a recovery's re-run among them, and
-      # the work that run starts (a provisioning fill), are stopped before
-      # the CYFRs' owners go: this file checks the owners out itself
-      # (`Cyfr.Test.Instances.checkout!/1`), and no sandbox of the test's
-      # stops what it leaves. The scheduler itself, the test's own child,
-      # has stopped before this runs, so it starts nothing after.
-      Cyfr.Test.Sandbox.stop_work_on_exit(Map.values(owners))
 
       # Both openings act here, so a pass walks each of them.
       assert {:ok, _activation} = Arca.ControlPlane.owner(a)

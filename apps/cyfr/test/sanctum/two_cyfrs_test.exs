@@ -38,8 +38,49 @@ defmodule Sanctum.TwoCyfrsTest do
   end
 
   setup tags do
+    # Registered before the owners, so it runs once `checkout!/1`'s stop of
+    # the test's work has run: no fill is left.
+    if tags[:fills_checked] do
+      on_exit(fn -> assert Task.Supervisor.children(Compendium.ProvisioningSupervisor) == [] end)
+    end
+
     Instances.checkout!(tags)
     :ok
+  end
+
+  # The fill A's first need starts in the test athanor is held in its own
+  # process as its attempt ends, and never let go: it is still running as
+  # the case ends.
+  @tag capture_log: true
+  @tag :fills_checked
+  test "a fill still running as its case ends is stopped before the CYFRs' owners go" do
+    a = Instances.a()
+    a_id = a.id
+    athanor_id = Sanctum.TestContext.athanor_id()
+    test = self()
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:cyfr, :sanctum, :provisioning, :failed],
+        fn
+          _event, _measurements, %{instance: %{id: ^a_id}, athanor_id: ^athanor_id}, _config ->
+            send(test, {:held, self()})
+            receive do: (:never -> :ok)
+
+          _event, _measurements, _metadata, _config ->
+            :ok
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    :ok = Sanctum.Provisioning.start_provisioning(%{Sanctum.TestContext.local() | instance: a})
+
+    assert_receive {:held, fill}, 10_000
+    assert fill in Task.Supervisor.children(Compendium.ProvisioningSupervisor)
   end
 
   test "material sealed for an athanor of A opens at A and not at B's athanor of the same id" do

@@ -210,7 +210,8 @@ defmodule Cyfr.Test.Sandbox do
   supervisors a test's work runs on. For sync tests only. `spare` names
   processes the test started that are not its work and must outlive the
   stop, beside what `setup!/1` spares: the sandbox owners a test of two
-  CYFRs checks out itself (`Cyfr.Test.Instances.checkout!/1`).
+  CYFRs checks out (`Cyfr.Test.Instances.checkout!/1`, which registers
+  this for them).
   """
   @spec stop_work_on_exit([pid()]) :: :ok
   def stop_work_on_exit(spare \\ []) when is_list(spare) do
