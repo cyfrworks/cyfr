@@ -81,6 +81,9 @@ defmodule Cyfr.RuntimeConfigWiringTest do
     end
   end
 
+  # The configuration holds a generated secret: a case reads one value with
+  # `Keyword.get/2`, whose failure prints that value alone, never with
+  # `Keyword.fetch!/2`, whose KeyError prints the whole list.
   defp read_prod_config! do
     Config.Reader.read!(Path.join(@root, "config/runtime.exs"),
       env: :prod,
@@ -108,7 +111,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
             {"yes", false}
           ] do
         with_env(%{"CYFR_NO_UPDATE_CHECK" => value}, fn ->
-          assert Keyword.fetch!(read_prod_config!()[:cyfr], :release_channel_enabled) == enabled,
+          assert Keyword.get(read_prod_config!()[:cyfr], :release_channel_enabled) == enabled,
                  "CYFR_NO_UPDATE_CHECK=#{inspect(value)}"
         end)
       end
@@ -133,14 +136,12 @@ defmodule Cyfr.RuntimeConfigWiringTest do
         },
         fn ->
           cyfr = read_prod_config!()[:cyfr]
-          assert Keyword.fetch!(cyfr, :storage_reserve_path) == "/srv/cyfr/db"
+          assert Keyword.get(cyfr, :storage_reserve_path) == "/srv/cyfr/db"
         end
       )
     end
 
     test "and keeps the host's state in `host` under the data root" do
-      # Read with `Keyword.get/2`: a failure prints the one value, never the
-      # rest of the configuration, its generated secret among it.
       with_env(%{"CYFR_DATA_PATH" => "/srv/cyfr"}, fn ->
         assert Keyword.get(read_prod_config!()[:cyfr], :host_state_path) == "/srv/cyfr/host"
       end)
