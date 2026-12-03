@@ -839,6 +839,13 @@ defmodule Opus.Programs.Box do
 
     state = if state.boot == nil, do: enqueue(state, {:hello}), else: state
 
+    # A raise owed to an opening that has ended is no longer this box's:
+    # that opening's file is read no more, so the raise would never land.
+    raises =
+      Map.reject(state.raises, fn {_key, {instance, _e}} -> Gate.state(instance) == :closed end)
+
+    state = %{state | raises: raises}
+
     state =
       if live_keys(state) != [] or state.raises != %{},
         do: enqueue(state, {:renew}),
@@ -2250,7 +2257,7 @@ defmodule Opus.Programs.Box do
     state =
       case answer do
         {:http, 200, _boot, %{unknown: unknown}} ->
-          Enum.reduce(unknown, state, &lapsed(&2, &1))
+          Enum.reduce(unknown, state, &lapsed(&2, &1, owed))
 
         :nothing_to_renew ->
           state
@@ -2470,13 +2477,19 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  defp lapsed(state, %{athanor: athanor, server: server, e: epoch}) do
+  # `owed` names the owners whose raise a closing gate refused this round.
+  defp lapsed(state, %{athanor: athanor, server: server, e: epoch}, owed) do
     key = {athanor, server}
 
     case state.owners[key] do
       %{epoch: ^epoch, live?: true} ->
+        raised =
+          if key in owed,
+            do: "its epoch is raised at a later renewal, once its CYFR serves again",
+            else: "its epoch was raised"
+
         Logger.warning(
-          "[Opus.Programs] the backends service no longer runs #{server}; its epoch was raised"
+          "[Opus.Programs] the backends service no longer runs #{server}; " <> raised
         )
 
         revoke(state, key)

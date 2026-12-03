@@ -2473,63 +2473,87 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  # A program of A held through the box over a stand-in service, and an
+  # operator's close of A paused at its quiesce, its flush `flush`; the
+  # service then forgets A's owner, and a renewal answers it unknown,
+  # whose epoch raise A's closing gate refuses. Answers the box, the
+  # holder, the paused close and what reads the row's epoch.
+  defp owed_raise!(a, person, flush) do
+    root = :crypto.strong_rand_bytes(32)
+    fake = Scripted.start(self(), root)
+    box = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
+    assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
+    actor = Sanctum.Context.actor(person)
+
+    {:ok, row} =
+      Arca.McpServerStorage.insert(actor, %{
+        cap: 0,
+        name: "close-raised",
+        transport: "program",
+        mark: "mcp",
+        url: nil,
+        config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+      })
+
+    owner = %{instance: a, athanor_id: person.athanor_id, server_id: row.id, epoch: row.epoch}
+    holder = program_holder!(owner)
+    server = row.id
+    epoch = fn -> elem(Arca.McpServerStorage.get(actor, row.name), 1).epoch end
+
+    Participant.plan!(a, %{quiesce: pause(:quiesce), flush: flush})
+    persist = persist()
+    closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+    paused = paused!(:quiesce)
+    assert Gate.state(a) == :closing
+
+    Scripted.set(fake, :owners, %{})
+    send(box, :tick)
+
+    assert_receive {:control, "renew", %{"owners" => [%{"server" => ^server, "e" => 1}]},
+                    _fields},
+                   2_000
+
+    # The round has settled once the box has revoked the owner.
+    Wait.wait_until(
+      fn -> box |> :sys.get_state() |> then(&(&1.inflight == nil and &1.owners == %{})) end,
+      5_000,
+      "the box to settle the renewal"
+    )
+
+    assert epoch.() == 1
+
+    # The holder lets go, so the close goes on past its wait.
+    send(holder, :let_go)
+    assert_receive {:released, ^holder, :ok}, 5_000
+    go(paused, :quiesce)
+    %{box: box, closing: closing, epoch: epoch}
+  end
+
+  # One tick of `box`, waited for until the box has nothing in flight or
+  # queued, so whatever it sent for the tick has been answered.
+  defp ticked!(box) do
+    send(box, :tick)
+
+    Wait.wait_until(
+      fn ->
+        box
+        |> :sys.get_state()
+        |> then(
+          &(&1.inflight == nil and :queue.is_empty(&1.urgent) and :queue.is_empty(&1.queue))
+        )
+      end,
+      5_000,
+      "the box to settle its tick"
+    )
+  end
+
   describe "an epoch raise of A's refused while A's close is paused" do
-    # The service no longer runs A's owner: the renewal answers it
-    # unknown, and A's closing gate refuses the raise its ticket. The
-    # owner, revoked in the box, is named in the next renewal, which
+    # The owner, revoked in the box, is named in the next renewal, which
     # raises the epoch once the close has failed and A serves again.
     test "is made at the next renewal after the close failed, so A's row carries it",
          %{a: a, a_person: person} = ctx do
-      root = :crypto.strong_rand_bytes(32)
-      fake = Scripted.start(self(), root)
-      box = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
-      assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
-      actor = Sanctum.Context.actor(person)
-
-      {:ok, row} =
-        Arca.McpServerStorage.insert(actor, %{
-          cap: 0,
-          name: "close-raised",
-          transport: "program",
-          mark: "mcp",
-          url: nil,
-          config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
-        })
-
-      owner = %{instance: a, athanor_id: person.athanor_id, server_id: row.id, epoch: row.epoch}
-      holder = program_holder!(owner)
-      server = row.id
-      epoch = fn -> elem(Arca.McpServerStorage.get(actor, row.name), 1).epoch end
-
-      Participant.plan!(a, %{
-        quiesce: pause(:quiesce),
-        flush: fn _instance -> {:error, :disk_full} end
-      })
-
-      persist = persist()
-      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
-      paused = paused!(:quiesce)
-      assert Gate.state(a) == :closing
-
-      Scripted.set(fake, :owners, %{})
-      send(box, :tick)
-
-      assert_receive {:control, "renew", %{"owners" => [%{"server" => ^server, "e" => 1}]},
-                      _fields},
-                     2_000
-
-      # The round has settled once the box has revoked the owner.
-      Wait.wait_until(
-        fn -> box |> :sys.get_state() |> then(&(&1.inflight == nil and &1.owners == %{})) end,
-        5_000,
-        "the box to settle the renewal"
-      )
-
-      assert epoch.() == 1
-
-      send(holder, :let_go)
-      assert_receive {:released, ^holder, :ok}, 5_000
-      go(paused, :quiesce)
+      %{box: box, closing: closing, epoch: epoch} =
+        owed_raise!(a, person, fn _instance -> {:error, :disk_full} end)
 
       assert Task.await(closing, 60_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
       refute_received {:persisted, _state}
@@ -2537,6 +2561,26 @@ defmodule Cyfr.InstancesCloseTest do
 
       send(box, :tick)
       Wait.wait_until(fn -> epoch.() == 2 end, 5_000, "the owed raise to land at the renewal")
+      b_serves!(ctx)
+    end
+
+    # A's opening has ended with the close: the raise is no longer the
+    # box's, so no later tick renews for it, or fails to read A for it.
+    test "is dropped once the close has committed, and no later tick renews for it",
+         %{a: a, a_person: person} = ctx do
+      %{box: box, closing: closing} = owed_raise!(a, person, fn _instance -> :ok end)
+
+      assert {:ok, %DateTime{}} = Task.await(closing, 60_000)
+      assert Gate.state(a) == :closed
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ticked!(box)
+          ticked!(box)
+        end)
+
+      refute_received {:control, "renew", _renew, _fields}
+      refute log =~ "renew failed"
       b_serves!(ctx)
     end
   end
