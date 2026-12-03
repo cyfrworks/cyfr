@@ -155,7 +155,10 @@ defmodule Opus.Programs.Box do
   CYFR closes, a sync is refused `:claim_unavailable`, a claim is left
   unrenewed, a give-back waits for a later round and an epoch is not
   raised, its owner revoked all the same; once the opening has ended its
-  claims are no longer this box's, and their owners stand down.
+  claims are no longer this box's, and their owners stand down. At the
+  server's stop, whose closing gates stay closing, the box's own stop
+  gives back, with no ticket, each claim whose owner the service has
+  released.
 
   Before a `sync` or a `home` reset names an athanor to the service, the
   box records it in the host's athanor ledger (`Cyfr.HostState`), durably,
@@ -582,6 +585,8 @@ defmodule Opus.Programs.Box do
         disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
       })
 
+    # So the server's stop reaches `terminate/2`.
+    Process.flag(:trap_exit, true)
     send(self(), :tick)
     {:ok, state}
   end
@@ -910,9 +915,35 @@ defmodule Opus.Programs.Box do
     end
   end
 
+  # A job's task is linked (`Task.async/1`): one that ended normally has
+  # answered, and one that crashed takes the box down, as an exit not
+  # trapped would.
+  def handle_info({:EXIT, _task, :normal}, state), do: {:noreply, state}
+  def handle_info({:EXIT, _task, reason}, state), do: {:stop, reason, state}
+
   def handle_info(message, state) do
     Prima.LoggerContext.unexpected(__MODULE__, message)
     {:noreply, state}
+  end
+
+  # The server's stop, which stops the box after every holder and before
+  # any opening (`Opus.Supervisor` follows the openings), so each CYFR's
+  # file is still open: every claim whose owner the service has released,
+  # whose give-back the stop's closing gate refused, is given back here
+  # with no ticket, so a successor takes it at once. A CYFR whose close has
+  # drained the box holds no claim here any more, and one whose close has
+  # committed deleted its claims (`Arca.JobClaims.close/1`). Any other end
+  # gives nothing back, and the claims wait out their leases.
+  @impl true
+  def terminate(:shutdown, state), do: give_back_released(state)
+  def terminate({:shutdown, _why}, state), do: give_back_released(state)
+  def terminate(_reason, _state), do: :ok
+
+  defp give_back_released(state) do
+    for {key, {instance, claim}} <- giving_up(state), not Map.has_key?(state.releases, key),
+        do: JobClaims.release(instance, claim)
+
+    :ok
   end
 
   @impl true

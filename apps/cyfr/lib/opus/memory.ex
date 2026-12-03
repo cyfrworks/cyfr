@@ -522,14 +522,14 @@ defmodule Opus.Memory do
   # A clean stop gives the claim up, so a successor takes it at once. A
   # stop while an ask is open waits for it no longer than the supervisor's
   # bound: past it the poller is killed without this, and the claim waits
-  # out its lease of three polls. A CYFR that closes meanwhile refuses the
-  # give-back's ticket, and its close deletes the claim with its others.
+  # out its lease of three polls. The give-back takes no ticket, which the
+  # server's stop, having turned every gate closing, would refuse: the tree
+  # stops the poller before any opening, so each CYFR's file is still open.
+  # A CYFR whose close has committed deleted the claim with its others
+  # (`Arca.JobClaims.close/1`), and the give-back finds none.
   @impl true
   def terminate(_reason, %{claims: claims}) do
-    Enum.each(claims, fn {_id, {instance, claim}} ->
-      Cyfr.Instances.Gate.held(instance, fn -> JobClaims.release(instance, claim) end)
-    end)
-
+    Enum.each(claims, fn {_id, {instance, claim}} -> _ = JobClaims.release(instance, claim) end)
     :ok
   end
 
