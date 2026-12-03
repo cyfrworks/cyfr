@@ -136,7 +136,9 @@ defmodule CyfrWeb.ContextGuardRosterTest do
 
   @capture ~r/\bCyfrWeb\.ContextGuard\.capture\(/
 
-  @task_start ~r/\b(Task\.Supervisor\.(start_child|async|async_nolink)|Task\.(async|start|start_link)|start_async|assign_async)\(/
+  # A held task (`Cyfr.HeldTask.start_child/3`) is a task start like any
+  # other: it carries the page's focus and answers through the guard.
+  @task_start ~r/\b(Cyfr\.HeldTask\.start_child|Task\.Supervisor\.(start_child|async|async_nolink)|Task\.(async|start|start_link)|start_async|assign_async)\(/
 
   # What a callback body names when it acts on the context: the context
   # itself, or the adapters that read it off the socket.

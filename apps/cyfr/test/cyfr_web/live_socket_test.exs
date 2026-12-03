@@ -4,8 +4,8 @@
 defmodule CyfrWeb.LiveSocketTest do
   @moduledoc """
   The console's socket with two CYFRs open in one BEAM
-  (`Cyfr.Test.Instances`, B seeded with A's local ids): a drain and a
-  disconnect of one opening reach that opening's sockets alone, and a
+  (`Cyfr.Test.Instances`, B seeded with A's local ids): a closing gate
+  and a disconnect of one opening reach that opening's sockets alone, and a
   LiveView's signed session is good only at the CYFR it was rendered for,
   public pages included, whatever its cookie says.
   """
@@ -16,7 +16,7 @@ defmodule CyfrWeb.LiveSocketTest do
   import Phoenix.LiveViewTest
   import CyfrWeb.ConnCase, only: [at: 2]
 
-  alias Cyfr.Instances.Registry, as: Openings
+  alias Cyfr.Instances.Gate
   alias Cyfr.Test.Instances
   alias CyfrWeb.LiveSocket
 
@@ -86,29 +86,17 @@ defmodule CyfrWeb.LiveSocketTest do
   defp live_socket!(side),
     do: socket!(fn -> LiveSocket.connect(%{}, %Phoenix.Socket{}, connect_info(side)) end)
 
-  # Put the opening's drain mark back after the test: the registry's meta
-  # is the BEAM's.
-  defp restore_drain!(%Prima.Instance{id: id}) do
-    previous =
-      case Openings.meta({:draining, id}) do
-        {:ok, value} -> value
-        :error -> nil
-      end
-
-    on_exit(fn -> Openings.put_meta({:draining, id}, previous) end)
-  end
-
-  describe "a drain" do
+  describe "a closing gate" do
     test "of A refuses A's connects and admits B's", %{a: a, b: b} do
-      restore_drain!(a)
-
       {connected, pid} = live_socket!(:a)
       assert {:ok, %Phoenix.Socket{assigns: %{instance: ^a}}} = connected
       Process.exit(pid, :kill)
 
-      :ok = LiveSocket.drain(a)
-      assert LiveSocket.draining?(a)
-      refute LiveSocket.draining?(b)
+      # The gate is the suite's opening's: it admits again after the test.
+      on_exit(fn -> Gate.reopen(a) end)
+      assert {:ok, _tickets} = Gate.begin_close(a)
+      assert Gate.state(a) == :closing
+      assert Gate.state(b) == :open
 
       assert :error = LiveSocket.connect(%{}, %Phoenix.Socket{}, connect_info(:a))
 

@@ -543,6 +543,7 @@ defmodule Cyfr.Bus do
         "Aqua.RunnerRecovery",
         "Aqua.ScheduleNotes",
         "Aqua.ScheduleTurns",
+        "Cyfr.RetentionScheduler",
         "Cyfr.StandingWatch",
         "Emissary.External.Reconciler",
         "Opus.ArchiveWatch",

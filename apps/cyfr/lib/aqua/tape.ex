@@ -1214,6 +1214,14 @@ defmodule Aqua.Tape do
           {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
   def with_open_turns(%Prima.Instance{} = instance), do: TurnStorage.with_open_turns(instance)
 
+  @doc """
+  Whether `instance`'s file holds an open root turn in any of its
+  athanors, a running, paused or queued one (`Arca.TurnStorage.open_turn?/1`).
+  `{:error, :unavailable}` when the database cannot answer.
+  """
+  @spec open_turn?(Prima.Instance.t()) :: {:ok, boolean()} | {:error, :unavailable}
+  def open_turn?(%Prima.Instance{} = instance), do: TurnStorage.open_turn?(instance)
+
   @doc "The agent bytes a turn pinned, by their digest."
   @spec agent_revision(Context.t(), turn()) :: {:ok, binary()} | {:error, term()}
   def agent_revision(%Context{} = ctx, %{agent_revision_digest: digest}) when is_binary(digest),

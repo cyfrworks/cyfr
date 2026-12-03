@@ -610,9 +610,12 @@ defmodule PrismWeb.ShellLive do
             # Through the tool surface, like CompendiumLive's register
             # button — the scan writes registry rows, and the seam
             # (ToolSeamTest) holds every console mutation to the same
-            # gates and audit row an agent's would get.
-            call_tool(ctx, "entry", %{"action" => "register"})
-            Prism.TinctureRegistry.reload_athanor(ctx.instance, ctx.athanor_id)
+            # gates and audit row an agent's would get. It runs to its
+            # end (`run_to_end/2`).
+            run_to_end(ctx.instance, fn ->
+              call_tool(ctx, "entry", %{"action" => "register"})
+              Prism.TinctureRegistry.reload_athanor(ctx.instance, ctx.athanor_id)
+            end)
           after
             Arca.Cache.delete_match(scan_key)
           end
@@ -783,7 +786,7 @@ defmodule PrismWeb.ShellLive do
     lv = self()
 
     Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-      result = run_to_end(fn -> Opus.Programs.close(ctx, session) end)
+      result = run_to_end(ctx.instance, fn -> Opus.Programs.close(ctx, session) end)
       send(lv, {:deliver, tag, {:program_closed, result}})
     end)
 

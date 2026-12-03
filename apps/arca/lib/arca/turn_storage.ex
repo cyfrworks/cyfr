@@ -5763,6 +5763,38 @@ defmodule Arca.TurnStorage do
     |> Arca.Data.project()
   end
 
+  @doc """
+  Whether `instance`'s file holds an open root turn (accepted, running or
+  paused) in any of its athanors: what a close leaves for the next
+  opening's recovery. One indexed probe of each athanor's turns
+  (`turns(athanor_id, status)`), stopping at the first found.
+  `{:error, :unavailable}` when the database cannot answer. System-internal
+  only.
+  """
+  @spec open_turn?(Prima.Instance.t()) :: {:ok, boolean()} | {:error, :unavailable}
+  def open_turn?(%Prima.Instance{} = instance) do
+    Arca.Repo.Errors.on_file(
+      instance,
+      "Arca.TurnStorage.open_turn?",
+      {:error, :unavailable},
+      fn ->
+        # arca:unscoped-ok a close asks whether any tenant of the CYFR has a
+        # turn to recover; system-internal only.
+        open =
+          from(t in Turn,
+            where: t.athanor_id == parent_as(:athanor).id and t.status in ^@open,
+            select: 1
+          )
+
+        {:ok,
+         Arca.Repo.exists?(
+           from(a in Arca.Schemas.Athanor, as: :athanor, where: exists(subquery(open)))
+         )}
+      end
+    )
+    |> Arca.Data.project()
+  end
+
   # ---------------------------------------------------------------------------
   # Internal
   # ---------------------------------------------------------------------------

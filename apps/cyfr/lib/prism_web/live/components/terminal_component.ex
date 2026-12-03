@@ -189,7 +189,9 @@ defmodule PrismWeb.TerminalComponent do
 
     {:ok, task} =
       Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-        result = PrismWeb.Ops.run_to_end(fn -> Opus.Programs.close(ctx, session) end)
+        result =
+          PrismWeb.Ops.run_to_end(ctx.instance, fn -> Opus.Programs.close(ctx, session) end)
+
         send(page, {:terminal_closed, tag, session, result})
       end)
 

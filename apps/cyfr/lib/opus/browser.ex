@@ -59,7 +59,12 @@ defmodule Opus.Browser do
 
   One holder process per person and Chrome, found by name, starts the session when
   a turn first needs it, or when the person watches a window, and is its
-  one attached process. The holder is registered under its name before
+  one attached process. It holds a ticket of its CYFR's opening
+  (`Cyfr.Instances.Gate`) for its whole life, taken as it starts, before
+  the call that started it is answered, so its start, which runs after a
+  watch was answered, is work a close counts; a closing opening refuses
+  it, and the action, put or watch that would start it is refused
+  `:closing` with nothing started. The holder is registered under its name before
   it reads the setting, and it reads the setting, through the check
   `act/4` or `watch/4` was handed, before it starts anything; turning the
   setting off writes it before it stops the holder it finds by that name
@@ -67,7 +72,8 @@ defmodule Opus.Browser do
   write, reads the setting off, starts nothing and ends, answering what
   it holds `:turned_off`. It ends the session at its idle stop (no action
   and no watch for the `browser_idle_ms` platform setting's time), on
-  `stop/3` (the browser setting went off), and the
+  `stop/3` (the browser setting went off), at an operator's close of its
+  opening (`quiesce/1`), and the
   session ends as any does: its program exits, the person closes it from
   what is running, its row changes, its person no longer stands. Every
   request waiting then is answered, and the profile stays in its folder.
@@ -437,7 +443,7 @@ defmodule Opus.Browser do
   for any other caller, which starts nothing: a key, a frame, a paired
   device's channel, the command line's session (origin `programmatic`), a
   person who no longer stands; `:too_many_watches`, `:turned_off`,
-  `:unavailable`.
+  `:unavailable`, and `:closing` while its CYFR closes and no holder runs.
   """
   @spec watch(
           Sanctum.Context.t(),
@@ -604,6 +610,25 @@ defmodule Opus.Browser do
   end
 
   @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop every browser holder of that
+  opening, every person's, side by side (`Opus.Programs.stop_holders/2`):
+  each closes the session it holds, its profile kept, a start under way
+  ends with it, and its ticket goes back by its exit. Another opening's of
+  the CYFR, and another CYFR's, run on; the next action after the opening
+  starts the browser again.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{id: id} = instance) do
+    @registry
+    |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.flat_map(fn {pid, held} ->
+      if Prima.Instance.same?(held, instance), do: [pid], else: []
+    end)
+    |> Programs.stop_holders()
+  end
+
+  @doc """
   The windows the person's browsers in `instance` hold now, in either
   Chrome, each named by its thread; none when no browser of theirs runs.
   """
@@ -742,6 +767,9 @@ defmodule Opus.Browser do
               do: {:ok, pid},
               else: {:error, :unavailable}
 
+          {:error, {:shutdown, :closing}} ->
+            {:error, :closing}
+
           {:error, _reason} ->
             {:error, :unavailable}
         end
@@ -791,8 +819,17 @@ defmodule Opus.Browser do
            {@registry, registry_key(instance, {athanor_id, user_id, chrome}), instance}}
       )
 
+  # Its ticket is taken first, in `start_child/2` while its caller waits,
+  # whose own ticket is still out; one refused starts nothing.
   @impl true
   def init({instance, athanor_id, user_id, chrome}) do
+    case Cyfr.Instances.Gate.admit(instance) do
+      {:ok, _ticket} -> {:ok, holding(instance, athanor_id, user_id, chrome)}
+      {:error, refused} -> {:stop, {:shutdown, refused}}
+    end
+  end
+
+  defp holding(instance, athanor_id, user_id, chrome) do
     Process.flag(:trap_exit, true)
     owner = self()
     browser = Programs.browser(instance, athanor_id, user_id)
@@ -802,30 +839,29 @@ defmodule Opus.Browser do
     # put away").
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user_id))
 
-    {:ok,
-     %{
-       instance: instance,
-       athanor_id: athanor_id,
-       user_id: user_id,
-       chrome: chrome,
-       browser: browser,
-       session: nil,
-       phase: :idle,
-       starting: nil,
-       buffer: Programs.Output.new(""),
-       next_id: 1,
-       pending: %{},
-       queued: [],
-       windows: MapSet.new(),
-       puts: %{},
-       calls: %{},
-       call_ids: %{},
-       watches: %{},
-       last_act: now(),
-       idle: nil,
-       stopping: false,
-       writer: spawn_link(fn -> write_loop(Process.monitor(owner), owner, browser) end)
-     }}
+    %{
+      instance: instance,
+      athanor_id: athanor_id,
+      user_id: user_id,
+      chrome: chrome,
+      browser: browser,
+      session: nil,
+      phase: :idle,
+      starting: nil,
+      buffer: Programs.Output.new(""),
+      next_id: 1,
+      pending: %{},
+      queued: [],
+      windows: MapSet.new(),
+      puts: %{},
+      calls: %{},
+      call_ids: %{},
+      watches: %{},
+      last_act: now(),
+      idle: nil,
+      stopping: false,
+      writer: spawn_link(fn -> write_loop(Process.monitor(owner), owner, browser) end)
+    }
   end
 
   @impl true

@@ -497,10 +497,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(version run_header go_to_main main_to_go refused)}
     ],
     "device.json" => [
+      {"apps/codex/internal/shell/close_reason_test.go", ~w(close_codes)},
       {"apps/codex/internal/shell/device_test.go", ~w(keys messages refusals)},
-      {"apps/cyfr/test/emissary/web/device_channel_test.exs", ~w(messages refusals)},
+      {"apps/cyfr/test/emissary/web/device_channel_test.exs", ~w(close_codes messages refusals)},
       {"apps/prima/test/prima/device_test.exs",
-       ~w(continuous_fields keys messages protocol refusals types)}
+       ~w(close_codes continuous_fields keys messages protocol refusals types)}
     ],
     "device_cert.json" => [
       {"apps/codex/internal/shell/proof_test.go", ~w(challenges keys proofs verify)},
@@ -832,10 +833,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/assets/test/canvas/hook.test.mjs", ~w(shell shell_invalid canvas.handshake)},
       {"apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs",
        ~w(stream_rejections stream_events)},
-      {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(connection stream_rejections delivery)},
+      {"apps/cyfr/assets/test/sdk/client.test.mjs",
+       ~w(connection connection.final_close_codes stream_rejections delivery)},
       {"apps/cyfr/assets/test/sdk/support.mjs", ~w()},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs",
-       ~w(version bearer_header routes requests answers refusal connection delivery shell shell_invalid canvas)},
+       ~w(version bearer_header routes requests answers refusal connection connection.final_close_codes delivery shell shell_invalid canvas)},
       {"apps/cyfr/test/aqua/streams_test.exs", ~w(stream_events)},
       {"apps/cyfr/test/cyfr_web/controllers/api_error_test.exs", ~w(stream_rejections)},
       {"apps/cyfr/test/emissary/web/frame_socket_test.exs", ~w(stream_rejections)},

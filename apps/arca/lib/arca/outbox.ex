@@ -26,7 +26,12 @@ defmodule Arca.Outbox do
   string is refused before any query (a raise from `put!/2`, which runs
   inside its caller's transaction). `pending_athanors/2` is the
   consumers' read across every athanor.
+
+  A record still pending for a consumer is work its CYFR has due now: a
+  close that leaves one sets the CYFR's wake time to now (`wake_at/1`).
   """
+
+  use Prima.InstanceParticipant
 
   import Ecto.Query, only: [from: 2, subquery: 1]
 
@@ -145,6 +150,36 @@ defmodule Arca.Outbox do
            order_by: r.athanor_id
          )
        )}
+    end)
+  end
+
+  @doc """
+  When `instance`'s CYFR has outbox work due: now while any record is
+  pending for any consumer its kind declares, nil when none is. One
+  existence read for each kind and consumer. A read that fails answers
+  now, so a close never drops work it could not see.
+  """
+  @impl Prima.InstanceParticipant
+  def wake_at(%Prima.Instance{} = instance) do
+    case Errors.on_file(instance, "Arca.Outbox.wake_at", fn -> {:ok, pending_any?()} end) do
+      {:ok, false} -> nil
+      {:ok, true} -> DateTime.utc_now()
+      {:error, _unreadable} -> DateTime.utc_now()
+    end
+  end
+
+  # arca:unscoped-ok whether any athanor of the CYFR has a pending record.
+  defp pending_any? do
+    Enum.any?(@consumers, fn {kind, consumers} ->
+      Enum.any?(consumers, fn consumer ->
+        Arca.Repo.exists?(
+          from(r in OutboxRecord,
+            as: :record,
+            where: r.kind == ^kind,
+            where: not exists(subquery(receipted(consumer)))
+          )
+        )
+      end)
     end)
   end
 

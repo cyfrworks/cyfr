@@ -12,6 +12,17 @@ defmodule Opus.Schedules.Scheduler do
   every timer, run and captured generation carries the CYFR it is for. A
   timer that fires for an opening no longer live is dropped.
 
+  A fire, and a recovery's re-run, holds a ticket of its CYFR's gate
+  (`Cyfr.Instances.Gate`) from before it reads the schedule until its run
+  holds one of its own, which the run keeps until it returns
+  (`Cyfr.Instances.Gate.held/2`, `held_run/4`). A fire the gate refuses
+  reads, claims and writes nothing. At a close
+  (`Prima.InstanceParticipant`) the scheduler names its runs in flight
+  (`outstanding/1`), stores each recurring row's due occurrence as its
+  cursor where it held none (`flush/1`), answers the earliest cursor as
+  the CYFR's wake time (`wake_at/1`), and drops the ended opening's timers
+  and sightings (`close/1`).
+
   Each occurrence fires at most once across its CYFR:
   `Arca.ScheduleOccurrences.claim/4` advances the schedule's cursor and
   inserts the occurrence row in one transaction, on the file's clock, and
@@ -247,6 +258,16 @@ defmodule Opus.Schedules.Scheduler do
   # which a claim is any opening's to recover (`abandoned_before/0`). The
   # standing pass comes a second later than this (`arm_standing/1`).
   @standing_ms 2 * @recheck_ms
+  # A fire its CYFR's closing gate refused is asked again this soon: a close
+  # that turns back opens the gate within its own waits, and the due time is
+  # then claimed well within the missed bound.
+  @closing_retry_ms 1_000
+  # The most a fire waits for its run's process to hold its own ticket: the
+  # gate's answer is bounded by a call's default wait (`Cyfr.Instances.Gate.admit/1`).
+  @admission_wait_ms 10_000
+  # The most a close's callback waits for this process (`outstanding/1`,
+  # `flush/1`, `close/1`).
+  @close_call_ms 15_000
 
   def start_link(opts \\ []) do
     # Long-lived, querying on boot and on timers: under the test sandbox
@@ -275,6 +296,95 @@ defmodule Opus.Schedules.Scheduler do
 
   def update(%Prima.Instance{} = instance, schedule_id),
     do: GenServer.cast(__MODULE__, {:update, instance, schedule_id})
+
+  # ---------------------------------------------------------------------------
+  # A CYFR's close (`Prima.InstanceParticipant`)
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  The runs of `instance`'s opening still in flight, each as
+  `{:schedule_run, schedule_id, occurrence_id}`; none when this process is
+  not running. A scheduler that does not answer in time answers
+  `[:scheduler_unanswered]`: what it holds is not known, so a close waits.
+  """
+  @impl Prima.InstanceParticipant
+  def outstanding(%Prima.Instance{} = instance) do
+    case ask({:outstanding, instance}) do
+      :absent -> []
+      :unanswered -> [:scheduler_unanswered]
+      runs -> runs
+    end
+  end
+
+  @doc """
+  Store, for every active recurring schedule and feed of `instance`'s
+  file that holds no cursor, its due occurrence as its cursor: the time the
+  timer this opening armed for it stands for, or, with none, the
+  expression's next time after now. A row that holds a cursor keeps it,
+  being its due occurrence already, and a `once` row with none has fired
+  and keeps none. So the CYFR's next opening fires that occurrence, where
+  its own derivation would name the one after its later now; and should
+  the close turn back, the timer this opening armed is held to the stored
+  cursor and fires it once. Stored by this process, between its timers'
+  messages, when it runs; by the caller when it does not.
+  """
+  @impl Prima.InstanceParticipant
+  def flush(%Prima.Instance{} = instance) do
+    case ask({:flush, instance}) do
+      :absent -> store_cursors(instance, %{})
+      :unanswered -> {:error, :scheduler_unanswered}
+      stored -> stored
+    end
+  end
+
+  @doc """
+  The earliest cursor of `instance`'s active schedules and feeds (each
+  stored by `flush/1` at a close), or nil when none has one: nothing is
+  scheduled. A cursor in the past is answered as it stands, overdue: the
+  opening at it claims it at once, where its `missed_runs` decides it. A
+  file that cannot be read answers now: what is due there is not known,
+  so the CYFR wakes at once rather than never.
+  """
+  @impl Prima.InstanceParticipant
+  def wake_at(%Prima.Instance{} = instance) do
+    case CronSchedule.earliest_cursor(instance) do
+      {:ok, earliest} ->
+        earliest
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Opus.Schedules.Scheduler] the schedules' wake time was not read (#{inspect(reason)}): waking at once"
+        )
+
+        DateTime.utc_now()
+    end
+  end
+
+  @doc """
+  At the end of `instance`'s opening: cancel every timer it armed and
+  forget its CYFR's sightings of lapsed runs. A later opening's timers,
+  and its sightings once one is open, are left, as is every other CYFR's.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{} = instance) do
+    _answer = ask({:close, instance})
+    :ok
+  end
+
+  # This process's answer, `:absent` when it is not running (it is not
+  # started where its setting is off) and `:unanswered` when it does not
+  # answer in time; the request it did not answer is still handled when it
+  # gets to it.
+  defp ask(request) do
+    if Process.whereis(__MODULE__) do
+      GenServer.call(__MODULE__, request, @close_call_ms)
+    else
+      :absent
+    end
+  catch
+    :exit, {:noproc, _call} -> :absent
+    :exit, _late -> :unanswered
+  end
 
   @doc "The most missed times a `catch_up` schedule's episode fires (its `catch_up_limit` ceiling)."
   @spec max_catch_up() :: pos_integer()
@@ -348,6 +458,23 @@ defmodule Opus.Schedules.Scheduler do
   def handle_cast({:pause, instance, schedule_id}, state),
     do: {:noreply, cancel_timer(instance, schedule_id, state)}
 
+  # A close's questions, answered between this process's timers, so what a
+  # flush stores and the timers it reads cannot cross a fire.
+  @impl true
+  def handle_call({:outstanding, instance}, _from, state) do
+    runs =
+      for {_ref, %{ctx: %{instance: of}} = task} <- state.tasks,
+          Prima.Instance.same?(of, instance),
+          do: {:schedule_run, task.schedule_id, task.occurrence_id}
+
+    {:reply, runs, state}
+  end
+
+  def handle_call({:flush, instance}, _from, state),
+    do: {:reply, store_cursors(instance, derived_cursors(state, instance)), state}
+
+  def handle_call({:close, instance}, _from, state), do: {:reply, :ok, closed(state, instance)}
+
   @impl true
   # An opening that does not hold the lease claims no occurrence: the
   # schedule is asked again at the recheck. The message can be an older
@@ -356,12 +483,24 @@ defmodule Opus.Schedules.Scheduler do
   # state does not hold. A timer of an opening no longer live is dropped,
   # and cancels only a timer its own opening armed: the CYFR's next
   # opening keeps the one it armed for the same schedule.
+  #
+  # The time a timer derived for a row with no cursor is read before the
+  # timer is cancelled and goes with the fire: a fire its closing gate
+  # refuses is armed again for that same time, so the close's `flush/1`
+  # stores the occurrence that fell due as the cursor, not the next one
+  # after the close.
   def handle_info({:fire, instance, schedule_id}, state) do
+    armed_for =
+      case state.timers[{instance.id, schedule_id}] do
+        {_ref, {:derived, _at} = derived, _armed_by} -> derived
+        _other -> :retry
+      end
+
     state = cancel_timer(instance, schedule_id, state)
 
     cond do
       not Cyfr.Instances.live?(instance) -> {:noreply, state}
-      acting?(instance) -> {:noreply, fire_schedule(instance, schedule_id, state)}
+      acting?(instance) -> {:noreply, fire_schedule(instance, schedule_id, armed_for, state)}
       true -> {:noreply, recheck_later(instance, schedule_id, state)}
     end
   end
@@ -432,6 +571,10 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  # A run's admission answered after its fire stopped waiting for it
+  # (`start_occurrence/7`): the run holds its ticket all the same.
+  def handle_info({:run_admitted, _tag}, state), do: {:noreply, state}
 
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
@@ -652,6 +795,13 @@ defmodule Opus.Schedules.Scheduler do
 
   defp armed_for?(:retry, _row), do: true
 
+  # A time derived for a row with no cursor holds the row until a cursor is
+  # stored, and then while it is that cursor (`flush/1`).
+  defp armed_for?({:derived, _at}, %{next_run_at: nil}), do: true
+
+  defp armed_for?({:derived, at}, %{next_run_at: %DateTime{} = cursor}),
+    do: DateTime.compare(at, cursor) == :eq
+
   defp armed_for?(%DateTime{} = armed_for, %{next_run_at: %DateTime{} = cursor}),
     do: DateTime.compare(armed_for, cursor) == :eq
 
@@ -720,8 +870,19 @@ defmodule Opus.Schedules.Scheduler do
     generation = generation(instance)
 
     if still_ours?(generation),
-      do: recover_occurrences(state, generation),
+      do: held_recovery(state, generation),
       else: recover_later(state, instance)
+  end
+
+  # The recovery writes the CYFR's file (an occurrence ended uncertain, its
+  # schedule's summary), so it runs under a ticket of the opening: refused
+  # while the CYFR closes, it is tried again later, and a close that ends
+  # leaves it to the next opening's own pass.
+  defp held_recovery(state, {instance, _held} = generation) do
+    case Cyfr.Instances.Gate.held(instance, fn -> recover_occurrences(state, generation) end) do
+      {:ok, state} -> state
+      {:error, _closing_or_closed} -> recover_later(state, instance)
+    end
   end
 
   # One CYFR's standing pass: its schedules armed from its rows, and its
@@ -731,7 +892,7 @@ defmodule Opus.Schedules.Scheduler do
     generation = generation(instance)
 
     if still_ours?(generation),
-      do: recover_occurrences(state, generation),
+      do: held_recovery(state, generation),
       else: state
   end
 
@@ -958,10 +1119,19 @@ defmodule Opus.Schedules.Scheduler do
   # The lease is asked again for each occurrence, not once for the pass: an
   # opening whose lease lapsed part-way through a recovery writes nothing
   # more, take included.
-  defp rerun_claimed(occurrence, state, generation) do
-    if still_ours?(generation),
-      do: take_and_rerun(occurrence, state, generation),
-      else: recover_later(state, elem(generation, 0))
+  # A re-run holds its ticket from before the take, as a fire does: one its
+  # gate refuses takes nothing, and is looked at again later.
+  defp rerun_claimed(occurrence, state, {instance, _held} = generation) do
+    if still_ours?(generation) do
+      case Cyfr.Instances.Gate.held(instance, fn ->
+             take_and_rerun(occurrence, state, generation)
+           end) do
+        {:ok, rerun} -> rerun
+        {:error, _closing_or_closed} -> recover_later(state, instance)
+      end
+    else
+      recover_later(state, instance)
+    end
   end
 
   # A recovered occurrence runs under the same standing the fire path
@@ -1086,7 +1256,28 @@ defmodule Opus.Schedules.Scheduler do
   # Firing
   # ---------------------------------------------------------------------------
 
-  defp fire_schedule(instance, schedule_id, state) do
+  # A fire holds a ticket of its CYFR's gate from before it reads the
+  # schedule until its run's own process holds one (`start_occurrence/7`).
+  # A fire the gate refuses reads, claims and writes nothing, and the cursor
+  # stays: refused while the CYFR closes, it is asked again a moment later,
+  # so a close that turns back fires it, and one that ends leaves it to the
+  # next opening, which fires it at the wake time its close stored. The
+  # retry while it closes is armed for what the fired timer was
+  # (`armed_for`), a derived time kept as the time the close stores.
+  defp fire_schedule(instance, schedule_id, armed_for, state) do
+    case Cyfr.Instances.Gate.held(instance, fn -> fire_admitted(instance, schedule_id, state) end) do
+      {:ok, fired} ->
+        fired
+
+      {:error, :closing} ->
+        arm(schedule_id, {:fire, instance, schedule_id}, @closing_retry_ms, armed_for, state)
+
+      {:error, :closed} ->
+        recheck_later(instance, schedule_id, state)
+    end
+  end
+
+  defp fire_admitted(instance, schedule_id, state) do
     case CronSchedule.get_for_daemon(instance, schedule_id) do
       {:error, :not_found} ->
         state
@@ -1353,19 +1544,31 @@ defmodule Opus.Schedules.Scheduler do
   defp start_occurrence(schedule, occurrence, ctx, exec_reference, input, state, generation) do
     logger_metadata = Prima.LoggerContext.capture()
     execution_id = Prima.UUID7.execution_id()
+    scheduler = self()
+    tag = make_ref()
 
     case spawn_run(fn ->
            Prima.LoggerContext.restore(logger_metadata)
 
-           # A task that starts after the cached standing ran out runs
-           # nothing and leaves its claim to recovery.
-           if still_ours?(generation),
-             do: run(schedule, occurrence, ctx, exec_reference, input, generation, execution_id),
-             else: left_to_recovery()
+           held_run(scheduler, tag, ctx.instance, fn ->
+             # A task that starts after the cached standing ran out runs
+             # nothing and leaves its claim to recovery.
+             if still_ours?(generation),
+               do:
+                 run(schedule, occurrence, ctx, exec_reference, input, generation, execution_id),
+               else: left_to_recovery()
+           end)
 
            :ok
          end) do
       {:ok, ref} ->
+        # The fire's ticket is returned only once the run holds its own.
+        receive do
+          {:run_admitted, ^tag} -> :ok
+        after
+          @admission_wait_ms -> :ok
+        end
+
         if still_ours?(generation), do: announce(schedule, ctx)
 
         task = %{
@@ -1412,6 +1615,27 @@ defmodule Opus.Schedules.Scheduler do
         else
           defer_occurrence(ctx.instance, schedule.id, left_open(state, ctx.instance))
         end
+    end
+  end
+
+  # The run's process takes its own ticket of its CYFR's gate before it does
+  # anything, says so to the scheduler, whose fire holds a ticket until then,
+  # and keeps it until the run returns. Refused, it runs nothing, and the
+  # occurrence the fire claimed is left to recovery, which re-runs it under
+  # an opening that admits it.
+  defp held_run(scheduler, tag, instance, run) do
+    admitted = fn ->
+      send(scheduler, {:run_admitted, tag})
+      run.()
+    end
+
+    case Cyfr.Instances.Gate.held(instance, admitted) do
+      {:ok, result} ->
+        result
+
+      {:error, _refused} ->
+        send(scheduler, {:run_admitted, tag})
+        left_to_recovery()
     end
   end
 
@@ -2322,7 +2546,8 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   # One timer per schedule of each CYFR, keyed by both, beside what it was
-  # armed for: the row's cursor (nil for a row with none), or `:retry` for
+  # armed for: the row's cursor, `{:derived, time}` for a row with none
+  # (the time derived from its expression), or `:retry` for
   # a timer that reads the row again when it fires; and the opening its
   # message names. Only the CYFR's live opening arms: an ended opening's
   # work (a run that ends after the reopen, a writer's late cast) arms
@@ -2393,12 +2618,13 @@ defmodule Opus.Schedules.Scheduler do
       {:ok, %{status: "active"} = schedule} ->
         # No cursor: one is derived from the expression, or the schedule
         # is orphaned until an update touches it — counted where
-        # operators look.
+        # operators look. The timer keeps the time it derived, which a
+        # close stores as the row's cursor (`flush/1`).
         case compute_next_run(schedule.cron_expression) do
           {:ok, next_run} ->
             delay_ms = max(DateTime.diff(next_run, DateTime.utc_now(), :millisecond), 0)
             message = {:fire, instance, schedule_id}
-            arm(schedule_id, message, delay_ms + jitter_ms(delay_ms), nil, state)
+            arm(schedule_id, message, delay_ms + jitter_ms(delay_ms), {:derived, next_run}, state)
 
           {:error, reason} ->
             Logger.warning("[Opus.Schedules.Scheduler] cannot schedule #{schedule_id}: #{reason}")
@@ -2450,6 +2676,71 @@ defmodule Opus.Schedules.Scheduler do
       nil ->
         state
     end
+  end
+
+  # The times this opening's timers derived for rows that held no cursor
+  # (`schedule_timer/3`), by schedule id.
+  defp derived_cursors(state, %Prima.Instance{id: cyfr} = instance) do
+    for {{^cyfr, id}, {_ref, {:derived, at}, armed_by}} <- state.timers,
+        Prima.Instance.same?(armed_by, instance),
+        into: %{},
+        do: {id, at}
+  end
+
+  # Each active recurring row of `instance` with no cursor gets one: the
+  # time its timer stands for, `derived`, or else the expression's next.
+  defp store_cursors(instance, derived) do
+    cursor_of = fn %{id: id, cron_expression: expression} ->
+      with :error <- Map.fetch(derived, id),
+           {:error, _none} <- compute_next_run(expression),
+           do: :none
+    end
+
+    case CronSchedule.store_missing_cursors(instance, cursor_of) do
+      {:ok, _stored} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  rescue
+    e in @db_errors ->
+      Logger.warning(
+        "[Opus.Schedules.Scheduler] storing the schedules' cursors failed: #{Exception.message(e)}"
+      )
+
+      {:error, :database_error}
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "[Opus.Schedules.Scheduler] storing the schedules' cursors exited: #{Prima.LogFilter.inspect_reason(reason)}"
+      )
+
+      {:error, :database_error}
+  end
+
+  # The end of `instance`'s opening: the timers it armed are cancelled, and
+  # its CYFR's sightings forgotten unless a later opening of the CYFR is
+  # open, whose sightings they may be by now. A sighting names no opening,
+  # and a later one counts an earlier one's as its own: the same lapse on
+  # the same clock.
+  defp closed(state, %Prima.Instance{id: cyfr} = instance) do
+    {armed, timers} =
+      Map.split_with(state.timers, fn {{of, _id}, {_ref, _armed_for, armed_by}} ->
+        of == cyfr and Prima.Instance.same?(armed_by, instance)
+      end)
+
+    Enum.each(armed, fn {_key, {ref, _armed_for, _armed_by}} -> Process.cancel_timer(ref) end)
+
+    later? =
+      Enum.any?(
+        Cyfr.Instances.open_instances(),
+        &(&1.id == cyfr and not Prima.Instance.same?(&1, instance))
+      )
+
+    seen =
+      if later?,
+        do: state.lapsed_seen,
+        else: Map.reject(state.lapsed_seen, &match?({{^cyfr, _id}, _at}, &1))
+
+    %{state | timers: timers, lapsed_seen: seen}
   end
 
   defp compute_next_run(cron_expression) do

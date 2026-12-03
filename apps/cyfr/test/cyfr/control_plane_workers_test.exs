@@ -77,10 +77,17 @@ defmodule Cyfr.ControlPlaneWorkersTest do
   end
 
   # One tick of the shipped scheduler, entered by its start: its first
-  # cycle runs before it answers a call, and its stop cancels the next.
+  # cycles run in tasks of its own, awaited here before its stop, which
+  # cancels the next.
   defp tick! do
     pid = start_supervised!(Cyfr.RetentionScheduler)
-    _ = :sys.get_state(pid)
+
+    Prima.Test.Wait.wait_until(
+      fn -> :sys.get_state(pid).running == %{} end,
+      5_000,
+      "the first cycles to end"
+    )
+
     :ok = stop_supervised(Cyfr.RetentionScheduler)
   end
 

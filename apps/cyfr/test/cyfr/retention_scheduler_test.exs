@@ -17,6 +17,7 @@ defmodule Cyfr.RetentionSchedulerTest do
 
   alias Arca.JobClaims
   alias Arca.Schemas.JobClaim
+  alias Cyfr.Instances.Gate
   alias Cyfr.RetentionScheduler
 
   @kind "retention"
@@ -31,21 +32,19 @@ defmodule Cyfr.RetentionSchedulerTest do
   end
 
   describe "init/1" do
-    test "starts with {:continue, :first_run}" do
-      assert {:ok, %{interval: _}, {:continue, :first_run}} = RetentionScheduler.init([])
-    end
-  end
+    test "starts with {:continue, :first_run} and no cycle running" do
+      # In a process of its own: init subscribes its caller to the host
+      # topic and traps its exits.
+      assert {:ok, %{interval: _, running: running}, {:continue, :first_run}} =
+               Task.await(Task.async(fn -> RetentionScheduler.init([]) end))
 
-  describe "handle_continue/2" do
-    test "returns {:noreply, state}" do
-      state = %{interval: :timer.hours(999)}
-      assert {:noreply, ^state} = RetentionScheduler.handle_continue(:first_run, state)
+      assert running == %{}
     end
   end
 
   describe "handle_info/2" do
     test "handles unexpected messages gracefully" do
-      state = %{interval: :timer.hours(6)}
+      state = %{interval: :timer.hours(6), running: %{}}
       assert {:noreply, ^state} = RetentionScheduler.handle_info(:unexpected, state)
     end
   end
@@ -72,7 +71,7 @@ defmodule Cyfr.RetentionSchedulerTest do
       :ok = Cyfr.Test.Lease.keep!(instance)
       :ok = Arca.ControlPlane.record(instance, :lost)
 
-      state = %{interval: :timer.hours(999)}
+      state = %{interval: :timer.hours(999), running: %{}}
 
       assert {:noreply, ^state} =
                Arca.Test.QueryCounter.assert_queries(0, fn ->
@@ -165,6 +164,68 @@ defmodule Cyfr.RetentionSchedulerTest do
         )
 
       assert left == ["usr_kept"]
+    end
+  end
+
+  describe "the cycle's ticket" do
+    test "a cycle holds a ticket of its opening's gate until it ends, and its death returns it",
+         %{key: key, instance: instance} do
+      base = Gate.tickets(instance)
+
+      # Finished: the ticket is back once the cycle has answered.
+      assert {:ok, _summary} = RetentionScheduler.cycle(instance, key: key, owner: "member-a")
+      assert Gate.tickets(instance) == base
+
+      # Held at its first query, the cycle holds one ticket more.
+      hold_first_query!()
+      test = self()
+
+      cycle =
+        spawn(fn ->
+          Process.put(:retention_hold, test)
+          RetentionScheduler.cycle(instance, key: key <> "-killed", owner: "member-a")
+        end)
+
+      assert_receive {:held, ^cycle}
+      assert Gate.tickets(instance) == base + 1
+
+      # Killed there, its ticket returns with it.
+      Process.exit(cycle, :kill)
+
+      Prima.Test.Wait.wait_until(
+        fn -> Gate.tickets(instance) == base end,
+        2_000,
+        "the ticket back"
+      )
+    end
+
+    test "a gate that is closing starts no cycle, and nothing is written", %{
+      key: key,
+      instance: instance
+    } do
+      hash = expired_session!(instance)
+
+      {:ok, _tickets} = Cyfr.Instances.Gate.begin_close(instance)
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+
+      assert {:error, :closing} = RetentionScheduler.cycle(instance, key: key, owner: "member-a")
+      assert {:error, :not_found} = JobClaims.read(instance, @kind, key)
+      assert sessions(hash) == 1
+
+      # The control: open again, the same cycle sweeps the session.
+      :ok = Cyfr.Instances.Gate.reopen(instance)
+      assert {:ok, _summary} = RetentionScheduler.cycle(instance, key: key, owner: "member-a")
+      assert sessions(hash) == 0
+    end
+
+    test "an ended opening's cycle is refused :closed, and nothing is written", %{
+      key: key,
+      instance: instance
+    } do
+      ended = %{instance | activation: Prima.Instance.new_activation()}
+
+      assert {:error, :closed} = RetentionScheduler.cycle(ended, key: key, owner: "member-a")
+      assert {:error, :not_found} = JobClaims.read(instance, @kind, key)
     end
   end
 
@@ -532,7 +593,7 @@ defmodule Cyfr.RetentionSchedulerTest do
       assert Arca.ControlPlane.held?(instance)
       assert Arca.ControlPlane.owner(instance) == :none
 
-      state = %{interval: :timer.hours(999)}
+      state = %{interval: :timer.hours(999), running: %{}}
       assert {:noreply, ^state} = RetentionScheduler.handle_info(:run_cleanup, state)
 
       assert JobClaims.read(instance, @kind, JobClaims.instance_key()) == before
@@ -723,6 +784,61 @@ defmodule Cyfr.RetentionSchedulerTest do
   defp rows(bucket),
     do:
       Arca.Repo.aggregate(from(w in Arca.Schemas.RateWindow, where: w.bucket == ^bucket), :count)
+
+  # An expired session of the suite's CYFR, which the cycle's `sessions`
+  # step sweeps. Answers its token's hash.
+  defp expired_session!(instance) do
+    hash = :crypto.hash(:sha256, "expired-#{System.unique_integer([:positive])}")
+
+    :ok =
+      Arca.SessionStorage.create_session(
+        instance,
+        hash,
+        %{
+          user_id: "user_1",
+          address: Sanctum.private_address(instance),
+          email: "user@example.com",
+          provider: "github",
+          permissions: "[]",
+          expires_at: DateTime.add(DateTime.utc_now(), -60, :second),
+          token_prefix: "cyfr_"
+        },
+        Arca.Test.Actor.issuance("user_1")
+      )
+
+    hash
+  end
+
+  defp sessions(hash),
+    do: Arca.Repo.aggregate(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash), :count)
+
+  # Holds the first query of a process that put `:retention_hold` (the
+  # test's pid) in its dictionary: it tells the test `{:held, pid}` and
+  # waits there until it is killed.
+  defp hold_first_query! do
+    handler = "retention-hold-#{System.unique_integer([:positive])}"
+    :ok = :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.hold/4, nil)
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  @doc false
+  def hold(_event, _measurements, _metadata, _config) do
+    case Process.delete(:retention_hold) do
+      nil ->
+        :ok
+
+      test ->
+        send(test, {:held, self()})
+
+        # Bounded, so a case that fails before its kill leaves no process
+        # behind for good.
+        receive do
+          :never -> :ok
+        after
+          30_000 -> :ok
+        end
+    end
+  end
 
   # `[:cyfr, :storage_gc, :sweep]` fires inside the staged-revision
   # retention kind, synchronously in the sweeping process, once per

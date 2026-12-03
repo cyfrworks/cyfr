@@ -580,6 +580,77 @@ defmodule Opus.BrowserTest do
     end
   end
 
+  describe "a closing CYFR" do
+    # The holder is work of the CYFR's opening that outlives the call that
+    # started it (a watch is answered before its start runs), so it takes
+    # a ticket of the opening as it starts, while that call waits.
+    test "starts no browser: an action and a watch are refused :closing, the setting is never read and nothing opens",
+         %{ctx: ctx, lineage: lineage} do
+      instance = ctx.instance
+      test = self()
+
+      start = fn ->
+        send(test, :setting_read)
+        {:ok, %{}}
+      end
+
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+      assert {:ok, out} = Cyfr.Instances.Gate.begin_close(instance)
+
+      caller = Opus.Browser.caller(guest(ctx), lineage)
+      url = %{"url" => "https://example.com/"}
+      assert Opus.Browser.act(caller, "open", url, start) == {:error, :closing}
+
+      assert Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 1280, height: 720}, start) ==
+               {:error, :closing}
+
+      assert refusal(call(ctx, lineage, "open", url)) ==
+               "This CYFR is resting. Try again in a moment."
+
+      refute_receive :setting_read, 200
+      refute_received {:control, "sync", _message, _fields}
+      refute_received {:session, "open", _open, _fields}
+      assert holder(ctx) == nil
+      assert Cyfr.Instances.Gate.tickets(instance) == out
+    end
+
+    test "a watch answered before its browser starts leaves the holder's ticket out, which a close counts",
+         %{ctx: ctx, lineage: lineage} do
+      instance = ctx.instance
+      test = self()
+      base = Cyfr.Instances.Gate.tickets(instance)
+
+      # The start waits on its setting read, after the watch was answered.
+      start = fn ->
+        send(test, {:setting_read, self()})
+
+        receive do
+          :go -> {:ok, %{}}
+        end
+      end
+
+      assert {:ok, _watch} =
+               Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 1280, height: 720}, start)
+
+      assert_receive {:setting_read, reader}, 5_000
+      assert Cyfr.Instances.Gate.tickets(instance) == base + 1
+
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+      assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 1}
+      :ok = Cyfr.Instances.Gate.reopen(instance)
+
+      send(reader, :go)
+      assert_receive {:session, "open", _open, _fields}, 5_000
+      :ok = Opus.Browser.stop(instance, ctx.athanor_id, ctx.user_id)
+
+      Prima.Test.Wait.wait_until(
+        fn -> Cyfr.Instances.Gate.tickets(instance) == base end,
+        5_000,
+        "the holder's and its session's tickets returned"
+      )
+    end
+  end
+
   describe "who reaches it" do
     test "a caller that is no running turn of the person reaches no window and starts nothing",
          %{ctx: ctx, turn: turn, lineage: lineage} do

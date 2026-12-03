@@ -4,21 +4,22 @@
 defmodule Cyfr.GracefulStopTest do
   @moduledoc """
   A graceful stop refuses before it drains: `Cyfr.Application.prep_stop/1`
-  marks the LiveView socket draining and closes the endpoint's listening
+  turns each open CYFR's gate closing and closes the endpoint's listening
   ports, its loopback listener's and, with a browser address, its
   proxy listener's, before the supervision tree stops. A new connection, a tab the
-  LiveView drainer tells to reconnect included, is refused by the member
+  LiveView drainer tells to reconnect included, is refused by the server
   that is stopping, and so is a LiveView connect on
   a connection already open, while a request already open finishes within
   the drain. The suspension fails safe: a server that cannot be suspended
   is logged and one that does not answer holds the stop no longer than its
-  deadline.
+  deadline. The usage poller and the programs box, stopped after the
+  gates have closed, give back their claims all the same.
 
   Driven against socket servers this test starts on port 0, and against
   the running endpoint's `/live` socket through `Phoenix.ConnTest`; the
   running application, whose endpoint serves no listener here, is never
-  stopped. The drain marks are rows of the openings' registry, each
-  CYFR's under its id, taken away after every test.
+  stopped. Every gate a test turns closing, the suite's CYFR's among
+  them, admits again after it.
   """
 
   use ExUnit.Case, async: false
@@ -28,24 +29,26 @@ defmodule Cyfr.GracefulStopTest do
   import Plug.Conn, only: [put_req_header: 3]
 
   alias Cyfr.Application, as: App
-  alias CyfrWeb.LiveSocket
+  alias Cyfr.Instances.Gate
 
   @endpoint CyfrWeb.Endpoint
 
   # Each request and connect reaches one live CYFR
-  # (`CyfrWeb.ServedInstance`). `CyfrWeb.LiveSocket`'s drain mark of each
-  # live CYFR, the suite's among them, is a row of the openings' registry
-  # that only a new activation leaves behind, so each test takes away
-  # every mark it may have made.
+  # (`CyfrWeb.ServedInstance`). A stop turns the gate of each live CYFR
+  # closing, the suite's among them, which only a new activation leaves
+  # behind, so each test opens again every gate it may have closed.
   setup do
     instance = CyfrWeb.ServedInstance.serve()
     live = Cyfr.Instances.open_instances()
-    on_exit(fn -> Enum.each(live, &undrain/1) end)
+    # A gate the stop turned closing never opens again (`Gate.stop/1`): the
+    # suite's CYFR is then opened anew, as a restarted server opens it.
+    on_exit(fn ->
+      if Enum.any?(live, &(Gate.reopen(&1) == {:error, :closing})),
+        do: Cyfr.Test.Instances.reopen_suite!()
+    end)
+
     {:ok, instance: instance}
   end
-
-  defp undrain(%Prima.Instance{id: id}),
-    do: Registry.delete_meta(Cyfr.Instances.Registry, {:draining, id})
 
   defmodule HoldPlug do
     @moduledoc false
@@ -189,8 +192,8 @@ defmodule Cyfr.GracefulStopTest do
       assert App.suspend_server(server) == :ok
 
       # A tab told to reconnect opens a new connection, as any client does:
-      # this member refuses it, so it reaches another member or the
-      # restarted server.
+      # the server that is stopping refuses it, so it reaches the restarted
+      # server.
       assert {:error, :econnrefused} = connect(port)
 
       stopping = Task.async(fn -> ThousandIsland.stop(server, 15_000) end)
@@ -415,7 +418,7 @@ defmodule Cyfr.GracefulStopTest do
       assert {:error, :econnrefused} = connect(port)
     end
 
-    test "refuse a LiveView connect over a connection already open once the node drains",
+    test "refuse a LiveView connect over a connection already open once its CYFR's gate closes",
          %{instance: instance} do
       start_supervised!(Endpoint)
       [server] = App.endpoint_servers(Endpoint)
@@ -428,7 +431,7 @@ defmodule Cyfr.GracefulStopTest do
       assert {"HTTP/1.1 200 OK", "ok"} = recv_response(open)
 
       # The stop's first two steps, in `prep_stop/1`'s order.
-      :ok = LiveSocket.drain(instance)
+      assert Gate.stop([instance]) == :ok
       assert App.suspend_endpoint(Endpoint) == :ok
       assert {:error, :econnrefused} = connect(port)
 
@@ -471,7 +474,7 @@ defmodule Cyfr.GracefulStopTest do
       for port <- ports, do: assert({:error, :econnrefused} = connect(port))
     end
 
-    test "refuse a LiveView connect over a connection already open to either once the node drains",
+    test "refuse a LiveView connect over a connection already open to either once its CYFR's gate closes",
          %{instance: instance} do
       start_supervised!(Endpoint)
       ports = Enum.map(App.endpoint_servers(Endpoint), &port/1)
@@ -484,19 +487,23 @@ defmodule Cyfr.GracefulStopTest do
           socket
         end
 
-      :ok = LiveSocket.drain(instance)
+      assert {:ok, _tickets} = Gate.begin_close(instance)
       assert App.suspend_endpoint(Endpoint) == :ok
 
+      # Behind the ingress the upgrade's request meets the closing gate
+      # before the endpoint, as every request to the CYFR does.
       for socket <- open do
         :ok = :gen_tcp.send(socket, @websocket)
-        assert {"HTTP/1.1 403 Forbidden", ""} = recv_response(socket)
+
+        assert {"HTTP/1.1 503 Service Unavailable",
+                "This CYFR is resting. Try again in a moment."} = recv_response(socket)
       end
     end
   end
 
   describe "the LiveView socket" do
-    test "admits a connect while the node is not draining", %{instance: instance} do
-      refute LiveSocket.draining?(instance)
+    test "admits a connect while its CYFR's gate is open", %{instance: instance} do
+      assert Gate.state(instance) == :open
 
       conn = websocket_upgrade()
       assert conn.state == :upgraded
@@ -505,14 +512,24 @@ defmodule Cyfr.GracefulStopTest do
 
     test "is served again by a later opening of the CYFR, under another activation",
          %{instance: instance} do
-      :ok = LiveSocket.drain(instance)
-      assert LiveSocket.draining?(instance)
-      refute LiveSocket.draining?(%{instance | activation: Prima.Instance.new_activation()})
+      assert {:ok, _tickets} = Gate.begin_close(instance)
+      assert Gate.state(instance) == :closing
+
+      # A later opening's gate is its own, and admits.
+      later = %{instance | activation: Prima.Instance.new_activation()}
+      :ok = stop_supervised({Gate, instance.id})
+
+      start_supervised!(
+        Supervisor.child_spec({Gate, {later, held?: fn -> true end}}, id: {Gate, :later})
+      )
+
+      assert Gate.state(later) == :open
+      assert {:ok, _ticket} = Gate.admit(later)
     end
 
-    test "refuses a connect once the node drains", %{instance: instance} do
-      :ok = LiveSocket.drain(instance)
-      assert LiveSocket.draining?(instance)
+    test "refuses a connect once its CYFR's gate closes", %{instance: instance} do
+      assert {:ok, _tickets} = Gate.begin_close(instance)
+      assert Gate.state(instance) == :closing
 
       conn = websocket_upgrade()
       assert conn.state == :sent
@@ -527,16 +544,16 @@ defmodule Cyfr.GracefulStopTest do
       assert App.endpoint_servers(CyfrWeb.Endpoint) == []
       live = Cyfr.Instances.open_instances()
       assert instance in live and Arca.Test.SuiteBoot.instance() in live
-      refute Enum.any?(live, &LiveSocket.draining?/1)
+      assert Enum.all?(live, &(Gate.state(&1) == :open))
 
       endpoint = Process.whereis(CyfrWeb.Endpoint)
       tree = Process.whereis(Cyfr.Supervisor)
 
       assert App.prep_stop(:state) == :state
 
-      # The drain of each open CYFR is marked whether or not there is a
+      # Each open CYFR's gate turns closing whether or not there is a
       # listener to close.
-      assert Enum.all?(live, &LiveSocket.draining?/1)
+      assert Enum.all?(live, &(Gate.state(&1) == :closing))
       assert is_pid(endpoint) and Process.alive?(endpoint)
       assert is_pid(tree) and Process.alive?(tree)
       assert Process.whereis(CyfrWeb.Endpoint) == endpoint
@@ -546,19 +563,18 @@ defmodule Cyfr.GracefulStopTest do
     # whether or not `prep_stop/1` suspends it. The suspension is what
     # closes a release's listening ports ("are found by the lookup, and
     # suspending the endpoint refuses a new connection"), and it follows
-    # the drain mark, so a tab told to reconnect meets a closed port.
-    test "prep_stop marks each open CYFR's drain, then suspends the application's endpoint, once",
+    # the gates' closing, so a tab told to reconnect meets a closed port.
+    test "prep_stop turns each open CYFR's gate closing, then suspends the application's endpoint, once",
          %{instance: instance} do
-      drain = {LiveSocket, :drain, 1}
+      close = {Gate, :stop, 1}
       suspend = {App, :suspend_endpoint, 1}
       live = Cyfr.Instances.open_instances()
       assert instance in live and Arca.Test.SuiteBoot.instance() in live
 
-      calls = traced([drain, suspend], fn -> assert App.prep_stop(:state) == :state end)
+      calls = traced([close, suspend], fn -> assert App.prep_stop(:state) == :state end)
 
       assert calls ==
-               Enum.map(live, &{LiveSocket, :drain, [&1]}) ++
-                 [{App, :suspend_endpoint, [CyfrWeb.Endpoint]}]
+               [{Gate, :stop, [live]}, {App, :suspend_endpoint, [CyfrWeb.Endpoint]}]
     end
   end
 
@@ -662,5 +678,80 @@ defmodule Cyfr.GracefulStopTest do
 
       refute_received {:DOWN, _ref, :process, _pid, _reason}
     end
+  end
+
+  # The real application tree is never stopped here, so the case stops
+  # the two processes as the tree's stop stops them, after the stop's
+  # first step (`Gate.stop/1`): a program's holder releases its owner
+  # first, then the usage poller stops, then the programs box, each with
+  # the supervisor's `:shutdown`, the CYFR's opening still running.
+  describe "the server's stop gives back the usage poller's and the programs box's claims" do
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+      Arca.Cache.init()
+      root = :crypto.strong_rand_bytes(32)
+      fake = Cyfr.Test.ScriptedBackends.start(self(), root)
+
+      opts =
+        Keyword.merge(Cyfr.Test.ScriptedBackends.controller_defaults(),
+          url: fake.url,
+          root: root,
+          tick_ms: 3_600_000
+        )
+
+      box = start_supervised!({Opus.Programs.Box, opts})
+      assert_receive {:control, "reconcile", %{"keep" => []}, _fields}, 2_000
+      %{box: box}
+    end
+
+    test "so neither waits out its lease", %{box: box} do
+      # The suite's CYFR, whose gate the module's setup opens anew after.
+      ctx = Sanctum.TestContext.local()
+      instance = ctx.instance
+
+      {:ok, row} =
+        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "stopped",
+          transport: "program",
+          mark: "mcp",
+          url: nil,
+          config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+        })
+
+      owner = %{
+        instance: instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
+      assert {:ok, _grant} = Opus.Programs.hold(owner)
+      poller = start_supervised!({Opus.Memory, endpoints: []})
+      # Its first poll, sent at its start, has run once its state reads.
+      _state = :sys.get_state(poller)
+
+      claims = [
+        {"memory", Arca.JobClaims.instance_key()},
+        {"mcp_backend", ctx.athanor_id <> ":" <> row.id}
+      ]
+
+      assert Enum.map(claims, &claim_live?(instance, &1)) == [true, true]
+
+      assert Gate.stop([instance]) == :ok
+      assert Opus.Programs.release(owner) == :ok
+      assert Process.alive?(box)
+      :ok = stop_supervised(Opus.Memory)
+      :ok = stop_supervised({Opus.Programs.Box, Opus.Programs.local()})
+
+      assert Gate.state(instance) == :closing
+      assert Enum.map(claims, &claim_live?(instance, &1)) == [false, false]
+    end
+  end
+
+  # Whether the claim's lease stands now, read from its row.
+  defp claim_live?(instance, {kind, key}) do
+    {:ok, claim} = Arca.JobClaims.read(instance, kind, key)
+    DateTime.compare(claim.lease_until, DateTime.utc_now()) == :gt
   end
 end

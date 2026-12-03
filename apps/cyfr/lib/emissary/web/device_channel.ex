@@ -184,39 +184,44 @@ defmodule Emissary.Web.DeviceChannel do
   is told first: `refused`, carrying the refusal's class and its sentence
   (`Prima.Refusal`'s), as an answer's `error` carries them; nothing else
   sends it. Then the socket closes with a WebSocket close code whose
-  reason is that class:
+  reason is that class (`Prima.Device.close_code/1`, which says what the
+  glass does after each):
 
-    * `4400` (`unauthenticated`) — a frame that does not decode as a
-      `Prima.Device` message a glass sends: over 131,072 bytes (refused
-      before it is read), not a text frame, not JSON, another version, a
-      home's type, an unknown or missing field, or an intent carrying
-      continuous data, refused by its shape before anything is
+    * `malformed`, 4400 (`unauthenticated`) — a frame that does not decode
+      as a `Prima.Device` message a glass sends: over 131,072 bytes
+      (refused before it is read), not a text frame, not JSON, another
+      version, a home's type, an unknown or missing field, or an intent
+      carrying continuous data, refused by its shape before anything is
       dispatched.
-    * `4401` (`unauthenticated`) — a refused or missing proof, a proof
-      after its challenge expired, a second `connect`, a renewal refused,
-      or anything but `connect`, `renew` and `proof` before a proof
-      verified, a hello's exchange apart; a hello whose capability admits
-      nobody (a setup token that is not this CYFR's) or that names no
-      key, account, holder or name in
-      the protocol's grammar; an answer refused, and a hello's request
-      expired unanswered. An intent, a repeated confirmation among them,
-      is answered first with its `id` and an `error` naming the class.
-    * `4403` (`forbidden`) — the client's standing ended: its pairing
-      revoked or removed, its person denied, or the athanor archived or
-      not theirs; or a hello's person the door denies or whose account is
-      closed, or whose device they removed from this CYFR
+    * `unproven`, 4401 (`unauthenticated`) — a refused or missing proof, a
+      proof after its challenge expired, a second `connect`, a renewal
+      refused, or anything but `connect`, `renew` and `proof` before a
+      proof verified, a hello's exchange apart; a hello whose capability
+      admits nobody (a setup token that is not this CYFR's) or that names
+      no key, account, holder or name in the protocol's grammar; an answer
+      refused, and a hello's request expired unanswered. An intent, a
+      repeated confirmation among them, is answered first with its `id`
+      and an `error` naming the class.
+    * `standing_ended`, 4403 (`forbidden`) — the client's standing ended:
+      its pairing revoked or removed, its person denied, or the athanor
+      archived or not theirs; or a hello's person the door denies or whose
+      account is closed, or whose device they removed from this CYFR
       (`removed_here`), which stays out until they allow it again.
-    * `4408` (`unauthenticated`) — the certificate expired unrenewed, or
-      is not one this home holds now: the glass renews.
-    * `1013` — this home could not check the connection now: its store
-      did not answer, or the person's account could not be read fresh, or
-      changed while a hello's device was admitted (reason `unavailable`
-      for each: the work pauses, the pairing stands, the device says
-      hello again), or a verification bound
-      is spent (reason `rate_limited; retry_after_s=N`, the seconds until
-      the bound opens again; the recorded sentence says whether it was
-      the address's and the installation's or this device's own).
-      The glass retries later, as it does after any close it does not read.
+    * `renew`, 4408 (`unauthenticated`) — the certificate expired
+      unrenewed, or is not one this home holds now.
+    * `try_again`, 1013 — this home could not check the connection now:
+      its store did not answer, or the person's account could not be read
+      fresh, or changed while a hello's device was admitted (reason
+      `unavailable` for each: the work pauses, the pairing stands, the
+      device says hello again), or a verification bound is spent (reason
+      `rate_limited; retry_after_s=N`, the seconds until the bound opens
+      again; the recorded sentence says whether it was the address's and
+      the installation's or this device's own).
+    * `closing`, 1001 (`closing`) — the opening of this CYFR that admitted
+      the channel is closing: the channel's process registers under it
+      (`CyfrWeb.LiveInstances`, kind `:device`) and ends on the
+      `"disconnect"` the close sends its connections
+      (`%Phoenix.Socket.Broadcast{}`), as a `/live` socket does.
 
   A renewal the gate refused was recorded by the gate; the close records
   nothing more.
@@ -249,16 +254,6 @@ defmodule Emissary.Web.DeviceChannel do
   alias Prima.DeviceCert.{Challenge, Proof}
   alias Prima.Identity.Encoding
   alias Sanctum.Context
-
-  # The close codes: a frame the protocol refuses by its shape, a
-  # connection that has not proven its key, a client whose standing
-  # ended, a certificate that must be renewed, and a home that could not
-  # check the connection now.
-  @malformed 4400
-  @unproven 4401
-  @standing_ended 4403
-  @renew 4408
-  @try_again 1013
 
   # What the channel answers anything with once it closed: a stop the
   # transport ends the connection on, since the close frame is already
@@ -389,9 +384,12 @@ defmodule Emissary.Web.DeviceChannel do
     }
   end
 
+  # The connected process registers under the opening it was admitted
+  # for, so that opening's close reaches it and no other's does.
   @impl true
   def init(state) do
     Prima.LoggerContext.set_request_id(state.ctx.request_id)
+    :ok = CyfrWeb.LiveInstances.register(:device, state.instance)
     {:ok, arm(state, Challenge.lifetime_ms())}
   end
 
@@ -418,6 +416,11 @@ defmodule Emissary.Web.DeviceChannel do
 
   @impl true
   def handle_info(_message, %{closed: true} = state), do: {:stop, @closed, state}
+
+  # The opening's close: the channel ends, its streams with it, and a
+  # reconnect meets the gate. Nothing is refused, so nothing is recorded.
+  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+    do: {:stop, :normal, {Device.close_code(:closing), "closing"}, state}
 
   def handle_info(
         {__MODULE__, :deadline, token},
@@ -1092,7 +1095,7 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp revoke_frames_on_close(%{client: %Context{client_id: client_id}} = state, code) do
     pairing =
-      if code == @standing_ended,
+      if code == Device.close_code(:standing_ended),
         do: [{:text, wire({:revoke, %{client_id: client_id}})}],
         else: []
 
@@ -1134,19 +1137,19 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp close_code(%Prima.Refusal{reason: reason})
        when reason in [:oversize_frame, :malformed_frame],
-       do: @malformed
+       do: Device.close_code(:malformed)
 
   defp close_code(%Prima.Refusal{reason: reason, class: :unauthenticated})
        when reason in [:expired, :certificate_expired, :bad_signature, :stale_head],
-       do: @renew
+       do: Device.close_code(:renew)
 
-  defp close_code(%Prima.Refusal{class: :forbidden}), do: @standing_ended
+  defp close_code(%Prima.Refusal{class: :forbidden}), do: Device.close_code(:standing_ended)
 
   defp close_code(%Prima.Refusal{class: class})
        when class in [:unavailable, :rate_limited, :not_owner],
-       do: @try_again
+       do: Device.close_code(:try_again)
 
-  defp close_code(%Prima.Refusal{}), do: @unproven
+  defp close_code(%Prima.Refusal{}), do: Device.close_code(:unproven)
 
   # A hello's or its answer's refusal: told first, as `refused` with the
   # refusal's class and its sentence, then closed by the channel's table

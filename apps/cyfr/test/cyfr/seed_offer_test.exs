@@ -79,6 +79,48 @@ defmodule Cyfr.SeedOfferTest do
     refute JobClaims.live?(instance, row), "seed_release was left claimed"
   end
 
+  # The boot's offer follows the openings: B, opened after it started,
+  # is offered the media when its opening is published, under B's own
+  # claim, and the offer then waits for the next opening.
+  test "a CYFR opened after the offer started is offered it when its opening is published", %{
+    key: key
+  } do
+    test = self()
+
+    {:ok, pid} =
+      start_supervised(
+        {SeedOffer,
+         instances: [],
+         follow: true,
+         key: key,
+         sync: fn offered -> send(test, {:synced, offered}) end}
+      )
+
+    b = Cyfr.Test.Instances.open_b!()
+    _owner = Arca.Test.Sandbox.owner!(b)
+    {:ok, activation} = Arca.ControlPlane.owner(b)
+    :ok = Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), Cyfr.Bus.InstanceEvent.new(:opened, b))
+
+    assert_receive {:synced, ^b}, 5_000
+
+    assert_receive {:event, [:cyfr, :seed_offer, :completed], _measurements, %{instance: ^b}},
+                   5_000
+
+    # B's opening publishes `:opened` itself, and the case publishes it
+    # again once B's pool has its owner: the second can start a second
+    # offer of B after the first completed, under a claim of its own. The
+    # claim is read once the server runs no offer.
+    Wait.wait_until(
+      fn -> match?(%{instance: nil, pending: [], task: nil}, :sys.get_state(pid)) end,
+      5_000,
+      "the server running no offer"
+    )
+
+    assert {:ok, %{owner: ^activation} = row} = JobClaims.read(b, "seed_release", key)
+    refute JobClaims.live?(b, row), "seed_release was left claimed"
+    assert Process.alive?(pid)
+  end
+
   test "the claim is the open activation's by default", %{key: key, instance: instance} do
     {:ok, activation} = Arca.ControlPlane.owner(instance)
     pid = offer!(instances: [instance], key: key, sync: fn _instance -> :ok end)
@@ -491,7 +533,7 @@ defmodule Cyfr.SeedOfferTest do
 
     assert captured == [{Compendium, :sync_seeds, 1}]
 
-    assert %{id: SeedOffer, start: {SeedOffer, :start_link, [[sync: sync]]}} =
+    assert %{id: SeedOffer, start: {SeedOffer, :start_link, [[sync: sync, follow: true]]}} =
              Cyfr.Application.seed_offer_spec()
 
     assert sync == (&Compendium.sync_seeds/1)

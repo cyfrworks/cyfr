@@ -183,26 +183,28 @@ defmodule Cyfr.Application do
   @impl true
   def prep_stop(state) do
     # A graceful stop refuses before it drains. Here, before the tree
-    # stops, the LiveView socket of each open CYFR starts refusing every connect, and then
+    # stops, the gate of each open CYFR turns closing, so every new request
+    # and connect is refused ("This CYFR is resting. Try again in a
+    # moment.") while the ones it admitted finish, and then
     # the endpoint's listening ports close: a new connection is refused at
     # once, and every connection already open stays. The tree then stops:
     # the LiveView socket's drainer tells the tabs it holds to reconnect,
     # and each meets the closed port, or on a connection already open the
-    # socket's refusal, and rejoins another member or the restarted
-    # server, never this one, while the requests in flight finish within
+    # gate's refusal, and rejoins the restarted server, never this one, while the requests in flight finish within
     # the endpoint's drain (`shutdown_timeout`, `config/config.exs`). This
     # also runs when the tree has already died, where the endpoint serves
     # nothing and there is nothing to close.
-    :ok = drain_live_sockets()
+    :ok = close_gates()
     _ = suspend_endpoint(CyfrWeb.Endpoint)
     state
   end
 
-  # Each open CYFR's LiveView socket marked draining
-  # (`CyfrWeb.LiveSocket.drain/1`). A tree that already died holds no
-  # openings' registry, and serves nothing to drain.
-  defp drain_live_sockets do
-    Enum.each(Cyfr.Instances.open_instances(), &CyfrWeb.LiveSocket.drain/1)
+  # Each open CYFR's gate turned closing (`Cyfr.Instances.Gate.stop/1`):
+  # the server is stopping, and nothing opens the gates again, a failed
+  # close's among them. A tree that already died holds no openings'
+  # registry, and admits nothing.
+  defp close_gates do
+    Cyfr.Instances.Gate.stop(Cyfr.Instances.open_instances())
   rescue
     ArgumentError -> :ok
   end
@@ -758,7 +760,8 @@ defmodule Cyfr.Application do
   end
 
   # Last in the infra tier, and optional: offers new seed media to the
-  # athanors that exist. Its start returns before the offer runs, so the
+  # athanors that exist, at boot and at each CYFR's later opening. Its
+  # start returns before the offer runs, so the
   # web tier does not wait for it; its failure is logged and never stops
   # the boot, and as a temporary child it restarts nothing. The sandboxed
   # test boot omits it with the gate.
@@ -770,7 +773,9 @@ defmodule Cyfr.Application do
   # The seed offer's child spec, read by the shutdown census, which the
   # suite's boot (boot work off) does not start.
   def seed_offer_spec do
-    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/1}, restart: :temporary)
+    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/1, follow: true},
+      restart: :temporary
+    )
   end
 
   # The seed offer and the no-person notice are boot work, which a test

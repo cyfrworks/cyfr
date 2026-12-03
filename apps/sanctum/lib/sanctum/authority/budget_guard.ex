@@ -233,15 +233,24 @@ defmodule Sanctum.Authority.BudgetGuard do
   # finds already made. The slot is taken out once the give-back has
   # answered, by the monitor it was held under: a guard that started since
   # watches it under another, and gives the row back itself.
+  #
+  # The give-back writes to its opening's file, so its close waits for it
+  # (`Sanctum.Outstanding`), from the moment this process reports it.
   defp give_back({actor, reservation_id, id}, slot, ref) do
-    Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
-      case released(actor, reservation_id, id) do
-        :ok -> :ok
-        failed -> not_given_back(failed)
-      end
+    started =
+      Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
+        case released(actor, reservation_id, id) do
+          :ok -> :ok
+          failed -> not_given_back(failed)
+        end
 
-      release_watched(slot, ref)
-    end)
+        release_watched(slot, ref)
+      end)
+
+    case started do
+      {:ok, pid} -> Sanctum.Outstanding.report(actor.instance, :budget_give_back, pid)
+      {:error, _reason} = refused -> refused
+    end
   catch
     :exit, reason ->
       release_watched(slot, ref)

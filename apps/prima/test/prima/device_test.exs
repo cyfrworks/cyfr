@@ -48,6 +48,18 @@ defmodule Prima.DeviceTest do
     assert MapSet.disjoint?(MapSet.new(Device.types(:glass)), MapSet.new(Device.types(:home)))
   end
 
+  test "the close codes are the fixture's, every one and no other, each distinct" do
+    closes = vectors()["close_codes"]
+
+    assert Map.new(closes, &{&1["name"], &1["code"]}) ==
+             Map.new(Device.close_codes(), fn {name, code} -> {Atom.to_string(name), code} end)
+
+    for %{"name" => name, "code" => code} <- closes,
+        do: assert(Device.close_code(String.to_existing_atom(name)) == code)
+
+    assert closes |> Enum.map(& &1["code"]) |> Enum.uniq() |> length() == length(closes)
+  end
+
   test "every message reads as its sender sent it and writes back to itself" do
     v = vectors()
 

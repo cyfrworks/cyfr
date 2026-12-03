@@ -260,6 +260,17 @@ defmodule Arca.Cache.Keys do
   @doc "Match spec shape for every unreachable-identity entry of `instance`."
   def match_identity_unreachable(%Prima.Instance{id: id}), do: {:identity_unreachable, id, :_}
 
+  @doc """
+  Match spec shapes for every row of `instance`'s CYFR, whichever opening
+  of it wrote the row: every key built around its id, `{id, _}` (each
+  athanor-keyed shape here and the keys its owners spell that way), its
+  established memos and its unreachable-identity pauses. A key naming
+  verified content (`wasm_bytes/1`) names no CYFR and matches none.
+  """
+  @spec match_instance(Prima.Instance.t()) :: [tuple()]
+  def match_instance(%Prima.Instance{id: id} = instance),
+    do: [{id, :_}, match_established(instance, :_), match_identity_unreachable(instance)]
+
   # Each athanor-keyed kind beside its inner key's arity, kind included.
   @athanor_kinds %{
     activation: 4,

@@ -30,7 +30,10 @@ defmodule Aqua.ScheduleNotes do
   drains on a completion it hears (`Cyfr.Bus.schedule_completions/0`, a
   wake-up and nothing more: any member may act on it), at each opening, and on a
   tick that also reaches the work a dead member's claim left behind
-  once that claim's lease has lapsed. A record is worked once: the
+  once that claim's lease has lapsed. Each of those drains runs under a
+  ticket of its CYFR's opening (`Cyfr.Instances.Gate.held/2`): refused,
+  while the CYFR closes or once it has, it writes nothing, and the next
+  tick, completion or opening drains. A record is worked once: the
   receipt (`Arca.ConsumerReceipts`) is written in the transaction that
   publishes the note, or alone where nothing is published, and a record
   holding one is no longer pending.
@@ -81,6 +84,7 @@ defmodule Aqua.ScheduleNotes do
 
   alias Arca.{ConsumerReceipts, JobClaims, ScheduleOccurrences}
   alias Cyfr.Bus.ScheduleCompleted
+  alias Cyfr.Instances.Gate
   alias Sanctum.Context
 
   @consumer "schedule_notes"
@@ -126,13 +130,13 @@ defmodule Aqua.ScheduleNotes do
         %ScheduleCompleted{instance: %Prima.Instance{} = instance, athanor_id: athanor_id},
         state
       ) do
-    _ = drain(instance, athanor_id)
+    _ = Gate.held(instance, fn -> drain(instance, athanor_id) end)
     {:noreply, state}
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
     :ok = subscribe(instance)
-    _ = drain_all(instance)
+    _ = Gate.held(instance, fn -> drain_all(instance) end)
     {:noreply, state}
   end
 
@@ -144,7 +148,10 @@ defmodule Aqua.ScheduleNotes do
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain_all, state) do
-    Enum.each(Cyfr.Instances.open_instances(), &drain_all/1)
+    Enum.each(Cyfr.Instances.open_instances(), fn instance ->
+      Gate.held(instance, fn -> drain_all(instance) end)
+    end)
+
     Process.send_after(self(), :drain_all, state.tick_ms)
     {:noreply, state}
   end
