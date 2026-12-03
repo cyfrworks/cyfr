@@ -7,7 +7,9 @@ defmodule Arca.Repo.Connection do
   `Exqlite.Connection`, whose every callback this answers, with one
   difference. When a pool stops with no client of it in the middle of a
   query, no handle of this BEAM holds the file or its WAL once the stop
-  has returned, so the caller may delete or overwrite the file at once.
+  has returned, so the caller may delete or overwrite the file at once,
+  and the file is the database alone: the write-ahead log has been
+  folded into it and `-wal` and `-shm` removed.
   That is every `Arca.Instance.Offline` operation (one caller, finished)
   and every close that counted its tickets to none before it stopped the
   owner.
@@ -15,7 +17,13 @@ defmodule Arca.Repo.Connection do
   A client cut off in the middle of a query by its pool's stop may keep
   the file open until that client ends or collects: SQLite defers the
   close of a handle while a statement of it lives (`sqlite3_close_v2`),
-  and that statement is the client's, freed with its memory.
+  and that statement is the client's, freed with its memory. Its stop
+  may also leave the log unfolded, with `-wal` and `-shm` beside the
+  file: a statement of the handle a client left part-way through, a
+  stream's among them, keeps the interrupt set, and an interrupted
+  checkpoint stops.
+  No commit is lost: the file's next opening reads the log, and its last
+  close folds it.
 
   As shipped, a stopping pool kills its connections, and the handle is
   closed later, by exqlite's resource destructor when the dead process's
@@ -25,6 +33,14 @@ defmodule Arca.Repo.Connection do
     * the connection traps exits, so the pool's shutdown runs
       `disconnect/2` in its own process, which closes the handle before it
       exits; the pool waits for that exit before its stop returns;
+    * `disconnect/2` folds the log into the file with a checkpoint
+      before exqlite's own disconnect interrupts the handle and closes
+      it: SQLite's last close folds the log and removes `-wal` and
+      `-shm` only by a checkpoint, which an interrupt stops; one that
+      finds the log folded has nothing to copy, and removes them. The
+      checkpoint comes after a cancel of its own, which wakes a client's
+      running query as exqlite's does, so the stop waits on that client no
+      longer than the close alone would;
     * a statement is released as soon as the callback that prepared it
       has answered; a stream's statement is released when the stream
       ends, or at the latest when the transaction it was read in ends,
@@ -37,15 +53,17 @@ defmodule Arca.Repo.Connection do
       garbage before the failure is answered. One that fails in its
       prepare made none and collects nothing.
 
-  It leans on three things of the libraries (db_connection 2.10.3,
-  ecto_sqlite3 0.26.0 and exqlite 0.43.0), any of which an upgrade can
-  change:
+  It leans on four things of the libraries (db_connection 2.10.3,
+  ecto_sqlite3 0.26.0, exqlite 0.43.0 and the SQLite 3.54.1 it carries),
+  any of which an upgrade can change:
 
     * the pool runs `disconnect/2` from `terminate` when it stops a
       connection that trapped exits in `connect/1`, a documented
       behaviour (`c:DBConnection.disconnect/2`: "To have the same happen
       on unexpected shutdowns, you may trap exits from the `connect`
-      callback");
+      callback"), and the pool's supervisor stops its connections one
+      after another, so the last to close is the file's only handle, an
+      internal shape;
     * ecto_sqlite3's pool child spec names `Exqlite.Connection` once in
       its start arguments, where `Arca.Repo.Adapter` puts this module, an
       internal shape;
@@ -54,7 +72,12 @@ defmodule Arca.Repo.Connection do
       its cursor, and refuses every prepare on a closed connection with
       `:connection_closed`, so a statement may be released once its
       callback has answered and a stream's at its transaction's end, an
-      internal behaviour.
+      internal behaviour;
+    * exqlite's disconnect interrupts the handle (`Exqlite.Sqlite3.cancel/1`)
+      before it closes it; SQLite's checkpoint stops on an interrupt and
+      skips its copy when the log is folded already, and a statement
+      prepared while no other of the handle runs clears an earlier
+      interrupt, internal behaviours.
 
   `Arca.Repo.ConnectionTest` is what catches an upgrade that reopens the
   gap.
@@ -80,6 +103,12 @@ defmodule Arca.Repo.Connection do
   @impl true
   def disconnect(error, %__MODULE__{sqlite: sqlite, cursors: cursors}) do
     Enum.each(cursors, &Exqlite.Sqlite3.release(sqlite.db, &1))
+    # The log folded in before exqlite's disconnect interrupts the handle
+    # and closes it, after a cancel that wakes a client's running query
+    # (the moduledoc says why); the checkpoint's statement clears that
+    # interrupt when no other statement of the handle is part-way through.
+    :ok = Exqlite.Sqlite3.cancel(sqlite.db)
+    _ = Exqlite.Sqlite3.execute(sqlite.db, "PRAGMA wal_checkpoint(PASSIVE)")
     Sqlite.disconnect(error, sqlite)
   end
 
@@ -207,8 +236,10 @@ defmodule Arca.Repo.Connection do
   # Whether the failed callback had made its statement. SQLite refuses a
   # statement it cannot compile with the same error every time, so one
   # that prepares now, or is refused otherwise, was made before the
-  # failure; a closed connection refuses every prepare, so it says
-  # nothing of the one that failed.
+  # failure; a closed connection refuses every prepare, and so does an
+  # interrupt, which a stopping pool's `disconnect/2` sets twice, the
+  # second time while this may be preparing: neither says anything of the
+  # one that failed.
   defp made?(
          {:error, %Exqlite.Error{message: message}, %__MODULE__{sqlite: sqlite}},
          %Exqlite.Query{statement: statement}
@@ -219,6 +250,9 @@ defmodule Arca.Repo.Connection do
         true
 
       {:error, :connection_closed} ->
+        true
+
+      {:error, "interrupted"} ->
         true
 
       {:error, reason} ->
