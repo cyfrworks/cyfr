@@ -90,9 +90,11 @@ defmodule Enterprise.Hosting.RecoveryTest do
 
   test "a row whose database holds no CYFR is marked failed, and a healthy one beside it serves" do
     healthy = closed!("healthy")
-    garbage = closed!("garbage")
+    # Written where no connection of this BEAM has opened a file: a made
+    # file's connections may still be closing after its creation returned,
+    # and the close's checkpoint would write the whole file back over it.
+    garbage = closed!("garbage", Prima.Instance.new_id(), file: false)
     database = Layout.places(garbage.id).database
-    for path <- [database <> "-wal", database <> "-shm"], do: File.rm(path)
     File.write!(database, :crypto.strong_rand_bytes(8192))
 
     log =
