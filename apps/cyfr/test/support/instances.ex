@@ -239,10 +239,24 @@ defmodule Cyfr.Test.Instances do
   A sandbox owner on each opening's pool for the calling test (`tags` as
   `Arca.Test.Sandbox.start_owner!/1` takes them), the test's process
   bound to neither. Answers the two owners.
+
+  A sync test's work is stopped before the owners go: the sweep of
+  `Cyfr.Test.Sandbox.stop_work_on_exit/1` is registered after the owners'
+  release, so it runs before it, sparing the owners and what the test
+  started before them. An async test (`async: true` in `tags`) is not
+  swept, as `Cyfr.Test.Sandbox` sweeps none: it must leave no work.
   """
   @spec checkout!(map()) :: %{a: pid(), b: pid()}
   def checkout!(tags \\ %{}) when is_map(tags) do
-    %{a: Arca.Test.Sandbox.owner!(a(), tags), b: Arca.Test.Sandbox.owner!(b(), tags)}
+    # What the test started before its owners is scaffolding it means to
+    # outlive them, as `Cyfr.Test.Sandbox.setup!/1` spares it.
+    before = Cyfr.Test.Sandbox.descendants(self())
+    owners = %{a: Arca.Test.Sandbox.owner!(a(), tags), b: Arca.Test.Sandbox.owner!(b(), tags)}
+
+    unless Map.get(tags, :async, false),
+      do: :ok = Cyfr.Test.Sandbox.stop_work_on_exit(Map.values(owners) ++ before)
+
+    owners
   end
 
   @doc """
