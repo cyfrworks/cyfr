@@ -86,8 +86,8 @@ defmodule Cyfr.Test.Instances do
   folder that holds its file and storage root, `cyfr-<name>-<id>` beside
   the suite's storage: a new CYFR id, a keyring of its own (`keyring/1`),
   and by default the proxy address `<name>.cyfr.test`, so no place of it
-  is an open CYFR's. Options: `:addresses`, `:keyring`. Nothing is opened
-  or made on disk.
+  is an open CYFR's. Options: `:addresses`. Nothing is opened or made on
+  disk.
   """
   @spec description(atom(), keyword()) :: {Description.t(), Path.t()}
   def description(name, opts \\ []) when is_atom(name) and is_list(opts) do
@@ -106,7 +106,7 @@ defmodule Cyfr.Test.Instances do
         id: id,
         database: Path.join(folder, "cyfr.db"),
         storage: {:local, Path.join(folder, "data")},
-        keyring: Keyword.get(opts, :keyring, keyring(label)),
+        keyring: keyring(label),
         addresses: addresses,
         link: :off
       })
@@ -197,11 +197,10 @@ defmodule Cyfr.Test.Instances do
   The test athanor's owner (`Arca.Test.Actor.owner_id/0`) in `instance`'s
   file, with their account's identity row, as `Sanctum.TestContext.owner!/0`
   makes them in the suite's: B is seeded with A's local ids, and a session
-  whose holder has no account is refused. `attrs` are fields of the row
-  when it is made here. Answers the row.
+  whose holder has no account is refused. Answers the row.
   """
-  @spec owner!(Prima.Instance.t(), map()) :: map()
-  def owner!(%Prima.Instance{} = instance, attrs \\ %{}) when is_map(attrs) do
+  @spec owner!(Prima.Instance.t()) :: map()
+  def owner!(%Prima.Instance{} = instance) do
     id = Arca.Test.Actor.owner_id()
 
     person =
@@ -212,19 +211,15 @@ defmodule Cyfr.Test.Instances do
         {:error, :not_found} ->
           now = DateTime.utc_now()
 
-          row =
-            Map.merge(
-              %{
-                id: id,
-                namespace: Sanctum.TestContext.local().namespace,
-                prefs: "{}",
-                first_seen_at: now,
-                last_seen_at: now,
-                created_at: now,
-                updated_at: now
-              },
-              attrs
-            )
+          row = %{
+            id: id,
+            namespace: Sanctum.TestContext.local().namespace,
+            prefs: "{}",
+            first_seen_at: now,
+            last_seen_at: now,
+            created_at: now,
+            updated_at: now
+          }
 
           {:ok, person} =
             Arca.Instance.bind(instance, fn ->

@@ -24,7 +24,9 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   that fails for the same reason: a WebSocket's connect (the console's
   socket, the device channel, a frame's stream), which `Phoenix.ConnTest`
   cannot upgrade, at its `connect/3` with the proxy listener's connect info
-  (`CyfrWeb.LiveSocketTest`, `Emissary.TwoCyfrsTest`); a frame's credential
+  (`CyfrWeb.LiveSocketTest`, `Emissary.TwoCyfrsTest`), and a view rendered
+  at A taken at A's socket and not at B's (`CyfrWeb.LiveSocketTest`, "a
+  LiveView's signed session"); a frame's credential
   of A refused at B before any row is read (`Sanctum.TwoCyfrsTest`); and an
   execution's event stream, a response the test adapter does not end while
   the run is live, whose credential is judged as every bearer here is.
@@ -76,6 +78,12 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
     _person = Instances.owner!(a)
     _person = Instances.owner!(b)
+
+    # The test athanor provisioned in each file, so no request starts its
+    # fill (`Sanctum.Provisioning.start_provisioning/1`): a fill does not
+    # wait for its request and would outlive the case, writing into B's
+    # folder and file under whichever test holds them next.
+    for instance <- [a, b], do: provisioned!(instance)
     %{a: a, b: b}
   end
 
@@ -279,7 +287,9 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       assert {:redirect, "/login" <> _} =
                mounted(live(page_conn(:b, cookie(a, token)), settings_path()))
 
-      unchanged!(b, before)
+      # B's records here are its LiveView's, whose request ids the test
+      # never sees: they are held to no request of A's.
+      unchanged!(b, before, :pages)
 
       render_hook(view_a, "setting_save", %{"key" => @setting, "value" => "77"})
       assert {:ok, %{value: 77}} = Store.get(a, @setting)
@@ -340,6 +350,14 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     setup %{a: a, b: b} do
       Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
 
+      # A's storage is the suite's tree, whose rows roll back with the test
+      # and whose bytes do not: what the cases write there is removed after
+      # them, and none of it was there before. B's goes with B's folder.
+      ours = "athanors/#{Sanctum.TestContext.athanor_id()}/objects/*/data/{twin,upload}.txt"
+      written_a = fn -> Path.wildcard(Path.join(storage_root(a), ours)) end
+      assert written_a.() == []
+      on_exit(fn -> Enum.each(written_a.(), &File.rm!/1) end)
+
       for {instance, bytes} <- [{a, "of A"}, {b, "of B"}],
           do: {:ok, _} = Arca.Files.write(actor(instance), "data/twin.txt", bytes)
 
@@ -363,6 +381,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       assert download(:b, session_b, "data/twin.txt").resp_body == "of B"
       before = snapshot(b)
       listed_b = Arca.Files.list(actor(b), "data")
+      tree_b = storage_tree(b)
 
       {:ok, view, _html} = live(page_conn(:a, session_a), athanor_path("/files") <> "?p=data")
 
@@ -385,6 +404,9 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       assert download(:b, session_b, "data/twin.txt").resp_body == "of B"
       assert download(:b, session_b, "data/upload.txt").status == 404
       assert Arca.Files.list(actor(b), "data") == listed_b
+      # B's tree byte for byte: bytes written under a generation B's rows
+      # never name are seen by no listing or download of B's.
+      assert storage_tree(b) == tree_b
       unchanged!(b, before)
     end
   end
@@ -460,19 +482,6 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     end
   end
 
-  describe "the console's socket" do
-    # A page's signed session names the CYFR it was rendered for; the
-    # socket's connect is admitted under the CYFR its route reaches, which
-    # LiveView's test client takes from the rendered conn.
-    test "takes a view rendered at A at A's socket and not at B's", %{a: a, b: b} do
-      rendered = build_conn() |> at(:a) |> get("/login")
-      assert rendered.status == 200
-
-      assert mounted(rendered |> CyfrWeb.Ingress.put_instance(a) |> live()) == :mounted
-      assert mounted(rendered |> CyfrWeb.Ingress.put_instance(b) |> live()) == {:redirect, "/"}
-    end
-  end
-
   describe "a third file" do
     # C: a file of a third CYFR, opened once with the database checks on
     # (so its keyring's fingerprint is recorded) and closed, then opened
@@ -487,6 +496,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     end
 
     test "of a wrong schema is refused at its opening while A and B serve", %{c: c} do
+      serving!(c)
       Instances.sql!(c.database, "UPDATE server_meta SET value = 'other' WHERE key = ?1", [
         Arca.SchemaFingerprint.key()
       ])
@@ -496,6 +506,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     end
 
     test "of a wrong keyring is refused at its opening while A and B serve", %{c: c} do
+      serving!(c)
       wrong = %{c | keyring: Instances.keyring("other")}
       assert {:error, {:keyring, _sentence}} = Cyfr.Instances.open(wrong)
       serving!(c)
@@ -503,6 +514,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
 
     test "under another CYFR's id is refused at its opening while A and B serve", %{c: c} do
       other = %{c | id: Prima.Instance.new_id()}
+      serving!(other)
       # Closed again if it opened, so a failure here fails this case alone.
       on_exit(fn -> Instances.close!(other.id) end)
       assert Cyfr.Instances.open(other) == {:error, :wrong_instance}
@@ -568,6 +580,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       |> at(side)
       |> Plug.Conn.put_req_header("authorization", "Bearer " <> raw)
       |> mcp_post(%{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
+      |> sent()
 
     case {conn.status, conn.status == 200 && Jason.decode!(conn.resp_body)} do
       {200, %{"result" => %{"tools" => tools}}} ->
@@ -672,6 +685,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     |> Plug.Conn.put_req_header("content-type", "application/json")
     |> Plug.Conn.put_req_header("x-cyfr-signature", "sha256=" <> signature)
     |> post("/hooks/" <> slug, body)
+    |> sent()
   end
 
   # The delivery was accepted and its run ended.
@@ -682,15 +696,15 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     true
   end
 
-  # Whether a page shows `text`, asserted: a page carries its signed
-  # sessions, which a failing match or call would print, so only the
-  # answer is compared.
   # A `live/2` answer as a shape that holds no page: a page carries its
   # signed session, which a failing assertion must not print.
   defp mounted({:ok, _view, _html}), do: :mounted
   defp mounted({:error, {kind, %{to: to}}}), do: {kind, to}
   defp mounted(_other), do: :other
 
+  # Whether a page shows `text`, asserted: a page carries its signed
+  # sessions, which a failing match or call would print, so only the
+  # answer is compared.
   defp shown!(html, text, expected) do
     shown = String.contains?(html, text)
     assert shown == expected
@@ -711,7 +725,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   defp actor(instance), do: Prima.Actor.in_athanor(instance, Sanctum.TestContext.athanor_id())
 
   defp download(side, session, path),
-    do: side |> page_conn(session) |> get(athanor_path("/files/download/" <> path))
+    do: side |> page_conn(session) |> get(athanor_path("/files/download/" <> path)) |> sent()
 
   defp athanor_path(path) do
     {:ok, athanor} =
@@ -794,12 +808,15 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   # B's own record of a request it judged: the admission decision and the
   # MCP call it logged. A request at B writes them, refused or not, so they
   # are left out of B's file's digest and asserted on instead
-  # (`unchanged!/2`): no new row of them is of a request A judged, by its
-  # request id. (A person's id is no witness here: B holds A's ids.)
+  # (`unchanged!/3`). (A person's id is no witness here: B holds A's ids.)
   @records %{"decision_logs" => Arca.Schemas.DecisionLog, "mcp_logs" => Arca.Schemas.McpLog}
 
-  defp snapshot(instance),
-    do: {Instances.file_digest(instance, Map.keys(@records)), records(instance)}
+  # B's file as a whole and its records, at the start of a window; the
+  # requests sent to B before it are no longer the window's.
+  defp snapshot(instance) do
+    _earlier = sent_to_b()
+    {Instances.file_digest(instance, Map.keys(@records)), records(instance)}
+  end
 
   defp records(instance) do
     Arca.Instance.bind(instance, fn ->
@@ -810,18 +827,77 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   end
 
   # Nothing of `instance`'s file moved since `snapshot/1` but its own
-  # record of the requests it judged, none of them a request of A's.
-  defp unchanged!(instance, {digest, records}) do
+  # records of the requests it judged. By default (`:sent`) each new
+  # record is of a request the case sent to B since then (`sent/1`), so a
+  # record of A's request written in B fails it. With `:pages`, for a
+  # window whose records come from B's LiveView, whose request ids the
+  # test does not see, none is of a request A recorded.
+  defp unchanged!(instance, {digest, records}, mode \\ :sent) do
     assert Instances.changed(digest, Instances.file_digest(instance, Map.keys(@records))) == []
-
-    of_a = MapSet.new(records(Instances.a()), &elem(&1, 2))
+    new = for {_schema, _id, request_id} <- MapSet.difference(records(instance), records), do: request_id
 
     crossed =
-      for {_schema, _id, request_id} <- MapSet.difference(records(instance), records),
-          MapSet.member?(of_a, request_id),
-          do: request_id
+      case mode do
+        :sent ->
+          sent = sent_to_b()
+          Enum.reject(new, &MapSet.member?(sent, &1))
+
+        :pages ->
+          of_a = MapSet.new(records(Instances.a()), &elem(&1, 2))
+          Enum.filter(new, &MapSet.member?(of_a, &1))
+      end
 
     assert crossed == []
+  end
+
+  # `conn`, its request id kept for `unchanged!/3` when it was B's.
+  defp sent(%Plug.Conn{} = conn) do
+    case {conn.host == Instances.host(:b), conn.assigns[:request_id]} do
+      {true, id} when is_binary(id) -> send(self(), {:sent_to_b, id})
+      _a_or_none -> :ok
+    end
+
+    conn
+  end
+
+  # The request ids `sent/1` kept since it was last asked, taken.
+  defp sent_to_b(ids \\ MapSet.new()) do
+    receive do
+      {:sent_to_b, id} -> sent_to_b(MapSet.put(ids, id))
+    after
+      0 -> ids
+    end
+  end
+
+  # The test athanor marked provisioned in `instance`'s file.
+  defp provisioned!(instance) do
+    id = Sanctum.TestContext.athanor_id()
+
+    {1, _} =
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.update_all(from(a in Arca.Schemas.Athanor, where: a.id == ^id),
+          set: [provisioned_at: DateTime.utc_now()]
+        )
+      end)
+
+    :ok
+  end
+
+  # `instance`'s storage root on disk.
+  defp storage_root(instance) do
+    {:ok, %Arca.Instance.Target{storage: {:local, root}}} = Arca.Instance.target(instance)
+    root
+  end
+
+  # Every file under `instance`'s storage root, by path, with a digest of
+  # its bytes.
+  defp storage_tree(instance) do
+    root = storage_root(instance)
+
+    for path <- Path.wildcard(Path.join(root, "**"), match_dot: true),
+        File.regular?(path),
+        into: %{},
+        do: {Path.relative_to(path, root), :crypto.hash(:sha256, File.read!(path))}
   end
 
   # The test athanor's owner an administrator of `instance`.
@@ -845,7 +921,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   defp cookie(instance, token), do: %{@session_key => token, "instance" => instance.id}
 
   defp at_console(side, session) do
-    build_conn() |> at(side) |> init_test_session(session) |> get("/")
+    build_conn() |> at(side) |> init_test_session(session) |> get("/") |> sent()
   end
 
   # The settings tool called over MCP at `side` with `token`'s bearer.
@@ -862,6 +938,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
         "method" => "tools/call",
         "params" => %{"name" => "settings", "arguments" => arguments}
       })
+      |> sent()
 
     case conn.status do
       200 -> tool_answer(Jason.decode!(conn.resp_body))
