@@ -116,7 +116,33 @@ defmodule Cyfr.MixProject do
           sanctum: :permanent,
           cyfr: :permanent
         ]
+      ],
+      # The hosting application, source available (FSL-1.1-Apache-2.0,
+      # `apps/enterprise`): many CYFRs in one BEAM. Its provider runs after
+      # `config/runtime.exs` and installs the hosting resolver, the data
+      # root and the host's storage (`Enterprise.Hosting.ConfigProvider`).
+      # The ordinary build's tree holds no `apps/enterprise`, and Mix skips
+      # an umbrella app that is absent.
+      cyfr_enterprise: [
+        applications: [
+          prima: :permanent,
+          arca: :permanent,
+          sanctum: :permanent,
+          cyfr: :permanent,
+          enterprise: :permanent
+        ],
+        config_providers: [{Enterprise.Hosting.ConfigProvider, []}],
+        steps: [:assemble, &licence_notices/1]
       ]
     ]
+  end
+
+  # Both licences' notices beside the release that carries code under each
+  # (`LICENSE`, `FAIR_SOURCE.md` and the texts in `LICENSES/`), as the
+  # image's last stage copies them beside the ordinary release.
+  defp licence_notices(%Mix.Release{path: path} = release) do
+    for file <- ["LICENSE", "FAIR_SOURCE.md"], do: File.cp!(file, Path.join(path, file))
+    File.cp_r!("LICENSES", Path.join(path, "LICENSES"))
+    release
   end
 end
