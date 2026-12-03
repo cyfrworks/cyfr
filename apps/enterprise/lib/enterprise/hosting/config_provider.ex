@@ -16,10 +16,9 @@ defmodule Enterprise.Hosting.ConfigProvider do
       (`Cyfr.RuntimeConfig.resolve_storage/1`): the host's bucket, under
       which each hosted CYFR has a prefix of its own.
 
-  A setting it refuses stops the boot with the core's sentence, which
-  names the setting and the rule it breaks, every value the sentence
-  quotes replaced by `"…"`: a value is never printed, since the S3
-  settings hold a secret key.
+  A setting it refuses stops the boot with the core's sentence as the
+  ordinary release raises it, which names the setting and the rule it
+  breaks and never quotes the S3 secret key.
 
   Options: `:getenv`, the environment's reader (default
   `System.get_env/1`).
@@ -34,8 +33,8 @@ defmodule Enterprise.Hosting.ConfigProvider do
   def load(config, opts) do
     getenv = Keyword.get(opts, :getenv, &System.get_env/1)
 
-    paths = resolved!(Cyfr.RuntimeConfig.resolve_paths(getenv), getenv)
-    storage = resolved!(Cyfr.RuntimeConfig.resolve_storage(getenv), getenv)
+    paths = resolved!(Cyfr.RuntimeConfig.resolve_paths(getenv))
+    storage = resolved!(Cyfr.RuntimeConfig.resolve_storage(getenv))
 
     Config.Reader.merge(config,
       cyfr: [instance_resolver: Enterprise.Hosting.Resolver],
@@ -43,28 +42,8 @@ defmodule Enterprise.Hosting.ConfigProvider do
     )
   end
 
-  defp resolved!({:ok, value}, _getenv), do: value
+  defp resolved!({:ok, value}), do: value
 
-  # The core's sentence names the setting and its rule, and may quote the
-  # value it refused, as `inspect/1` spells it: each setting it names has
-  # its value's quoted spellings, as set, trimmed and lowercased, replaced.
-  defp resolved!({:error, sentence}, getenv) do
-    redacted =
-      ~r/CYFR_[A-Z0-9_]+/
-      |> Regex.scan(sentence)
-      |> List.flatten()
-      |> Enum.uniq()
-      |> Enum.flat_map(&quoted(getenv.(&1)))
-      |> Enum.sort_by(&(-String.length(&1)))
-      |> Enum.reduce(sentence, &String.replace(&2, &1, ~s("…")))
-
-    raise "[Enterprise] FATAL: the hosting release refuses its configuration: " <> redacted
-  end
-
-  defp quoted(nil), do: []
-
-  defp quoted(value) do
-    trimmed = String.trim(value)
-    Enum.uniq(for spelling <- [value, trimmed, String.downcase(trimmed)], do: inspect(spelling))
-  end
+  defp resolved!({:error, sentence}),
+    do: raise("[Enterprise] FATAL: the hosting release refuses its configuration: " <> sentence)
 end
