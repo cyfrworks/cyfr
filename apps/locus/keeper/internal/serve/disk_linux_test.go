@@ -237,7 +237,7 @@ func TestAHomeOnOneDiskIsRefusedToAnother(t *testing.T) {
 	}
 	measured, listed := owned()
 	if measured["type"] != protocol.TypeHomeMeasured || measured["bytes"].(float64) < 1<<16 ||
-		!reflect.DeepEqual(listed["ids"], []any{made.Home}) {
+		!reflect.DeepEqual(listed["homes"], []any{map[string]any{"home": made.Home, "athanor": made.Athanor}}) {
 		t.Fatalf("the home's own measure %v and the list %v", measured, listed)
 	}
 	before := k.keptState(t)
@@ -1005,7 +1005,7 @@ func TestAKeeperKilledBetweenRecordAndFolderLeavesAHomeItSettles(t *testing.T) {
 	}
 	restart()
 	list := k.homeRequest(t, protocol.TypeHomeList, "l", "", 0)
-	if ids, _ := json.Marshal(list["ids"]); string(ids) != `["vlt_gone","vlt_made"]` {
+	if homes, _ := json.Marshal(list["homes"]); string(homes) != `[{"athanor":"ath_vlt_gone","home":"vlt_gone"},{"athanor":"ath_killed","home":"vlt_made"}]` {
 		t.Fatalf("home_list after the keeper's death: %v", list)
 	}
 	if fresh := k.homeRequest(t, protocol.TypeHomeMake, "fresh", k.keptPath("vlt_fresh"), testKeptFirst+2); fresh["type"] != protocol.TypeHomeMade {

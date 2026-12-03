@@ -488,7 +488,7 @@ defmodule Arca.McpServerStorage do
   """
   @spec standing(Prima.Instance.t(), [String.t()]) ::
           {:ok, [String.t()]} | {:error, :database_error | :instance_closed}
-  # arca:unscoped-ok a box names its kept homes by row id alone, across the file's athanors, and the sweep is answered no more than which of those ids still keep a home.
+  # arca:unscoped-ok the sweep asks by row id alone, across the file's athanors: an id is one row, and a kept row in any athanor spares its folder.
   def standing(%Prima.Instance{} = instance, ids) when is_list(ids) do
     Arca.Repo.Errors.on_file(instance, "Arca.McpServerStorage.standing", fn ->
       {:ok,

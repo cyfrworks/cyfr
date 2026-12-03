@@ -356,8 +356,9 @@ func TestAKeptHomeTakesTheLowestFreeUID(t *testing.T) {
 		t.Fatalf("home_make on the disk of a retired home: %v", made)
 	}
 	list := k.homeRequest(t, protocol.TypeHomeList, "l", "", 0)
-	if ids, _ := json.Marshal(list["ids"]); list["type"] != protocol.TypeHomes || list["next"] != nil ||
-		string(ids) != `["vlt_back","vlt_n39102","vlt_n39104","vlt_second"]` {
+	if homes, _ := json.Marshal(list["homes"]); list["type"] != protocol.TypeHomes || list["next"] != nil ||
+		string(homes) != `[{"athanor":"ath_vlt_n39103","home":"vlt_back"},{"athanor":"ath_vlt_n39102","home":"vlt_n39102"},`+
+			`{"athanor":"ath_vlt_n39104","home":"vlt_n39104"},{"athanor":"ath_vlt_n39103","home":"vlt_second"}]` {
 		t.Fatalf("home_list: %v", list)
 	}
 	if info, err := os.Lstat(old); err != nil || info.Sys().(*syscall.Stat_t).Uid != testKeptFirst {
