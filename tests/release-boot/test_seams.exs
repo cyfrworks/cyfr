@@ -139,14 +139,12 @@ try do
 
   check.(Arca.WriteTurn.enabled?(), "read :write_turn: its writers take no turns")
 
-  if Arca.Repo.__adapter__() == Ecto.Adapters.SQLite3 do
-    turn =
-      Arca.Instance.bind(instance, fn ->
-        Arca.Repo.locking_transaction(fn -> Arca.WriteTurn.holding?() end, write_turn: :audit)
-      end)
+  turn =
+    Arca.Instance.bind(instance, fn ->
+      Arca.Repo.locking_transaction(fn -> Arca.WriteTurn.holding?() end, write_turn: :audit)
+    end)
 
-    check.(turn == {:ok, true}, "wrote without a write turn: #{inspect(turn)}")
-  end
+  check.(turn == {:ok, true}, "wrote without a write turn: #{inspect(turn)}")
 
   check.(Arca.DecisionLog.budget_ms() == 500, "read :decision_log_budget_ms")
 

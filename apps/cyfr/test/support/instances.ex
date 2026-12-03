@@ -135,7 +135,7 @@ defmodule Cyfr.Test.Instances do
         :ok
     end
 
-    if folder, do: File.rm_rf!(folder)
+    if folder, do: Arca.Test.StoppedOpening.remove_folder!(folder)
     :ok
   end
 

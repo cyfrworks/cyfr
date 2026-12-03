@@ -423,7 +423,7 @@ defmodule Arca.JobClaimsTest do
         "arca-claims-b-" <> Integer.to_string(System.unique_integer([:positive]))
       )
 
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> Arca.Test.StoppedOpening.remove_folder!(root) end)
     b = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
 
     target = %Arca.Instance.Target{
