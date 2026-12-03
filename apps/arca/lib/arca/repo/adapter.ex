@@ -38,11 +38,17 @@ defmodule Arca.Repo.Adapter do
     end
   end
 
-  for {name, arity} <- @sqlite.__info__(:functions), name != :init do
+  for {name, arity} <- @sqlite.__info__(:functions), name not in [:init, :rollback] do
     args = Macro.generate_arguments(arity, __MODULE__)
     if {name, arity} in @callbacks, do: @impl(true), else: @doc(false)
     defdelegate unquote(name)(unquote_splicing(args)), to: @sqlite
   end
+
+  # It never returns: it throws to the transaction it ends, as the
+  # callback says.
+  @impl Ecto.Adapter.Transaction
+  @spec rollback(Ecto.Adapter.adapter_meta(), term()) :: no_return()
+  defdelegate rollback(adapter_meta, value), to: @sqlite
 
   @impl Ecto.Adapter
   def init(config) do
