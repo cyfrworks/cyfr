@@ -27,8 +27,8 @@ defmodule Opus.TwoCyfrsTest do
 
   setup %{b: b} do
     Arca.Cache.init()
-    _owners = Instances.checkout!()
-    {:ok, a: Instances.a(), b: b}
+    owners = Instances.checkout!()
+    {:ok, a: Instances.a(), b: b, owners: owners}
   end
 
   # A process holding `value` under `id` in `registry`, as a run's own
@@ -295,8 +295,20 @@ defmodule Opus.TwoCyfrsTest do
   end
 
   describe "the scheduler" do
-    setup %{a: a, b: b} do
+    setup %{a: a, b: b, owners: owners} = context do
       Prima.Test.Env.put_app_env(:cyfr, :cron_scheduler_enabled, true)
+
+      # Checked once the stop below has run, before the owners go.
+      if context[:runs_checked],
+        do: on_exit(fn -> assert Task.Supervisor.children(Opus.Schedules.TaskSupervisor) == [] end)
+
+      # A run a case's scheduler starts, a recovery's re-run among them, and
+      # the work that run starts (a provisioning fill), are stopped before
+      # the CYFRs' owners go: this file checks the owners out itself
+      # (`Cyfr.Test.Instances.checkout!/1`), and no sandbox of the test's
+      # stops what it leaves. The scheduler itself, the test's own child,
+      # has stopped before this runs, so it starts nothing after.
+      Cyfr.Test.Sandbox.stop_work_on_exit(Map.values(owners))
 
       # Both openings act here, so a pass walks each of them.
       assert {:ok, _activation} = Arca.ControlPlane.owner(a)
@@ -461,15 +473,13 @@ defmodule Opus.TwoCyfrsTest do
       assert is_integer(Process.read_timer(current))
     end
 
-    # B's scheduler holds a run in flight of occurrence X; A's own X was
-    # claimed by an opening long gone and never invoked.
-    @tag capture_log: true
-    test "a run in flight of the other CYFR's occurrence leaves this CYFR's of the same id to its pass",
-         %{a: a, b: b, schedule: schedule, scheduler: scheduler} do
+    # An occurrence of `schedule` in `instance`'s file, claimed by an
+    # opening long gone and never invoked: a recovery pass re-runs it.
+    defp abandoned!(instance, schedule) do
       occurrence = "occ_two_cyfrs_#{System.unique_integer([:positive])}"
 
-      Arca.Instance.bind(a, fn ->
-        {:ok, row} = CronSchedule.get_for_daemon(a, schedule)
+      Arca.Instance.bind(instance, fn ->
+        {:ok, row} = CronSchedule.get_for_daemon(instance, schedule)
 
         Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
           id: occurrence,
@@ -481,6 +491,16 @@ defmodule Opus.TwoCyfrsTest do
           claimed_at: Arca.ServerMetaStorage.now!()
         })
       end)
+
+      occurrence
+    end
+
+    # B's scheduler holds a run in flight of occurrence X; A's own X was
+    # claimed by an opening long gone and never invoked.
+    @tag capture_log: true
+    test "a run in flight of the other CYFR's occurrence leaves this CYFR's of the same id to its pass",
+         %{a: a, b: b, schedule: schedule, scheduler: scheduler} do
+      occurrence = abandoned!(a, schedule)
 
       in_b = %{
         schedule_id: schedule,
@@ -503,6 +523,38 @@ defmodule Opus.TwoCyfrsTest do
                Arca.Instance.bind(a, fn ->
                  Arca.Repo.get!(Arca.Schemas.ScheduleOccurrence, occurrence)
                end)
+    end
+
+    # The re-run of A's abandoned occurrence is held as it fires, inside its
+    # own process, and never let go: it is still running when the case ends.
+    @tag capture_log: true
+    @tag :runs_checked
+    test "a re-run still running as its case ends is stopped before the CYFRs' owners go",
+         %{a: a, schedule: schedule, scheduler: scheduler} do
+      occurrence = abandoned!(a, schedule)
+      test = self()
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :schedules, :fired],
+          fn _event, _measurements, metadata, _config ->
+            if metadata.occurrence_id == occurrence do
+              send(test, {:held, self()})
+              receive do: (:never -> :ok)
+            end
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      :sys.replace_state(scheduler, &%{&1 | recovery_for: MapSet.new([a.id])})
+      send(scheduler, :recover_occurrences)
+
+      assert_receive {:held, run}, 10_000
+      assert run in Task.Supervisor.children(Opus.Schedules.TaskSupervisor)
     end
 
     # B's started occurrence X was first seen lapsed long ago; A's X of the
