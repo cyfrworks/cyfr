@@ -498,6 +498,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
 
     test "of a wrong schema is refused at its opening while A and B serve", %{c: c} do
       serving!(c)
+
       Instances.sql!(c.database, "UPDATE server_meta SET value = 'other' WHERE key = ?1", [
         Arca.SchemaFingerprint.key()
       ])
@@ -835,7 +836,10 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   # test does not see, none is of a request A recorded.
   defp unchanged!(instance, {digest, records}, mode \\ :sent) do
     assert Instances.changed(digest, Instances.file_digest(instance, Map.keys(@records))) == []
-    new = for {_schema, _id, request_id} <- MapSet.difference(records(instance), records), do: request_id
+
+    new =
+      for {_schema, _id, request_id} <- MapSet.difference(records(instance), records),
+          do: request_id
 
     crossed =
       case mode do
