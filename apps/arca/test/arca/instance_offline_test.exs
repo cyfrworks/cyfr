@@ -100,6 +100,22 @@ defmodule Arca.Instance.OfflineTest do
       assert refusal in [:exists, :unbuilt] or match?({:half_made, _sentence}, refusal)
       assert recorded_id(target) == {:ok, made}
     end
+
+    test "many fresh files made at once are each built", %{dir: dir} do
+      made =
+        1..16
+        |> Enum.map(fn n ->
+          id = Prima.Instance.new_id()
+          target = %Target{database: Path.join([dir, "#{n}", "cyfr.db"]), storage: {:local, dir}}
+          Task.async(fn -> {target, id, Offline.create(target, id)} end)
+        end)
+        |> Task.await_many(60_000)
+
+      for {target, id, answer} <- made do
+        assert answer == :ok
+        assert recorded_id(target) == {:ok, id}
+      end
+    end
   end
 
   describe "with_file/3" do
