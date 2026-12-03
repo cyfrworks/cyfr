@@ -342,7 +342,6 @@ defmodule Opus.Programs.Box do
       :root,
       :control_key,
       :seal_key,
-      :cyfr_boot,
       :boot,
       :generation,
       :host_state,
@@ -570,7 +569,6 @@ defmodule Opus.Programs.Box do
         root: root,
         control_key: LocusBackends.control_key(root),
         seal_key: LocusBackends.seal_key(root),
-        cyfr_boot: Prima.Boot.id(),
         generation: generation,
         host_state: host_state,
         disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
@@ -1374,7 +1372,7 @@ defmodule Opus.Programs.Box do
     %{
       kind: kind,
       url: state.url,
-      cyfr_boot: state.cyfr_boot,
+      cyfr_boot: Prima.Boot.id(),
       boot: state.boot,
       generation: state.generation,
       seq: System.unique_integer([:monotonic, :positive]),
@@ -1383,7 +1381,7 @@ defmodule Opus.Programs.Box do
   end
 
   defp prepare({:hello}, state) do
-    body = %{type: :hello, g: state.generation, cyfr_boot: state.cyfr_boot}
+    body = %{type: :hello, g: state.generation, cyfr_boot: Prima.Boot.id()}
     {:send, state |> base_spec(:hello) |> Map.merge(%{boot: "-", body: body})}
   end
 
