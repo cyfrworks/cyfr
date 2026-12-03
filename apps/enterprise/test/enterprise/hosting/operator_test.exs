@@ -48,9 +48,13 @@ defmodule Enterprise.Hosting.OperatorTest do
   defp logged(fun),
     do: Prima.Test.Env.with_logger([level: :debug], fn -> with_log([level: :debug], fun) end)
 
-  # Whether any of `secrets` appears in `text`: answered as a boolean, so a
-  # failing assertion prints no secret.
-  defp leaks?(text, secrets), do: Enum.any?(secrets, &String.contains?(text, &1))
+  # The lines of `text` that hold any of `secrets`, each secret masked, so
+  # a failing assertion shows where a secret went and never the secret.
+  defp leaks(text, secrets) do
+    for line <- String.split(text, "\n"), Enum.any?(secrets, &String.contains?(line, &1)) do
+      Enum.reduce(secrets, line, &String.replace(&2, &1, "<secret>"))
+    end
+  end
 
   defp keys(id) do
     json = File.read!(Path.join(secrets(id), "keyring.json")) |> Jason.decode!()
@@ -90,8 +94,7 @@ defmodule Enterprise.Hosting.OperatorTest do
       assert byte_size(key) == 32
       assert File.dir?(Layout.places(id).storage)
 
-      leaked = leaks?(log, [token | keys(id)])
-      refute leaked
+      assert leaks(log, [token | keys(id)]) == []
     end
 
     test "opens the CYFR it makes unless asked not to, and the link admits there" do
@@ -210,8 +213,7 @@ defmodule Enterprise.Hosting.OperatorTest do
         end)
 
       assert tokens |> Enum.map(&digest/1) |> Enum.uniq() |> length() == 3
-      leaked = leaks?(log, tokens ++ keys(id))
-      refute leaked
+      assert leaks(log, tokens ++ keys(id)) == []
     end
 
     test "is refused for a CYFR being made or removed, and names no token" do
