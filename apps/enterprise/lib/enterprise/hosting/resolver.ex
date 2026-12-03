@@ -86,8 +86,11 @@ defmodule Enterprise.Hosting.Resolver do
 
       path ->
         case Index.rows_from_file(path) do
-          {:ok, rows} -> Enum.flat_map(rows, &held_row/1)
-          {:error, reason} -> raise "the hosting index cannot be read: #{inspect(reason)}"
+          {:ok, rows} ->
+            Enum.flat_map(rows, &held_row/1)
+
+          {:error, reason} ->
+            raise "the hosting index cannot be read: #{Prima.LoggerContext.shape(reason)}"
         end
     end
   end
