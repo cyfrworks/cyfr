@@ -1258,6 +1258,7 @@ Each part of CYFR has one name, and the name is its directory, its binary or ima
 | Prism | the screen: the console | `apps/cyfr/lib/prism`, `apps/cyfr/lib/prism_web` | the `cyfr` release | — | — | — | — | `[Prism…]` |
 | Codex | the CLI | `apps/codex` | the `cyfr` binary | — | — | — | — | — |
 | Locus | where untrusted things run: the roles runtime (WASM), builds and programs, under the keeper `cyfr-locus` | `apps/locus` | the keeper binary `cyfr-locus`, which runs every role, image `cyfr-locus` | `locus`, `locus-guard` | `LOCUS_RUNTIME_`, `LOCUS_BUILDS_`, `LOCUS_BACKENDS_`, `LOCUS_LOG_`, `KEEPER_`, `RUNTIME_`, `CYFR_LOCUS_RUNTIME_`, `CYFR_LOCUS_BUILDS_`, `CYFR_LOCUS_BACKENDS_` | `cyfr-locus/v1`, with its `runtime`, `builds` and `backends` services, each under a key of its own | — | `[Locus…]`, `[cyfr-locus]` |
+| Enterprise | the hosting application, source available (Fair Source, FSL-1.1-Apache-2.0): many CYFRs in one BEAM, each in a file and folders of its own, listed in the host's index, opened on a request or a due time and closed when idle | `apps/enterprise` | the `cyfr_enterprise` release | — | — | — | — | `[Enterprise…]` |
 | provider | the implementation of a tool's operations, `<Name>.Provider` or `<Name>.Providers.<Tool>`; its service label is its part's name | — | — | — | — | — | — | — |
 | facade | a part's own module, the one entry the parts above it call | — | — | — | — | — | — | — |
 | port | one of four behaviours a lower part declares and a higher one implements, installed at boot | — | — | — | — | — | — | — |
