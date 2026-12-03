@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+# arca:bypass-ok=D — entire module: the host's state folder is the host's
+# own, outside every athanor's tree and every adapter.
 defmodule Cyfr.HostState do
   @moduledoc """
   The host's state: a folder the host's configuration names
