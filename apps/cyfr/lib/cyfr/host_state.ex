@@ -132,7 +132,7 @@ defmodule Cyfr.HostState do
   defp ledger_file(root, athanor) do
     case Wire.decode(athanor) do
       {:ok, {instance_id, _local}} ->
-        digest = Base.encode16(:crypto.hash(:sha256, athanor), case: :lower)
+        digest = Prima.Digest.sha256_hex(athanor)
         {:ok, Path.join([root | @ledger] ++ [instance_id, digest])}
 
       :error ->

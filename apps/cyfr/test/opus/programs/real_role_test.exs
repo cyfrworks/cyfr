@@ -294,7 +294,10 @@ defmodule Opus.Programs.RealRoleTest do
   end
 
   @tag skip:
-         "the sweep does not retire a kept folder whose retire at its row's deletion never landed: it names no athanor the keeper accepts"
+         "the sweep does not retire a kept folder whose retire at its row's deletion never landed: it names no athanor the keeper accepts",
+       owner: "moonmoon69",
+       expires: "2026-12-17",
+       covered_by: "apps/cyfr/test/opus/programs_mounts_test.exs"
   test "the sweep retires a kept folder whose row went with no word of it, and leaves the neighbour's of the same local id",
        ctx do
     %{a: a, b: b, url: url, host_state: host_state} = ctx
