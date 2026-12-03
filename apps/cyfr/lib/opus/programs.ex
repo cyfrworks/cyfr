@@ -498,6 +498,30 @@ defmodule Opus.Programs do
   end
 
   @doc """
+  The operator's retirement of one disk of the host's athanor ledger
+  (`Cyfr.HostState.athanors/2`): `athanor` as the ledger holds it, an
+  athanor as the backends service is sent it. The controller's own
+  authority over its workers, under the operator's command, used by the
+  removal of a whole CYFR: no person, archive or confirmation is read,
+  and the CYFR's file need not be open or readable. Sent once for each
+  ask, as `remove_disk/2`'s is, and never again by the box itself.
+
+  Answers `:ok` once the service answered the disk `removed` and its
+  ledger entry is deleted; `{:error, :removing}` while the service is
+  still removing it (it goes on, and asking again answers `:ok` once it
+  is done); `{:error, :ledger_unwritten}` for a removed disk whose entry
+  could not be deleted; otherwise the box's refusal, the outcome unknown.
+  Only `:ok` forgets the entry.
+  """
+  @spec retire_disk(String.t()) :: :ok | {:error, term()}
+  def retire_disk(athanor) when is_binary(athanor) do
+    case Prima.Instance.Wire.decode(athanor) do
+      {:ok, _named} -> call(@local, {:retire_disk, athanor}, Box.disk_call_timeout_ms())
+      :error -> {:error, :not_an_athanor}
+    end
+  end
+
+  @doc """
   The answer to a removal of the disk of the person `name` (`@name`, or
   nil) whose outcome is unknown: sent, and no answer said what became of
   the disk. It is `mcp_servers.remove_disk`'s, and a page's whose call
