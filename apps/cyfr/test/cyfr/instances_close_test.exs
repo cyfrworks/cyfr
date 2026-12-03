@@ -1074,11 +1074,10 @@ defmodule Cyfr.InstancesCloseTest do
   # ── phase 2 ──────────────────────────────────────────────────────────
 
   describe "a failure after the close committed" do
-    test "ends the opening; a request during it is served by the next opening, under a new " <>
-           "activation",
+    test "ends the opening for good: no opening of A is started again, and an open of its " <>
+           "description opens it under a new activation",
          %{a: a} = ctx do
       test = self()
-      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
       watch_closed!(a.id)
 
       Participant.plan!(a, %{
@@ -1099,6 +1098,57 @@ defmodule Cyfr.InstancesCloseTest do
       assert Gate.state(a) == :closed
       assert Instances.fetch(a.id) == :error
       b_serves!(ctx)
+
+      {:ok, opener, _footprint} = Openings.lookup({:owner, a.id})
+      opener_ref = Process.monitor(opener)
+      go(owner, :close)
+
+      assert {:error, {:failed, :close, {Participant, _raised}}} = Task.await(closing, 15_000)
+
+      assert_receive {:DOWN, ^opener_ref, :process, ^opener,
+                      {:shutdown, {:close_failed, :close, _reason}}},
+                     5_000
+
+      assert_receive {:closed_seen, ^a, _lookup}, 5_000
+
+      # The supervisor restarts a child in the same step that removes the
+      # exited one, so once the exited owner is gone from its children a
+      # restart would already be there.
+      Wait.wait_until(
+        fn ->
+          not Enum.any?(
+            DynamicSupervisor.which_children(Instances.Supervisor),
+            &match?({_id, ^opener, _type, _modules}, &1)
+          )
+        end,
+        5_000,
+        "the exited owner leaving the supervisor"
+      )
+
+      assert Openings.lookup({:owner, a.id}) == :error
+      assert Instances.fetch(a.id) == :error
+      assert {:error, :closed} = Gate.admit(a)
+      b_serves!(ctx)
+
+      assert {:ok, next} = Instances.open(ctx.a_description)
+      assert next.id == a.id
+      refute next.activation == a.activation
+      serves!(next)
+      b_serves!(ctx)
+    end
+
+    test "a request that arrives during it is served by the next opening, under a new " <>
+           "activation",
+         %{a: a} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      watch_closed!(a.id)
+
+      Participant.plan!(a, %{
+        close: pause(:close, fn -> raise "this participant could not close" end)
+      })
+
+      closing = Task.async(fn -> Instances.close(a.id, :idle, fn _state -> :ok end) end)
+      owner = paused!(:close)
 
       # A request arrives during phase 2 and waits for the next opening.
       request = Task.async(fn -> request!(:a) end)

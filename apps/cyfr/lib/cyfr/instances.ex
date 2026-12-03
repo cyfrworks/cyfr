@@ -68,8 +68,9 @@ defmodule Cyfr.Instances do
   close. Answers that wake time once the opening has ended, `:busy` while
   it has work it cannot end or wait out, `:not_open` when no opening of
   `id` is open, or `{:failed, step, reason}`: before the commit the
-  CYFR serves on as before; after it the opening ended all the same and
-  the next one is under way (`Cyfr.Instances.Owner`, "The close").
+  CYFR serves on as before; after it the opening ended all the same, and
+  the next request or its due time opens it (`Cyfr.Instances.Owner`, "The
+  close").
   """
   @spec close(Instance.id(), :idle | :operator, Owner.persist()) ::
           {:ok, DateTime.t()} | {:error, :busy | :not_open | {:failed, atom(), term()}}

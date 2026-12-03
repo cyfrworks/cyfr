@@ -77,8 +77,9 @@ defmodule Cyfr.Instances.Owner do
   published. The owner then exits `{:shutdown, :closed}` and is not
   started again: the next request or the stored wake time opens the CYFR
   anew. A failure in phase 2 ends the opening all the same, and the owner
-  exits so that its supervisor opens the CYFR again at once, under a new
-  activation.
+  exits `{:shutdown, {:close_failed, step, reason}}`, not started again
+  either: `persist` has stored the CYFR as resting, so the next request or
+  its due time opens it anew, under a new activation.
 
   ## The end
 
@@ -240,7 +241,7 @@ defmodule Cyfr.Instances.Owner do
   # second phase, or its opening ended. A caller that joined it asks
   # again, and meets the next opening.
   defp ended?({:shutdown, :closed}), do: true
-  defp ended?({:close_failed, _step, _reason}), do: true
+  defp ended?({:shutdown, {:close_failed, _step, _reason}}), do: true
   defp ended?({:ended, _reason}), do: true
   defp ended?(_reason), do: false
 
@@ -299,11 +300,11 @@ defmodule Cyfr.Instances.Owner do
           {:failed, step, reason} ->
             Logger.error(
               "[Cyfr.Instances] the close of #{instance.id} failed at #{step} after it " <>
-                "committed (#{Prima.LogFilter.inspect_reason(reason)}); it opens again under " <>
-                "a new activation"
+                "committed (#{Prima.LogFilter.inspect_reason(reason)}); the next request or " <>
+                "its due time opens it under a new activation"
             )
 
-            {:stop, {:close_failed, step, reason}, {:error, {:failed, step, reason}},
+            {:stop, {:shutdown, {:close_failed, step, reason}}, {:error, {:failed, step, reason}},
              %{state | opening: nil}}
         end
 
