@@ -1998,7 +1998,7 @@ defmodule Cyfr.InstancesCloseTest do
   describe "A's program server" do
     # The owner's idle period, the box's and the service's alike: no call
     # within it ends the program's session.
-    @idle_ms 1_000
+    @idle_ms 2_000
 
     test "holds a ticket while its session is live and gives it back once the session ended " <>
            "idle: an idle close of A answers :busy, then passes; a call takes the ticket again",
