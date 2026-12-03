@@ -80,9 +80,10 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     _person = Instances.owner!(b)
 
     # The test athanor provisioned in each file, so no request starts its
-    # fill (`Sanctum.Provisioning.start_provisioning/1`): a fill does not
-    # wait for its request and would outlive the case, writing into B's
-    # folder and file under whichever test holds them next.
+    # fill (`Sanctum.Provisioning.start_provisioning/1`): a webhook's run
+    # here would start one that no case waits for, cut short by the stop of
+    # the test's work (`Cyfr.Test.Instances.checkout!/1`) at whatever point
+    # it reached.
     for instance <- [a, b], do: provisioned!(instance)
     %{a: a, b: b}
   end
@@ -136,7 +137,6 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
 
       render_hook(login_a, "account_answer", %{"answer" => answer})
       assert {"/auth/passkey/complete/" <> _ticket, _flash} = assert_redirect(login_a, 5_000)
-      settled!()
     end
   end
 
@@ -869,26 +869,6 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     after
       0 -> ids
     end
-  end
-
-  # No athanor of A's or B's is being filled. Each person admitted here
-  # asks for their own athanor's fill; its local half runs in the request
-  # and fails there in a suite with no seed bundle, starting nothing more,
-  # but a fill that did go on would outlive the case and write into B's
-  # folder and file under the next test.
-  defp settled! do
-    Prima.Test.Wait.wait_until(fn -> filling() == [] end, 5_000, "no athanor of A or B filling")
-  end
-
-  defp filling do
-    for instance <- [Instances.a(), Instances.b()],
-        id <-
-          Arca.Instance.bind(instance, fn ->
-            Arca.Repo.all(from(a in Arca.Schemas.Athanor, select: a.id))
-          end),
-        ctx = %{Sanctum.TestContext.local() | instance: instance, athanor_id: id},
-        Sanctum.Provisioning.status(ctx) == :filling,
-        do: id
   end
 
   # The test athanor marked provisioned in `instance`'s file.
