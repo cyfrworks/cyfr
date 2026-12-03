@@ -6,16 +6,35 @@ defmodule Cyfr.RetentionScheduler do
   Periodic retention cleanup of each open CYFR, run by one opening of a
   CYFR at a time.
 
-  Each tick asks for the CYFR's `retention` claim
-  (`Arca.JobClaims`, key `"instance"`) and, holding it, runs one cycle: every
+  A cycle asks for the CYFR's `retention` claim
+  (`Arca.JobClaims`, key `"instance"`) and, holding it, runs every
   kind in `Arca.Retention.kinds/0` inside every active athanor, each
   under its own settings, plus the declared sweeps below — among them the
   host's own decisions, the ones made before any tenant was resolved,
   purged past the `decision_retention_days` platform setting, and its
-  record of who used what, past `memory_retention_days`. The tick
-  repeats every 6 hours to prevent unbounded storage growth. Every step
+  record of who used what, past `memory_retention_days`. Every step
   runs behind one crash barrier: a fault in one is logged and the cycle
   moves on.
+
+  ## When a cycle runs
+
+  Each opening of a CYFR runs one as it opens (`:opened` on the host
+  topic `Cyfr.Bus.instances/0`), and every 6 hours after, while it stays
+  open, a tick runs one for each open CYFR; this process's own start
+  runs one for each CYFR already open. Each cycle runs in a task of its
+  own, linked to this process, so one CYFR's cycle never waits on
+  another's and a cycle still running when this process stops stops
+  with it; a crash of one is logged and ends that cycle alone. One CYFR
+  runs one cycle an opening at a time.
+
+  ## The cycle's ticket
+
+  A cycle is work of its CYFR's opening, so it holds a ticket of that
+  opening's gate (`Cyfr.Instances.Gate`) from before its first read to
+  its end, taken in its own process: a close counts it, and waits for it
+  or answers busy. A gate that refuses, `:closing` or `:closed`, starts
+  no cycle, and nothing is read or written. The ticket is returned at
+  the cycle's end, however it ends, and by its process's death.
 
   ## The athanors it walks
 
@@ -31,11 +50,11 @@ defmodule Cyfr.RetentionScheduler do
 
   ## Only a current claimant acts
 
-  Each tick walks the open CYFRs (`Cyfr.Instances.open_instances/0`) and
-  runs each one's cycle in turn. A CYFR's cycle does nothing unless its
-  opening acts (`Arca.ControlPlane.owner/1` — a table read, no query: it
-  holds the lease and has passed its checks)
-  *and* wins the claim row, taken for that activation. The cycle acts for
+  A CYFR's cycle does nothing unless its opening acts
+  (`Arca.ControlPlane.owner/1` — a table read, no query: it holds the
+  lease and has passed its checks) *and* wins the claim row, taken for
+  that activation; a task is not even started for an opening that does
+  not act. The cycle acts for
   that activation alone, and stops at the next step once it no longer
   acts (`Arca.ControlPlane.owner?/2`), a cycle that spans a reopening
   included. An opening that finds another live owner holding it answers
@@ -86,6 +105,8 @@ defmodule Cyfr.RetentionScheduler do
   require Prima.TestSeam
 
   alias Arca.JobClaims
+  alias Cyfr.Bus.InstanceEvent
+  alias Cyfr.Instances.Gate
 
   @interval_ms :timer.hours(6)
 
@@ -145,32 +166,61 @@ defmodule Cyfr.RetentionScheduler do
 
   @impl true
   def init(_opts) do
+    # A cycle's crash ends that cycle alone, never this process: a restart
+    # here would run every open CYFR's cycle again.
+    Process.flag(:trap_exit, true)
+    # Subscribed before the open CYFRs are read, so an opening announced
+    # in between is heard.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
     Logger.info("[RetentionScheduler] Starting with interval #{div(@interval_ms, 60_000)}m")
-    {:ok, %{interval: @interval_ms}, {:continue, :first_run}}
+    {:ok, %{interval: @interval_ms, running: %{}}, {:continue, :first_run}}
   end
 
   @impl true
   def handle_continue(:first_run, state) do
-    tick(state)
+    state = tick(state)
     schedule(state.interval)
     {:noreply, state}
   end
 
   @impl true
   def handle_info(:run_cleanup, state) do
-    tick(state)
+    state = tick(state)
     schedule(state.interval)
     {:noreply, state}
   end
 
-  @impl true
+  def handle_info(%InstanceEvent{kind: :opened, instance: %Prima.Instance{} = instance}, state),
+    do: {:noreply, start_cycle(state, instance)}
+
+  def handle_info(%InstanceEvent{}, state), do: {:noreply, state}
+
+  def handle_info({:EXIT, pid, reason}, state) do
+    case Enum.find(state.running, fn {_id, {_activation, task}} -> task == pid end) do
+      {id, _running} ->
+        unless reason == :normal,
+          do:
+            Logger.error(
+              "[RetentionScheduler] A cycle ended: #{Prima.LoggerContext.shape(reason)}"
+            )
+
+        {:noreply, %{state | running: Map.delete(state.running, id)}}
+
+      nil ->
+        {:noreply, state}
+    end
+  end
+
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
   end
 
   @doc """
-  Run one retention cycle of `instance` under its `retention` claim.
+  Run one retention cycle of `instance` under its `retention` claim, in
+  the calling process, holding a ticket of its opening's gate throughout
+  (`{:error, :closing | :closed}` when the gate refuses one: nothing is
+  read or written).
 
   `opts`: `:key` (the claim key, `"instance"` by default), `:owner` (the
   owner the claim is taken for, the acting activation by default; with no
@@ -188,8 +238,22 @@ defmodule Cyfr.RetentionScheduler do
           {:ok, summary()}
           | {:busy, String.t()}
           | {:stopped, stopped(), summary()}
-          | {:error, :database_error | :not_owner | :instance_closed}
+          | {:error, :database_error | :not_owner | :instance_closed | :closing | :closed}
   def cycle(%Prima.Instance{} = instance, opts \\ []) when is_list(opts) do
+    case Gate.admit(instance) do
+      {:ok, ticket} ->
+        try do
+          claimed(instance, opts)
+        after
+          Gate.release(ticket)
+        end
+
+      {:error, _refused} = refused ->
+        refused
+    end
+  end
+
+  defp claimed(instance, opts) do
     key = Keyword.get(opts, :key, JobClaims.instance_key())
 
     with {:ok, activation} <- acting(instance),
@@ -213,12 +277,25 @@ defmodule Cyfr.RetentionScheduler do
   # The cycle
   # ---------------------------------------------------------------------------
 
-  # Each open CYFR's cycle in turn, each under its own claim and only
-  # while its opening acts.
-  defp tick(%{interval: interval}) do
-    for instance <- Cyfr.Instances.open_instances(),
-        match?({:ok, _activation}, Arca.ControlPlane.owner(instance)) do
-      report(cycle(instance, interval: interval))
+  # Every open CYFR's cycle, each in its own task.
+  defp tick(state), do: Enum.reduce(Cyfr.Instances.open_instances(), state, &start_cycle(&2, &1))
+
+  # One task for `instance`'s cycle, unless its opening does not act (a
+  # table read: nothing is asked of its file) or a cycle of that opening
+  # still runs. A cycle of an earlier opening of the same CYFR stops at
+  # its next step on its own.
+  defp start_cycle(state, %Prima.Instance{id: id, activation: activation} = instance) do
+    cond do
+      match?({^activation, _task}, Map.get(state.running, id)) ->
+        state
+
+      match?({:ok, ^activation}, Arca.ControlPlane.owner(instance)) ->
+        interval = state.interval
+        {:ok, task} = Task.start_link(fn -> report(cycle(instance, interval: interval)) end)
+        %{state | running: Map.put(state.running, id, {activation, task})}
+
+      true ->
+        state
     end
   end
 
@@ -817,10 +894,10 @@ defmodule Cyfr.RetentionScheduler do
     :ok
   end
 
-  # No opening holds the lease, or the CYFR closed before its claim was
-  # read: nothing to clean this tick, and the next CYFR's cycle goes on.
-  defp report({:error, :not_owner}), do: :ok
-  defp report({:error, :instance_closed}), do: :ok
+  # No opening holds the lease, its gate refused the cycle's ticket, or
+  # the CYFR closed before its claim was read: nothing to clean this time.
+  defp report({:error, reason}) when reason in [:not_owner, :instance_closed, :closing, :closed],
+    do: :ok
 
   defp reclaimed(%{deleted: deleted, athanors: athanors}) do
     cleaned = for {kind, count} <- Enum.sort(deleted), count > 0, do: "#{count} #{kind}"
