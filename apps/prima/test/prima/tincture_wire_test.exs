@@ -120,8 +120,17 @@ defmodule Prima.TinctureWireTest do
       assert c["max_message_bytes"] == TinctureWire.max_message_bytes()
       assert c["idle_ms"] == TinctureWire.idle_ms()
 
+      # Every close code the connection ends with, and no other; each final
+      # one is among them.
+      assert Map.new(TinctureWire.close_codes(), fn {reason, code} ->
+               {Atom.to_string(reason), code}
+             end) ==
+               c["close_codes"]
+
       for {reason, code} <- c["close_codes"],
           do: assert(TinctureWire.close_code(String.to_existing_atom(reason)) == code)
+
+      assert c["final_close_codes"] -- Map.keys(c["close_codes"]) == []
     end
 
     test "every message a frame sends decodes and encodes back to itself" do

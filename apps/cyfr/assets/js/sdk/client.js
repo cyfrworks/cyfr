@@ -5,9 +5,9 @@ import {
   ANSWER_OF,
   BEARER_HEADER,
   CANVAS_EVENTS,
-  CLOSE_CODES,
   CANVAS_VERBS,
   CREDENTIAL,
+  FINAL_CLOSE_CODES,
   HANDSHAKE,
   NO_ANSWER_CLASSES,
   REFUSAL_EVENT,
@@ -651,14 +651,13 @@ export function createClient({
   }
 
   // Every subscription a closed connection carried ends with it. A canvas's
-  // stream opens again, unless the endpoint closed the connection for what
-  // this frame sent or for a newer connection of the same frame, which
-  // opening again would only repeat.
+  // stream opens again, unless the endpoint closed it with a code of
+  // `FINAL_CLOSE_CODES`.
   function lost(held, code) {
     if (connection === held) connection = null
     const carried = [...held.subscriptions.values()]
     held.subscriptions.clear()
-    const final = [CLOSE_CODES.unreadable, CLOSE_CODES.too_big, CLOSE_CODES.replaced].includes(code)
+    const final = FINAL_CLOSE_CODES.includes(code)
     for (const subscription of carried) {
       if (final && subscription.opened) {
         // Open, or opening again: it ends as a broken stream does.

@@ -1029,6 +1029,32 @@ describe("a canvas's stream keeps the delivery contract", () => {
     handle.close()
   })
 
+  // Every close the fixture does not name final, its CYFR's opening closing
+  // among them, is heard as a broken connection: the stream opens again.
+  const finals = fixture.connection.final_close_codes
+  for (const [reason, code] of Object.entries(fixture.connection.close_codes).filter(([reason]) => !finals.includes(reason))) {
+    test(`a connection the endpoint closed ${reason} (${code}) opens each stream again`, async () => {
+      const block = {...OPEN.canvas, streams: [PICTURED]}
+      const picture = deliveryOf(1).slice(0, 3)
+      const {api, open, sockets} = await canvasClient({
+        block,
+        streams: (message) =>
+          message.type === "subscribe" ? picture.map((reply) => ({...reply, sub: message.sub})) : []
+      })
+      open(SHOWN)
+
+      const events = []
+      const handle = await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event.event))
+      await eventually(() => events.length === 2)
+      sockets[0].drop(code)
+
+      assert.equal(handle.state, "unavailable")
+      await eventually(() => handle.state === "live", {tries: 40, stepMs: 50})
+      assert.equal(sockets.length, 2)
+      handle.close()
+    })
+  }
+
   test("a connection the endpoint closed for a newer one of the same frame opens nothing again", async () => {
     const block = {...OPEN.canvas, streams: [PICTURED]}
     const {api, open, sockets} = await canvasClient({

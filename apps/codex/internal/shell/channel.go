@@ -409,7 +409,8 @@ func (e *RefusingError) Error() string {
 }
 
 // closeReason maps the home's close code, and for a try-again close its
-// reason (Emissary.Web.DeviceChannel), to why the channel ended.
+// reason (Prima.Device.close_code/1, device.json's close_codes), to why
+// the channel ended.
 func closeReason(err error) error {
 	var closed websocket.CloseError
 	if errors.As(err, &closed) && closed.Code == websocket.StatusTryAgainLater {
