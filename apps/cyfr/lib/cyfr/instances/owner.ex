@@ -11,7 +11,9 @@ defmodule Cyfr.Instances.Owner do
   CYFR's footprint shares (`start_link/1`, `footprint/1`). The owner then
   mints the opening's activation and starts its pieces in order under a
   supervisor of the opening's own, each a check that refuses or a process
-  the opening holds, in the order today's boot made the same checks:
+  the opening holds, in the order today's boot made the same checks, after
+  the cache rows an earlier opening of the CYFR left are forgotten
+  (`Arca.Cache.forget/1`):
 
     1. Arca's supervisor of its file (`Arca.Instance`), which migrates a
        fresh file or checks the schema's fingerprint and the tenant roster,
@@ -525,6 +527,10 @@ defmodule Cyfr.Instances.Owner do
 
   defp pieces(instance, description) do
     List.flatten([
+      # First, before anything of this opening reads: the cache rows an
+      # earlier opening of the CYFR left, which hold no activation, are
+      # gone, whether that opening closed or ended without a close.
+      step(:cache, fn -> Arca.Cache.forget(instance) end),
       Supervisor.child_spec(
         {Arca.Instance, {instance, Description.target(description)}},
         shutdown: :infinity
