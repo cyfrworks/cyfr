@@ -3,9 +3,10 @@
 
 defmodule Arca.Test.StoppedOpeningTest do
   @moduledoc """
-  The folder of an opening on the SQL sandbox's pool is removed whole as
-  soon as the opening has stopped (`Arca.Test.StoppedOpening`), though the
-  pool's connections are still opening and closing the file in it.
+  The folder of an opening on the SQL sandbox's pool is removed as soon as
+  the opening has stopped (`Arca.Test.StoppedOpening`), though the pool's
+  connections are still opening and closing the file in it: the removal is
+  not refused.
   """
   # The openings register in the BEAM's registry: one case at a time.
   use ExUnit.Case, async: false
@@ -22,7 +23,7 @@ defmodule Arca.Test.StoppedOpeningTest do
     %{root: root}
   end
 
-  test "a sandboxed opening's folder is removed whole straight after its stop", %{root: root} do
+  test "a sandboxed opening's folder is removed straight after its stop", %{root: root} do
     for round <- 1..@rounds do
       folder = Path.join(root, Integer.to_string(round))
 
@@ -44,7 +45,6 @@ defmodule Arca.Test.StoppedOpeningTest do
       :ok = Supervisor.stop(opening)
 
       assert StoppedOpening.remove_folder!(folder) == :ok
-      refute File.exists?(folder)
     end
   end
 end

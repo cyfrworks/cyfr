@@ -16,8 +16,11 @@ defmodule Arca.Test.StoppedOpening do
   folder not empty again; `remove_folder!/1` tries again until they have
   gone.
 
-  It covers a folder's removal and nothing else: a case that reads the
-  file itself straight after a stop runs its opening on the plain pool.
+  It covers a folder's removal and nothing else. A connection still
+  connecting when the folder goes makes it again (exqlite 0.43.0 makes the
+  file's folder as it connects), and leaves it in the run's temporary
+  folder; a case that reads the file itself, or asserts its folder gone,
+  straight after a stop runs its opening on the plain pool.
   """
 
   @limit_ms 5_000
