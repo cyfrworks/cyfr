@@ -64,7 +64,12 @@ defmodule Cyfr.CredentialHolderTest do
         )
     end
 
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -366,7 +371,14 @@ defmodule Cyfr.CredentialHolderAquaTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     ctx = Fixture.athanor!()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
     :ok = Fixture.bind_key!(ctx, "sk-brain-disclosed-4d81")
     {:ok, ctx: ctx}
   end

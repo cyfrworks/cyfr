@@ -66,7 +66,11 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- prev do
@@ -183,7 +187,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
              CronSchedule.get_for_daemon(instance(), schedule.id)
 
     refute_received {:schedule_outcome, _}
-    assert log =~ "no longer owns its slot"
+    assert log =~ "no longer holds the lease"
   end
 
   test "a finish answered :stale writes nothing further: the successor's occurrence is left running",
@@ -325,7 +329,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # completion, written only under this opening's verified slot, is not
     # written once the slot is taken over.
     assert [%{completion: nil}] = fire_decisions()
-    assert log =~ "no longer owns its slot"
+    assert log =~ "no longer holds the lease"
 
     state = :sys.get_state(scheduler)
     assert is_reference(state.recovery_ref)
@@ -1214,7 +1218,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       send(held, {once, :release})
       state = :sys.get_state(scheduler)
       cyfr = instance().id
-      {^cyfr, first} = Map.fetch!(state.lapsed_seen, occurrence_id)
+      first = Map.fetch!(state.lapsed_seen, {cyfr, occurrence_id})
       now = System.monotonic_time(:millisecond)
       next = now + Process.read_timer(state.standing_ref)
       assert [%{state: "started"}] = occurrences(actor, schedule.id)
@@ -1229,8 +1233,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       :sys.replace_state(scheduler, fn state ->
         left = next - System.monotonic_time(:millisecond)
 
-        seen =
-          Map.update!(state.lapsed_seen, occurrence_id, fn {cyfr, at} -> {cyfr, at - left} end)
+        seen = Map.update!(state.lapsed_seen, {cyfr, occurrence_id}, &(&1 - left))
 
         %{state | lapsed_seen: seen}
       end)
@@ -1471,7 +1474,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # recheck, a tick or more away, and no longer the fire it was loaded
   # with, which is due at once.
   defp deferred?(scheduler, schedule_id) do
-    case :sys.get_state(scheduler).timers[schedule_id] do
+    case timer(scheduler, schedule_id) do
       {timer, _armed_for, _cyfr} -> (Process.read_timer(timer) || 0) > div(@tick_ms, 2)
       nil -> false
     end
@@ -1556,7 +1559,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   defp seen_long_ago!(scheduler) do
     :sys.replace_state(scheduler, fn state ->
       Map.update(state, :lapsed_seen, %{}, fn seen ->
-        Map.new(seen, fn {id, {cyfr, at}} -> {id, {cyfr, at - 2 * @tick_ms - 1_000}} end)
+        Map.new(seen, fn {key, at} -> {key, at - 2 * @tick_ms - 1_000} end)
       end)
     end)
   end
@@ -1567,7 +1570,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     :sys.replace_state(scheduler, fn state ->
       Map.update(state, :lapsed_seen, %{}, fn seen ->
         at = System.monotonic_time(:millisecond) - ms
-        Map.new(seen, fn {id, {cyfr, _first}} -> {id, {cyfr, at}} end)
+        Map.new(seen, fn {key, _first} -> {key, at} end)
       end)
     end)
   end
@@ -1638,9 +1641,13 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     {occurrence.id, execution.id}
   end
 
-  # What the scheduler has seen lapsed, by occurrence id: its CYFR's id and
-  # the instant first seen.
-  defp seen(scheduler), do: Map.get(:sys.get_state(scheduler), :lapsed_seen, %{})
+  # The scheduler's sightings, keyed by the CYFR and the occurrence, read
+  # as each occurrence's CYFR and first sighting.
+  defp seen(scheduler) do
+    for {{cyfr, id}, at} <- Map.get(:sys.get_state(scheduler), :lapsed_seen, %{}),
+        into: %{},
+        do: {id, {cyfr, at}}
+  end
 
   # A live member's started occurrence whose run is gone and whose execution
   # ended as `execution` says (nil: its row is gone), its claim two ticks old.
@@ -1906,6 +1913,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
   # The suite's CYFR, whose opening every claimant and scheduler acts in.
   defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # The scheduler's timer of the suite's CYFR's schedule `id`.
+  defp timer(scheduler, id),
+    do: :sys.get_state(scheduler).timers[{Arca.Test.SuiteBoot.instance().id, id}]
 end
 
 defmodule Opus.Schedules.OwnershipFenceFeedsTest do
@@ -1957,7 +1968,11 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- prev do

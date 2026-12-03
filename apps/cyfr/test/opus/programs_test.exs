@@ -179,7 +179,10 @@ defmodule Opus.ProgramsTest do
 
   defp server_pid(ctx, row) do
     [{pid, _digest}] =
-      Registry.lookup(Emissary.External.ServerRegistry, {row.name, ctx.athanor_id})
+      Registry.lookup(
+        Emissary.External.ServerRegistry,
+        Emissary.External.Server.key(ctx.instance, row.name, ctx.athanor_id)
+      )
 
     pid
   end
@@ -1017,8 +1020,10 @@ defmodule Opus.ProgramsTest do
       capture_log(fn -> catch_exit(GenServer.call(pid, :no_such_call)) end)
       assert_receive {:DOWN, ^down, :process, ^pid, _crash}, 2_000
 
-      assert Registry.lookup(Emissary.External.ServerRegistry, {failing.name, ctx.athanor_id}) ==
-               []
+      assert Registry.lookup(
+               Emissary.External.ServerRegistry,
+               Emissary.External.Server.key(ctx.instance, failing.name, ctx.athanor_id)
+             ) == []
     end
 
     assert Process.whereis(Emissary.External.ServerSupervisor) == supervisor

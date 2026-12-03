@@ -510,9 +510,13 @@ async function diagnose(page, name) {
 
 // The rows of a person's "Shared with you", by share id, each whole: all
 // it says, and its parts by name, the destination, whose it is and the
-// person's own use.
+// person's own use. The page renders the section empty when it connects
+// and fills it once it has read: the read waits for what the page says
+// after that, a row, that there are none, or that it could not read.
 async function sharedWithYou(page) {
-  await page.waitForSelector('[data-test="shared-with-you"]', { timeout: 30_000 });
+  await page.waitForSelector(
+    ["row", "none", "unread"].map((part) => `[data-test="shared-with-you"] [data-test="shared-with-you-${part}"]`).join(", "),
+    { timeout: 30_000 });
   return page.$$eval('[data-test="shared-with-you-row"]', (els) => els.map((el) => {
     const text = (sel) => ((el.querySelector(sel) || { textContent: "" }).textContent || "").replace(/\s+/g, " ").trim();
     return {

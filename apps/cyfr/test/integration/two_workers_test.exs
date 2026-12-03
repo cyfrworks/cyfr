@@ -87,7 +87,7 @@ defmodule Cyfr.TwoWorkersTest do
     ctx = Sanctum.TestContext.local(:prism)
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
 
       for {{app, key}, value} <- previous do
         if value,

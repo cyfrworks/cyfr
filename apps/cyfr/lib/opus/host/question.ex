@@ -19,8 +19,8 @@ defmodule Opus.Host.Question do
   the runner takes once for each call of the guest's `ask`. Its request's
   digest (`request_digest/3`) is taken before masking. In order:
 
-    1. Two admissions of one key are serialized on this member, the one
-       that issued the attempt and so receives all of its calls.
+    1. Two admissions of one key are serialized in this BEAM, the one
+       whose opening issued the attempt and so receives all of its calls.
     2. `Sanctum.Questions.find/4` by the key: an ask already admitted, a
        retry's or the first of two at once, answers what its row holds,
        its decision or the same wait, and spends nothing; the same number
@@ -78,7 +78,7 @@ defmodule Opus.Host.Question do
     with {:ok, run} <-
            Attempt.call(caller.instance, caller.execution_id, caller, {:question, nil}),
          {:ok, asked} <-
-           serialized(run.attempt, ask_no, fn ->
+           serialized(caller.instance, run.attempt, ask_no, fn ->
              case found(run, ask_no, digest) do
                :none -> admit(step(caller, "ask"), ask_no, action, summary, operation, digest)
                held -> {:ok, held}
@@ -176,10 +176,11 @@ defmodule Opus.Host.Question do
     end
   end
 
-  # One admission of a key at a time on this member: the attempt's calls
-  # all reach the member that issued it.
-  defp serialized(attempt, ask_no, admit) do
-    :global.trans({{__MODULE__, attempt, ask_no}, self()}, admit, [node()])
+  # One admission of an ask at a time in this BEAM, which every call of
+  # the attempt reaches; the lock names the attempt's CYFR, so another
+  # CYFR's attempt of the same id never waits on it.
+  defp serialized(%Prima.Instance{id: cyfr}, attempt, ask_no, admit) do
+    :global.trans({{__MODULE__, cyfr, attempt, ask_no}, self()}, admit, [node()])
   end
 
   defp step(caller, name), do: %{caller | nonce: caller.nonce <> "/question-" <> name}

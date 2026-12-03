@@ -571,7 +571,13 @@ defmodule Opus.AdmissionTest do
     test "does not outlive the root's admission: the run carries none on" do
       Cyfr.Test.Sandbox.stop_work_on_exit()
       person = Sanctum.TestContext.local(:prism)
-      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, person.athanor_id) end)
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(person.instance, person.athanor_id)
+        )
+      end)
 
       %{ref: ref, work: work} = named_app!(person)
 
@@ -818,7 +824,11 @@ defmodule Opus.AdmissionTest do
 
       on_exit(fn ->
         Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Context.actor(api)))
-        Prima.Test.Slots.clear_unreaped(Opus.Slots, api.athanor_id)
+
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(api.instance, api.athanor_id)
+        )
       end)
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -989,7 +999,11 @@ defmodule Opus.AdmissionTest do
 
       on_exit(fn ->
         Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Context.actor(api)))
-        Prima.Test.Slots.clear_unreaped(Opus.Slots, api.athanor_id)
+
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(api.instance, api.athanor_id)
+        )
       end)
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -1275,7 +1289,14 @@ defmodule Opus.AdmissionTest do
   describe "a run's call" do
     setup %{ctx: ctx, root: root} do
       Cyfr.Test.Sandbox.stop_work_on_exit()
-      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+        )
+      end)
+
       seed(ctx, profile_summary(), consent(root))
 
       assert {:ok,

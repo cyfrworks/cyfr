@@ -408,7 +408,7 @@ defmodule PrismWeb.ShellLive do
   # than the retry interval after it was armed.
   @renew_ahead_ms 300_000
 
-  # How often a renewal the store or the member could not answer is tried
+  # How often a renewal the store could not answer is tried
   # again, while the deadline is further away than this.
   @renew_retry_ms 30_000
 
@@ -3523,8 +3523,8 @@ defmodule PrismWeb.ShellLive do
 
   # A frame's renewal, armed for one deadline. One superseded by a later
   # arm, or for a frame no longer held live at that deadline, changes
-  # nothing; one the store or the member could not answer is tried again
-  # while the deadline allows.
+  # nothing; one the store could not answer is tried again while the
+  # deadline allows.
   def handle_info({:frame_renewal, frame_id, deadline, token}, socket) do
     case socket.assigns.renewals do
       %{^frame_id => {_timer, ^token}} ->
@@ -3772,18 +3772,30 @@ defmodule PrismWeb.ShellLive do
         {live_render(@socket, PrismWeb.ChatOverlayLive,
           id: "chat-overlay",
           container: {:div, class: "contents"},
-          session: %{"room_feed" => @room_feed, "entry" => @request_entry, "peer" => @request_peer}
+          session:
+            Map.merge(
+              %{
+                "room_feed" => @room_feed,
+                "entry" => @request_entry,
+                "peer" => @request_peer
+              },
+              CyfrWeb.ContextGuard.view_session(@instance)
+            )
         )}
         {live_render(@socket, PrismWeb.AquaPanelLive,
           id: "aqua-panel",
           container: {:div, class: "contents"},
-          session: %{
-            "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
-            "room_feed" => @room_feed,
-            "aqua_ask" => @aqua_ask,
-            "entry" => @request_entry,
-            "peer" => @request_peer
-          }
+          session:
+            Map.merge(
+              %{
+                "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
+                "room_feed" => @room_feed,
+                "aqua_ask" => @aqua_ask,
+                "entry" => @request_entry,
+                "peer" => @request_peer
+              },
+              CyfrWeb.ContextGuard.view_session(@instance)
+            )
         )}
       </div>
 

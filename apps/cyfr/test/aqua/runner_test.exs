@@ -2895,7 +2895,7 @@ defmodule Aqua.RunnerTest do
 
       # The page's answer goes to the person's browser, which this test
       # stands in for while the stop runs.
-      browser = {ctx.athanor_id, ctx.user_id, :person}
+      browser = Opus.Attempt.registry_key(Instances.a(), {ctx.athanor_id, ctx.user_id, :person})
       {:ok, _owner} = Registry.register(Opus.Browser.Registry, browser, Instances.a())
       stop = Task.async(fn -> Runner.stop_turn(ctx, ws.id) end)
       request = call.request

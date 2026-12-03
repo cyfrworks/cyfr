@@ -265,7 +265,7 @@ defmodule Emissary.External.ProxyTest do
       assert [] =
                Registry.lookup(
                  Emissary.External.ServerRegistry,
-                 {"autostart", athanor_id}
+                 Emissary.External.Server.key(ctx.instance, "autostart", athanor_id)
                )
 
       # The dispatch should auto-start the server (connection will fail, but process starts)
@@ -276,7 +276,7 @@ defmodule Emissary.External.ProxyTest do
       assert [{_pid, _}] =
                Registry.lookup(
                  Emissary.External.ServerRegistry,
-                 {"autostart", athanor_id}
+                 Emissary.External.Server.key(ctx.instance, "autostart", athanor_id)
                )
 
       # Result will be an error since the server can't connect, but it
@@ -339,7 +339,7 @@ defmodule Emissary.External.ProxyTest do
     # refuses it at admission, on either plane: nothing is resolved,
     # started, rowed or charged.
     setup do
-      on_exit(fn -> Arca.StorageReserve.put(:ok) end)
+      on_exit(fn -> Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok) end)
       :ok
     end
 
@@ -372,18 +372,18 @@ defmodule Emissary.External.ProxyTest do
         )
       end)
 
-      Arca.StorageReserve.put(:depleted)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
       assert reserve_refused?(Sanctum.Gate.call_external("reserve-console:probe", ctx, %{}))
 
       assert [] =
                Registry.lookup(
                  Emissary.External.ServerRegistry,
-                 {"reserve-console", ctx.athanor_id}
+                 Emissary.External.Server.key(ctx.instance, "reserve-console", ctx.athanor_id)
                )
 
       # Held again, the same call reaches the proxy: the unreachable server
       # answers, not the reserve.
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok)
       answer = Sanctum.Gate.call_external("reserve-console:probe", ctx, %{})
       assert {:error, _unreachable} = answer
       refute reserve_refused?(answer)
@@ -405,7 +405,7 @@ defmodule Emissary.External.ProxyTest do
       end)
 
       lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
-      Arca.StorageReserve.put(:depleted)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
 
       assert reserve_refused?(
                Sanctum.Gate.call_in_chain("reserve-chain:probe", ctx, %{}, chain_authority(),
@@ -759,8 +759,11 @@ defmodule Emissary.External.ProxyTest do
       # first, and the listing's cache is dropped, as a refresh does.
       send(gh, :go)
       Agent.update(tools, fn _ -> [] end)
-      assert {:ok, :ready} = Emissary.External.Server.reinitialize("gh", ctx.athanor_id)
-      assert {:ok, []} = Emissary.External.Server.get_tools("gh", ctx.athanor_id)
+
+      assert {:ok, :ready} =
+               Emissary.External.Server.reinitialize(ctx.instance, "gh", ctx.athanor_id)
+
+      assert {:ok, []} = Emissary.External.Server.get_tools(ctx.instance, "gh", ctx.athanor_id)
       :ok = Proxy.invalidate_external_tools_cache(ctx)
       send(slow, :go)
 
@@ -957,7 +960,12 @@ defmodule Emissary.External.ProxyTest do
                Proxy.resolve("docs:@resources", ctx, :external)
 
       assert sentence =~ "reachable only from inside a chain"
-      assert Registry.lookup(Emissary.External.ServerRegistry, {"docs", ctx.athanor_id}) == []
+
+      assert Registry.lookup(
+               Emissary.External.ServerRegistry,
+               Emissary.External.Server.key(ctx.instance, "docs", ctx.athanor_id)
+             ) == []
+
       refute_received {:asked, "/docs", _method, _params}
     end
 
@@ -1009,10 +1017,14 @@ defmodule Emissary.External.ProxyTest do
     # test that made it.
     def start(ctx, server, answer) do
       config = Emissary.External.Servers.server_config(server, ctx)
-      digest = Emissary.External.ServerSupervisor.config_digest(config)
+      registration = Emissary.External.ServerSupervisor.registration(config)
 
       with {:ok, pid} <-
-             GenServer.start(__MODULE__, {server.name, ctx.athanor_id, digest, answer}) do
+             GenServer.start(
+               __MODULE__,
+               {Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id),
+                registration, answer}
+             ) do
         ExUnit.Callbacks.on_exit(fn ->
           ref = Process.monitor(pid)
           Process.exit(pid, :kill)
@@ -1027,9 +1039,8 @@ defmodule Emissary.External.ProxyTest do
     end
 
     @impl true
-    def init({name, athanor_id, digest, answer}) do
-      {:ok, _} =
-        Registry.register(Emissary.External.ServerRegistry, {name, athanor_id}, digest)
+    def init({key, registration, answer}) do
+      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, registration)
 
       {:ok, answer}
     end

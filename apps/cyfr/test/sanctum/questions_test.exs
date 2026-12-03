@@ -39,7 +39,7 @@ defmodule Sanctum.QuestionsTest do
     base = Path.join(System.tmp_dir!(), "questions_#{System.unique_integer([:positive])}")
 
     on_exit(fn ->
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok)
       Prima.Test.RateLimiter.reset!()
       File.rm_rf!(base)
     end)
@@ -1424,7 +1424,7 @@ defmodule Sanctum.QuestionsTest do
   describe "below the storage reserve's mark" do
     test "the reads are admitted and the writes refused by the gate", person do
       {_run, ref} = open!(person)
-      Arca.StorageReserve.put(:depleted)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
 
       assert {:ok, %{questions: [%{ref: ^ref}]}} = call(person.ctx, "pending", %{})
 
@@ -1450,7 +1450,7 @@ defmodule Sanctum.QuestionsTest do
                action
       end
 
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok)
       assert row(person.ctx, ref).state == "open"
     end
   end

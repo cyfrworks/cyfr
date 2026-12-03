@@ -9,8 +9,8 @@ defmodule Arca.PlatformSettingsTest do
   cannot answer, a `:refuse` key refused and a `:serve` key served its
   last value with the catalogued event.
 
-  The installation and the cache are process-wide terms, so this runs
-  alone and puts back whatever installation it found. A store that cannot
+  The installation is the server's and the cache is each opening's, so
+  this runs alone and puts back whatever installation it found. A store that cannot
   answer is made by renaming the table inside the test's own sandbox
   transaction, which the sandbox rolls back.
   """
@@ -96,8 +96,8 @@ defmodule Arca.PlatformSettingsTest do
     test "a cached value is answered until it is invalidated" do
       assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 120}
 
-      # A write from another member reaches this one's cache only through
-      # the invalidation or the cache's lifetime.
+      # A write this cache did not make (a raw insert here) reaches it
+      # only through the invalidation or the cache's lifetime.
       {1, _} =
         Arca.Repo.insert_all(PlatformSettings.Row, [
           %{key: "a_rate", value: "240", revision: 99, set_at: DateTime.utc_now()}
@@ -347,6 +347,125 @@ defmodule Arca.PlatformSettingsTest do
 
       assert :ok = Arca.SchemaFingerprint.verify()
     end
+  end
+
+  describe "two CYFRs holding the same keys" do
+    # A and B: two CYFRs opened beside the suite's, each on a file of its
+    # own, so each holds its own platform settings with the same keys.
+    setup do
+      root =
+        Path.join(
+          System.tmp_dir!(),
+          "arca-settings-" <> Integer.to_string(System.unique_integer([:positive]))
+        )
+
+      on_exit(fn -> File.rm_rf!(root) end)
+      {:ok, a: open!(root, "a"), b: open!(root, "b")}
+    end
+
+    test "a setting A's administrator changes is not B's effective value", %{a: a, b: b} do
+      assert {PlatformSettings.effective(a, "a_rate"), PlatformSettings.effective(b, "a_rate")} ==
+               {{:ok, 120}, {:ok, 120}}
+
+      {:ok, %{revision: rev}} = PlatformSettings.all(a)
+      assert {:ok, _} = PlatformSettings.put(a, "a_rate", 240, rev, "admin@a.example")
+
+      assert {PlatformSettings.effective(a, "a_rate"), PlatformSettings.effective(b, "a_rate")} ==
+               {{:ok, 240}, {:ok, 120}}
+
+      # B's own store is untouched, and B's cache answers B's.
+      assert PlatformSettings.get(b, "a_rate") == {:error, :not_found}
+      assert :ok = PlatformSettings.invalidate(b, :all)
+      assert PlatformSettings.effective(b, "a_rate") == {:ok, 120}
+    end
+
+    test "one CYFR's invalidation ages its own cache and not the other's", %{a: a, b: b} do
+      assert PlatformSettings.effective(a, "a_rate") == {:ok, 120}
+      assert PlatformSettings.effective(b, "a_rate") == {:ok, 120}
+
+      # The same row behind each cache.
+      for instance <- [a, b] do
+        {1, _} =
+          Arca.Instance.bind(instance, fn ->
+            Arca.Repo.insert_all(PlatformSettings.Row, [
+              %{key: "a_rate", value: "480", revision: 99, set_at: DateTime.utc_now()}
+            ])
+          end)
+      end
+
+      assert :ok = PlatformSettings.invalidate(a, :all)
+
+      assert {PlatformSettings.effective(a, "a_rate"), PlatformSettings.effective(b, "a_rate")} ==
+               {{:ok, 480}, {:ok, 120}}
+    end
+
+    test "an installation of the defaults ages A's and B's cached values at once",
+         %{a: a, b: b} do
+      assert {PlatformSettings.effective(a, "a_rate"), PlatformSettings.effective(b, "a_rate")} ==
+               {{:ok, 120}, {:ok, 120}}
+
+      # The same row behind each cache, then the host installs again.
+      for instance <- [a, b] do
+        {1, _} =
+          Arca.Instance.bind(instance, fn ->
+            Arca.Repo.insert_all(PlatformSettings.Row, [
+              %{key: "a_rate", value: "480", revision: 99, set_at: DateTime.utc_now()}
+            ])
+          end)
+      end
+
+      PlatformSettings.install_defaults!(@defaults)
+
+      assert {PlatformSettings.effective(a, "a_rate"), PlatformSettings.effective(b, "a_rate")} ==
+               {{:ok, 480}, {:ok, 480}}
+    end
+
+    test "a cached value goes with its opening: a later opening of the CYFR reads its store",
+         %{a: a} do
+      assert PlatformSettings.effective(a, "a_rate") == {:ok, 120}
+
+      # Behind the cache, then the CYFR closed and opened again.
+      {1, _} =
+        Arca.Instance.bind(a, fn ->
+          Arca.Repo.insert_all(PlatformSettings.Row, [
+            %{key: "a_rate", value: "480", revision: 99, set_at: DateTime.utc_now()}
+          ])
+        end)
+
+      again = reopen!(a)
+      assert PlatformSettings.effective(again, "a_rate") == {:ok, 480}
+    end
+  end
+
+  defp open!(root, name) do
+    instance = %Prima.Instance{
+      id: Prima.Instance.new_id(),
+      activation: Prima.Instance.new_activation()
+    }
+
+    target = %Arca.Instance.Target{
+      database: Path.join([root, name, "cyfr.db"]),
+      storage: {:local, Path.join([root, name, "data"])}
+    }
+
+    start_supervised!(
+      Supervisor.child_spec({Arca.Instance, {instance, target}}, id: {Arca.Instance, instance.id})
+    )
+
+    Process.put({__MODULE__, instance.id}, target)
+    instance
+  end
+
+  defp reopen!(%Prima.Instance{id: id}) do
+    target = Process.get({__MODULE__, id})
+    :ok = stop_supervised({Arca.Instance, id})
+    again = %Prima.Instance{id: id, activation: Prima.Instance.new_activation()}
+
+    start_supervised!(
+      Supervisor.child_spec({Arca.Instance, {again, target}}, id: {Arca.Instance, id})
+    )
+
+    again
   end
 
   defp row(key) do

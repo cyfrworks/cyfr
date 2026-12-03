@@ -193,7 +193,9 @@ defmodule PrismWeb.SystemLayerTest do
     athanor = seated_athanor()
 
     {:ok, view, _html} =
-      live_isolated(conn, Host, session: %{"athanor_id" => athanor.id, "test" => self()})
+      live_isolated(conn, Host,
+        session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+      )
 
     ctx =
       Context.build(
@@ -228,7 +230,7 @@ defmodule PrismWeb.SystemLayerTest do
     refute Sanctum.Pairing.can_confirm?(ctx)
 
     {:ok, view, _html} =
-      live_isolated(conn, BareHost, session: %{"context" => ctx, "test" => self()})
+      live_isolated(conn, BareHost, session: view_session(%{"context" => ctx, "test" => self()}))
 
     %{view: view, ctx: ctx}
   end
@@ -4259,7 +4261,9 @@ defmodule PrismWeb.SystemLayerTest do
       assert {:error, {:confirmation_required, _}} = ask.()
 
       {:ok, view, html} =
-        live_isolated(conn, QuietHost, session: %{"athanor_id" => athanor.id, "test" => self()})
+        live_isolated(conn, QuietHost,
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+        )
 
       assert html =~ ~s(id="system-layer-panel")
       assert html =~ ~s(id="system-layer-panel-dialog")
@@ -4717,7 +4721,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       {:ok, view, _html} =
         live_isolated(conn, PrismWeb.SystemLayerTest.Asker,
-          session: %{"athanor_id" => athanor.id, "test" => self()}
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
         )
 
       %{view: view, ctx: person_context(user, athanor), user: user}
@@ -5378,7 +5382,9 @@ defmodule PrismWeb.SystemLayerTest do
                })
 
       {:ok, view, _html} =
-        live_isolated(conn, Host, session: %{"athanor_id" => athanor.id, "test" => self()})
+        live_isolated(conn, Host,
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+        )
 
       ref = Prima.Confirmation.ref(id)
       assert open_prompt(view) == Prompt.confirmation_id(ref)
@@ -5458,7 +5464,9 @@ defmodule PrismWeb.SystemLayerTest do
       :ok = :telemetry.attach(handler, event, &__MODULE__.hold_pending_read/4, {handler, helper})
 
       {:ok, view, _html} =
-        live_isolated(conn, Host, session: %{"athanor_id" => athanor.id, "test" => self()})
+        live_isolated(conn, Host,
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+        )
 
       assert_receive {:asked, ref}, 5_000
       {view, ref}
@@ -5502,7 +5510,7 @@ defmodule PrismWeb.SystemLayerTest do
       name = "remounted-#{System.unique_integer([:positive])}"
       session = %{"athanor_id" => athanor.id, "test" => self()}
 
-      {:ok, view, _html} = live_isolated(conn, Host, session: session)
+      {:ok, view, _html} = live_isolated(conn, Host, session: view_session(session))
 
       assert {:error, {:confirmation_required, %{id: id}}} =
                PrismWeb.Ops.call_tool(other, "vault/create", %{
@@ -5524,7 +5532,7 @@ defmodule PrismWeb.SystemLayerTest do
       assert_receive {:DOWN, ^page, :process, _pid, {:shutdown, :closed}}, 2_000
 
       # No fact announces the record again: the new page reads it.
-      {:ok, again, _html} = live_isolated(conn, Host, session: session)
+      {:ok, again, _html} = live_isolated(conn, Host, session: view_session(session))
       assert open_prompt(again) == prompt_id
       assert render(again) =~ ~s(data-status="pending")
       assert has_element?(again, ~s([data-test="confirmation-preview"]), name)
@@ -5661,7 +5669,9 @@ defmodule PrismWeb.SystemLayerTest do
         })
 
       {:ok, view, _html} =
-        live_isolated(conn, BareHost, session: %{"context" => ctx, "test" => self()})
+        live_isolated(conn, BareHost,
+          session: view_session(%{"context" => ctx, "test" => self()})
+        )
 
       # Every context is revalidated, and the sessions it is read from are
       # gone for the moment.

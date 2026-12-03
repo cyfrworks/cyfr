@@ -571,6 +571,9 @@ defmodule Cyfr.Application do
       Supervisor.child_spec({Task.Supervisor, name: Emissary.Web.TaskSupervisor},
         shutdown: 30_000
       ),
+      # The console's sockets and views by the opening they serve
+      # (`CyfrWeb.LiveInstances`), before the endpoint that registers them.
+      CyfrWeb.LiveInstances,
       CyfrWeb.Endpoint
     ]
   end

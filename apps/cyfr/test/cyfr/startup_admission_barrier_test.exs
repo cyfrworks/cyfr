@@ -155,7 +155,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Emissary.External.ServerTree => {:rest_for_one, {10, 60}}
   }
 
-  @web [Emissary.Web.TaskSupervisor, CyfrWeb.Endpoint]
+  @web [Emissary.Web.TaskSupervisor, CyfrWeb.LiveInstances, CyfrWeb.Endpoint]
 
   # The order a stop of the whole tree stops every lasting child in: the
   # web tier, the seed offer, the console, the schedule pair, then the
@@ -164,6 +164,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   # foundations.
   @stop_order [
     CyfrWeb.Endpoint,
+    CyfrWeb.LiveInstances,
     Emissary.Web.TaskSupervisor,
     Cyfr.SeedOffer,
     Cyfr.ReleaseChannel,
@@ -981,7 +982,11 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
 
     assert {:ok, now_backend} = Arca.McpServerStorage.get_by_id(actor, backend.id)
     assert now_backend.epoch == backend.epoch
-    assert Registry.lookup(Emissary.External.ServerRegistry, backend.id) == []
+
+    assert Registry.lookup(
+             Emissary.External.ServerRegistry,
+             Emissary.External.Server.key(actor.instance, backend.name, backend.athanor_id)
+           ) == []
 
     refute_receive %Cyfr.Bus.Execution{kind: :started}
     refute_receive %Cyfr.Bus.ScheduleRun{kind: :fired}

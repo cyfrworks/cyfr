@@ -19,7 +19,10 @@ defmodule Emissary.External.ServerTest do
     athanor_id = "ath_test"
 
     on_exit(fn ->
-      case Registry.lookup(@registry, {name, athanor_id}) do
+      case Registry.lookup(
+             @registry,
+             Server.key(Arca.Test.SuiteBoot.instance(), name, athanor_id)
+           ) do
         [{pid, _}] ->
           DynamicSupervisor.terminate_child(Emissary.External.ServerSupervisor, pid)
 
@@ -216,7 +219,7 @@ defmodule Emissary.External.ServerTest do
       # The module should compile with @version — no Mix.Project runtime dependency.
       # If Mix.Project.config() were called at runtime, this would crash in releases.
       # We verify the module attribute exists by checking the process starts cleanly.
-      status = Server.status(name, athanor_id)
+      status = Server.status(Arca.Test.SuiteBoot.instance(), name, athanor_id)
       assert %{status: :disconnected} = status
     end
   end
@@ -610,10 +613,10 @@ defmodule Emissary.External.ServerTest do
         )
 
       # First call triggers initialization (will fail due to unreachable URL)
-      {:error, _} = Server.get_tools(name, athanor_id)
+      {:error, _} = Server.get_tools(Arca.Test.SuiteBoot.instance(), name, athanor_id)
 
       # Immediate second call should hit cooldown and return cached error
-      {:error, reason} = Server.get_tools(name, athanor_id)
+      {:error, reason} = Server.get_tools(Arca.Test.SuiteBoot.instance(), name, athanor_id)
       assert is_binary(reason)
     end
   end
@@ -666,7 +669,7 @@ defmodule Emissary.External.ServerTest do
           {:restart, "a restart on a config change"}
         ],
         called <- [:get_tools, :reinitialize] do
-      test "#{called}/2 answers a typed error, and exits nobody, when #{told} stops the server",
+      test "#{called}/3 answers a typed error, and exits nobody, when #{told} stops the server",
            context do
         assert {:error, {:server_exited, reason}} =
                  answered_after_stop(context, unquote(called), unquote(cause))
@@ -691,7 +694,7 @@ defmodule Emissary.External.ServerTest do
 
       {caller, ref} =
         spawn_monitor(fn ->
-          send(test, {:answered, apply(Server, called, [name, athanor_id])})
+          send(test, {:answered, apply(Server, called, [ctx.instance, name, athanor_id])})
         end)
 
       Prima.Test.Wait.wait_until(fn -> queued?(pid) end, 1_000)
@@ -982,7 +985,7 @@ defmodule Emissary.External.ServerTest do
         assert sentence == "rejected credential [REDACTED]"
         assert sentence == :sys.get_state(pid).error
 
-        assert {:error, again} = Server.reinitialize(name, ctx.athanor_id)
+        assert {:error, again} = Server.reinitialize(ctx.instance, name, ctx.athanor_id)
         assert again == sentence
         refute inspect({sentence, again}) =~ @echoed
       end

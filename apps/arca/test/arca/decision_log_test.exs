@@ -518,7 +518,7 @@ defmodule Arca.DecisionLogBudgetTest do
   allowance, nothing is retried, and when the lock goes the call id holds
   at most the one row — a repeat of the same decision is idempotent.
 
-  The writers under the same lock: no more than the node's cap run at
+  The writers under the same lock: no more than the opening's cap run at
   once and a write past it is refused at once; a caller's death never
   stops its writer, and a writer asked to stop finishes its write first;
   a writer killed in its native call frees its slot at its exit, and its
@@ -700,6 +700,102 @@ defmodule Arca.DecisionLogBudgetTest do
              Task.async(fn -> DecisionLog.append(actor, decision) end) |> Task.await(:infinity)
 
     assert rows(call_id) == 1
+  end
+
+  # A and B: the suite's CYFR and one opened beside it on a file of its
+  # own, the same athanor acting in each. A's writer held on A's write
+  # lock is A's outstanding work, never B's, until it ends.
+  test "A's audit writer still running holds A's outstanding/1 and not B's",
+       %{call_id: call_id, actor: actor} do
+    production_budget!()
+    b = open_b!()
+
+    decision =
+      Prima.Decision.new(
+        call_id: call_id,
+        plane: :external,
+        admission: :admitted,
+        tool: "t",
+        action: "a",
+        inserted_at: DateTime.utc_now()
+      )
+
+    assert {DecisionLog.outstanding(instance()), DecisionLog.outstanding(b)} == {[], []}
+
+    blocker = hold_write_lock(self())
+    assert_receive :locked, 5_000
+
+    appending = Task.async(fn -> DecisionLog.append(actor, decision) end)
+
+    assert {:error, %AuditFailure{kind: :timeout, stage: :append}} =
+             Task.await(appending, :infinity)
+
+    # The writer the append started, still waiting on the lock.
+    late = writers(appending.pid)
+    assert [_writer] = late
+
+    assert {DecisionLog.outstanding(instance()), DecisionLog.outstanding(b)} ==
+             {Enum.map(late, &{:decision_write, &1}), []}
+
+    refs = for pid <- late, do: Process.monitor(pid)
+    send(blocker, :release)
+    assert_receive :released, 5_000
+    for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 30_000)
+
+    assert {DecisionLog.outstanding(instance()), DecisionLog.outstanding(b)} == {[], []}
+  end
+
+  # A writer killed while it waits is gone from outstanding/1 once it is
+  # down: an opening's close waits on that answer, and a writer that
+  # stayed in it would hold the close for ever.
+  test "a killed audit writer is no longer A's outstanding work", %{
+    call_id: call_id,
+    actor: actor
+  } do
+    production_budget!()
+    blocker = hold_write_lock(self())
+    assert_receive :locked, 5_000
+
+    appending = Task.async(fn -> DecisionLog.append(actor, decision(call_id)) end)
+
+    assert {:error, %AuditFailure{kind: :timeout, stage: :append}} =
+             Task.await(appending, :infinity)
+
+    [writer] = writers(appending.pid)
+    assert DecisionLog.outstanding(instance()) == [{:decision_write, writer}]
+
+    ref = Process.monitor(writer)
+    Process.exit(writer, :kill)
+    assert_receive {:DOWN, ^ref, :process, _, :killed}, 5_000
+
+    assert DecisionLog.outstanding(instance()) == []
+
+    send(blocker, :release)
+    assert_receive :released, 5_000
+  end
+
+  # B: a CYFR opened beside the suite's, on a file of its own, for the
+  # calling test.
+  defp open_b! do
+    root =
+      Path.join(
+        System.tmp_dir!(),
+        "arca-decisions-b-" <> Integer.to_string(System.unique_integer([:positive]))
+      )
+
+    on_exit(fn -> File.rm_rf!(root) end)
+    b = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
+
+    target = %Arca.Instance.Target{
+      database: Path.join(root, "cyfr.db"),
+      storage: {:local, Path.join(root, "data")}
+    }
+
+    start_supervised!(
+      Supervisor.child_spec({Arca.Instance, {b, target}}, id: {Arca.Instance, b.id})
+    )
+
+    b
   end
 
   # The writer, not its caller: a caller answered `:timeout` at its budget

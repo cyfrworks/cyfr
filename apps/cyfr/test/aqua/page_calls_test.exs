@@ -360,9 +360,13 @@ defmodule Aqua.PageCallsTest do
     )
   end
 
+  # The key `ctx`'s person's browser of `chrome` is registered under.
+  defp browser_key(ctx, chrome),
+    do: Opus.Attempt.registry_key(ctx.instance, {ctx.athanor_id, ctx.user_id, chrome})
+
   # The browser of `chrome` killed outright, with no word of its calls.
   defp kill_browser!(ctx, chrome) do
-    [{holder, _}] = Registry.lookup(Opus.Browser.Registry, {ctx.athanor_id, ctx.user_id, chrome})
+    [{holder, _}] = Registry.lookup(Opus.Browser.Registry, browser_key(ctx, chrome))
     ref = Process.monitor(holder)
     Process.exit(holder, :kill)
     assert_receive {:DOWN, ^ref, :process, ^holder, :killed}, 5_000
@@ -889,7 +893,7 @@ defmodule Aqua.PageCallsTest do
     )
 
     runner = Runner.whereis(Instances.a(), room.id)
-    [{holder, _}] = Registry.lookup(Opus.Browser.Registry, {ctx.athanor_id, ctx.user_id, :person})
+    [{holder, _}] = Registry.lookup(Opus.Browser.Registry, browser_key(ctx, :person))
     ScriptedWorker.script([{:output, %{"late" => true}}])
 
     # The call is taken from the browser while its runner cannot take it
@@ -957,7 +961,7 @@ defmodule Aqua.PageCallsTest do
     {fetch, work} = held_fetch!(ctx, driver, room, put)
 
     # The person's own Chrome never started: the page is in the second.
-    assert [] = Registry.lookup(Opus.Browser.Registry, {ctx.athanor_id, ctx.user_id, :person})
+    assert [] = Registry.lookup(Opus.Browser.Registry, browser_key(ctx, :person))
     kill_browser!(ctx, :apart)
     skipped!(ctx, work, 2)
     send(fetch, :continue)

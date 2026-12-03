@@ -29,7 +29,14 @@ defmodule Opus.AttemptAbandonedTest do
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     Arca.Test.Actor.athanor!(ctx.athanor_id)
     fixture = AttemptFixtures.attached!(ctx: ctx)
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, fixture.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(instance(), fixture.athanor_id)
+      )
+    end)
+
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, fixture: fixture, id: fixture.execution_id}
   end
@@ -94,7 +101,14 @@ defmodule Opus.AttemptAbandonedTest do
   describe "a reagent whose cancel wrote its row and died before it stopped the children: the write settled them" do
     setup %{fixture: fixture} do
       parent = AttemptFixtures.attached!(ctx: fixture.ctx)
-      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, parent.athanor_id) end)
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(instance(), parent.athanor_id)
+        )
+      end)
+
       {:ok, parent: parent, child: child!(parent)}
     end
 
@@ -139,7 +153,14 @@ defmodule Opus.AttemptAbandonedTest do
   test "an abandoned report after a cancel that stopped the children leaves them as it did",
        %{fixture: fixture} do
     parent = AttemptFixtures.attached!(ctx: fixture.ctx)
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, parent.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(instance(), parent.athanor_id)
+      )
+    end)
+
     child = child!(parent)
 
     # The report passes its ownership check, then the cancel ends the row,
@@ -262,5 +283,10 @@ defmodule Opus.AttemptAbandonedTest do
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp unreaped(fixture),
-    do: Map.get(Prima.Slots.status(Opus.Slots).unreaped, fixture.athanor_id, 0)
+    do:
+      Map.get(
+        Prima.Slots.status(Opus.Slots).unreaped,
+        Opus.Attempt.slot_key(instance(), fixture.athanor_id),
+        0
+      )
 end

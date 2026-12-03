@@ -255,7 +255,7 @@ defmodule PrismWeb.ChatOverlayLive do
         &{:noreply, created(&1, made)}
       )
 
-  # Only the node's shutdown stops it (`run_to_end/1`).
+  # Only the server stopping ends it (`run_to_end/1`).
   def handle_async(:create, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # The thread and its people, off the event and run to its end: a thread
@@ -573,11 +573,15 @@ defmodule PrismWeb.ChatOverlayLive do
               {live_render(@socket, PrismWeb.SharedThreadLive,
                 id: "chat-thread-" <> @shared.id,
                 container: {:div, class: "flex min-h-0 flex-1 flex-col"},
-                session: %{
-                  "thread_id" => @shared.id,
-                  "entry" => @request_entry,
-                  "peer" => @request_peer
-                }
+                session:
+                  Map.merge(
+                    %{
+                      "thread_id" => @shared.id,
+                      "entry" => @request_entry,
+                      "peer" => @request_peer
+                    },
+                    CyfrWeb.ContextGuard.view_session(@instance)
+                  )
               )}
             <% else %>
               <div class="flex flex-1 items-center justify-center px-6 text-center text-xs text-text-muted">

@@ -72,7 +72,13 @@ defmodule Aqua.Loop.ModelWaitTest do
 
   test "a brain that never answers is abandoned at its consented time, and its turn fails on the timeout",
        %{ctx: ctx, thread: thread} do
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
     turn = accept!(ctx, thread, "hello")
     start_supervised!({ScriptedWorker, ref: @model, script: [:hang]})
 
@@ -96,7 +102,13 @@ defmodule Aqua.Loop.ModelWaitTest do
 
   test "a brain run abandoned at its budget is counted against the athanor once, and its next root is admitted",
        %{ctx: ctx, thread: thread} do
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
     turn = accept!(ctx, thread, "hello")
     start_supervised!({ScriptedWorker, ref: @model, script: [:hang, reply("hi")]})
     assert {:failed, _timeout} = Task.await(run(ctx, turn), 60_000)
@@ -105,7 +117,12 @@ defmodule Aqua.Loop.ModelWaitTest do
     # athanor's slot, as it notes the runtime's abandoned runs.
     :ok = ScriptedWorker.await_reports()
     assert ScriptedWorker.kills() == []
-    assert Map.get(Prima.Slots.status(Opus.Slots).unreaped, ctx.athanor_id, 0) == 1
+
+    assert Map.get(
+             Prima.Slots.status(Opus.Slots).unreaped,
+             Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id),
+             0
+           ) == 1
 
     # One note is under the athanor's cap: its next root is admitted and runs.
     next = accept!(ctx, thread, "again")
@@ -137,7 +154,13 @@ defmodule Aqua.Loop.ModelWaitTest do
   # error it may answer by running the write again; the stopped run is
   # noted against the athanor, under its cap, so its next root runs.
   defp hangs_to_its_deadline!(ctx, thread, consented_ms) do
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
     turn = accept!(ctx, thread, "list my files")
 
     start_supervised!(
@@ -160,7 +183,12 @@ defmodule Aqua.Loop.ModelWaitTest do
     assert error =~ "Execution timeout after"
     :ok = ScriptedWorker.await_reports()
     assert ScriptedWorker.kills() == []
-    assert Map.get(Prima.Slots.status(Opus.Slots).unreaped, ctx.athanor_id, 0) == 1
+
+    assert Map.get(
+             Prima.Slots.status(Opus.Slots).unreaped,
+             Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id),
+             0
+           ) == 1
 
     # The athanor's next root is admitted and runs, in a thread of its own
     # beside the stopped turn's.

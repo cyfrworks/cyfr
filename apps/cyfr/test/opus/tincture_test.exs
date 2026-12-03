@@ -53,7 +53,13 @@ defmodule Opus.TinctureTest do
     Application.put_env(:arca, :test_storage, {:local, base})
     ctx = Sanctum.TestContext.local(:prism)
     _athanor = Sanctum.TestContext.athanor!()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     {:ok, dep} =
       Compendium.Registry.publish_bytes(

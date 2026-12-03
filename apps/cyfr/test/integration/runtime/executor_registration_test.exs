@@ -69,7 +69,8 @@ defmodule Cyfr.ExecutorRegistrationTest do
     assert {:ok, %{status: :completed, output: %{"ran" => true}}} =
              run(ctx, execution_id)
 
-    assert Registry.lookup(Opus.Registry, execution_id) == []
+    assert Registry.lookup(Opus.Registry, Opus.Attempt.registry_key(ctx.instance, execution_id)) ==
+             []
   end
 
   test "a pre-registered owner (a turn root's shape) keeps its entry", %{ctx: ctx} do
@@ -80,7 +81,13 @@ defmodule Cyfr.ExecutorRegistrationTest do
       spawn_link(fn ->
         # Mirrors a turn's root (Opus.TurnRoot): the task registers itself,
         # then dispatches the run from the same process.
-        {:ok, _} = Registry.register(Opus.Registry, execution_id, :running)
+        {:ok, _} =
+          Registry.register(
+            Opus.Registry,
+            Opus.Attempt.registry_key(ctx.instance, execution_id),
+            {ctx.instance, :running}
+          )
+
         send(parent, :registered)
         send(parent, {:done, run(ctx, execution_id)})
 
@@ -94,7 +101,8 @@ defmodule Cyfr.ExecutorRegistrationTest do
 
     # The dispatch's own register/unregister must not steal or clear the
     # streaming task's entry — it stays until the owner process exits.
-    assert [{^owner, _}] = Registry.lookup(Opus.Registry, execution_id)
+    assert [{^owner, _}] =
+             Registry.lookup(Opus.Registry, Opus.Attempt.registry_key(ctx.instance, execution_id))
 
     send(owner, :stop)
   end

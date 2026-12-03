@@ -12,8 +12,9 @@ defmodule Aqua.Providers.StatusTest do
   channel.
   """
 
-  # The storage reserve's latch is the node's, a platform setting is
-  # cached per node, and the status watch is the named one.
+  # The storage reserve's latch is the suite's opening's, which every test
+  # of it shares, a platform setting is cached per opening, and the status
+  # watch is the named one.
   use ExUnit.Case, async: false
 
   alias Aqua.Providers.Status, as: Provider
@@ -26,7 +27,7 @@ defmodule Aqua.Providers.StatusTest do
   @soul_brain "r:local.openai"
 
   setup tags do
-    on_exit(fn -> Arca.StorageReserve.put(:ok) end)
+    on_exit(fn -> Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok) end)
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -141,10 +142,10 @@ defmodule Aqua.Providers.StatusTest do
     end
 
     test "reads low_storage while the reserve is spent", %{ctx: ctx} do
-      Arca.StorageReserve.put(:depleted)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
       assert [%{"health" => "low_storage"}] = refreshed(ctx)
 
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok)
       assert [%{"health" => health}] = refreshed(ctx)
       assert health in ["ok", "degraded"]
     end

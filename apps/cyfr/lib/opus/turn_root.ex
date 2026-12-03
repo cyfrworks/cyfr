@@ -57,7 +57,12 @@ defmodule Opus.TurnRoot do
   whether this process registered the execution in
   `Opus.Registry` (a process registered already keeps its entry).
   """
-  @type token :: %{slot: reference(), registered: boolean(), execution_id: String.t()}
+  @type token :: %{
+          slot: reference(),
+          registered: boolean(),
+          key: {Prima.Instance.id(), String.t()},
+          execution_id: String.t()
+        }
 
   @type claim :: %{
           execution_id: String.t(),
@@ -388,12 +393,15 @@ defmodule Opus.TurnRoot do
   # and the registry entry a cancel finds the holder by, taken together;
   # a refusal is the sentence it means to the caller.
   defp take_slot(ctx, execution_id, wait_ms) do
-    case Slots.acquire(@slots, ctx.athanor_id, :root, wait_ms: wait_ms) do
+    case Slots.acquire(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id), :root,
+           wait_ms: wait_ms
+         ) do
       {:ok, ref} ->
         {:ok,
          %{
            slot: ref,
            registered: register(ctx.instance, execution_id),
+           key: Opus.Attempt.registry_key(ctx.instance, execution_id),
            execution_id: execution_id
          }}
 
@@ -403,9 +411,9 @@ defmodule Opus.TurnRoot do
   end
 
   # Give the slot back and drop the registration, from the holding process.
-  defp give_back(%{slot: ref, registered: registered?, execution_id: execution_id}) do
+  defp give_back(%{slot: ref, registered: registered?, key: key}) do
     Slots.release(@slots, ref)
-    if registered?, do: Registry.unregister(Opus.Registry, execution_id)
+    if registered?, do: Registry.unregister(Opus.Registry, key)
     :ok
   end
 
@@ -414,7 +422,11 @@ defmodule Opus.TurnRoot do
   # as that process's, and is not dropped with the slot. The entry's value
   # carries the CYFR the run is in, so a stop answers only for its own.
   defp register(instance, execution_id) do
-    case Registry.register(Opus.Registry, execution_id, {instance, :running}) do
+    case Registry.register(
+           Opus.Registry,
+           Opus.Attempt.registry_key(instance, execution_id),
+           {instance, :running}
+         ) do
       {:ok, _} -> true
       {:error, {:already_registered, _}} -> false
     end

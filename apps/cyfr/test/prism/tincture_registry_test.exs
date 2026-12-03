@@ -734,22 +734,21 @@ defmodule Prism.TinctureRegistryTest do
   end
 
   describe "the registry's acknowledged epoch" do
-    # Another member's commit: it moves the athanor's entries epoch, and
-    # its announcement goes out on that member's bus, never this node's. The
-    # registry is made that member's bystander from inside its own process
-    # (`:sys.replace_state/2` runs the function there): it stops listening
-    # to the athanor's tinctures topic and forgets it watched it, so its
-    # next scan subscribes again.
+    # A commit whose announcement never reaches the registry: it moves the
+    # athanor's entries epoch, and the registry is made deaf to it from
+    # inside its own process (`:sys.replace_state/2` runs the function
+    # there): it stops listening to the athanor's tinctures topic and
+    # forgets it watched it, so its next scan subscribes again.
     defp unheard!(pid, actor) do
       :sys.replace_state(pid, fn state ->
         :ok = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.tinctures(actor))
-        %{state | watching: MapSet.delete(state.watching, actor.athanor_id)}
+        %{state | watching: MapSet.delete(state.watching, {actor.instance.id, actor.athanor_id})}
       end)
     end
 
     defp held(table, athanor_id) do
       table
-      |> :ets.match_object({{athanor_id, :_, :_}, :_})
+      |> :ets.match_object({{Cyfr.Test.Instances.a().id, athanor_id, :_, :_}, :_})
       |> Enum.map(fn {_key, tincture} -> tincture.name end)
       |> Enum.sort()
     end

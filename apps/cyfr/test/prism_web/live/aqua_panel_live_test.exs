@@ -1231,7 +1231,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       })
 
     assert {:error, {:redirect, %{to: "/login"}}} =
-             live_isolated(stale, PrismWeb.AquaPanelLive, session: %{"ui_mode" => "dev"})
+             live_isolated(stale, PrismWeb.AquaPanelLive,
+               session: view_session(%{"ui_mode" => "dev"})
+             )
   end
 
   # The pane's empty state as a person reads it, its whitespace folded.
