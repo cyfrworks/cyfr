@@ -27,24 +27,30 @@ defmodule Arca.Test.StoppedOpeningTest do
     for round <- 1..@rounds do
       folder = Path.join(root, Integer.to_string(round))
 
-      instance = %Prima.Instance{
-        id: Prima.Instance.new_id(),
-        activation: Prima.Instance.new_activation()
-      }
-
-      target = %Arca.Instance.Target{
-        database: Path.join(folder, "cyfr.db"),
-        storage: {:local, Path.join(folder, "data")}
-      }
-
-      {:ok, opening} = Arca.Instance.start_link({instance, target})
-      Process.unlink(opening)
-
-      # Stopped as soon as it has started, while its pool's connections are
-      # still opening the file.
-      :ok = Supervisor.stop(opening)
+      # Two openings in the folder, the second started while the first's
+      # pool is still connecting, and stopped in reverse, as a test's own
+      # supervisor stops them.
+      openings = Enum.map(~w(a b), &open!(folder, &1))
+      Enum.each(Enum.reverse(openings), &(:ok = Supervisor.stop(&1)))
 
       assert StoppedOpening.remove_folder!(folder) == :ok
     end
+  end
+
+  defp open!(folder, name) do
+    instance = %Prima.Instance{
+      id: Prima.Instance.new_id(),
+      activation: Prima.Instance.new_activation()
+    }
+
+    target = %Arca.Instance.Target{
+      database: Path.join([folder, name, "cyfr.db"]),
+      storage: {:local, Path.join([folder, name, "data"])}
+    }
+
+    {:ok, opening} = Arca.Instance.start_link({instance, target})
+    Process.unlink(opening)
+    on_exit(fn -> if Process.alive?(opening), do: Supervisor.stop(opening) end)
+    opening
   end
 end
