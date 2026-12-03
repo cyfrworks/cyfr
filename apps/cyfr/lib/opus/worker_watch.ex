@@ -50,10 +50,12 @@ defmodule Opus.WorkerWatch do
   (`Opus.Attempt.stop_unclosed/3`), so its waiter answers the lapsed row.
   An attempt that names no CYFR open here, or no CYFR at all, is left for
   its CYFR's next opening to recover, and so are the attempts of a CYFR
-  whose opening does not act: they are its holder's to settle. A lapse
-  the store could not perform in some CYFR is tried again on the next
-  miss, or on the next status naming the new boot; where it already
-  landed, the second finds nothing still running.
+  whose opening does not act: they are its holder's to settle. Each
+  CYFR's lapse runs under a ticket of its opening
+  (`Cyfr.Instances.Gate.held/2`). A lapse the store could not perform in
+  some CYFR, or one its gate refused while the CYFR closes, is tried again
+  on the next miss, or on the next status naming the new boot; where it
+  already landed, the second finds nothing still running.
 
   Started by `Cyfr.Application` with no options, the watch reads its
   worker services from `config :cyfr, :locus_runtime_workers` and its bounds from
@@ -226,11 +228,12 @@ defmodule Opus.WorkerWatch do
   # CYFR an opening acts for, and stop the attempt process open for each.
   # Answers whether the lapse landed in every one of them.
   defp lapse_boot(id, boot, reported, why) do
-    {lapsed, failed} =
-      Enum.reduce(acting(), {0, 0}, fn instance, {lapsed, failed} ->
-        case lapse_in(instance, id, boot, reported) do
-          {:ok, count} -> {lapsed + count, failed}
-          :error -> {lapsed, failed + 1}
+    {lapsed, failed, closing} =
+      Enum.reduce(acting(), {0, 0, 0}, fn instance, {lapsed, failed, closing} ->
+        case Cyfr.Instances.Gate.held(instance, fn -> lapse_in(instance, id, boot, reported) end) do
+          {:ok, {:ok, count}} -> {lapsed + count, failed, closing}
+          {:ok, :error} -> {lapsed, failed + 1, closing}
+          {:error, _closing_or_closed} -> {lapsed, failed, closing + 1}
         end
       end)
 
@@ -246,7 +249,9 @@ defmodule Opus.WorkerWatch do
       )
     end
 
-    failed == 0
+    # A CYFR whose gate refused the lapse is tried again, as one whose
+    # store failed is, without the error.
+    failed == 0 and closing == 0
   end
 
   # The CYFR's own attempts: those the status named that name it, by their

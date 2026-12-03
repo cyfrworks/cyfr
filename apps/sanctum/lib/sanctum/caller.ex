@@ -1316,7 +1316,9 @@ defmodule Sanctum.Caller do
   end
 
   # Best effort: a pool that does not answer (the node shutting down)
-  # costs the upkeep, never the establish.
+  # costs the upkeep, never the establish. Its writes run past the
+  # establish's caller, so its opening's close waits for them
+  # (`Sanctum.Outstanding`).
   defp start_upkeep(instance, token, due) do
     logger_metadata = Prima.LoggerContext.capture()
 
@@ -1325,8 +1327,8 @@ defmodule Sanctum.Caller do
            if :slide in due, do: slide(instance, token)
            if :seen in due, do: sighted(instance, token)
          end) do
-      {:ok, _pid} ->
-        :ok
+      {:ok, pid} ->
+        Sanctum.Outstanding.report(instance, :session_upkeep, pid)
 
       {:error, reason} ->
         Logger.debug("[Sanctum.Caller] session refresh task not started: #{inspect(reason)}")

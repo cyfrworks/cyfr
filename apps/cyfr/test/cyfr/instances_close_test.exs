@@ -1595,6 +1595,99 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "a timer's work of A while A's gate closes" do
+    test "writes nothing to A's file after the close's count; once the close fails it does",
+         %{a: a} do
+      Prima.Test.Env.put_app_env(:cyfr, :schedule_notes_enabled, true)
+
+      Participant.plan!(a, %{
+        outstanding: pause(:outstanding, fn -> [] end),
+        flush: fn _instance -> {:error, :disk_full} end
+      })
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+      owner = paused!(:outstanding)
+      assert Gate.state(a) == :closing
+
+      # A record pending for the schedule notes' keeper in A's outbox, as a
+      # run's finish leaves one, and the keeper ticking every 100 ms over
+      # the open CYFRs, as it does in a running server.
+      athanor = Sanctum.TestContext.athanor_id()
+      actor = Prima.Actor.in_athanor(a, athanor)
+      now = DateTime.utc_now()
+
+      record =
+        Prima.OutboxRecord.schedule_outcome(%{
+          occurrence: %{
+            id: Prima.UUID7.generate_id("occ"),
+            athanor_id: athanor,
+            scheduled_for: now,
+            execution_id: Prima.UUID7.execution_id(),
+            note_revision_read: nil
+          },
+          schedule: %{id: "sched_unkept", profile_id: "prof_unkept", updated_at: now},
+          consent_revision: nil,
+          keep: {false, nil},
+          output: "not for keeping"
+        })
+
+      :ok = on_file(a, fn -> Arca.Outbox.put!(actor, record) end)
+      source = Prima.OutboxRecord.source(record)
+      outcome = fn -> Arca.ConsumerReceipts.outcome(actor, "schedule_notes", source) end
+      assert outcome.() == :none
+
+      _keeper = start_supervised!({Aqua.ScheduleNotes, tick_ms: 100})
+
+      # sleep-ok: ten of the keeper's ticks, each over every open CYFR, while A's gate is closing
+      Process.sleep(1_000)
+      during = outcome.()
+
+      go(owner, :outstanding)
+      assert Task.await(closing, 15_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
+      assert Gate.state(a) == :open
+
+      Wait.wait_until(fn -> outcome.() == {:ok, "applied"} end, 5_000, "the keeper drained A")
+      assert during == :none
+    end
+  end
+
+  describe "Sanctum's work of A past its caller's ticket" do
+    test "a provisioning keeper of A holds an idle close of A busy while its attempt holds no " <>
+           "ticket, reported for A's opening alone",
+         %{a: a, b: b} = ctx do
+      test = self()
+
+      # An attempt holding A's athanor's claim in a process that holds no
+      # ticket of A's gate, as a killed attempt's keeper is left: the
+      # keeper renews and gives the claim back on its own.
+      attempt =
+        spawn(fn ->
+          Sanctum.Provisioning.under_claim(a, Sanctum.TestContext.athanor_id(), "provision", fn
+            _claim ->
+              send(test, {:holding, self()})
+              receive do: (:let_go -> :ok)
+          end)
+        end)
+
+      on_exit(fn -> Process.exit(attempt, :kill) end)
+      assert_receive {:holding, ^attempt}, 5_000
+
+      assert Gate.tickets(a) == 0
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+      assert [{:provisioning_keeper, keeper}] = Sanctum.Outstanding.outstanding(a)
+      assert Process.alive?(keeper)
+      assert Sanctum.Outstanding.outstanding(b) == []
+
+      send(attempt, :let_go)
+      Wait.wait_until(fn -> not Process.alive?(keeper) end, 5_000, "the keeper ended")
+      assert Sanctum.Outstanding.outstanding(a) == []
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
   describe "retention" do
     test "an opening after a close runs a retention cycle", %{a: a} = ctx do
       _scheduler = retention!()

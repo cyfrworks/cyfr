@@ -148,7 +148,14 @@ defmodule Opus.Programs.Box do
   otherwise. A claim held for an opening that no longer acts is never
   renewed: the box lives across openings, so the owners under the claims
   it cached for an ended one stand down, and the next sync takes the claim
-  for the opening that acts.
+  for the opening that acts. What the box writes to a CYFR's file — a
+  sync's claim, a renewal or give-back of a claim, an epoch raised — it
+  writes under a ticket of that CYFR's opening
+  (`Cyfr.Instances.Gate.held/2`), in the task that does the job: while the
+  CYFR closes, a sync is refused `:claim_unavailable`, a claim is left
+  unrenewed, a give-back waits for a later round and an epoch is not
+  raised, its owner revoked all the same; once the opening has ended its
+  claims are no longer this box's, and their owners stand down.
 
   Before a `sync` or a `home` reset names an athanor to the service, the
   box records it in the host's athanor ledger (`Cyfr.HostState`), durably,
@@ -255,6 +262,7 @@ defmodule Opus.Programs.Box do
   require Logger
 
   alias Arca.JobClaims
+  alias Cyfr.Instances.Gate
   alias Opus.Programs.{Definition, Session, StatusRedaction}
   alias Prima.Instance.Wire
   alias Prima.LocusBackends
@@ -1556,9 +1564,16 @@ defmodule Opus.Programs.Box do
   end
 
   defp do_perform(%{kind: :sync} = spec, keys) do
-    case claim_owner(spec, claim_owner_of(spec.instance)) do
-      {:ok, claim} -> {:claimed, claim, ledgered(spec, fn -> sync_claimed(spec, keys) end)}
-      refused -> refused
+    held = fn ->
+      case claim_owner(spec, claim_owner_of(spec.instance)) do
+        {:ok, claim} -> {:claimed, claim, ledgered(spec, fn -> sync_claimed(spec, keys) end)}
+        refused -> refused
+      end
+    end
+
+    case Gate.held(spec.instance, held) do
+      {:ok, synced} -> synced
+      {:error, _closing_or_closed} -> {:error, :claim_unavailable}
     end
   end
 
@@ -1692,9 +1707,18 @@ defmodule Opus.Programs.Box do
   end
 
   # A claim taken for an opening that no longer acts is that opening's,
-  # never this one's: it is not renewed, whatever its lease says.
-  defp keep_claim({key, {instance, claim}}, spec),
-    do: keep_claim(key, instance, claim, claim_owner_of(instance), spec)
+  # never this one's: it is not renewed, whatever its lease says. One of
+  # an opening that closes is left as it is for this round, and one of an
+  # opening that has ended is lost.
+  defp keep_claim({key, {instance, claim}}, spec) do
+    case Gate.held(instance, fn ->
+           keep_claim(key, instance, claim, claim_owner_of(instance), spec)
+         end) do
+      {:ok, verdict} -> verdict
+      {:error, :closing} -> :unverified
+      {:error, :closed} -> :lost
+    end
+  end
 
   defp keep_claim(_key, _instance, %{owner: owner}, acting, _spec) when owner != acting,
     do: :lost
@@ -1728,10 +1752,14 @@ defmodule Opus.Programs.Box do
     landed? =
       match?({:http, 200, _boot, %{released: _}}, answer) or answer == :nothing_to_release
 
+    # A give-back its CYFR's closing gate refuses is asked again next
+    # round; an ended opening's claim went with it.
     Enum.flat_map(spec.giving_up, fn {key, {instance, claim}} ->
       if landed? or not Map.has_key?(spec.releases, key) do
-        _ = JobClaims.release(instance, claim)
-        [key]
+        case Gate.held(instance, fn -> JobClaims.release(instance, claim) end) do
+          {:error, :closing} -> []
+          _given_back_or_ended -> [key]
+        end
       else
         []
       end
@@ -1756,7 +1784,9 @@ defmodule Opus.Programs.Box do
         ctx =
           Sanctum.Context.internal(instance, athanor_id: local_athanor(athanor), scope: :athanor)
 
-        Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
+        Gate.held(instance, fn ->
+          Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
+        end)
       end
     end
 
