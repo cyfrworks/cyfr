@@ -30,9 +30,9 @@ defmodule Emissary.Web.FrameSocket do
   never looks idle to an intermediary, and one that answers nothing for a
   minute is closed. A connection registers under the opening its upgrade
   was admitted for (`CyfrWeb.LiveInstances`, kind `:frame`), and that
-  opening's close ends it (`quiesce/1`) with WebSocket's going-away code,
-  1001, a close the frame's client opens again after as after a broken
-  connection, where the CYFR's gate admits or refuses it.
+  opening's close ends it (`quiesce/1`, `closing`), a close the frame's
+  client opens again after as after a broken connection, where the
+  CYFR's gate admits or refuses it.
 
   ## A subscription
 
@@ -150,10 +150,6 @@ defmodule Emissary.Web.FrameSocket do
   alias Sanctum.Context
 
   @keep_alive_ms 15_000
-
-  # WebSocket's own code for an endpoint going away: the close of the
-  # opening the connection serves.
-  @going_away 1001
 
   # A connection's read timeout: above the ping's interval, whose pong a
   # browser answers on its own.
@@ -372,7 +368,7 @@ defmodule Emissary.Web.FrameSocket do
     do: {:stop, :normal, {TinctureWire.close_code(:replaced), "replaced"}, state}
 
   def handle_info({__MODULE__, :closing}, state),
-    do: {:stop, :normal, {@going_away, "closing"}, state}
+    do: {:stop, :normal, {TinctureWire.close_code(:closing), "closing"}, state}
 
   def handle_info(message, %{caller: %{ctx: ctx}} = state)
       when is_struct(message, Session) or is_struct(message, CallerInvalidated) or

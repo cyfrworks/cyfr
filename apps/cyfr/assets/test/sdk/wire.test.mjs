@@ -8,6 +8,7 @@ import {describe, test} from "node:test"
 import {
   BEARER_HEADER,
   CLOSE_CODES,
+  FINAL_CLOSE_CODES,
   NO_ANSWER_CLASSES,
   REQUEST_CANCEL_REASONS,
   REQUEST_OUTCOMES,
@@ -215,8 +216,12 @@ describe("the delivery contract's messages agree with the fixture", () => {
     }
   })
 
-  test("the close codes are the connection's", () => {
+  test("the close codes are the connection's, and the final ones the fixture's", () => {
     assert.deepEqual({...CLOSE_CODES}, fixture.connection.close_codes)
+    assert.deepEqual(
+      [...FINAL_CLOSE_CODES],
+      fixture.connection.final_close_codes.map((reason) => fixture.connection.close_codes[reason])
+    )
   })
 })
 

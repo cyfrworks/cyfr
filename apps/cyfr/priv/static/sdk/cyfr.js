@@ -165,7 +165,8 @@
     return invalid;
   }
   var SOCKET_PATH = "/_f/v1/socket";
-  var CLOSE_CODES = Object.freeze({ unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1e3 });
+  var CLOSE_CODES = Object.freeze({ unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1e3, closing: 1001 });
+  var FINAL_CLOSE_CODES = Object.freeze([CLOSE_CODES.unreadable, CLOSE_CODES.too_big, CLOSE_CODES.replaced]);
   var REFUSAL_EVENT = "refusal";
   var DELIVERY_EVENTS = Object.freeze(["snapshot", "resync", "unavailable", "stale", "denied"]);
   var STREAM_STATES = Object.freeze(["live", "unavailable", "suspended", "stale", "denied", "ended"]);
@@ -757,7 +758,7 @@
       if (connection === held) connection = null;
       const carried = [...held.subscriptions.values()];
       held.subscriptions.clear();
-      const final = [CLOSE_CODES.unreadable, CLOSE_CODES.too_big, CLOSE_CODES.replaced].includes(code);
+      const final = FINAL_CLOSE_CODES.includes(code);
       for (const subscription of carried) {
         if (final && subscription.opened) {
           Object.assign(subscription, { state: "over", delivery: "ended" });
