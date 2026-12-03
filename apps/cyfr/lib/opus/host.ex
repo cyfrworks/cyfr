@@ -453,9 +453,10 @@ defmodule Opus.Host do
   end
 
   # `header` verified under `root` up to its MAC, standing aside: the
-  # verifier's refusal before the standing is checked, else `answer`.
+  # verifier's refusal before the standing is checked, else `answer`,
+  # whatever the standing given here would have answered.
   defp mac_checked(root, header, now, answer) do
-    case WorkerAuth.verify_host_call_header(root, header, now, %{generation: 0, member: ""}) do
+    case WorkerAuth.verify_host_call_header(root, header, now, %{generation: 1, member: ""}) do
       {:error, reason} when reason not in [:generation_mismatch, :member_mismatch] ->
         {:error, reason}
 

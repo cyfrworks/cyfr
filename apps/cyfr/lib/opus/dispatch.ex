@@ -541,7 +541,12 @@ defmodule Opus.Dispatch do
 
     with :ok <- Attempt.take_slot(admitted.attempt, :child, slot_wait),
          {:ok, issued} <- sign(admitted),
-         claimant = Map.merge(issued.attempt, %{runner: runner, boot: boot}),
+         claimant =
+           Map.merge(issued.attempt, %{
+             instance: admitted.close.ctx.instance,
+             runner: runner,
+             boot: boot
+           }),
          :ok <- claim_row(admitted, claimant),
          {:ok, secrets} <-
            Attempt.attach(admitted.close.ctx.instance, admitted.execution_id, claimant),
