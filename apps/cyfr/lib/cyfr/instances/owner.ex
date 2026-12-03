@@ -62,9 +62,8 @@ defmodule Cyfr.Instances.Owner do
   participant to quiesce, the opening's sockets ended among them
   (`CyfrWeb.LiveSocket`), and asks again each round while it waits up to
   30 s for the tickets and the outstanding work; past that it answers
-  `:busy`. Then every participant flushes, producers first; the final
-  usage read runs (`Opus.Programs.drain/2`, then `Opus.Memory.read_now/2`,
-  together within 60 s); the wake time is the earliest of the
+  `:busy`. Then every participant flushes, producers first, the final usage
+  read among them (`Opus.Memory`'s, within 60 s); the wake time is the earliest of the
   participants' `wake_at/1` and 24 hours from now; and the caller's
   `persist` stores it. A closer that dies before phase 1 ends cancels it,
   and the gate opens again.
@@ -112,9 +111,6 @@ defmodule Cyfr.Instances.Owner do
   # after the first ask).
   @operator_wait_ms 30_000
   @wait_round_ms 250
-
-  # The final usage read: the box's drain and the read, together.
-  @final_read_ms 60_000
 
   # The latest wake: what falls due by age alone, outside every
   # participant's `wake_at/1`.
@@ -371,7 +367,7 @@ defmodule Cyfr.Instances.Owner do
 
         with :ok <- settle(kind, tickets, state, closer),
              :ok <- each_flush(instance, closer),
-             :ok <- final_read(instance, closer),
+             :ok <- going_on(closer),
              wake_at = wake_at(instance),
              :ok <- persisted(persist, wake_at) do
           {:ok, wake_at}
@@ -430,21 +426,6 @@ defmodule Cyfr.Instances.Owner do
         other -> {:halt, {:error, {:failed, :flush, {participant, other}}}}
       end
     end)
-  end
-
-  # The box's owners of this CYFR let go and their lifetimes confirmed
-  # closed, then every endpoint's report read to its end, within one bound.
-  defp final_read(instance, closer) do
-    deadline = now_ms() + @final_read_ms
-
-    with :ok <- going_on(closer),
-         :ok <- Opus.Programs.drain(instance, @final_read_ms),
-         :ok <- Opus.Memory.read_now(instance, max(deadline - now_ms(), 1)) do
-      going_on(closer)
-    else
-      {:error, {:failed, _step, _reason}} = cancelled -> cancelled
-      {:error, reason} -> {:error, {:failed, :final_read, reason}}
-    end
   end
 
   defp wake_at(instance) do
