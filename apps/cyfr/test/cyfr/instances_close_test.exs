@@ -151,7 +151,7 @@ defmodule Cyfr.InstancesCloseTest do
     suite = Cyfr.RuntimeConfig.instance_description()
     # Registered first, so it runs last: every setting and term a case
     # changes is put back first.
-    on_exit(fn -> reopen!(suite) end)
+    on_exit(&reopen!/0)
     :ok = close!(suite.id)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
@@ -201,15 +201,12 @@ defmodule Cyfr.InstancesCloseTest do
 
   # ── the fixtures ─────────────────────────────────────────────────────
 
-  defp reopen!(suite) do
+  defp reopen! do
     for {_id, owner, _type, _modules} <- DynamicSupervisor.which_children(Instances.Supervisor),
         is_pid(owner),
         do: DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
 
-    {:ok, instance} = Instances.open(suite)
-    :ok = Arca.Test.SuiteBoot.manual!(instance)
-    Arca.PlatformSettings.invalidate(instance, :all)
-    Cyfr.Test.Settings.install!()
+    Cyfr.Test.Instances.reopen_suite!()
   end
 
   defp close!(id) do
@@ -2039,6 +2036,160 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "a fill of A's athanor" do
+    test "is ended by an operator's close inside its wait, its keeper gives the claim back, " <>
+           "and the next opening's first need fills it; B's fill runs on",
+         %{a: a, b: b, a_person: person} = ctx do
+      fill_seed!()
+      a_fill = held_fill!(person)
+      b_fill = held_fill!(%{person | instance: b})
+
+      # Each holds a ticket of its opening and its athanor's claim, under a
+      # keeper its opening's close waits for.
+      assert Gate.tickets(a) == 1
+      assert [{:provisioning_keeper, keeper}] = Sanctum.Outstanding.outstanding(a)
+      assert [{:provisioning_keeper, b_keeper}] = Sanctum.Outstanding.outstanding(b)
+      assert {:ok, %{fence: fence, outcome: nil} = held} = fill_claim(person)
+      assert String.starts_with?(held.owner, a.activation <> "/")
+
+      # Another opening of A's CYFR is not this one: its quiesce ends nothing.
+      :ok = Compendium.Provisioning.quiesce(%{a | activation: b.activation})
+      assert Process.alive?(a_fill)
+
+      fill_ref = Process.monitor(a_fill)
+      keeper_ref = Process.monitor(keeper)
+      started = System.monotonic_time(:millisecond)
+      assert {:ok, %DateTime{}} = Instances.close(a.id, :operator, persist())
+      assert System.monotonic_time(:millisecond) - started < 30_000
+      assert_receive {:DOWN, ^fill_ref, :process, ^a_fill, :killed}, 5_000
+      assert_receive {:DOWN, ^keeper_ref, :process, ^keeper, _gave_back}, 5_000
+      assert Process.alive?(b_fill) and Process.alive?(b_keeper)
+
+      # Given back by the keeper, not left to its lease: the next opening's
+      # first need takes the claim at the next fence and fills the athanor.
+      next = %{person | instance: request!(:a)}
+      assert {:ok, %{fence: ^fence, outcome: "released"}} = fill_claim(next)
+      :ok = Sanctum.Provisioning.start_provisioning(next)
+      send(b_fill, :go)
+
+      for at <- [next, %{person | instance: b}] do
+        Wait.wait_until(
+          fn -> Sanctum.Provisioning.status(at) == :ready end,
+          30_000,
+          "the athanor at #{at.instance.id} filled"
+        )
+      end
+
+      :ok = Cyfr.Test.Fill.ended!(self())
+      assert {:ok, %{fence: next_fence, owner: owner, outcome: "ready"}} = fill_claim(next)
+      assert next_fence == fence + 1
+      assert String.starts_with?(owner, next.instance.activation <> "/")
+      b_serves!(ctx)
+    end
+
+    test "is not ended by an idle close, which answers :busy; the fill then ends ready",
+         %{a: a, a_person: person} = ctx do
+      fill_seed!()
+      fill = held_fill!(person)
+      assert [{:provisioning_keeper, keeper}] = Sanctum.Outstanding.outstanding(a)
+
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+      assert Process.alive?(fill) and Process.alive?(keeper)
+      assert Gate.tickets(a) == 1
+      assert {:ok, %{outcome: nil}} = fill_claim(person)
+
+      send(fill, :go)
+
+      Wait.wait_until(
+        fn -> Sanctum.Provisioning.status(person) == :ready end,
+        30_000,
+        "A's athanor filled"
+      )
+
+      :ok = Cyfr.Test.Fill.ended!(self())
+      assert Gate.tickets(a) == 0
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
+  # A seed tree of the case's own: the suite's Aqua tree and a bundle of
+  # one reagent with no published dependency, which a fill copies in and
+  # mints for with no registry. It lies outside the checkout, whose every
+  # `.wasm` a component admission case reads as one git tracks.
+  defp fill_seed!() do
+    seed = Path.join(System.tmp_dir!(), "close_fill_seed_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(seed) end)
+    reagent = Path.join([seed, "entries", "local", "r", "foo", "1.0.0"])
+    Cyfr.Test.Guests.lay!(reagent, :reagent)
+
+    File.write!(
+      Path.join(reagent, "cyfr-manifest.json"),
+      Jason.encode!(%{
+        "name" => "foo",
+        "version" => "1.0.0",
+        "caps" => %{"egress" => %{"domains" => []}}
+      })
+    )
+
+    File.cp_r!(
+      Path.join(Application.fetch_env!(:arca, :seed_path), "aqua"),
+      Path.join(seed, "aqua")
+    )
+
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
+  end
+
+  # The first need's fill of `person`'s athanor at its CYFR, started and
+  # held under the athanor's claim at its first read of the athanor, as a
+  # pull of minutes holds it: the fill's task waits there for `:go`.
+  # Answers the task.
+  defp held_fill!(%Sanctum.Context{instance: %Instance{id: id}} = person) do
+    handler = "close-fill-#{System.unique_integer([:positive])}"
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        &__MODULE__.hold_fill_query/4,
+        {self(), handler, id}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    :ok = Sanctum.Provisioning.start_provisioning(person)
+    assert_receive {:fill_held, ^id, fill}, 10_000
+    on_exit(fn -> Process.exit(fill, :kill) end)
+    fill
+  end
+
+  # A fill task the test started, bound to the CYFR `id`, at a read of the
+  # athanor outside a transaction: the first is the attempt's, under its
+  # claim. Once.
+  @doc false
+  def hold_fill_query(_event, _measurements, %{source: "athanors"}, {test, handler, id}) do
+    with true <- test in Process.get(:"$callers", []),
+         {:ok, %Instance{id: ^id}, _role} <- Arca.Instance.binding(),
+         false <- Arca.Repo.in_transaction?(),
+         true <- self() in Task.Supervisor.children(Compendium.ProvisioningSupervisor) do
+      :telemetry.detach(handler)
+      send(test, {:fill_held, id, self()})
+
+      receive do
+        :go -> :ok
+      after
+        60_000 -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  def hold_fill_query(_event, _measurements, _metadata, _config), do: :ok
+
+  defp fill_claim(%Sanctum.Context{instance: instance, athanor_id: athanor_id}),
+    do: Arca.ProvisioningClaims.current(%Prima.Actor{instance: instance, athanor_id: athanor_id})
+
   describe "an operator's close of A's other connections" do
     test "ends A's frame connection and device socket, and leaves B's", %{a: a, b: b} = ctx do
       a_frame =
@@ -2305,6 +2456,60 @@ defmodule Cyfr.InstancesCloseTest do
       assert Task.await(closing, 15_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
       assert Gate.state(a) == :open
       fired_once!(ctx, a, id, due)
+    end
+  end
+
+  describe "the scheduler's recovery pass over A while A's gate closes" do
+    test "ends no occurrence of A after the close's count; once the close fails it does",
+         %{a: a, a_person: person, scheduler: scheduler, schedule: schedule} do
+      Participant.plan!(a, %{
+        outstanding: pause(:outstanding, fn -> [] end),
+        flush: fn _instance -> {:error, :disk_full} end
+      })
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+      owner = paused!(:outstanding)
+      assert Gate.state(a) == :closing
+
+      # A started occurrence of A's schedule whose execution is gone and
+      # whose claimant is no opening, left in A's file as a crashed run
+      # leaves one: a standing pass ends it uncertain.
+      an_hour_ago = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+      on_file(a, fn ->
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: "occ_lapsed",
+          athanor_id: person.athanor_id,
+          schedule_id: schedule,
+          scheduled_for: an_hour_ago,
+          state: "started",
+          execution_id: "exec_gone",
+          claimed_by: "gone",
+          claimed_at: an_hour_ago
+        })
+      end)
+
+      state = fn ->
+        {:ok, row} =
+          Arca.ScheduleOccurrences.get(Sanctum.Context.actor(person), "occ_lapsed")
+
+        row.state
+      end
+
+      # The standing pass, as its timer sends it every two ticks and a
+      # second, while A's gate is closing.
+      send(scheduler, :standing_pass)
+      _ = :sys.get_state(scheduler)
+      during = state.()
+
+      go(owner, :outstanding)
+      assert Task.await(closing, 15_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
+      assert Gate.state(a) == :open
+
+      send(scheduler, :standing_pass)
+      Wait.wait_until(fn -> state.() == "uncertain" end, 10_000, "the pass ended it once open")
+      assert during == "started"
     end
   end
 
@@ -2682,13 +2887,122 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  # A program of A held through the box over a stand-in service, and an
+  # operator's close of A paused at its quiesce, its flush `flush`; the
+  # service then forgets A's owner, and a renewal answers it unknown,
+  # whose epoch raise A's closing gate refuses. Answers the box, the
+  # holder, the paused close and what reads the row's epoch.
+  defp owed_raise!(a, person, flush) do
+    root = :crypto.strong_rand_bytes(32)
+    fake = Scripted.start(self(), root)
+    box = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
+    assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
+    actor = Sanctum.Context.actor(person)
+
+    {:ok, row} =
+      Arca.McpServerStorage.insert(actor, %{
+        cap: 0,
+        name: "close-raised",
+        transport: "program",
+        mark: "mcp",
+        url: nil,
+        config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+      })
+
+    owner = %{instance: a, athanor_id: person.athanor_id, server_id: row.id, epoch: row.epoch}
+    holder = program_holder!(owner)
+    server = row.id
+    epoch = fn -> elem(Arca.McpServerStorage.get(actor, row.name), 1).epoch end
+
+    Participant.plan!(a, %{quiesce: pause(:quiesce), flush: flush})
+    persist = persist()
+    closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+    paused = paused!(:quiesce)
+    assert Gate.state(a) == :closing
+
+    Scripted.set(fake, :owners, %{})
+    send(box, :tick)
+
+    assert_receive {:control, "renew", %{"owners" => [%{"server" => ^server, "e" => 1}]},
+                    _fields},
+                   2_000
+
+    # The round has settled once the box has revoked the owner.
+    Wait.wait_until(
+      fn -> box |> :sys.get_state() |> then(&(&1.inflight == nil and &1.owners == %{})) end,
+      5_000,
+      "the box to settle the renewal"
+    )
+
+    assert epoch.() == 1
+
+    # The holder lets go, so the close goes on past its wait.
+    send(holder, :let_go)
+    assert_receive {:released, ^holder, :ok}, 5_000
+    go(paused, :quiesce)
+    %{box: box, closing: closing, epoch: epoch}
+  end
+
+  # One tick of `box`, waited for until the box has nothing in flight or
+  # queued, so whatever it sent for the tick has been answered.
+  defp ticked!(box) do
+    send(box, :tick)
+
+    Wait.wait_until(
+      fn ->
+        box
+        |> :sys.get_state()
+        |> then(
+          &(&1.inflight == nil and :queue.is_empty(&1.urgent) and :queue.is_empty(&1.queue))
+        )
+      end,
+      5_000,
+      "the box to settle its tick"
+    )
+  end
+
+  describe "an epoch raise of A's refused while A's close is paused" do
+    # The owner, revoked in the box, is named in the next renewal, which
+    # raises the epoch once the close has failed and A serves again.
+    test "is made at the next renewal after the close failed, so A's row carries it",
+         %{a: a, a_person: person} = ctx do
+      %{box: box, closing: closing, epoch: epoch} =
+        owed_raise!(a, person, fn _instance -> {:error, :disk_full} end)
+
+      assert Task.await(closing, 60_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
+      refute_received {:persisted, _state}
+      assert Gate.state(a) == :open
+
+      send(box, :tick)
+      Wait.wait_until(fn -> epoch.() == 2 end, 5_000, "the owed raise to land at the renewal")
+      b_serves!(ctx)
+    end
+
+    # A's opening has ended with the close: the raise is no longer the
+    # box's, so no later tick renews for it, or fails to read A for it.
+    test "is dropped once the close has committed, and no later tick renews for it",
+         %{a: a, a_person: person} = ctx do
+      %{box: box, closing: closing} = owed_raise!(a, person, fn _instance -> :ok end)
+
+      assert {:ok, %DateTime{}} = Task.await(closing, 60_000)
+      assert Gate.state(a) == :closed
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ticked!(box)
+          ticked!(box)
+        end)
+
+      refute_received {:control, "renew", _renew, _fields}
+      refute log =~ "renew failed"
+      b_serves!(ctx)
+    end
+  end
+
   # ── the server's stop ────────────────────────────────────────────────
 
   describe "the server's stop" do
     setup do
-      # A stop keeps every gate of this BEAM from opening again
-      # (`Gate.stop/1`); the suite's gates open again after the case.
-      Prima.Test.Env.erase_persistent_term({Gate, :stopping})
       Prima.Test.Env.put_app_env(:sanctum, :proxy_trust, {:cidrs, ["127.0.0.1"]})
 
       Prima.Test.Env.put_app_env(:cyfr, Endpoint,

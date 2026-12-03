@@ -106,6 +106,16 @@ defmodule Cyfr.SeedOfferTest do
     assert_receive {:event, [:cyfr, :seed_offer, :completed], _measurements, %{instance: ^b}},
                    5_000
 
+    # B's opening publishes `:opened` itself, and the case publishes it
+    # again once B's pool has its owner: the second can start a second
+    # offer of B after the first completed, under a claim of its own. The
+    # claim is read once the server runs no offer.
+    Wait.wait_until(
+      fn -> match?(%{instance: nil, pending: [], task: nil}, :sys.get_state(pid)) end,
+      5_000,
+      "the server running no offer"
+    )
+
     assert {:ok, %{owner: ^activation} = row} = JobClaims.read(b, "seed_release", key)
     refute JobClaims.live?(b, row), "seed_release was left claimed"
     assert Process.alive?(pid)
