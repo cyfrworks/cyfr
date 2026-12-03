@@ -990,6 +990,72 @@ defmodule Opus.ProgramsTest do
     assert_receive {:invoke, "tools/call", %{generation: 1, epoch: 1}}, 2_000
   end
 
+  # The BEAM restarted: its generation is the host's file's next, and the
+  # service's mark is the earlier boot's, at a sequence a new BEAM's does
+  # not reach. The next box's hello is taken by its generation alone, with
+  # no CYFR acting, and its reconcile retires what the earlier boot left.
+  test "a box of the next boot greets the service at its generation with no CYFR acting, and its reconcile retires the earlier boot's owners",
+       %{ctx: ctx, fake: fake} do
+    opts =
+      Keyword.merge(Scripted.controller_defaults(),
+        url: fake.url,
+        root: @root,
+        tick_ms: 3_600_000,
+        generation: 2
+      )
+
+    earlier =
+      start_supervised!(
+        Supervisor.child_spec({Opus.Programs.Box, opts}, id: :earlier_boot, restart: :temporary)
+      )
+
+    assert_receive {:control, "hello", %{"g" => 2}, %{generation: 2}}, 2_000
+    assert_receive {:control, "reconcile", %{"keep" => []}, %{generation: 2}}, 2_000
+    await_idle(earlier)
+
+    row = driven_row(ctx, "earlier-boot")
+    holder = box_holder(row)
+    assert_receive {:control, "sync", %{"e" => 1}, %{generation: 2}}, 2_000
+    athanor = Wire.encode(ctx.instance, ctx.athanor_id)
+    assert Agent.get(fake.agent, & &1.owners) == %{{athanor, row.id} => {2, 1}}
+
+    # The BEAM stops: its box and the holder end with it, releasing nothing.
+    Process.exit(earlier, :kill)
+    Process.exit(holder, :kill)
+
+    eventually(
+      fn -> GenServer.whereis(Programs.via("local")) == nil end,
+      "the earlier boot's box to be gone"
+    )
+
+    Scripted.set(fake, :hwm, {2, 1_000_000_000_000_000})
+    Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
+    controller = supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000, generation: 3)
+
+    assert_receive {:control, "hello", %{"g" => 3}, %{generation: 3}}, 2_000
+    assert_receive {:control, "reconcile", %{"keep" => []}, %{generation: 3}}, 2_000
+    assert %{boot: "bb_first", generation: 3, owners: owners} = await_idle(controller)
+    assert {owners, Agent.get(fake.agent, & &1.owners)} == {%{}, %{}}
+  end
+
+  # The application hands the local box the generation the boot minted,
+  # read from the child specs the boot starts.
+  test "the application starts the local box at this boot's generation, with the host's state" do
+    Prima.Test.Env.put_persistent_term({Cyfr.HostState, :generation}, 7)
+
+    assert [opts] = box_starts(Cyfr.Application.tiers())
+    assert {opts[:generation], opts[:host_state]} == {7, Cyfr.HostState.root()}
+  end
+
+  # The start options of every box in the boot's census.
+  defp box_starts(census) do
+    Enum.flat_map(census, fn
+      {_id, _strategy, _intensity, children} -> box_starts(children)
+      %{start: {Opus.Programs.Box, :start_link, [opts]}} -> [opts]
+      _child -> []
+    end)
+  end
+
   test "nothing is sent, and no owner synced, while this boot does not own the control plane",
        %{ctx: ctx, fake: fake} do
     controller = start_controller(fake)
