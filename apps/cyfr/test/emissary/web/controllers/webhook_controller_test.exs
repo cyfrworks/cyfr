@@ -820,6 +820,45 @@ defmodule Emissary.Web.WebhookControllerTest do
       refute_received {:decision_lost, _}
     end
 
+    # The CYFR turns closing while the delivery's request is in flight,
+    # after the ingress admitted it and before its task is spawned: the
+    # task is refused its ticket and runs nothing, and the delivery is
+    # answered 503, which the sender retries.
+    @tag capture_log: true
+    test "a delivery whose CYFR turns closing before its task starts runs nothing and is refused 503",
+         %{conn: conn, ctx: ctx} do
+      watch_losses()
+      %{slug: slug, secret: secret} = runnable_hook!(ctx)
+      instance = ctx.instance
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+      handler = {__MODULE__, :closing, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:cyfr, :emissary, :webhook, :invoke, :start],
+        fn _event, _measurements, _metadata, _config ->
+          {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      conn = post_signed(conn, slug, secret, ~s({"event":"x"}))
+      assert json_response(conn, 503)["code"] == "unavailable"
+
+      sentence = Sanctum.Refusals.render(:closing)
+
+      assert_received {:telemetry, [:cyfr, :emissary, :webhook, :invoke, :stop], _,
+                       %{status: :error, error: ^sentence}}
+
+      assert [decision] = Arca.Repo.all(Arca.Schemas.DecisionLog)
+      assert decision.completion == "failed"
+      assert decision.completion_class == "unavailable"
+      assert executions_for(decision.call_id) == []
+      refute_received {:decision_lost, _}
+    end
+
     @tag capture_log: true
     test "a run that raises is closed once, failed, by the task's rescue", %{
       conn: conn,

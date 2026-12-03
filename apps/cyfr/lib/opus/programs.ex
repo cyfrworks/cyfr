@@ -184,21 +184,73 @@ defmodule Opus.Programs do
   passes the fence, an env template does not resolve or names an
   attach-only entry (`:disclosure_refused`), no opening acts
   (`Arca.ControlPlane.owner/1`, `:control_plane_lost`), or the service
-  cannot be reached.
+  cannot be reached. The holder holds a ticket of the owner's opening
+  while it holds the owner, so a close counts it; a closing opening
+  refuses the hold `{:error, :closing}` before the box is asked.
   """
   @spec hold(owner(), pos_integer()) :: {:ok, grant()} | {:error, term()}
-  def hold(owner, timeout_ms \\ Box.hold_timeout_ms()),
-    do: call(box_of(owner.athanor_id), {:hold, owner, self()}, timeout_ms)
+  def hold(owner, timeout_ms \\ Box.hold_timeout_ms()) do
+    with {:ok, taken?} <- hold_ticket(owner) do
+      case call(box_of(owner.athanor_id), {:hold, owner, self()}, timeout_ms) do
+        {:error, reason} = refused when taken? and reason != :backends_unavailable ->
+          return_ticket(owner)
+          refused
+
+        answer ->
+          answer
+      end
+    end
+  end
+
+  # A holder holds a ticket of its owner's opening (`Cyfr.Instances.Gate`)
+  # while it holds the owner: taken in the holder's own process at its
+  # first hold, before the box is asked, and returned by `release/1` or
+  # the holder's exit. A closing opening refuses it `:closing`, and the box
+  # is not asked. A hold the box refused returns the ticket it took; one
+  # the box did not answer keeps it, since the box may register the holder
+  # late, and the holder's release or exit returns it then.
+  defp hold_ticket(owner) do
+    key = ticket_key(owner)
+
+    if Process.get(key) do
+      {:ok, false}
+    else
+      case Cyfr.Instances.Gate.admit(owner.instance) do
+        {:ok, ticket} ->
+          Process.put(key, ticket)
+          {:ok, true}
+
+        {:error, :closing} = closing ->
+          closing
+
+        # An opening that has ended, or no longer acts, is refused as the
+        # box refuses one (`:control_plane_lost`).
+        {:error, :closed} ->
+          {:error, :control_plane_lost}
+      end
+    end
+  end
+
+  defp return_ticket(owner) do
+    case Process.delete(ticket_key(owner)) do
+      nil -> :ok
+      ticket -> Cyfr.Instances.Gate.release(ticket)
+    end
+  end
+
+  defp ticket_key(owner),
+    do: {__MODULE__, :ticket, owner.instance.id, owner.athanor_id, owner.server_id}
 
   @doc """
   The calling holder holds `owner` no more; the last holder's release
-  releases it on the service. Answers once the service acknowledged it or
-  the attempt failed, within 3 s either way.
+  releases it on the service, and the holder's ticket of the owner's
+  opening goes back. Answers once the service acknowledged it or the
+  attempt failed, within 3 s either way.
   """
   @spec release(owner()) :: :ok
   def release(owner) do
     _ = call(box_of(owner.athanor_id), {:release, owner}, Box.release_timeout_ms())
-    :ok
+    return_ticket(owner)
   end
 
   @doc """

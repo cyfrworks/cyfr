@@ -36,13 +36,14 @@ defmodule Emissary.Web.WebhookController do
   target's functions (`Compendium.inspect_entry/2`) inside the
   delivery's task, so a target that cannot be read is a failed run.
 
-  The run is **fired** asynchronously through `Opus.run_root/5` via
-  `Task.Supervisor.start_child/2`. The HTTP request
+  The run is **fired** asynchronously through `Opus.run_root/5` in a
+  task that holds a ticket of its CYFR's opening (`Cyfr.HeldTask`). The HTTP request
   returns `200 {"status":"accepted","request_id":...}` immediately — webhook
   senders only need a 2xx ack to consider delivery successful (Stripe /
   GitHub / Twilio / PayPal docs all converge on this). A delivery whose
   target no worker service runs (`Opus.available?/1`) is refused `503`
-  instead, which the sender retries. The delivery is
+  instead, which the sender retries, and so is one whose CYFR is closing,
+  whose task runs nothing. The delivery is
   one admission decision (`Sanctum.Decisions.open/3`), recorded with its
   request-log row before the run is spawned, under a call id minted beside
   the request id and carried on the context, so the root execution's row
@@ -259,7 +260,10 @@ defmodule Emissary.Web.WebhookController do
       if Opus.available?(webhook.target_ref) do
         claim = conn.assigns[:webhook_delivery_claim]
 
-        Task.Supervisor.start_child(Emissary.Web.TaskSupervisor, fn ->
+        # The delivery holds a ticket of its CYFR's opening for its life,
+        # taken before this request's ends; a closing CYFR refuses it
+        # `:closing`, and nothing runs (`Cyfr.HeldTask`).
+        Cyfr.HeldTask.start_child(Emissary.Web.TaskSupervisor, ctx.instance, fn ->
           Prima.LoggerContext.restore(logger_metadata)
           run_in_task(ctx, webhook, request, telemetry_meta, start_time, claim)
         end)

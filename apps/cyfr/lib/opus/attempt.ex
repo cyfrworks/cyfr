@@ -381,7 +381,9 @@ defmodule Opus.Attempt do
   every effect is refused).
 
   Answers `{:error, {:already_started, pid}}` when the execution already
-  has an open attempt.
+  has an open attempt, and `{:error, :closing}` when the context's opening
+  is closing, whose gate refuses the attempt a ticket (`Cyfr.Instances.Gate`):
+  nothing starts.
   """
   @spec open(keyword()) :: {:ok, pid()} | {:error, term()}
   def open(opts) when is_list(opts) do
@@ -394,6 +396,8 @@ defmodule Opus.Attempt do
 
     case DynamicSupervisor.start_child(@supervisor, {__MODULE__, opts}) do
       {:ok, pid} -> {:ok, pid}
+      {:error, {:shutdown, :closing}} -> {:error, :closing}
+      {:error, {:shutdown, :closed}} -> {:error, :control_plane_lost}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -805,8 +809,21 @@ defmodule Opus.Attempt do
   # Server
   # ---------------------------------------------------------------------------
 
+  # The attempt holds a ticket of its opening's gate for its whole life
+  # (`Cyfr.Instances.Gate`), taken first, before `open/1` answers its
+  # opener, whose own ticket is still out: no close counts the opening's
+  # tickets between the two. A refused one starts nothing.
   @impl true
   def init(opts) do
+    %Context{instance: instance} = Keyword.fetch!(opts, :ctx)
+
+    case Cyfr.Instances.Gate.admit(instance) do
+      {:ok, _ticket} -> start(opts)
+      {:error, refusal} -> {:stop, {:shutdown, refusal}}
+    end
+  end
+
+  defp start(opts) do
     # The opener's callers, so its database sandbox allowance covers the
     # writes and reads made here.
     Process.put(:"$callers", Keyword.fetch!(opts, :callers))

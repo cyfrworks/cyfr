@@ -42,7 +42,10 @@ defmodule Compendium.Builds do
   same build under `Compendium.Builds.TaskSupervisor` and answers its id
   at once; the row then carries the outcome, and a build whose process
   ends before it recorded one is recorded as failed by a second process
-  watching it. Nothing is published for a build that did not end in a
+  watching it. That watcher holds a ticket of the CYFR's opening for the
+  build's whole life (`Cyfr.Instances.Gate`), taken before anything is
+  written: a CYFR that is closing refuses the build `:closing`, with no
+  row and nothing run. Nothing is published for a build that did not end in a
   verified result: a refusal, a deadline, a disconnect, a result that does
   not verify, and a caller cancelled or killed while the builder worked
   all leave the unit as it was.
@@ -290,41 +293,97 @@ defmodule Compendium.Builds do
   # A started build: its row, its process and the process watching it
   # ---------------------------------------------------------------------------
 
-  defp run_recorded(%{ctx: ctx, build_id: build_id, reference: reference} = build) do
+  # The build's watcher is its first process and holds the build's ticket
+  # of its CYFR's opening (`Cyfr.Instances.Gate`): it admits itself before
+  # anything is written, so a closing CYFR refuses the build `:closing`
+  # with no row and no runner, and the caller, whose own ticket is still
+  # out, answers only once it has heard. The watcher then writes the row,
+  # starts the runner and outlives it, so its ticket covers the runner's
+  # whole life and the watcher's own last write.
+  defp run_recorded(%{build_id: build_id} = build) do
+    caller = self()
+    tag = make_ref()
+    logger_metadata = Prima.LoggerContext.capture()
+
+    started =
+      Task.Supervisor.start_child(@supervisor, fn ->
+        Prima.LoggerContext.restore(logger_metadata)
+        held(build, caller, tag, logger_metadata)
+      end)
+
+    case started do
+      {:ok, watcher} ->
+        answer(watcher, tag, build_id)
+
+      {:error, reason} ->
+        Logger.error("[Compendium.Builds] could not start build #{build_id}: #{inspect(reason)}")
+        {:error, "Could not start build #{build_id} — retry shortly"}
+    end
+  end
+
+  # The watcher's answer: the build started, or why not. A watcher that
+  # ends before it answers started nothing it still watches.
+  defp answer(watcher, tag, build_id) do
+    monitor = Process.monitor(watcher)
+
+    receive do
+      {^tag, answer} ->
+        Process.demonitor(monitor, [:flush])
+        answer
+
+      {:DOWN, ^monitor, :process, ^watcher, _reason} ->
+        {:error, "Could not start build #{build_id} — retry shortly"}
+    end
+  end
+
+  defp held(%{ctx: ctx, build_id: build_id, reference: reference} = build, caller, tag, logger) do
+    with :ok <- admitted(ctx.instance),
+         :ok <- record_started(build),
+         {:ok, runner} <- start_runner(build, logger) do
+      send(caller, {tag, {:ok, %{status: "started", build_id: build_id, reference: reference}}})
+      watch(build, runner)
+    else
+      {:error, _reason} = refused -> send(caller, {tag, refused})
+    end
+  end
+
+  # The watcher's ticket, or the refusal its caller answers: `:closing`, or
+  # an opening that no longer acts refused as every admission refuses it.
+  defp admitted(instance) do
+    case Cyfr.Instances.Gate.admit(instance) do
+      {:ok, _ticket} -> :ok
+      {:error, :closing} = closing -> closing
+      {:error, :closed} -> {:error, :control_plane_lost}
+    end
+  end
+
+  defp record_started(%{ctx: ctx, build_id: build_id, reference: reference}) do
     case BuildRecords.record_started(Context.actor(ctx), build_id, reference) do
-      :ok ->
-        logger_metadata = Prima.LoggerContext.capture()
+      :ok -> :ok
+      {:error, _} -> {:error, "Could not record build start for #{build_id}"}
+    end
+  end
 
-        started =
-          Task.Supervisor.start_child(@supervisor, fn ->
-            Prima.LoggerContext.restore(logger_metadata)
-            record_outcome(build, run(build))
-          end)
+  # A runner the supervisor refused would leave a row reading "started"
+  # with nothing running it.
+  defp start_runner(%{ctx: ctx, build_id: build_id} = build, logger_metadata) do
+    started =
+      Task.Supervisor.start_child(@supervisor, fn ->
+        Prima.LoggerContext.restore(logger_metadata)
+        record_outcome(build, run(build))
+      end)
 
-        # A task the supervisor refused would leave a row reading "started"
-        # with nothing running it.
-        case started do
-          {:ok, runner} ->
-            watch(build, runner)
-            {:ok, %{status: "started", build_id: build_id, reference: reference}}
+    with {:error, reason} <- started do
+      Logger.error("[Compendium.Builds] could not start build #{build_id}: #{inspect(reason)}")
 
-          {:error, reason} ->
-            Logger.error(
-              "[Compendium.Builds] could not start build #{build_id}: #{inspect(reason)}"
-            )
+      BuildRecords.record_finished(
+        Context.actor(ctx),
+        build_id,
+        "failed",
+        "the build could not be started"
+      )
 
-            BuildRecords.record_finished(
-              Context.actor(ctx),
-              build_id,
-              "failed",
-              "the build could not be started"
-            )
-
-            {:error, "Could not start build #{build_id} — retry shortly"}
-        end
-
-      {:error, _} ->
-        {:error, "Could not record build start for #{build_id}"}
+      {:error, "Could not start build #{build_id} — retry shortly"}
     end
   end
 
@@ -344,23 +403,11 @@ defmodule Compendium.Builds do
   # another build while its row reads "started", so nothing else writes
   # the row between the read and the write.
   defp watch(%{ctx: ctx, build_id: build_id}, runner) do
-    started =
-      Task.Supervisor.start_child(@supervisor, fn ->
-        ref = Process.monitor(runner)
+    ref = Process.monitor(runner)
 
-        receive do
-          {:DOWN, ^ref, :process, ^runner, _reason} -> close_unfinished(ctx, build_id)
-        end
-      end)
-
-    with {:error, reason} <- started do
-      Logger.warning(
-        "[Compendium.Builds] build #{build_id} runs unwatched; were its process killed, " <>
-          "its row would keep reading started: #{inspect(reason)}"
-      )
+    receive do
+      {:DOWN, ^ref, :process, ^runner, _reason} -> close_unfinished(ctx, build_id)
     end
-
-    :ok
   end
 
   defp close_unfinished(ctx, build_id) do

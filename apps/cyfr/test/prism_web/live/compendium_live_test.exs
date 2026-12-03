@@ -381,6 +381,36 @@ defmodule PrismWeb.CompendiumLiveTest do
              Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
   end
 
+  test "a pull asked while the CYFR is closing starts nothing and says so", %{
+    conn: conn,
+    ctx: ctx,
+    seed: seed
+  } do
+    newer = Path.join([seed, "entries", "local", "r", "shelf-tool", "1.1.0"])
+    File.mkdir_p!(newer)
+
+    File.write!(
+      Path.join(newer, "cyfr-manifest.json"),
+      Jason.encode!(%{"version" => "1.1.0", "description" => "shipped"})
+    )
+
+    File.write!(Path.join(newer, "reagent.wasm"), @valid_wasm)
+    lay_wit!(newer)
+
+    {view, html} = expanded_html(conn)
+    assert html =~ "Update to 1.1.0"
+
+    instance = ctx.instance
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    assert render_click(view, "pull", %{"ref" => "r:local.shelf-tool:1.1.0"}) =~
+             "Failed to start pull"
+
+    assert {:ok, %{version: "1.0.0"}} =
+             Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
+  end
+
   describe "the consent section over a head it cannot read" do
     # A damaged head or profile row, or one the store cannot answer, is
     # said in the section's own sentence and offered no grant, which could
