@@ -237,16 +237,19 @@ defmodule Sanctum.Authority.BudgetGuard do
   # The give-back writes to its opening's file, so its close waits for it
   # (`Sanctum.Outstanding`), from the moment this process reports it.
   defp give_back({actor, reservation_id, id}, slot, ref) do
-    with {:ok, pid} <-
-           Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
-             case released(actor, reservation_id, id) do
-               :ok -> :ok
-               failed -> not_given_back(failed)
-             end
+    started =
+      Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
+        case released(actor, reservation_id, id) do
+          :ok -> :ok
+          failed -> not_given_back(failed)
+        end
 
-             release_watched(slot, ref)
-           end) do
-      Sanctum.Outstanding.report(actor.instance, :budget_give_back, pid)
+        release_watched(slot, ref)
+      end)
+
+    case started do
+      {:ok, pid} -> Sanctum.Outstanding.report(actor.instance, :budget_give_back, pid)
+      {:error, _reason} = refused -> refused
     end
   catch
     :exit, reason ->
