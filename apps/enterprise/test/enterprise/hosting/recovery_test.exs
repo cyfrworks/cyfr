@@ -88,6 +88,28 @@ defmodule Enterprise.Hosting.RecoveryTest do
     refute log =~ healthy.id
   end
 
+  test "a failed row, its fault mended, is turned closed and opened by the operator's open" do
+    broken = closed!("broken")
+    keyring_file = Path.join(Layout.places(broken.id).secrets, "keyring.json")
+    kept = File.read!(keyring_file)
+    File.write!(keyring_file, "not a keyring")
+
+    capture_log(fn ->
+      :ok = Hosting.restart!()
+      recovered!([broken.id])
+    end)
+
+    assert {:ok, %Row{state: :failed}} = Index.fetch(broken.id)
+
+    # The operator mends the fault: the keyring the CYFR was made with.
+    File.write!(keyring_file, kept)
+
+    assert Enterprise.Hosting.Operator.open(broken.id) == :ok
+    assert {:ok, %Row{state: :open}} = Index.fetch(broken.id)
+    assert {:ok, %Prima.Instance{id: id}} = Cyfr.Instances.fetch(broken.id)
+    assert id == broken.id
+  end
+
   test "a row whose database holds no CYFR is marked failed, and a healthy one beside it serves" do
     healthy = closed!("healthy")
     # Written where no connection of this BEAM has opened a file: a made
