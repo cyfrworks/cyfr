@@ -1902,6 +1902,136 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "an idle close of A whose one runner holds a paused turn" do
+    test "passes; the next opening recovers the turn paused, waiting for its sender",
+         %{a: a, a_person: person} = ctx do
+      person = %{person | origin: :interactive}
+      turn = paused_turn!(person)
+      {:ok, runner} = Aqua.Runner.ensure(a, turn.thread_id, person.athanor_id)
+
+      assert %{running: false, paused: true, paused_reason: :uncertain} =
+               Aqua.Runner.state(a, turn.thread_id, person.athanor_id)
+
+      assert Gate.tickets(a) == 1
+      runner_ref = Process.monitor(runner)
+
+      Wait.wait_until(
+        fn -> match?({:ok, _wake_at}, Instances.close(a.id, :idle, persist())) end,
+        10_000,
+        "an idle close of A passed"
+      )
+
+      assert_received {:persisted, %{state: :closing}}
+      assert_receive {:DOWN, ^runner_ref, :process, ^runner, _stopped}, 5_000
+      b_serves!(ctx)
+
+      next = request!(:a)
+      person = %{person!(next) | origin: :interactive}
+
+      assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
+               Aqua.Tape.turn(person, turn.id)
+
+      assert %{running: false, paused: true, paused_reason: :uncertain} =
+               Aqua.Runner.state(next, turn.thread_id, person.athanor_id)
+
+      :ok = Aqua.Runner.quiesce(next)
+      b_serves!(ctx)
+    end
+  end
+
+  # The grant of `ctx`'s athanor as a root's admission in its CYFR reads it.
+  defp grant(ctx) do
+    {:ok, grant} =
+      Sanctum.ExecutionStanding.capture(
+        Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+      )
+
+    grant
+  end
+
+  # A turn of `ctx`'s person in its CYFR's file, paused uncertain as a
+  # server stopped while its launch was dispatched leaves it once a runner
+  # recovers it (`Aqua.Runner.RecoveryTable`): waiting for its sender.
+  defp paused_turn!(ctx) do
+    {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+
+    {:ok, %{turn: turn}} =
+      Aqua.Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "@aqua go"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id}
+      })
+
+    {:ok, %{execution: execution, attempt: attempt}} =
+      Arca.Execution.admit(
+        ctx.instance,
+        %{
+          id: "exec_close_#{System.unique_integer([:positive])}",
+          reference: "agent:local.aqua",
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          kind: "turn",
+          turn_id: turn.id,
+          origin: :interactive
+        },
+        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
+        grant: grant(ctx),
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+      )
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        root_execution_id: execution.id,
+        attempt: attempt.attempt,
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    {:ok, model} = Aqua.Tape.record_model_intent(ctx, turn, %{})
+
+    {:ok, %{asks: [%{step: proposed}]}} =
+      Aqua.Tape.commit_events(
+        ctx,
+        %{thread: turn.thread_id, agent: turn.agent, turn: %{id: turn.id, fence: turn.fence}},
+        %{
+          events: [
+            {:ask,
+             %{
+               kind: "launch",
+               tool: "execution",
+               action: "run",
+               idempotency_key: "call:#{turn.id}:#{model.id}:l1",
+               call: %{
+                 kind: "tool_call",
+                 content: "execution.run",
+                 payload: %{
+                   "tool_call_id" => "l1",
+                   "name" => "execution.run",
+                   "tool" => "execution",
+                   "action" => "run",
+                   "arguments" => %{
+                     "reference" => "r:local.nowhere:1.0.0",
+                     "function" => "api#run",
+                     "args" => %{}
+                   },
+                   "kind" => "execute",
+                   "step_id" => model.id
+                 }
+               }
+             }}
+          ],
+          position: {:step, model.id}
+        }
+      )
+
+    {:ok, %{status: "paused", paused_reason: "launch"}} =
+      Arca.TurnStorage.pause(Sanctum.Context.actor(ctx), turn.id, %{
+        fence: turn.fence,
+        reason: "launch",
+        launch_step_id: proposed.id
+      })
+
+    turn
+  end
+
   describe "an idle close with a program of A held" do
     test "answers :busy, and A serves as before", %{a: a, a_person: person} = ctx do
       root = :crypto.strong_rand_bytes(32)
