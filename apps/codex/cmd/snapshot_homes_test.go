@@ -209,6 +209,34 @@ func TestABackupWithoutTheRoomStopsNothing(t *testing.T) {
 	s.noBackups()
 }
 
+// On S3 storage the room a snapshot needs counts the host's state, a part
+// of its own there, and the database's WAL beside the database: a backup
+// whose host's state the disk has not the room for is refused before
+// anything stops, naming it.
+func TestABackupOnS3CountsTheHostsStateInItsRoom(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"})
+	s.backupScaffold()
+	s.answer("du.out", "4611686018427387904\t/app/data/host\n4611686018427387904\ttotal\n")
+	out, err := s.backup()
+	if err == nil || !strings.HasPrefix(err.Error(), "The snapshot needs about ") {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	if !strings.Contains(err.Error(), "(the database 4294967296.0 GiB, the host's state 4294967296.0 GiB)") {
+		t.Errorf("the refusal does not count the host's state: %v", err)
+	}
+	reads := s.stackReads()
+	for _, want := range []string{
+		s.stackRun(false, "du") + " -s -c -B1 -- /app/data/cyfr.db /app/data/cyfr.db-wal",
+		s.stackRun(false, "du") + " -s -c -B1 -- /app/data/host",
+	} {
+		if !slices.Contains(reads, want) {
+			t.Errorf("the room was measured with\n%s\nwant among them\n%s", strings.Join(reads, "\n"), want)
+		}
+	}
+	s.nothingStopped()
+	s.noBackups()
+}
+
 // keptReads are the scenario's reads through the stack of the folders
 // programs keep, each one's container name as NAME.
 func (s *updateScenario) keptReads() []string {

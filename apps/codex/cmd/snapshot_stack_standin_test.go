@@ -439,8 +439,9 @@ func (v containerView) findLong(w io.Writer, args []string) error {
 }
 
 // du writes what du -s -c -B1 -- PATHS writes: each path's bytes, its
-// files' sizes summed, then their total; or the scenario's du.out, then
-// its du.err on standard error and du.exit as a failure.
+// files' sizes summed, then their total, and fails once the total is
+// written where a path is not there, as du does; or the scenario's du.out,
+// then its du.err on standard error and du.exit as a failure.
 func (v containerView) du(w io.Writer, args []string) error {
 	d := os.Getenv("FAKE_DOCKER_DIR")
 	if canned, err := os.ReadFile(filepath.Join(d, "du.out")); err == nil {
@@ -455,10 +456,15 @@ func (v containerView) du(w io.Writer, args []string) error {
 	}
 	i := slices.Index(args, "--")
 	var total int64
+	var missing error
 	for _, p := range args[i+1:] {
 		h, err := v.host(p)
 		if err != nil {
 			return err
+		}
+		if _, err := os.Lstat(h); errors.Is(err, fs.ErrNotExist) {
+			missing = fmt.Errorf("du: cannot access '%s': No such file or directory", p)
+			continue
 		}
 		var n int64
 		err = filepath.WalkDir(h, func(_ string, d fs.DirEntry, err error) error {
@@ -477,7 +483,7 @@ func (v containerView) du(w io.Writer, args []string) error {
 		total += n
 	}
 	fmt.Fprintf(w, "%d\ttotal\n", total)
-	return nil
+	return missing
 }
 
 // standInArchive is the archive of the storage root the stack would
