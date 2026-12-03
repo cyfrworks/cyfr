@@ -130,11 +130,7 @@ defmodule Aqua.Runner do
   root's next lease tick (`ended_elsewhere/1`).
   """
 
-  # Killed outright when its supervisor stops it: a runner that has not
-  # ended at its close's ask (`quiesce/1`) is ended that way, at once and
-  # never restarted, so many of them end within the one deadline. A turn
-  # it held stays on the tape as it stood and is recovered.
-  use GenServer, restart: :transient, shutdown: :brutal_kill
+  use GenServer, restart: :transient
   use Prima.InstanceParticipant
 
   require Logger
@@ -341,8 +337,8 @@ defmodule Aqua.Runner do
   on the tape as they stand, running, paused or queued, and the next
   opening's recovery takes them up (`Aqua.RunnerRecovery`). Every runner
   is asked at once, and every one that has not ended within ten seconds
-  of the ask is ended by its supervisor, killed outright and not started
-  again, so many stragglers take that one deadline, not one each.
+  of the ask is ended through its supervisor, killed outright and not
+  started again, so many stragglers take that one deadline, not one each.
   """
   @impl Prima.InstanceParticipant
   def quiesce(%Prima.Instance{} = instance), do: quiesce(instance, @quiesce_ms)
@@ -351,7 +347,7 @@ defmodule Aqua.Runner do
   # `quiesce/1` with the stragglers' deadline `wait_ms`, for a test.
   @spec quiesce(Prima.Instance.t(), non_neg_integer()) :: :ok
   def quiesce(%Prima.Instance{id: id} = instance, wait_ms) do
-    deadline = System.monotonic_time(:millisecond) + wait_ms
+    deadline = now() + wait_ms
 
     asked =
       @registry
@@ -365,12 +361,45 @@ defmodule Aqua.Runner do
         {pid, ref}
       end)
 
-    asked
-    |> Enum.reject(fn {pid, ref} -> ended?(pid, ref, deadline) end)
-    |> Enum.each(fn {pid, ref} ->
-      _ = DynamicSupervisor.terminate_child(@supervisor, pid)
-      receive do: ({:DOWN, ^ref, :process, ^pid, _reason} -> :ok)
-    end)
+    stragglers = Enum.reject(asked, fn {pid, ref} -> ended?(pid, ref, deadline) end)
+
+    # The supervisor stops its children one call at a time, each given its
+    # graceful stop's whole timeout, and a runner killed while it is still
+    # linked to its supervisor is started again. So each straggler is put
+    # to its supervisor at once and killed as soon as the supervisor has
+    # let go of its link to stop it: the supervisor counts it stopped, and
+    # the next one's stop starts.
+    supervisor = Process.whereis(@supervisor)
+
+    stops =
+      for {pid, _ref} <- stragglers,
+          do: Task.async(fn -> DynamicSupervisor.terminate_child(@supervisor, pid) end)
+
+    :ok = kill_released(stragglers, supervisor)
+    Enum.each(stops, &Task.await(&1, :infinity))
+  end
+
+  defp kill_released(stragglers, supervisor) do
+    case Enum.reject(stragglers, fn {pid, ref} -> ended?(pid, ref, now()) end) do
+      [] ->
+        :ok
+
+      left ->
+        for {pid, _ref} <- left, not linked?(pid, supervisor), do: Process.exit(pid, :kill)
+
+        # sleep-ok: the supervisor lets go of a straggler's link in its own turn, announced to no one
+        Process.sleep(10)
+        kill_released(left, supervisor)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp linked?(pid, supervisor) do
+    case Process.info(pid, :links) do
+      {:links, links} -> supervisor in links
+      nil -> false
+    end
   end
 
   # Whether the runner ended by `deadline`, its monitor's message taken.
@@ -378,7 +407,7 @@ defmodule Aqua.Runner do
     receive do
       {:DOWN, ^ref, :process, ^pid, _reason} -> true
     after
-      max(deadline - System.monotonic_time(:millisecond), 0) -> false
+      max(deadline - now(), 0) -> false
     end
   end
 
