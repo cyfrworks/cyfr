@@ -476,6 +476,36 @@ defmodule Opus.Programs.DiskRemovalTest do
       wait_until(fn -> kept_session(mine) == nil end, 5_000, "the box tells the thread")
     end
 
+    # The clearing writes the CYFR's file under a ticket of its own, which
+    # a closing gate refuses: the threads are said untold, and a later
+    # removal, asked once the CYFR serves again, clears them.
+    test "but not while the CYFR closes, so they are said untold until a later removal",
+         %{admin: admin, mira: mira, who: who, fake: fake} do
+      instance = SuiteBoot.instance()
+      mine = kept_session!(mira, "previous-session")
+      deny!(mira)
+      Scripted.hold(fake, "remove_disk", 10_000)
+      removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
+      assert_receive {:held, "remove_disk", responder}, 5_000
+
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+      assert {:ok, _tickets} = Cyfr.Instances.Gate.begin_close(instance)
+      send(responder, :go)
+
+      assert {:ok, %{disk: "removed", message: message}} = Task.await(removal)
+      assert kept_session(mine) == "previous-session"
+
+      assert message ==
+               "#{who}'s disk is removed. CYFR could not check every thread's saved " <>
+                 "session. Ask again to clear any that remain."
+
+      :ok = Cyfr.Instances.Gate.reopen(instance)
+      assert {:ok, %{disk: "removed", message: again}} = confirmed_removal(admin, mira.id)
+      assert again == "#{who}'s disk is removed."
+
+      assert kept_session(mine) == nil
+    end
+
     test "and no program is asked to clean a transcript the disk took: after an allow, the cleanup opens nothing",
          %{admin: admin, mira: mira, athanor: athanor, fake: fake} do
       kept_session!(mira, "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")

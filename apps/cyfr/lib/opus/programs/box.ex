@@ -123,7 +123,8 @@ defmodule Opus.Programs.Box do
       `removing` a task the box owns clears what pointed at the disk as
       the removal was asked, which the ask carries
       (`Opus.Programs.clear_pointers/3`), before it answers, so a caller
-      that stopped waiting stops nothing; and every owner of the athanor
+      that stopped waiting stops nothing; while the CYFR closes, or once
+      it has, it clears nothing (below); and every owner of the athanor
       is revoked, so a holder granted before the removal opens nothing
       after it;
     * `status` for `mcp_servers.get`, naming one owner, refused as
@@ -149,12 +150,13 @@ defmodule Opus.Programs.Box do
   renewed: the box lives across openings, so the owners under the claims
   it cached for an ended one stand down, and the next sync takes the claim
   for the opening that acts. What the box writes to a CYFR's file — a
-  sync's claim, a renewal or give-back of a claim, an epoch raised — it
-  writes under a ticket of that CYFR's opening
-  (`Cyfr.Instances.Gate.held/2`), in the task that does the job: while the
-  CYFR closes, a sync is refused `:claim_unavailable`, a claim is left
-  unrenewed, a give-back waits for a later round and an epoch is not
-  raised, its owner revoked all the same; once the opening has ended its
+  sync's claim, a renewal or give-back of a claim, an epoch raised, what
+  pointed at a removed disk cleared — it writes under a ticket of that
+  CYFR's opening (`Cyfr.Instances.Gate.held/2`), in the task that does the
+  job: while the CYFR closes, a sync is refused `:claim_unavailable`, a
+  claim is left unrenewed, a give-back waits for a later round, an epoch
+  is not raised, its owner revoked all the same, and a removed disk's
+  threads are answered untold; once the opening has ended its
   claims are no longer this box's, and their owners stand down. At the
   server's stop, whose closing gates stay closing, the box's own stop
   gives back, with no ticket, each claim whose owner the service has
@@ -2374,13 +2376,23 @@ defmodule Opus.Programs.Box do
   # A disk removed, or that may be: what pointed at it as the removal was
   # asked is cleared by a task the box owns, which then answers the
   # caller, so one that stopped waiting leaves no thread naming a session
-  # on a disk that may be gone.
+  # on a disk that may be gone. The clearing writes the CYFR's file under
+  # a ticket of its own: refused, while the CYFR closes or once it has, it
+  # clears nothing and the threads are answered untold.
   defp tell_threads(instance, athanor, pointers, from, answer) do
     {:ok, _pid} =
       Task.Supervisor.start_child(Opus.TaskSupervisor, fn ->
-        case {answer, Opus.Programs.clear_pointers(instance, athanor, pointers)} do
-          {{:ok, disk}, threads} -> GenServer.reply(from, {:ok, disk, threads})
-          {unknown, _threads} -> GenServer.reply(from, unknown)
+        threads =
+          case Gate.held(instance, fn ->
+                 Opus.Programs.clear_pointers(instance, athanor, pointers)
+               end) do
+            {:ok, threads} -> threads
+            {:error, _closing_or_closed} -> :unforgotten
+          end
+
+        case answer do
+          {:ok, disk} -> GenServer.reply(from, {:ok, disk, threads})
+          unknown -> GenServer.reply(from, unknown)
         end
       end)
 
