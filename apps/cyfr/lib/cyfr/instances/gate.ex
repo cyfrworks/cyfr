@@ -26,7 +26,10 @@ defmodule Cyfr.Instances.Gate do
 
   A ticket's holder is monitored, so its death returns the ticket; a
   holder that lives on, a keep-alive connection's process between two
-  requests, returns it with `release/1`.
+  requests, returns it with `release/1`. A request's or a socket's ticket,
+  the ones the ingress takes, is a `:request` ticket; every other is
+  `:work`. `idle_since/1` answers when the last request ticket was
+  returned, for a closer of idle openings.
   """
 
   use GenServer
@@ -57,13 +60,16 @@ defmodule Cyfr.Instances.Gate do
 
   @doc """
   A ticket for the calling process's work in `instance`'s opening, or why
-  none. A gate that does not answer within a call's default wait refuses,
-  and a ticket it issues after that is returned.
+  none. `kind` is `:request` for a request or a socket the ingress admits
+  (`CyfrWeb.Ingress`), which `idle_since/1` counts, and `:work` for any
+  other (the default), which it does not. A gate that does not answer
+  within a call's default wait refuses, and a ticket it issues after that
+  is returned.
   """
-  @spec admit(Instance.t()) :: {:ok, ticket()} | {:error, :closing | :closed}
-  def admit(%Instance{} = instance) do
+  @spec admit(Instance.t(), :work | :request) :: {:ok, ticket()} | {:error, :closing | :closed}
+  def admit(%Instance{} = instance, kind \\ :work) when kind in [:work, :request] do
     case gate(instance) do
-      {:ok, pid, _state} -> ask(pid, make_ref())
+      {:ok, pid, _state} -> ask(pid, make_ref(), kind)
       :error -> {:error, :closed}
     end
   end
@@ -72,8 +78,8 @@ defmodule Cyfr.Instances.Gate do
   # for is returned all the same: the release reaches the gate after the
   # admission, as one process's messages to another arrive in the order
   # they were sent.
-  defp ask(pid, ref) do
-    GenServer.call(pid, {:admit, self(), ref})
+  defp ask(pid, ref, kind) do
+    GenServer.call(pid, {:admit, self(), ref, kind})
   catch
     :exit, _gone_or_late ->
       release({pid, ref})
@@ -146,6 +152,24 @@ defmodule Cyfr.Instances.Gate do
     :exit, _gone -> {:error, :closed}
   end
 
+  @doc """
+  The monotonic millisecond (`System.monotonic_time(:millisecond)`) since
+  which `instance`'s gate has had no request ticket out: its start, or the
+  last request's or socket's return; `nil` while one is out, and for a
+  gate that is gone or of another activation. A `:work` ticket (a task, a
+  timer's fire, a periodic writer's tick) never moves it: work under way
+  when an idle closer acts is that close's own answer, `:busy`.
+  """
+  @spec idle_since(Instance.t()) :: integer() | nil
+  def idle_since(%Instance{} = instance) do
+    case gate(instance) do
+      {:ok, pid, _state} -> GenServer.call(pid, :idle_since)
+      :error -> nil
+    end
+  catch
+    :exit, _gone -> nil
+  end
+
   @doc "How many tickets `instance`'s gate has out."
   @spec tickets(Instance.t()) :: non_neg_integer()
   def tickets(%Instance{} = instance) do
@@ -178,32 +202,43 @@ defmodule Cyfr.Instances.Gate do
          end),
        # ticket reference => holder's monitor; monitor => ticket reference
        tickets: %{},
-       holders: %{}
+       holders: %{},
+       # the references of the `:request` tickets out, and since when none
+       # is (nil while one is)
+       requests: MapSet.new(),
+       idle_since: System.monotonic_time(:millisecond)
      }}
   end
 
   @impl true
-  def handle_call({:admit, holder, ref}, _from, %{state: :open} = state) do
+  def handle_call({:admit, holder, ref, kind}, _from, %{state: :open} = state) do
     if state.held?.() do
       monitor = Process.monitor(holder)
 
+      state = %{
+        state
+        | tickets: Map.put(state.tickets, ref, monitor),
+          holders: Map.put(state.holders, monitor, ref)
+      }
+
       {:reply, {:ok, {self(), ref}},
-       %{
-         state
-         | tickets: Map.put(state.tickets, ref, monitor),
-           holders: Map.put(state.holders, monitor, ref)
-       }}
+       if(kind == :request,
+         do: %{state | requests: MapSet.put(state.requests, ref), idle_since: nil},
+         else: state
+       )}
     else
       {:reply, {:error, :closed}, state}
     end
   end
 
-  def handle_call({:admit, _holder, _ref}, _from, %{state: :closing} = state),
+  def handle_call({:admit, _holder, _ref, _kind}, _from, %{state: :closing} = state),
     do: {:reply, {:error, :closing}, state}
 
-  def handle_call({:admit, _holder, _ref}, _from, state), do: {:reply, {:error, :closed}, state}
+  def handle_call({:admit, _holder, _ref, _kind}, _from, state),
+    do: {:reply, {:error, :closed}, state}
 
   def handle_call(:tickets, _from, state), do: {:reply, map_size(state.tickets), state}
+  def handle_call(:idle_since, _from, state), do: {:reply, state.idle_since, state}
 
   def handle_call(:shut, _from, state), do: {:reply, :ok, put_state(state, :closed)}
 
@@ -229,7 +264,7 @@ defmodule Cyfr.Instances.Gate do
 
       {monitor, tickets} ->
         Process.demonitor(monitor, [:flush])
-        {:noreply, %{state | tickets: tickets, holders: Map.delete(state.holders, monitor)}}
+        {:noreply, returned(state, ref, tickets, Map.delete(state.holders, monitor))}
     end
   end
 
@@ -240,13 +275,32 @@ defmodule Cyfr.Instances.Gate do
         {:noreply, state}
 
       {ref, holders} ->
-        {:noreply, %{state | holders: holders, tickets: Map.delete(state.tickets, ref)}}
+        {:noreply, returned(state, ref, Map.delete(state.tickets, ref), holders)}
     end
   end
 
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
+  end
+
+  # The tickets after `ref` returned: the last request ticket's return
+  # marks the gate idle from now.
+  defp returned(state, ref, tickets, holders) do
+    state = %{state | tickets: tickets, holders: holders}
+
+    if MapSet.member?(state.requests, ref) do
+      requests = MapSet.delete(state.requests, ref)
+
+      %{
+        state
+        | requests: requests,
+          idle_since:
+            if(MapSet.size(requests) == 0, do: System.monotonic_time(:millisecond), else: nil)
+      }
+    else
+      state
+    end
   end
 
   defp put_state(%{instance: %Instance{id: id, activation: activation}} = state, next) do

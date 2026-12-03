@@ -1557,6 +1557,63 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "an opening with restart: :temporary" do
+    # A hosting application's opening: the owners' supervisor never opens
+    # it again, so a CYFR whose opening keeps ending spends none of the
+    # restart limit every owner shares (its fourth restart within five
+    # seconds would stop B's opening with it).
+    test "that ends is not opened again: A's ended four times within five seconds leaves the " <>
+           "owners' supervisor and B's opening as they were",
+         %{a: a, b: b, a_description: a_description} = ctx do
+      owners = Process.whereis(Instances.Supervisor)
+      :ok = close!(a.id)
+
+      for _round <- 1..4 do
+        assert {:ok, opened} = Instances.open(a_description, restart: :temporary)
+        refute opened.activation == a.activation
+        # A caller with the default joins that opening and gets its answer.
+        assert Instances.open(a_description) == {:ok, opened}
+
+        # The scheduler has armed this opening's timer: an opening killed
+        # while the shared scheduler still loads its schedules is another
+        # case than this one's.
+        Wait.wait_until(
+          fn -> match?({_timer, _armed_for, ^opened}, timer(ctx, opened)) end,
+          5_000,
+          "A's schedule armed for its opening"
+        )
+
+        {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
+        ref = Process.monitor(owner)
+        Process.exit(owner, :kill)
+        assert_receive {:DOWN, ^ref, :process, ^owner, :killed}, 5_000
+
+        # Its gate goes with the rest of its opening, a moment after.
+        Wait.wait_until(
+          fn -> Openings.lookup({:owner, a.id}) == :error and Instances.fetch(a.id) == :error end,
+          5_000,
+          "A's ended opening gone"
+        )
+      end
+
+      # Nothing opens A again by itself.
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      id = a.id
+      refute_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: %Instance{id: ^id}}, 1_000
+      assert Openings.lookup({:owner, a.id}) == :error
+
+      assert DynamicSupervisor.which_children(owners)
+             |> Enum.map(fn {_id, pid, _type, _modules} -> pid end)
+             |> Enum.reject(&(&1 == :restarting))
+             |> length() == 1
+
+      assert Process.whereis(Instances.Supervisor) == owners
+      assert restarts_counted() == 0
+      assert Instances.fetch(b.id) == {:ok, b}
+      b_serves!(ctx)
+    end
+  end
+
   describe "the outbox" do
     test "an operator's close that leaves a record pending stores a wake time of now",
          %{a: a} = ctx do

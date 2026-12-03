@@ -5,8 +5,8 @@ defmodule Cyfr.Instances.OwnerTest do
   @moduledoc """
   Openings beside each other in one BEAM: another CYFR's opening runs
   pieces of its own, and the CYFR open beside it goes on; one whose
-  database or storage equals, holds or lies inside an open CYFR's is
-  refused naming its own field; one that has just ended holds nothing, so
+  database or storage equals, holds or lies inside an open CYFR's, its
+  links resolved, is refused naming its own field; one that has just ended holds nothing, so
   another CYFR on its file opens at once and the file answers it.
   """
   # Opens CYFRs beside the suite's, or in its place, in the one registry:
@@ -66,6 +66,42 @@ defmodule Cyfr.Instances.OwnerTest do
       ]
 
       # Every case's answer, so a case let through shows beside the rest.
+      assert answers(cases) ==
+               for(
+                 {open, opening, field} <- cases,
+                 do: answer(open, opening, {:error, {:shared, field}})
+               )
+    end
+
+    test "is refused when one of its places reaches one of the other's through a link, " <>
+           "naming its own field",
+         %{tmp_dir: dir} do
+      at = &Path.join(dir, &1)
+      File.mkdir_p!(at.("a/s"))
+      # An absolute link, a relative one, a link to a link, and one whose
+      # target climbs out and back.
+      File.ln_s!(at.("a"), at.("abs"))
+      File.ln_s!("a", at.("rel"))
+      File.ln_s!(at.("abs"), at.("chain"))
+      File.ln_s!("../" <> Path.basename(dir) <> "/a/s", at.("up"))
+      File.ln_s!(at.("a/s"), at.("deep"))
+
+      cases = [
+        {local(at.("a/cyfr.db"), at.("a/s")), local(at.("abs/cyfr.db"), at.("b")), :database},
+        {local(at.("a/cyfr.db"), at.("a/s")), local(at.("rel/cyfr.db"), at.("b")), :database},
+        {local(at.("a/cyfr.db"), at.("a/s")), local(at.("b/cyfr.db"), at.("chain/s")), :storage},
+        {local(at.("a/cyfr.db"), at.("a/s")), local(at.("b/cyfr.db"), at.("up/x")), :storage},
+        # `..` after a link climbs from its target, not from its spelling.
+        {local(at.("a/cyfr.db"), at.("a/t")), local(at.("b/cyfr.db"), at.("deep/../t")),
+         :storage},
+        # The open CYFR's own places through a link, the opening's spelled
+        # plainly.
+        {local(at.("abs/cyfr.db"), at.("rel/s")), local(at.("a/cyfr.db"), at.("b")), :database},
+        # A link inside a place not made yet: the rest is as spelled.
+        {local(at.("a/cyfr.db"), at.("a/s")), local(at.("b/cyfr.db"), at.("abs/new/../s")),
+         :storage}
+      ]
+
       assert answers(cases) ==
                for(
                  {open, opening, field} <- cases,
