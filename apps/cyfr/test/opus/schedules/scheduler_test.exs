@@ -2194,12 +2194,14 @@ defmodule Opus.Schedules.SchedulerTest do
       end)
     end
 
-    # The suite's gate turned `:closing` in its own state, as a close's
-    # first step leaves it, and turned back `:open` when the test ends.
-    defp closing_gate! do
+    # The suite's gate turned `gate_state` in its own state, as a close
+    # leaves it (`:closing` first, `:closed` once it ends) while the
+    # opening's file is still open, and turned back `:open` when the test
+    # ends.
+    defp gate!(gate_state) do
       {:ok, gate, _value} = Cyfr.Instances.Registry.lookup({:gate, instance().id})
       on_exit(fn -> :sys.replace_state(gate, &%{&1 | state: :open}) end)
-      :sys.replace_state(gate, &%{&1 | state: :closing})
+      :sys.replace_state(gate, &%{&1 | state: gate_state})
       gate
     end
 
@@ -2309,6 +2311,14 @@ defmodule Opus.Schedules.SchedulerTest do
       _ = :sys.get_state(scheduler)
       assert occurrences(ctx, schedule) == []
 
+      # This opening's own timer, come after its close ended the gate and
+      # before its file is closed.
+      gate = gate!(:closed)
+      send(scheduler, {:fire, instance(), schedule.id})
+      _ = :sys.get_state(scheduler)
+      assert occurrences(ctx, schedule) == []
+
+      :sys.replace_state(gate, &%{&1 | state: :open})
       send(scheduler, {:fire, instance(), schedule.id})
       wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
     end
@@ -2319,7 +2329,7 @@ defmodule Opus.Schedules.SchedulerTest do
       schedule = create_schedule(ctx)
       scheduler = scheduler!()
       due = due!(schedule).next_run_at
-      gate = closing_gate!()
+      gate = gate!(:closing)
 
       send(scheduler, {:fire, instance(), schedule.id})
       _ = :sys.get_state(scheduler)
