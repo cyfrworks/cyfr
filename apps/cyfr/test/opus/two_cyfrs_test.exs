@@ -7,7 +7,8 @@ defmodule Opus.TwoCyfrsTest do
   same local ids, what Opus holds for one is reached through that one
   alone: an attempt, a run, a brain and a browser of the same ids are each
   CYFR's own, a lapse or a stop in one leaves the other's running, an ask
-  or a thread's announcement in one never waits on the other's, the slot
+  or a thread's announcement in one never waits on the other's, a close's
+  quiesce of one stops its program holders and none of the other's, the slot
   diagnostic shows a CYFR its own holders and counts, and the scheduler
   keeps each CYFR's timers, runs in flight, sightings and recovery apart,
   and lets no ended opening change a timer.
@@ -156,6 +157,63 @@ defmodule Opus.TwoCyfrsTest do
 
     assert [{^browser_b, ^b}] =
              Registry.lookup(Opus.Browser.Registry, Opus.Attempt.registry_key(b, browser))
+  end
+
+  # A holder's stand-in, registered in `registry` under `key` with `value`
+  # as the holder's process is, and stopped as a holder is.
+  defp stand_in!(registry, key, value) do
+    {:ok, pid} = Agent.start(fn -> {:ok, _owner} = Registry.register(registry, key, value) end)
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    pid
+  end
+
+  test "an operator's close's quiesce of one opening stops its brains, browsers, terminals and " <>
+         "servers, and the other CYFR's and an ended opening's of the same ids run on",
+       %{a: a, b: b} do
+    ended = %{a | activation: Prima.Instance.new_activation()}
+    person = {"ath_twin", "usr_twin"}
+
+    stand_ins = fn instance, tag ->
+      [
+        stand_in!(
+          Opus.Brain.Registry,
+          Opus.Attempt.registry_key(instance, {"ath_twin", "thr_" <> tag}),
+          instance
+        ),
+        stand_in!(
+          Opus.Browser.Registry,
+          Opus.Attempt.registry_key(instance, {"ath_twin", "usr_" <> tag, :person}),
+          instance
+        ),
+        stand_in!(
+          Opus.Programs.Registry,
+          {:terminal, "trm_#{instance.id}_#{tag}"},
+          {instance, person}
+        ),
+        stand_in!(
+          Emissary.External.ServerRegistry,
+          Emissary.External.Server.key(instance, "srv_" <> tag, "ath_twin"),
+          {instance.activation, "digest"}
+        )
+      ]
+    end
+
+    in_a = stand_ins.(a, "twin")
+    # An ended opening of A holds other local ids: the live one's are taken.
+    in_ended = stand_ins.(ended, "ended")
+    in_b = stand_ins.(b, "twin")
+
+    for participant <- [
+          Opus.Brain,
+          Opus.Browser,
+          Opus.Programs.Terminal,
+          Emissary.External.ServerSupervisor
+        ],
+        do: assert(participant.quiesce(a) == :ok)
+
+    # Each quiesce answers once what it stopped has ended.
+    refute Enum.any?(in_a, &Process.alive?/1)
+    assert Enum.all?(in_ended ++ in_b, &Process.alive?/1)
   end
 
   test "the slot diagnostic shows a CYFR its own holders, athanors and counts, never the other's",

@@ -72,7 +72,8 @@ defmodule Opus.Browser do
   write, reads the setting off, starts nothing and ends, answering what
   it holds `:turned_off`. It ends the session at its idle stop (no action
   and no watch for the `browser_idle_ms` platform setting's time), on
-  `stop/3` (the browser setting went off), and the
+  `stop/3` (the browser setting went off), at an operator's close of its
+  opening (`quiesce/1`), and the
   session ends as any does: its program exits, the person closes it from
   what is running, its row changes, its person no longer stands. Every
   request waiting then is answered, and the profile stays in its folder.
@@ -606,6 +607,25 @@ defmodule Opus.Browser do
     GenServer.call(pid, :stop, @start_ms)
   catch
     :exit, _ -> close_running(browser, row_id(instance, athanor_id, chrome))
+  end
+
+  @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop every browser holder of that
+  opening, every person's, side by side (`Opus.Programs.stop_holders/2`):
+  each closes the session it holds, its profile kept, a start under way
+  ends with it, and its ticket goes back by its exit. Another opening's of
+  the CYFR, and another CYFR's, run on; the next action after the opening
+  starts the browser again.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{id: id} = instance) do
+    @registry
+    |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.flat_map(fn {pid, held} ->
+      if Prima.Instance.same?(held, instance), do: [pid], else: []
+    end)
+    |> Programs.stop_holders()
   end
 
   @doc """

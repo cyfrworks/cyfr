@@ -906,6 +906,83 @@ defmodule Cyfr.InstancesCloseTest do
     pid
   end
 
+  # The scripted backends service and the local box over it, which A's and
+  # B's programs share; the box's teardown stops every holder left.
+  defp backends! do
+    root = :crypto.strong_rand_bytes(32)
+    fake = Scripted.start(self(), root)
+    _box = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
+    assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
+    fake
+  end
+
+  # `person`'s program holders in `instance`, each holding a ticket of its
+  # opening: a program's server connected through the box, a terminal open
+  # on a program, the person's browser while its start waits on its
+  # setting, which never answers, and a brain holder, a stand-in
+  # registered as one is.
+  defp program_holders!(instance, person) do
+    person = %{person | origin: :interactive}
+    actor = Sanctum.Context.actor(person)
+    command = fn command -> Jason.encode!(%{"command" => command, "env" => %{}}) end
+
+    {:ok, served} =
+      Arca.McpServerStorage.insert(actor, %{
+        cap: 0,
+        name: "close-served",
+        transport: "program",
+        mark: "mcp",
+        url: nil,
+        config_json: command.("npx -y @modelcontextprotocol/server-github")
+      })
+
+    {:ok, driven} =
+      Arca.McpServerStorage.insert(actor, %{
+        cap: 0,
+        name: "close-driven",
+        transport: "program",
+        mark: "driven",
+        url: nil,
+        home: "kept",
+        home_max_bytes: 2_147_483_648,
+        config_json: command.("npx -y @anthropic-ai/claude-code")
+      })
+
+    assert {:ok, _tools} = Emissary.External.Servers.ensure_started(served, person)
+    server = Emissary.External.Server.key(instance, served.name, person.athanor_id)
+    [{server, _registration}] = Registry.lookup(Emissary.External.ServerRegistry, server)
+
+    assert {:ok, session} =
+             Opus.Programs.start(person, driven.id, %{args: [], rows: 24, cols: 80})
+
+    [{terminal, _owner}] = Registry.lookup(Opus.Programs.Registry, {:terminal, session})
+
+    thread = "thr_close_browser_#{System.unique_integer([:positive])}"
+    thread!(instance, thread)
+    test = self()
+
+    waits = fn ->
+      send(test, {:browser_starting, instance})
+      receive do: (:never -> {:ok, %{}})
+    end
+
+    assert {:ok, {browser, _watch}} =
+             Opus.Browser.watch(person, thread, %{width: 1280, height: 720}, waits)
+
+    assert_receive {:browser_starting, ^instance}, 5_000
+
+    brain = Opus.Attempt.registry_key(instance, {person.athanor_id, thread})
+
+    {:ok, brain} =
+      Agent.start(fn ->
+        {:ok, _owner} = Registry.register(Opus.Brain.Registry, brain, instance)
+        {:ok, _ticket} = Gate.admit(instance)
+      end)
+
+    on_exit(fn -> Process.exit(brain, :kill) end)
+    %{server: server, terminal: terminal, browser: browser, brain: brain}
+  end
+
   # ── idle and operator's closes ───────────────────────────────────────
 
   describe "an idle close" do
@@ -1840,6 +1917,67 @@ defmodule Cyfr.InstancesCloseTest do
       send(holder, :let_go)
       assert_receive {:released, ^holder, :ok}, 5_000
       assert Gate.tickets(a) == 0
+      b_serves!(ctx)
+    end
+  end
+
+  describe "A's program holders" do
+    # An operator's close waits up to its 30 s (`Cyfr.Instances.Owner`'s
+    # operator wait) for them, so the case's time allows the wait whole.
+    @tag timeout: 120_000
+    test "an operator's close stops them inside its wait, their tickets back before any flush, " <>
+           "and B's run on, still held",
+         %{a: a, b: b, a_person: a_person} = ctx do
+      _fake = backends!()
+      in_a = program_holders!(a, a_person)
+      in_b = program_holders!(b, person!(b))
+      assert Gate.tickets(a) == 4
+      ctx = Map.put(ctx, :b_tickets, 5)
+      b_serves!(ctx)
+
+      refs = Map.new(in_a, fn {kind, pid} -> {kind, {pid, Process.monitor(pid)}} end)
+      test = self()
+
+      # The close settles only once A's tickets are back, so each holder
+      # has ended before the first participant flushes; this one, the last,
+      # reads that so.
+      Participant.plan!(a, %{
+        flush: fn instance ->
+          alive = Map.new(in_a, fn {kind, pid} -> {kind, Process.alive?(pid)} end)
+          send(test, {:flushing, Gate.tickets(instance), alive})
+
+          :ok
+        end
+      })
+
+      persist = persist()
+      started = System.monotonic_time(:millisecond)
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+
+      assert {:ok, %DateTime{}} = Task.await(closing, 60_000)
+      assert System.monotonic_time(:millisecond) - started < 30_000
+      assert_received {:flushing, 0, alive}
+      assert alive == %{server: false, terminal: false, browser: false, brain: false}
+
+      for {kind, {pid, ref}} <- refs,
+          do: assert_received({:DOWN, ^ref, :process, ^pid, _stopped}, "A's #{kind} stopped")
+
+      assert Enum.all?(in_b, fn {_kind, pid} -> Process.alive?(pid) end)
+      assert Gate.tickets(b) == 5
+      b_serves!(ctx)
+    end
+
+    test "an idle close answers :busy and stops none of them, and A serves as before",
+         %{a: a, a_person: a_person} = ctx do
+      _fake = backends!()
+      in_a = program_holders!(a, a_person)
+      assert Gate.tickets(a) == 4
+
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+      assert Enum.all?(in_a, fn {_kind, pid} -> Process.alive?(pid) end)
+      assert Gate.tickets(a) == 4
+      a_serves_as_before!(ctx)
       b_serves!(ctx)
     end
   end

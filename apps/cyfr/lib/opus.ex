@@ -855,8 +855,8 @@ defmodule Opus do
   or have work due for it (`Prima.InstanceParticipant`), for the owner of
   the openings: runs and their attempts, handed-over and admitted runs,
   turns and their leases, event buffers and sequences, the sweeps, the
-  worker and archive watches, usage reads, brain-row cleanup, browsers,
-  terminals and programs, and schedules.
+  worker and archive watches, usage reads, brain-row cleanup, brain
+  holders, browsers, terminals and programs, and schedules.
   """
   @spec participants() :: [module()]
   def participants do
@@ -872,6 +872,7 @@ defmodule Opus do
       Opus.ArchiveWatch,
       Opus.Memory,
       Opus.Brain.Cleanup,
+      Opus.Brain,
       Opus.Browser,
       Opus.Programs,
       Opus.Programs.Box,

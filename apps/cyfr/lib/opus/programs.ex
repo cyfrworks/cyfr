@@ -30,7 +30,12 @@ defmodule Opus.Programs do
   the service forgot it): it stops using the grant and stops itself.
   `drain/2` lets every owner of one CYFR go at once, for its close, and
   answers once the service has confirmed every session the box gave them
-  closed.
+  closed. An operator's close of an opening first stops that opening's
+  holders, each by its own participant's `quiesce/1` through
+  `stop_holders/2`: its servers (`Emissary.External.ServerSupervisor`),
+  terminals (`Opus.Programs.Terminal`), brains (`Opus.Brain`) and browsers
+  (`Opus.Browser`), so their tickets are back before the close waits on
+  them.
 
   ## Kept homes
 
@@ -110,6 +115,9 @@ defmodule Opus.Programs do
   @start_ms 60_000
   # The most sessions one turn holds at once.
   @turn_sessions 4
+  # How long a holder asked to stop at a close (`stop_holders/2`) may take
+  # before it is killed: the graceful stop its supervisor gives it.
+  @stop_holders_ms 5_000
   @local "local"
   @browser_row {:invalid_argument,
                 "This program is Aqua's browser, which runs only for Aqua; turn it on or off on the Aqua page."}
@@ -251,6 +259,54 @@ defmodule Opus.Programs do
   def release(owner) do
     _ = call(box_of(owner.athanor_id), {:release, owner}, Box.release_timeout_ms())
     return_ticket(owner)
+  end
+
+  @doc """
+  Stop the holders `pids`, an operator's close's quiesce of one opening
+  (`Prima.InstanceParticipant`), and answer once every one has ended.
+  Each is stopped side by side as its supervisor's shutdown stops it, by
+  its own `terminate/2`: whatever its session it closes, its owner it
+  releases, so its ticket goes back by its exit. One not ended
+  #{@stop_holders_ms} ms after the ask is killed, so many stragglers take
+  that one deadline, not one each; the box then closes what it left, as
+  it does for any holder killed. Every holder is temporary, so none is
+  started again; one already gone is passed over.
+  """
+  @spec stop_holders([pid()], non_neg_integer()) :: :ok
+  def stop_holders(pids, wait_ms \\ @stop_holders_ms) when is_list(pids) do
+    deadline = System.monotonic_time(:millisecond) + wait_ms
+
+    asked =
+      for pid <- pids do
+        ref = Process.monitor(pid)
+        # The stop waits for the holder's `terminate/2`, which may wait on
+        # the service, so it is asked from a process of its own: the
+        # holders end side by side, and a straggler's stop ends when it is
+        # killed.
+        spawn(fn -> stop_holder(pid) end)
+        {pid, ref}
+      end
+
+    for {pid, ref} <- asked, not ended?(pid, ref, deadline) do
+      Process.exit(pid, :kill)
+      receive do: ({:DOWN, ^ref, :process, ^pid, _killed} -> :ok)
+    end
+
+    :ok
+  end
+
+  defp stop_holder(pid) do
+    GenServer.stop(pid, :shutdown, :infinity)
+  catch
+    :exit, _gone_or_killed -> :ok
+  end
+
+  defp ended?(pid, ref, deadline) do
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> true
+    after
+      max(deadline - System.monotonic_time(:millisecond), 0) -> false
+    end
   end
 
   @doc """
