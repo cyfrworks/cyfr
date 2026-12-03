@@ -12,7 +12,8 @@ defmodule Cyfr.GracefulStopTest do
   a connection already open, while a request already open finishes within
   the drain. The suspension fails safe: a server that cannot be suspended
   is logged and one that does not answer holds the stop no longer than its
-  deadline.
+  deadline. The usage poller and the programs box, stopped after the
+  gates have closed, give back their claims all the same.
 
   Driven against socket servers this test starts on port 0, and against
   the running endpoint's `/live` socket through `Phoenix.ConnTest`; the
@@ -677,5 +678,80 @@ defmodule Cyfr.GracefulStopTest do
 
       refute_received {:DOWN, _ref, :process, _pid, _reason}
     end
+  end
+
+  # The real application tree is never stopped here, so the case stops
+  # the two processes as the tree's stop stops them, after the stop's
+  # first step (`Gate.stop/1`): a program's holder releases its owner
+  # first, then the usage poller stops, then the programs box, each with
+  # the supervisor's `:shutdown`, the CYFR's opening still running.
+  describe "the server's stop gives back the usage poller's and the programs box's claims" do
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+      Arca.Cache.init()
+      root = :crypto.strong_rand_bytes(32)
+      fake = Cyfr.Test.ScriptedBackends.start(self(), root)
+
+      opts =
+        Keyword.merge(Cyfr.Test.ScriptedBackends.controller_defaults(),
+          url: fake.url,
+          root: root,
+          tick_ms: 3_600_000
+        )
+
+      box = start_supervised!({Opus.Programs.Box, opts})
+      assert_receive {:control, "reconcile", %{"keep" => []}, _fields}, 2_000
+      %{box: box}
+    end
+
+    test "so neither waits out its lease", %{box: box} do
+      # The suite's CYFR, whose gate the module's setup opens anew after.
+      ctx = Sanctum.TestContext.local()
+      instance = ctx.instance
+
+      {:ok, row} =
+        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "stopped",
+          transport: "program",
+          mark: "mcp",
+          url: nil,
+          config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+        })
+
+      owner = %{
+        instance: instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
+      assert {:ok, _grant} = Opus.Programs.hold(owner)
+      poller = start_supervised!({Opus.Memory, endpoints: []})
+      # Its first poll, sent at its start, has run once its state reads.
+      _state = :sys.get_state(poller)
+
+      claims = [
+        {"memory", Arca.JobClaims.instance_key()},
+        {"mcp_backend", ctx.athanor_id <> ":" <> row.id}
+      ]
+
+      assert Enum.map(claims, &claim_live?(instance, &1)) == [true, true]
+
+      assert Gate.stop([instance]) == :ok
+      assert Opus.Programs.release(owner) == :ok
+      assert Process.alive?(box)
+      :ok = stop_supervised(Opus.Memory)
+      :ok = stop_supervised({Opus.Programs.Box, Opus.Programs.local()})
+
+      assert Gate.state(instance) == :closing
+      assert Enum.map(claims, &claim_live?(instance, &1)) == [false, false]
+    end
+  end
+
+  # Whether the claim's lease stands now, read from its row.
+  defp claim_live?(instance, {kind, key}) do
+    {:ok, claim} = Arca.JobClaims.read(instance, kind, key)
+    DateTime.compare(claim.lease_until, DateTime.utc_now()) == :gt
   end
 end

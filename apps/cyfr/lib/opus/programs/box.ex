@@ -101,7 +101,10 @@ defmodule Opus.Programs.Box do
     * `renew` every third of the lease for every live owner whose row still
       passes the fence; an owner that fails the fence is released, an owner
       the service no longer knows has its epoch raised, and either way its
-      holders are told to stand down;
+      holders are told to stand down. A raise its CYFR's closing gate
+      refuses is owed: every later renewal names that owner, so the
+      service answers it unknown again and the raise is asked again, until
+      it lands or the opening has ended;
     * `release` on every stop path, retried on every tick until the
       service acknowledges it or a later sync supersedes it;
     * `home`, resetting or retiring one kept home (`home/4`); a retire that
@@ -123,7 +126,8 @@ defmodule Opus.Programs.Box do
       `removing` a task the box owns clears what pointed at the disk as
       the removal was asked, which the ask carries
       (`Opus.Programs.clear_pointers/3`), before it answers, so a caller
-      that stopped waiting stops nothing; and every owner of the athanor
+      that stopped waiting stops nothing; while the CYFR closes, or once
+      it has, it clears nothing (below); and every owner of the athanor
       is revoked, so a holder granted before the removal opens nothing
       after it;
     * `status` for `mcp_servers.get`, naming one owner, refused as
@@ -149,13 +153,17 @@ defmodule Opus.Programs.Box do
   renewed: the box lives across openings, so the owners under the claims
   it cached for an ended one stand down, and the next sync takes the claim
   for the opening that acts. What the box writes to a CYFR's file — a
-  sync's claim, a renewal or give-back of a claim, an epoch raised — it
-  writes under a ticket of that CYFR's opening
-  (`Cyfr.Instances.Gate.held/2`), in the task that does the job: while the
-  CYFR closes, a sync is refused `:claim_unavailable`, a claim is left
-  unrenewed, a give-back waits for a later round and an epoch is not
-  raised, its owner revoked all the same; once the opening has ended its
-  claims are no longer this box's, and their owners stand down.
+  sync's claim, a renewal or give-back of a claim, an epoch raised, what
+  pointed at a removed disk cleared — it writes under a ticket of that
+  CYFR's opening (`Cyfr.Instances.Gate.held/2`), in the task that does the
+  job: while the CYFR closes, a sync is refused `:claim_unavailable`, a
+  claim is left unrenewed, a give-back waits for a later round, an epoch
+  raise waits for a later renewal, its owner revoked all the same, and a
+  removed disk's threads are answered untold; once the opening has ended its
+  claims are no longer this box's, and their owners stand down. At the
+  server's stop, whose closing gates stay closing, the box's own stop
+  gives back, with no ticket, each claim whose owner the service has
+  released.
 
   Before a `sync` or a `home` reset names an athanor to the service, the
   box records it in the host's athanor ledger (`Cyfr.HostState`), durably,
@@ -370,20 +378,23 @@ defmodule Opus.Programs.Box do
       releasing: %{},
       releases: %{},
       release_waiters: %{},
+      # The epoch raises a closing gate refused, key => {instance, epoch}:
+      # each owner, revoked here, is named in every renewal until its
+      # raise lands.
+      raises: %{},
       # Kept homes to reset or retire, by the athanor and home the service
       # is sent: {athanor, home_id} => %{instance, op, waiters}.
       homes: %{},
       # What the box routes, none of it evidence of a release ("Sessions"):
       # each lifetime a holder was given, lifetime => %{instance, holder, ended};
-      # each open in flight, ref => its record; the monitor of each open's
-      # process, monitor => ref; each close still to be made,
+      # each open in flight, ref => its record, its process the record's
+      # worker, monitored; each close still to be made,
       # lifetime => %{inflight, waiters, holder}, inflight the monitor of
       # the process sending it; and each close confirmed, lifetime => the
       # monitor of that holder, whose end drops it. That monitor is its
       # own: an owner let go is watched no more while its holder still runs.
       sessions: %{},
       opens: %{},
-      open_tasks: %{},
       closing: %{},
       closed: %{},
       # Each drain waiting for its CYFR's closes ("Draining a CYFR"):
@@ -582,6 +593,8 @@ defmodule Opus.Programs.Box do
         disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
       })
 
+    # So the server's stop reaches `terminate/2`.
+    Process.flag(:trap_exit, true)
     send(self(), :tick)
     {:ok, state}
   end
@@ -825,7 +838,12 @@ defmodule Opus.Programs.Box do
     Process.send_after(self(), :tick, state.tick_ms)
 
     state = if state.boot == nil, do: enqueue(state, {:hello}), else: state
-    state = if live_keys(state) != [], do: enqueue(state, {:renew}), else: state
+
+    state =
+      if live_keys(state) != [] or state.raises != %{},
+        do: enqueue(state, {:renew}),
+        else: state
+
     state = Enum.reduce(Map.keys(state.homes), state, &enqueue(&2, {:home, &1}))
     state = state |> enqueue_release() |> renew_claims()
 
@@ -856,18 +874,6 @@ defmodule Opus.Programs.Box do
   def handle_info({:session_closed, lifetime, result}, state),
     do: {:noreply, state |> session_closed(lifetime, result) |> enqueue_release() |> dispatch()}
 
-  # An open's process that died before it answered: its open is settled
-  # as one the box could not make.
-  def handle_info({:DOWN, mref, :process, _pid, reason}, state)
-      when is_map_key(state.open_tasks, mref) do
-    {ref, tasks} = Map.pop(state.open_tasks, mref)
-    state = %{state | open_tasks: tasks}
-
-    if reason == :normal or not Map.has_key?(state.opens, ref),
-      do: {:noreply, state},
-      else: {:noreply, session_opened(state, ref, {:error, :backends_unavailable})}
-  end
-
   def handle_info({:beside_done, pid, result}, state) when is_map_key(state.beside, pid) do
     {{job, spec, monitor}, beside} = Map.pop(state.beside, pid)
     Process.demonitor(monitor, [:flush])
@@ -896,23 +902,69 @@ defmodule Opus.Programs.Box do
     {:noreply, %{state | inflight: nil} |> settle(job, spec, result) |> dispatch()}
   end
 
-  # A close's process that died before it answered left the close owed.
-  # Any other exit watched here is a holder's.
-  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
-    case Enum.find(state.closing, &match?({_lifetime, %{inflight: ^ref}}, &1)) do
-      {lifetime, _record} ->
-        state = session_closed(state, lifetime, {:error, :backends_unavailable})
-        {:noreply, state |> enqueue_release() |> dispatch()}
+  # An open's process that died before it answered: its open is settled
+  # as one the box could not make; one that ended normally has sent its
+  # answer, which settles it. A close's process that died before it
+  # answered left the close owed. Any other exit watched here is a
+  # holder's, or an open's process whose open had already settled.
+  def handle_info({:DOWN, ref, :process, pid, reason}, state) do
+    case Enum.find(state.opens, &match?({_ref, %{worker: ^pid}}, &1)) do
+      {open, _record} when reason != :normal ->
+        {:noreply, session_opened(state, open, {:error, :backends_unavailable})}
+
+      {_open, _record} ->
+        {:noreply, state}
 
       nil ->
-        closed = Map.reject(state.closed, &match?({_lifetime, ^ref}, &1))
-        {:noreply, holder_down(%{state | closed: closed}, ref, pid)}
+        {:noreply, down(state, ref, pid)}
     end
   end
+
+  # A job's task is linked (`Task.async/1`): one that ended normally has
+  # answered, and one that crashed takes the box down, as an exit not
+  # trapped would.
+  def handle_info({:EXIT, _task, :normal}, state), do: {:noreply, state}
+  def handle_info({:EXIT, _task, reason}, state), do: {:stop, reason, state}
 
   def handle_info(message, state) do
     Prima.LoggerContext.unexpected(__MODULE__, message)
     {:noreply, state}
+  end
+
+  defp down(state, ref, pid) do
+    case Enum.find(state.closing, &match?({_lifetime, %{inflight: ^ref}}, &1)) do
+      {lifetime, _record} ->
+        state
+        |> session_closed(lifetime, {:error, :backends_unavailable})
+        |> enqueue_release()
+        |> dispatch()
+
+      nil ->
+        closed = Map.reject(state.closed, &match?({_lifetime, ^ref}, &1))
+        holder_down(%{state | closed: closed}, ref, pid)
+    end
+  end
+
+  # The server's stop, which stops the box after every holder and before
+  # any opening (`Opus.Supervisor` follows the openings), so each CYFR's
+  # file is still open: every claim whose owner the service has released,
+  # whose give-back the stop's closing gate refused, is given back here
+  # with no ticket, so a successor takes it at once. A CYFR whose close has
+  # committed deleted its claims (`Arca.JobClaims.close/1`), and the
+  # give-back finds none; under a close not yet committed it ends only the
+  # lease of a claim that close deletes. Any other end gives nothing back,
+  # and the claims wait out their leases.
+  @impl true
+  def terminate(:shutdown, state), do: give_back_released(state)
+  def terminate({:shutdown, _why}, state), do: give_back_released(state)
+  def terminate(_reason, _state), do: :ok
+
+  defp give_back_released(state) do
+    for {key, {instance, claim}} <- giving_up(state),
+        not Map.has_key?(state.releases, key),
+        do: JobClaims.release(instance, claim)
+
+    :ok
   end
 
   @impl true
@@ -1450,15 +1502,22 @@ defmodule Opus.Programs.Box do
        |> base_spec(:claims)
        |> Map.merge(%{claims: state.claims, claim_lease_ms: state.lease_ms})}
 
+  # A renewal names every live owner, and each whose epoch raise is owed.
   defp prepare({:renew}, state) do
-    case live_keys(state) do
-      [] ->
-        :skip
+    live = Map.new(live_keys(state), &{&1, state.owners[&1]})
+    owed = Map.drop(state.raises, Map.keys(live))
 
-      keys ->
-        owners = Map.new(keys, &{&1, state.owners[&1].epoch})
-        instances = Map.new(keys, &{&1, state.owners[&1].instance})
-        {:send, state |> base_spec(:renew) |> Map.merge(%{owners: owners, instances: instances})}
+    if live == %{} and owed == %{} do
+      :skip
+    else
+      named = Map.merge(Map.new(live, fn {key, e} -> {key, {e.instance, e.epoch}} end), owed)
+      owners = Map.new(named, fn {key, {_instance, epoch}} -> {key, epoch} end)
+      instances = Map.new(named, fn {key, {instance, _epoch}} -> {key, instance} end)
+
+      {:send,
+       state
+       |> base_spec(:renew)
+       |> Map.merge(%{owners: owners, instances: instances, owed: owed})}
     end
   end
 
@@ -1590,14 +1649,21 @@ defmodule Opus.Programs.Box do
 
       # The pairs of a CYFR whose read failed are neither renewed nor
       # fenced out this round: the next round reads them again.
-      {rows, _unread} ->
+      {rows, unread} ->
         {kept, fenced_out} =
           rows
           |> Map.keys()
           |> Enum.split_with(&passes_fence?(rows[&1], spec.owners[&1]))
 
-        answer = if kept == [], do: :nothing_to_renew, else: renew(spec, keys.control, kept)
-        {:renewed, answer, fenced_out}
+        {answer, unraised} =
+          if kept == [], do: {:nothing_to_renew, []}, else: renew(spec, keys.control, kept)
+
+        # Still owed: each raise refused now, and each owed one this round
+        # did not ask, its CYFR unread or the renewal unanswered.
+        unasked = if match?({:http, 200, _boot, _body}, answer), do: unread, else: unread ++ kept
+
+        {:renewed, answer, fenced_out,
+         unraised ++ Enum.filter(unasked, &is_map_key(spec.owed, &1))}
     end
   end
 
@@ -1770,6 +1836,8 @@ defmodule Opus.Programs.Box do
 
   # An owner the service no longer knows lapsed there: its epoch is raised,
   # so the grant its holders hold names a version nothing will run again.
+  # Answers the renewal's answer and the owners whose raise a closing gate
+  # refused.
   defp renew(spec, control_key, kept) do
     owners =
       for {athanor, server} = key <- kept,
@@ -1778,21 +1846,28 @@ defmodule Opus.Programs.Box do
     body = %{type: :renew, lease_ms: spec.lease_ms, owners: owners}
     answer = post(spec, control_key, body)
 
-    with {:http, 200, _boot, %{unknown: [_ | _] = unknown}} <- answer do
-      for %{athanor: athanor, server: server, e: epoch} <- unknown,
-          Map.has_key?(spec.instances, {athanor, server}) do
-        instance = spec.instances[{athanor, server}]
+    unraised =
+      case answer do
+        {:http, 200, _boot, %{unknown: unknown}} ->
+          for %{athanor: athanor, server: server, e: epoch} <- unknown,
+              key = {athanor, server},
+              Map.has_key?(spec.instances, key),
+              raise_epoch(spec.instances[key], athanor, server, epoch) == {:error, :closing},
+              do: key
 
-        ctx =
-          Sanctum.Context.internal(instance, athanor_id: local_athanor(athanor), scope: :athanor)
-
-        Gate.held(instance, fn ->
-          Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
-        end)
+        _unanswered ->
+          []
       end
-    end
 
-    answer
+    {answer, unraised}
+  end
+
+  defp raise_epoch(instance, athanor, server, epoch) do
+    ctx = Sanctum.Context.internal(instance, athanor_id: local_athanor(athanor), scope: :athanor)
+
+    Gate.held(instance, fn ->
+      Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
+    end)
   end
 
   defp fence_one(instance, owner) do
@@ -2025,7 +2100,7 @@ defmodule Opus.Programs.Box do
 
   defp answer_boot({:http, _status, boot, _body}), do: boot
   defp answer_boot({:synced, answer, _names, _packs}), do: answer_boot(answer)
-  defp answer_boot({:renewed, answer, _fenced_out}), do: answer_boot(answer)
+  defp answer_boot({:renewed, answer, _fenced_out, _owed}), do: answer_boot(answer)
   defp answer_boot({:claimed, _claim, result}), do: answer_boot(result)
   defp answer_boot({:released, answer, _given_up}), do: answer_boot(answer)
   defp answer_boot(_result), do: nil
@@ -2168,8 +2243,9 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  defp settle_job(state, {:renew}, _spec, {:renewed, answer, fenced_out}) do
-    state = Enum.reduce(fenced_out, state, &revoke(&2, &1))
+  defp settle_job(state, {:renew}, spec, {:renewed, answer, fenced_out, owed}) do
+    raises = Map.new(owed, &{&1, {spec.instances[&1], spec.owners[&1]}})
+    state = Enum.reduce(fenced_out, %{state | raises: raises}, &revoke(&2, &1))
 
     state =
       case answer do
@@ -2343,13 +2419,23 @@ defmodule Opus.Programs.Box do
   # A disk removed, or that may be: what pointed at it as the removal was
   # asked is cleared by a task the box owns, which then answers the
   # caller, so one that stopped waiting leaves no thread naming a session
-  # on a disk that may be gone.
+  # on a disk that may be gone. The clearing writes the CYFR's file under
+  # a ticket of its own: refused, while the CYFR closes or once it has, it
+  # clears nothing and the threads are answered untold.
   defp tell_threads(instance, athanor, pointers, from, answer) do
     {:ok, _pid} =
       Task.Supervisor.start_child(Opus.TaskSupervisor, fn ->
-        case {answer, Opus.Programs.clear_pointers(instance, athanor, pointers)} do
-          {{:ok, disk}, threads} -> GenServer.reply(from, {:ok, disk, threads})
-          {unknown, _threads} -> GenServer.reply(from, unknown)
+        threads =
+          case Gate.held(instance, fn ->
+                 Opus.Programs.clear_pointers(instance, athanor, pointers)
+               end) do
+            {:ok, threads} -> threads
+            {:error, _closing_or_closed} -> :unforgotten
+          end
+
+        case answer do
+          {:ok, disk} -> GenServer.reply(from, {:ok, disk, threads})
+          unknown -> GenServer.reply(from, unknown)
         end
       end)
 
@@ -2477,7 +2563,7 @@ defmodule Opus.Programs.Box do
         timer = Process.send_after(self(), {:open_deadline, ref}, left)
         instance = state.owners[owner_of(lifetime)].instance
 
-        {worker, mref} =
+        {worker, _monitor} =
           spawn_monitor(fn ->
             send(box, {:session_opened, ref, Session.open(instance, grant, params)})
           end)
@@ -2486,8 +2572,7 @@ defmodule Opus.Programs.Box do
 
         %{
           state
-          | opens: Map.put(state.opens, ref, %{open | timer: timer, worker: worker}),
-            open_tasks: Map.put(state.open_tasks, mref, ref)
+          | opens: Map.put(state.opens, ref, %{open | timer: timer, worker: worker})
         }
     end
   end
@@ -2865,7 +2950,7 @@ defmodule Opus.Programs.Box do
   def refusal_name(code), do: Map.get(@renamed_refusals, code, code)
 
   defp refusal({:synced, answer, _names, _packs}), do: refusal(answer)
-  defp refusal({:renewed, answer, _fenced_out}), do: refusal(answer)
+  defp refusal({:renewed, answer, _fenced_out, _owed}), do: refusal(answer)
   defp refusal({:claimed, _claim, result}), do: refusal(result)
   defp refusal({:released, answer, _given_up}), do: refusal(answer)
   defp refusal({:http, 401, _boot, _body}), do: :backends_refused_signature
