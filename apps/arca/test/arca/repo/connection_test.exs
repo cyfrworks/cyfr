@@ -140,6 +140,53 @@ defmodule Arca.Repo.ConnectionTest do
 
       assert descriptors(target.database) == held
     end
+
+    test "whose supervisor ends while its start waits on the file takes the start's opening with it",
+         %{target: target} do
+      # A file another connection holds exclusively: the start's opening of
+      # it waits in SQLite's busy handler, up to the busy timeout.
+      {:ok, holder} = Exqlite.Sqlite3.open(target.database)
+      on_exit(fn -> Exqlite.Sqlite3.close(holder) end)
+      :ok = Exqlite.Sqlite3.execute(holder, "BEGIN EXCLUSIVE")
+
+      test = self()
+
+      starter =
+        spawn(fn ->
+          send(
+            test,
+            {:started,
+             Arca.Repo.start_link(
+               name: nil,
+               database: target.database,
+               pool: DBConnection.ConnectionPool,
+               pool_size: 1
+             )}
+          )
+        end)
+
+      wait_until(
+        fn -> match?({:links, [_]}, Process.info(starter, :links)) end,
+        5_000,
+        "the repo's supervisor started"
+      )
+
+      {:links, [supervisor]} = Process.info(starter, :links)
+
+      wait_until(
+        fn -> match?({:monitors, [{:process, _}]}, Process.info(supervisor, :monitors)) end,
+        5_000,
+        "the start opening the file"
+      )
+
+      {:monitors, [{:process, opening}]} = Process.info(supervisor, :monitors)
+      watched = Process.monitor(opening)
+
+      Process.exit(supervisor, :kill)
+
+      # Well inside the busy timeout, while the file is still held.
+      assert_receive {:DOWN, ^watched, :process, ^opening, _reason}, 2_000
+    end
   end
 
   describe "Arca.Instance.Offline.with_file/3" do

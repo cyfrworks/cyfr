@@ -90,33 +90,28 @@ defmodule Arca.Repo do
   end
 
   # The pool's `:before_disconnect` hook is for the pool's connections: this
-  # one closes before any of them opens. It runs in a process of its own:
+  # one closes before any of them opens. It runs in a task of its own:
   # exqlite's connect reads pragmas through statements it leaves to the
   # garbage collector, so the handle's close completes only when they are
   # collected, which a process's exit does at once and the repo's
-  # supervisor, idle for the pool's life, would not.
+  # supervisor, idle for the pool's life, would not. The task is linked to
+  # the supervisor, so a supervisor that ends while it waits takes the
+  # task with it, and nothing opens the file for a repo that is gone.
   defp initialized!(config) do
-    {pid, ref} =
-      spawn_monitor(fn ->
+    opened =
+      Task.async(fn ->
         case config |> Keyword.delete(:before_disconnect) |> Exqlite.Connection.connect() do
-          {:ok, connection} ->
-            :ok = Exqlite.Connection.disconnect(:normal, connection)
-            exit({:initialized, :ok})
-
-          {:error, %Exqlite.Error{message: message}} ->
-            exit({:initialized, {:error, message}})
+          {:ok, connection} -> Exqlite.Connection.disconnect(:normal, connection)
+          {:error, %Exqlite.Error{message: message}} -> {:error, message}
         end
       end)
 
-    receive do
-      {:DOWN, ^ref, :process, ^pid, {:initialized, :ok}} ->
+    case Task.await(opened, :infinity) do
+      :ok ->
         :ok
 
-      {:DOWN, ^ref, :process, ^pid, {:initialized, {:error, message}}} ->
+      {:error, message} ->
         raise "[Arca] Cannot open the database #{config[:database]}: #{message}"
-
-      {:DOWN, ^ref, :process, ^pid, reason} ->
-        exit(reason)
     end
   end
 
