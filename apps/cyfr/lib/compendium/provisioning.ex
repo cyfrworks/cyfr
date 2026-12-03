@@ -148,17 +148,21 @@ defmodule Compendium.Provisioning do
 
   # Run `fun` off the caller's process, while this opening of `instance`
   # holds its slot (`Arca.ControlPlane.held?/1`, a table read and a
-  # monotonic comparison — no query, so it is safe on this path). Elsewhere it is
-  # not started, and the next read on a holder asks again. `not_started`
-  # runs when the work will not: what a caller took for it beforehand is
-  # given back.
+  # monotonic comparison — no query, so it is safe on this path), under a
+  # ticket of the opening that the task takes as it starts
+  # (`Cyfr.Instances.Gate.held/2`). Elsewhere, or refused the ticket while
+  # the CYFR closes, it does not run, and the next read on a holder asks
+  # again. `not_started` runs when the work will not: what a caller took
+  # for it beforehand is given back.
   defp background(instance, fun, not_started \\ fn -> :ok end) do
     if Arca.ControlPlane.held?(instance) do
       logger_metadata = Prima.LoggerContext.capture()
 
       task_fun = fn ->
         Prima.LoggerContext.restore(logger_metadata)
-        fun.()
+
+        with {:error, _closing_or_closed} <- Cyfr.Instances.Gate.held(instance, fun),
+             do: not_started.()
       end
 
       case start_background(task_fun) do

@@ -61,7 +61,11 @@ defmodule Emissary.External.Reconciler do
   and is dropped once that opening ends, and the sweep walks every open
   CYFR (`Cyfr.Instances.open_instances/0`). The reconciler hears the host's
   `instances` topic and holds each open CYFR's vault and archive topics
-  while it is open.
+  while it is open. A reconcile, a deleted row's work, a home's retirement
+  and each CYFR's part of the sweep run under a ticket of the CYFR's
+  opening (`Cyfr.Instances.Gate.held/2`): refused, while the CYFR closes
+  or once it has, a reconcile stays pending and the rest waits for a
+  later sweep.
 
   Reconcile failures are **not** swallowed: a raise or transient storage error
   emits `[:cyfr, :emissary, :external_server, :reconcile_failed]` telemetry and is
@@ -87,6 +91,7 @@ defmodule Emissary.External.Reconciler do
   require Prima.TestSeam
 
   alias Cyfr.Bus.{AthanorArchived, InstanceEvent, VaultEntryChanged}
+  alias Cyfr.Instances.Gate
 
   @relevant_verbs [:rotate, :rebind, :revoke, :delete, :rename]
 
@@ -133,8 +138,11 @@ defmodule Emissary.External.Reconciler do
 
   @impl GenServer
   def handle_cast({:row_deleted, instance, athanor_id, row_id, kept?}, state) do
-    Opus.Programs.end_mounts(instance, athanor_id, row_id)
-    if kept?, do: retire_homes(instance, athanor_id, [row_id])
+    Gate.held(instance, fn ->
+      Opus.Programs.end_mounts(instance, athanor_id, row_id)
+      if kept?, do: retire_homes(instance, athanor_id, [row_id])
+    end)
+
     {:noreply, state}
   end
 
@@ -229,7 +237,9 @@ defmodule Emissary.External.Reconciler do
   defp retire_homes(instance, athanor_id, home_ids) do
     {:ok, _task} =
       Task.Supervisor.start_child(Emissary.TaskSupervisor, fn ->
-        for home_id <- home_ids, do: Opus.Programs.home(instance, athanor_id, home_id, :retire)
+        Gate.held(instance, fn ->
+          for home_id <- home_ids, do: Opus.Programs.home(instance, athanor_id, home_id, :retire)
+        end)
       end)
 
     :ok
@@ -278,11 +288,14 @@ defmodule Emissary.External.Reconciler do
 
   # `:ended` when the activation is no longer its CYFR's live opening;
   # `:not_owner` while it is but does not act (its lease lost, or before
-  # its checks).
+  # its checks), or its gate refuses `fun` a ticket.
   defp while_acting(%Prima.Instance{activation: activation} = instance, fun) do
     case Arca.ControlPlane.owner(instance) do
       {:ok, ^activation} ->
-        fun.()
+        case Gate.held(instance, fun) do
+          {:ok, result} -> result
+          {:error, _closing_or_closed} -> :not_owner
+        end
 
       _none ->
         if Cyfr.Instances.live?(instance), do: :not_owner, else: :ended

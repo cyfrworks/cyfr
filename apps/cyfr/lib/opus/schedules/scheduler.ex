@@ -15,8 +15,8 @@ defmodule Opus.Schedules.Scheduler do
   A fire, and a recovery's re-run, holds a ticket of its CYFR's gate
   (`Cyfr.Instances.Gate`) from before it reads the schedule until its run
   holds one of its own, which the run keeps until it returns
-  (`with_ticket/2`, `held_run/4`). A fire the gate refuses reads, claims
-  and writes nothing. At a close
+  (`Cyfr.Instances.Gate.held/2`, `held_run/4`). A fire the gate refuses
+  reads, claims and writes nothing. At a close
   (`Prima.InstanceParticipant`) the scheduler names its runs in flight
   (`outstanding/1`), stores each recurring row's due occurrence as its
   cursor where it held none (`flush/1`), answers the earliest cursor as
@@ -483,12 +483,24 @@ defmodule Opus.Schedules.Scheduler do
   # state does not hold. A timer of an opening no longer live is dropped,
   # and cancels only a timer its own opening armed: the CYFR's next
   # opening keeps the one it armed for the same schedule.
+  #
+  # The time a timer derived for a row with no cursor is read before the
+  # timer is cancelled and goes with the fire: a fire its closing gate
+  # refuses is armed again for that same time, so the close's `flush/1`
+  # stores the occurrence that fell due as the cursor, not the next one
+  # after the close.
   def handle_info({:fire, instance, schedule_id}, state) do
+    armed_for =
+      case state.timers[{instance.id, schedule_id}] do
+        {_ref, {:derived, _at} = derived, _armed_by} -> derived
+        _other -> :retry
+      end
+
     state = cancel_timer(instance, schedule_id, state)
 
     cond do
       not Cyfr.Instances.live?(instance) -> {:noreply, state}
-      acting?(instance) -> {:noreply, fire_schedule(instance, schedule_id, state)}
+      acting?(instance) -> {:noreply, fire_schedule(instance, schedule_id, armed_for, state)}
       true -> {:noreply, recheck_later(instance, schedule_id, state)}
     end
   end
@@ -1100,9 +1112,11 @@ defmodule Opus.Schedules.Scheduler do
   # gate refuses takes nothing, and is looked at again later.
   defp rerun_claimed(occurrence, state, {instance, _held} = generation) do
     if still_ours?(generation) do
-      case with_ticket(instance, fn -> take_and_rerun(occurrence, state, generation) end) do
-        {:refused, _closing_or_closed} -> recover_later(state, instance)
-        rerun -> rerun
+      case Cyfr.Instances.Gate.held(instance, fn ->
+             take_and_rerun(occurrence, state, generation)
+           end) do
+        {:ok, rerun} -> rerun
+        {:error, _closing_or_closed} -> recover_later(state, instance)
       end
     else
       recover_later(state, instance)
@@ -1236,34 +1250,19 @@ defmodule Opus.Schedules.Scheduler do
   # A fire the gate refuses reads, claims and writes nothing, and the cursor
   # stays: refused while the CYFR closes, it is asked again a moment later,
   # so a close that turns back fires it, and one that ends leaves it to the
-  # next opening, which fires it at the wake time its close stored.
-  defp fire_schedule(instance, schedule_id, state) do
-    case with_ticket(instance, fn -> fire_admitted(instance, schedule_id, state) end) do
-      {:refused, :closing} ->
-        arm(schedule_id, {:fire, instance, schedule_id}, @closing_retry_ms, :retry, state)
+  # next opening, which fires it at the wake time its close stored. The
+  # retry while it closes is armed for what the fired timer was
+  # (`armed_for`), a derived time kept as the time the close stores.
+  defp fire_schedule(instance, schedule_id, armed_for, state) do
+    case Cyfr.Instances.Gate.held(instance, fn -> fire_admitted(instance, schedule_id, state) end) do
+      {:ok, fired} ->
+        fired
 
-      {:refused, :closed} ->
+      {:error, :closing} ->
+        arm(schedule_id, {:fire, instance, schedule_id}, @closing_retry_ms, armed_for, state)
+
+      {:error, :closed} ->
         recheck_later(instance, schedule_id, state)
-
-      state ->
-        state
-    end
-  end
-
-  # `fun` run under a ticket of `instance`'s gate this process holds, and
-  # returned whatever `fun` does; a holder that dies returns it too. A
-  # refused admission runs nothing: `{:refused, :closing | :closed}`.
-  defp with_ticket(instance, fun) do
-    case Cyfr.Instances.Gate.admit(instance) do
-      {:ok, ticket} ->
-        try do
-          fun.()
-        after
-          Cyfr.Instances.Gate.release(ticket)
-        end
-
-      {:error, refused} ->
-        {:refused, refused}
     end
   end
 
@@ -1614,15 +1613,14 @@ defmodule Opus.Schedules.Scheduler do
   # occurrence the fire claimed is left to recovery, which re-runs it under
   # an opening that admits it.
   defp held_run(scheduler, tag, instance, run) do
-    case Cyfr.Instances.Gate.admit(instance) do
-      {:ok, ticket} ->
-        send(scheduler, {:run_admitted, tag})
+    admitted = fn ->
+      send(scheduler, {:run_admitted, tag})
+      run.()
+    end
 
-        try do
-          run.()
-        after
-          Cyfr.Instances.Gate.release(ticket)
-        end
+    case Cyfr.Instances.Gate.held(instance, admitted) do
+      {:ok, result} ->
+        result
 
       {:error, _refused} ->
         send(scheduler, {:run_admitted, tag})

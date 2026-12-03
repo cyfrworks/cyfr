@@ -150,7 +150,10 @@ defmodule Opus.Brain.Cleanup do
   """
   @spec drain_all(Prima.Instance.t()) :: %{String.t() => term()}
   def drain_all(%Prima.Instance{} = instance) do
-    with {:error, _refused} <- admitted(instance, fn -> each_athanor(instance) end), do: %{}
+    case Cyfr.Instances.Gate.held(instance, fn -> each_athanor(instance) end) do
+      {:ok, drained} -> drained
+      {:error, _refused} -> %{}
+    end
   catch
     # A tick has no caller to answer to: a read that raises must not take
     # the consumer down, since one restarted ticks again at once.
@@ -201,25 +204,11 @@ defmodule Opus.Brain.Cleanup do
           | {:stopped, term()}
           | {:error, term()}
   def drain(%Prima.Instance{} = instance, athanor_id, opts \\ [])
-      when is_binary(athanor_id) and athanor_id != "",
-      do: admitted(instance, fn -> claimed(instance, athanor_id, opts) end)
-
-  # `fun` under a ticket of `instance`'s opening, returned when it ends;
-  # this process outlives every drain, so its death returns none.
-  defp admitted(instance, fun) do
-    case Cyfr.Instances.Gate.admit(instance) do
-      {:ok, ticket} ->
-        try do
-          fun.()
-        after
-          Cyfr.Instances.Gate.release(ticket)
-        end
-
-      {:error, :closing} = closing ->
-        closing
-
-      {:error, :closed} ->
-        {:error, :not_owner}
+      when is_binary(athanor_id) and athanor_id != "" do
+    case Cyfr.Instances.Gate.held(instance, fn -> claimed(instance, athanor_id, opts) end) do
+      {:ok, drained} -> drained
+      {:error, :closing} = closing -> closing
+      {:error, :closed} -> {:error, :not_owner}
     end
   end
 

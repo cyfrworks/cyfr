@@ -632,15 +632,24 @@ defmodule Sanctum.Provisioning do
   # as `:not_owner` that this member lost the slot the claim was taken
   # under: either way what this attempt started must stop writing to it,
   # and there is nothing left to keep.
+  #
+  # The keeper is reported to its opening's close (`Sanctum.Outstanding`)
+  # by the attempt, before the attempt goes on: an attempt killed later
+  # leaves the keeper's give-back where the close sees it.
   defp keep(actor, claim) do
     attempt = self()
 
-    Task.Supervisor.start_child(Sanctum.ProvisioningSupervisor, fn ->
-      # A timer, not a receive timeout: the renewal is due when the lease
-      # says, and a message the attempt sends must not put it off.
-      Process.send_after(self(), :renew, @renew_ms)
-      keep_loop(actor, claim, Process.monitor(attempt), [])
-    end)
+    with {:ok, keeper} <-
+           Task.Supervisor.start_child(Sanctum.ProvisioningSupervisor, fn ->
+             # A timer, not a receive timeout: the renewal is due when the
+             # lease says, and a message the attempt sends must not put it
+             # off.
+             Process.send_after(self(), :renew, @renew_ms)
+             keep_loop(actor, claim, Process.monitor(attempt), [])
+           end) do
+      :ok = Sanctum.Outstanding.report(actor.instance, :provisioning_keeper, keeper)
+      {:ok, keeper}
+    end
   catch
     # A supervisor not yet started or already gone exits its caller
     # instead of answering.

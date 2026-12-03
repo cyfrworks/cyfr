@@ -67,8 +67,11 @@ defmodule Compendium.ProjectionReconciler do
   never `init/1`) and every `interval_ms`, so each opening is recovered
   within an interval of its start and none before its checks pass,
   settling first the changes whose writer is gone
-  (`Arca.StorageProjectionChanges.settle_stale/3`). A change of an
-  activation that has ended is refused by Arca (`{:error,
+  (`Arca.StorageProjectionChanges.settle_stale/3`). Each reconcile and
+  each CYFR's recovery runs under a ticket of its opening
+  (`Cyfr.Instances.Gate.held/2`): refused, while the CYFR closes or once
+  it has, it is not run, and a later recovery finds what is still behind.
+  A change of an activation that has ended is refused by Arca (`{:error,
   :instance_closed}`) and logged. It takes no job
   claim: a replacement is generation-checked, and two members replacing
   one root replace it the same. Nothing here is required for a read to
@@ -88,6 +91,7 @@ defmodule Compendium.ProjectionReconciler do
   require Prima.TestSeam
 
   alias Arca.{StorageProjectionChanges, StorageProjectionRoots}
+  alias Cyfr.Instances.Gate
   alias Sanctum.Context
 
   @roots ~w(entries aqua)
@@ -364,7 +368,10 @@ defmodule Compendium.ProjectionReconciler do
         {:projection_changed, %Prima.Instance{} = instance, athanor_id, root, true},
         state
       ) do
-    guarded("#{root} of #{athanor_id}", fn -> reconcile(athanor(instance, athanor_id), root) end)
+    Gate.held(instance, fn ->
+      guarded("#{root} of #{athanor_id}", fn -> reconcile(athanor(instance, athanor_id), root) end)
+    end)
+
     {:noreply, state}
   end
 
@@ -449,7 +456,7 @@ defmodule Compendium.ProjectionReconciler do
   defp recover(state) do
     for %Prima.Instance{activation: activation} = instance <- Cyfr.Instances.open_instances(),
         Arca.ControlPlane.owner(instance) == {:ok, activation},
-        do: recover(state, instance)
+        do: Gate.held(instance, fn -> recover(state, instance) end)
 
     :ok
   end

@@ -65,17 +65,8 @@ defmodule PrismWeb.ProgramsLiveTest do
   # How long a test waits for a call's answer to reach the page.
   @answered_ms 5_000
 
-  # The page's answer to a call it makes off the event, rendered once it
-  # reached the page: the page says it works on nothing then.
-  defp answered(view) do
-    Prima.Test.Wait.wait_until(
-      fn -> :sys.get_state(view.pid).socket.assigns.working == nil end,
-      @answered_ms,
-      "the call's answer to reach the page"
-    )
-
-    render(view)
-  end
+  # The page's answer to a call it makes off the event.
+  defp answered(view), do: render_async(view, @answered_ms)
 
   # The browser gives up on a pushed event it waits on for 30 seconds and
   # reloads (the shipped script's push timeout); a test stands that wait
@@ -93,14 +84,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     end
   end
 
-  # The calls the page has running off its events: the held tasks it
-  # started (`Cyfr.HeldTask`), among its other tasks.
+  # The calls the page has running off its events.
   defp running_calls(view) do
-    for pid <- Task.Supervisor.children(Prism.TaskSupervisor),
-        {:dictionary, dictionary} <- [Process.info(pid, :dictionary)],
-        view.pid in Keyword.get(dictionary, :"$callers", []),
-        match?({Cyfr.HeldTask, _fun, _arity}, Keyword.get(dictionary, :"$initial_call")),
-        do: pid
+    {:ok, pids} = Phoenix.LiveView.Channel.async_pids(view.pid)
+    pids
   end
 
   @root :crypto.strong_rand_bytes(32)
@@ -933,8 +920,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     pid
   end
 
-  # A row's call can start a program's holder and outlive the page, so its
-  # task holds a ticket of the CYFR's opening, taken while the page waits.
+  # A row's call can start a program's holder and outlive the page, so it
+  # holds a ticket of the CYFR's opening throughout (`PrismWeb.Ops.run_to_end/2`).
   test "while the CYFR closes a row's call runs nothing: Open opens no terminal and Disable " <>
          "leaves the row enabled, each said as resting",
        %{conn: conn, athanor: athanor} do
@@ -963,7 +950,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:ok, %{enabled: true}} = Arca.McpServerStorage.get_by_id(ctx(athanor), row.id)
   end
 
-  test "an Open the service has not answered holds the page call's tickets and its terminal's, " <>
+  test "an Open the service has not answered holds the page call's ticket and its terminal's, " <>
          "which a close counts",
        %{conn: conn, athanor: athanor} do
     fake = controller!()
@@ -976,12 +963,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     Scripted.hold(fake, "sync")
     view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
     assert_receive {:held, "sync", service}, 5_000
-    # The task's ticket (`Cyfr.HeldTask`), its call's (`PrismWeb.Ops.run_to_end/2`)
-    # and the terminal's.
-    assert Cyfr.Instances.Gate.tickets(instance) == base + 3
+    # The call's ticket (`PrismWeb.Ops.run_to_end/2`) and the terminal's.
+    assert Cyfr.Instances.Gate.tickets(instance) == base + 2
 
     on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
-    assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 3}
+    assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 2}
     :ok = Cyfr.Instances.Gate.reopen(instance)
 
     send(service, :go)

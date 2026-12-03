@@ -32,6 +32,12 @@ defmodule Cyfr.SeedOffer do
   the next renewal stops the task as a lost renewal does and leaves the
   ended opening's claim to its lease.
 
+  Each offer holds a ticket of its CYFR's opening
+  (`Cyfr.Instances.Gate.admit/1`) from before its claim is taken until the
+  claim is given back, so a close of that CYFR waits for it, or refuses
+  it: an offer refused its ticket, while the CYFR closes or once it has,
+  is skipped, and the CYFR's next opening offers it again.
+
   The work runs in a task linked to this server, which renews the claim
   at a third of its lease while the task runs and carries the fence each
   renewal answers. The claim is given back only once the task is dead,
@@ -44,7 +50,8 @@ defmodule Cyfr.SeedOffer do
   last CYFR's offer ends it waits for the next opening. One that does not
   stops once the last CYFR's offer ends, with that offer's
   `{:shutdown, outcome}`: `:ok`, `:skipped` when a
-  live peer holds the claim, or `{:error, reason}` — `:not_owner` when no
+  live peer holds the claim, or `{:error, reason}` — `:closing` or
+  `:closed` when its gate refused the ticket, `:not_owner` when no
   opening acts, `:database_error` when the claim could not be read, `:exception` when the work raised,
   `:died` when its task died without answering, `:claim_lost` when a
   renewal did not land. An offer that ran ends in
@@ -62,13 +69,21 @@ defmodule Cyfr.SeedOffer do
   require Logger
 
   alias Arca.JobClaims
+  alias Cyfr.Instances.Gate
 
   @lease_ms :timer.minutes(5)
 
   @type outcome ::
           :ok
           | :skipped
-          | {:error, :not_owner | :database_error | :exception | :died | :claim_lost}
+          | {:error,
+             :closing
+             | :closed
+             | :not_owner
+             | :database_error
+             | :exception
+             | :died
+             | :claim_lost}
 
   @doc """
   Start the offer; it runs once `start_link/1` has returned.
@@ -115,6 +130,8 @@ defmodule Cyfr.SeedOffer do
       activation: nil,
       lease_ms: Keyword.get(opts, :lease_ms, @lease_ms),
       sync: Keyword.fetch!(opts, :sync),
+      # The offer's ticket of its CYFR's opening, held while it runs.
+      ticket: nil,
       claim: nil,
       task: nil,
       timer: nil,
@@ -134,30 +151,13 @@ defmodule Cyfr.SeedOffer do
   end
 
   def handle_continue(:offer, %{instance: instance} = state) do
-    with {:ok, activation} <- Arca.ControlPlane.owner(instance),
-         owner = state.owner || activation,
-         {:ok, claim} <-
-           JobClaims.claim(instance, "seed_release", state.key, owner, state.lease_ms) do
-      began = System.monotonic_time()
-      task = Task.async(fn -> offer(state.sync, instance) end)
+    case Gate.admit(instance) do
+      {:ok, ticket} ->
+        take_claim(%{state | ticket: ticket})
 
-      {:noreply,
-       renew_later(%{state | activation: activation, claim: claim, task: task, began: began})}
-    else
-      # No opening acts, the owner named for the claim is not the one that
-      # does, or the CYFR closed before its claim was read.
-      refused when refused in [:none, {:error, :not_owner}, {:error, :instance_closed}] ->
-        Logger.info("[Cyfr.SeedOffer] no opening of #{instance.id} acts; skipping its seed offer")
-        next_or_stop(state, {:error, :not_owner})
-
-      {:busy, %{owner: peer}} ->
-        Logger.info("[Cyfr.SeedOffer] the seed offer of #{instance.id} is #{peer}'s")
-        next_or_stop(state, :skipped)
-
-      {:error, :database_error} ->
-        Logger.error("[Cyfr.SeedOffer] the seed_release claim could not be read; skipping")
-        aborted(state, :database_error)
-        next_or_stop(state, {:error, :database_error})
+      {:error, refused} ->
+        Logger.debug("[Cyfr.SeedOffer] #{instance.id} is #{refused}; skipping its seed offer")
+        next_or_stop(state, {:error, refused})
     end
   end
 
@@ -242,6 +242,41 @@ defmodule Cyfr.SeedOffer do
 
   # ---- internal --------------------------------------------------------------
 
+  # The offer's claim, taken under its ticket; an offer that takes none
+  # gives the ticket back before the next.
+  defp take_claim(%{instance: instance} = state) do
+    with {:ok, activation} <- Arca.ControlPlane.owner(instance),
+         owner = state.owner || activation,
+         {:ok, claim} <-
+           JobClaims.claim(instance, "seed_release", state.key, owner, state.lease_ms) do
+      began = System.monotonic_time()
+      task = Task.async(fn -> offer(state.sync, instance) end)
+
+      {:noreply,
+       renew_later(%{state | activation: activation, claim: claim, task: task, began: began})}
+    else
+      # No opening acts, the owner named for the claim is not the one that
+      # does, or the CYFR closed before its claim was read.
+      refused when refused in [:none, {:error, :not_owner}, {:error, :instance_closed}] ->
+        Logger.info("[Cyfr.SeedOffer] no opening of #{instance.id} acts; skipping its seed offer")
+        next_or_stop(returned(state), {:error, :not_owner})
+
+      {:busy, %{owner: peer}} ->
+        Logger.info("[Cyfr.SeedOffer] the seed offer of #{instance.id} is #{peer}'s")
+        next_or_stop(returned(state), :skipped)
+
+      {:error, :database_error} ->
+        Logger.error("[Cyfr.SeedOffer] the seed_release claim could not be read; skipping")
+        aborted(state, :database_error)
+        next_or_stop(returned(state), {:error, :database_error})
+    end
+  end
+
+  defp returned(%{ticket: ticket} = state) do
+    if ticket, do: Gate.release(ticket)
+    %{state | ticket: nil}
+  end
+
   # Run inside the task. Nothing is printed from an exception but its
   # module, and the task answers rather than crashing, so a failure
   # carries no crash report.
@@ -276,7 +311,7 @@ defmodule Cyfr.SeedOffer do
         aborted(state, reason)
     end
 
-    next_or_stop(%{state | claim: nil, timer: nil}, outcome)
+    next_or_stop(%{state | claim: nil, timer: nil, ticket: nil}, outcome)
   end
 
   # The next CYFR's offer, from a clean slate; with none, the wait for the
@@ -295,6 +330,7 @@ defmodule Cyfr.SeedOffer do
       | instance: instance,
         pending: pending,
         activation: nil,
+        ticket: nil,
         claim: nil,
         task: nil,
         timer: nil,
@@ -344,9 +380,12 @@ defmodule Cyfr.SeedOffer do
 
   defp stop_task(state), do: state
 
+  # The ticket goes back last: the claim's give-back is the offer's last
+  # write.
   defp cleanup(%{task: nil} = state) do
     if state.timer, do: Process.cancel_timer(state.timer)
     if state.claim, do: release(state.instance, state.claim)
+    _ = returned(state)
     :ok
   end
 
