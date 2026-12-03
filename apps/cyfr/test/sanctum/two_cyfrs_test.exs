@@ -121,6 +121,7 @@ defmodule Sanctum.TwoCyfrsTest do
 
   describe "the setup token" do
     @setup_token String.duplicate("5e", 32)
+    @b_token String.duplicate("6f", 32)
 
     # A setup mint of the person `id` at `instance` under `digest`.
     defp setup_mint(instance, id, digest) do
@@ -141,9 +142,10 @@ defmodule Sanctum.TwoCyfrsTest do
       id = Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
       :ok = Cyfr.Test.SanctumValues.setup_token!(a, @setup_token)
-      :ok = Cyfr.Test.SanctumValues.setup_token!(b, nil)
+      :ok = Cyfr.Test.SanctumValues.setup_token!(b, @b_token)
       assert {:error, :setup_closed} = Sanctum.Newcomer.setup_open(b, @setup_token)
       assert {:error, :setup_closed} = setup_mint(b, id, digest)
+      assert {:ok, :open} = Sanctum.Newcomer.setup_state(b)
       assert :ok = Sanctum.Newcomer.setup_open(a, @setup_token)
 
       # The same token in B's file: A's admission spends A's alone.
