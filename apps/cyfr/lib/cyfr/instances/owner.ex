@@ -49,10 +49,41 @@ defmodule Cyfr.Instances.Owner do
   its seams turn off, as today's boot did: the lease without a claimant,
   the database checks, the declared restore and the reserve.
 
+  ## The close
+
+  `close/3` ends the opening on purpose, in two phases (`ARCHITECTURE.md`
+  §6.9), run in the owner's own process with the closer monitored.
+
+  Phase 1 can be undone: any failure in it opens the gate again and the
+  opening serves as before. The gate turns `:closing` and counts its
+  tickets in one step (`Cyfr.Instances.Gate.begin_close/1`). An idle close
+  answers `:busy` when a ticket is out or a participant has work
+  outstanding (`Prima.InstanceParticipant`). An operator's close asks every
+  participant to quiesce, the opening's sockets ended among them
+  (`CyfrWeb.LiveSocket`), and asks again each round while it waits up to
+  30 s for the tickets and the outstanding work; past that it answers
+  `:busy`. Then every participant flushes, producers first; the final
+  usage read runs (`Opus.Programs.drain/2`, then `Opus.Memory.read_now/2`,
+  together within 60 s); the wake time is the earliest of the
+  participants' `wake_at/1` and 24 hours from now; and the caller's
+  `persist` stores it. A closer that dies before phase 1 ends cancels it,
+  and the gate opens again.
+
+  Phase 2 is committed: the gate shuts, every participant's `close/1`
+  deletes what is this activation's, the record sink writes what it still
+  holds while the lease is held, the opening's pieces stop (the lease
+  released on the reserved pool, then the file's pools), and `:closed` is
+  published. The owner then exits `{:shutdown, :closed}` and is not
+  started again: the next request or the stored wake time opens the CYFR
+  anew. A failure in phase 2 ends the opening all the same, and the owner
+  exits so that its supervisor opens the CYFR again at once, under a new
+  activation.
+
   ## The end
 
   A piece's exit ends the opening: the lease lost, the file's supervisor
   gone. The opening's supervisor then stops every piece in reverse order,
+  every participant's `close/1` deletes what was that activation's,
   `:closed` is published, and the owner exits, so its supervisor
   (`Cyfr.Instances.Supervisor`) starts a new opening with a new activation.
   Nothing serves the ended activation again. At the server's stop the
@@ -74,6 +105,20 @@ defmodule Cyfr.Instances.Owner do
   # The longest an owner's stop waits for its opening's pieces: the
   # lease's release and the file's pools draining.
   @stop_ms 30_000
+
+  # An operator's close: how long it waits for the opening's tickets and
+  # outstanding work, and how often it asks the participants again
+  # meanwhile (a socket admitted just before the gate turned registers
+  # after the first ask).
+  @operator_wait_ms 30_000
+  @wait_round_ms 250
+
+  # The final usage read: the box's drain and the read, together.
+  @final_read_ms 60_000
+
+  # The latest wake: what falls due by age alone, outside every
+  # participant's `wake_at/1`.
+  @fallback_wake_s 24 * 60 * 60
 
   @doc false
   def child_spec(%Description{id: id} = description) do
@@ -186,11 +231,35 @@ defmodule Cyfr.Instances.Owner do
   The instance `owner`'s opening serves, once it has opened: a caller that
   joined while it opened waits here for the same answer.
   """
-  @spec instance(pid()) :: {:ok, Instance.t()} | {:error, term()}
+  @spec instance(pid()) :: {:ok, Instance.t()} | {:error, term()} | :ended
   def instance(owner) do
     GenServer.call(owner, :instance, :infinity)
   catch
-    :exit, {reason, _call} -> {:error, refusal(reason)}
+    :exit, {reason, _call} -> if ended?(reason), do: :ended, else: {:error, refusal(reason)}
+  end
+
+  # An owner that served and then ended: closed, failed in its close's
+  # second phase, or its opening ended. A caller that joined it asks
+  # again, and meets the next opening.
+  defp ended?({:shutdown, :closed}), do: true
+  defp ended?({:close_failed, _step, _reason}), do: true
+  defp ended?({:ended, _reason}), do: true
+  defp ended?(_reason), do: false
+
+  @typedoc "What a close stores before it commits: `Cyfr.Instances.close/3`'s `persist`."
+  @type persist :: (%{state: :closing, wake_at: DateTime.t()} -> :ok | {:error, term()})
+
+  @doc """
+  Close `owner`'s opening (`Cyfr.Instances.close/3`, the moduledoc's "The
+  close"). `{:error, :not_open}` when its gate is not open, or the owner
+  is gone.
+  """
+  @spec close(pid(), :idle | :operator, persist()) ::
+          {:ok, DateTime.t()} | {:error, :busy | :not_open | {:failed, atom(), term()}}
+  def close(owner, kind, persist) when kind in [:idle, :operator] and is_function(persist, 1) do
+    GenServer.call(owner, {:close, kind, persist}, :infinity)
+  catch
+    :exit, _gone -> {:error, :not_open}
   end
 
   @impl true
@@ -218,6 +287,44 @@ defmodule Cyfr.Instances.Owner do
   @impl true
   def handle_call(:instance, _from, state), do: {:reply, {:ok, state.instance}, state}
 
+  def handle_call({:close, kind, persist}, {closer, _tag}, %{instance: instance} = state) do
+    closer = Process.monitor(closer)
+    answer = phase_one(state, kind, persist, closer)
+    Process.demonitor(closer, [:flush])
+
+    case answer do
+      {:ok, wake_at} ->
+        case phase_two(state) do
+          :ok ->
+            {:stop, {:shutdown, :closed}, {:ok, wake_at}, %{state | opening: nil}}
+
+          {:failed, step, reason} ->
+            Logger.error(
+              "[Cyfr.Instances] the close of #{instance.id} failed at #{step} after it " <>
+                "committed (#{Prima.LogFilter.inspect_reason(reason)}); it opens again under " <>
+                "a new activation"
+            )
+
+            {:stop, {:close_failed, step, reason}, {:error, {:failed, step, reason}},
+             %{state | opening: nil}}
+        end
+
+      {:ended, reason} ->
+        # The opening ended while the close waited (its lease lost, a
+        # piece gone): it ends as any ended opening does.
+        {:stop, why, state} = handle_info({:EXIT, state.opening, reason}, state)
+        {:stop, why, {:error, :not_open}, state}
+
+      {:error, :not_open} ->
+        {:reply, {:error, :not_open}, state}
+
+      {:error, refusal} ->
+        # Undone: the gate admits again and the opening serves as before.
+        _ = Gate.reopen(instance)
+        {:reply, {:error, refusal}, state}
+    end
+  end
+
   @impl true
   def handle_info({:EXIT, opening, reason}, %{opening: opening} = state) do
     Logger.error(
@@ -225,6 +332,7 @@ defmodule Cyfr.Instances.Owner do
         "(#{Prima.LogFilter.inspect_reason(reason)}); it opens again under a new activation"
     )
 
+    _failures = close_participants(state.instance)
     publish(:closed, state.instance)
     {:stop, {:ended, reason}, %{state | opening: nil}}
   end
@@ -250,6 +358,187 @@ defmodule Cyfr.Instances.Owner do
     publish(:closed, instance)
     :ok
   end
+
+  # ── the close ───────────────────────────────────────────────────────
+
+  # Phase 1: nothing is deleted, and every failure is answered as
+  # `{:error, _}`, which opens the gate again. `{:error, :not_open}` before
+  # the gate turned leaves it as it was.
+  defp phase_one(%{instance: instance} = state, kind, persist, closer) do
+    case Gate.begin_close(instance) do
+      {:ok, tickets} ->
+        publish(:closing, instance)
+
+        with :ok <- settle(kind, tickets, state, closer),
+             :ok <- each_flush(instance, closer),
+             :ok <- final_read(instance, closer),
+             wake_at = wake_at(instance),
+             :ok <- persisted(persist, wake_at) do
+          {:ok, wake_at}
+        end
+
+      {:error, _closing_or_closed} ->
+        {:error, :not_open}
+    end
+  end
+
+  defp settle(:idle, tickets, %{instance: instance}, _closer) do
+    if tickets == 0 and outstanding(instance) == [], do: :ok, else: {:error, :busy}
+  end
+
+  defp settle(:operator, _tickets, state, closer),
+    do: settled(state, closer, now_ms() + @operator_wait_ms)
+
+  # Each round asks every participant to quiesce again, so a socket or a
+  # runner that began just before the gate turned, and registered after
+  # the last round read its list, is ended at the next.
+  defp settled(%{instance: instance, opening: opening} = state, closer, deadline) do
+    Enum.each(Cyfr.Instances.participants(), &call(&1, :quiesce, instance))
+
+    cond do
+      Gate.tickets(instance) == 0 and outstanding(instance) == [] ->
+        :ok
+
+      now_ms() >= deadline ->
+        {:error, :busy}
+
+      true ->
+        receive do
+          {:DOWN, ^closer, :process, _pid, _reason} ->
+            {:error, {:failed, :cancelled, :closer_down}}
+
+          {:EXIT, ^opening, reason} ->
+            {:ended, reason}
+        after
+          @wait_round_ms -> settled(state, closer, deadline)
+        end
+    end
+  end
+
+  defp outstanding(instance),
+    do: Enum.flat_map(Cyfr.Instances.participants(), &List.wrap(call(&1, :outstanding, instance)))
+
+  # Producers first: the participants' order (`Cyfr.Instances.participants/0`).
+  defp each_flush(instance, closer) do
+    Enum.reduce_while(Cyfr.Instances.participants(), :ok, fn participant, :ok ->
+      with :ok <- going_on(closer),
+           :ok <- call(participant, :flush, instance) do
+        {:cont, :ok}
+      else
+        {:error, {:failed, _step, _reason}} = cancelled -> {:halt, cancelled}
+        {:error, reason} -> {:halt, {:error, {:failed, :flush, {participant, reason}}}}
+        other -> {:halt, {:error, {:failed, :flush, {participant, other}}}}
+      end
+    end)
+  end
+
+  # The box's owners of this CYFR let go and their lifetimes confirmed
+  # closed, then every endpoint's report read to its end, within one bound.
+  defp final_read(instance, closer) do
+    deadline = now_ms() + @final_read_ms
+
+    with :ok <- going_on(closer),
+         :ok <- Opus.Programs.drain(instance, @final_read_ms),
+         :ok <- Opus.Memory.read_now(instance, max(deadline - now_ms(), 1)) do
+      going_on(closer)
+    else
+      {:error, {:failed, _step, _reason}} = cancelled -> cancelled
+      {:error, reason} -> {:error, {:failed, :final_read, reason}}
+    end
+  end
+
+  defp wake_at(instance) do
+    fallback = DateTime.add(DateTime.utc_now(), @fallback_wake_s, :second)
+
+    due =
+      for participant <- Cyfr.Instances.participants(),
+          %DateTime{} = at <- [call(participant, :wake_at, instance)],
+          do: at
+
+    Enum.min([fallback | due], DateTime)
+  end
+
+  defp persisted(persist, wake_at) do
+    case persist.(%{state: :closing, wake_at: wake_at}) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:failed, :persist, reason}}
+      other -> {:error, {:failed, :persist, other}}
+    end
+  rescue
+    e -> {:error, {:failed, :persist, Prima.LogFilter.exception_message(e)}}
+  end
+
+  # A closer that died, or stopped waiting, cancels what has not committed.
+  defp going_on(closer) do
+    receive do
+      {:DOWN, ^closer, :process, _pid, _reason} -> {:error, {:failed, :cancelled, :closer_down}}
+    after
+      0 -> :ok
+    end
+  end
+
+  # Phase 2: nothing here opens the gate again. The gate shuts; each
+  # participant's `close/1` runs, a failure logged and the rest run all the
+  # same; the record sink writes what it holds while the lease is still
+  # held (released before the file's pools stop, it would shed it); then
+  # the pieces stop in reverse, the lease released on the reserved pool
+  # before the file's supervisor stops the pools.
+  defp phase_two(%{instance: instance, opening: opening}) do
+    :ok = Gate.shut(instance)
+    failures = close_participants(instance)
+
+    sink =
+      case Arca.RecordSink.flush(instance) do
+        :ok -> []
+        {:error, reason} -> [{:record_sink, reason}]
+      end
+
+    stopped =
+      try do
+        Supervisor.stop(opening, :shutdown, @stop_ms)
+        []
+      catch
+        :exit, reason -> [{:stop, reason}]
+      end
+
+    :ok = Sanctum.close(instance)
+    publish(:closed, instance)
+
+    case failures ++ sink ++ stopped do
+      [] -> :ok
+      [{step, reason} | _rest] -> {:failed, step, reason}
+    end
+  end
+
+  # Every participant's `close/1` for `instance`'s activation, each run
+  # whatever the one before answered; the failures, each named.
+  defp close_participants(instance) do
+    Enum.flat_map(Cyfr.Instances.participants(), fn participant ->
+      case call(participant, :close, instance) do
+        :ok ->
+          []
+
+        failure ->
+          Logger.error(
+            "[Cyfr.Instances] #{inspect(participant)} did not close #{instance.id}: " <>
+              Prima.LogFilter.inspect_reason(failure)
+          )
+
+          [{:close, {participant, failure}}]
+      end
+    end)
+  end
+
+  # A participant's callback, a raise or an exit answered as its failure.
+  defp call(participant, callback, instance) do
+    apply(participant, callback, [instance])
+  rescue
+    e -> {:error, Prima.LogFilter.exception_message(e)}
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   # ── the pieces ──────────────────────────────────────────────────────
 

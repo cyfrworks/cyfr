@@ -183,26 +183,27 @@ defmodule Cyfr.Application do
   @impl true
   def prep_stop(state) do
     # A graceful stop refuses before it drains. Here, before the tree
-    # stops, the LiveView socket of each open CYFR starts refusing every connect, and then
+    # stops, the gate of each open CYFR turns closing, so every new request
+    # and connect is refused ("This CYFR is resting. Try again in a
+    # moment.") while the ones it admitted finish, and then
     # the endpoint's listening ports close: a new connection is refused at
     # once, and every connection already open stays. The tree then stops:
     # the LiveView socket's drainer tells the tabs it holds to reconnect,
     # and each meets the closed port, or on a connection already open the
-    # socket's refusal, and rejoins another member or the restarted
-    # server, never this one, while the requests in flight finish within
+    # gate's refusal, and rejoins the restarted server, never this one, while the requests in flight finish within
     # the endpoint's drain (`shutdown_timeout`, `config/config.exs`). This
     # also runs when the tree has already died, where the endpoint serves
     # nothing and there is nothing to close.
-    :ok = drain_live_sockets()
+    :ok = close_gates()
     _ = suspend_endpoint(CyfrWeb.Endpoint)
     state
   end
 
-  # Each open CYFR's LiveView socket marked draining
-  # (`CyfrWeb.LiveSocket.drain/1`). A tree that already died holds no
-  # openings' registry, and serves nothing to drain.
-  defp drain_live_sockets do
-    Enum.each(Cyfr.Instances.open_instances(), &CyfrWeb.LiveSocket.drain/1)
+  # Each open CYFR's gate turned closing (`Cyfr.Instances.Gate.begin_close/1`):
+  # the server is stopping, and nothing opens the gates again. A tree that
+  # already died holds no openings' registry, and admits nothing.
+  defp close_gates do
+    Enum.each(Cyfr.Instances.open_instances(), &Cyfr.Instances.Gate.begin_close/1)
   rescue
     ArgumentError -> :ok
   end

@@ -100,8 +100,8 @@ defmodule CyfrWeb.Endpoint do
   # inline-read limit.
   @live_max_message_bytes Arca.Files.max_inline_read() * 3 + Prima.HostAPI.max_body_bytes()
 
-  # The socket refuses every connect once a graceful stop begins
-  # (`CyfrWeb.LiveSocket.drain/0`). Like every socket here it is a
+  # The socket refuses every connect once a graceful stop begins, as
+  # every gate closes (`Cyfr.Application.prep_stop/1`). Like every socket here it is a
   # WebSocket alone (`CyfrWeb.Ingress.socket_transports/1`).
   socket "/live", CyfrWeb.LiveSocket,
     websocket: [connect_info: @live_connect_info, max_frame_size: @live_max_message_bytes],
