@@ -2120,6 +2120,60 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "the scheduler's recovery pass over A while A's gate closes" do
+    test "ends no occurrence of A after the close's count; once the close fails it does",
+         %{a: a, a_person: person, scheduler: scheduler, schedule: schedule} do
+      Participant.plan!(a, %{
+        outstanding: pause(:outstanding, fn -> [] end),
+        flush: fn _instance -> {:error, :disk_full} end
+      })
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+      owner = paused!(:outstanding)
+      assert Gate.state(a) == :closing
+
+      # A started occurrence of A's schedule whose execution is gone and
+      # whose claimant is no opening, left in A's file as a crashed run
+      # leaves one: a standing pass ends it uncertain.
+      an_hour_ago = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+      on_file(a, fn ->
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: "occ_lapsed",
+          athanor_id: person.athanor_id,
+          schedule_id: schedule,
+          scheduled_for: an_hour_ago,
+          state: "started",
+          execution_id: "exec_gone",
+          claimed_by: "gone",
+          claimed_at: an_hour_ago
+        })
+      end)
+
+      state = fn ->
+        {:ok, row} =
+          Arca.ScheduleOccurrences.get(Sanctum.Context.actor(person), "occ_lapsed")
+
+        row.state
+      end
+
+      # The standing pass, as its timer sends it every two ticks and a
+      # second, while A's gate is closing.
+      send(scheduler, :standing_pass)
+      _ = :sys.get_state(scheduler)
+      during = state.()
+
+      go(owner, :outstanding)
+      assert Task.await(closing, 15_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
+      assert Gate.state(a) == :open
+
+      send(scheduler, :standing_pass)
+      Wait.wait_until(fn -> state.() == "uncertain" end, 10_000, "the pass ended it once open")
+      assert during == "started"
+    end
+  end
+
   # ── runners and programs ─────────────────────────────────────────────
 
   describe "an operator's close of A's runner" do
