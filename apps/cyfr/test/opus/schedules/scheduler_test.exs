@@ -2362,7 +2362,8 @@ defmodule Opus.Schedules.SchedulerTest do
       wait_until(fn -> match?([_], ScriptedWorker.calls()) end)
       assert [%{id: occurrence}] = occurrences(ctx, schedule)
       assert Scheduler.outstanding(instance()) == [{:schedule_run, schedule.id, occurrence}]
-      assert Cyfr.Instances.Gate.tickets(instance()) == before + 1
+      # The scheduler's task holds one ticket and the attempt it started holds its own.
+      assert Cyfr.Instances.Gate.tickets(instance()) == before + 2
 
       ended = %{instance() | activation: Prima.Instance.new_activation()}
       assert Scheduler.outstanding(ended) == []
