@@ -259,5 +259,66 @@ defmodule Arca.CacheTest do
     end
   end
 
+  describe "an opening's end" do
+    # C and D: two CYFRs of this server that are not open, each with an
+    # athanor of the same id, so forgetting one touches no open CYFR's rows.
+    setup do
+      [c, d] =
+        for _cyfr <- 1..2,
+            do: %Prima.Instance{
+              id: Prima.Instance.new_id(),
+              activation: Prima.Instance.new_activation()
+            }
+
+      {:ok, c: Prima.Actor.in_athanor(c, "ath_same"), d: Prima.Actor.in_athanor(d, "ath_same")}
+    end
+
+    # Every row a CYFR's opening may leave: each athanor-keyed shape, a
+    # key an owner spells around the CYFR's id, the established memo and
+    # the unreachable-identity pause.
+    defp every_row(actor) do
+      every_key(actor) ++
+        [
+          {actor.instance.id, {:model_catalog, actor.athanor_id}},
+          Keys.established(actor.instance, "hash_same", "focus_same"),
+          Keys.identity_unreachable(actor.instance, "per_same")
+        ]
+    end
+
+    test "forget/1 deletes every row of one CYFR, and none of another's or of verified content",
+         %{c: c, d: d} do
+      content = Keys.wasm_bytes("sha256:forget-#{System.unique_integer([:positive])}")
+      rows = every_row(c) ++ every_row(d) ++ [content]
+      on_exit(fn -> for key <- rows, do: Cache.invalidate(key) end)
+      for key <- rows, do: :ok = Cache.put(key, {:row, key})
+
+      assert :ok = Cache.forget(c.instance)
+
+      assert Enum.map(every_row(c), &Cache.get/1) == List.duplicate(:miss, 15)
+
+      assert Enum.map(every_row(d) ++ [content], &Cache.get/1) ==
+               Enum.map(every_row(d) ++ [content], &{:ok, {:row, &1}})
+    end
+
+    test "close/1 forgets its CYFR's rows, unless another opening of the CYFR is open here",
+         %{c: c} do
+      # The suite's CYFR is open under its activation: a close of an
+      # earlier one deletes nothing of the open one's.
+      live = Prima.Actor.in_athanor(instance(), "ath_close_#{System.unique_integer([:positive])}")
+      stale = %{instance() | activation: Prima.Instance.new_activation()}
+      rows = [Keys.athanor_usage(live), Keys.athanor_usage(c)]
+      on_exit(fn -> for key <- rows, do: Cache.invalidate(key) end)
+      for key <- rows, do: :ok = Cache.put(key, :row)
+
+      assert :ok = Cache.close(stale)
+      assert {:ok, :row} = Cache.get(Keys.athanor_usage(live))
+
+      # C has no opening open here: its close forgets its rows.
+      assert :ok = Cache.close(c.instance)
+      assert :miss = Cache.get(Keys.athanor_usage(c))
+      assert {:ok, :row} = Cache.get(Keys.athanor_usage(live))
+    end
+  end
+
   defp instance, do: Arca.Test.SuiteBoot.instance()
 end

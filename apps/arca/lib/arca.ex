@@ -252,8 +252,9 @@ defmodule Arca do
   Arca's modules that hold something of an opening of a CYFR between
   requests, or have a time its work is due (`Prima.InstanceParticipant`):
   the decision log's writers, the record sink's queue, the retention
-  kinds' due times, and the cache, the settings' cache and the storage
-  reserve's latch, which hold that CYFR's state. The composition root
+  kinds' due times, the cache, the settings' cache and the storage
+  reserve's latch, which hold that CYFR's state, the job claims its
+  opening owns, and the outbox's pending records, work due now. The composition root
   hands this list to the owner of the openings.
   """
   @spec participants() :: [module()]
@@ -264,7 +265,9 @@ defmodule Arca do
       Arca.Retention,
       Arca.Cache,
       Arca.PlatformSettings,
-      Arca.StorageReserve
+      Arca.StorageReserve,
+      Arca.JobClaims,
+      Arca.Outbox
     ]
   end
 

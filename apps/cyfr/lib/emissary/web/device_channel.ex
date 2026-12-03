@@ -217,6 +217,12 @@ defmodule Emissary.Web.DeviceChannel do
       the bound opens again; the recorded sentence says whether it was
       the address's and the installation's or this device's own).
       The glass retries later, as it does after any close it does not read.
+    * `1001` (`closing`) — the opening of this CYFR that admitted the
+      channel is closing: the channel's process registers under it
+      (`CyfrWeb.LiveInstances`, kind `:device`) and ends on the
+      `"disconnect"` the close sends its connections
+      (`%Phoenix.Socket.Broadcast{}`), as a `/live` socket does. The
+      device connects again, and that CYFR's gate admits or refuses it.
 
   A renewal the gate refused was recorded by the gate; the close records
   nothing more.
@@ -259,6 +265,7 @@ defmodule Emissary.Web.DeviceChannel do
   @standing_ended 4403
   @renew 4408
   @try_again 1013
+  @going_away 1001
 
   # What the channel answers anything with once it closed: a stop the
   # transport ends the connection on, since the close frame is already
@@ -389,9 +396,12 @@ defmodule Emissary.Web.DeviceChannel do
     }
   end
 
+  # The connected process registers under the opening it was admitted
+  # for, so that opening's close reaches it and no other's does.
   @impl true
   def init(state) do
     Prima.LoggerContext.set_request_id(state.ctx.request_id)
+    :ok = CyfrWeb.LiveInstances.register(:device, state.instance)
     {:ok, arm(state, Challenge.lifetime_ms())}
   end
 
@@ -418,6 +428,11 @@ defmodule Emissary.Web.DeviceChannel do
 
   @impl true
   def handle_info(_message, %{closed: true} = state), do: {:stop, @closed, state}
+
+  # The opening's close: the channel ends, its streams with it, and a
+  # reconnect meets the gate. Nothing is refused, so nothing is recorded.
+  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+    do: {:stop, :normal, {@going_away, "closing"}, state}
 
   def handle_info(
         {__MODULE__, :deadline, token},

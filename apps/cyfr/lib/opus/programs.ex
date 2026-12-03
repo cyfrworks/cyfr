@@ -203,7 +203,7 @@ defmodule Opus.Programs do
 
   @doc """
   Let every owner of `instance`'s CYFR go, whichever opening held it, as
-  its close asks before the final usage read (`Opus.Memory.read_now/1`):
+  its close asks before the final usage read (`Opus.Memory.read_now/2`):
   its holders are told to stand down and it is released on the service.
   Answers `:ok` once the service has answered `closed` for every lifetime
   the box gave that CYFR's owners, and `{:error, :unanswered}` as soon as

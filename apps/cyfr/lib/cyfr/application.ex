@@ -758,7 +758,8 @@ defmodule Cyfr.Application do
   end
 
   # Last in the infra tier, and optional: offers new seed media to the
-  # athanors that exist. Its start returns before the offer runs, so the
+  # athanors that exist, at boot and at each CYFR's later opening. Its
+  # start returns before the offer runs, so the
   # web tier does not wait for it; its failure is logged and never stops
   # the boot, and as a temporary child it restarts nothing. The sandboxed
   # test boot omits it with the gate.
@@ -770,7 +771,9 @@ defmodule Cyfr.Application do
   # The seed offer's child spec, read by the shutdown census, which the
   # suite's boot (boot work off) does not start.
   def seed_offer_spec do
-    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/1}, restart: :temporary)
+    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/1, follow: true},
+      restart: :temporary
+    )
   end
 
   # The seed offer and the no-person notice are boot work, which a test

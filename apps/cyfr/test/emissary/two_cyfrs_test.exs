@@ -152,6 +152,90 @@ defmodule Emissary.TwoCyfrsTest do
     end
   end
 
+  describe "an opening's close" do
+    setup do
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+      Instances.route_hosts!()
+      :ok
+    end
+
+    test "stops the external server processes A's opening started, and no other opening's" do
+      a = Instances.a()
+      earlier = %{a | activation: Prima.Instance.new_activation()}
+
+      config = fn instance, name ->
+        [
+          id: "srv_" <> name,
+          name: name,
+          url: "https://127.0.0.1:9/mcp",
+          epoch: 1,
+          instance: instance,
+          athanor_id: "ath_twin"
+        ]
+      end
+
+      on_exit(fn ->
+        for instance <- [a, Instances.b()],
+            name <- ["closing", "closing-earlier"],
+            do: ServerSupervisor.stop(instance, name, "ath_twin")
+      end)
+
+      {:ok, a_pid} = ServerSupervisor.ensure_started(config.(a, "closing"))
+      {:ok, b_pid} = ServerSupervisor.ensure_started(config.(Instances.b(), "closing"))
+      {:ok, earlier_pid} = ServerSupervisor.ensure_started(config.(earlier, "closing-earlier"))
+      watched = Process.monitor(a_pid)
+
+      assert :ok = ServerSupervisor.close(a)
+
+      assert_receive {:DOWN, ^watched, :process, ^a_pid, _reason}, 2_000
+      assert Process.alive?(b_pid) and Process.alive?(earlier_pid)
+      assert {"closing", "ath_twin", b_pid} in ServerSupervisor.live(Instances.b())
+      assert {"closing-earlier", "ath_twin", earlier_pid} in ServerSupervisor.live(a)
+    end
+
+    test "ends A's opening's frame connections, and no other opening's, however often it is asked" do
+      a = Instances.a()
+      earlier = %{a | activation: Prima.Instance.new_activation()}
+      at_a = Socket.connect(:shared, Prima.UUID7.request_id(), instance: a)
+
+      at_b =
+        Socket.connect(:shared, Prima.UUID7.request_id(), instance: Instances.b(), entry: :proxy)
+
+      at_earlier = Socket.connect(:shared, Prima.UUID7.request_id(), instance: earlier)
+
+      # Each answers once its start has run, so each is registered.
+      for socket <- [at_a, at_b, at_earlier], do: Socket.state(socket)
+      assert CyfrWeb.LiveInstances.pids(:frame, a) == [at_a]
+
+      assert :ok = Emissary.Web.FrameSocket.quiesce(a)
+      assert_receive {:socket_closed, ^at_a, 1001, "closing"}, @answer_ms
+
+      assert :ok = Emissary.Web.FrameSocket.quiesce(a)
+      assert %{instance: b} = Socket.state(at_b)
+      assert b == Instances.b()
+      assert %{instance: ^earlier} = Socket.state(at_earlier)
+      refute_received {:socket_closed, _socket, _code, _reason}
+    end
+
+    test "ends A's opening's device channels on the disconnect its live sockets are sent, and not B's" do
+      a_pid = device_process(:a)
+      b_pid = device_process(:b)
+
+      assert CyfrWeb.LiveInstances.pids(:device, Instances.a()) == [a_pid]
+      assert CyfrWeb.LiveInstances.pids(:device, Instances.b()) == [b_pid]
+
+      disconnect = %Phoenix.Socket.Broadcast{topic: nil, event: "disconnect", payload: %{}}
+      for pid <- CyfrWeb.LiveInstances.pids(:device, Instances.a()), do: send(pid, disconnect)
+
+      assert_receive {:device_answer, ^a_pid, {:stop, :normal, {1001, "closing"}, _state}},
+                     @answer_ms
+
+      refute_received {:device_answer, ^b_pid, _answer}
+      assert Process.alive?(b_pid)
+    end
+  end
+
   describe "a frame's stream connection" do
     setup do
       Prima.Test.RateLimiter.reset!()
@@ -630,6 +714,28 @@ defmodule Emissary.TwoCyfrsTest do
 
     {:ok, state} = DeviceChannel.init(state)
     state
+  end
+
+  # A device channel at `side`'s host in a process of its own, as the
+  # transport runs one: connected and started there, it hands the first
+  # message it receives to `handle_info/2` and reports the answer.
+  defp device_process(side) do
+    test = self()
+
+    pid =
+      spawn(fn ->
+        state = device_channel(side)
+        send(test, {:device_up, self()})
+
+        receive do
+          message ->
+            send(test, {:device_answer, self(), DeviceChannel.handle_info(message, state)})
+        end
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    assert_receive {:device_up, ^pid}, @answer_ms
+    pid
   end
 
   # A `connect` naming `client_id` under a certificate of the test

@@ -168,7 +168,7 @@ defmodule Opus.Programs.RealRoleTest do
 
     asks_before = length(Agent.get(gate, & &1.asks))
     Agent.update(gate, &%{&1 | open?: true})
-    assert :ok = Opus.Memory.read_now(a.instance)
+    assert :ok = Opus.Memory.read_now(a.instance, 30_000)
     asks = Agent.get(gate, & &1.asks) |> Enum.drop(asks_before)
     say("step 1, the asks read_now made (after_rev each): #{inspect(asks)}")
 

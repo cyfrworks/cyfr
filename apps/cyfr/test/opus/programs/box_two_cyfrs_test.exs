@@ -257,10 +257,36 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
     Agent.update(usage, &(&1 ++ [used(3, a, server, 0, 900)]))
     assert :ok = Programs.drain(a.instance, 5_000)
     assert Scripted.closed?(fake, a_lifetime)
-    assert :ok = Opus.Memory.read_now(a.instance)
+    assert :ok = Opus.Memory.read_now(a.instance, 30_000)
 
     assert [%{rev: 3, bytes: 0, mib_ms: 900}] = stored(a.instance)
     assert [%{rev: 2, bytes: 2_048}] = stored(b.instance)
+  end
+
+  # The close's final read is Opus.Memory's flush: it fails while the
+  # service has not confirmed A's session closed, and reads nothing then;
+  # once the service confirms it, the read carries the session's last
+  # counter.
+  test "the close's flush reads A's use only once every session A was given is confirmed closed",
+       %{a: a, b: b, controller: controller, fake: fake} do
+    a_held = held(a, "flushed", nil)
+    server = a_held.row.id
+    a_lifetime = opened(a_held.grant)
+    usage = usage(a, b, server)
+    await_idle(controller)
+    flush_control()
+
+    Scripted.set(fake, :places_held, true)
+    Agent.update(usage, &(&1 ++ [used(3, a, server, 0, 900)]))
+
+    assert {:error, :unanswered} = Opus.Memory.flush(a.instance)
+    refute Scripted.closed?(fake, a_lifetime)
+    assert [%{rev: 1}] = stored(a.instance)
+
+    Scripted.set(fake, :places_held, false)
+    assert :ok = Opus.Memory.flush(a.instance)
+    assert Scripted.closed?(fake, a_lifetime)
+    assert [%{rev: 3, bytes: 0, mib_ms: 900}] = stored(a.instance)
   end
 
   # A session the box gives the test process under `grant`.

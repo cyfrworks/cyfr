@@ -152,6 +152,18 @@ defmodule Emissary.External.ServerSupervisor do
   end
 
   @doc """
+  The close of `instance`'s opening: every external server process that
+  opening started (its registration's activation, `registration/1`) is
+  stopped; another opening's of the CYFR, and another CYFR's, run on.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{id: id, activation: activation}) do
+    Emissary.External.ServerRegistry
+    |> Registry.select([{{{id, :_, :_}, :"$1", {activation, :_}}, [], [:"$1"]}])
+    |> Enum.each(&DynamicSupervisor.terminate_child(__MODULE__, &1))
+  end
+
+  @doc """
   Stop `instance`'s external server process `name` of `athanor_id`.
   """
   @spec stop(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, :not_found}
