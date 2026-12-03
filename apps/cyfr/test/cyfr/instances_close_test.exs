@@ -1851,8 +1851,8 @@ defmodule Cyfr.InstancesCloseTest do
   describe "a fill of A's athanor" do
     test "is ended by an operator's close inside its wait, its keeper gives the claim back, " <>
            "and the next opening's first need fills it; B's fill runs on",
-         %{a: a, b: b, a_person: person, tmp_dir: dir} = ctx do
-      fill_seed!(dir)
+         %{a: a, b: b, a_person: person} = ctx do
+      fill_seed!()
       a_fill = held_fill!(person)
       b_fill = held_fill!(%{person | instance: b})
 
@@ -1900,8 +1900,8 @@ defmodule Cyfr.InstancesCloseTest do
     end
 
     test "is not ended by an idle close, which answers :busy; the fill then ends ready",
-         %{a: a, a_person: person, tmp_dir: dir} = ctx do
-      fill_seed!(dir)
+         %{a: a, a_person: person} = ctx do
+      fill_seed!()
       fill = held_fill!(person)
       assert [{:provisioning_keeper, keeper}] = Sanctum.Outstanding.outstanding(a)
 
@@ -1928,9 +1928,11 @@ defmodule Cyfr.InstancesCloseTest do
 
   # A seed tree of the case's own: the suite's Aqua tree and a bundle of
   # one reagent with no published dependency, which a fill copies in and
-  # mints for with no registry.
-  defp fill_seed!(dir) do
-    seed = Path.join(dir, "fill_seed")
+  # mints for with no registry. It lies outside the checkout, whose every
+  # `.wasm` a component admission case reads as one git tracks.
+  defp fill_seed!() do
+    seed = Path.join(System.tmp_dir!(), "close_fill_seed_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(seed) end)
     reagent = Path.join([seed, "entries", "local", "r", "foo", "1.0.0"])
     Cyfr.Test.Guests.lay!(reagent, :reagent)
 
