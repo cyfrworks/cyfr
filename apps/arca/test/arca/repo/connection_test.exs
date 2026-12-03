@@ -185,8 +185,9 @@ defmodule Arca.Repo.ConnectionTest do
 
       Process.exit(supervisor, :kill)
 
-      # Well inside the busy timeout, while the file is still held.
-      assert_receive {:DOWN, ^watched, :process, ^opening, _reason}, 2_000
+      # Killed with its supervisor, not ended on its own once its wait on
+      # the file has passed.
+      assert_receive {:DOWN, ^watched, :process, ^opening, :killed}, 5_000
     end
   end
 
