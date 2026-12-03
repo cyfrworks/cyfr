@@ -1099,12 +1099,13 @@ defmodule Opus.Schedules.Scheduler do
   # A re-run holds its ticket from before the take, as a fire does: one its
   # gate refuses takes nothing, and is looked at again later.
   defp rerun_claimed(occurrence, state, {instance, _held} = generation) do
-    with true <- still_ours?(generation),
-         %{} = state <-
-           with_ticket(instance, fn -> take_and_rerun(occurrence, state, generation) end) do
-      state
+    if still_ours?(generation) do
+      case with_ticket(instance, fn -> take_and_rerun(occurrence, state, generation) end) do
+        {:refused, _closing_or_closed} -> recover_later(state, instance)
+        rerun -> rerun
+      end
     else
-      _not_ours_or_refused -> recover_later(state, instance)
+      recover_later(state, instance)
     end
   end
 
