@@ -20,7 +20,7 @@ CYFR is a self-hosted runtime and control plane for agents that call APIs, use d
 
 When a task comes, search the registry or create your own reusable program for super fast execution instead of asking and waiting for a model to figure it out, especially when tasks become routine. **Pay for intelligence, not repetition.**
 
-> **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. See [License](#license).
+> **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. The hosting application is Fair Source. See [License](#license).
 
 ## How CYFR works
 
@@ -1348,14 +1348,14 @@ third parties' code and media in the tree keep the licenses they carry. See
 [`LICENSE`](LICENSE) for the top-level pointer and
 [`FAIR_SOURCE.md`](FAIR_SOURCE.md) for the practical Q&A.
 
-The hosting application, which runs many CYFRs for others, will live in
-`apps/enterprise/` under the **Functional Source License 1.1** with
-**Apache 2.0** as the Future License
+The hosting application, which runs many CYFRs for others, lives in
+`apps/enterprise/` and is Fair Source: the **Functional Source License 1.1**
+with **Apache 2.0** as the Future License
 ([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)), which permits
 "any purpose other than a Competing Use", as that text defines it, and
 grants each version an additional Apache 2.0 license two years after it is
-made available. It is not in the repository yet, and the ordinary release
-and the public images carry none of it.
+made available. The ordinary release and the public images carry none of
+it; the `cyfr_enterprise` release carries it with both licences' notices.
 
 Versions published while Sanctum (`apps/sanctum/`) was FSL-1.1-Apache-2.0
 stay licensed as they were issued, each also available under Apache 2.0
