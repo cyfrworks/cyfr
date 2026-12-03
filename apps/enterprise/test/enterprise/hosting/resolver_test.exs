@@ -104,9 +104,10 @@ defmodule Enterprise.Hosting.ResolverTest do
   end
 
   describe "is unavailable" do
-    test "for a row creating, removing or failed, and opens none of them" do
+    test "for a row creating, removing or failed, a live one too, and opens none of them" do
       _creating = Hosted.creating!("alpha")
-      removing = Hosted.closed!("beta")
+      # A removal of an open CYFR, before its close: it serves no request.
+      removing = Hosted.opened!("beta")
 
       {:ok, _row} =
         Index.transition(removing.id, :removing, operation: Hosted.removal(removing.id))
@@ -118,20 +119,20 @@ defmodule Enterprise.Hosting.ResolverTest do
         assert Resolver.acquire(Hosting.route(label)) == {:error, :unavailable}
       end
 
-      assert Cyfr.Instances.fetch(removing.id) == :error
+      assert Cyfr.Instances.fetch(removing.id) == {:ok, removing}
       assert Cyfr.Instances.fetch(failed.id) == :error
     end
 
-    test "for a row not yet recovered at this start, and before the index has loaded" do
-      row = Hosted.closed!("alpha")
+    test "for a row not yet recovered at this start, its opening live too, and before the " <>
+           "index has loaded" do
+      a = Hosted.opened!("alpha")
       :ok = Hosting.restart!()
-      refute Index.recovered?(row.id)
+      refute Index.recovered?(a.id)
+      assert Cyfr.Instances.fetch(a.id) == {:ok, a}
       assert Resolver.acquire(Hosting.route("alpha")) == {:error, :unavailable}
-      assert Cyfr.Instances.fetch(row.id) == :error
 
-      :ok = Index.mark_recovered(row.id)
-      assert {:ok, %Prima.Instance{id: id}} = Resolver.acquire(Hosting.route("alpha"))
-      assert id == row.id
+      :ok = Index.mark_recovered(a.id)
+      assert {:ok, ^a} = Resolver.acquire(Hosting.route("alpha"))
 
       :ok = stop_supervised!(Enterprise.Hosting.Supervisor)
       refute Index.ready?()
