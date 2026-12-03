@@ -87,8 +87,12 @@ defmodule Arca.Repo.ConnectionTest do
   # The openings started by a case run on the plain pool; put back at exit.
   defp plain_pool! do
     config = Application.fetch_env!(:arca, Arca.Repo)
-    on_exit(fn -> Application.put_env(:arca, Arca.Repo, config) end)
-    Application.put_env(:arca, Arca.Repo, Keyword.put(config, :pool, DBConnection.ConnectionPool))
+
+    Prima.Test.Env.put_app_env(
+      :arca,
+      Arca.Repo,
+      Keyword.put(config, :pool, DBConnection.ConnectionPool)
+    )
   end
 
   # An opening's supervisor, stopped as its owner stops it.

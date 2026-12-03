@@ -41,7 +41,7 @@ defmodule Arca.Repo.Adapter do
   for {name, arity} <- @sqlite.__info__(:functions), name != :init do
     args = Macro.generate_arguments(arity, __MODULE__)
     if {name, arity} in @callbacks, do: @impl(true), else: @doc(false)
-    def unquote(name)(unquote_splicing(args)), do: @sqlite.unquote(name)(unquote_splicing(args))
+    defdelegate unquote(name)(unquote_splicing(args)), to: @sqlite
   end
 
   @impl Ecto.Adapter
