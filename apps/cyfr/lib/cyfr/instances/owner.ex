@@ -394,6 +394,11 @@ defmodule Cyfr.Instances.Owner do
     Enum.each(Cyfr.Instances.participants(), &call(&1, :quiesce, instance))
 
     cond do
+      # A gate no longer closing has ended with its opening (its lease
+      # lost, a piece gone): its count of nothing is no settling.
+      Gate.state(instance) != :closing ->
+        {:ended, :gate_ended}
+
       Gate.tickets(instance) == 0 and outstanding(instance) == [] ->
         :ok
 
