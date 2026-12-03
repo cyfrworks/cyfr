@@ -870,8 +870,19 @@ defmodule Opus.Schedules.Scheduler do
     generation = generation(instance)
 
     if still_ours?(generation),
-      do: recover_occurrences(state, generation),
+      do: held_recovery(state, generation),
       else: recover_later(state, instance)
+  end
+
+  # The recovery writes the CYFR's file (an occurrence ended uncertain, its
+  # schedule's summary), so it runs under a ticket of the opening: refused
+  # while the CYFR closes, it is tried again later, and a close that ends
+  # leaves it to the next opening's own pass.
+  defp held_recovery(state, {instance, _held} = generation) do
+    case Cyfr.Instances.Gate.held(instance, fn -> recover_occurrences(state, generation) end) do
+      {:ok, state} -> state
+      {:error, _closing_or_closed} -> recover_later(state, instance)
+    end
   end
 
   # One CYFR's standing pass: its schedules armed from its rows, and its
@@ -881,7 +892,7 @@ defmodule Opus.Schedules.Scheduler do
     generation = generation(instance)
 
     if still_ours?(generation),
-      do: recover_occurrences(state, generation),
+      do: held_recovery(state, generation),
       else: state
   end
 
