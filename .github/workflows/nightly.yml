@@ -2,14 +2,15 @@
 # Copyright 2026 CYFR Works Inc.
 
 # The nightly: the Test workflow on main's head under its nightly input, so
-# each test shard runs the suite twice and keeps both runs, beside the other
-# workflows a release tag's run calls (release.yml), which a pull request
-# and a push to main run only when their paths change: a break outside
-# those paths shows here the next night, not first at a tag that then
-# publishes nothing. Then the reports job lays the runs out as
-# scripts/lib/nightly.py reads them, writes the
-# flake list and the regenerated partition weights into its summary and its
-# artifacts, and, when the weights differ from the tracked table, leaves
+# each test shard runs the suite twice as a pull request runs it and keeps
+# both runs, then the :long tests alone (test.yml's Run tests step),
+# beside the other workflows a release tag's run calls (release.yml), which
+# a pull request and a push to main run only when their paths change: a
+# break outside those paths shows here the next night, not first at a tag
+# that then publishes nothing. Then the reports job lays the two runs out
+# as scripts/lib/nightly.py reads them, writes the flake list and the
+# regenerated partition weights, the seconds of what a pull request runs,
+# into its summary and its artifacts, and, when the weights differ from the tracked table, leaves
 # them on the branch nightly/weights. A pull request opened with this run's
 # token would get no Test run, so the summary prints the command its owner
 # opens it with.
