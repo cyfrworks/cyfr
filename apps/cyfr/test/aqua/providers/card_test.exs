@@ -1011,8 +1011,13 @@ defmodule Aqua.Providers.CardTest do
       soup = %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}
       before = rows(ctx, workspace.id)
 
-      # Without its client_id no act of the person's is taken.
+      # Without its client_id, or with one of whitespace alone, which no
+      # message keeps, no act of the person's is taken.
       assert {:error, {:entry, 0, {:invalid_argument, _}}} = act(ctx, [soup])
+
+      assert {:error, {:entry, 0, {:invalid_argument, _}}} =
+               act(ctx, [Map.put(soup, "client_id", " ")])
+
       assert rows(ctx, workspace.id) == before
 
       assert {:ok, %{acts: [%{message: message, turn: turn}]}} =

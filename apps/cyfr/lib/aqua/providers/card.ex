@@ -575,17 +575,27 @@ defmodule Aqua.Providers.Card do
   # that thread's runner as a person's message, worded as Aqua reads it.
   # Each carries its `client_id`, which names it when it is sent again:
   # a retry is answered before anything else is asked or made.
-  defp person_act(ctx, %{"card" => card_id, "client_id" => client_id} = entry)
-       when is_binary(client_id) and client_id != "" do
-    case Arca.Cards.retried(Context.actor(ctx), client_id, entry) do
-      {:ok, nil} -> new_act(ctx, card_id, client_id, entry)
-      {:ok, first_thread} -> first_receipt(ctx, card_id, first_thread, client_id)
-      {:error, :client_id_reused} -> {:error, :client_id_reused}
-      {:error, reason} -> {:error, turn_refusal(reason)}
+  defp person_act(ctx, %{"card" => card_id} = entry) do
+    with {:ok, client_id} <- client_id(entry) do
+      case Arca.Cards.retried(Context.actor(ctx), client_id, entry) do
+        {:ok, nil} -> new_act(ctx, card_id, client_id, entry)
+        {:ok, first_thread} -> first_receipt(ctx, card_id, first_thread, client_id)
+        {:error, :client_id_reused} -> {:error, :client_id_reused}
+        {:error, reason} -> {:error, turn_refusal(reason)}
+      end
     end
   end
 
-  defp person_act(_ctx, _entry),
+  # The `client_id` an act's row keeps, by which its retry finds it: a
+  # message keeps none of whitespace alone (its cast reads one as empty),
+  # so such an id is no act's.
+  defp client_id(%{"client_id" => id}) when is_binary(id) do
+    if String.trim(id) == "", do: no_client_id(), else: {:ok, id}
+  end
+
+  defp client_id(_entry), do: no_client_id()
+
+  defp no_client_id,
     do:
       {:error,
        {:invalid_argument, "An act of yours carries its client_id, sent again with a retry"}}
