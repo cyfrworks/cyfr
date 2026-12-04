@@ -426,7 +426,7 @@ defmodule PrismWeb.CommandPaletteTest do
     assert view |> element(tool) |> render() =~ ~r{>\s*Entry\s*</span>}
   end
 
-  test "a desktop is offered as the chooser of desktops, by the shell's key", %{conn: conn} do
+  test "a canvas is offered as Aqua's page at the canvas settings", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
     athanor = seated_athanor()
@@ -453,10 +453,10 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert {:error, {:live_redirect, %{to: to}}} =
              view
-             |> element(~s(#command-palette button[phx-value-to="/?shell=canvases"]), "canvas")
+             |> element(~s(#command-palette button[phx-value-to="/aqua?canvases=1"]), "canvas")
              |> render_click()
 
-    assert to == "/a/#{route}/?shell=canvases"
+    assert to == "/a/#{route}/aqua?canvases=1"
   end
 
   # A workspace thread of `athanor_id` titled `title`, as the store writes one.
