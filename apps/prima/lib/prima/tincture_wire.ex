@@ -126,11 +126,11 @@ defmodule Prima.TinctureWire do
     * `press` — press a feed's action: `args.binding`, a binding id
       (`Prima.Feed.binding_id?/1`), and `args.action`, the action's name
       (`Prima.Feed.name?/1`), exactly those two; or press a control the
-      canvas declares: `args.control`, its id (`control?/1`), `args.call`,
+      desktop declares: `args.control`, its id (`control?/1`), `args.call`,
       the number the frame gives this press (`call?/1`), which its answer
       carries back, and, for a control with a pick, `args.value`, the
       picked string (`press_value?/1`);
-    * `prefs` — write the canvas's preferences: `args.document`, an
+    * `prefs` — write the desktop's preferences: `args.document`, an
       object (what it may hold is `Prima.CanvasPrefs`'), and `args.call`,
       the number its answer carries back;
     * `ask` — ask Aqua about a widget: `args.widget`, a widget id
@@ -455,7 +455,7 @@ defmodule Prima.TinctureWire do
   @spec time_zone?(term()) :: boolean()
   def time_zone?(zone), do: is_binary(zone) and Regex.match?(@time_zone, zone)
 
-  @doc "The modes a canvas's appearance names."
+  @doc "The modes a desktop's appearance names."
   @spec appearance_modes() :: [String.t()]
   def appearance_modes, do: @appearance_modes
 
@@ -488,7 +488,7 @@ defmodule Prima.TinctureWire do
   ran it (`accepted`), it was refused (`refused`, with the refusal's
   class), or it did not run because no input of the person's carried it,
   it came too soon after the last spend of the activation (`cancelled`
-  naming `too_soon`) or the canvas was not shown live (`cancelled`).
+  naming `too_soon`) or the desktop was not shown live (`cancelled`).
   """
   @spec press_outcomes() :: [String.t()]
   def press_outcomes, do: @press_outcomes
@@ -1034,7 +1034,7 @@ defmodule Prima.TinctureWire do
   The shell's answer to canvas frame `frame_id`'s handshake: exactly
   `credential` and `canvas`, which holds exactly `mode`, the frame's own
   `data_path`, `streams`, each stream exactly `name` and `subject`, and
-  the canvas's `prefs`, `appearance` and `person` from `desktop`
+  the desktop's `prefs`, `appearance` and `person` from `desktop`
   (string-keyed, as the module doc spells them).
 
   Every argument is CYFR's own, so one outside the wire raises an

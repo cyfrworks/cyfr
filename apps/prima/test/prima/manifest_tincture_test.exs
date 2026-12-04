@@ -3,12 +3,12 @@
 
 defmodule Prima.ManifestTinctureTest do
   @moduledoc """
-  The frame, streams, actions and desktop blocks: their shapes, read into
+  The frame, streams, actions and canvas blocks: their shapes, read into
   `Prima.Manifest.Tincture`, refused at every manifest write when wrong,
   and their digest — the same for two declarations that mean the same
   thing, and moved by a declaration that asks for more; the frame's size
   hint, held to its bounds, left out of the digest and declaring nothing
-  on its own; the desktop block's bounds, and its prefs and chrome left
+  on its own; the canvas block's bounds, and its prefs and chrome left
   out of the digest; and an app's subjects.
   """
 
@@ -244,7 +244,7 @@ defmodule Prima.ManifestTinctureTest do
     end
 
     # An app's canonical form is exactly its frame, streams and actions, as
-    # it was before the desktop block: the digest below is the one main's
+    # it was before the canvas block: the digest below is the one main's
     # module took of this declaration before the block existed, so a grant
     # bound to an app's digest holds across the change, and holds with a
     # size hint added.
@@ -269,7 +269,7 @@ defmodule Prima.ManifestTinctureTest do
     end
   end
 
-  describe "the desktop block" do
+  describe "the canvas block" do
     # The plan's example, its pick's field spelled as the RFC 6901 pointer
     # the grammar reads.
     @desktop %{
@@ -568,7 +568,7 @@ defmodule Prima.ManifestTinctureTest do
       assert refused(desktop(%{"controls" => [pick.("server")]})) =~ "the pick must be an object"
     end
 
-    test "prefs are at most 32 widgets of at most 16 typed fields, and a desktop section" do
+    test "prefs are at most 32 widgets of at most 16 typed fields, and a canvas section" do
       widgets = Map.new(1..32, &{"w#{&1}", %{}})
       fields = Map.new(1..16, &{"f#{&1}", %{"type" => "boolean"}})
 

@@ -94,7 +94,7 @@ defmodule Compendium.Providers.CanvasTest do
       end
     end
 
-    test "each takes the arguments the table names, the desktop block's parts optional, and JSON as a JSON value" do
+    test "each takes the arguments the table names, the canvas block's parts optional, and JSON as a JSON value" do
       args = fn action -> Map.new(operations()[action].args, &{&1.name, &1}) end
 
       assert args.("catalog") == %{}

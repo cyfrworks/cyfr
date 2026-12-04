@@ -76,7 +76,7 @@ defmodule Compendium.CanvasTest do
   # ---------------------------------------------------------------------------
 
   describe "write" do
-    test "writes the desktop block of the parts it is given, its chrome among the files",
+    test "writes the canvas block of the parts it is given, its chrome among the files",
          %{ctx: ctx} do
       block = %{
         "data" => ["runs.changes"],

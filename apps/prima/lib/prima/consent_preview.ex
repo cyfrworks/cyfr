@@ -56,13 +56,13 @@ defmodule Prima.ConsentPreview do
       row per stream and subject, so one stream declared under two
       subjects is two rows.
     * `system_actions` — `actions`, the `tool.action` names.
-    * `controls` — a canvas's `controls`, in the order of their ids, each
+    * `controls` — a desktop's `controls`, in the order of their ids, each
       its `label`, the `operation` (`tool.action`) the shell runs on the
       person's tap, and, for a control with a pick, its `pick`: the
       `stream` the choice is read from, with the feed's name as its
       `subject` for a feed's results, and the RFC 6901 pointer `field`
       into that stream's shape (`Prima.Manifest.Tincture`). One row per
-      canvas that offers any control.
+      desktop that offers any control.
 
   Only `egress`, `storage`, `tools` and `limits` can be narrowed
   (`narrowable_kinds/0`); a row of another kind is granted whole or not at
@@ -505,7 +505,7 @@ defmodule Prima.ConsentPreview.Row do
 
   defp operations?(values), do: set?(values) and Enum.all?(values, &Tincture.operation_name?/1)
 
-  # A canvas's controls as its declaration holds them: one to the
+  # A desktop's controls as its declaration holds them: one to the
   # block's bound, each a label within its bound, an operation name and an
   # optional pick of a stream, a feed as its subject, and a pointer.
   defp controls?(controls) when is_list(controls) do

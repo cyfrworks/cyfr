@@ -170,7 +170,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     })
   end
 
-  # A canvas version in the source's athanor with the desktop block
+  # A canvas version in the source's athanor with the canvas block
   # `desktop`, put as any version's row is: a canvas declaring a stream no
   # provider declares yet is refused at publish, not at this row. Answers
   # its release digest.

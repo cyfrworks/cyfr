@@ -231,7 +231,7 @@ if status is not None and (status, location) != want_unsigned:
     problems.append(f"without the cookie / answered {(status, location)}, not {want_unsigned}")
 status, location, body = answer(signed, "with the cookie")
 if status is not None and (status != 200 or gear not in body):
-    problems.append(f"with the person's cookie / answered {status} {location}, not 200 with the desktop's {gear}")
+    problems.append(f"with the person's cookie / answered {status} {location}, not 200 with the shell's {gear}")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)

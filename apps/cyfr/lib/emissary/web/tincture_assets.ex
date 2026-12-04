@@ -84,7 +84,7 @@ defmodule Emissary.Web.TinctureAssets do
 
   A version holds pages only when the frame's rules read its declaration
   and it is no canvas (it declares no `tincture.canvas` block). Any
-  other version — a canvas, or one whose declaration today's rules
+  other version — a desktop, or one whose declaration today's rules
   refuse — serves no document: its `.html` file answers the not-found
   refusal below, as an `.htm` file of any version does, and every other
   file is served as its type. A canvas's chrome declaration
@@ -213,15 +213,15 @@ defmodule Emissary.Web.TinctureAssets do
   # ---------------------------------------------------------------------------
 
   # Whether `path` is the tincture's entry page. Only a version that holds
-  # pages has one: a canvas's entry is served at its own route, and a
-  # version whose declaration cannot be read is held as a canvas.
+  # pages has one: a desktop's entry is served at its own route, and a
+  # version whose declaration cannot be read is held as a desktop.
   defp entry_document?(tincture, path),
     do: Compendium.tincture_entry(tincture) == {:ok, path} and holds_pages?(tincture)
 
   # Whether the version holds pages: only when its manifest is a decoded
   # object, the frame's rules read its declaration
-  # (`Compendium.tincture_declaration/1`) and it is no canvas. A
-  # declaration today's rules refuse fails closed, held as a canvas,
+  # (`Compendium.tincture_declaration/1`) and it is no desktop. A
+  # declaration today's rules refuse fails closed, held as a desktop,
   # whatever its raw manifest says, and so does a manifest that is not a
   # map, which the declaration's parse would read as an empty one.
   defp holds_pages?(%{manifest: manifest}) when is_map(manifest) do

@@ -828,7 +828,7 @@ defmodule PrismWeb.ShellCanvasTest do
       reply = handshake!(view, trial.id)
       assert reply["canvas"]["mode"] == "validation"
 
-      # The handshake names the streams the desktop block's data derives.
+      # The handshake names the streams the canvas block's data derives.
       assert reply["canvas"]["streams"] == Enum.map(data, &%{"name" => &1, "subject" => nil})
 
       canvas_verb!(view, trial.id, :ready)

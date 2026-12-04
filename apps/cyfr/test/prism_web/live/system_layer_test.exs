@@ -5748,7 +5748,7 @@ defmodule PrismWeb.SystemLayerTest do
     defp offer(view, offer),
       do: element(view, ~s(#system-layer-notice button[phx-value-offer="#{offer}"]))
 
-    # Markets installed at `versions`, each with the desktop block
+    # Markets installed at `versions`, each with the canvas block
     # `desktops` names for it (one that reads nothing unless named),
     # granted as the person would grant its newest, its versions document
     # `fields`.

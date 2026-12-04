@@ -16,7 +16,7 @@ defmodule Opus.Providers.Feed do
       or a result's value.
     * `remove` removes a feed by its binding id (`Opus.Feeds.remove/2`).
     * `press` presses one of a feed's actions by its binding id, with
-      the value a canvas's control picked when the action names a pick
+      the value a desktop's control picked when the action names a pick
       (`Opus.Feeds.press/4`). It is external only: Prism calls it for the
       visible canvas's press, only within moments of the person's own
       input, never from a script on its own, and a canvas's code has no

@@ -227,8 +227,8 @@ defmodule Emissary.Web.TinctureController do
 
   # Only a version whose declaration the frame's rules read
   # (`Compendium.tincture_declaration/1`) as an app is served here. A
-  # canvas, and a version whose declaration today's rules refuse, held as
-  # a canvas, is not found whatever public profile it
+  # desktop, and a version whose declaration today's rules refuse, held as
+  # a desktop, is not found whatever public profile it
   # holds: the same refusal as a tincture that is not public, so the route
   # never tells them apart.
   defp not_canvas(tincture) do

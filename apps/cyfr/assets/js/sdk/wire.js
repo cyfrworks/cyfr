@@ -104,7 +104,7 @@ const FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/
 // tincture. The rest is the server's to read (`Prima.EntryRef`).
 const ENTRY_REF = /^(r|t):\S+$/
 const MAX_TITLE = 120
-// A canvas control's or widget's id (`Prima.TinctureWire.control?/1`).
+// A desktop control's or widget's id (`Prima.TinctureWire.control?/1`).
 const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
 // A page's key, as Prism names its pages (`Prima.TinctureWire.page?/1`).
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
@@ -639,7 +639,7 @@ const CANVAS_KEYS = ["mode", "data_path", "streams", "prefs", "appearance", "per
 
 // A canvas block, as the handshake reply carries it and the `canvas`
 // message's args are: the open's mode, its frame's data path, the
-// version's declared streams, and the canvas's preferences, appearance
+// version's declared streams, and the desktop's preferences, appearance
 // and person.
 function canvasError(block, frame) {
   if (!isObject(block) || !sameKeys(block, CANVAS_KEYS)) {

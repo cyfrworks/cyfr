@@ -144,7 +144,7 @@ defmodule Compendium.Tincture.Rules do
   @feed_press "feed.press"
   @persons_actions Enum.uniq(Caps.agent_only_tools() ++ [@feed_press])
 
-  # The one `execute` a canvas's control runs directly besides a feed's
+  # The one `execute` a desktop's control runs directly besides a feed's
   # press, by its exact name: a retry runs again a run the person already
   # ran, with its reagent, input and the grant revision it ran under
   # (`Opus.Provider`), so it composes nothing the person has not approved.
@@ -503,8 +503,8 @@ defmodule Compendium.Tincture.Rules do
   refusal says which.
 
   A manifest that declares none of the blocks answers the empty
-  declaration. Which streams exist, and that only a canvas names one that
-  declares a shape, is `check_streams/2`'s; what a canvas reads and which
+  declaration. Which streams exist, and that only a desktop names one that
+  declares a shape, is `check_streams/2`'s; what a desktop reads and which
   operations its controls run is `check_desktop/2`'s; its chrome is
   `check_chrome/2`'s.
   """
@@ -575,7 +575,7 @@ defmodule Compendium.Tincture.Rules do
   A stream whose entry carries a `shape` is what a canvas reads
   (`check_desktop/2`), and a canvas alone declares one: a declaration
   without the canvas block naming such a stream is refused, whatever its
-  subject. A canvas's streams are its `data` and `feeds`
+  subject. A desktop's streams are its `data` and `feeds`
   (`Prima.Manifest.Tincture`).
   """
   @spec check_streams(Tincture.t(), [Prima.Provider.Stream.t()]) :: :ok | {:error, refusal()}
@@ -615,8 +615,8 @@ defmodule Compendium.Tincture.Rules do
     subject == Tincture.any_subject() or Prima.Provider.Stream.admits?(stream, subject)
   end
 
-  # A canvas's data are canvas-readable streams (a provider's that
-  # declares a shape) that take no subject of the canvas's naming and
+  # A desktop's data are canvas-readable streams (a provider's that
+  # declares a shape) that take no subject of the desktop's naming and
   # filter nothing; its feeds are read from the stream that filters by the
   # feed's name. The grammar holds each name once.
   defp check_desktop_streams(%Tincture.Desktop{data: data, feeds: feeds}, streams) do
@@ -667,12 +667,12 @@ defmodule Compendium.Tincture.Rules do
       )
 
   @doc """
-  Whether a canvas's controls are ones it may offer, read against the
+  Whether a desktop's controls are ones it may offer, read against the
   operation table (`Sanctum.Catalog.operations/0`) and `streams`, as
   `check_streams/2` takes them. Each control's operation is looked up by
   name and runs as `control_runs/1` reads it: directly, or once the
   person approved it; an operation it refuses is refused here, naming
-  which. A control's `pick` names a stream the canvas reads (a
+  which. A control's `pick` names a stream the desktop reads (a
   name in `data`, or `#{"feed.results"}` with a feed in `feeds`), a
   `field` that resolves in that stream's shape to a string, a list of
   strings or an enum the shape declares (never a `json` value, beneath
@@ -701,7 +701,7 @@ defmodule Compendium.Tincture.Rules do
   end
 
   @doc """
-  How a canvas's control of `operation` runs, read against the operation
+  How a desktop's control of `operation` runs, read against the operation
   table: `{:ok, :direct}` when the shell runs it on the person's tap
   (`#{@feed_press}`, `#{@execution_retry}`, or a `write` the person makes
   directly), and `{:ok, :asks}` when the shell asks the person first, on
@@ -711,7 +711,7 @@ defmodule Compendium.Tincture.Rules do
   `#{Enum.join(@persons_controls, "`, `")}`, or an operation that asks
   for the person's own confirmation). Refused, naming which: an
   operation no provider declares, a step of a grant's consent walk
-  (`consent: :staging`, or the `profile` tool's; a canvas asks for a
+  (`consent: :staging`, or the `profile` tool's; a desktop asks for a
   grant itself), an
   administrator's (`scope: :platform` or the `admin` permission), one
   reachable only inside a run, and every `read`.
@@ -1112,7 +1112,7 @@ defmodule Compendium.Tincture.Rules do
     end
   end
 
-  # A canvas is its version's own page, written on a canvas template. It
+  # A desktop is its version's own page, written on a canvas template. It
   # reaches nothing of its own, and hidden it reads and acts on nothing.
   defp canvas(%Tincture{desktop: %Tincture.Desktop{}} = declaration, manifest) do
     tincture = section(manifest, "tincture")
@@ -1192,7 +1192,7 @@ defmodule Compendium.Tincture.Rules do
   # itself or any other tincture, or take a canvas off the person's screen.
   # A schedule fires runs on its own under a profile's authority: a
   # tincture that could create or change one could schedule itself. A
-  # tincture's frame reaches none of them, app or canvas.
+  # tincture's frame reaches none of them, app or desktop.
   defp no_persons_action(actions) do
     case Enum.find(actions, &(&1 in @persons_actions)) do
       nil ->

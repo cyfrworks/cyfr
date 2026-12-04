@@ -176,7 +176,7 @@ defmodule Compendium.Tincture do
     end
   end
 
-  # A canvas's controls run only what it may offer, and its version holds
+  # A desktop's controls run only what it may offer, and its version holds
   # its page.
   defp check_canvas(%{desktop: %{}} = declaration, manifest, streams, files) do
     with :ok <- Compendium.tincture_check_desktop(declaration, streams) do
@@ -187,7 +187,7 @@ defmodule Compendium.Tincture do
   defp check_canvas(_declaration, _manifest, _streams, _files), do: :ok
 
   @doc """
-  The publish check of a canvas's chrome declaration, which reads the
+  The publish check of a desktop's chrome declaration, which reads the
   version's files (`read`, from a relative path to `{:ok, bytes}` or
   `:error`): the file and what it names held to the chrome's grammar and
   caps (`Compendium.tincture_check_chrome/2`). `:ok` for a tincture that

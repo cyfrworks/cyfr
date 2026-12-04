@@ -247,8 +247,8 @@ printf '%s' "$accepted" | grep -q '"revision"' || fail "no fixed result was acce
 step "the written canvases, through canvas.write"
 READS_CANDLES='{"feeds":["candles"]}'
 for written in "markets $READS_CANDLES" "measure {}"; do
-  read -r canvas block <<<"$written"
-  answer="$(canvas_fixture write "$TOKEN" "$canvas" "$canvas" "$block")"
+  read -r canvas desktop <<<"$written"
+  answer="$(canvas_fixture write "$TOKEN" "$canvas" "$canvas" "$desktop")"
   printf '%s' "$answer" | grep -q '"ok"' || fail "canvas $canvas was not written: $answer"
   server_fixture "$CELL" grant "$TOKEN" "$canvas" "$(field "$answer" ok version)" >/dev/null
 done
@@ -285,7 +285,7 @@ answer_ask() {
       # shell's prompt, before the proof shows it: a write whose version is
       # left ungranted answers the grant's failure instead.
       arg="$(asked "$ask" canvas)"
-      ANSWER="$(canvas_fixture write "$TOKEN" "$arg" "$(asked "$ask" kind)" "$(asked "$ask" block)")"
+      ANSWER="$(canvas_fixture write "$TOKEN" "$arg" "$(asked "$ask" kind)" "$(asked "$ask" desktop)")"
       if printf '%s' "$ANSWER" | grep -q '"ok"' &&
         ! server_fixture "$CELL" grant "$TOKEN" "$arg" "$(field "$ANSWER" ok version)" >/dev/null; then
         ANSWER="{\"error\":\"the written version of $arg was not granted\"}"

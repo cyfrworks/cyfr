@@ -7,7 +7,7 @@ defmodule Prima.CanvasPrefsTest do
   desktop sends validates as it was sent, and each refusal names its path
   and never a long value; a document projects to what a schema declares
   now; a merge replaces each named widget entry whole, keeps the rest and
-  replaces the desktop section only when named; the codec reads only what
+  replaces the canvas section only when named; the codec reads only what
   it writes, and the cap bounds documents the schema admits.
   """
 
@@ -86,6 +86,7 @@ defmodule Prima.CanvasPrefsTest do
     test "the top level names widgets, canvas or both and nothing else" do
       assert refusal(%{}) =~ "name widgets, canvas or both"
       assert refusal(%{"widgets" => %{}, "layout" => 1}) =~ ~s[unknown key(s): "layout"]
+      assert refusal(%{"desktop" => %{}}) =~ ~s[unknown key(s): "desktop"]
       assert refusal([]) =~ "must be an object"
       assert refusal("prefs") =~ "must be an object"
       assert refusal(%{"widgets" => []}) == "widgets must be an object"
@@ -247,7 +248,7 @@ defmodule Prima.CanvasPrefsTest do
                Map.put(@stored["widgets"], "notes", %{"on" => false})
     end
 
-    test "the desktop section is replaced whole when named and kept when not" do
+    test "the canvas section is replaced whole when named and kept when not" do
       assert CanvasPrefs.merge(@stored, %{"canvas" => %{}}) == %{@stored | "canvas" => %{}}
       assert CanvasPrefs.merge(@stored, %{"widgets" => %{}}) == @stored
 

@@ -953,7 +953,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert Compendium.tincture_check_desktop(controls_of([control("schedule.pause")]), []) ==
                :ok
 
-      # A declaration with no desktop block holds nothing here.
+      # A declaration with no canvas block holds nothing here.
       {:ok, app} = Rules.validate_declaration(manifest(%{}))
       assert Rules.check_desktop(app, []) == :ok
     end
@@ -1248,7 +1248,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert {:ok, _size} = Compendium.Tincture.check_version(manifest, [{"index.html", 1}])
     end
 
-    # The plan's desktop block, its two controls among them: the vpn
+    # The plan's canvas block, its two controls among them: the vpn
     # control picks a server from the feed's result into feed.press's pick
     # argument.
     test "the plan's vpn example publishes" do

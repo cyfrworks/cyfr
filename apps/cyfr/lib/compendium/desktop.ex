@@ -79,7 +79,7 @@ defmodule Compendium.Desktop do
   The call control `id` of `desktop` makes when pressed with `value`
   (nil for none): `{:direct, call}`, run on the press, or `{:asks, ask}`,
   run once the person approves it on `ask`'s preview; or the refusal:
-  `{:invalid_argument, sentence}` for a control the canvas does not
+  `{:invalid_argument, sentence}` for a control the desktop does not
   declare or that the control rule refuses, a value a control without a
   pick was handed, a picked control pressed with none, a value the
   stream does not publish now, or an asking call its preview cannot

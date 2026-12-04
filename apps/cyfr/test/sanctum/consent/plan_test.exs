@@ -73,13 +73,17 @@ defmodule Sanctum.Consent.PlanTest do
   # A tincture row written as the registry holds one, so a declaration the
   # provider roster does not serve (a stream subject) can still be asked for.
   defp tincture!(ctx, name, version, declaration) do
-    manifest = %{
+    entry!(ctx, %{
       "name" => name,
       "version" => version,
       "publisher" => "local",
       "tincture" => Map.put(declaration, "entry", "index.html")
-    }
+    })
+  end
 
+  # A local tincture entry holding `manifest` whole, under its own name and
+  # version; answers its versionless reference.
+  defp entry!(ctx, %{"name" => name, "version" => version} = manifest) do
     digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name <> version), case: :lower)
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
@@ -2879,13 +2883,10 @@ defmodule Sanctum.Consent.PlanTest do
 
     test "the shipped canvas's grant keeps its reach: placement canvas and one row of every control",
          %{ctx: ctx} do
-      [folder] =
-        Path.wildcard(Path.expand("../../../../../seed/entries/local/t/canvas/*", __DIR__))
+      shipped = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
+      ref = entry!(ctx, shipped.manifest)
+      assert ref == shipped.ref
 
-      manifest = folder |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
-      %{"canvas" => block} = manifest["tincture"]
-
-      ref = tincture!(ctx, "shipped-canvas", manifest["version"], %{"canvas" => block})
       {:ok, plan} = Plan.plan(ctx, %{ref: ref})
       grouped = by_kind(decode!(plan.rows))
 
@@ -2896,7 +2897,7 @@ defmodule Sanctum.Consent.PlanTest do
       assert [%{"controls" => controls}] = grouped[{:controls, ref}]
 
       assert Enum.map(controls, &{&1["label"], &1["operation"]}) ==
-               block["controls"]
+               shipped.manifest["tincture"]["canvas"]["controls"]
                |> Enum.sort_by(& &1["id"])
                |> Enum.map(&{&1["label"], &1["operation"]})
     end

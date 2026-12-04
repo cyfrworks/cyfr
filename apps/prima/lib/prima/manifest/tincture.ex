@@ -20,16 +20,16 @@ defmodule Prima.Manifest.Tincture do
       (`tool.action`).
     * `canvas` — present, it makes the tincture a canvas (`canvas?/1`);
       every key of it is optional (`Desktop`).
-      A canvas's `data` and `feeds` are its streams: the
+      A desktop's `data` and `feeds` are its streams: the
       declaration's `streams` are derived from them, each `data` name with
       no subject and each feed as `feed_results/0` with the feed's name,
-      and a canvas that also lists `streams` is refused.
+      and a desktop that also lists `streams` is refused.
     * `subjects` — the kinds of subject an app accepts when it is opened
       (`subject_kinds/0`), presentation that declares nothing.
 
   `from_manifest/1` reads the blocks' shapes, the part every manifest
   write holds them to (`Prima.Manifest.validate/2`). The rules over them —
-  which capability names exist, which streams a canvas reads and which
+  which capability names exist, which streams a desktop reads and which
   operations its controls run — are the Compendium's
   (`Compendium.Tincture.Rules.validate_declaration/1`), which answers this
   struct.
@@ -38,7 +38,7 @@ defmodule Prima.Manifest.Tincture do
   (`Prima.JCS`): sets sorted and deduplicated, absent fields omitted. The
   consent shape carries it as `tincture_digest`
   (`Sanctum.Consent.ShapeDerivation`), and a stream grant binds to it, so
-  a version that declares more asks again. Of a canvas it covers `data`
+  a version that declares more asks again. Of a desktop it covers `data`
   and `feeds`, through the streams derived from them, and `controls`;
   `prefs` and `chrome` carry no authority and stay out, as `frame.size`
   and `subjects` do.
@@ -108,7 +108,7 @@ defmodule Prima.Manifest.Tincture do
 
   defmodule Control do
     @moduledoc """
-    A control a canvas offers, which the shell runs on the person's tap:
+    A control a desktop offers, which the shell runs on the person's tap:
     its `id`, the `label` it shows, the `operation` (`tool.action`) it
     runs, its fixed `args` and at most one `pick`.
     """
@@ -191,7 +191,7 @@ defmodule Prima.Manifest.Tincture do
   @enum_values 1..64
   @enum_value_points 1..256
 
-  # The stream a canvas reads a feed's results from, by the feed's name.
+  # The stream a desktop reads a feed's results from, by the feed's name.
   @feed_results "feed.results"
 
   # Bounds on what one manifest may declare, so a declaration a digest,
@@ -224,7 +224,7 @@ defmodule Prima.Manifest.Tincture do
   @spec desktop_keys() :: [String.t()]
   def desktop_keys, do: @desktop_keys
 
-  @doc "The stream a canvas reads a feed's results from: `#{@feed_results}`, by the feed's name."
+  @doc "The stream a desktop reads a feed's results from: `#{@feed_results}`, by the feed's name."
   @spec feed_results() :: String.t()
   def feed_results, do: @feed_results
 
@@ -356,7 +356,7 @@ defmodule Prima.Manifest.Tincture do
   @doc """
   The blocks of a decoded manifest, held to their shapes. A manifest with
   no `tincture` object, or one declaring none of them, answers the empty
-  declaration. The first shape that is wrong is the refusal. A canvas's
+  declaration. The first shape that is wrong is the refusal. A desktop's
   streams are derived from its `data` and `feeds`, and one that also
   lists `streams` is refused.
   """
@@ -623,7 +623,7 @@ defmodule Prima.Manifest.Tincture do
 
   defp desktop(_other), do: refuse("tincture.canvas must be an object")
 
-  # A canvas's streams are its data and its feeds' results; it lists no
+  # A desktop's streams are its data and its feeds' results; it lists no
   # streams of its own.
   defp desktop_streams(nil, streams, _listed?), do: {:ok, streams}
 

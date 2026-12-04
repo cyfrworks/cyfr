@@ -3,7 +3,7 @@
 
 defmodule Prima.CanvasPrefs do
   @moduledoc """
-  The preferences document of a canvas: what one person keeps for one
+  The preferences document of a desktop: what one person keeps for one
   canvas, held to the schema its active version declares
   (`Prima.Manifest.Tincture.Desktop`'s `prefs`). Arca keeps it
   (`Arca.CanvasPrefs`).
@@ -69,7 +69,7 @@ defmodule Prima.CanvasPrefs do
   @typedoc "The schema: `Prima.Manifest.Tincture.Desktop`'s `prefs`."
   @type schema :: Tincture.Desktop.prefs()
 
-  @doc "The document of a person who kept nothing: no widget, no canvas field."
+  @doc "The document of a person who kept nothing: no widget, no desktop field."
   @spec empty() :: t()
   def empty, do: %{"widgets" => %{}, "canvas" => %{}}
 
@@ -84,7 +84,7 @@ defmodule Prima.CanvasPrefs do
   `rect` on every widget), each value of its type (the module doc).
   Answers the incoming document as validated, with the keys it named, or
   `{:error, sentence}` naming the first path refused, in sorted order:
-  the top keys, then each widget, then the canvas's fields. A sentence shows a
+  the top keys, then each widget, then the desktop. A sentence shows a
   value only by its shape or as short text.
   """
   @spec validate(term(), schema()) :: {:ok, incoming()} | {:error, String.t()}
@@ -102,7 +102,7 @@ defmodule Prima.CanvasPrefs do
 
   @doc """
   `document` reduced to what `schema` admits: widgets it does not
-  declare, fields their widget or the canvas does not declare, and
+  declare, fields their widget or the desktop does not declare, and
   values their type no longer admits are dropped. A declared widget whose
   every field is dropped keeps an empty entry.
   """
