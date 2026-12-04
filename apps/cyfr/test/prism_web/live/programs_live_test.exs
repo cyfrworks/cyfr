@@ -895,7 +895,9 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     try do
       task = close_task!(view)
-      Process.exit(task, :kill)
+      # Its read of the person may hold the shared connection: killed
+      # mid-read, it would take the test's owner with it.
+      Cyfr.Test.Sandbox.kill_between_queries(task)
 
       assert eventually(fn -> render(view) =~ "Failed:" end),
              "the page never heard that its Close was lost"
