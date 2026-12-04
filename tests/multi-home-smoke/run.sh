@@ -129,7 +129,10 @@ async function attempt(context, browser, check, subject, body) {
   console.log(`${held ? "held  " : "FAILED"} ${browser} ${check} ${subject}: ${JSON.stringify(detail)}`);
 }
 
-const settle = (page, url) => page.waitForURL(url, { timeout: 30_000 });
+// A wait that runs out says where the page stood, its query and fragment left out.
+const settle = (page, url) => page.waitForURL(url, { timeout: 30_000 }).catch((error) => {
+  throw new Error(`${firstLine(error)} The page was at ${page.url().replace(/[?#].*$/, "")}.`);
+});
 // A top-level navigation the page makes itself, after the evaluation returns.
 const navigate = (page, url) => page.evaluate((to) => setTimeout(() => location.assign(to), 0), url);
 

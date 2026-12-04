@@ -1460,6 +1460,7 @@ async function stepHiddenCanvas(page, name) {
         events: whileHidden.stream.events,
         revision: whileHidden.revision,
         stream_event_reached_it: whileHidden.stream.events !== before.stream.events,
+        ...(whileHidden.stream.events !== before.stream.events && { events_met: whileHidden.heard.slice(before.stream.events) }),
         stream_subscriptions_sent: opensWhileHidden,
         press_received: pressReceipts.length,
         press_dropped: droppedAfterPress - droppedBefore,
