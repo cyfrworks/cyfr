@@ -605,7 +605,7 @@ defmodule Prima.ManifestTinctureTest do
                  "which every widget carries already"
       end
 
-      # The desktop's own section has no fixed fields.
+      # The canvas section has no fixed fields.
       assert {:ok, _} =
                Tincture.from_manifest(
                  manifest(prefs.(%{"canvas" => %{"fields" => %{"on" => %{"type" => "boolean"}}}}))

@@ -925,7 +925,7 @@ defmodule Compendium.Tincture.Rules do
   signature `wOF2`). Whether a font may be shipped is its author's to
   know: no licence file is asked for. Answers the accepted tokens, nil
   for a canvas that names no chrome or a declaration that is no
-  desktop. A refusal names the chrome file and its line, and nothing is
+  canvas. A refusal names the chrome file and its line, and nothing is
   applied.
   """
   @spec check_chrome(Tincture.t(), (String.t() -> {:ok, binary()} | :error)) ::
