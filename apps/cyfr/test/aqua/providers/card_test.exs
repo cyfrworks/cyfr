@@ -971,9 +971,7 @@ defmodule Aqua.Providers.CardTest do
     test "a retry is answered its first receipt while execution is unavailable",
          %{ctx: ctx, room: room} do
       %{entry: entry, receipt: first} = answered_on!(ctx, room)
-      workers = Application.get_env(:cyfr, :locus_runtime_workers)
-      on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, workers) end)
-      Application.put_env(:cyfr, :locus_runtime_workers, [])
+      Prima.Test.Env.put_app_env(:cyfr, :locus_runtime_workers, [])
       refute Opus.available?()
 
       assert {:ok, %{acts: [^first]}} = act(ctx, [entry])
