@@ -1526,33 +1526,65 @@ planted 'python3 -I tests/stage-probe.py --self-check # no image'
 [ -z "$(guard "$S/stages-probe.tsv" "$S/workflows")" ] ||
   fail "a self-check with a comment after it was not counted: $(guard "$S/stages-probe.tsv" "$S/workflows")"
 
-begin "the keeper's Go row's paths are its workflow's pull_request paths, the runtime role's named Go row runs the Test workflow's command, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, no change runs a named row, and --reproduce runs the named Go rows"
-python3 -I - "$ROOT/scripts/stages.tsv" "$ROOT/.github/workflows" >"$S/go-paths.err" 2>&1 <<'PY' || fail "$(cat "$S/go-paths.err")"
-import sys, yaml
+begin "the keeper's Go row's paths are its workflow's pull_request paths, each named Go row is a step its workflow runs from its folder for a change there, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, no change runs a named row, and --reproduce runs the named Go rows"
+cat >"$S/go-guard.py" <<'PY'
+import fnmatch, sys, yaml
 table, workflows = sys.argv[1:3]
 rows = {f[1]: f[5] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
 commands = {f[1]: f[6] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
-spec = yaml.safe_load(open(f"{workflows}/keeper-ci.yml"))
-paths = (spec.get("on") or spec.get(True))["pull_request"]["paths"]
-if rows.get("go-keeper", "").split(",") != paths:
-    sys.exit(f"go-keeper runs for {rows.get('go-keeper')}, not keeper-ci.yml's pull_request paths {','.join(paths)}")
-# The runtime role's tagged Go tests, named here, are a step of the Test
-# workflow, run from the keeper's folder: the row reproduces that step.
-keeper = "cd apps/locus/keeper && "
-go = commands.get("runner-launch-go", "")
-steps = [step.get("run", "").strip() for job in yaml.safe_load(open(f"{workflows}/test.yml"))["jobs"].values() for step in job.get("steps", [])]
-if not go.startswith(keeper) or go[len(keeper):] not in steps:
-    sys.exit(f"runner-launch-go runs '{go}', not {keeper}and a step of test.yml")
+def load(workflow):
+    spec = yaml.safe_load(open(f"{workflows}/{workflow}"))
+    return spec, spec.get("on") or spec.get(True)
+spec, on = load("keeper-ci.yml")
+if rows.get("go-keeper", "").split(",") != on["pull_request"]["paths"]:
+    sys.exit(f"go-keeper runs for {rows.get('go-keeper')}, not keeper-ci.yml's pull_request paths {','.join(on['pull_request']['paths'])}")
+# A named Go row reproduces a step of a pull-request workflow: the row is
+# `cd FOLDER && COMMAND`, the workflow's pull_request paths cover FOLDER,
+# and one of its steps runs from FOLDER a line that is the same test.
+def proven(check, workflow, same):
+    folder, _, command = commands.get(check, "").partition(" && ")
+    folder = folder.removeprefix("cd ")
+    spec, on = load(workflow)
+    if not any(fnmatch.fnmatch(f"{folder}/x", glob) for glob in on["pull_request"]["paths"]):
+        sys.exit(f"{workflow}'s pull_request paths do not cover {folder}, where {check} runs")
+    for job in spec["jobs"].values():
+        here = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", ".")
+        for step in job.get("steps", []):
+            if step.get("working-directory", here) == folder and any(same(line.strip(), command) for line in step.get("run", "").splitlines()):
+                return
+    sys.exit(f"no step of {workflow} runs {check}'s '{command}' from {folder}")
+# The runtime role's tagged Go tests are the Test workflow's command itself.
+proven("runner-launch-go", "test.yml", lambda line, command: line == command)
+# The Codex module's whole go test, which Codex CI runs with the race
+# detector and coverage besides.
+def whole_module(line, command):
+    return all(words[:2] == ["go", "test"] and "./..." in words for words in (line.split(), command.split()))
+proven("go-codex", "codex-ci.yml", whole_module)
 # The Test workflow, whose jobs prove the app against a real CYFR, runs
 # for a change to a proof, the composer or a frame's response headers
 # alone: every app and every test.
-spec = yaml.safe_load(open(f"{workflows}/test.yml"))
-on = spec.get("on") or spec.get(True)
+spec, on = load("test.yml")
 for event in ("push", "pull_request"):
     for path in ("apps/**", "tests/**"):
         if path not in on[event]["paths"]:
             sys.exit(f"the Test workflow's {event} paths leave out {path}")
 PY
+python3 -I "$S/go-guard.py" "$ROOT/scripts/stages.tsv" "$ROOT/.github/workflows" >"$S/go-paths.err" 2>&1 || fail "$(cat "$S/go-paths.err")"
+# Each named Go row's guard fails when its workflow stops proving it: its
+# trigger leaves the folder out, its test command becomes another, or the
+# step runs from another folder.
+for mutant in \
+  "codex-ci.yml|- 'apps/codex/**'|- 'apps/codexx/**'|codex-ci.yml's pull_request paths do not cover apps/codex" \
+  "codex-ci.yml|go test |go list |no step of codex-ci.yml runs go-codex" \
+  "test.yml|working-directory: apps/locus/keeper|working-directory: apps/locus|no step of test.yml runs runner-launch-go"; do
+  IFS='|' read -r workflow from to want <<<"$mutant"
+  rm -rf "$S/go-mutant" && cp -R "$ROOT/.github/workflows" "$S/go-mutant"
+  python3 -I -c 'import sys; p, a, b = sys.argv[1:]; t = open(p).read(); assert a in t; open(p, "w").write(t.replace(a, b))' "$S/go-mutant/$workflow" "$from" "$to"
+  if python3 -I "$S/go-guard.py" "$ROOT/scripts/stages.tsv" "$S/go-mutant" >"$S/go-mutant.err" 2>&1; then
+    fail "the guard passed with $workflow's '$from' made '$to'"
+  fi
+  grep -qF "$want" "$S/go-mutant.err" || fail "with $workflow's '$from' made '$to' the guard said: $(cat "$S/go-mutant.err")"
+done
 real="$S/real-repo"
 git init -q -b main "$real"
 mkdir -p "$real/scripts"

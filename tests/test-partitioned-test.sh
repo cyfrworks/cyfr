@@ -782,9 +782,33 @@ held_split() { # CORES FILES: a -n 2 run on one quarter of CORES over the first 
 }
 [ "$(held_split 4 15 | tr '\n' ';')" = '+S 2:2;+S 2:2;p1 8;p2 7;' ] || fail "fifteen files on a quarter of four: $(held_split 4 15 | tr '\n' ';')"
 [ "$(held_split 4 14 | tr '\n' ';')" = '+S 4:4;p1 14;' ] || fail "fourteen files on a quarter of four: $(held_split 4 14 | tr '\n' ';')"
-grep -qx '==> one partition on this quarter: 14 test files on 4 processors, 4 schedulers' "$scratch/held-split" ||
+grep -qx '==> one partition on this quarter: 14 test files, 4 schedulers' "$scratch/held-split" ||
   fail "the one-partition run does not say why: $(cat "$scratch/held-split")"
 [ "$(held_split 2 15 | tr '\n' ';')" = '+S 2:2;p1 15;' ] || fail "fifteen files on a quarter of two: $(held_split 2 15 | tr '\n' ';')"
+# A run that stays whole hands Mix its arguments as given, as -n 1 does:
+# in their order, a path with a line beside one without, and every line of
+# one file, which counts once and runs in one partition.
+held_whole() { # NAME ARGS...: a -n 2 run on one quarter of four that must run whole with ARGS
+  local name=$1 run
+  shift
+  : > "$TRACE/erl-flags"
+  CYFR_TEST_CORES=4 "${clean[@]}" HEAVY_CHECK_HELD=1 bash "$runner" -n 2 -- "$@" >"$scratch/held-whole" 2>&1 ||
+    fail "$name: the run failed: $(tail -n 3 "$scratch/held-whole")"
+  run=$(basename "$(tail -n 1 "$TRACE/prepared")")
+  [ "$(grep -c '^test' "$TRACE/erl-flags")" = 1 ] && [ ! -e "$TRACE/$run-p2" ] || fail "$name: the run was split"
+  # The trace: TMPDIR, the run root, Mix's own test and --no-compile, then
+  # what the runner handed it.
+  [ "$(sed -n '5,$p' "$TRACE/$run-p1")" = "$(printf '%s\n' "$@")" ] ||
+    fail "$name: Mix was handed $(sed -n '5,$p' "$TRACE/$run-p1" | tr '\n' ' '), not $*"
+}
+held_whole 'fourteen files' $(ls apps/held/test/*_test.exs | head -n 14)
+held_whole 'a line beside a path' apps/held/test/f01_test.exs:3 apps/held/test/f02_test.exs
+held_whole 'fifteen lines of one file' $(for k in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do echo "apps/held/test/f01_test.exs:$k"; done)
+# Which files a shard runs never depends on its processors: on one quarter
+# -n 2 takes no shard.
+[ "$(quarter -n 2 --shard 1/2)" = 64 ] || fail 'a run on one quarter took two partitions and a shard'
+grep -qx 'a check on one quarter decides its own split: -n 2 takes no --shard' "$scratch/status" || fail "the shard refusal: $(cat "$scratch/status")"
+[ "$(quarter -n 1 --shard 1/2)" = 0 ] || fail 'a run on one quarter refused one partition of a shard'
 
 # A second pass in one VM would run after the suite's after_suite cleanups:
 # --repeat-until-failure is refused, in every spelling and on any quarters, before
