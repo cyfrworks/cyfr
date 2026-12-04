@@ -492,6 +492,63 @@ defmodule Arca.NudgeStorageTest do
       assert {:error, :not_quiet} = nudge(actor, workspace, held)
     end
 
+    test "a card that waits on its person while work remains reads needs you and is nudged when quiet; one that only waits is never nudged",
+         %{actor: actor, daily: daily, held: held} do
+      workspace = at_rest!(actor, daily)
+      turn = running!(actor, workspace)
+
+      {:ok, [_]} =
+        Arca.Cards.put(actor, turn.id, %{
+          fence: turn.fence,
+          cards: [%{"title" => "Which date?", "asks" => "words"}]
+        })
+
+      assert %{workspace_state: "needs_you", waits_since: %DateTime{}} =
+               thread(actor, workspace.id)
+
+      :ok = aged!(actor)
+      assert {:ok, %{due?: true}} = TurnStorage.nudge_view(actor, workspace.id, @quiet)
+      assert {:ok, %{joined: true, message: %{turn_id: joined}}} = nudge(actor, workspace, held)
+      assert joined == turn.id
+
+      # Nothing left to run: it only waits, for the reminder alone.
+      cancel!(actor, turn)
+      :ok = aged!(actor)
+
+      assert {:ok, %{state: "needs_you", due?: false}} =
+               TurnStorage.nudge_view(actor, workspace.id, @quiet)
+
+      assert {:error, {:workspace_state, "needs_you"}} = nudge(actor, workspace, held)
+
+      # Its wait past the quiet period, the reminder lands.
+      %{waits_since: since} = thread(actor, workspace.id)
+
+      from(c in Thread, where: c.id == ^workspace.id)
+      |> Arca.Repo.update_all(set: [waits_since: DateTime.add(since, -(@quiet + 60), :second)])
+
+      assert {:ok, %{message: %{workspace_id: reminded}}} =
+               post(actor, daily, thread(actor, workspace.id), held)
+
+      assert reminded == workspace.id
+
+      # A request still out to a crew member is work: a nudge opens a turn
+      # for it, and that turn's line stands as it starts.
+      {:ok, _} =
+        TurnStorage.accept_message(actor, workspace.id, %{
+          message: %{
+            author: "aqua",
+            sent_by: "aqua",
+            addressee: "reviewer",
+            status: "pending",
+            content: "check the dates"
+          }
+        })
+
+      :ok = aged!(actor)
+      assert {:ok, %{joined: false, turn: opened}} = nudge(actor, workspace, held)
+      assert {:ok, true} = TurnStorage.line_stands(actor, opened)
+    end
+
     test "a nudge joins only Aqua's turn that holds the thread; a turn queued and not started leaves it to the next tick",
          %{actor: actor, daily: daily, held: held} do
       workspace = at_rest!(actor, daily)
