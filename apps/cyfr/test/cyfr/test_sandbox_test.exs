@@ -626,7 +626,11 @@ defmodule Cyfr.Test.SandboxTest do
       refute Process.alive?(supervisor)
       # The start ends on the supervisor's death once its caller is
       # scheduled to read it, which a busy machine can put after this line.
-      assert_receive {:DOWN, ^starter_ref, :process, ^starter, _reason}, 5_000
+      assert_receive {:DOWN, ^starter_ref, :process, ^starter,
+                      {:killed, {GenServer, :call, [Aqua.RunnerSupervisor, _start, :infinity]}}},
+                     5_000,
+                     "the stuck starter #{inspect(starter)} did not end with its call to the killed supervisor"
+
       assert_runners_given_back(Process.whereis(Aqua.RunnerSupervisor))
     end
   end
