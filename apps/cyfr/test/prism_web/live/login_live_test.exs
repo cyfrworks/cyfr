@@ -649,6 +649,10 @@ defmodule PrismWeb.LoginLiveTest do
 
       assert {:ok, %{namespace: "gone-person"}} =
                Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), asked.ctx.user_id)
+
+      # The check goes on past the store: the terms' read, whose call opens
+      # a decision writer. Its end is awaited here, not met by the sweep.
+      Cyfr.Test.Sandbox.end_views()
     end
 
     test "a session revoked while the registry answers stores no namespace or token", %{
