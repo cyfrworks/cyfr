@@ -59,7 +59,8 @@ defmodule Arca.Schemas.Message do
   person's act or a canvas's act, names that first row in `card_id` and
   carries the card's next `card_rev`, which orders the card's rows as ids
   cannot. A request or a post that names a card carries its `card_id`
-  and no `card_rev`.
+  and no `card_rev`. Only a card's own writes (`Arca.Cards`) give a
+  revision, so a `card` row without one is refused, whoever writes it.
   """
 
   use Ecto.Schema
@@ -165,11 +166,18 @@ defmodule Arca.Schemas.Message do
       :inserted_at
     ])
     |> validate_inclusion(:kind, @kinds)
+    |> revised_card()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:outcome, outcomes())
     |> unique_constraint([:thread_id, :seq])
     |> unique_constraint([:thread_id, :client_id])
     # The primary key, under the index name SQLite reports.
     |> unique_constraint(:id, name: :messages_id_index)
+  end
+
+  defp revised_card(changeset) do
+    if get_field(changeset, :kind) == "card",
+      do: validate_required(changeset, [:card_rev]),
+      else: changeset
   end
 end

@@ -151,6 +151,17 @@ defmodule Arca.CardsTest do
 
   defp state(actor, thread), do: elem(Threads.get(actor, thread.id), 1).workspace_state
 
+  # Whether a card of `thread` waits on its person, as its state rule and
+  # the idle archive read it.
+  defp waits?(actor, thread) do
+    {:ok, waits} =
+      Arca.Repo.read_transaction(fn ->
+        TurnStorage.card_waits?(actor, Arca.Repo.get!(Thread, thread.id))
+      end)
+
+    waits
+  end
+
   defp on_day(key, %{day: %Date{} = day}), do: "#{Date.to_iso8601(day)}/#{key}"
 
   defp rows(thread_id),
@@ -832,6 +843,30 @@ defmodule Arca.CardsTest do
       assert %{status: "pending"} = first(q)
     end
 
+    test "a card the deletion closes again is settled closed: its first row and its thread read as its fold",
+         %{actor: actor} do
+      monday = day!(actor)
+      tuesday = day!(actor)
+      [%{id: q, key: q_key}] = aqua!(actor, monday, [%{"title" => "Q", "asks" => "words"}])
+      [_] = aqua!(actor, monday, [%{"card" => q_key, "mark" => "done"}])
+      assert %{status: nil, resolved_by: done_by} = first(q)
+      assert is_binary(done_by)
+      refute waits?(actor, monday)
+
+      # Tuesday opens it again, and it waits.
+      [_] = aqua!(actor, tuesday, [%{"card" => on_day(q_key, monday), "mark" => "open"}])
+      assert %{status: "pending", resolved_by: nil} = first(q)
+      assert waits?(actor, monday)
+
+      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+
+      assert %{stands: "done", waits: false, closed_by: ^done_by, closed_at: closed_at} =
+               card(actor, monday, q)
+
+      assert %{status: nil, resolved_by: ^done_by, resolved_at: ^closed_at} = first(q)
+      refute waits?(actor, monday)
+    end
+
     test "the day that held the only answer leaves the card waiting; the day that made a card takes its rows elsewhere and the link of a request there",
          %{actor: actor} do
       monday = day!(actor)
@@ -973,6 +1008,51 @@ defmodule Arca.CardsTest do
                ])
 
       assert length(rows(workspace.id)) == before
+    end
+
+    test "its acts see the relations as the fold stands them: one a deletion left on a loop stays absent",
+         %{actor: actor} do
+      monday = day!(actor)
+      tuesday = day!(actor)
+      wednesday = day!(actor)
+
+      [%{id: b, key: b_key}, %{id: a, key: a_key}, %{id: c}] =
+        aqua!(actor, monday, [
+          %{"as" => "b", "title" => "B"},
+          %{"as" => "a", "title" => "A", "inside" => "b"},
+          %{"title" => "C", "inside" => "a"}
+        ])
+
+      [_] = aqua!(actor, tuesday, [%{"card" => on_day(a_key, monday), "inside" => nil}])
+
+      [_] =
+        aqua!(actor, wednesday, [
+          %{"card" => on_day(b_key, monday), "inside" => on_day(a_key, monday)}
+        ])
+
+      # Without Tuesday, A inside B and B inside A lie on a loop and read as
+      # absent; C stays inside A.
+      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      refute Map.has_key?(card(actor, wednesday, a).fields, "inside")
+      refute Map.has_key?(card(actor, wednesday, b).fields, "inside")
+      assert %{fields: %{"inside" => ^a}} = card(actor, wednesday, c)
+
+      assert {:ok, %{rows: [_, _, _]}} =
+               canvas(
+                 actor,
+                 wednesday,
+                 [
+                   %{"card" => a, "act" => "change", "set" => %{"title" => "A2"}},
+                   %{"card" => b, "act" => "dismiss"},
+                   %{"card" => c, "act" => "change", "set" => %{"title" => "C2"}}
+                 ],
+                 "daily"
+               )
+
+      assert %{stands: "dismissed"} = card(actor, wednesday, b)
+
+      assert %{hidden: false, fields: %{"title" => "C2", "inside" => ^a}} =
+               card(actor, wednesday, c)
     end
 
     test "the daily binding admits a card of any daily thread, landing in the one named", %{
@@ -1121,6 +1201,36 @@ defmodule Arca.CardsTest do
       assert {:error, :not_owner} = tell(actor, workspace, ids, record, %{held | claim: theirs})
       {:ok, nudging} = claim(actor.athanor_id, "aqua_nudge")
       assert {:error, :not_owner} = tell(actor, workspace, ids, record, %{held | claim: nudging})
+
+      assert length(rows(workspace.id)) == before
+      assert Enum.map(ids, &Arca.Repo.get!(Message, &1).carried_by) == [nil, nil, nil]
+      assert :none = outcome(actor, record)
+      assert [^record] = records(actor, workspace)
+    end
+
+    test "a receipt whose outcome is not applied lands nothing",
+         %{actor: actor, workspace: workspace, ids: ids, record: record, held: held} do
+      quiet!(ids)
+      before = length(rows(workspace.id))
+      refused = %{receipt: receipt(record, "refused"), claim: held.claim, slot: held.slot}
+
+      assert {:error, :receipt_required} =
+               tell(actor, workspace, ids, record, held, %{receipt: refused})
+
+      assert length(rows(workspace.id)) == before
+      assert Enum.map(ids, &Arca.Repo.get!(Message, &1).carried_by) == [nil, nil, nil]
+      assert :none = outcome(actor, record)
+      assert [^record] = records(actor, workspace)
+    end
+
+    test "a receipt without the slot its writer verifies lands nothing",
+         %{actor: actor, workspace: workspace, ids: ids, record: record, held: held} do
+      quiet!(ids)
+      before = length(rows(workspace.id))
+      slotless = %{receipt: receipt(record, "applied"), claim: held.claim}
+
+      assert {:error, :receipt_required} =
+               tell(actor, workspace, ids, record, held, %{receipt: slotless})
 
       assert length(rows(workspace.id)) == before
       assert Enum.map(ids, &Arca.Repo.get!(Message, &1).carried_by) == [nil, nil, nil]
@@ -1445,6 +1555,41 @@ defmodule Arca.CardsTest do
       end
 
       assert %{revision: 1} = card(actor, day, id)
+    end
+
+    test "a card row has one writer: no other entry writes one, and a link names a card's first row alone",
+         %{actor: actor} do
+      day = day!(actor)
+      [%{id: id, key: key}] = aqua!(actor, day, [%{"title" => "Mine"}])
+      [_] = aqua!(actor, day, [%{"card" => key, "text" => "changed"}])
+
+      {:ok, plain} =
+        Threads.append(actor, day.id, %{author: "aqua", sent_by: "aqua", content: "p"})
+
+      turn = turn!(actor, day)
+      before = length(rows(day.id))
+      forged = %{author: "aqua", sent_by: "aqua", kind: "card", content: "forged"}
+
+      assert {:error, {:invalid, %{card_rev: [_]}}} = Threads.append(actor, day.id, forged)
+
+      assert {:error, {:invalid, %{card_rev: [_]}}} =
+               TurnStorage.accept_message(actor, day.id, %{message: forged})
+
+      assert {:error, {:invalid, %{card_rev: [_]}}} =
+               TurnStorage.append_turn_row(actor, turn.id, Map.put(forged, :fence, turn.fence))
+
+      # A change of the card, and a row of another kind, are no first rows.
+      %{id: change} = Enum.find(rows(day.id), &(&1.card_id == id and &1.kind == "card"))
+
+      for target <- [change, plain.id] do
+        post = %{author: "aqua", sent_by: "aqua", content: "on it", card_id: target}
+        assert {:error, {:card, :not_found}} = Threads.append(actor, day.id, post)
+
+        assert {:error, {:card, :not_found}} =
+                 TurnStorage.accept_message(actor, day.id, %{message: post})
+      end
+
+      assert length(rows(day.id)) == before
     end
   end
 

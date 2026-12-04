@@ -1832,7 +1832,9 @@ defmodule Arca.ThreadStorage do
   Append one message to a thread.
 
   `attrs`: `:author` and `:sent_by` (required), `:kind` (default
-  `"text"`), `:content`, `:payload` (a map, stored as JSON), `:status`,
+  `"text"`; a `card` row, which carries a card's revision, is refused as
+  invalid: `Arca.Schemas.Message`), `:content`, `:payload` (a map,
+  stored as JSON), `:status`,
   `:execution_id`, and `:card_id`, the card a post is on: the first row
   of a card of the actor's athanor, else `{:error, {:card, :not_found}}`.
   A revision of a card is never the caller's: only the card's own writes

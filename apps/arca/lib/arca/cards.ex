@@ -53,8 +53,8 @@ defmodule Arca.Cards do
   `resolved_at` the row that closed it and when (`Prima.Card`'s
   `closed_by` and `closed_at`). A write settles the cards it acts on,
   and the cards inside them too when it dismisses one or moves one by
-  `inside`; the deletion of a daily thread settles every open card of
-  the daily threads. A workspace thread reads `needs_you`
+  `inside`; the deletion of a daily thread settles every card of the
+  daily threads. A workspace thread reads `needs_you`
   while a first row of it is `pending`, and the idle archive leaves a
   thread with one (`Arca.TurnStorage`'s state rule).
 
@@ -731,8 +731,10 @@ defmodule Arca.Cards do
   # acts leave them: the frame's reach, the card named once, then checks 2
   # to 5; its row, folded with its card's own rows, is held to the
   # grammar. The reach is folded once for the whole send: each act folds
-  # its card again alone, and a dismissal hides the cards inside its card,
-  # the one way an act moves another card.
+  # its card again alone, keeping the relations and the hiding that fold
+  # stood, as no act sets a relation (`Prima.Card`'s fields a person
+  # sets), and a dismissal hides the cards inside its card, the one way
+  # an act moves another card.
   defp plan_send(act, sending, canvas, now, thread) when is_map(act) do
     card_id = act["card"]
 
@@ -760,7 +762,8 @@ defmodule Arca.Cards do
          },
          card_rows = Map.fetch!(sending.rows, card_id) ++ [row],
          {:ok, card} <- folded(card_rows) do
-      cards = Map.put(sending.cards, card_id, %{card | hidden: current.hidden})
+      card = %{card | hidden: current.hidden, fields: stood(card.fields, current.fields)}
+      cards = Map.put(sending.cards, card_id, card)
 
       cards =
         if body["act"] == "dismiss",
@@ -783,6 +786,10 @@ defmodule Arca.Cards do
   end
 
   defp plan_send(_act, _sending, _canvas, _now, _thread), do: {:error, :invalid_act}
+
+  # A card's own fields with the relations the reach's fold stood.
+  defp stood(fields, current),
+    do: fields |> Map.drop(~w(inside after)) |> Map.merge(Map.take(current, ~w(inside after)))
 
   defp folded(rows) do
     case Prima.Card.fold(rows) do
@@ -886,10 +893,10 @@ defmodule Arca.Cards do
   # The judging of a message that tells a batch, a step of its acceptance
   # (`Arca.TurnStorage.accept_message/3`'s `:batch`) under the thread's
   # row it holds. It lands only with `receipt`, the acceptance's
-  # `:receipt`: the delivery's receipt of the thread's pending
-  # `card_send` record (`:receipt_required`), under the delivery's claim
-  # on the athanor (`:not_owner`), which the acceptance then verifies and
-  # writes. `rows`, the ids it tells, must be the batch's oldest, in
+  # `:receipt`: the delivery's `applied` receipt of the thread's pending
+  # `card_send` record with the claim and the slot its writer verifies
+  # (`:receipt_required`), under the delivery's claim on the athanor
+  # (`:not_owner`), which the acceptance then verifies and writes. `rows`, the ids it tells, must be the batch's oldest, in
   # order (`:batch_moved`), and the batch's newest row `quiet` seconds old
   # by the database's clock (`{:not_quiet, milliseconds_left}`). An
   # in-transaction helper.
@@ -925,15 +932,31 @@ defmodule Arca.Cards do
   # arca:db-raise-ok inside the caller's transaction
   def due!(%Prima.Actor{}, %Thread{}, _batch, _receipt), do: Repo.rollback(:batch_moved)
 
-  # A batch's message carries the receipt of its thread's pending record,
-  # under the claim the delivery holds on the athanor.
+  # A batch's message carries the applied receipt of its thread's pending
+  # record, whole as its writer takes it (`Arca.ConsumerReceipts.record!/4`:
+  # the claim and the slot it verifies), under the claim the delivery holds
+  # on the athanor.
   # arca:db-raise-ok inside the caller's transaction
+  defp delivered!(
+         %Prima.Actor{athanor_id: athanor_id},
+         _thread_id,
+         %{receipt: %{consumer: @consumer}, claim: %{kind: kind, key: key}}
+       )
+       when kind != @consumer or key != athanor_id,
+       do: Repo.rollback(:not_owner)
+
   defp delivered!(
          %Prima.Actor{athanor_id: athanor_id} = actor,
          thread_id,
-         %{receipt: %{consumer: @consumer} = receipt, claim: %{kind: @consumer, key: athanor_id}}
-       ) do
-    with %Prima.OutboxRecord{} = record <- pending_record!(actor, thread_id),
+         %{
+           receipt: %{consumer: @consumer, outcome: "applied"} = receipt,
+           claim: %{kind: @consumer, key: athanor_id, owner: owner, fence: fence},
+           slot: slot
+         }
+       )
+       when is_binary(owner) and is_integer(fence) do
+    with true <- slot?(slot),
+         %Prima.OutboxRecord{} = record <- pending_record!(actor, thread_id),
          source = Prima.OutboxRecord.source(record),
          true <- Map.take(receipt, Map.keys(source)) == source do
       :ok
@@ -942,10 +965,15 @@ defmodule Arca.Cards do
     end
   end
 
-  defp delivered!(_actor, _thread_id, %{receipt: %{consumer: @consumer}, claim: %{}}),
-    do: Repo.rollback(:not_owner)
-
   defp delivered!(_actor, _thread_id, _receipt), do: Repo.rollback(:receipt_required)
+
+  # The slot `Arca.ControlPlane.verify_held/1` takes.
+  defp slot?(:none), do: true
+
+  defp slot?(%{node: node, owner: owner, generation: generation}),
+    do: is_binary(node) and is_binary(owner) and is_integer(generation)
+
+  defp slot?(_slot), do: false
 
   @doc false
   # The landing of a message that tells a batch, in its acceptance's
@@ -1307,9 +1335,10 @@ defmodule Arca.Cards do
     do: Arca.QueryHelpers.no_athanor!("Arca.Cards.settle!/3")
 
   @doc false
-  # Every open card of the daily threads settled again, as the deletion
-  # of a daily thread does: what a deletion takes away leaves no card
-  # closed that was open. An in-transaction helper.
+  # Every card of the daily threads settled again, as the deletion of a
+  # daily thread does: a card that lost a row there reads as its rows now
+  # stand, whatever it stands as, and an open one inside a card that lost
+  # its dismissal or its place is visible again. An in-transaction helper.
   @spec settle_daily!(Prima.Actor.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
   def settle_daily!(%Prima.Actor{athanor_id: athanor_id} = actor)
@@ -1317,10 +1346,7 @@ defmodule Arca.Cards do
     Repo.Errors.bound!(actor)
     scope = scope!(actor, %Thread{kind: "daily", athanor_id: athanor_id})
     cards = fold!(scope.rows)
-
-    for {id, %Prima.Card{stands: "open"} = card} <- cards,
-        do: kept!(athanor_id, scope.firsts[id], card)
-
+    for {id, card} <- cards, do: kept!(athanor_id, scope.firsts[id], card)
     :ok
   end
 

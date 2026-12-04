@@ -277,9 +277,9 @@ defmodule Arca.TurnStorage do
   - `:batch` — `%{rows, quiet, person_id, origin}`: the row tells a
     canvas's acts, the ids `rows`, of the thread's batch
     (`Arca.Cards.batch/2`). It lands only with `:receipt`, the
-    delivery's receipt of the thread's pending `card_send` record
-    (`{:error, :receipt_required}`) under the delivery's claim on the
-    athanor (`{:error, :not_owner}`); only while they are the batch's
+    delivery's `applied` receipt of the thread's pending `card_send`
+    record with its claim and slot whole (`{:error, :receipt_required}`)
+    under the delivery's claim on the athanor (`{:error, :not_owner}`); only while they are the batch's
     oldest, under the thread's lock (`{:error, :batch_moved}`); and once
     the batch's newest row is `quiet` seconds old by the database's clock
     (`{:error, {:not_quiet, milliseconds_left}}`). Landing names the row
