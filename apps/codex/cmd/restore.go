@@ -986,22 +986,12 @@ func (r *restorer) readRestoredConfig() error {
 		return value, nil
 	}
 
-	c := &stackConfig{}
+	// The snapshot's .env, the one the restore puts back, alone says
+	// whether this is a hosting machine's (readSnapshot).
+	c := &stackConfig{enterprise: r.snap.enterprise}
 	dataPath, err := settingPath("CYFR_DATA_PATH", "data")
 	if err != nil {
 		return err
-	}
-	// The snapshot's .env says whether it is a hosting machine's, and the
-	// cyfr service is given the same: a machine the restore puts back is
-	// what it was.
-	if c.enterprise, err = release.Enterprise(map[string]string{release.EnterpriseVar: env(release.EnterpriseVar)}); err != nil {
-		return refuse("%v", err)
-	}
-	switch {
-	case c.enterprise && !r.snap.enterprise:
-		return refuse("the cyfr service is given %s=on, but the snapshot's .env does not set it, so it is no hosting machine's", release.EnterpriseVar)
-	case !c.enterprise && r.snap.enterprise:
-		return refuse("the snapshot is a hosting machine's (its .env sets %s=on), but the cyfr service is not given it", release.EnterpriseVar)
 	}
 	if !c.enterprise {
 		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
@@ -1296,25 +1286,25 @@ func (r *restorer) refuseLiveMembers() error {
 		return nil
 	}
 	// The words of the one database, or of a hosting machine's many.
-	w := struct{ what, its, it, back, database string }{"The SQLite database at " + c.dbPath + " does", "its", "it", "it is", "this database"}
+	what, its, it, back, database := "The SQLite database at "+c.dbPath+" does", "its", "it", "it is", "this database"
 	if c.enterprise {
-		w = struct{ what, its, it, back, database string }{"This machine's CYFRs' databases do", "their", "them", "they are", "a CYFR's database"}
+		what, its, it, back, database = "This machine's CYFRs' databases do", "their", "them", "they are", "a CYFR's database"
 	}
 	_, live, err := r.waitLiveSlots()
 	if err != nil && r.barredBy != "" {
 		if !sameFolder(r.barredBy, r.snap.dir) {
-			return fmt.Errorf("%s not answer for %s live slots (%v), and the bar in .env is that of a restore of %s cut short, which may have left %s half written; run 'cyfr restore %s' again first, which puts every part of that snapshot back", w.what, w.its, err, r.barredBy, w.it, r.barredBy)
+			return fmt.Errorf("%s not answer for %s live slots (%v), and the bar in .env is that of a restore of %s cut short, which may have left %s half written; run 'cyfr restore %s' again first, which puts every part of that snapshot back", what, its, err, r.barredBy, it, r.barredBy)
 		}
 		// This restore cut short may have left the file it wrote in place
 		// half written, and its bar has kept every server off it since.
-		fmt.Fprintf(r.out, "%s not answer for %s live slots (%v), and the bar this restore left in .env when it was cut short has kept every server off %s since; %s put back whole.\n", w.what, w.its, err, w.it, w.back)
+		fmt.Fprintf(r.out, "%s not answer for %s live slots (%v), and the bar this restore left in .env when it was cut short has kept every server off %s since; %s put back whole.\n", what, its, err, it, back)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if len(live) > 0 {
-		return fmt.Errorf("A server is still live on %s %s after the stop: %s. A restore needs every server of the database stopped; stop it on its host with 'cyfr down', then run 'cyfr restore %s' again", w.database, liveSlotsWindow, slotNames(live), r.snap.dir)
+		return fmt.Errorf("A server is still live on %s %s after the stop: %s. A restore needs every server of the database stopped; stop it on its host with 'cyfr down', then run 'cyfr restore %s' again", database, liveSlotsWindow, slotNames(live), r.snap.dir)
 	}
 	return nil
 }

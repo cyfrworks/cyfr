@@ -2328,8 +2328,7 @@ func TestRestoreSaysTheReleasesRefusalOfTheDeclaration(t *testing.T) {
 // What a hosting machine's snapshot holds is its .env's to say: one whose
 // .env sets CYFR_ENTERPRISE=on holds no database or keyring of its own
 // and, on S3 storage, the part cyfrs; an ordinary one holds no cyfrs
-// part; a restored configuration that does not give the cyfr service what
-// the snapshot's .env says refuses before any part is put back.
+// part.
 func TestRestoreRefusesAHostingSnapshotItCannotInvert(t *testing.T) {
 	manifest := func(r *restoreScenario, edit func(m map[string]any)) {
 		var m map[string]any
@@ -2387,14 +2386,22 @@ func TestRestoreRefusesAHostingSnapshotItCannotInvert(t *testing.T) {
 			}
 		})
 	}
+}
 
-	t.Run("a service not given the setting", func(t *testing.T) {
-		r := newHostingRestore(t, nil)
-		r.editCyfr(func(cyfr map[string]any) { delete(cyfr["environment"].(map[string]any), release.EnterpriseVar) })
-		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "the snapshot is a hosting machine's (its .env sets CYFR_ENTERPRISE=on), but the cyfr service is not given it") || !strings.Contains(err.Error(), "as they were") {
-			t.Fatalf("restore answered %v\n%s", err, out)
-		}
-		r.stoppedUndeclared()
-	})
+// The snapshot's .env alone says a machine is a hosting one: a cyfr
+// service whose configuration gives it no CYFR_ENTERPRISE still has every
+// CYFR and the host's state put back.
+func TestRestoreOfAHostingMachineTakesItsKindFromTheSnapshotAlone(t *testing.T) {
+	for _, storage := range []string{"local", "s3"} {
+		t.Run(storage, func(t *testing.T) {
+			r := newHostingRestore(t, map[string]string{"CYFR_STORAGE": storage})
+			r.editCyfr(func(cyfr map[string]any) { delete(cyfr["environment"].(map[string]any), release.EnterpriseVar) })
+			r.hostingMovedOn()
+			out, err := r.restore(true)
+			if err != nil {
+				t.Fatalf("restore: %v\n%s", err, out)
+			}
+			r.hostingAsTaken()
+		})
+	}
 }
