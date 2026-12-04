@@ -247,6 +247,10 @@ jobs:
       # (scripts/wac.sh), at `_tools/wac`, where their build script names it.
       - name: Install the pinned wac
         run: scripts/wac.sh install _tools
+      # The installer lays down upstream's release and keeps it, and refuses
+      # a download whose digest is not the pinned one (tests/wac-test.sh).
+      - name: The pinned wac's install and its digest refusal
+        run: bash tests/wac-test.sh
       # The steps below read the compiled application. The cache keeps
       # _build across commits, and incremental state can keep what the
       # tree no longer has, so this compile is forced as the test job's is.
@@ -619,9 +623,9 @@ jobs:
             grep -qx wasm32-wasip2 <<<"$installed"
           )
       # The pinned wac a reagent that embeds libraries is composed with
-      # (scripts/wac.sh), built by the toolchain just installed, at
-      # `_tools/wac` and on the PATH of every later step, where both
-      # builders look for it as they look for cargo.
+      # (scripts/wac.sh), upstream's release binary checked against its
+      # pinned digest, at `_tools/wac` and on the PATH of every later step,
+      # where both builders look for it as they look for cargo.
       - &pinned-wac
         name: Install the pinned wac
         run: |
