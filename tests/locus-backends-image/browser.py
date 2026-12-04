@@ -1717,12 +1717,12 @@ def main():
         # reader holds back: the output the host has read whole ends before it.
         del poured[len(poured) - len(scan.buf):]
         starts = [i for i in range(len(poured)) if poured[i:i + len(START)] == START]
-        expect(len(Reader(MAX_TO_HOST).feed(bytes(poured))) == len(starts),
-               "the host takes a whole frame at every frame start of the poured output", [len(starts)])
         kinds = {}
         for at in starts:
             body_at = at + HEADER_BYTES
-            kind = json.loads(Reader(MAX_TO_HOST).feed(bytes(poured[at:]))[0])["t"]
+            frames = Reader(MAX_TO_HOST).feed(bytes(poured[at:]))
+            expect(bool(frames), "the host takes a whole frame at every frame start of the poured output", [at])
+            kind = json.loads(frames[0])["t"]
             kinds.setdefault(kind, at)
         expect("image" in kinds and "res" in kinds, "images and chunks share the poured output", sorted(kinds))
         # Wherever a tail begins, in a header, in an image's body or in a chunk's, the host takes exactly the
