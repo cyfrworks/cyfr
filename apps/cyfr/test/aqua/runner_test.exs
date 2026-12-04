@@ -224,15 +224,25 @@ defmodule Aqua.RunnerTest do
   # take the connection with it, and the restart's first read with it. The
   # loop's own waits say nothing of its harness, which reads the turn's
   # rows whenever it is told they moved, nor of a harness ask the loop
-  # takes only once a running call has answered.
+  # takes only once a running call has answered. The runners' supervisor is
+  # held meanwhile and let go only once the connection is returned: a
+  # replacement started inside the checkout would wait for the connection
+  # with its first read, and a wait past the sandbox queue's poll drops
+  # that read. Held, it holds every other caller too, which this module,
+  # not async, does not have.
   defp kill_and_await!(%{runner: runner, loop: loop} = pids) do
     refs = for {_name, pid} <- pids, into: %{}, do: {Process.monitor(pid), pid}
+    :ok = :sys.suspend(Aqua.RunnerSupervisor)
 
-    Arca.Repo.checkout(fn ->
-      Process.exit(runner, :kill)
-      for {ref, _pid} <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 5_000)
-      :ok = Aqua.Loop.Worker.stop(loop)
-    end)
+    try do
+      Arca.Repo.checkout(fn ->
+        Process.exit(runner, :kill)
+        for {ref, _pid} <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 5_000)
+        :ok = Aqua.Loop.Worker.stop(loop)
+      end)
+    after
+      :ok = :sys.resume(Aqua.RunnerSupervisor)
+    end
 
     # The supervisor has answered the runner's exit: restarted it or not.
     _ = :sys.get_state(Aqua.RunnerSupervisor)
