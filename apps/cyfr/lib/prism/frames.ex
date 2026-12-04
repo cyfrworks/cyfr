@@ -299,9 +299,7 @@ defmodule Prism.Frames do
           replacements: [replacement()]
         }
 
-  # The picture types the attachment address serves as themselves
-  # (`PrismWeb.AttachmentController`); an SVG is never one, since it runs
-  # script.
+  # The picture types (`picture?/1`).
   @picture_types ~w(image/png image/jpeg image/gif image/webp)
 
   defstruct frames: %{},
@@ -1204,12 +1202,21 @@ defmodule Prism.Frames do
          {:ok, card} <- Arca.ThreadStorage.get_message(actor, card_id),
          {:ok, card_thread} <- Arca.ThreadStorage.get(actor, card.thread_id),
          true <- reaches?(thread, card_thread) do
-      {:ok, {if(file.media_type in @picture_types, do: :picture, else: :download), file}}
+      {:ok, {if(picture?(file.media_type), do: :picture, else: :download), file}}
     else
       {:error, reason} when reason != :not_found -> {:error, reason}
       _no_such_file -> {:error, :not_found}
     end
   end
+
+  @doc """
+  Whether `media_type` is a picture the chat shows in place and a
+  thread's canvas opens in the shell's large view: a type the attachment
+  address serves as itself (`PrismWeb.AttachmentController`). An SVG is
+  never one, since it runs script.
+  """
+  @spec picture?(term()) :: boolean()
+  def picture?(media_type), do: media_type in @picture_types
 
   # A file on a card, as `Arca.Cards` reads one: a post naming the card,
   # one of whose files is stored under `stored_name`.
