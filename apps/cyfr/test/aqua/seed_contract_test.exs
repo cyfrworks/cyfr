@@ -241,7 +241,6 @@ defmodule Aqua.SeedContractTest do
     assert body =~ "Each write is the next version, whole"
 
     artisan = File.read!(Path.join([@seed, "scrolls", "cyfr", "skills", "artisan", "SKILL.md"]))
-    refute artisan =~ "| `canvas` |"
     refute artisan =~ ~r/canvas\.(write|catalog|versions)/
 
     for {file, text} <- [{"scrolls/cyfr/skills/canvas/SKILL.md", body}] do

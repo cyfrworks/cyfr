@@ -1842,7 +1842,7 @@ tsnet_checks() {
   unsigned="$(fetched "$(tailnet_fetch "https://$name/")")"
   signed="$(fetched "$(tailnet_fetch --header "cookie: _cyfr_key=$BROWSER_COOKIE" "https://$name/")")"
   why="$(cookie_holds "$unsigned" "$signed" "$SEGMENT")" || fail "at https://$name the session cookie is not the fixture person's: $why"
-  ok "the session cookie is honoured at https://$name: without it / sends to /login, with it / is $SEGMENT's desktop"
+  ok "the session cookie is honoured at https://$name: without it / sends to /login, with it / is $SEGMENT's shell"
 }
 
 # `cyfr up` refused before anything starts: the stack is down, the
