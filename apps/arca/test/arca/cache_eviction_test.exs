@@ -8,6 +8,12 @@ defmodule Arca.CacheEvictionTest do
   test "the sweeper removes expired entries; fresh entries survive" do
     table = Arca.Cache.table_name()
 
+    # The Sweeper's own timer, every minute, would remove the expired rows
+    # before the case's probe; held until the case ends, the case's sweep
+    # is the only one.
+    on_exit(fn -> :sys.resume(Arca.Cache.Sweeper) end)
+    :ok = :sys.suspend(Arca.Cache.Sweeper)
+
     for i <- 1..5, do: Arca.Cache.put({:eviction_test, i}, "value_#{i}", 1)
     Arca.Cache.put({:eviction_test, :fresh}, "keep", 60_000)
     # sleep-ok: the five entries' 1 ms lifespan runs out, so the sweep finds them expired
