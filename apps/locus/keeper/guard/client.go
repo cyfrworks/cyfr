@@ -378,8 +378,8 @@ func Greets(ctx context.Context, path string) (string, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = uc.SetReadDeadline(deadline)
 	}
-	// A cancel, not only the deadline, ends the read: the connection is
-	// closed under it.
+	// A cancel, not only the deadline, ends the read: its deadline is moved
+	// into the past under it.
 	stop := context.AfterFunc(ctx, func() { _ = uc.SetReadDeadline(time.Unix(1, 0)) })
 	defer stop()
 	hello, err := readHello(uc)
