@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# screen.py's record of a failed step (`said`), off the box: what the lines
+# screen.py's record of a failed step (`said`, `record/2`), off the box: what the lines
 # read print, and that neither the passphrase typed nor a recovery code is
 # among it, however the screen's reading spells them. No picture is
 # taken: the lines are given as tesseract would read them.
@@ -40,6 +40,7 @@ READ = [
     [CODE],
     CODE.split("-"),
     ["PQRSTVWX", "ABCDEFGH"],
+    ["PQRsTVWX", "aBcDeFgH"],
     SIX,
     ["rabbi1", "velvel", "Orbit,", "CANDLE", "zebra.", "hollo"],
     ["rab", "bit", "vel", "vet", "zebrra", "kandle"],
@@ -50,7 +51,7 @@ READ = [
 
 
 def test_said():
-    shown = screen.said(READ, SECRET)
+    shown = screen.record(READ, SECRET)
     text = "\n".join(shown)
     check("each line is printed once", shown.count("Your recovery code") == 1, text)
     check("the page's other words are printed as read",
@@ -58,7 +59,7 @@ def test_said():
                                          "the account service could not be reached")), text)
     for word in SIX + ["rabbi1", "velvel", "hollo", "zebrra", "kandle"]:
         check(f"the passphrase's word {word!r} is not printed", word.lower() not in text.lower(), text)
-    for group in CODE.split("-")[1:] + ["PQRSTVWX", "ABCDEFGH"]:
+    for group in CODE.split("-")[1:] + ["PQRSTVWX", "ABCDEFGH", "PQRsTVWX", "aBcDeFgH"]:
         check(f"the recovery code's group {group} is not printed", group not in text, text)
     check("the passphrase's lines are printed as dots alone", " ".join(["•"] * 6) in shown, text)
 
@@ -69,6 +70,8 @@ def test_hidden():
     check("a piece of a secret word is hidden", screen.hidden("bbi", SECRET))
     check("a word with a digit is hidden", screen.hidden("a1", SECRET))
     check("five capitals are hidden", screen.hidden("CYFRX", SECRET))
+    check("a group read with some capitals small is hidden", screen.hidden("PQRsTvWX", SECRET))
+    check("a capitalised word of prose is printed", not screen.hidden("Recovery", SECRET))
     check("a short capital word is printed", not screen.hidden("CYFR", SECRET))
     check("a word far from every secret word is printed", not screen.hidden("reached", SECRET))
 

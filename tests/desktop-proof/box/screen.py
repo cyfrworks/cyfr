@@ -21,8 +21,8 @@ nothing of a page's insides.
                            bottom, for a failure's record: each word read
                            as or near one of the secret words given on
                            stdin (the passphrase typed), each word with a
-                           digit and each of five or more capitals is
-                           printed as a dot, so neither the passphrase nor
+                           digit and each of five or more letters at
+                           least half capitals is printed as a dot, so neither the passphrase nor
                            a recovery code (CYFR- and groups of eight
                            capitals and digits) is printed
 A picture or a tesseract that fails exits 2, so that no failed read
@@ -131,17 +131,18 @@ def near(a, b):
 def hidden(word, secret):
     """Whether a word read is kept out of a failure's record: one of the
     secret words or read near one (its first four letters, two letters
-    wrong, or a piece of one), one with a digit, or five or more capitals
-    (a recovery code's group, read with or without its hyphens)."""
+    wrong, or a piece of one), one with a digit, or five or more letters at
+    least half of them capitals (a recovery code's group, read with or
+    without its hyphens, some of its capitals read small)."""
     letters = "".join(c for c in word if c.isalnum())
     known = plain(word)
-    if any(c.isdigit() for c in word) or (len(letters) >= 5 and letters.upper() == letters):
+    if any(c.isdigit() for c in word) or (len(letters) >= 5 and 2 * sum(c.isupper() for c in letters) >= len(letters)):
         return True
     return any(known == s or (len(known) >= 4 and known[:4] == s[:4]) or near(known, s)
                or (len(known) >= 3 and known in s) for s in secret)
 
 
-def said(lines_read, secret):
+def record(lines_read, secret):
     """The lines read, each a list of words in reading order, as a
     failure's record prints them: each line once, its hidden words a dot."""
     shown = []
@@ -173,20 +174,20 @@ def main(argv):
             tap(img, (x0 + x1) // 2, (y0 + y1) // 2)
             print(f"pressed {argv[1]!r} at {(x0 + x1) // 2},{(y0 + y1) // 2}")
             return 0
-        if argv[:1] == ["words"] and len(argv) == 2:
-            with open(argv[1]) as f:
-                listed = {w.strip() for w in f if w.strip()}
-            six = passphrase(img, listed)
-            if six is None:
-                return 1
-            print(six)
-            return 0
         if argv == ["said"]:
             secret = {plain(w) for w in sys.stdin.read().split() if plain(w)}
             # Top to bottom, as the lines are drawn.
             read = sorted(lines(img), key=lambda ws: (min(w[2] for w in ws), min(w[1] for w in ws)))
-            for line in said([[w[0] for w in ws] for ws in read], secret):
+            for line in record([[w[0] for w in ws] for ws in read], secret):
                 print(line)
+            return 0
+        if argv[:1] == ["words"] and len(argv) == 2:
+            with open(argv[1]) as f:
+                listed = {w.strip() for w in f if w.strip()}
+            said = passphrase(img, listed)
+            if said is None:
+                return 1
+            print(said)
             return 0
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"screen.py: {e}", file=sys.stderr)
