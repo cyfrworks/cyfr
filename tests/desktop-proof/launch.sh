@@ -9,10 +9,11 @@
 # inputs are. The app is launched once for each PHASE, in order. Each
 # launch appends one PASS or FAIL line a row to FIXTURE_DIR/out/NAME.txt
 # and its RESULT line, and writes its record to NAME-PHASE.json; one FAIL,
-# or a launch that does not finish its record or does not end (an exit
-# neither the app's own nor the kill a phase ends by), fails the run. The app's own
-# output goes to FIXTURE_DIR/app-output alone, a pipe home.sh reads: it is
-# scrubbed there before any of it is written.
+# or a launch that does not finish its record or does not end (the app's
+# status, recorded where the app ends, neither its own end nor the kill a
+# phase ends by, or none, the launch ended by its timeout), fails the run.
+# The app's own output goes to FIXTURE_DIR/app-output alone, a pipe home.sh
+# reads: it is scrubbed there before any of it is written.
 #
 # Usage: bash tests/desktop-proof/launch.sh NAME APP_PATH HOME_ORIGIN FIXTURE_DIR PHASE...
 set -uo pipefail
@@ -40,6 +41,9 @@ grep -q "\"home\": \"$HOME_ORIGIN\"" "$FIXTURE/inputs.json" ||
 export APP FIXTURE
 [ -p "$FIXTURE/app-output" ] || { echo "FAIL output: no pipe takes the app's output"; exit 1; }
 exec 9>"$FIXTURE/app-output"
+STATUS="$(mktemp)"
+export STATUS
+trap 'rm -f "$STATUS"' EXIT
 for phase in "$@"; do
   echo "=== $phase" >&9
   # The last launch's cyfr leaves 127.0.0.1:7340 as it ends.
@@ -48,14 +52,21 @@ for phase in "$@"; do
     sleep 0.1 # sleep-ok: polls the port the last launch's cyfr releases as it ends
   done
   export PHASE="$phase"
+  : >"$STATUS"
   timeout 900 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x1000x24" bash -c \
-    'exec env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" \
+    'env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" \
       DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" CYFR_DESKTOP_PROOF_FIXTURE="$FIXTURE" \
-      CYFR_DESKTOP_PROOF_PHASE="$PHASE" "$APP"' >&9 2>&1
-  code=$?
+      CYFR_DESKTOP_PROOF_PHASE="$PHASE" "$APP"; echo $? >"$STATUS"' >&9 2>&1
+  around=$?
+  # The launch is judged by the app's own status, recorded as the app ends,
+  # not by xvfb-run's, whose housekeeping after the app (removing its
+  # directory) can fail by itself. None is recorded when the timeout ended
+  # the launch: its signal ends the recording shell with the app.
+  code="$(cat "$STATUS")"
+  [ "$around" -eq 0 ] || echo "note: the $phase launch's display and bus ended $around, after the app's ${code:-unrecorded} status" >&2
   if ! grep -qx "RESULT $phase [a-z]*" "$OUT/$NAME.txt" 2>/dev/null; then
     cat "$OUT/$NAME.txt" 2>/dev/null
-    echo "FAIL proof: the $phase launch did not finish (the app exited $code); the app's last lines follow"
+    echo "FAIL proof: the $phase launch did not finish (the app exited ${code:-unrecorded}); the app's last lines follow"
     exit 1
   fi
   if ! grep -qx "RESULT $phase passed" "$OUT/$NAME.txt"; then
@@ -67,7 +78,7 @@ for phase in "$@"; do
     0 | 137) ;;
     *)
       cat "$OUT/$NAME.txt"
-      echo "FAIL proof: the $phase launch passed and did not end by itself (exit $code)"
+      echo "FAIL proof: the $phase launch passed and did not end by itself (exit ${code:-unrecorded, ended by the timeout})"
       exit 1
       ;;
   esac
