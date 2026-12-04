@@ -46,7 +46,7 @@ defmodule Opus.BrainTest do
   }
 
   setup tags do
-    Cyfr.Test.Sandbox.setup!(Map.take(tags, [:ownership_timeout]))
+    Cyfr.Test.Sandbox.setup!(Map.take(tags, [:ownership_timeout, :timeout]))
     Arca.Cache.init()
     fake = Scripted.start(self(), @root)
     _controller = Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)

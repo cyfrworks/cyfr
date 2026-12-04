@@ -493,16 +493,36 @@ def room_owner(athanor, row):
     return {"athanor": f"ath_room-{athanor}", "server": f"mcp_room-{athanor}{row}", "e": 1}
 
 
-def reports_its_programs(stack, holders):
+def utc_day():
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def counted_once(counters, holder, days):
+    """Whether `holder`'s program is counted once under its athanor and row on each day the report holds, those
+    days among `days`, the UTC days the case's holding spans; the one of its counters that holds bytes holds what it
+    holds, and it was measured on one of those days. The keeper counts per UTC day, and at a day's end moves a place's
+    bytes to its counter of the new day, which is measured at its next reading (admission's
+    TestADaysEndMovesEachPlacesBytesToTheNewDay): a case that crosses midnight reads two counters, and until that
+    reading the new day's holds the bytes unmeasured."""
+    counted = [c for c in counters if (c.get("athanor"), c.get("subject")) == (holder["athanor"], holder["server"])]
+    on = [c["day"] for c in counted]
+    holding = [c for c in counted if c["bytes"] > 0]
+    return (len(on) == len(set(on)) and set(on) <= set(days) and all(c["kind"] == "program" for c in counted)
+            and len(holding) == 1 and holding[0]["bytes"] >= ROOM_HOLD
+            and holding[0]["peak_bytes"] >= holding[0]["bytes"] and any(c["measured_ms"] > 0 for c in counted))
+
+
+def reports_its_programs(stack, holders, first_day):
     """The backends role's report holds its sessions' counters alone, each holder's under its athanor and row with
-    what it holds, and the route refuses the other services' pool keys."""
+    what it holds, from `first_day`, the UTC day before the case's first session, to the day it is read; and the
+    route refuses the other services' pool keys."""
     _boot, counters = imagesuite.pool_reports(stack.base, "backends", stack.key)
+    days = {first_day, utc_day()}
     for holder in holders:
-        counted = [c for c in counters if (c.get("athanor"), c.get("subject")) == (holder["athanor"], holder["server"])]
-        expect(len(counted) == 1 and counted[0]["kind"] == "program" and counted[0]["bytes"] >= ROOM_HOLD
-               and counted[0]["peak_bytes"] >= counted[0]["bytes"] and counted[0]["measured_ms"] > 0,
-               f"{holder['server']}'s program is counted once under its athanor and row, holding what it holds",
-               counted)
+        expect(counted_once(counters, holder, days),
+               f"{holder['server']}'s program is counted once under its athanor and row on each UTC day the case "
+               "spans, holding what it holds",
+               {"days": sorted(days), "counted": [c for c in counters if c.get("subject") == holder["server"]]})
     imagesuite.pool_refuses_others(stack.base, "backends", stack.key)
 
 
@@ -512,6 +532,7 @@ def refuses_for_room(stack):
     c = stack.controller()
     expect(c.hello()[0] == 200, "a fresh service is greeted")
     a1, a2, b1, b2 = room_owner("a", 1), room_owner("a", 2), room_owner("b", 1), room_owner("b", 2)
+    first_day = utc_day()
     for owner in [a1, a2, b1, b2]:
         status, answer, _ = c.sync(owner, [probe()], lease_ms=60_000)
         expect(status == 200, f"{owner['server']} is synced", answer)
@@ -524,7 +545,7 @@ def refuses_for_room(stack):
     time.sleep(imagesuite.ALLOWANCE_MS / 1000 + 2)
     expect(c.renew([a1, a2, b1, b2], lease_ms=60_000)[0] == 200, "the owners are renewed")
 
-    reports_its_programs(stack, [a1, b1])
+    reports_its_programs(stack, [a1, b1], first_day)
 
     for asking, own, other in [(a2, a1, b1), (b2, b1, a1)]:
         started = time.monotonic()
