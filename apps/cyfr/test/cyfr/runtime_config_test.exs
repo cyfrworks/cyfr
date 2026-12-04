@@ -530,6 +530,42 @@ defmodule Cyfr.RuntimeConfigTest do
                             access_proxy_trust_missing))
     end
 
+    # A .env's own read: on an ordinary machine the boot's access settings,
+    # then the CYFR's description's addresses (`instance_addresses/5`), as
+    # the access engine reads them; on a hosting machine, whose release
+    # reads no CYFR from its environment, the access settings alone.
+    test "every .env's own read holds its head or its refusal, on an ordinary and a hosting machine" do
+      heads = access_vectors()["heads"]
+      hosting = Enum.filter(heads, &(&1["env"]["CYFR_ENTERPRISE"] == "on"))
+      assert hosting != [] and length(hosting) < length(heads)
+
+      for %{"env" => env} = vector <- heads do
+        hosting? = env["CYFR_ENTERPRISE"] == "on"
+
+        result =
+          with {:ok, access} <-
+                 RuntimeConfig.resolve_access(%{file: env, process: env, release?: true}),
+               {:ok, _addresses} <-
+                 if(hosting?,
+                   do: {:ok, :none},
+                   else:
+                     RuntimeConfig.instance_addresses(
+                       access.browser,
+                       access.browser_address,
+                       env["CYFR_LINK_PUBLIC"],
+                       elem(access.listeners.loopback, 1),
+                       true
+                     )
+                 ) do
+            %{"head" => access.head}
+          else
+            {:error, refusal} -> access_json({:error, refusal})
+          end
+
+        assert result == Map.take(vector, ["head", "refusal"]), vector["name"]
+      end
+    end
+
     test "the canonical bytes and digest of every derived head are these" do
       derive = access_vectors()["derive"]
       heads = for %{"head" => head} = vector <- derive, do: {head, vector}
@@ -631,6 +667,32 @@ defmodule Cyfr.RuntimeConfigTest do
                    release?: true
                  })
       end
+    end
+  end
+
+  describe "instance_addresses/5" do
+    # Proxy with no browser address of the machine's own is a hosting
+    # machine's: a CYFR's description refuses it, before its link key.
+    test "refuses proxy with no browser address, naming the command that gives it one" do
+      for link <- [nil, String.duplicate("ab", 32)] do
+        assert {:error, %{code: code, class: :invalid_argument, payload: payload}} =
+                 RuntimeConfig.instance_addresses(:proxy, nil, link, 4000, true)
+
+        assert {code, payload} ==
+                 {:access_domain_host_invalid, %{browser: "proxy", host: "localhost"}}
+
+        assert Prima.Refusal.message({code, payload}) =~
+                 "Run `cyfr access browser proxy --domain <your domain>`."
+      end
+
+      assert {:ok, %{browser: {:proxy, "https://cyfr.example.com"}, private: "http://" <> _}} =
+               RuntimeConfig.instance_addresses(
+                 :proxy,
+                 "https://cyfr.example.com",
+                 String.duplicate("ab", 32),
+                 4000,
+                 true
+               )
     end
   end
 

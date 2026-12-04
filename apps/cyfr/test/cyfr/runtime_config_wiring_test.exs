@@ -531,8 +531,10 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
           private = "http://#{@link["name"]}.localhost:#{port}"
 
+          # With no browser address (none, and a hosting machine's proxy)
+          # the loopback listener's own.
           expected_url =
-            case access["browser"] do
+            case access["browser_address"] do
               "none" ->
                 [scheme: "http", host: "localhost", port: port]
 
@@ -561,16 +563,27 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
           # The CYFR's two addresses, its description's: the private
           # address always, the browser address where the kind gives one.
-          assert described!(config).addresses == %{
-                   private: private,
-                   browser:
-                     if(access["browser_address"] == "none",
-                       do: nil,
-                       else:
-                         {String.to_existing_atom(access["browser"]), access["browser_address"]}
-                     )
-                 },
-                 name
+          # Proxy with no browser address of the machine's own is a hosting
+          # machine's: the ordinary release's CYFR refuses it at its boot.
+          if {access["browser"], access["browser_address"]} == {"proxy", "none"} do
+            assert description_refusal!(config) ==
+                     "[Cyfr] FATAL: " <>
+                       Prima.Refusal.message(
+                         {:access_domain_host_invalid, %{browser: "proxy", host: "localhost"}}
+                       ),
+                   name
+          else
+            assert described!(config).addresses == %{
+                     private: private,
+                     browser:
+                       if(access["browser_address"] == "none",
+                         do: nil,
+                         else:
+                           {String.to_existing_atom(access["browser"]), access["browser_address"]}
+                       )
+                   },
+                   name
+          end
 
           # The session cookie is a secure one in a release, whatever the
           # browser address: a browser keeps it for https and for localhost
