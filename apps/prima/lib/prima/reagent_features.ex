@@ -83,30 +83,9 @@ defmodule Prima.ReagentFeatures do
   caller. Nothing the validator prints reaches a refusal or a log line:
   it can quote the reagent's own names. The check fails closed: a
   validator not installed, not started, killed at its deadline or ending
-  other than valid or invalid refuses the reagent. Runs are bounded by
-  their callers: at most one per publish, registration or build, none for
-  bytes the validator has already passed (below), and one per compile
-  the runtime's cache misses.
-
-  ## Passes remembered
-
-  A pass, `check/1`'s `:ok` or `wit/1`'s decoded answer, is remembered,
-  and the same question of the same input is answered from memory rather
-  than run again. It is keyed by the input's SHA-256 (a folder's by that
-  of its files as given) and by the validator's file as it stands: its
-  device, inode, size and modification and change times, so a validator
-  replaced (the pinned installer renames a new one into place) or
-  rewritten is another one, and asks again. A refusal and a missing answer
-  are never remembered. The one change the key cannot see is a validator
-  rewritten in place at the same size within the second of its earlier
-  write: the file system's times are read to the second.
-
-  What is remembered is the installation's: `install!/0` makes a table of
-  its own and deletes the one before it, and the table ends with the
-  process that called `install!/0`, an application's start; every call
-  after that runs the validator. It holds at most 32 MiB of answers,
-  counted in their external size: a pass that would bring it past that
-  empties it first.
+  other than valid or invalid refuses the reagent. Calls are bounded by
+  their callers alone: one per publish, registration or build, and one
+  per compile the runtime's cache misses.
 
   ## A reagent's WIT
 
@@ -148,10 +127,6 @@ defmodule Prima.ReagentFeatures do
 
   @key {__MODULE__, :validator}
 
-  # The most memory the remembered passes hold before the next pass
-  # empties them ("Passes remembered" above).
-  @remembered_max_bytes 32 * 1_048_576
-
   @typedoc "Why a reagent was refused, as `Prima.Refusal` classifies it."
   @type refusal ::
           {:reagent_feature_refused, String.t()}
@@ -183,9 +158,7 @@ defmodule Prima.ReagentFeatures do
 
     case executable(path) do
       :ok ->
-        forget_passes(:persistent_term.get(@key, nil))
-        passes = :ets.new(__MODULE__, [:public, :set, read_concurrency: true])
-        :persistent_term.put(@key, {path, passes})
+        :persistent_term.put(@key, path)
 
       {:error, why} ->
         raise ArgumentError,
@@ -223,13 +196,8 @@ defmodule Prima.ReagentFeatures do
     digest = Prima.Digest.sha256(bytes)
 
     case :persistent_term.get(@key, nil) do
-      nil ->
-        unavailable(digest, "no validator is installed")
-
-      {validator, passes} ->
-        remembered(passes, validator, {:check, digest}, fn ->
-          isolated(fn -> classify(validator, bytes, digest) end, digest)
-        end)
+      nil -> unavailable(digest, "no validator is installed")
+      validator -> isolated(fn -> classify(validator, bytes, digest) end, digest)
     end
   end
 
@@ -243,96 +211,10 @@ defmodule Prima.ReagentFeatures do
     label = if is_binary(input), do: Prima.Digest.sha256(input), else: "a WIT folder"
 
     case :persistent_term.get(@key, nil) do
-      nil ->
-        unavailable(label, "no validator is installed")
-
-      {validator, passes} ->
-        remembered(passes, validator, {:wit, input_digest(input, label)}, fn ->
-          isolated(fn -> describe(validator, input, label) end, label)
-        end)
+      nil -> unavailable(label, "no validator is installed")
+      validator -> isolated(fn -> describe(validator, input, label) end, label)
     end
   end
-
-  defp input_digest(bytes, digest) when is_binary(bytes), do: digest
-
-  defp input_digest(folder, _label),
-    do: Prima.Digest.sha256(:erlang.term_to_binary(folder, [:deterministic]))
-
-  # A pass the validator, as its file stands, already gave for `ask`, or
-  # the run's answer, remembered when it passes. The table is read and
-  # written from the caller: a table whose installer has ended is gone,
-  # and every call then runs ("Passes remembered" above).
-  defp remembered(passes, validator, ask, run) do
-    case validator_file(validator) do
-      nil ->
-        run.()
-
-      file ->
-        key = {file, ask}
-
-        case recall(passes, key) do
-          {:ok, answer} ->
-            answer
-
-          :none ->
-            answer = run.()
-            if passed?(answer), do: remember(passes, key, answer)
-            answer
-        end
-    end
-  end
-
-  defp passed?(:ok), do: true
-  defp passed?({:ok, _decoded}), do: true
-  defp passed?(_refused), do: false
-
-  defp validator_file(validator) do
-    # arca:bypass-ok=D — the validator binary, an OS tool of the deployment.
-    case File.stat(validator, time: :posix) do
-      {:ok, %File.Stat{} = stat} ->
-        {stat.major_device, stat.inode, stat.size, stat.mtime, stat.ctime}
-
-      {:error, _reason} ->
-        nil
-    end
-  end
-
-  defp recall(passes, key) do
-    case :ets.lookup(passes, key) do
-      [{^key, answer}] -> {:ok, answer}
-      [] -> :none
-    end
-  rescue
-    ArgumentError -> :none
-  end
-
-  # The table counts what it holds, in external bytes, under `:bytes`: ETS
-  # counts no binary held off its heap, and a WIT answer's long strings
-  # are. A pass that brings the count past the bound empties it first.
-  defp remember(passes, key, answer) do
-    size = :erlang.external_size({key, answer})
-
-    if :ets.update_counter(passes, :bytes, size, {:bytes, 0}) > @remembered_max_bytes do
-      :ets.delete_all_objects(passes)
-      :ets.insert(passes, {:bytes, size})
-    end
-
-    :ets.insert(passes, {key, answer})
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
-  # The passes the validator held before: gone already when the process
-  # that installed it has ended.
-  defp forget_passes({_validator, passes}) do
-    :ets.delete(passes)
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
-  defp forget_passes(_none), do: :ok
 
   @doc "The most bytes of `wasm-tools component wit --json`'s answer `wit/1` reads."
   @spec wit_max_bytes() :: pos_integer()
