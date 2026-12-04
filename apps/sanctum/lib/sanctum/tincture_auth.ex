@@ -755,18 +755,26 @@ defmodule Sanctum.TinctureAuth do
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
          {:ok, lifetime} <- frame_lifetime(ctx.instance, :live),
-         {:ok, claims} <- claims(ctx),
-         {:ok, %{now: now, source_expires_at: source}} <-
+         {:ok, _row, claims, %{now: now, source_expires_at: source}} <- standing_frame(ctx, id),
+         {:ok, deadline} <- frame_deadline(now, lifetime, source),
+         {:ok, row} <- stored(write.(Context.actor(ctx), id, deadline)) do
+      {:ok, signed(ctx.instance, row, claims, now)}
+    end
+  end
+
+  # The person's own row `id`, minted under the context's own source, while
+  # that source stands as a mint derives it: what a renewal signs for and a
+  # frame's binding is read from.
+  defp standing_frame(ctx, id) do
+    with {:ok, claims} <- claims(ctx),
+         {:ok, standing} <-
            Sanctum.Caller.derived_standing(ctx.instance, claims,
              client_ip: ctx.client_ip,
              entry: ctx.entry
            ),
          {:ok, row} <- own_frame(ctx, id),
          :ok <- same_source(row, claims),
-         {:ok, deadline} <- frame_deadline(now, lifetime, source),
-         {:ok, row} <- stored(write.(Context.actor(ctx), id, deadline)) do
-      {:ok, signed(ctx.instance, row, claims, now)}
-    end
+         do: {:ok, row, claims, standing}
   end
 
   # A bearer is signed only with the standing of the source its row was
@@ -796,15 +804,19 @@ defmodule Sanctum.TinctureAuth do
   The binding of the context's person's live frame credential `id`: the
   thread its row names (nil for none) and the pinned reference of its
   tincture, read from the row in the context's athanor at every call, so
-  a call made for the frame never takes either from the frame. `:not_found`
-  for a row that is not the person's there, `:suspended`, `:revoked`,
+  a call made for the frame never takes either from the frame. The row is
+  held as a renewal holds it: minted under the context's own source, which
+  still stands. `:not_found` for a row that is not the person's there or
+  not minted under the context's source, `:suspended`, `:revoked`,
   `:expired_credential` past the row's deadline, `:validation` for a
-  validation credential, which makes no call for a person.
+  validation credential, which makes no call for a person, and the
+  standing's refusals as `mint_frame_credential/6` answers them.
   """
   @spec frame_binding(Context.t(), String.t()) ::
           {:ok, %{thread: String.t() | nil, reference: Context.frame_ref()}}
           | {:error,
-             :not_found
+             mint_refusal()
+             | :not_found
              | :suspended
              | :revoked
              | :expired_credential
@@ -812,10 +824,10 @@ defmodule Sanctum.TinctureAuth do
              | :no_athanor
              | :unavailable}
   def frame_binding(%Context{} = ctx, id) when is_binary(id) do
-    with {:ok, row} <- own_frame(ctx, id),
+    with {:ok, row, _claims, %{now: now}} <- standing_frame(ctx, id),
          :ok <- frame_state(row),
          :live <- frame_mode(row.purpose) do
-      if DateTime.compare(row.deadline, DateTime.utc_now()) == :gt,
+      if DateTime.compare(row.deadline, now) == :gt,
         do:
           {:ok,
            %{

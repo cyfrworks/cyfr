@@ -511,6 +511,36 @@ defmodule Sanctum.TinctureAuthTest do
       assert %{state: "revoked"} = Arca.Repo.get(Arca.Schemas.FrameCredential, id)
     end
 
+    test "a retired source gives no binding, as it opens nothing", %{
+      source: ctx,
+      session: session
+    } do
+      {:ok, %{credential: bearer, id: id}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+
+      assert {:ok, %{reference: @tincture}} = TinctureAuth.frame_binding(ctx, id)
+
+      end_session!(session)
+
+      assert {:error, :not_standing} =
+               TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
+
+      assert {:error, :not_standing} = TinctureAuth.frame_binding(ctx, id)
+    end
+
+    test "a row minted under another source of the same person gives no binding", %{
+      source: ctx,
+      user: user
+    } do
+      {:ok, %{id: id}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+
+      {_session, other} = session_ctx!(user)
+
+      assert {:error, :not_found} = TinctureAuth.frame_binding(other, id)
+      assert {:ok, %{reference: @tincture}} = TinctureAuth.frame_binding(ctx, id)
+    end
+
     test "establishes a context bound to the frame, refused once the frame stops standing", %{
       source: ctx
     } do
