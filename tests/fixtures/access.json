@@ -3927,6 +3927,70 @@
       }
     },
     {
+      "name": "proxy with no browser address of the machine's own and CADDY_ACME_EMAIL, which only domain uses",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CADDY_ACME_EMAIL": "ops@example.com"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CADDY_ACME_EMAIL": "ops@example.com"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "code": "access_key_outside_browser",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "key": "CADDY_ACME_EMAIL",
+          "needs": "domain"
+        },
+        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `proxy`). Remove it, or run `cyfr access browser domain`."
+      }
+    },
+    {
+      "name": "proxy with no browser address of the machine's own and CYFR_TAILNET_NODE_ID, which only tailnet uses",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "code": "access_key_outside_browser",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "key": "CYFR_TAILNET_NODE_ID",
+          "needs": "tailnet"
+        },
+        "sentence": "`CYFR_TAILNET_NODE_ID` is set, but only `tailnet` uses it (CYFR_BROWSER is `proxy`). Remove it, or run `cyfr access browser tailnet`."
+      }
+    },
+    {
       "name": "proxy without a host",
       "input": {
         "file": {
