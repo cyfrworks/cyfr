@@ -4,6 +4,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -193,7 +194,7 @@ func (st envState) heldKeys(keys []string) map[string]string {
 // when one is given.
 func wordsText(w Words) string {
 	text := w.Who
-	if address := w.Shared(); address != "" {
+	if address := cmp.Or(w.Shared(), w.Hosted); address != "" {
 		text += ", at " + address
 	}
 	if w.CertificateEmail != "none" {
