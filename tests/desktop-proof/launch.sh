@@ -11,7 +11,7 @@
 # and its RESULT line, and writes its record to NAME-PHASE.json; one FAIL,
 # or a launch that does not finish its record or does not end (the app's
 # status, recorded where the app ends, neither its own end nor the kill a
-# phase ends by, or none, the launch ended by its timeout), fails the run.
+# phase ends by, or the launch ended by its timeout), fails the run.
 # The app's own output goes to FIXTURE_DIR/app-output alone, a pipe home.sh
 # reads: it is scrubbed there before any of it is written.
 #
@@ -60,27 +60,31 @@ for phase in "$@"; do
   around=$?
   # The launch is judged by the app's own status, recorded as the app ends,
   # not by xvfb-run's, whose housekeeping after the app (removing its
-  # directory) can fail by itself. None is recorded when the timeout ended
-  # the launch: its signal ends the recording shell with the app.
+  # directory) can fail by itself; that is noted. A launch the timeout
+  # ended (124) fails whatever the app recorded: its signal ends the
+  # recording shell with an app that had not ended, and a display and bus
+  # still held at the deadline did not end either.
   code="$(cat "$STATUS")"
   [ "$around" -eq 0 ] || echo "note: the $phase launch's display and bus ended $around, after the app's ${code:-unrecorded} status" >&2
+  if [ "$around" -eq 124 ]; then
+    if [ -n "$code" ]; then ended="the app ended with $code and its display and bus were still held at the timeout"
+    else ended="the app's status unrecorded, ended by the timeout"; fi
+  elif [ -z "$code" ]; then ended="the app's status unrecorded, its wrapper ended $around"
+  else ended="the app exited $code"; fi
   if ! grep -qx "RESULT $phase [a-z]*" "$OUT/$NAME.txt" 2>/dev/null; then
     cat "$OUT/$NAME.txt" 2>/dev/null
-    echo "FAIL proof: the $phase launch did not finish (the app exited ${code:-unrecorded}); the app's last lines follow"
+    echo "FAIL proof: the $phase launch did not finish ($ended); the app's last lines follow"
     exit 1
   fi
   if ! grep -qx "RESULT $phase passed" "$OUT/$NAME.txt"; then
     cat "$OUT/$NAME.txt"
     exit 1
   fi
-  # 0 is the app's own end, 137 the kill a phase ends by.
-  case "$code" in
-    0 | 137) ;;
-    *)
-      cat "$OUT/$NAME.txt"
-      echo "FAIL proof: the $phase launch passed and did not end by itself (exit ${code:-unrecorded, ended by the timeout})"
-      exit 1
-      ;;
-  esac
+  # 0 is the app's own end, 137 the kill a phase ends by, either within
+  # the timeout.
+  if [ "$around" -ne 124 ] && { [ "$code" = 0 ] || [ "$code" = 137 ]; }; then continue; fi
+  cat "$OUT/$NAME.txt"
+  echo "FAIL proof: the $phase launch passed and did not end by itself ($ended)"
+  exit 1
 done
 cat "$OUT/$NAME.txt"

@@ -3,27 +3,43 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # tests/desktop-proof/launch.sh judges a launch by the app's own status,
-# recorded as the app ends, and not by xvfb-run's after its housekeeping.
-# The launch runs as written, in a container of ubuntu:24.04 (the client's
-# base), since it refuses a computer that can reach Docker, with stand-ins
-# on PATH: dbus-run-session and xvfb-run run the command they are given,
-# and xvfb-run then ends as its clean_up does when its directory's removal
-# fails (exit 5) when a case says so; timeout ends the launch after 3 s
-# for the launch's 900; and the app writes its RESULT, then ends as the
-# case says: by its own kill, by ignoring its end, or with 3.
+# recorded as the app ends, and not by xvfb-run's after its housekeeping;
+# a launch its timeout ended fails whatever the app recorded. The launch
+# runs as written, with stand-ins: on PATH, dbus-run-session and xvfb-run
+# run the command they are given, and xvfb-run then ends as its clean_up
+# does when its directory's removal fails (exit 5), or outlasts the
+# timeout, when a case says so; timeout ends the launch after 3 s for the
+# launch's 900; and the app writes its RESULT, then ends as the case says:
+# by its own kill, by ignoring its end, or with 3. Through BASH_ENV, shell
+# functions stand in for the client's preflight: no docker program, no
+# Docker socket, and no earlier launch's cyfr to wait for.
 #
-# It needs bash, Docker and ubuntu:24.04 (pulled when missing).
+# It needs bash, coreutils and python3 (3.9 or later), and no network.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-desktop-launch-test.XXXXXX")
-NAME="${PROOF_RUN_PREFIX:-}cyfr-desktop-launch-test-$$"
-trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$S"' EXIT
+export S ROOT
+trap 'rm -rf "$S"' EXIT
 
 case_name=
 fail() { echo "FAIL: $case_name: $*" >&2; exit 1; }
 begin() { case_name=$1; echo "case $case_name"; }
 
 mkdir -p "$S/bin" "$S/out"
+cat >"$S/preflight" <<'EOF'
+function command {
+  if [[ $# == 2 && $1 == -v && $2 == docker ]]; then return 1; fi
+  builtin command "$@"
+}
+function [ {
+  if [[ $# == 3 && $1 == -e && $2 == /var/run/docker.sock ]]; then return 1; fi
+  builtin [ "$@"
+}
+function seq {
+  if [[ $# == 1 && $1 == 100 ]]; then return 0; fi
+  builtin command seq "$@"
+}
+EOF
 cat >"$S/bin/dbus-run-session" <<'EOF'
 #!/bin/sh
 [ "$1" = -- ] && shift
@@ -34,10 +50,10 @@ cat >"$S/bin/xvfb-run" <<'EOF'
 while :; do case "$1" in -a) shift ;; -s) shift 2 ;; *) break ;; esac; done
 DISPLAY=:99 XAUTHORITY=/tmp/xvfb-run.stand-in/Xauthority "$@" 2>&1
 code=$?
-if [ "$(cat "$FIXTURE/xvfb-exit")" = 5 ]; then
-  echo "xvfb-run: error: problem while cleaning up temporary directory" >&2
-  exit 5
-fi
+case "$(cat "$FIXTURE/xvfb-end")" in
+  5) echo "xvfb-run: error: problem while cleaning up temporary directory" >&2; exit 5 ;;
+  held) sleep 10 ;;
+esac
 exit "$code"
 EOF
 cat >"$S/bin/timeout" <<'EOF'
@@ -56,35 +72,46 @@ case "$(cat "$f/end")" in
   three) exit 3 ;;
 esac
 EOF
-# One launch of one phase: CASE END XVFB_EXIT. The app's output is read
-# from the launch's pipe to its end, once no app is left to write it.
+# One launch of one phase: CASE END XVFB_END. An app left ignoring its end
+# is killed, by a pidfd once its command line is the stand-in's; the
+# app's output is then read from the launch's pipe to its end.
 cat >"$S/bin/case" <<'EOF'
 #!/bin/bash
-f=$(mktemp -d)
+f=$(mktemp -d "$S/fixture.XXXXXX")
 mkdir "$f/out"
 echo '{"home": "https://x.test"}' >"$f/inputs.json"
 echo "$2" >"$f/end"
-echo "$3" >"$f/xvfb-exit"
+echo "$3" >"$f/xvfb-end"
 mkfifo "$f/app-output"
-cat "$f/app-output" >"/s/out/$1.app" &
+cat "$f/app-output" >"$S/out/$1.app" &
 reader=$!
 code=0
-PATH=/s/bin:$PATH bash /launch.sh proof /s/bin/app https://x.test "$f" p >"/s/out/$1.run" 2>"/s/out/$1.err" || code=$?
-kill -9 "$(cat "$f/app.pid")" 2>/dev/null
+BASH_ENV="$S/preflight" PATH="$S/bin:$PATH" bash "$ROOT/tests/desktop-proof/launch.sh" proof "$S/bin/app" \
+  https://x.test "$f" p >"$S/out/$1.run" 2>"$S/out/$1.err" || code=$?
+if [ "$2" = ignore ]; then
+  python3 -I - "$S/bin/app" "$f/app.pid" <<'KILL'
+import os, signal, sys
+from pathlib import Path
+pid = int(Path(sys.argv[2]).read_text())
+try:
+    fd = os.pidfd_open(pid)
+    if os.fsencode(sys.argv[1]) in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"):
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+except ProcessLookupError:
+    pass
+KILL
+fi
 wait "$reader"
-echo "$code" >"/s/out/$1.exit"
+echo "$code" >"$S/out/$1.exit"
 EOF
 chmod +x "$S/bin/"*
 
-docker image inspect ubuntu:24.04 >/dev/null 2>&1 || "$ROOT/scripts/ci/retry.sh" docker pull -q ubuntu:24.04 >/dev/null
-docker run --rm --name "$NAME" --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$ROOT/tests/desktop-proof/launch.sh:/launch.sh:ro" -v "$S:/s" ubuntu:24.04 bash -c '
-    /s/bin/case kill kill 0
-    /s/bin/case housekeeping kill 5
-    /s/bin/case ignored ignore 0
-    /s/bin/case three three 0'
+"$S/bin/case" kill kill 0
+"$S/bin/case" housekeeping kill 5
+"$S/bin/case" held kill held
+"$S/bin/case" ignored ignore 0
+"$S/bin/case" three three 0
 
-# exit, stdout, stderr of one case
 got() { cat "$S/out/$1.exit"; }
 says() { grep -qxF -- "$2" "$S/out/$1.run"; }
 notes() { grep -qxF -- "$2" "$S/out/$1.err"; }
@@ -101,13 +128,18 @@ notes housekeeping "note: the p launch's display and bus ended 5, after the app'
 grep -qxF "xvfb-run: error: problem while cleaning up temporary directory" "$S/out/housekeeping.app" ||
   fail "the stand-in's error is not in the app's output"
 
+begin "the app ends by its own kill and its display is still held at the timeout: the launch fails"
+[ "$(got held)" = 1 ] || fail "launch.sh exited $(got held): $(cat "$S/out/held.run")"
+says held "FAIL proof: the p launch passed and did not end by itself (the app ended with 137 and its display and bus were still held at the timeout)" ||
+  fail "it said $(cat "$S/out/held.run")"
+
 begin "the app ignores its end and the timeout ends the launch: it fails, its status unrecorded"
 [ "$(got ignored)" = 1 ] || fail "launch.sh exited $(got ignored)"
-says ignored "FAIL proof: the p launch passed and did not end by itself (exit unrecorded, ended by the timeout)" ||
+says ignored "FAIL proof: the p launch passed and did not end by itself (the app's status unrecorded, ended by the timeout)" ||
   fail "it said $(cat "$S/out/ignored.run")"
 
 begin "the app exits 3: the launch fails"
 [ "$(got three)" = 1 ] || fail "launch.sh exited $(got three)"
-says three "FAIL proof: the p launch passed and did not end by itself (exit 3)" || fail "it said $(cat "$S/out/three.run")"
+says three "FAIL proof: the p launch passed and did not end by itself (the app exited 3)" || fail "it said $(cat "$S/out/three.run")"
 
 echo "PASS: tests/desktop-launch-test.sh"

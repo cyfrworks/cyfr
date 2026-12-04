@@ -50,7 +50,7 @@ host=(
   tests/install-screen-proof/prepare.sh tests/install-screen-proof/base-image.sh
   tests/install-screen-proof/lib.sh
   tests/browser/harness.sh
-  tests/desktop-launch-test.sh tests/desktop-proof/launch.sh scripts/ci/retry.sh
+  tests/desktop-launch-test.sh tests/desktop-proof/launch.sh
 )
 
 # The partition runner against a stand-in Mix and a toy umbrella, with its
