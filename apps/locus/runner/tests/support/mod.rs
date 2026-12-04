@@ -1429,8 +1429,10 @@ pub fn resident_kib(pid: u32) -> u64 {
 /// writable mapping (glibc 2.42 and later), and adjacent stacks share one
 /// mapping, so a region read only up to its first refusal would leave whole
 /// stacks unread. Only a single page may be refused, a guard; a longer run
-/// fails the scan, naming its region. The count of pages stepped over goes
-/// to standard error uncaptured, with glibc's version.
+/// fails the scan, naming its region. A region the process unmapped since
+/// its maps were read (a thread's ending) is refused whole and is gone from
+/// its maps: it is left, counted apart. The counts go to standard error
+/// uncaptured, with glibc's version.
 pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
     use std::os::unix::fs::FileExt as _;
     // SAFETY: sysconf reads a constant of the system.
@@ -1439,7 +1441,7 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
     let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).expect("the maps");
     let memory = std::fs::File::open(format!("/proc/{pid}/mem")).expect("the memory");
     let mut found = vec![0; needles.len()];
-    let (mut regions, mut guards) = (0, 0);
+    let (mut regions, mut guards, mut gone) = (0, 0, 0);
     for line in maps.lines() {
         let mut parts = line.split_whitespace();
         let (Some(range), Some(perms)) = (parts.next(), parts.next()) else {
@@ -1462,6 +1464,12 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
                 }
                 // The page at `read` cannot be read: it stays zeroes.
                 _ => {
+                    let maps =
+                        std::fs::read_to_string(format!("/proc/{pid}/maps")).expect("the maps");
+                    if !maps.lines().any(|now| now.starts_with(range)) {
+                        gone += 1;
+                        break;
+                    }
                     refused += 1;
                     assert!(
                         refused == 1,
@@ -1484,7 +1492,8 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
     let glibc = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
     let _ = writeln!(
         std::io::stderr(),
-        "scan of {pid}: {regions} regions read, {guards} guard pages stepped over (glibc {})",
+        "scan of {pid}: {regions} regions read, {guards} guard pages stepped over, {gone} regions \
+         unmapped meanwhile (glibc {})",
         glibc.to_string_lossy()
     );
     found
