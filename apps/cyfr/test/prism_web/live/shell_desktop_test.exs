@@ -622,8 +622,25 @@ defmodule PrismWeb.ShellDesktopTest do
           refresh: {__MODULE__, :refresh},
           key: "item",
           stale_after: 60
+        },
+        %Prima.Provider.Stream{
+          name: "framed.spaces",
+          topic: :thread,
+          projection: ["item", "revision", "at"],
+          subject: ~S"\Aws_[0-9a-f]{8,64}\z",
+          bind: :thread,
+          deadline_bound: 600,
+          shape: Prima.Provider.Stream.delivered(shape),
+          refresh: {__MODULE__, :refresh_space},
+          key: "item",
+          stale_after: 60
         }
       ]
+    end
+
+    def refresh_space(ctx, thread) do
+      send(:shell_frame_probe, {:refreshed, thread})
+      refresh(ctx, thread)
     end
 
     def refresh(_ctx, thread) do
@@ -637,7 +654,7 @@ defmodule PrismWeb.ShellDesktopTest do
       Process.register(self(), :shell_frame_probe)
 
       desktop!(ctx, "framed", %{
-        "data" => ["framed.items"],
+        "data" => ["framed.items", "framed.spaces"],
         "controls" => [
           %{
             "id" => "touch",
@@ -656,6 +673,12 @@ defmodule PrismWeb.ShellDesktopTest do
             "label" => "Pick",
             "operation" => "frame_probe.touch",
             "pick" => %{"stream" => "framed.items", "field" => "/item", "arg" => "note"}
+          },
+          %{
+            "id" => "pick_space",
+            "label" => "Pick a space",
+            "operation" => "frame_probe.touch",
+            "pick" => %{"stream" => "framed.spaces", "field" => "/item", "arg" => "note"}
           }
         ]
       })
@@ -748,6 +771,21 @@ defmodule PrismWeb.ShellDesktopTest do
                  pressed!(view, %{"control" => "pick", "value" => "seen-thread_x"})
 
         assert_receive {:framed, "thread_x", _reference, "seen-thread_x"}
+        refute_received {:framed, _thread, _reference, _note}
+      end)
+    end
+
+    test "with a pick on a stream whose subjects the frame's thread is not among is refused before the stream is read",
+         %{conn: conn} do
+      Sanctum.Catalog.with_providers([Framed], fn ->
+        view = shell!(conn)
+        handshake!(view, canvas(view).id)
+        bind_thread!(view, "daily")
+
+        assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
+                 pressed!(view, %{"control" => "pick_space", "value" => "seen-daily"})
+
+        refute_received {:refreshed, _subject}
         refute_received {:framed, _thread, _reference, _note}
       end)
     end

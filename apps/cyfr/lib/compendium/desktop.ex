@@ -149,7 +149,7 @@ defmodule Compendium.Desktop do
   defp published(ctx, %Tincture.Pick{stream: name, subject: subject, field: field}) do
     with :ok <- authorized(name, ctx),
          {:ok, stream} <- refreshing(name),
-         {:ok, subject} <- bound(stream, ctx, subject),
+         {:ok, subject} <- Sanctum.Streams.admitted_subject(stream, ctx, subject),
          {:ok, items} <- current(stream, ctx, subject),
          {:ok, segments} <- Tincture.pointer_segments(field) do
       {:ok,
@@ -177,22 +177,6 @@ defmodule Compendium.Desktop do
       _none -> :error
     end
   end
-
-  # A thread-bound stream is read as the frame's opening sees it, for the
-  # thread its credential's row is bound to, as the gate opens it.
-  defp bound(%Prima.Provider.Stream{bind: :thread, name: name}, ctx, _subject) do
-    case ctx.frame_thread do
-      thread when is_binary(thread) ->
-        {:ok, thread}
-
-      _none ->
-        {:error,
-         {:invalid_argument,
-          "The stream #{name} is read by a frame bound to a thread, and this one is bound to none."}}
-    end
-  end
-
-  defp bound(%Prima.Provider.Stream{}, _ctx, subject), do: {:ok, subject}
 
   defp current(%Prima.Provider.Stream{refresh: {module, function}}, ctx, subject) do
     case apply(module, function, [ctx, subject]) do

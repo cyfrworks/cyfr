@@ -83,6 +83,7 @@ defmodule Sanctum do
       SharedThreads,
       Shares,
       SignIn,
+      Streams,
       Tenancy,
       Tenancy.Athanors,
       Tenancy.Caps,

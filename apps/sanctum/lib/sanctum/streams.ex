@@ -114,8 +114,7 @@ defmodule Sanctum.Streams do
          :ok <- filtered_for_frame(stream, ctx),
          :ok <- Catalog.authorize_stream(tool, ctx),
          :ok <- tenant(ctx),
-         {:ok, subject} <- bound_subject(stream, ctx, subject),
-         :ok <- subject(stream, subject),
+         {:ok, subject} <- admitted_subject(stream, ctx, subject),
          bound = DateTime.add(now, stream.deadline_bound, :second),
          {:ok, deadline} <- deadline(bound, ctx, now),
          :ok <- shaped_for_canvas(stream, ctx) do
@@ -200,6 +199,22 @@ defmodule Sanctum.Streams do
   # A holder-bound stream's subject is the holder's own user id: supplied
   # when the open names none, and refused when it names anyone else's, so
   # one person's topic is never granted to another.
+  @doc """
+  The subject `ctx` is admitted to `stream` for: a bound stream's
+  subject resolved from the caller (its holder, or its frame's thread),
+  any other as named, each held to the stream's grammar. The one rule
+  `open/3` admits a subject by, for a reader of a stream's state outside
+  an opening, such as a control's pick, which reads no subject an
+  opening would refuse.
+  """
+  @spec admitted_subject(Prima.Provider.Stream.t(), Context.t(), String.t() | nil) ::
+          {:ok, String.t() | nil} | {:error, {:invalid_argument, String.t()}}
+  def admitted_subject(%Prima.Provider.Stream{} = stream, %Context{} = ctx, subject) do
+    with {:ok, subject} <- bound_subject(stream, ctx, subject),
+         :ok <- subject(stream, subject),
+         do: {:ok, subject}
+  end
+
   defp bound_subject(%Prima.Provider.Stream{bind: :holder} = stream, ctx, subject) do
     case {ctx.user_id, subject} do
       {holder, _subject} when not is_binary(holder) or holder == "" ->
