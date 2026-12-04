@@ -103,10 +103,12 @@ defmodule Aqua.Crew do
   judges the batch again under the thread's lock: a batch not yet quiet
   answers the time left, and the consumer wakes itself then, under the
   opening it drained in, which a CYFR closed or opened again since
-  refuses; a batch moved since it was read is read again. One message
-  carries as many acts as fit in a message's bound, oldest first; the
-  rest are the thread's next batch, recorded by the landing, and the
-  consumer wakes itself at once for them. An empty batch, and a thread
+  refuses; a wake a newer drain replaced does nothing. A batch moved
+  since it was read is read again. One message carries as many acts as
+  fit in a message's bound, oldest first; the rest, and a send that
+  joined while it was told, are the thread's next batch, recorded by the
+  landing. The consumer reads the batch again once a message lands and
+  wakes itself at once while it holds acts. An empty batch, and a thread
   archived or gone, are receipted by `Arca.Cards.close_record/4` under
   the thread's lock, which leaves the record pending for a thread opened
   again since.
@@ -776,12 +778,24 @@ defmodule Aqua.Crew do
     {:noreply, drained(state, instance, athanor_id)}
   end
 
-  # The wake a drain set for a thread's batch not yet quiet, or for the
-  # rest of one past a message's bound: drained under the opening it was
-  # set in, whose gate refuses a CYFR closed or opened again since.
-  def handle_info({:batch_due, %Prima.Instance{} = instance, athanor_id}, state) do
-    state = %{state | wakes: Map.delete(state.wakes, {instance, athanor_id})}
-    {:noreply, drained(state, instance, athanor_id)}
+  # The wake a drain set for a thread's batch not yet quiet, or for one
+  # still owed after a message landed: drained under the opening it was
+  # set in, whose gate refuses a CYFR closed or opened again since. A
+  # wake a newer drain replaced, whose message was already sent when it
+  # was cancelled, is not the athanor's present one and does nothing.
+  def handle_info(
+        {:timeout, timer, {:batch_due, %Prima.Instance{} = instance, athanor_id}},
+        state
+      ) do
+    key = {instance, athanor_id}
+
+    case state.wakes do
+      %{^key => ^timer} ->
+        {:noreply, drained(%{state | wakes: Map.delete(state.wakes, key)}, instance, athanor_id)}
+
+      _replaced ->
+        {:noreply, state}
+    end
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
@@ -837,7 +851,7 @@ defmodule Aqua.Crew do
   defp wake(state, instance, athanor_id, due_ms) do
     key = {instance, athanor_id}
     with %{^key => earlier} <- state.wakes, do: Process.cancel_timer(earlier)
-    timer = Process.send_after(self(), {:batch_due, instance, athanor_id}, due_ms)
+    timer = :erlang.start_timer(due_ms, self(), {:batch_due, instance, athanor_id})
     %{state | wakes: Map.put(state.wakes, key, timer)}
   end
 
@@ -902,8 +916,8 @@ defmodule Aqua.Crew do
       do: instance |> drain(athanor_id, @quiet_seconds) |> elem(0)
 
   # The drain, and when the athanor is due again: the milliseconds until
-  # its earliest batch not yet quiet, 0 for the rest of a batch past a
-  # message's bound, or nil.
+  # its earliest batch not yet quiet, 0 for a batch still owed after a
+  # message landed, or nil.
   defp drain(instance, athanor_id, quiet) do
     lease_ms = @lease_ms
     actor = Prima.Actor.in_athanor(instance, athanor_id)
@@ -1166,14 +1180,24 @@ defmodule Aqua.Crew do
       receipt: receipt(record, held, "applied")
     )
     |> case do
-      {:ok, _accepted} when length(told) < length(batch) -> {:ok, "applied", 0}
-      {:ok, _accepted} -> {:ok, "applied"}
+      {:ok, _accepted} -> {:ok, "applied", owed(ctx, snapshot["thread_id"])}
       {:error, :receipted} -> {:ok, "applied"}
       {:error, lost} when lost in [:taken, :lapsed] -> {:stop, lost}
       {:error, :batch_moved} -> work(record, held)
       {:error, {:not_quiet, _ms} = not_quiet} -> {:wait, not_quiet}
       {:error, gone} when gone in @thread_gone -> closed(ctx, record, held)
       {:error, reason} -> refused(record, reason, held)
+    end
+  end
+
+  # What the thread owes once a message landed, read again: due at once
+  # while its batch holds acts, the rest past a message's bound or a send
+  # that joined while it was told, which its next drain delivers or wakes
+  # for.
+  defp owed(ctx, thread_id) do
+    case Arca.Cards.batch(Sanctum.Context.actor(ctx), thread_id) do
+      {:ok, [_ | _]} -> 0
+      _none -> nil
     end
   end
 

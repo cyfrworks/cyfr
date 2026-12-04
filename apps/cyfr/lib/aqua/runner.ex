@@ -1277,7 +1277,7 @@ defmodule Aqua.Runner do
 
   # A line the server writes: its own post, or a canvas's message, which
   # it sends as the person.
-  defp servers?(opts), do: Keyword.get(opts, :server) == true or Keyword.has_key?(opts, :batch)
+  defp servers?(opts), do: Keyword.get(opts, :server) == true or Keyword.get(opts, :batch) != nil
 
   defp payload(opts) do
     attachments =

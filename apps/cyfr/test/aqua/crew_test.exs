@@ -3617,8 +3617,9 @@ defmodule Aqua.CrewTest do
       await_status(ctx, turn_id, "completed")
       assert work_state(ctx, workspace.id) == "open"
 
-      :ok = nudge_aged!(ctx)
-      assert %{"opened" => 1} = Map.get(Aqua.Nudge.tick(Instances.a()), ctx.athanor_id, %{})
+      :ok = nudge_aged!(ctx, workspace)
+      _ticked = Aqua.Nudge.tick(Instances.a())
+      assert [_nudge] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "nudge"))
 
       # The admission is as it was: no server's reminder in a workspace
       # thread, and no person's post in a crew thread.
@@ -3819,7 +3820,6 @@ defmodule Aqua.CrewTest do
 
     test "past a message's bound, a consumer whose claim lapsed commits neither post",
          %{ctx: ctx} do
-      slot = hold_slot!()
       today = today!(ctx)
 
       [%{id: long}, %{id: other}] =
@@ -3830,19 +3830,60 @@ defmodule Aqua.CrewTest do
       sent!(ctx, "daily", [%{"card" => other, "act" => "change", "set" => %{"text" => text}}])
       :ok = aged!(ctx, today, 5)
 
-      # The slot lapses once the drain's claim is written, before the
-      # first message's acceptance.
+      [record] = waiting(ctx, today)
+
+      # The delivery's claim lapses once the drain has written it, before
+      # the first message's acceptance; the member's slot stays held.
       Prima.Test.Env.put_app_env(:arca, :job_claims_pause, fn
-        :after_write -> if Process.put(:lapsed, true) == nil, do: lapse!(slot)
+        :after_write -> if Process.put(:lapsed, true) == nil, do: claim_lapsed!(ctx)
         _stage -> :ok
       end)
 
-      # The runner refuses a send while the opening no longer acts, and
-      # the record waits for a drain that holds its slot.
-      assert drain(ctx) == {:ok, %{"pending" => 1}}
+      assert drain(ctx) == {:stopped, :lapsed}
       assert told(ctx, today) == []
       assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [nil, nil]
-      assert [_one] = waiting(ctx, today)
+      assert waiting(ctx, today) == [record]
+    end
+
+    test "a :batch with no value is no batch: the line is the person's own post",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+
+      assert {:ok, %{message_id: id, turn_id: turn_id}} =
+               Runner.send_message(ctx, today.id, "typed by me", batch: nil)
+
+      assert {row(ctx, id).author, row(ctx, id).sent_by} == {ctx.user_id, "person"}
+      await_status(ctx, turn_id, "completed")
+    end
+
+    test "a send that joins while a message is told, quiet when it lands, is delivered by the " <>
+           "consumer's own wake",
+         %{ctx: ctx} do
+      script!([reply("One."), reply("Two.")])
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: plan}] =
+        cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Plan"}])
+
+      held = held_runner!(today)
+      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
+
+      start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 1},
+        id: :canvas_crew
+      )
+
+      # The batch read and told; the runner holds the message while a
+      # send joins, quiet before the message lands.
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      assert_receive {:asked, ^held}, 30_000
+      sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 5)
+      send(held, :go_on)
+
+      wait_until(fn -> length(told(ctx, today)) == 2 end, 30_000, "the joined send's message")
+      acts = fn message -> Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["card"]) end
+      assert Enum.map(told(ctx, today), acts) == [[menu], [plan]]
     end
 
     test "two versions of a canvas in one batch: each act names the version that sent it",
@@ -3893,13 +3934,19 @@ defmodule Aqua.CrewTest do
       today = today!(ctx)
       [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      [deleted] = waiting(ctx, today)
       {:ok, _} = Threads.delete(actor(ctx), today.id)
-      :ok = aged!(ctx, today, 5)
 
       assert {:ok, %{"refused" => 1}} = drain(ctx)
-      assert receipts(ctx, today) == ["refused"]
+      assert receipt_of(ctx, deleted) == "refused"
       assert {:error, :not_found} = Threads.get(actor(ctx), today.id)
-      assert [] == canvas_messages(ctx)
+
+      assert [] ==
+               Arca.Repo.all(
+                 from(m in Arca.Schemas.Message,
+                   where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^today.id
+                 )
+               )
     end
 
     test "a refusal that races a reopening keeps its record pending, and the batch is " <>
@@ -3998,7 +4045,7 @@ defmodule Aqua.CrewTest do
         cards!(cctx, today, [%{"title" => "Plan"}, %{"title" => "List"}])
 
       # Its wakes an hour off, so the test fires each, in the order it
-      # chooses, as its timer would.
+      # chooses, as its timer would (`fire!/2`).
       Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
 
       crew =
@@ -4015,16 +4062,44 @@ defmodule Aqua.CrewTest do
       # A's thread of the same id holds no message and its batch waits.
       :ok = aged!(ctx, today, 7200)
       :ok = Arca.Instance.bind(c, fn -> aged!(cctx, today, 7200) end)
-      send(crew, {:batch_due, c, cctx.athanor_id})
+      fire!(crew, {c, cctx.athanor_id})
       wait_until(fn -> told(cctx, today) != [] end, 30_000, "C's canvas message")
       assert [first] = told(cctx, today)
       assert Enum.map(Tape.payload(first)["card_send"]["acts"], & &1["card"]) == [plan]
       assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
 
-      # A send in C not yet quiet, its wake set under C's opening; C closed
-      # and opened again under a new activation, whose drain sets its own.
+      # A send in C not yet quiet sets a wake under C's opening, and a drain
+      # after a second send replaces it (that send found the record waiting
+      # and woke nobody, so the test sends the wake any crew record's
+      # commit sends). The first wake's message, sent before it was
+      # cancelled and heard after its replacement was set, does nothing:
+      # one timer stands, the replacement.
+      sent!(cctx, "daily", [
+        %{"card" => list, "act" => "change", "set" => %{"title" => "Lists"}}
+      ])
+
+      in_c = {c, cctx.athanor_id}
+      woken!(crew, in_c)
+      replaced = :sys.get_state(crew).wakes[in_c]
       sent!(cctx, "daily", [%{"card" => list, "act" => "dismiss"}])
-      woken!(crew, {c, cctx.athanor_id})
+      :ok = crew_woken!(cctx)
+
+      wait_until(
+        fn -> :sys.get_state(crew).wakes[in_c] != replaced end,
+        30_000,
+        "the replacing wake"
+      )
+
+      replacing = :sys.get_state(crew).wakes[in_c]
+      send(crew, {:timeout, replaced, {:batch_due, c, cctx.athanor_id}})
+
+      assert {:sys.get_state(crew).wakes[in_c], :erlang.read_timer(replaced)} ==
+               {replacing, false}
+
+      assert is_integer(:erlang.read_timer(replacing))
+
+      # C closed and opened again under a new activation, whose drain sets
+      # its own wake.
       :ok = Instances.close!(c.id)
       {:ok, again} = Cyfr.Instances.open(description)
       woken!(crew, {again, cctx.athanor_id})
@@ -4032,22 +4107,24 @@ defmodule Aqua.CrewTest do
       :ok = Arca.Instance.bind(again, fn -> aged!(actx, today, 7200) end)
 
       # The wake of the closed opening fires, the batch quiet: nothing.
-      send(crew, {:batch_due, c, cctx.athanor_id})
+      fire!(crew, {c, cctx.athanor_id})
       :sys.get_state(crew)
       assert {length(told(actx, today)), length(waiting(actx, today))} == {1, 1}
 
       # The reopening's wake: the batch, once.
-      send(crew, {:batch_due, again, cctx.athanor_id})
+      fire!(crew, {again, cctx.athanor_id})
       wait_until(fn -> length(told(actx, today)) == 2 end, 30_000, "the reopening's message")
       first_id = first.id
       assert [%{id: ^first_id}, second] = told(actx, today)
-      assert Enum.map(Tape.payload(second)["card_send"]["acts"], & &1["card"]) == [list]
+
+      assert Enum.map(Tape.payload(second)["card_send"]["acts"], &{&1["card"], &1["act"]}) ==
+               [{list, "change"}, {list, "dismiss"}]
 
       assert waiting(actx, today) == []
       assert Arca.Instance.bind(again, fn -> receipts(actx, today) end) == ["applied", "applied"]
 
       # A's batch, by its own wake.
-      send(crew, {:batch_due, a, ctx.athanor_id})
+      fire!(crew, {a, ctx.athanor_id})
       wait_until(fn -> told(ctx, today) != [] end, 30_000, "A's canvas message")
       assert [mine] = told(ctx, today)
       assert Enum.map(Tape.payload(mine)["card_send"]["acts"], & &1["card"]) == [menu]
@@ -4137,6 +4214,27 @@ defmodule Aqua.CrewTest do
     defp texts(list) when is_list(list), do: Enum.flat_map(list, &texts/1)
     defp texts(_other), do: []
 
+    # The consumer's present wake under `key` fired now, as its timer would
+    # fire it.
+    defp fire!(crew, {instance, athanor_id} = key) do
+      %{^key => timer} = :sys.get_state(crew).wakes
+      _left = :erlang.cancel_timer(timer)
+      send(crew, {:timeout, timer, {:batch_due, instance, athanor_id}})
+      :ok
+    end
+
+    # The wake the commit of a crew record sends the delivery consumer.
+    defp crew_woken!(ctx) do
+      _ =
+        Cyfr.Bus.broadcast_global(
+          ctx.instance,
+          Cyfr.Bus.crew_deliveries(),
+          Cyfr.Bus.CrewPending.new(actor(ctx))
+        )
+
+      :ok
+    end
+
     # The consumer holds a wake under `key`, its CYFR's opening and athanor.
     defp woken!(crew, key),
       do:
@@ -4204,15 +4302,9 @@ defmodule Aqua.CrewTest do
       :ok
     end
 
-    # The canvas's messages of a thread, oldest first, and of the athanor.
+    # The canvas's messages of a thread, oldest first.
     defp told(ctx, thread),
       do: Enum.filter(rows(ctx, thread.id), &is_map(Tape.payload(&1)["card_send"]))
-
-    defp canvas_messages(ctx) do
-      from(m in Arca.Schemas.Message, where: m.athanor_id == ^ctx.athanor_id)
-      |> Arca.Repo.all()
-      |> Enum.filter(&is_map(Tape.payload(&1)["card_send"]))
-    end
 
     defp waiting(ctx, thread) do
       {:ok, records} = Arca.Outbox.pending(actor(ctx), "crew_delivery", "card_send")
@@ -4252,22 +4344,72 @@ defmodule Aqua.CrewTest do
       :ok
     end
 
-    # Every stamp of the athanor's rows moved back past the nudge's quiet
-    # period.
-    defp nudge_aged!(ctx) do
+    # Every stamp of the thread's rows, turns and their steps moved back
+    # past the nudge's quiet period.
+    defp nudge_aged!(ctx, thread) do
       past = DateTime.add(DateTime.utc_now(), -(Aqua.Nudge.quiet_seconds() + 60), :second)
 
-      for {schema, fields} <- [
-            {Arca.Schemas.Message, [:inserted_at]},
-            {Arca.Schemas.Turn, [:accepted_at, :ended_at]},
-            {Arca.Schemas.TurnStep, [:started_at, :ended_at]}
+      turns =
+        Arca.Repo.all(
+          from(t in Arca.Schemas.Turn,
+            where: t.athanor_id == ^ctx.athanor_id and t.thread_id == ^thread.id,
+            select: t.id
+          )
+        )
+
+      for {schema, column, among, fields} <- [
+            {Arca.Schemas.Message, :thread_id, [thread.id], [:inserted_at]},
+            {Arca.Schemas.Turn, :thread_id, [thread.id], [:accepted_at, :ended_at]},
+            {Arca.Schemas.TurnStep, :turn_id, turns, [:started_at, :ended_at]}
           ],
           field <- fields do
-        from(r in schema, where: r.athanor_id == ^ctx.athanor_id and not is_nil(field(r, ^field)))
+        from(r in schema,
+          where: r.athanor_id == ^ctx.athanor_id and field(r, ^column) in ^among,
+          where: not is_nil(field(r, ^field))
+        )
         |> Arca.Repo.update_all(set: [{field, past}])
       end
 
       :ok
+    end
+
+    # The delivery consumer's job claim on the athanor run out on the
+    # database's clock, the member's slot held.
+    defp claim_lapsed!(ctx) do
+      from(c in Arca.Schemas.JobClaim,
+        where: c.kind == "crew_delivery" and c.key == ^ctx.athanor_id
+      )
+      |> Arca.Repo.update_all(set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)])
+
+      :ok
+    end
+
+    # A process in the thread's runner's place that tells the test the send
+    # it was asked, and once told to go on gives its place up and hands the
+    # send to the thread's own runner, answering what it answers.
+    defp held_runner!(thread) do
+      test = self()
+      key = {Instances.a().id, thread.id}
+
+      pid =
+        spawn_link(fn ->
+          {:ok, _} = Registry.register(Aqua.RunnerRegistry, key, Instances.a())
+          send(test, {:standing_in, self()})
+
+          receive do
+            {:"$gen_call", from, {:send, ctx, text, opts}} ->
+              send(test, {:asked, self()})
+
+              receive do
+                :go_on ->
+                  :ok = Registry.unregister(Aqua.RunnerRegistry, key)
+                  GenServer.reply(from, Runner.send_message(ctx, thread.id, text, opts))
+              end
+          end
+        end)
+
+      assert_receive {:standing_in, ^pid}
+      pid
     end
 
     # New work in an archived thread takes it out of the archive: a turn of
