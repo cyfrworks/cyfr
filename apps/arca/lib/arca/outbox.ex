@@ -46,6 +46,7 @@ defmodule Arca.Outbox do
     "crew_reply" => ["crew_delivery"],
     "workspace_open" => ["crew_delivery"],
     "workspace_report" => ["crew_delivery"],
+    "card_send" => ["crew_delivery"],
     "brain_forget" => ["brain_cleanup"]
   }
 

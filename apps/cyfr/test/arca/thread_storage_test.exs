@@ -359,6 +359,54 @@ defmodule Arca.ThreadStorageTest do
       assert unread(ctx, thread) == 0
     end
 
+    test "a canvas's acts count nothing unread, and the message that tells them counts one",
+         %{ctx: ctx} do
+      {:ok, thread} = Days.thread(ctx)
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(ctx, thread.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "plan it"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      {:ok, cards} =
+        Arca.Cards.put(ctx, turn.id, %{
+          fence: turn.fence,
+          cards: for(title <- ~w(A B C), do: %{"title" => title})
+        })
+
+      assert unread(ctx, thread) == 0
+
+      {:ok, %{rows: rows}} =
+        Arca.Cards.send(ctx, thread.id, %{
+          frame: thread.id,
+          canvas: "t:alice.board:1.2.0",
+          acts: for(%{id: id} <- cards, do: %{"card" => id, "act" => "dismiss"}),
+          person_id: ctx.user_id,
+          origin: :interactive
+        })
+
+      assert length(rows) == 3
+      assert unread(ctx, thread) == 0
+
+      {:ok, _} =
+        Arca.TurnStorage.accept_message(ctx, thread.id, %{
+          message: %{
+            author: Prima.Author.system(),
+            sent_by: "person",
+            content: "The canvas dismissed three cards."
+          },
+          batch: %{
+            rows: Enum.map(rows, & &1.id),
+            quiet: 0,
+            person_id: ctx.user_id,
+            origin: :interactive
+          }
+        })
+
+      assert unread(ctx, thread) == 1
+    end
+
     test "is the athanor's own: another athanor counts none of it", %{ctx: ctx} do
       {:ok, thread} = Days.thread(ctx)
       post!(ctx, thread, %{content: "Here is the plan."})

@@ -34,7 +34,8 @@ defmodule Arca.ThreadStorage do
   A daily or a workspace thread is archived by its person (`archive/2`)
   or by the athanor's setting after days with no activity
   (`archive_idle/2`, the retention kind `archive_days`), never while work
-  remains in it or in a crew thread under it. It is an ordinary thread
+  remains in it or in a crew thread under it; the setting's archive also
+  leaves a thread with a card that waits on its person. It is an ordinary thread
   behind the list's Archived filter: it stays readable and searchable,
   admits everything but the server's nudge and reminder (`Aqua.Nudge`),
   and keeps its files and notes. New work there takes
@@ -80,6 +81,9 @@ defmodule Arca.ThreadStorage do
   # (`tool_call`, `tool_result`, `compaction`, `turn_aborted`, `page_call`,
   # `page_result`) is none.
   @post_kinds ~w(text error system opening pointer report)
+  # Search reads a card's rows too, whose text holds the title and the
+  # text each sets; nothing else that chooses posts does.
+  @search_kinds ["card" | @post_kinds]
 
   # The most posts one search answers, and how many rows it reads at a
   # time while it looks for them.
@@ -1129,7 +1133,10 @@ defmodule Arca.ThreadStorage do
   or that has none, stays silent. They are answered for the caller's
   runtime to stop.
 
-  What other threads kept of it goes in the same transaction: the
+  What other threads kept of it goes in the same transaction: the card
+  rows elsewhere of every card made in it, a link to one cleared on the
+  rows that named it (`Arca.Cards.forget!/2`), and, for a daily thread,
+  every card of the daily threads settled again; the
   pointers and reports that name it, on every daily thread, and in each
   thread a turn of which read it (its id among the turn's read threads)
   the compactions written since the first such turn was accepted and the
@@ -1252,6 +1259,9 @@ defmodule Arca.ThreadStorage do
       # written (`Arca.TurnStorage.settle_reservations!/2`).
       cancelled = Arca.TurnStorage.settle_reservations!(actor, cancelled ++ stopped)
 
+      # The cards made here go whole, with their rows in other threads.
+      :ok = Arca.Cards.forget!(actor, ids)
+
       # Explicit message deletion also covers SQLite connections without
       # foreign_keys=ON.
       Repo.delete_all(from(m in Message, where: m.thread_id in ^ids))
@@ -1260,6 +1270,10 @@ defmodule Arca.ThreadStorage do
         from(c in Thread, where: c.id in ^ids)
         |> QueryHelpers.where_tenant(actor)
         |> Repo.delete_all()
+
+      # A daily thread's rows may have changed, answered or dismissed a
+      # card of another day, or a card a card of another day sits in.
+      if thread.kind == "daily", do: :ok = Arca.Cards.settle_daily!(actor)
 
       %{ids: ids, cancelled: cancelled, forgotten: forgotten}
     else
@@ -1649,8 +1663,8 @@ defmodule Arca.ThreadStorage do
   def messages(%Prima.Actor{}, _thread_id, _opts), do: {:error, :no_athanor}
 
   @doc """
-  The posts of the athanor's daily and workspace threads whose text holds
-  `needle`, newest first: a plain substring match of the text folded to
+  The posts and card rows of the athanor's daily and workspace threads
+  whose text holds `needle`, newest first: a plain substring match of the text folded to
   lower case by `String.downcase/1`, made here over the rows read a page
   at a time, so no character of `needle` is a pattern. A crew member's thread is
   never searched. `opts`: `:limit` (#{@search_max}, the most), `:before`
@@ -1716,7 +1730,7 @@ defmodule Arca.ThreadStorage do
         join: c in Thread,
         on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
         where: m.athanor_id == ^athanor_id and c.kind in ^@room_kinds,
-        where: m.kind in ^@post_kinds,
+        where: m.kind in ^@search_kinds,
         order_by: [desc: m.inserted_at, desc: m.id],
         limit: ^@search_batch,
         select: {m, %{id: c.id, kind: c.kind, day: c.day, title: c.title}}
@@ -2007,6 +2021,8 @@ defmodule Arca.ThreadStorage do
       turn_id: attrs[:turn_id],
       client_id: attrs[:client_id],
       workspace_id: attrs[:workspace_id],
+      card_id: attrs[:card_id],
+      card_rev: attrs[:card_rev],
       inserted_at: now
     }
   end
@@ -2110,8 +2126,9 @@ defmodule Arca.ThreadStorage do
   Archive the athanor's daily and workspace threads with no activity since
   `cutoff` (the retention kind `archive_days`, `Arca.Retention.Threads`):
   the newest last activity of the thread and of the crew threads under it,
-  each its `last_message_at` or else its creation, before `cutoff`, and
-  no work remaining (`archive/2`'s rule). The candidates are read, their
+  each its `last_message_at` or else its creation, before `cutoff`, no
+  work remaining (`archive/2`'s rule), and no card of it visible and
+  waiting (`Arca.Cards`). The candidates are read, their
   rows taken in the one order of a write that takes more than one
   (`lock_threads!/2`, the athanor's row first, which a crew thread's new
   work takes too), and the rule asked again over the rows as they then
@@ -2217,7 +2234,8 @@ defmodule Arca.ThreadStorage do
 
   # The daily and workspace threads `archive_idle/2` archives: none
   # archived, the newest activity of each and of its crew threads before
-  # `cutoff`, and no work remaining.
+  # `cutoff`, no work remaining, and no card of it waiting on its person,
+  # which the person's own archive does not ask.
   # arca:db-raise-ok inside the caller's rescue or transaction.
   defp idle_ids(actor, cutoff) do
     crew_since =
@@ -2237,7 +2255,7 @@ defmodule Arca.ThreadStorage do
     )
     |> QueryHelpers.where_tenant(actor)
     |> Repo.all()
-    |> Enum.reject(&at_work?(actor, &1))
+    |> Enum.reject(&(at_work?(actor, &1) or Arca.TurnStorage.card_waits?(actor, &1)))
     |> Enum.map(& &1.id)
   end
 

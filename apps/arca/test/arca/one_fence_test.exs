@@ -43,6 +43,8 @@ defmodule Arca.OneFenceTest do
       "a row write under an attempt's provisioning claim, which holds the claim row and verifies its slot (`Arca.ProvisioningClaims.hold?/4`)",
     {"arca/consumer_receipts.ex", "record/4"} =>
       "a receipt under a job claim: the claim judged before and after the slot check, each loss refused as itself",
+    {"arca/cards.ex", "close_record/4"} =>
+      "a canvas's send record with nothing to deliver is receipted under the thread's lock, where its batch is read once more, judged under the consumer's job claim and slot as `record/4` judges one (`Arca.ConsumerReceipts.record!/4`), so the receipt lands only while the thread is gone, archived or holds no batch",
     {"arca/turn_storage.ex", "refuse_opening/4"} =>
       "an opening refused for good carries the consumer's refused receipt, judged under its job claim and slot as `record/4` judges one (`Arca.ConsumerReceipts.record!/4`), so the receipt lands exactly when the server's error report does",
     {"arca/turn_storage.ex", "nudge_round/4"} =>

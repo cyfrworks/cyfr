@@ -148,6 +148,7 @@ defmodule Arca do
       Cache,
       Cache.Epoch,
       Cache.Keys,
+      Cards,
       CanvasPrefs,
       CanvasVersions,
       CipherRotation,

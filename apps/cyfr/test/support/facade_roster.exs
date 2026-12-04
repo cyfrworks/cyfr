@@ -12,6 +12,7 @@
   "Arca" => [
     "Arca.CanvasPrefs",
     "Arca.CanvasVersions",
+    "Arca.Cards",
     "Arca.FencedPublication",
     "Arca.FencedPublication.Change",
     "Arca.FileOffers",

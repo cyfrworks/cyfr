@@ -336,6 +336,16 @@ defmodule Cyfr.Telemetry.Catalog do
     # reads the thread as it stands and carries it to its person's
     # `Cyfr.Bus.threads/2`, where the browser holding its window hears it ———
     [:cyfr, :arca, :thread, :archived] => %{consumers: [:bridge]},
+    # ——— a card's rows changed: after the commit of Aqua's put, the
+    # person's act or a canvas's send (`Arca.Cards.announce/3`), with the
+    # athanor, the thread the rows landed in and the cards they name,
+    # never content ———
+    [:cyfr, :arca, :card, :changed] => %{
+      consumers: [:operator],
+      note:
+        "a card's change, committed: the thread its rows landed in and the cards they name, " <>
+          "kept for an operator's own attach until a bridge carries it to a stream"
+    },
     [:cyfr, :storage_gc, :sweep] => %{
       consumers: [:operator],
       note:
