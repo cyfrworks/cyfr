@@ -176,7 +176,7 @@ defmodule Arca.ThreadStorage do
 
   defp limited(query, :none), do: query
 
-  defp limited(query, limit) when is_integer(limit) and limit > 0,
+  defp limited(query, limit) when is_integer(limit) and limit >= 0,
     do: from(c in query, limit: ^limit)
 
   # A title holding `text`, matched by the store: ASCII letters folded to
