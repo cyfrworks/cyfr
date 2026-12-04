@@ -16,6 +16,14 @@
 # reproduce a red of that run
 # (scripts/stage.sh --reproduce). Dialyzer is named: what it catches the
 # pull request's run catches too, and no path rule picks it out beforehand.
+# So are the Codex module's go test (Codex CI runs it, with -race) and the
+# runtime role's tagged Go tests (test.yml's), the two longest rows here
+# after the Elixir tests: on this shared host they held a quarter for
+# minutes to repeat what the pull request's run proves.
+# The handoff's Elixir test rows name two partitions and the runner keeps
+# one for a small selection (scripts/test-partitioned.sh's header says
+# when and why); save's touched tests stay one: a save's selection is the
+# changed tests alone.
 # tests/stage-test.sh holds that, and that every self-test a handoff row runs is
 # one a pull-request workflow runs too.
 save	format	1	600	dev	always	mix format --check-formatted
@@ -32,7 +40,7 @@ handoff	compile	1	1200	dev	apps/**,config/**,mix.exs,mix.lock	env MIX_ENV=dev mi
 # compiles the umbrella itself when that compile was skipped.
 handoff	credo-check	1	600	dev	.credo.exs,tests/credo/**	MIX_ENV=dev mix run --no-start tests/credo/sleep-reason-test.exs
 handoff	generated	1	600	dev	apps/**,config/**,wit/**	mix ops.gen.cli --check && mix cyfr.gen.configuration_guide --check && mix cyfr.gen.builder_sources --check
-handoff	tests	1	2700	test	tests	scripts/test-partitioned.sh -n 1 -- --warnings-as-errors $STAGE_TESTS
+handoff	tests	1	2700	test	tests	scripts/test-partitioned.sh -n 2 -- --warnings-as-errors $STAGE_TESTS
 # The rosters, config-seam and vocabulary rows run the cheap gates of the
 # pull request's run that read the whole tree, so a change elsewhere turns
 # them red: the roster tests (the restore order, the cross-language drift,
@@ -44,10 +52,10 @@ handoff	tests	1	2700	test	tests	scripts/test-partitioned.sh -n 1 -- --warnings-a
 # leaves to the pull request's run Dialyzer, each app compiled
 # and tested alone (the island jobs), the proofs under tests/ and the
 # suites' files no row names and no change touched.
-handoff	rosters	1	2700	test	always	scripts/test-partitioned.sh -n 1 -- --warnings-as-errors apps/cyfr/test/cyfr/restore_order_test.exs apps/cyfr/test/cyfr/cross_language_drift_test.exs apps/cyfr/test/cyfr/boundaries_test.exs apps/cyfr/test/cyfr/test_seams_test.exs apps/cyfr/test/sanctum/gate apps/cyfr/test/cyfr_web/router_test.exs apps/cyfr/test/cyfr_web/context_guard_roster_test.exs apps/cyfr/test/cyfr/boundary_declarations_test.exs
+handoff	rosters	1	2700	test	always	scripts/test-partitioned.sh -n 2 -- --warnings-as-errors apps/cyfr/test/cyfr/restore_order_test.exs apps/cyfr/test/cyfr/cross_language_drift_test.exs apps/cyfr/test/cyfr/boundaries_test.exs apps/cyfr/test/cyfr/test_seams_test.exs apps/cyfr/test/sanctum/gate apps/cyfr/test/cyfr_web/router_test.exs apps/cyfr/test/cyfr_web/context_guard_roster_test.exs apps/cyfr/test/cyfr/boundary_declarations_test.exs
 handoff	config-seam	-	600	-	apps/**/*.ex,apps/**/*.exs,scripts/ci/config-seam.sh	scripts/ci/config-seam.sh
 handoff	vocabulary	-	600	-	always	scripts/ci/vocabulary.sh
-handoff	arca	1	2700	test	apps/arca/**	scripts/test-partitioned.sh -n 1 -- --warnings-as-errors apps/arca/test
+handoff	arca	1	2700	test	apps/arca/**	scripts/test-partitioned.sh -n 2 -- --warnings-as-errors apps/arca/test
 handoff	dialyzer	1	2400	dev	named	mix dialyzer
 handoff	js	1	900	-	apps/cyfr/assets/**,seed/**,apps/locus/keeper/internal/builds/scripts/**,apps/locus/keeper/internal/builds/builder.go,apps/locus/keeper/internal/builds/toolchain.go,scripts/check-seed-canvas.sh	(cd apps/cyfr/assets && npm ci --ignore-scripts --no-audit --no-fund && npx eslint . && test/run.sh) && scripts/check-seed-canvas.sh
 # The CYFR app's unit tests: its main process, the account pages' code it
@@ -82,14 +90,14 @@ handoff	go-checks	1	1200	-	apps/codex/**	cd apps/codex && test -z "$(gofmt -l .)
 # The link proof's own program, a Go module of its own: its format, vet and
 # build, since the proof itself runs on the pull request alone.
 handoff	link-proof-build	1	600	-	tests/link-proof/**	cd tests/link-proof && test -z "$(gofmt -l .)" && go vet ./... && go build -o /dev/null .
-# The Go rows run each module's tests when a path its workflow's
-# pull_request paths name changes; tests/stage-test.sh holds the two lists
-# equal. The keeper's run under the race detector, as Keeper CI's do, but
-# for cmd/cyfr-acp's, whose tests take about four minutes under it and
-# run without it beside the rest: a race in cmd/cyfr-acp shows on the pull
-# request's run alone. The Codex
-# module's run without it (the pull request's Codex CI adds it).
-handoff	go-codex	1	900	-	apps/codex/**,.env.example,docker-compose.yml,docker-entrypoint.sh,tests/fixtures/**,tests/desktop-proof/**,scripts/ci/homebrew-cask.sh,tests/ci-release-rehearsal.sh,apps/cyfr/assets/account/**,seed/aqua/**,scripts/scaffold-tarball.sh,README.md,.github/workflows/codex-ci.yml	cd apps/codex && go test -count=1 ./...
+# The keeper's Go row runs its tests when a path Keeper CI's pull_request
+# paths name changes; tests/stage-test.sh holds the two lists equal. They
+# run under the race detector, as Keeper CI's do, but for cmd/cyfr-acp's,
+# whose tests take about four minutes under it and run without it beside
+# the rest: a race in cmd/cyfr-acp shows on the pull request's run alone.
+# The Codex module's row is named (above), its run without the race
+# detector, which the pull request's Codex CI adds.
+handoff	go-codex	1	900	-	named	cd apps/codex && go test -count=1 ./...
 handoff	go-keeper	1	1200	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.json,tests/fixtures/locus_pool.json,tests/fixtures/browser_frames.json,tests/fixtures/brain_wire.json,tests/fixtures/wire_json.json,tests/fixtures/worker_api.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/locus_builds.json,tests/fixtures/locus_backends.json,tests/fixtures/locus_roles.json,tests/fixtures/locus_settings.json,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/instance_wire.json,tests/fixtures/residue-canary.go,.github/workflows/keeper-ci.yml	cd apps/locus/keeper && test -z "$(gofmt -l . ../../../tests/fixtures)" && go vet ./... && { go test -count=1 ./cmd/cyfr-acp/ & acp=$!; go test -race -count=1 $(go list ./... | grep -v "/cmd/cyfr-acp$"); race=$?; wait $acp && [ $race = 0 ]; }
 # The Rust rows take rustup's bin directory on PATH, where rustup and
 # `cargo install` put their tools, and read not run 69 on a host without the
@@ -104,10 +112,14 @@ handoff	runner	1	900	-	apps/locus/runner/**,rust-toolchain.toml,wit/**,scripts/r
 handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,apps/cyfr/test/integration/runtime/support/test_wasm/**,**/*.wasm,wit/**,apps/prima/lib/prima/cargo_toml.ex,scripts/check-test-wasm.sh,scripts/wasm-tools.sh,scripts/wac.sh	scripts/wasm-tools.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/wac.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" RUSTUP_TOOLCHAIN="$(sed -n 's/^rustc_version=//p' apps/cyfr/test/support/test_wasm/build-fixture.sh)" scripts/check-test-wasm.sh
 # A change to the runner's program alone reaches the service's launch of
 # it: the core's worker service suite runs against the test build of the
-# runtime role, and the tagged Go tests run the checkout's build of the
-# program under the service (stage-deps.sh builds what is stale first); -v
-# keeps the count cases' gaps in the log, as the locus-bins job's step does.
-handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,apps/locus/keeper/internal/directchild/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
+# runtime role (stage-deps.sh builds what is stale first). The tagged Go
+# tests, which run the checkout's build of the program under the service,
+# are named (above): test.yml runs the same command in a step of its own,
+# which tests/stage-test.sh holds equal whichever job holds it, and the
+# row's folder is test so that stage-deps.sh builds the pair for it too;
+# -v keeps the count cases' gaps in the log, as that step does.
+handoff	runner-launch	1	600	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,apps/locus/keeper/internal/directchild/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 2 -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs
+handoff	runner-launch-go	1	1800	test	named	cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
 # The Go builder's tests in the test build run its direct launcher and
 # real builds with this machine's toolchains: a tincture with npm where
 # node and npm are on PATH, a reagent with plain Cargo where cargo
