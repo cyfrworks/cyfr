@@ -107,7 +107,10 @@ as its full tincture, minimised) and `broken`, which holds none. The shell
 lists the daily thread first and then each workspace thread not archived,
 the newest first, so `start`, `markets`, `probe`, `broken`; a thread a step
 opens goes first after the daily thread, and the step archives it once
-done. The proof knows that order and moves one thread at a time, by the
+done. After each archive the proof waits, at most 15 seconds, until no
+frame the shell holds draws that thread and the shell's list of threads
+(its dots, read and never pressed) no longer names it, and fails naming
+the thread when either stays. The proof knows that order and moves one thread at a time, by the
 chord where no app is active and by a swipe on the shelf where one is
 (the chord would tile it), reading after each move which thread the
 shown canvas frame draws, as the frame's own `cyfr.thread` names it.
@@ -278,7 +281,10 @@ stream payload.
 
 The measurement runs on the shell opened again, with the daily thread
 holding no app, so the shell holds the daily thread's frame and the
-measured thread's and no other. Each sample opens a workspace thread that
+measured thread's and no other. Where the measurement starts the proof
+reads every frame the shell holds, and fails unless the one frame is the
+daily thread's canvas; each sample's thread then leaves with its frame,
+as every archive is checked. Each sample opens a workspace thread that
 names `measure` and holds no app, while the daily thread is shown: the
 shell lists it first after the daily thread, so the chord on the daily
 thread moves to it. Once measured, the proof moves back to the daily

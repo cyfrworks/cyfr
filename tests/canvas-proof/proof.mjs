@@ -653,18 +653,42 @@ const nameOf = (subject) => {
 // a frame and kept, since a frame is opened for one thread.
 const frameSubjects = new Map();
 
+// The thread canvas frame `el` draws, its subject, read from its page once
+// and kept by frame id; null while its page has not taken its open.
+async function subjectOf(el, id) {
+  if (!frameSubjects.has(id)) {
+    const frame = await el.contentFrame().catch(() => null);
+    const subject = frame ? await frame.evaluate(() => (window.cyfr && window.cyfr.thread ? window.cyfr.thread.id : null)).catch(() => null) : null;
+    if (typeof subject !== "string") return null;
+    frameSubjects.set(id, subject);
+  }
+  return frameSubjects.get(id);
+}
+
+// Every frame the shell holds mounted, shown or not: its id, its kind and,
+// for a canvas frame, the subject of the thread it draws.
+async function heldFrames(page) {
+  const held = [];
+  for (const el of await page.$$("iframe[data-frame-id]")) {
+    const facts = await el.evaluate((e) => ({ id: e.getAttribute("data-frame-id"), kind: e.getAttribute("data-frame-kind") })).catch(() => null);
+    if (!facts) continue;
+    held.push({ ...facts, subject: facts.kind === "canvas" ? await subjectOf(el, facts.id) : null });
+  }
+  return held;
+}
+
+// The subjects of the threads the shell lists.
+const listedSubjects = (page) =>
+  page.$$eval("#canvas-switcher button[data-canvas]", (els) => els.map((e) => e.getAttribute("data-canvas"))).catch(() => []);
+
 // The shown canvas frame (shownCanvasFrame) with the thread it draws, its
 // `subject` and the proof's `name` for it; null while no canvas frame is
 // shown or its page has not taken its open.
 async function shownThread(page) {
   const s = await shownCanvasFrame(page);
   if (!s) return null;
-  if (!frameSubjects.has(s.id)) {
-    const subject = await s.frame.evaluate(() => (window.cyfr && window.cyfr.thread ? window.cyfr.thread.id : null)).catch(() => null);
-    if (typeof subject !== "string") return null;
-    frameSubjects.set(s.id, subject);
-  }
-  const subject = frameSubjects.get(s.id);
+  const subject = await subjectOf(s.el, s.id);
+  if (subject === null) return null;
   return { ...s, subject, name: nameOf(subject) };
 }
 
@@ -945,13 +969,24 @@ async function makeThread(name, canvas, postures = null) {
   return made;
 }
 
-// The person archives thread `name` (`thread.archive`): it leaves the
-// shell's list with its frames.
-async function archiveThread(name) {
-  const answer = await ask({ op: "archive", thread: threads.get(name) });
+// The person archives thread `name` (`thread.archive`), and the shell on
+// `page` lets it go: no frame it holds draws the thread and its list of
+// threads no longer names it.
+async function archiveThread(page, name) {
+  const subject = threads.get(name);
+  const answer = await ask({ op: "archive", thread: subject });
   if (!OK(answer)) throw new Error(`thread ${name} was not archived: ${JSON.stringify(answer)}`);
   order = order.filter((n) => n !== name);
   threads.delete(name);
+  let left = null;
+  await lib.waitFor(async () => {
+    const frames = (await heldFrames(page)).filter((f) => f.subject === subject).map((f) => f.id);
+    const listed = (await listedSubjects(page)).includes(subject);
+    left = { frames, listed };
+    return frames.length === 0 && !listed ? true : null;
+  }, { timeoutMs: 15_000, what: `archived thread ${name} let go by the shell` }).catch(() => {
+    throw new Error(`archived thread ${name} stayed in the shell: ${JSON.stringify(left)}`);
+  });
 }
 
 // The layout and each starting thread's arrangement as a browser starts on
@@ -1096,7 +1131,7 @@ async function stepWrittenCanvas(page, name) {
       diag: { ready_frames: readies.map((r) => r.frame), shown_id: shown.id },
     });
   await showCanvas(page, "start");
-  await archiveThread(canvas);
+  await archiveThread(page, canvas);
 }
 
 // feed_chart: the feed `candles`' fixed result, drawn by the probe page as
@@ -1660,7 +1695,7 @@ async function stepValidationFailures(page, name) {
       expected: outcome,
     };
     await showCanvas(page, "start");
-    await archiveThread(id);
+    await archiveThread(page, id);
   }
 
   const quiet = outcomes["broken-quiet"];
@@ -1747,7 +1782,7 @@ async function stepCrashFallback(page, name, viewport) {
   const text = await until(shown.frame, rootText, (t) => t === `broken ${before.working}`, "the kept version opened");
   const restored = await versions("canvas-broken");
   await showCanvas(page, "start");
-  await archiveThread("crash");
+  await archiveThread(page, "crash");
 
   const windowKept = !desk || (!!windowBefore && !!windowAfter && windowAfter.id === windowBefore.id && windowAfter.state === "live");
   note("crash_fallback", name,
@@ -2508,6 +2543,10 @@ async function measurement(page) {
   // sample's.
   await lib.waitFor(async () => receiptsOf(await instrument(page), 0, daily.id, "ready").length >= 1 || null,
     { timeoutMs: SAMPLE_MS, what: "the daily thread's ready" });
+  const atStart = await heldFrames(page);
+  if (atStart.length !== 1 || atStart[0].id !== daily.id || atStart[0].subject !== "daily") {
+    throw new Error(`the shell holds frames other than the daily thread's as the measurement starts: ${JSON.stringify(atStart)}`);
+  }
   // The measured canvas's first version, validated and activated, and the
   // instrument checked on one validation and one open.
   const handed0 = await instrument(page);
@@ -2515,7 +2554,7 @@ async function measurement(page) {
   const firstValidation = await sampleValidation(page, "mz");
   const working = await versions("measure");
   await showCanvas(page, "start");
-  await archiveThread("mz");
+  await archiveThread(page, "mz");
   await measured("mo");
   const firstOpen = await sampleOpen(page, "mo");
   const opened = await showCanvas(page, "mo");
@@ -2542,7 +2581,7 @@ async function measurement(page) {
     dropped === 0 && m.instrument_check.tree_reached_prism && m.instrument_check.canvas_answers_and_opens;
   if (!instrumentOk) throw new Error(`the instrument's own check failed: ${JSON.stringify(m.instrument_check)}`);
   await showCanvas(page, "start");
-  await archiveThread("mo");
+  await archiveThread(page, "mo");
 
   const open = [];
   const validation = [];
@@ -2565,7 +2604,7 @@ async function measurement(page) {
     open.push(s.ms);
     tally();
     await showCanvas(page, "start");
-    await archiveThread(`open${i}`);
+    await archiveThread(page, `open${i}`);
   }
   for (let i = 1; i <= SAMPLES; i++) {
     const written = await ask({ op: "write", canvas: "measure", kind: "measure", desktop: {} });
@@ -2576,7 +2615,7 @@ async function measurement(page) {
     validation.push(s.ms);
     tally();
     await showCanvas(page, "start");
-    await archiveThread(`val${i}`);
+    await archiveThread(page, `val${i}`);
   }
   await publishLayout(layout());
 }
@@ -2590,7 +2629,7 @@ async function recover(page) {
   await openShell(page).catch(() => null);
   if (await notice(page)) await page.click('#system-layer-desktop-notice button[phx-value-offer="retry"]').catch(() => null);
   for (const name of order.filter((n) => n !== "start" && !BASE_THREADS.some((t) => t.name === n))) {
-    await archiveThread(name).catch(() => null);
+    await archiveThread(page, name).catch(() => null);
   }
   await resetThreads().catch(() => null);
 }
