@@ -4466,7 +4466,7 @@ defmodule PrismWeb.AquaLiveTest do
         state
       end)
 
-      Process.exit(task, :kill)
+      Cyfr.Test.Sandbox.kill_between_queries(task)
 
       settled(
         fn -> has_element?(view, card <> ~s( [data-test="listing-failed"]), "did not answer") end,

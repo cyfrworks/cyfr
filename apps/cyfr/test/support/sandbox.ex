@@ -805,8 +805,8 @@ defmodule Cyfr.Test.Sandbox do
   transaction holding it to end, and sends the kill and awaits it while it
   holds the connection: the process is then at most waiting for it, and a
   death there leaves it whole. A process inside a transaction that waits
-  on the caller never gives the connection back, and the checkout's
-  timeout fails the test.
+  on the caller never gives the connection back, and the pool drops the
+  caller's checkout from its queue, which fails the test.
   """
   @spec kill_between_queries(pid()) :: :ok
   def kill_between_queries(pid) when is_pid(pid) do

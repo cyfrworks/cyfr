@@ -2179,7 +2179,7 @@ defmodule Aqua.RunnerTest do
     :ok = :sys.suspend(pids.runner)
     {:ok, held} = Tape.turn(ctx, id)
     {:ok, taken} = Tape.supersede(ctx, held)
-    Process.exit(pids.loop, :kill)
+    Cyfr.Test.Sandbox.kill_between_queries(pids.loop)
     :ok = :sys.resume(pids.runner)
 
     wait_until(fn ->
