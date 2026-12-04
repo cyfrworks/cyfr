@@ -28,7 +28,7 @@ defmodule Cyfr.Release do
     * `migrate/0`: makes a fresh file. There is no upgrade path, so
       migrating is only creating: an existing file is checked by its
       opening and refused here.
-    * `mark_restore/0`: declares a restore in each file.
+    * `mark_restore/0`: declares a restore in each file, one line each.
     * `cipher_audit/0` and `rotate_cipher_keys/1`: the key labels sealed
       rows carry, and their re-encryption onto the keyring's primary.
 
@@ -55,8 +55,15 @@ defmodule Cyfr.Release do
   alias Arca.Instance.Offline
   alias Cyfr.Instances.Description
 
+  # The declaration's two lines (`mark_restore/0`), spelled once in
+  # `tests/fixtures/restore_barrier.json`, which the release's test holds
+  # these to.
+  @restore_declared "CYFR_RESTORE_ID="
+  @restore_count "CYFR_RESTORE_DECLARED="
+
   @typedoc "One live holder of a file's lease, as `cyfr update` reads it."
   @type holder :: %{
+          instance: Prima.Instance.id(),
           node: String.t(),
           owner: String.t(),
           generation: pos_integer(),
@@ -66,10 +73,12 @@ defmodule Cyfr.Release do
 
   @doc """
   Every live holder of the files of the CYFRs this machine holds: a
-  file's lease row while it stands on the database's clock, as
-  `%{node, owner, generation, release, lease_until}` (`owner` the
-  holder's activation, `lease_until` in ISO 8601). A file that does not
-  exist has none. Nothing is written and no lease is taken.
+  file's lease row while it stands on the database's clock, in `held/0`'s
+  order, as `%{instance, node, owner, generation, release, lease_until}`
+  (`instance` the CYFR whose file it holds, `owner` the holder's
+  activation, `lease_until` in ISO 8601), so a refusal names the CYFR. A
+  file that does not exist has none. Nothing is written and no lease is
+  taken.
 
   `cyfr update`, `cyfr backup` and `cyfr restore` read it before they copy
   anything and go on only on an empty list, as
@@ -90,13 +99,14 @@ defmodule Cyfr.Release do
     load_app()
 
     case Offline.holders(Description.target(description)) do
-      {:ok, rows} -> Enum.map(rows, &holder/1)
+      {:ok, rows} -> Enum.map(rows, &holder(description.id, &1))
       {:error, refusal} -> raise refused(description, refusal)
     end
   end
 
-  defp holder(row) do
+  defp holder(instance, row) do
     %{
+      instance: instance,
       node: row.node,
       owner: row.owner,
       generation: row.generation,
@@ -130,35 +140,44 @@ defmodule Cyfr.Release do
   @doc """
   Declare a restore in each held CYFR's file: the marker `restore_pending`
   (`Arca.SecurityTransitions.mark_restore/2`), whose value is a new
-  restore id; a marker already written is answered as it stands, so a
-  second run declares the same restore. Each file's next opening consumes
-  it before its gate opens (`ARCHITECTURE.md` §6.9). Answers the restore
-  ids in `held/0`'s order, joined by commas: one id in the ordinary
-  release. `cyfr restore` runs it with the whole stack stopped, once every
-  part of the backup is back, as
+  restore id; a marker already written is answered as it stands. Each
+  file's next opening consumes it before its gate opens
+  (`ARCHITECTURE.md` §6.9). `cyfr restore` runs it with the whole stack
+  stopped, once every part of the backup is back, as
 
-      bin/cyfr eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())'
+      bin/cyfr eval 'Cyfr.Release.mark_restore()'
 
   and an operator who put a backup back by hand runs the same before the
-  first start. A missing file refuses before any file is marked, naming
-  it; a file a server holds refuses.
+  first start.
+
+  What it prints is the declaration's wire, read by `cyfr restore`
+  (`tests/fixtures/restore_barrier.json`): in `held/0`'s order, right
+  after each file is marked, one line `CYFR_RESTORE_ID=<CYFR id>:<restore
+  id>`; then `CYFR_RESTORE_DECLARED=<n>`, the number of those lines. A
+  machine that holds no CYFR prints `CYFR_RESTORE_DECLARED=0`: a declared
+  restore. A missing file refuses before any file is marked, naming it;
+  a file a server holds, or any failure after a file was marked, raises,
+  so `eval` exits non-zero with no `CYFR_RESTORE_DECLARED` line and the
+  restore stays undeclared.
   """
-  @spec mark_restore() :: String.t()
+  @spec mark_restore() :: :ok
   def mark_restore do
     load_app()
+    held = held()
 
-    case held() do
+    # Every file is there before any is marked, so a missing one declares
+    # nothing anywhere.
+    # arca:bypass-ok=B — whether each file exists, before any repo opens one.
+    case Enum.reject(held, &File.regular?(&1.database)) do
       [] ->
-        raise "No CYFR is held on this machine, so no restore was declared."
+        Enum.each(held, fn description ->
+          IO.puts(@restore_declared <> description.id <> ":" <> mark_restore(description))
+        end)
 
-      held ->
-        # Every file is there before any is marked, so a missing one
-        # declares nothing anywhere.
-        # arca:bypass-ok=B — whether each file exists, before any repo opens one.
-        case Enum.reject(held, &File.regular?(&1.database)) do
-          [] -> Enum.map_join(held, ",", &mark_restore/1)
-          [missing | _] -> raise refused(missing, :missing)
-        end
+        IO.puts(@restore_count <> Integer.to_string(length(held)))
+
+      [missing | _] ->
+        raise refused(missing, :missing)
     end
   end
 

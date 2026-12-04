@@ -46,7 +46,11 @@ import (
 // beside that file; the storage root as the service sees it, links kept as
 // links, without the database's files or the access engine's state, which
 // are left out by which file they are (device and inode), however a mount
-// spells their path.
+// spells their path. A hosting machine has no database of its own: each
+// of its CYFRs' databases, with whatever -wal and -shm lie beside it,
+// its storage and its secrets lie in its folder under the storage root
+// (cyfrs/<id>/), which the storage holds whole, or on S3 storage the
+// part cyfrsPart.
 
 // Each read through the stack ends when it has streamed nothing for
 // stackReadStall, and in any case at stackReadBackstop, the bound the
@@ -472,9 +476,12 @@ func parseStackEntry(record string) (stackEntry, bool) {
 // placeDatabase reads, before anything stops, where the SQLite database
 // the service opens is, its links resolved as the server resolves them
 // (placeThroughStack), and refuses one that is not there or not a regular
-// file.
+// file. A hosting machine has no database of its own to place.
 func (u *updater) placeDatabase() error {
 	c := u.config
+	if c.enterprise {
+		return nil
+	}
 	real, there, entry, err := u.placeThroughStack(u.ctx, c.dbPath)
 	switch {
 	case err != nil || !there:
@@ -532,7 +539,8 @@ func (u *updater) placeThroughStack(base context.Context, p string) (real string
 // identities of the database's files and of the access engine's state,
 // which no snapshot's storage holds and no restore's clear removes, by
 // which file they are (device and inode), however a mount spells their
-// paths.
+// paths. A hosting machine has no such database: its CYFRs' files are the
+// storage's own, and trio is empty.
 func (u *updater) storageEntries(base context.Context) (listing []stackEntry, trio map[string]stackEntry, left map[string]bool, err error) {
 	c := u.config
 	if c.storage == "local" {
@@ -541,11 +549,15 @@ func (u *updater) storageEntries(base context.Context) (listing []stackEntry, tr
 		}
 	}
 	left, trio = map[string]bool{}, map[string]stackEntry{}
-	near := listing
-	if c.storage != "local" || !underPath(c.dbReal, c.dataPath) {
+	var near []stackEntry
+	switch {
+	case c.enterprise:
+	case c.storage != "local" || !underPath(c.dbReal, c.dataPath):
 		if near, err = u.listThroughStack(base, path.Dir(c.dbReal), true); err != nil {
 			return nil, nil, nil, err
 		}
+	default:
+		near = listing
 	}
 	for _, e := range near {
 		if e.path == c.dbReal || e.path == c.dbReal+"-wal" || e.path == c.dbReal+"-shm" || slices.Contains(stagedNames(c.dbReal), e.path) {
@@ -566,7 +578,8 @@ func (u *updater) storageEntries(base context.Context) (listing []stackEntry, tr
 // readThroughStack writes what the snapshot holds of CYFR's storage into
 // the new snapshot directory dir, read through the stack, and answers the
 // parts it wrote: database and, when it holds anything, database-wal for
-// SQLite, then storage for local storage.
+// SQLite, but on a hosting machine (readDatabase), then storage for local
+// storage.
 func (u *updater) readThroughStack(dir string) ([]string, error) {
 	c := u.config
 	free := context.WithoutCancel(u.ctx)
@@ -575,36 +588,10 @@ func (u *updater) readThroughStack(dir string) ([]string, error) {
 		return nil, err
 	}
 	var parts []string
-	db, haveDB := trio[c.dbReal]
-	wal, haveWAL := trio[c.dbReal+"-wal"]
-	if !haveDB || db.kind != 'f' {
-		return nil, fmt.Errorf("the SQLite database %s is no longer a regular file", c.dbReal)
-	}
-	members := []string{rootRel(c.dbReal)}
-	switch {
-	case !haveWAL:
-		// No write-ahead log is there: none is the database's.
-	case wal.kind == 'f' && wal.size == 0:
-	case wal.kind == 'f' || wal.kind == 'l':
-		// A log reached through a link is read where it leads.
-		members = append(members, rootRel(c.dbReal+"-wal"))
-	default:
-		return nil, fmt.Errorf("the SQLite write-ahead log %s-wal is neither a file nor a link to one", c.dbReal)
-	}
-	w := &stackWriter{c: c, dir: dir, out: u.out}
-	args := append([]string{"--dereference", "--hard-dereference", "-C", "/", "-cf", "-", "--"}, members...)
-	if err := u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeDatabase(tar.NewReader(r)) }, "tar", args...); err != nil {
-		return nil, err
-	}
-	if !w.database {
-		return nil, fmt.Errorf("the stack's read of its storage holds no SQLite database at %s", c.dbReal)
-	}
-	parts = append(parts, "database")
-	if len(members) > 1 {
-		if !w.wal {
-			return nil, fmt.Errorf("the stack's read of its storage holds no write-ahead log at %s-wal, which is there", c.dbReal)
+	if !c.enterprise {
+		if parts, err = u.readDatabase(free, dir, trio); err != nil {
+			return nil, err
 		}
-		parts = append(parts, "database-wal")
 	}
 	if c.storage == "local" {
 		var list bytes.Buffer
@@ -638,41 +625,86 @@ func (u *updater) readThroughStack(dir string) ([]string, error) {
 	return parts, nil
 }
 
+// readDatabase writes an ordinary machine's SQLite database, and its
+// write-ahead log when it holds anything, into the new snapshot directory
+// dir, read through the stack from the files trio lists, and answers the
+// parts it wrote.
+func (u *updater) readDatabase(free context.Context, dir string, trio map[string]stackEntry) ([]string, error) {
+	c := u.config
+	var parts []string
+	db, haveDB := trio[c.dbReal]
+	wal, haveWAL := trio[c.dbReal+"-wal"]
+	if !haveDB || db.kind != 'f' {
+		return nil, fmt.Errorf("the SQLite database %s is no longer a regular file", c.dbReal)
+	}
+	members := []string{rootRel(c.dbReal)}
+	switch {
+	case !haveWAL:
+		// No write-ahead log is there: none is the database's.
+	case wal.kind == 'f' && wal.size == 0:
+	case wal.kind == 'f' || wal.kind == 'l':
+		// A log reached through a link is read where it leads.
+		members = append(members, rootRel(c.dbReal+"-wal"))
+	default:
+		return nil, fmt.Errorf("the SQLite write-ahead log %s-wal is neither a file nor a link to one", c.dbReal)
+	}
+	w := &stackWriter{c: c, dir: dir, out: u.out}
+	args := append([]string{"--dereference", "--hard-dereference", "-C", "/", "-cf", "-", "--"}, members...)
+	if err := u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeDatabase(tar.NewReader(r)) }, "tar", args...); err != nil {
+		return nil, err
+	}
+	if !w.database {
+		return nil, fmt.Errorf("the stack's read of its storage holds no SQLite database at %s", c.dbReal)
+	}
+	parts = append(parts, "database")
+	if len(members) > 1 {
+		if !w.wal {
+			return nil, fmt.Errorf("the stack's read of its storage holds no write-ahead log at %s-wal, which is there", c.dbReal)
+		}
+		parts = append(parts, "database-wal")
+	}
+	return parts, nil
+}
+
 // hostPart is the snapshot's copy of the host's state on S3 storage
 // (stackConfig.hostState), which on local storage the storage root holds.
 const hostPart = "host"
 
-// readHostState writes the host's state into the new snapshot directory
-// dir as hostPart, read through the stack as the storage root is: empty
-// where the folder is not there, as the folders programs keep are where
-// their mount is not (readHomes), and refused where it is no directory.
-func (u *updater) readHostState(dir string) error {
+// readFolder writes the folder at the container path folder into the new
+// snapshot directory dir as part, read through the stack as the storage
+// root is (what names it in what it says): the host's state (hostPart),
+// or a hosting machine's CYFRs on S3 storage (cyfrsPart), each CYFR's
+// database with whatever -wal and -shm lie beside it, read together. The
+// part is empty where the folder is not there, as the folders programs
+// keep are where their mount is not (readHomes), and refused where it is
+// no directory.
+func (u *updater) readFolder(dir, part, folder, what string) error {
 	c := u.config
 	free := context.WithoutCancel(u.ctx)
-	if err := os.Mkdir(filepath.Join(dir, hostPart), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, part), 0700); err != nil {
 		return err
 	}
-	near, err := u.listThroughStack(free, path.Dir(c.hostState), true)
+	near, err := u.listThroughStack(free, path.Dir(folder), true)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(near, func(e stackEntry) bool { return e.path == c.hostState })
+	i := slices.IndexFunc(near, func(e stackEntry) bool { return e.path == folder })
 	switch {
 	case i < 0:
 		return nil
 	case near[i].kind != 'd':
-		return fmt.Errorf("the host's state %s is not a directory", c.hostState)
+		return fmt.Errorf("%s %s is not a directory", what, folder)
 	}
-	root, err := os.OpenRoot(filepath.Join(dir, hostPart))
+	root, err := os.OpenRoot(filepath.Join(dir, part))
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	w := &stackWriter{c: c, dir: dir, out: u.out, root: c.hostState, storage: root, made: map[string]bool{".": true}}
+	w := &stackWriter{c: c, dir: dir, out: u.out, root: folder, storage: root, made: map[string]bool{".": true}}
 	err = u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeStorage(tar.NewReader(r)) },
-		"tar", "--hard-dereference", "-C", "/", "-cf", "-", "--", rootRel(c.hostState))
+		"tar", "--hard-dereference", "-C", "/", "-cf", "-", "--", rootRel(folder))
 	if err == nil && !w.rootSeen {
-		err = fmt.Errorf("the stack's read of the host's state holds no folder at %s", c.hostState)
+		err = fmt.Errorf("the stack's read of %s holds no folder at %s", what, folder)
 	}
 	return err
 }

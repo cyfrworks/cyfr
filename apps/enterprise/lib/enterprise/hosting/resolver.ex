@@ -81,7 +81,11 @@ defmodule Enterprise.Hosting.Resolver do
   does not exist yet and a `removing` row whose database is gone. Any
   other row whose database is missing, or whose description cannot be
   built, raises naming its id, so the offline command refuses and changes
-  nothing. No index file holds no CYFR.
+  nothing. One whose secrets do not read, a `failed` row's among them,
+  raises the sentence that names the CYFR, its secrets folder and what to
+  do (`unreadable_secrets/3`): that CYFR holds the machine's backup,
+  update and restore until it is mended or removed, which reads no
+  secret. No index file holds no CYFR.
   """
   @impl true
   def held do
@@ -127,9 +131,24 @@ defmodule Enterprise.Hosting.Resolver do
           {:ok, description} ->
             [description]
 
+          {:error, {field, sentence}} when field in [:keyring, :setup_token] ->
+            raise unreadable_secrets(id, field, sentence)
+
           {:error, {field, sentence}} ->
             raise "the hosted CYFR #{id}'s description cannot be built: #{field}: #{sentence}"
         end
     end
+  end
+
+  # The refusal of a CYFR whose secrets do not read, held by `cyfr backup`,
+  # `cyfr update` and `cyfr restore` alike, which show it as their own:
+  # the field and the reader's sentence, which names a file and never a
+  # value.
+  defp unreadable_secrets(id, field, sentence) do
+    "The hosted CYFR #{id}'s secrets at #{Layout.places(id).secrets} do not read " <>
+      "(#{field}: #{sentence}), so this machine's CYFRs cannot be listed for a backup, " <>
+      "an update or a restore; nothing was changed. Put that folder back from a backup, " <>
+      "or remove the CYFR with Enterprise.Hosting.Operator.remove(\"#{id}\") while the " <>
+      "stack runs, then run this again."
   end
 end

@@ -778,7 +778,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/release-boot-test.sh", ~w(versions)}
     ],
     "restore_barrier.json" => [
-      {"apps/codex/cmd/restore_test.go", ~w(barred_exit declare_expr declared_prefix name)},
+      {"apps/codex/cmd/restore_test.go",
+       ~w(barred_exit declare_expr declared_prefix count_prefix id_pattern outputs name)},
+      {"apps/cyfr/test/cyfr/release_test.exs",
+       ~w(declare_expr declared_prefix count_prefix id_pattern)},
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(name)},
       {"tests/compose-proof/run.sh", ~w()},
       {"tests/pairing-proof/run.sh", ~w()}

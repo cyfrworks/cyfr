@@ -111,7 +111,8 @@ answer_ask() {
       [[ "$cell" =~ ^[xy]$ ]] || fail "no CYFR named '$cell'"
       barrier() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$ROOT/tests/fixtures/restore_barrier.json" "$1"; }
       server_stop "$WORK/$cell"
-      declared="$(cell_cyfr "$WORK/$cell" eval "$(barrier declare_expr)" | sed -n "s/^$(barrier declared_prefix)//p" | tail -1)"
+      # The CYFR's one line, `<CYFR id>:<restore id>`, read for its restore id.
+      declared="$(cell_cyfr "$WORK/$cell" eval "$(barrier declare_expr)" | sed -n "s/^$(barrier declared_prefix)[A-Za-z0-9_-]*://p" | tail -1)"
       identity_start "$WORK/$cell"
       ANSWER="$(python3 -c 'import json, sys; print(json.dumps({"declared": sys.argv[1]}))' "$declared")"
       ;;

@@ -1,7 +1,122 @@
 {
   "barred_exit": 78,
-  "comment": "The restore's bar, one definition for every side that spells it. `cyfr restore` (apps/codex/cmd/restore.go) sets `name` in the project's .env, which the cyfr service takes as its environment (env_file), from before the first part of a snapshot lands until the restore is declared, and sets it empty in the one-off container of each offline eval it runs; docker-entrypoint.sh refuses to run anything while it is non-empty, exiting `barred_exit`; the server's settings roster declares it as a name the CLI and the entrypoint own (Cyfr.Platform.Settings.Roster.foreign/0), so a boot whose environment carries it empty is not refused. `declare_expr` is the `bin/cyfr eval` expression that declares the restore in the restored database, printing one line that begins `declared_prefix` and carries the restore's id. apps/codex/cmd/restore_test.go, apps/cyfr/test/cyfr/platform_settings_roster_test.exs and tests/compose-proof/run.sh --case restore (on the built image) each hold their side to this file.",
-  "declare_expr": "IO.puts(\"CYFR_RESTORE_ID=\" <> Cyfr.Release.mark_restore())",
+  "comment": "The restore's bar and its declaration, one definition for every side that spells them. `cyfr restore` (apps/codex/cmd/restore.go) sets `name` in the project's .env, which the cyfr service takes as its environment (env_file), from before the first part of a snapshot lands until the restore is declared, and sets it empty in the one-off container of each offline eval it runs; docker-entrypoint.sh refuses to run anything while it is non-empty, exiting `barred_exit`; the server's settings roster declares it as a name the CLI and the entrypoint own (Cyfr.Platform.Settings.Roster.foreign/0), so a boot whose environment carries it empty is not refused. `declare_expr` is the `bin/cyfr eval` expression that declares the restore in every CYFR the machine holds (Cyfr.Release.mark_restore/0), which prints, in the order it marks them, one line `declared_prefix<CYFR id>:<restore id>` right after each mark, each id matching `id_pattern` and the CYFR ids distinct, then one line `count_prefix<n>`, n the number of those lines (0 for a machine that holds none). Other lines may lie among them. `outputs` are eval outputs as `cyfr restore` reads them: each `accepted` one declares `declared` ([CYFR id, restore id] pairs, in order); each `refused` one is an undeclared restore, which keeps the bar. apps/codex/cmd/restore_test.go, apps/cyfr/test/cyfr/release_test.exs, apps/cyfr/test/cyfr/platform_settings_roster_test.exs, tests/compose-proof/run.sh --case restore (on the built image) and tests/pairing-proof/run.sh each hold their side to this file.",
+  "count_prefix": "CYFR_RESTORE_DECLARED=",
+  "declare_expr": "Cyfr.Release.mark_restore()",
   "declared_prefix": "CYFR_RESTORE_ID=",
-  "name": "CYFR_RESTORE_INCOMPLETE"
+  "id_pattern": "^[A-Za-z0-9_-]+$",
+  "name": "CYFR_RESTORE_INCOMPLETE",
+  "outputs": {
+    "accepted": [
+      {
+        "declared": [
+          [
+            "scenarioscenario",
+            "rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e"
+          ]
+        ],
+        "output": "CYFR_RESTORE_ID=scenarioscenario:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "one CYFR, the ordinary release's"
+      },
+      {
+        "declared": [
+          [
+            "aaaaaaaaaaaaaaaa",
+            "rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e"
+          ],
+          [
+            "bbbbbbbbbbbbbbbb",
+            "rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9f"
+          ]
+        ],
+        "output": "starting the repo\nCYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\n14:02:11.120 [info] repo stopped\nCYFR_RESTORE_ID=bbbbbbbbbbbbbbbb:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9f\nCYFR_RESTORE_DECLARED=2\n",
+        "why": "two CYFRs, a line of the release's own among them"
+      },
+      {
+        "declared": [],
+        "output": "CYFR_RESTORE_DECLARED=0\n",
+        "why": "a machine that holds no CYFR"
+      },
+      {
+        "declared": [
+          [
+            "aaaaaaaaaaaaaaaa",
+            "rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e"
+          ]
+        ],
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\r\nCYFR_RESTORE_DECLARED=1\r\n",
+        "why": "a carriage return at a line's end"
+      }
+    ],
+    "refused": [
+      {
+        "output": "** (UndefinedFunctionError) function Cyfr.Release.mark_restore/0 is undefined\n",
+        "why": "no line at all"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\n",
+        "why": "A marked and no count: the run failed after A's mark"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_DECLARED=2\n",
+        "why": "a count above the lines"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_ID=bbbbbbbbbbbbbbbb:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9f\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "a count below the lines"
+      },
+      {
+        "output": "CYFR_RESTORE_DECLARED=0\nCYFR_RESTORE_DECLARED=0\n",
+        "why": "two counts"
+      },
+      {
+        "output": "CYFR_RESTORE_DECLARED=0\nCYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\n",
+        "why": "a declaration after the count"
+      },
+      {
+        "output": "CYFR_RESTORE_DECLARED=one\n",
+        "why": "a count that is no number"
+      },
+      {
+        "output": "CYFR_RESTORE_DECLARED=+0\n",
+        "why": "a count with a sign"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_DECLARED=01\n",
+        "why": "a count with a leading zero"
+      },
+      {
+        "output": "CYFR_RESTORE_DECLARED=\n",
+        "why": "a count that is empty"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "one id alone, the form before the CYFR's id"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e,bbbbbbbbbbbbbbbb:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9f\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "ids joined by commas"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "an empty restore id"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "an empty CYFR id"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst a\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "a restore id that does not read"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e:x\nCYFR_RESTORE_DECLARED=1\n",
+        "why": "a third field"
+      },
+      {
+        "output": "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e\nCYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9f\nCYFR_RESTORE_DECLARED=2\n",
+        "why": "one CYFR declared twice"
+      }
+    ]
+  }
 }
