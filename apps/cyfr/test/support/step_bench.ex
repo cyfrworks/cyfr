@@ -244,7 +244,9 @@ defmodule Cyfr.Test.StepBench do
   end
 
   # One checkout of the suite's CYFR's pool, shared with every process the
-  # run starts, and this process entered into that CYFR for the run.
+  # run starts, and this process entered into that CYFR for the run. The
+  # run's requests start a fill of the athanor in the background, which
+  # writes through this checkout: it ends before the checkout goes back.
   defp with_sandbox(fun) do
     instance = Arca.Test.SuiteBoot.instance()
     {:ok, pool} = Arca.Instance.pool(instance)
@@ -261,7 +263,10 @@ defmodule Cyfr.Test.StepBench do
     try do
       fun.()
     after
-      if owned?, do: Ecto.Adapters.SQL.Sandbox.checkin(pool)
+      if owned? do
+        :ok = Cyfr.Test.Fill.ended!(self())
+        Ecto.Adapters.SQL.Sandbox.checkin(pool)
+      end
     end
   end
 
