@@ -1713,6 +1713,9 @@ def main():
                     done = True
             if done:
                 break
+        # The cast goes on beside the response, so the last read may end inside a frame still arriving, which the
+        # reader holds back: the output the host has read whole ends before it.
+        del poured[len(poured) - len(scan.buf):]
         starts = [i for i in range(len(poured)) if poured[i:i + len(START)] == START]
         kinds = {}
         for at in starts:
