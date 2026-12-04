@@ -1051,7 +1051,9 @@ defmodule Opus.FeedsTest do
         "reference" => @reference,
         "function" => "api#quote",
         "args" => %{"symbol" => String.upcase(name)},
-        "interval_minutes" => 5,
+        # The longest interval a feed takes: its mark comes once an hour
+        # (`clear_of_mark!/0`).
+        "interval_minutes" => 60,
         "result_shape" => result_shape,
         "actions" => [%{"name" => "refresh", "label" => "Refresh", "kind" => "refresh"}]
       })
@@ -1090,14 +1092,12 @@ defmodule Opus.FeedsTest do
   end
 
   defp create_schedule(ctx, name) do
-    clear_of_mark!()
-
     {:ok, schedule} =
       CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         name: name,
-        cron_expression: "0 * * * *",
+        cron_expression: Cyfr.Test.Cron.hourly_away(),
         reference: @pinned,
         resolved_reference: @pinned,
         profile_id: @profile_id,
@@ -1110,14 +1110,16 @@ defmodule Opus.FeedsTest do
     schedule
   end
 
-  # A feed's interval is five minutes, a schedule's an hour, and the
-  # scheduler runs on the real clock: one made just before a five-minute
-  # mark is due again at that mark, and a case reading its one occurrence
-  # meets two. One made within `@mark_clear_ms` of a mark waits it out:
-  # that is above a case's span from its bind to its last read, its waits
-  # each bounded at two seconds and three at most in one case.
-  @mark_ms 300_000
-  @mark_clear_ms 10_000
+  # A feed's times are on the clock's grid, an hour apart for the test
+  # feed, and the scheduler runs on the real clock: a feed bound just
+  # before the hour is due again at the hour, and a case reading its one
+  # occurrence meets two. A bind within `@mark_clear_ms` of the hour waits
+  # it out. That is the longest span from a bind to a case's last
+  # assertion, read from the case's own bounds: "runs through the
+  # scheduler at once", two `wait_until` of 2 s, two `assert_receive` of
+  # 10 s, one of 100 ms and one more `wait_until`, 26.1 s.
+  @mark_ms 3_600_000
+  @mark_clear_ms 26_200
 
   defp clear_of_mark! do
     left = @mark_ms - rem(System.os_time(:millisecond), @mark_ms)
