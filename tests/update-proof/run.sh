@@ -660,7 +660,7 @@ mkdir -p "$RELEASES/$NEW_VERSION"
   >"$PROOF/logs/scaffold-new.log" 2>&1 || fail "the new release's scaffold did not build: $(tail -n 20 "$PROOF/logs/scaffold-new.log")"
 schema="$(release_schema "ghcr.io/cyfrworks/cyfr:$NEW_VERSION")" || exit 1
 [ "$schema" = "$(schema_of "$ROOT" HEAD)" ] || fail "the new release's image answers the schema $schema, not this tree's $(schema_of "$ROOT" HEAD)"
-release_manifest "$RELEASES/$NEW_VERSION" "$NEW_VERSION" "$NEW_DIGEST" "$NEW_LOCUS_DIGEST" \
+release_manifest "$RELEASES/$NEW_VERSION" "$NEW_VERSION" "$NEW_DIGEST" "$NO_ENTERPRISE_IMAGE" "$NEW_LOCUS_DIGEST" \
   "$(pinned_digest caddy "$ROOT/docker-compose.yml")" "$(pinned_digest tailscale/tailscale "$ROOT/docker-compose.yml")" "$schema"
 release_cli "$ROOT/apps/codex" "$NEW_VERSION" "$RELEASES" "$NEW_CYFR"
 printf '%s\n' "ghcr.io/cyfrworks/cyfr@$NEW_DIGEST" "ghcr.io/cyfrworks/cyfr-locus@$NEW_LOCUS_DIGEST" >"$PROOF/candidate-pulls"

@@ -2747,7 +2747,7 @@ DOCKERFILE
   fi
   caddy="$(pinned_digest caddy "$ROOT/docker-compose.yml")"
   tailscale="$(pinned_digest tailscale/tailscale "$ROOT/docker-compose.yml")"
-  release_manifest "$RELEASES/$NEW_VERSION" "$NEW_VERSION" "$NEW_DIGEST" "$LOCUS_DIGEST" "$caddy" "$tailscale" "$schema"
+  release_manifest "$RELEASES/$NEW_VERSION" "$NEW_VERSION" "$NEW_DIGEST" "$NO_ENTERPRISE_IMAGE" "$LOCUS_DIGEST" "$caddy" "$tailscale" "$schema"
   ok "old $OLD_VERSION (${OLD_DIGEST:7:12}), new $NEW_VERSION (${NEW_DIGEST:7:12}), Locus ${LOCUS_DIGEST:7:12}, schema ${schema:0:12}"
 
   release_cli "$ROOT/apps/codex" "$NEW_VERSION" "$RELEASES" "$NEW_CYFR"
