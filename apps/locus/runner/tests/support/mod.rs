@@ -1434,7 +1434,8 @@ pub fn resident_kib(pid: u32) -> u64 {
 pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
     use std::os::unix::fs::FileExt as _;
     // SAFETY: sysconf reads a constant of the system.
-    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("the page size");
+    let page =
+        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("the page size");
     let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).expect("the maps");
     let memory = std::fs::File::open(format!("/proc/{pid}/mem")).expect("the memory");
     let mut found = vec![0; needles.len()];
