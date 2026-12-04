@@ -4402,4 +4402,626 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute has_element?(again, @rows)
     end
   end
+
+  describe "a card in the chat" do
+    @canvas "t:alice.board:1.2.0"
+
+    # Cards Aqua puts in `thread` under a turn of its own, which then ends:
+    # each entry's id and key as `Arca.Cards.put/3` answers them.
+    defp aqua_cards!(here, thread, entries) do
+      actor = Sanctum.Context.actor(here)
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, thread.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "aqua", requested_by: here.user_id, origin: :interactive}
+        })
+
+      {:ok, results} = Arca.Cards.put(actor, turn.id, %{fence: turn.fence, cards: entries})
+
+      {:ok, _} =
+        Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1,
+          fence: turn.fence
+        })
+
+      results
+    end
+
+    # The card `id` as `thread` reads it now.
+    defp card_now(here, thread, id) do
+      {:ok, %{cards: cards}} = Arca.Cards.read(Sanctum.Context.actor(here), thread.id)
+      Enum.find_value(cards, fn %{card: card} -> card.id == id && card end)
+    end
+
+    # The person's acts on cards in `thread`: their posts that carry one.
+    defp acts(here, thread) do
+      for m <- Threads.messages(Sanctum.Context.actor(here), thread.id),
+          m.kind == "text",
+          %{"card" => act} <- [Threads.payload(m)],
+          do: Map.put(m, :act, act)
+    end
+
+    defp card_el(id, part), do: ~s([id$="-card-#{id}-#{part}"])
+    defp reply_el(id), do: ~s([id*="-card-#{id}-reply-"])
+    defp opened_el(id), do: ~s([id$="-opened-#{id}"])
+    defp opened_el(id, part), do: ~s([id$="-opened-#{id}-#{part}"])
+
+    defp heard(pane, athanor, thread) do
+      send(pane.pid, %Cyfr.Bus.ThreadEvent{
+        athanor_id: athanor.id,
+        thread_id: thread.id,
+        kind: :turn_finished,
+        data: %{}
+      })
+
+      render(pane)
+    end
+
+    defp day!(here, offset) do
+      {:ok, today} = Aqua.Day.current(here)
+      {:ok, day} = Threads.daily(Sanctum.Context.actor(here), Date.add(today.day, offset))
+      day
+    end
+
+    setup %{athanor: athanor} do
+      Sanctum.TestContext.ready!(athanor.id)
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      :ok
+    end
+
+    test "a waiting card draws its choices; a press sends the question's identity and " <>
+           "writes the person's answer",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      [%{id: id}] =
+        aqua_cards!(here, today, [
+          %{
+            "title" => "Ship it?",
+            "kind" => "question",
+            "asks" => "one",
+            "choices" => ["Yes", "No"]
+          }
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      question = card_now(here, today, id).question
+      assert has_element?(pane, card_el(id, "title"), "Ship it?")
+      assert has_element?(pane, card_el(id, "choice-1"), "No")
+
+      pane |> element(card_el(id, "choice-1")) |> render_click()
+
+      [answer] = acts(here, today)
+      assert answer.sent_by == "person" and answer.author == here.user_id
+      assert answer.card_id == id
+
+      assert %{"act" => "answer", "question" => ^question, "picked" => [1], "labels" => ["No"]} =
+               answer.act
+
+      assert has_element?(pane, ~s([id$="-m-#{answer.id}"]), "You chose «No»")
+      assert has_element?(pane, card_el(id, "answer"), "Chose «No»")
+      refute has_element?(pane, card_el(id, "choice-0"))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a press of a question whose choices changed while it was drawn is refused, and " <>
+           "the card is drawn as it now reads",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      [%{id: id, key: key}] =
+        aqua_cards!(here, today, [
+          %{"title" => "Ship it?", "asks" => "one", "choices" => ["Yes", "No"]}
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      stale = pane |> element(card_el(id, "choice-0")) |> render() |> press_of()
+
+      aqua_cards!(here, today, [%{"card" => key, "choices" => ["Monday", "Friday"]}])
+      assert has_element?(pane, card_el(id, "choice-0"), "Yes")
+
+      html = render_click(pane, "card_press", %{"press" => stale})
+      assert html =~ "question changed"
+      assert acts(here, today) == []
+      assert has_element?(pane, card_el(id, "choice-0"), "Monday")
+      assert card_now(here, today, id).waits
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a card that asks many sends two picks in one answer; typed words answer a card " <>
+           "that asks words",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      [%{id: many}, %{id: words}] =
+        aqua_cards!(here, today, [
+          %{"title" => "Which days?", "asks" => "many", "choices" => ["Mon", "Tue", "Wed"]},
+          %{"title" => "Why?", "asks" => "words"}
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      refute has_element?(pane, ~s([id*="-card-#{words}-pick-"]))
+
+      pane
+      |> form(reply_el(many), %{"picked" => ["0", "2"], "words" => ""})
+      |> render_submit()
+
+      pane |> form(reply_el(words), %{"words" => "  Because.  "}) |> render_submit()
+
+      assert [%{act: picked}, %{act: said}] = acts(here, today)
+      assert %{"picked" => [0, 2], "labels" => ["Mon", "Wed"]} = picked
+      refute Map.has_key?(picked, "words")
+      assert %{"picked" => [], "words" => "Because."} = said
+      assert has_element?(pane, card_el(many, "answer"), "Chose «Mon», «Wed»")
+      assert has_element?(pane, card_el(words, "answer"), "Because.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Aqua's change is one line read apart from the posts' window",
+         %{conn: conn, athanor: athanor, here: here, thread: thread} do
+      actor = Sanctum.Context.actor(here)
+      [%{id: id, key: key}] = aqua_cards!(here, thread, [%{"title" => "Plan"}])
+
+      for n <- 1..499 do
+        {:ok, _} =
+          Threads.append(actor, thread.id, %{
+            author: here.user_id,
+            sent_by: "person",
+            content: "post #{n}"
+          })
+      end
+
+      aqua_cards!(here, thread, [%{"card" => key, "text" => "Steps", "mark" => "done"}])
+      [change] = for m <- Threads.messages(actor, thread.id), m.card_id == id, do: m
+
+      pane = open_pane(conn, athanor, thread)
+      assert has_element?(pane, ~s([id$="-change-#{change.id}"]), "Aqua changed C")
+      assert has_element?(pane, ~s([id$="-change-#{change.id}"]), "«Plan»: text, marked done")
+      # The window's 500 posts are this case's 499 and the line of its
+      # second turn; its oldest is still drawn: no card row took its place.
+      assert render(pane) =~ "post 1<"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a group and the five cards made with it draw as one block; a card hidden by a " <>
+           "dismissed group draws no buttons",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      members =
+        for n <- 1..5,
+            do: %{"title" => "Task #{n}", "kind" => "task", "inside" => "g"}
+
+      members =
+        List.update_at(members, 4, &Map.merge(&1, %{"asks" => "one", "choices" => ["A", "B"]}))
+
+      [%{id: group} | made] =
+        aqua_cards!(here, today, [
+          %{"as" => "g", "title" => "Release", "kind" => "group"} | members
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      assert has_element?(pane, card_el(group, "count"), "0 of 5 tasks done")
+
+      for %{id: id} <- made do
+        assert has_element?(pane, card_el(group, "member-#{id}"))
+        refute has_element?(pane, ~s([id$="-m-#{id}"] [data-card]))
+      end
+
+      asking = List.last(made).id
+      assert has_element?(pane, card_el(group, "member-#{asking}-choice-0"))
+
+      pane |> element(card_el(group, "dismiss")) |> render_click()
+      assert card_now(here, today, group).stands == "dismissed"
+      assert card_now(here, today, asking).hidden
+      refute has_element?(pane, card_el(group, "member-#{asking}-choice-0"))
+      refute has_element?(pane, card_el(group, "member-#{asking}-edit-open"))
+      refute has_element?(pane, card_el(group, "member-#{asking}-dismiss"))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Dismiss writes the dismissal, and the card's row reads dismissed",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id}] = aqua_cards!(here, today, [%{"title" => "Old idea"}])
+      pane = open_pane(conn, athanor, today)
+
+      pane |> element(card_el(id, "dismiss")) |> render_click()
+
+      [%{act: %{"act" => "dismiss"}} = dismissal] = acts(here, today)
+      assert %{stands: "dismissed", closed_by: closed_by} = card_now(here, today, id)
+      assert closed_by == dismissal.id
+      assert Arca.Repo.get!(Arca.Schemas.Message, id).resolved_by == dismissal.id
+      assert has_element?(pane, card_el(id, "stands"), "Dismissed")
+      assert has_element?(pane, ~s([id$="-m-#{dismissal.id}"]), "You dismissed «Old idea»")
+      refute has_element?(pane, card_el(id, "edit-open"))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Edit opens the title and the text and Save sends a change of the fields that " <>
+           "differ; the card reads the new words and the person's change is one line",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      [%{id: id}] =
+        aqua_cards!(here, today, [%{"title" => "Draft", "text" => "one", "params" => %{"x" => 1}}])
+
+      pane = open_pane(conn, athanor, today)
+
+      pane |> element(card_el(id, "edit-open")) |> render_click()
+      assert has_element?(pane, card_el(id, "edit-title") <> ~s([value="Draft"]))
+      assert has_element?(pane, card_el(id, "edit-text"), "one")
+      # The pane edits no params.
+      refute has_element?(pane, card_el(id, "edit") <> ~s( [name*="params"]))
+
+      pane
+      |> form(card_el(id, "edit"), %{"title" => "Final", "text" => "one\ntwo"})
+      |> render_submit()
+
+      [%{act: change} = row] = acts(here, today)
+      assert change == %{"act" => "change", "set" => %{"title" => "Final", "text" => "one\ntwo"}}
+
+      assert %{fields: %{"title" => "Final", "text" => "one\ntwo", "params" => %{"x" => 1}}} =
+               card_now(here, today, id)
+
+      assert has_element?(pane, card_el(id, "title"), "Final")
+      assert pane |> element(card_el(id, "text")) |> render() =~ "one\ntwo"
+      refute has_element?(pane, card_el(id, "edit"))
+
+      line = pane |> element(~s([id$="-m-#{row.id}"])) |> render()
+      assert line =~ "You changed «Draft»"
+      assert line =~ "Title: Final"
+      assert line =~ "Text: one\ntwo"
+
+      # Only what differs is sent: the title alone, unchanged text left out.
+      pane |> element(card_el(id, "edit-open")) |> render_click()
+      pane |> form(card_el(id, "edit"), %{"title" => "Final 2"}) |> render_submit()
+      assert [_, %{act: %{"set" => %{"title" => "Final 2"} = set}}] = acts(here, today)
+      assert map_size(set) == 1
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an edit saved after Aqua changed the same text stands as the newest",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id, key: key}] = aqua_cards!(here, today, [%{"title" => "Draft", "text" => "one"}])
+      pane = open_pane(conn, athanor, today)
+      pane |> element(card_el(id, "edit-open")) |> render_click()
+
+      aqua_cards!(here, today, [%{"card" => key, "text" => "Aqua's"}])
+      pane |> form(card_el(id, "edit"), %{"text" => "Mine"}) |> render_submit()
+
+      assert card_now(here, today, id).fields["text"] == "Mine"
+      assert has_element?(pane, card_el(id, "text"), "Mine")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Edit is not offered on a dismissed, a hidden or a closed card",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      [%{id: group}, %{id: inside}, %{id: done}, %{id: open}] =
+        aqua_cards!(here, today, [
+          %{"as" => "g", "title" => "Group", "kind" => "group"},
+          %{"title" => "Inside", "inside" => "g"},
+          %{"title" => "Done", "mark" => "done"},
+          %{"title" => "Open"}
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      pane |> element(card_el(group, "dismiss")) |> render_click()
+
+      refute has_element?(pane, card_el(group, "edit-open"))
+      refute has_element?(pane, card_el(group, "member-#{inside}-edit-open"))
+      refute has_element?(pane, card_el(done, "edit-open"))
+      assert has_element?(pane, card_el(open, "edit-open"))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a canvas's acts draw no line, and the cards they changed read the new way on the " <>
+           "pane's next read",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      actor = Sanctum.Context.actor(here)
+      [%{id: id}] = aqua_cards!(here, today, [%{"title" => "Score"}])
+      pane = open_pane(conn, athanor, today)
+
+      {:ok, %{rows: [act]}} =
+        Arca.Cards.send(actor, today.id, %{
+          frame: today.id,
+          canvas: @canvas,
+          acts: [%{"card" => id, "act" => "change", "set" => %{"title" => "Score: 3"}}],
+          person_id: here.user_id,
+          origin: :interactive
+        })
+
+      heard(pane, athanor, today)
+      assert has_element?(pane, card_el(id, "title"), "Score: 3")
+      refute has_element?(pane, ~s([id$="-#{act.id}"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a canvas's message draws once, labelled with the canvas, from the acts of its " <>
+           "payload, each field by itself and a long value cut with its whole size",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      long = String.duplicate("é", 600)
+      params = %{"column" => "doing", "notes" => String.duplicate("n", 1100)}
+
+      acts = [
+        %{
+          "card" => "msg_a",
+          "key" => "C1",
+          "title" => "Plan",
+          "act" => "change",
+          "set" => %{"text" => "line one\nline two", "params" => %{"column" => "done"}},
+          "canvas" => @canvas
+        },
+        %{
+          "card" => "msg_b",
+          "key" => "C2",
+          "title" => "Notes",
+          "act" => "change",
+          "set" => %{"text" => long, "params" => params},
+          "canvas" => @canvas
+        }
+      ]
+
+      {:ok, message} =
+        Threads.append(Sanctum.Context.actor(here), today.id, %{
+          author: Prima.Author.system(),
+          sent_by: Prima.Author.system(),
+          content: "From board: Card C1 «Plan»: changed it",
+          payload: %{"card_send" => %{"acts" => acts}}
+        })
+
+      pane = open_pane(conn, athanor, today)
+      drawn = ~s([id$="-msg-#{message.id}"])
+      assert has_element?(pane, drawn, "From board")
+      refute has_element?(pane, drawn, "Card C1 «Plan»: changed it")
+
+      assert pane |> element(drawn <> ~s( [id$="-act-0-text"])) |> render() =~
+               "line one\nline two"
+
+      assert has_element?(pane, drawn <> ~s( [id$="-act-0-params"]), ~s("column": "done"))
+      refute has_element?(pane, drawn <> ~s( [id$="-act-0-title"]))
+      # One canvas: the heading alone names it.
+      refute has_element?(pane, drawn <> ~s( [id$="-act-0-canvas"]))
+
+      text = pane |> element(drawn <> ~s( [id$="-act-1-text"])) |> render()
+      assert text =~ "cut, 1200 bytes in all"
+      assert text =~ String.duplicate("é", 512)
+      refute text =~ String.duplicate("é", 513)
+
+      params_html = pane |> element(drawn <> ~s( [id$="-act-1-params"])) |> render()
+      whole = byte_size(PrismWeb.DisplayHelpers.format_json(Jason.encode!(params)))
+      assert params_html =~ "cut, #{whole} bytes in all"
+      assert [_one] = Regex.scan(~r/From board/, render(pane))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the same Save sent twice writes one change of the person's",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id}] = aqua_cards!(here, today, [%{"title" => "Draft", "text" => "one"}])
+      pane = open_pane(conn, athanor, today)
+      pane |> element(card_el(id, "edit-open")) |> render_click()
+
+      save = %{"card" => id, "title" => "Final", "text" => "one"}
+      render_submit(pane, "card_save", save)
+      render_submit(pane, "card_save", save)
+
+      assert [%{act: %{"set" => %{"title" => "Final"}}}] = acts(here, today)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a Save measures the edit against the card as Edit opened it: a text Aqua changed " <>
+           "meanwhile and the person left alone is not sent",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id, key: key}] = aqua_cards!(here, today, [%{"title" => "Draft", "text" => "one"}])
+      pane = open_pane(conn, athanor, today)
+      pane |> element(card_el(id, "edit-open")) |> render_click()
+
+      aqua_cards!(here, today, [%{"card" => key, "text" => "Aqua's"}])
+      heard(pane, athanor, today)
+
+      # The browser keeps the text the person saw in the field they left
+      # alone, whatever the read drew meanwhile.
+      pane |> form(card_el(id, "edit"), %{"title" => "New", "text" => "one"}) |> render_submit()
+
+      assert [%{act: %{"set" => set}}] = acts(here, today)
+      assert set == %{"title" => "New"}
+      assert %{"title" => "New", "text" => "Aqua's"} = card_now(here, today, id).fields
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "words typed under a question that changed are not sent as an answer to the new one",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id, key: key}] = aqua_cards!(here, today, [%{"title" => "Why?", "asks" => "words"}])
+      pane = open_pane(conn, athanor, today)
+      asked = card_now(here, today, id).question
+      [_, typed_in] = Regex.run(~r/id="([^"]*-card-#{id}-reply[^"]*)"/, render(pane))
+
+      aqua_cards!(here, today, [%{"card" => key, "title" => "Why now?"}])
+      heard(pane, athanor, today)
+
+      # The form the words were typed in is gone, so the browser cannot
+      # send them under the new question; sent as that form held them,
+      # they are refused.
+      refute has_element?(pane, "#" <> typed_in)
+      render_submit(pane, "card_answer", %{"card" => id, "question" => asked, "words" => "typed"})
+
+      assert acts(here, today) == []
+      assert card_now(here, today, id).waits
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a card inside a group of another day inside a group drawn here is drawn once",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      yesterday = day!(here, -1)
+      [%{id: middle}] = aqua_cards!(here, yesterday, [%{"title" => "B", "kind" => "group"}])
+      named = Prima.Card.key(seq_of(middle), yesterday.day)
+
+      [%{id: outer}, _moved, %{id: inner}] =
+        aqua_cards!(here, today, [
+          %{"as" => "a", "title" => "A", "kind" => "group"},
+          %{"card" => named, "inside" => "a"},
+          %{"title" => "C", "inside" => named}
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      html = render(pane)
+      assert has_element?(pane, card_el(outer, "member-#{middle}-member-#{inner}"))
+      assert [_once] = Regex.scan(~r/data-card="#{inner}"/, html)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a post and a card written after it before the pane hears of the post draw in the " <>
+           "order a reopened pane draws them",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      pane = open_pane(conn, athanor, today)
+
+      :sys.suspend(pane.pid)
+
+      {:ok, post} =
+        Aqua.Tape.append(here, today.id, %{
+          author: here.user_id,
+          sent_by: "person",
+          kind: "text",
+          content: "first"
+        })
+
+      [%{id: card}] = aqua_cards!(here, today, [%{"title" => "after"}])
+      :sys.resume(pane.pid)
+      heard(pane, athanor, today)
+
+      order = fn html ->
+        {at_post, _} = :binary.match(html, "-m-#{post.id}")
+        {at_card, _} = :binary.match(html, "-m-#{card}")
+        at_post < at_card
+      end
+
+      assert order.(render(pane))
+      assert order.(render(open_pane(conn, athanor, today)))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a canvas's message of two canvases names each entry's canvas",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      acts = [
+        %{
+          "card" => "msg_a",
+          "key" => "C1",
+          "title" => "Plan",
+          "act" => "dismiss",
+          "canvas" => @canvas
+        },
+        %{
+          "card" => "msg_b",
+          "key" => "C2",
+          "title" => "Run",
+          "act" => "dismiss",
+          "canvas" => "t:bob.tracker:2.0.0"
+        }
+      ]
+
+      {:ok, message} =
+        Threads.append(Sanctum.Context.actor(here), today.id, %{
+          author: Prima.Author.system(),
+          sent_by: Prima.Author.system(),
+          content: "From two canvases",
+          payload: %{"card_send" => %{"acts" => acts}}
+        })
+
+      pane = open_pane(conn, athanor, today)
+      drawn = ~s([id$="-msg-#{message.id}"])
+      assert has_element?(pane, drawn <> ~s( [id$="-act-0-canvas"]), "board")
+      assert has_element?(pane, drawn <> ~s( [id$="-act-1-canvas"]), "tracker")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "opened at a card made yesterday, today's pane draws it above the composer and " <>
+           "its answer lands in today's thread",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      yesterday = day!(here, -1)
+
+      [%{id: id}] =
+        aqua_cards!(here, yesterday, [
+          %{"title" => "Call Ana?", "asks" => "one", "choices" => ["Yes", "No"]}
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      refute has_element?(pane, ~s([id$="-opened-#{id}"]))
+      send(pane.pid, {:open_card, id})
+
+      assert has_element?(pane, opened_el(id, "title"), "Call Ana?")
+      assert has_element?(pane, opened_el(id), Prima.Card.key(seq_of(id), yesterday.day))
+
+      pane |> element(opened_el(id, "choice-0")) |> render_click()
+      assert [%{act: %{"labels" => ["Yes"]}}] = acts(here, today)
+      assert acts(here, yesterday) == []
+      assert has_element?(pane, opened_el(id, "answer"), "Chose «Yes»")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a daily card made on one day, changed on a second and opened on a third draws " <>
+           "the question as it now reads, and its press is accepted",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      first = day!(here, -2)
+      second = day!(here, -1)
+
+      [%{id: id}] =
+        aqua_cards!(here, first, [
+          %{"title" => "Lunch?", "asks" => "one", "choices" => ["Soup", "Salad"]}
+        ])
+
+      named = Prima.Card.key(seq_of(id), first.day)
+      aqua_cards!(here, second, [%{"card" => named, "choices" => ["Noodles", "Rice"]}])
+
+      pane = open_pane(conn, athanor, today)
+      send(pane.pid, {:open_card, id})
+      assert has_element?(pane, opened_el(id, "choice-0"), "Noodles")
+
+      pane |> element(opened_el(id, "choice-1")) |> render_click()
+      assert [%{act: %{"labels" => ["Rice"]}}] = acts(here, today)
+      refute card_now(here, today, id).waits
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the pane's press works while another thread is on screen",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      [%{id: id}] =
+        aqua_cards!(here, today, [%{"title" => "Go?", "asks" => "one", "choices" => ["Go"]}])
+
+      {:ok, other} = Arca.Test.Days.thread(Sanctum.Context.actor(here))
+
+      pane = open_pane(conn, athanor, other)
+      send(pane.pid, {:open_card, id})
+      pane |> element(opened_el(id, "choice-0")) |> render_click()
+
+      assert [%{act: %{"labels" => ["Go"]}}] = acts(here, today)
+      assert :sys.get_state(pane.pid).socket.assigns.thread.id == other.id
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  # The value a drawn press button sends.
+  defp press_of(html) do
+    [_, press] = Regex.run(~r/phx-value-press="([^"]+)"/, html)
+    press
+  end
+
+  defp seq_of(id), do: Arca.Repo.get!(Arca.Schemas.Message, id).seq
 end
