@@ -40,7 +40,10 @@ EXAMPLE_STALE = "an EXAMPLES entry is no longer needed"
 LABEL_VALUE = f"sets {KEY} to other than"
 LABEL_NONE = f"no line sets {KEY};"
 LABEL_FROM = "after the last FROM line"
-REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM]
+LABEL_FAIR = "the Fair Source image's stage"
+LABEL_SELECTOR = "the release selector"
+REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM,
+           LABEL_FAIR, LABEL_SELECTOR]
 
 # A checkout that passes: checked files outside the zone, one in it, both
 # images, and a prose mention.
@@ -59,6 +62,19 @@ BASE = {
     "Dockerfile.locus": f"FROM debian\n{LABEL}\n",
 }
 DOCKERFILE = BASE["Dockerfile"]
+# The app image's Dockerfile as it ships: its release's build stage and its
+# last stage chosen by CYFR_RELEASE, the hosting application's image
+# labelled with both licences.
+SELECTOR_ARG = "ARG CYFR_RELEASE=cyfr\n"
+SELECTOR_FINALS = (f"FROM runner AS final-cyfr\n{LABEL}\n\n"
+                   f"FROM runner AS final-cyfr_enterprise\n{OLD_LABEL}\n\n")
+SELECTOR_LAST = "FROM final-${CYFR_RELEASE}\n"
+SELECTED = (SELECTOR_ARG + "FROM scratch AS enterprise\nFROM hexpm/elixir AS builder\nRUN true\n\n"
+            "FROM builder AS builder-cyfr\nRUN true\n\n"
+            "FROM builder AS builder-cyfr_enterprise\nCOPY --from=enterprise / apps/enterprise/\nRUN true\n\n"
+            "FROM builder-${CYFR_RELEASE} AS release\n\n"
+            "FROM debian AS runner\nLABEL org.opencontainers.image.source=\"s\"\n\n"
+            + SELECTOR_FINALS + SELECTOR_LAST)
 VENDOR = {"apps/cyfr/assets/vendor/lib.js": "// SPDX-License-Identifier: MIT\n"}
 
 # (case, changes: path -> text, or None to remove; NOT_CHECKED; EXAMPLES;
@@ -208,6 +224,55 @@ CASES = [
     ("the locus image's label replaced by the old one",
      {"Dockerfile.locus": f"FROM debian\n{OLD_LABEL}\n"}, {}, {},
      [("Dockerfile.locus", LABEL_VALUE)]),
+    # The image that carries the hosting application: its own stage, chosen
+    # by the release selector, says both licences, and nothing else may.
+    ("the app image's last stage chosen by CYFR_RELEASE, each choice labelled",
+     {"Dockerfile": SELECTED}, {}, {}, []),
+    ("the hosting application's stage labelled Apache-2.0 alone",
+     {"Dockerfile": SELECTED.replace(OLD_LABEL, LABEL)}, {}, {},
+     [("Dockerfile", LABEL_FAIR)]),
+    ("the hosting application's stage labelled from a build argument",
+     {"Dockerfile": SELECTED.replace(OLD_LABEL, f'LABEL {KEY}="${{LICENSES}}"')}, {}, {},
+     [("Dockerfile", LABEL_FAIR)]),
+    ("the ordinary image's stage labelled with both licences",
+     {"Dockerfile": SELECTED.replace(f"final-cyfr\n{LABEL}", f"final-cyfr\n{OLD_LABEL}")}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("both licences on a stage the selector does not choose",
+     {"Dockerfile": SELECTED.replace('source=\"s\"\n', f'source=\"s\"\n{OLD_LABEL}\n')}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("a label after the release selector",
+     {"Dockerfile": SELECTED + LABEL + "\n"}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("a third final stage the selector could choose",
+     {"Dockerfile": SELECTED.replace(SELECTOR_LAST, f"FROM runner AS final-other\n{LABEL}\n\n" + SELECTOR_LAST)}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("the hosting application's stage missing",
+     {"Dockerfile": SELECTED.replace(f"FROM runner AS final-cyfr_enterprise\n{OLD_LABEL}\n\n", "")}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("the ordinary image's stage unlabelled",
+     {"Dockerfile": SELECTED.replace(f"final-cyfr\n{LABEL}", "final-cyfr\nRUN true")}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("the selector defaulting to the hosting application's image",
+     {"Dockerfile": SELECTED.replace(SELECTOR_ARG, "ARG CYFR_RELEASE=cyfr_enterprise\n")}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("a second default for CYFR_RELEASE before the first FROM",
+     {"Dockerfile": SELECTED.replace(SELECTOR_ARG, SELECTOR_ARG + "ARG CYFR_RELEASE=cyfr_enterprise\n")}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("a stage giving CYFR_RELEASE a default of its own",
+     {"Dockerfile": SELECTED.replace("AS builder\nRUN true\n", "AS builder\nARG CYFR_RELEASE=cyfr_enterprise\nRUN true\n")}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("a second default on an ARG's continuation line",
+     {"Dockerfile": SELECTED.replace(SELECTOR_ARG, SELECTOR_ARG + "ARG BUILD_NOTE=x \\\n    CYFR_RELEASE=cyfr_enterprise\n")}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
+    ("the stages reading CYFR_RELEASE by a bare ARG",
+     {"Dockerfile": SELECTED.replace("AS builder\nRUN true\n", "AS builder\nARG CYFR_RELEASE\nRUN true\n")
+                    .replace('source=\"s\"\n', 'source=\"s\"\nARG CYFR_RELEASE\n')}, {}, {}, []),
+    ("the hosting application's stage last, chosen by no selector",
+     {"Dockerfile": SELECTED.replace(SELECTOR_LAST, "")}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("the selector's shape in the Locus image's Dockerfile",
+     {"Dockerfile.locus": SELECTED}, {}, {},
+     [("Dockerfile.locus", LABEL_VALUE), ("Dockerfile.locus", LABEL_FROM)]),
     ("a third party's checked file with its own licence, not excluded",
      VENDOR, {}, {},
      [("apps/cyfr/assets/vendor/lib.js", REQUIRED)]),

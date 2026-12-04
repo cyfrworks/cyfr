@@ -250,6 +250,25 @@
 #          test.yml runs them on main's push run, the tag's and the
 #          nightly, not on a pull request.
 #
+#   enterprise
+#          a hosting machine on the enterprise image built from the tree
+#          (Dockerfile, CYFR_RELEASE=cyfr_enterprise, the enterprise build
+#          context), COMPOSE_PROOF_ENTERPRISE_IMAGE: `cyfr init --enterprise`
+#          writes .env with CYFR_ENTERPRISE=on, the proxy head with no
+#          browser address of its own (CYFR_HOST=localhost, no
+#          CYFR_PUBLIC_URL), the link off (no CYFR_LINK), and none of one
+#          CYFR's keys
+#          (keyring, instance id, setup token, tunnel key), and ends on
+#          the create command with no setup link; `cyfr up` starts it
+#          healthy with no CYFR and prints no setup link. Two CYFRs made
+#          by the operator's create inside the cyfr container each answer
+#          their own host through the published proxy listener, a host
+#          that is no CYFR's is refused 404 there, and no create answer
+#          the run prints holds a setup link. `cyfr backup` takes the
+#          machine, a third CYFR is made after it, and `cyfr restore`
+#          puts the snapshot back and declares every CYFR it holds: the
+#          two answer again, and the third is gone.
+#
 # The project is the run's own: its directory is named for the run, which
 # makes the compose project the command line derives from it one no other
 # stack on this host has; it holds a copy of docker-compose.yml, the
@@ -277,21 +296,24 @@
 # `sweep_dead_runs`). Nothing of a deployed stack on the same host is
 # touched.
 #
-# Usage: tests/compose-proof/run.sh --case bind|modes|interrupt|restore-identity|shutdown|restore|restore-person
+# Usage: tests/compose-proof/run.sh --case bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise
 #        tests/compose-proof/run.sh --case runtime|update|update-refused|update-fail|update-interrupt --locus-image LOCUS_IMAGE
 # LOCUS_IMAGE, the runtime and update cases' alone, is the Locus image built
 # from the tree (Dockerfile.locus), which the run does not build.
-# COMPOSE_PROOF_IMAGE names the app image (default cyfr:compose-proof);
+# COMPOSE_PROOF_IMAGE names the app image (default cyfr:compose-proof), and
+# COMPOSE_PROOF_ENTERPRISE_IMAGE the enterprise case's (default
+# cyfr-enterprise:compose-proof);
 # COMPOSE_PROOF_SKIP_BUILD=1 reuses that image as a previous run or build
 # left it; COMPOSE_PROOF_KEEP=1 keeps the scratch directory, which a later
 # run's start leaves alone. Needs docker,
 # go (the command line and the stand-in are built here), python3 and
 # curl. test.yml's app-image-suites and app-image-locus-suites jobs run
 # every case, in groups, on the app image its app-image job builds,
-# tagged cyfr:compose-proof.
+# tagged cyfr:compose-proof, and the enterprise case on the enterprise
+# image built beside it.
 set -euo pipefail
 
-CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|runtime|update|update-refused|update-fail|update-interrupt"
+CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
 usage() {
   echo "usage: $0 --case $CASES [--locus-image LOCUS_IMAGE]" >&2
   exit 2
@@ -313,14 +335,18 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$CASE" in
-  bind | modes | interrupt | restore-identity | shutdown | restore | restore-person) [ -z "$LOCUS_IMAGE" ] || usage ;;
+  bind | modes | interrupt | restore-identity | shutdown | restore | restore-person | enterprise) [ -z "$LOCUS_IMAGE" ] || usage ;;
   runtime | update | update-refused | update-fail | update-interrupt) [ -n "$LOCUS_IMAGE" ] || usage ;;
   *) usage ;;
 esac
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-IMAGE="${COMPOSE_PROOF_IMAGE:-cyfr:compose-proof}"
+if [ "$CASE" = enterprise ]; then
+  IMAGE="${COMPOSE_PROOF_ENTERPRISE_IMAGE:-cyfr-enterprise:compose-proof}"
+else
+  IMAGE="${COMPOSE_PROOF_IMAGE:-cyfr:compose-proof}"
+fi
 # The proof's own compose calls read no COMPOSE_* setting of the caller's
 # but its own knobs; the command line's environment is built apart
 # (`cyfr_cli`).
@@ -1028,7 +1054,11 @@ project_new() {
     cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"
     cp "$ROOT/.env.example" "$WORK/.env.example"
   fi
-  cli_ok init init --no-interactive --no-pull
+  if [ "$CASE" = enterprise ]; then
+    cli_ok init init --enterprise --no-interactive --no-pull
+  else
+    cli_ok init init --no-interactive --no-pull
+  fi
   [ -f "$WORK/.env" ] || fail "cyfr init wrote no .env"
   # The run's own settings: its images, the private host the
   # shutdown case's upstream is, builds off as an operator turns them
@@ -1047,6 +1077,8 @@ project_new() {
   if [ "$CASE" = shutdown ]; then
     env_set CYFR_PRIVATE_EGRESS_TARGETS "locus,$UPSTREAM_HOST"
   fi
+  # The hosting machine's proxy listener at the run's own publication.
+  [ "$CASE" != enterprise ] || env_set CYFR_PROXY_PUBLISH "$PROXY_PUBLISH"
   env_set PROOF_APP_IMAGE "$IMAGE"
   env_set PROOF_TAILSCALE_IMAGE "$STANDIN_IMAGE"
   if [ "$CASE" = runtime ]; then
@@ -2467,11 +2499,12 @@ assert created["status"] == "ready" and created["tool_names"] == ["hold"], creat
 # ---------------------------------------------------------------------------
 
 restore_case() {
-  local name barred_exit expr prefix snapshot container exit_code logs out restore_id
+  local name barred_exit expr prefix count snapshot container exit_code logs out restore_id
   name="$(barrier name)"
   barred_exit="$(barrier barred_exit)"
   expr="$(barrier declare_expr)"
   prefix="$(barrier declared_prefix)"
+  count="$(barrier count_prefix)"
   snapshot="/srv/cyfr/backups/20261018T000000Z"
 
   step "the stack stopped and its cyfr container removed, as cyfr restore leaves it before a part lands"
@@ -2505,12 +2538,97 @@ restore_case() {
   step "the declaration, as cyfr restore runs it: the bar set empty in a one-off cyfr container"
   out="$(compose run --rm --no-deps -T -e "$name=" cyfr bin/cyfr eval "$expr" 2>&1)" ||
     fail "the declaration failed: $(printf '%s\n' "$out" | tail -n 20)"
-  restore_id="$(printf '%s\n' "$out" | sed -n "s/^$prefix//p" | tail -n 1)"
+  restore_id="$(printf '%s\n' "$out" | sed -n "s/^$prefix[A-Za-z0-9_-]*://p" | tail -n 1)"
   case "$restore_id" in
     rst_?*) ;;
     *) fail "the declaration printed no restore id: $(printf '%s\n' "$out" | tail -n 20)" ;;
   esac
+  printf '%s\n' "$out" | grep -qx "${count}1" || fail "the declaration did not count its one CYFR: $(printf '%s\n' "$out" | tail -n 20)"
   ok "declared: $prefix$restore_id"
+}
+
+# ---------------------------------------------------------------------------
+# enterprise
+# ---------------------------------------------------------------------------
+
+# Makes a CYFR at https://`$1` with the operator's create inside the
+# running cyfr and prints its id. The answer's setup link is a credential:
+# the expression prints the id alone, or the refusal, never the link.
+enterprise_create() {
+  local out id
+  out="$(cyfr_rpc "case Enterprise.Hosting.Operator.create(%{address: \"https://$1\"}) do
+      {:ok, %{id: id}} -> IO.puts(\"CREATED=\" <> id)
+      {:error, reason} -> IO.puts(\"REFUSED=\" <> inspect(reason))
+    end" 2>&1)" || fail "the create of $1 failed: $(printf '%s\n' "$out" | grep -v '/setup#' | tail -n 5)"
+  ! printf '%s\n' "$out" | grep -q '/setup#' || fail "the create of $1 printed a setup link"
+  id="$(printf '%s\n' "$out" | sed -n 's/^CREATED=//p' | tail -n 1)"
+  [ -n "$id" ] || fail "the create of $1 made no CYFR: $(printf '%s\n' "$out" | tail -n 5)"
+  printf '%s\n' "$id"
+}
+
+# What readiness answers through the published proxy listener for host
+# `$1`, asked as the operator's proxy forwards it.
+enterprise_ask() {
+  publication_answer -H "host: $1" -H 'x-forwarded-proto: https' -H 'x-forwarded-for: 203.0.113.7' \
+    "http://$PROXY_PUBLISH/api/health/ready"
+}
+
+enterprise_case() {
+  local key host a b c snapshot status answer
+  step "enterprise: cyfr init --enterprise wrote a hosting machine's .env"
+  [ "$(env_value CYFR_ENTERPRISE)" = on ] || fail ".env sets CYFR_ENTERPRISE to '$(env_value CYFR_ENTERPRISE)', not on"
+  [ "$(env_value CYFR_BROWSER)" = proxy ] && [ "$(env_value CYFR_HOST)" = localhost ] && [ -z "$(env_value CYFR_PUBLIC_URL)" ] ||
+    fail ".env's head is $(env_value CYFR_BROWSER) $(env_value CYFR_HOST) $(env_value CYFR_PUBLIC_URL), not proxy at localhost with no browser address"
+  ! grep -q '^CYFR_LINK=' "$WORK/.env" && [ "$(env_value CYFR_TRUSTED_PROXY_HOPS)" = 1 ] ||
+    fail ".env's link is '$(env_value CYFR_LINK)' and its hops '$(env_value CYFR_TRUSTED_PROXY_HOPS)', not off (no line) and 1"
+  for key in CYFR_CRYPTO_KEYRING CYFR_INSTANCE_ID CYFR_SETUP_TOKEN CYFR_LINK_KEY CYFR_LINK_PUBLIC CYFR_LINK_SECRET; do
+    ! grep -q "^$key=" "$WORK/.env" || fail "a hosting machine's .env holds $key, one CYFR's key"
+  done
+  [ -n "$(env_value CYFR_SECRET_KEY_BASE)" ] || fail "a hosting machine's .env holds no CYFR_SECRET_KEY_BASE"
+  ! grep -q '/setup#' "$WORK/init.log" || fail "cyfr init --enterprise printed a setup link"
+  grep -qF 'Enterprise.Hosting.Operator.create' "$WORK/init.log" || fail "cyfr init --enterprise does not name the create command: $(tail -n 10 "$WORK/init.log")"
+  ok "CYFR_ENTERPRISE=on, proxy at localhost with no browser address, link off, one hop, no CYFR's key, no setup link"
+
+  step "enterprise: cyfr up starts the machine healthy with no CYFR, printing no setup link"
+  cli_ok up-enterprise up
+  ! grep -q '/setup#' "$WORK/up-enterprise.log" || fail "cyfr up printed a setup link on a hosting machine"
+  await_healthy
+  [ "$(running)" = cyfr ] || fail "the hosting machine runs $(running), not cyfr alone"
+  answer="$(enterprise_ask nobody.proof.example)"
+  [ "$answer" = '{"status": 404}' ] || fail "a host that is no CYFR's answers $answer through the proxy listener, not 404"
+  ok "healthy, cyfr alone; a host that is no CYFR's is refused 404 through the proxy listener"
+
+  step "enterprise: two CYFRs made by the operator's create, each at its own host"
+  a="$(enterprise_create a.proof.example)" || exit 1
+  b="$(enterprise_create b.proof.example)" || exit 1
+  [ "$a" != "$b" ] || fail "the two CYFRs have one id"
+  for host in a.proof.example b.proof.example; do
+    answer="$(enterprise_ask "$host")"
+    [ "$answer" = '{"status": 200}' ] || fail "$host answers $answer through the proxy listener, not 200"
+  done
+  ok "$a at a.proof.example and $b at b.proof.example answer through the proxy listener"
+
+  step "enterprise: cyfr backup of the machine, then a third CYFR made after it"
+  backup_take backup-enterprise
+  snapshot="$SNAPSHOT"
+  c="$(enterprise_create c.proof.example)" || exit 1
+  [ "$(enterprise_ask c.proof.example)" = '{"status": 200}' ] || fail "the third CYFR does not answer"
+  ok "snapshot $snapshot; $c made since"
+
+  step "enterprise: cyfr restore puts the machine back and declares every CYFR it holds"
+  status=0
+  cli_run restore-enterprise restore "$snapshot" || status=$?
+  [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(tail -n 20 "$WORK/restore-enterprise.log")"
+  ! grep -q '/setup#' "$WORK/restore-enterprise.log" || fail "cyfr restore printed a setup link"
+  [ -z "$(env_value "$(barrier name)")" ] || fail "the restore left $(barrier name) in .env"
+  await_healthy
+  for host in a.proof.example b.proof.example; do
+    answer="$(enterprise_ask "$host")"
+    [ "$answer" = '{"status": 200}' ] || fail "after the restore $host answers $answer, not 200"
+  done
+  answer="$(enterprise_ask c.proof.example)"
+  [ "$answer" = '{"status": 404}' ] || fail "after the restore the CYFR made since the snapshot answers $answer, not 404"
+  ok "declared: the snapshot's two CYFRs answer, and the one made since is gone"
 }
 
 # ---------------------------------------------------------------------------
@@ -3127,7 +3245,11 @@ kept_folder_round_trip() {
 if [ "${COMPOSE_PROOF_SKIP_BUILD:-}" != 1 ]; then
   step "building the app image from this tree as the publication job does"
   apt_key=$("$ROOT/scripts/apt-key.sh") || fail "Debian's archive could not be read for the build's key"
-  docker build -f "$ROOT/Dockerfile" --build-arg "APT_REFRESH=$apt_key" -t "$IMAGE" "$ROOT" \
+  build_args=(--build-arg "APT_REFRESH=$apt_key")
+  if [ "$CASE" = enterprise ]; then
+    build_args+=(--build-arg CYFR_RELEASE=cyfr_enterprise --build-context "enterprise=$ROOT/apps/enterprise")
+  fi
+  docker build -f "$ROOT/Dockerfile" "${build_args[@]}" -t "$IMAGE" "$ROOT" \
     >"$WORK/build.log" 2>&1 || {
     tail -n 60 "$WORK/build.log" >&2
     fail "the app image did not build"
@@ -3164,6 +3286,7 @@ case "$CASE" in
       restore-person) restore_person_case ;;
     esac
     ;;
+  enterprise) enterprise_case ;;
   update) update_success_case ;;
   update-refused) update_refused_case ;;
   update-fail) update_fail_case ;;

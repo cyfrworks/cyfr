@@ -733,6 +733,36 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	}
 }
 
+// On a hosting machine proxy has no browser address of the machine's
+// own: the preview, and the sentence a change ends on, say each CYFR is
+// reached at its own address through the person's proxy, which forwards
+// to the published listener, and no line reads as an empty address.
+func TestAccessPreviewOfAHostingMachinesProxy(t *testing.T) {
+	local := access.Head{Browser: access.BrowserNone, Host: "localhost", Port: 4000, Profiles: []string{}}
+	hosted := access.Head{Browser: access.BrowserProxy, Host: "localhost", Port: 4000, Publish: access.DefaultPublish, Profiles: []string{}}
+	reached := "by whoever your own proxy lets through, who still has to sign in, at each CYFR's own address, through your proxy, which forwards to http://127.0.0.1:4001"
+	var out bytes.Buffer
+	printPreview(&out, access.Preview{Old: local, New: hosted, OldWords: access.Describe(local, ""), NewWords: access.Describe(hosted, ""), TrustHeld: "1 proxy"}, false)
+	if first, _, _ := strings.Cut(out.String(), "\n"); first != "CYFR will be reached "+reached+"." {
+		t.Errorf("the preview of a hosting machine's proxy begins\n%s\nwant\nCYFR will be reached %s.", first, reached)
+	}
+	if got := switchedSentence(context.Background(), hosted, access.Describe(hosted, "")); got != "Done. CYFR is reached "+reached+"." {
+		t.Errorf("the change ends on %q", got)
+	}
+	out.Reset()
+	printAddress(&out, access.Describe(hosted, ""))
+	for _, text := range []string{out.String(), access.Describe(hosted, "").Shared()} {
+		if text != "" {
+			t.Errorf("a hosting machine prints an address of its own: %q", text)
+		}
+	}
+	// An ordinary proxy reads as before, at its browser address.
+	proxy := access.Head{Browser: access.BrowserProxy, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, Publish: access.DefaultPublish, Profiles: []string{}}
+	if got := reachedBy(proxy, access.Describe(proxy, testPrivate)); got != "by whoever your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4001" {
+		t.Errorf("an ordinary proxy is reached %q", got)
+	}
+}
+
 // A machine already on the tailnet refuses --hostname and
 // --tailscale-auth-key-file, which apply to a new join, before anything
 // changes, naming the machine and the --new-node that would use them.

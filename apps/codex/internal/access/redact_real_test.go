@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/release"
 )
 
 // realProject writes files into a new project directory dir, which may
@@ -266,12 +267,14 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	}
 	// Every setting the boot reads is left out of the plants: the head's
 	// keys are said by design, and an invalid other one is refused before
-	// anything runs; "a setting of the boot's own" below plants one.
+	// anything runs; "a setting of the boot's own" below plants one. So is
+	// the machine's kind, which the engine reads before the head.
 	head := map[string]bool{}
 	for _, k := range readKeys {
 		head[k] = true
 	}
 	head[link.PublicVar] = true
+	head[release.EnterpriseVar] = true
 	secrets := map[string]string{}
 	var tokens []string
 	plant := func(key, value, tok string) {

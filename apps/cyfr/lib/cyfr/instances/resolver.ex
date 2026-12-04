@@ -9,7 +9,7 @@ defmodule Cyfr.Instances.Resolver do
   names is written in by `Cyfr.Application` with `install!/1` before the
   endpoint starts.
 
-  ## Three questions
+  ## Four questions
 
     * `c:boot/0` — the descriptions Host opens at boot.
     * `c:held/0` — every CYFR this machine holds whose file must exist,
@@ -23,6 +23,11 @@ defmodule Cyfr.Instances.Resolver do
       `:unknown`, no CYFR here answers to it; `:closing`, it is closing;
       `:unavailable`, it cannot be served now. A request asks before any
       plug that reads a cookie, and a socket at its connect.
+    * `c:ready?/0` — whether the machine itself is ready to serve, before
+      any CYFR's own checks: the ordinary release when its one CYFR has a
+      live opening, a release of many CYFRs when it can open them. The
+      machine's health asks it on the loopback listener, which no CYFR
+      admits.
 
   Choosing the CYFR discharges no other check: what an entry checks of its
   own (the link's switch and secret, a peer's standing) runs as before,
@@ -67,20 +72,24 @@ defmodule Cyfr.Instances.Resolver do
   @doc "The live CYFR `route` reaches, or why none."
   @callback acquire(Route.t()) :: {:ok, Prima.Instance.t()} | {:error, refusal()}
 
+  @doc "Whether the machine itself is ready to serve, before any CYFR's checks."
+  @callback ready?() :: boolean()
+
   @doc """
   Install the resolver's implementation. Called once by `Cyfr.Application`
   at boot, before the endpoint starts.
 
-  A module that does not export the three callbacks is refused here, at
+  A module that does not export the four callbacks is refused here, at
   boot, and not on the first request.
   """
   @spec install!(module()) :: module()
   def install!(module) when is_atom(module) do
     unless Code.ensure_loaded?(module) and function_exported?(module, :boot, 0) and
-             function_exported?(module, :held, 0) and function_exported?(module, :acquire, 1) do
+             function_exported?(module, :held, 0) and function_exported?(module, :acquire, 1) and
+             function_exported?(module, :ready?, 0) do
       raise ArgumentError,
-            "#{inspect(module)} does not implement Cyfr.Instances.Resolver: boot/0, held/0 " <>
-              "and acquire/1 are required"
+            "#{inspect(module)} does not implement Cyfr.Instances.Resolver: boot/0, held/0, " <>
+              "acquire/1 and ready?/0 are required"
     end
 
     :persistent_term.put(@key, module)
@@ -117,4 +126,8 @@ defmodule Cyfr.Instances.Resolver do
   @doc "Ask the installed implementation `c:boot/0`."
   @spec boot() :: [Description.t()]
   def boot, do: impl!().boot()
+
+  @doc "Ask the installed implementation `c:ready?/0`."
+  @spec ready?() :: boolean()
+  def ready?, do: impl!().ready?()
 end

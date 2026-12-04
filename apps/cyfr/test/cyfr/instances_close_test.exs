@@ -99,6 +99,9 @@ defmodule Cyfr.InstancesCloseTest do
     def held, do: []
 
     @impl true
+    def ready?, do: true
+
+    @impl true
     def acquire(%Route{entry: :proxy, host: host}) do
       case Map.fetch(:persistent_term.get(@routes, %{}), host) do
         {:ok, {:wakes, description}} -> waking(description)

@@ -67,9 +67,19 @@ defmodule Enterprise.Hosting.TwoCyfrsTest do
     assert map_size(before.a) > 0
     assert Map.keys(before.a) == Map.keys(before.b)
 
-    restores = Cyfr.Release.mark_restore()
-    assert [restore_a, restore_b] = restores |> String.split(",") |> Enum.sort()
-    assert Enum.sort([marker(a), marker(b)]) == [{:ok, restore_a}, {:ok, restore_b}]
+    # One line a CYFR, each its id and its restore's, then their count.
+    output = ExUnit.CaptureIO.capture_io(fn -> assert :ok = Cyfr.Release.mark_restore() end)
+    assert [_one, _other, "CYFR_RESTORE_DECLARED=2", ""] = lines = String.split(output, "\n")
+
+    declared =
+      for "CYFR_RESTORE_ID=" <> line <- lines,
+          [id, restore] <- [String.split(line, ":")],
+          into: %{},
+          do: {id, restore}
+
+    assert Map.keys(declared) |> Enum.sort() == Enum.sort([a, b])
+    assert marker(a) == {:ok, declared[a]}
+    assert marker(b) == {:ok, declared[b]}
 
     # A's first request opens it: what it is served has run A's restore.
     assert {:ok, %Prima.Instance{id: ^a} = instance} = Resolver.acquire(Hosting.route("a"))

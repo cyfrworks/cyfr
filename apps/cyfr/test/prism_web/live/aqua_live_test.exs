@@ -5408,6 +5408,56 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A judgement asked while the one before still reads replaces it: the
+    # page shows the newer one's answer and the older one runs to its end
+    # unharmed. The older is held holding the connection, as in a read,
+    # while the page takes the answer that asks the newer; the page's
+    # context stays fresh, so it reads nothing on the way to asking.
+    test "a judgement asked while the one before still reads shows its own answer, and the page stands",
+         %{conn: conn, ctx: ctx} do
+      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
+      {:ok, hold} = Agent.start_link(fn -> true end)
+      offering_server!(ctx, "docs", ["two__parts"])
+      offering_server!(ctx, "held", ["two__parts"], hold: hold)
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "tools_add" => ["docs:two__parts", "held:two__parts"]
+        })
+
+      reason = ~s( [data-test="aqua-not-handed"][data-reason="name"])
+      docs = ~s(#aqua-group-server-docs [data-key="docs:two__parts"]) <> reason
+      held = ~s(#aqua-group-server-held [data-key="held:two__parts"]) <> reason
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert_receive {:holding, "held", stub}, 5_000
+      settled(fn -> has_element?(view, docs) end, "docs judged")
+
+      {:ok, armed} = Agent.start_link(fn -> true end)
+      pause_first_judgement(armed)
+      view |> with_target("#aqua-agents") |> render_click("offerings_again", %{})
+      assert_receive {:judging, first}, 5_000
+
+      # The page is held while held's answer reaches it, and the first
+      # judgement takes the connection before the page reads that answer.
+      :ok = :sys.suspend(view.pid)
+      :ok = Agent.update(hold, fn _ -> false end)
+      send(stub, :go)
+      settled(fn -> update_queued?(view.pid) end, "held's answer queued")
+      send(first, :hold)
+      assert_receive {:holding_connection, ^first}, 5_000
+      :ok = :sys.resume(view.pid)
+      render(view)
+      send(first, :go)
+
+      settled(fn -> has_element?(view, held) end, "the second judgement")
+      assert Process.alive?(view.pid)
+      assert has_element?(view, docs)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A switch pressed takes no other press while its write is under way,
     # and the answer to the press already shows the write: a second press
     # means what the person sees then, never the state before the first.
@@ -5593,6 +5643,52 @@ defmodule PrismWeb.AquaLiveTest do
         ctx.athanor_id
       )
     end)
+  end
+
+  # The first judgement task to read once `armed` holds true tells the
+  # test, between two of its reads, and waits: `:hold` has it take the
+  # connection and hold it until `:go`, as a read under way holds it.
+  defp pause_first_judgement(armed) do
+    test = self()
+    handler = "aqua-judgement-pause-#{System.unique_integer([:positive])}"
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measurements, _meta, _config ->
+          if judging?() and not Arca.Repo.in_transaction?() and
+               Agent.get_and_update(armed, &{&1, false}) do
+            send(test, {:judging, self()})
+
+            receive do
+              :hold ->
+                Arca.Repo.checkout(fn ->
+                  send(test, {:holding_connection, self()})
+                  receive do: (:go -> :ok)
+                end)
+            end
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  defp judging? do
+    {:current_stacktrace, frames} = Process.info(self(), :current_stacktrace)
+
+    Enum.any?(frames, fn {module, fun, _arity, _location} ->
+      module == PrismWeb.AquaLive.AgentsComponent and
+        String.starts_with?(Atom.to_string(fun), "-judge/")
+    end)
+  end
+
+  # Whether a component update waits in the page's mailbox.
+  defp update_queued?(pid) do
+    {:messages, messages} = Process.info(pid, :messages)
+    Enum.any?(messages, &match?({:phoenix, :send_update, _}, &1))
   end
 
   # The held requests a scripted server has told the test of so far.

@@ -7,7 +7,11 @@ defmodule Cyfr.ReleaseTest do
   # its own, outside the suite's sandboxed one.
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureIO
+
   alias Cyfr.Instances.Description
+
+  @root Path.expand("../../../..", __DIR__)
 
   defmodule TwoFiles do
     @moduledoc false
@@ -18,6 +22,9 @@ defmodule Cyfr.ReleaseTest do
 
     @impl true
     def held, do: Application.fetch_env!(:cyfr, :release_test_held)
+
+    @impl true
+    def ready?, do: true
 
     @impl true
     def acquire(_route), do: {:error, :unknown}
@@ -65,6 +72,7 @@ defmodule Cyfr.ReleaseTest do
       assert [holder] = Cyfr.Release.holders()
 
       assert holder == %{
+               instance: b.id,
                node: "elsewhere@host",
                owner: "b-holder",
                generation: 1,
@@ -72,34 +80,68 @@ defmodule Cyfr.ReleaseTest do
                lease_until: DateTime.to_iso8601(slot.lease_until)
              }
 
-      # What `cyfr update` reads it through.
-      assert [%{"owner" => "b-holder", "release" => _}] =
+      # What `cyfr update` reads it through, naming the CYFR.
+      assert [%{"instance" => b_id, "owner" => "b-holder", "release" => _}] =
                [holder] |> JSON.encode!() |> JSON.decode!()
 
+      assert b_id == b.id
       assert Cyfr.Release.holders(a) == []
     end
 
-    test "mark_restore/0 declares a restore in every held file and leaves no holder",
+    test "mark_restore/0 declares a restore in every held file, one line each and the count, " <>
+           "and leaves no holder",
          %{held: [a, b]} do
       :ok = Cyfr.Release.migrate()
 
-      ids = Cyfr.Release.mark_restore()
-      assert [id_a, id_b] = String.split(ids, ",")
-      assert meta(a, "restore_pending") == {:ok, id_a}
-      assert meta(b, "restore_pending") == {:ok, id_b}
+      {output, declared} = declare!()
+      assert [{a_id, restore_a}, {b_id, restore_b}] = declared
+      assert {a_id, b_id} == {a.id, b.id}
+      assert meta(a, "restore_pending") == {:ok, restore_a}
+      assert meta(b, "restore_pending") == {:ok, restore_b}
       assert Cyfr.Release.holders() == []
 
-      # A second run declares the same restores.
-      assert Cyfr.Release.mark_restore() == ids
+      # A second run declares the same restores, each marker as it stands.
+      assert declare!() == {output, declared}
+    end
+
+    test "mark_restore/0 of a machine that holds no CYFR declares none, a declared restore" do
+      Prima.Test.Env.put_app_env(:cyfr, :release_test_held, [])
+
+      assert {"#{barrier()["count_prefix"]}0\n", []} == declare!()
+    end
+
+    test "mark_restore/0 that fails after the first mark raises with that line printed " <>
+           "and no count",
+         %{held: [a, b]} do
+      :ok = Cyfr.Release.migrate()
+
+      {:ok, _slot} =
+        on_file(b, fn -> Arca.ControlPlane.take_row("elsewhere@host", "b-holder", 60_000) end)
+
+      output =
+        capture_io(fn ->
+          message = assert_raise(RuntimeError, fn -> Cyfr.Release.mark_restore() end).message
+          assert message =~ "CYFR #{b.id}'s database at #{b.database} is held by a running server"
+        end)
+
+      {:ok, restore_a} = meta(a, "restore_pending")
+      assert output == "#{barrier()["declared_prefix"]}#{a.id}:#{restore_a}\n"
+      refute output =~ barrier()["count_prefix"]
+      assert meta(b, "restore_pending") == {:error, :not_found}
     end
 
     test "mark_restore/0 refuses a missing file, naming it, and a file a server holds",
          %{held: [a, b]} do
       :ok = Cyfr.Release.migrate(a)
 
-      message = assert_raise(RuntimeError, fn -> Cyfr.Release.mark_restore() end).message
-      assert message =~ "CYFR #{b.id}'s database is not at #{b.database}"
-      # Nothing was declared anywhere.
+      output =
+        capture_io(fn ->
+          message = assert_raise(RuntimeError, fn -> Cyfr.Release.mark_restore() end).message
+          assert message =~ "CYFR #{b.id}'s database is not at #{b.database}"
+        end)
+
+      # Nothing was declared anywhere, and nothing said so.
+      assert output == ""
       assert meta(a, "restore_pending") == {:error, :not_found}
 
       :ok = Cyfr.Release.migrate(b)
@@ -282,6 +324,40 @@ defmodule Cyfr.ReleaseTest do
       assert {:ok, ^restore_id} = Arca.ServerMetaStorage.get(instance, "restore_pending")
     end
   end
+
+  # The declaration as `cyfr restore` runs it, the fixture's expression in
+  # `bin/cyfr eval`, and what it printed read by the fixture's grammar
+  # (`tests/fixtures/restore_barrier.json`): every line is one of the
+  # release's own two, each CYFR's line right before the count, and the
+  # count their number. Answers the output and the [{CYFR id, restore id}]
+  # it declares, in order.
+  defp declare! do
+    %{"declared_prefix" => declared, "count_prefix" => count, "id_pattern" => pattern} =
+      fixture = barrier()
+
+    id = Regex.compile!(pattern)
+    output = capture_io(fn -> Code.eval_string(fixture["declare_expr"]) end)
+    lines = String.split(output, "\n")
+    assert List.last(lines) == ""
+    {marks, [last, ""]} = Enum.split(lines, -2)
+    assert last == count <> Integer.to_string(length(marks))
+
+    pairs =
+      for line <- marks do
+        assert [instance, restore] =
+                 line |> String.replace_prefix(declared, "") |> String.split(":")
+
+        assert String.starts_with?(line, declared)
+        assert Regex.match?(id, instance) and Regex.match?(id, restore)
+        {instance, restore}
+      end
+
+    assert Enum.uniq_by(pairs, &elem(&1, 0)) == pairs
+    {output, pairs}
+  end
+
+  defp barrier,
+    do: Jason.decode!(File.read!(Path.join(@root, "tests/fixtures/restore_barrier.json")))
 
   # The suite runs no claimant, so no slot (`Arca.ControlPlane.verify_held/1`).
   defp mark_restore(instance),

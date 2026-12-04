@@ -309,7 +309,7 @@ if config_env() != :test do
   # environment this file configures.
   #
   # The endpoint serves on its loopback listener whatever the kind, and
-  # with a browser address on the proxy listener too, the one its proxy
+  # with any kind but `none` on the proxy listener too, the one its proxy
   # forwards to (`CyfrWeb.Ingress`): each at the address and port the
   # access settings name. Its URL is the host's: the loopback listener's,
   # `http://localhost:<port>`, with no browser address (a CYFR's private
@@ -324,7 +324,7 @@ if config_env() != :test do
 
   config :cyfr, CyfrWeb.Endpoint,
     url:
-      if(access.browser == :none,
+      if(is_nil(access.browser_address),
         do: [scheme: "http", host: "localhost", port: loopback_port],
         else:
           (

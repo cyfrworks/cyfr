@@ -137,8 +137,9 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     ## Compose-only variables
 
     No release reads these: `docker-compose.yml` reads the containers'
-    limits and devices from `.env`, and `cyfr init` writes the tunnel key's
-    private half there beside its public half.
+    limits and devices from `.env`, `cyfr init` writes the tunnel key's
+    private half there beside its public half, and the `cyfr` command reads
+    the machine's kind there to choose its image.
 
     | Variable | What it sets |
     |---|---|

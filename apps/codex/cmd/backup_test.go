@@ -19,6 +19,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/release"
 )
 
 // backup runs `cyfr backup` in the scenario's project, and fails if the
@@ -160,9 +161,9 @@ func TestBackupThatFailsStartsTheStackAgain(t *testing.T) {
 // write the database, refuses the snapshot and starts the stack again.
 func TestBackupRefusesWhileAnotherServerHoldsASlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "cyfr@other (release 0.8.0)") || !strings.HasSuffix(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "The stack was started again") {
 		t.Fatalf("cyfr backup with another server's slot answered %v\n%s", err, out)
 	}
 	if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
@@ -703,4 +704,172 @@ func TestBackupOnS3RefusesAHostsStateOnNoBind(t *testing.T) {
 	}
 	s.nothingStopped()
 	s.noBackups()
+}
+
+// hostingData is a hosting machine's storage root (CYFR_ENTERPRISE=on):
+// the host's state with the index, and two CYFRs under cyfrs/<id>/, each
+// its database, with whatever -wal and -shm lie beside it, its storage and
+// its secrets, the keyring among them.
+var hostingData = map[string]string{
+	"host/index.db":                               sqliteDatabase + " the index",
+	"host/controller.generation":                  "7\n",
+	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db":              sqliteDatabase + " of A",
+	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db-wal":          "the log of A",
+	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db-shm":          "the index of A's log",
+	"cyfrs/aaaaaaaaaaaaaaaa/storage/blobs/x":      "a blob of A",
+	"cyfrs/aaaaaaaaaaaaaaaa/secrets/keyring.json": `{"primary":"k","keys":{"k":"keyring-of-A"}}`,
+	"cyfrs/aaaaaaaaaaaaaaaa/secrets/setup_token":  "setup-token-of-A",
+	"cyfrs/bbbbbbbbbbbbbbbb/cyfr.db":              sqliteDatabase + " of B",
+	"cyfrs/bbbbbbbbbbbbbbbb/storage/blobs/y":      "a blob of B",
+	"cyfrs/bbbbbbbbbbbbbbbb/secrets/keyring.json": `{"primary":"k","keys":{"k":"keyring-of-B"}}`,
+}
+
+// hostingSecrets are hostingData's secrets folders.
+var hostingSecrets = []string{"cyfrs/aaaaaaaaaaaaaaaa/secrets", "cyfrs/bbbbbbbbbbbbbbbb/secrets"}
+
+// newHostingScenario is a scenario of a hosting machine: .env sets
+// CYFR_ENTERPRISE=on, the one source of the kind, which the cyfr service
+// is not given; the service is given no keyring and no
+// CYFR's id, and its storage root under data/ holds hostingData and no
+// database of its own, each secrets folder 0700 and its files 0600; env
+// is set on the service beside it.
+func newHostingScenario(t *testing.T, env map[string]string) *updateScenario {
+	t.Helper()
+	s := newUpdateScenario(t, shippedCompose(t), env)
+	s.editCyfr(func(cyfr map[string]any) {
+		environment := cyfr["environment"].(map[string]any)
+		delete(environment, keyringVar)
+		delete(environment, instanceIDVar)
+	})
+	s.edit(".env", scenarioEnv+release.EnterpriseVar+"=on\n")
+	s.edit("wit/cyfr/a.wit", "package cyfr:a;\n")
+	for _, name := range []string{"cyfr.db", "cyfr.db-wal", "cyfr.db-shm"} {
+		if err := os.Remove(filepath.Join(s.project, "data", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, content := range hostingData {
+		s.edit(filepath.Join("data", rel), content)
+	}
+	hostingModes(t, filepath.Join(s.project, "data"), 0700, 0600)
+	return s
+}
+
+// hostingModes sets each of hostingSecrets under root to dir and the
+// files in it to file.
+func hostingModes(t *testing.T, root string, dir, file os.FileMode) {
+	t.Helper()
+	for _, secrets := range hostingSecrets {
+		entries, err := os.ReadDir(filepath.Join(root, secrets))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if err := os.Chmod(filepath.Join(root, secrets, e.Name()), file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(filepath.Join(root, secrets), dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// under answers the entries of folder (folderOf) under prefix, by their
+// path below it.
+func under(folder map[string]string, prefix string) map[string]string {
+	got := map[string]string{}
+	for rel, content := range folder {
+		if rest, ok := strings.CutPrefix(rel, prefix+"/"); ok {
+			got[rest] = content
+		}
+	}
+	return got
+}
+
+// A hosting machine's backup holds every CYFR and the host's state, and no
+// database or keyring of its own: on local storage the storage root whole,
+// each CYFR's database with its -wal and -shm, its storage and its
+// secrets together; on S3 storage the host's state and the CYFRs' folder
+// as parts of their own. Nothing places, reads or copies one CYFR's
+// database alone, and cyfr restore reads the snapshot as a hosting
+// machine's.
+func TestBackupOfAHostingMachineHoldsEveryCYFRAndTheHostsState(t *testing.T) {
+	for _, c := range []struct {
+		storage string
+		parts   []string
+		cyfrs   string
+		host    string
+	}{
+		{"local", []string{"storage", "scaffold", ".env", "compose"}, "storage/cyfrs", "storage/host"},
+		{"s3", []string{hostPart, cyfrsPart, "scaffold", ".env", "compose"}, cyfrsPart, hostPart},
+	} {
+		t.Run(c.storage, func(t *testing.T) {
+			s := newHostingScenario(t, map[string]string{"CYFR_STORAGE": c.storage})
+			out, err := s.backup()
+			if err != nil {
+				t.Fatalf("cyfr backup answered %v\n%s", err, out)
+			}
+			dir := s.snapshotDir()
+			snap, err := readSnapshot(dir)
+			if err != nil {
+				t.Fatalf("cyfr restore refuses the backup: %v", err)
+			}
+			if !snap.enterprise || !slices.Equal(snap.manifest.Parts, c.parts) {
+				t.Errorf("snapshot.json lists %v (a hosting machine's: %v), want %v", snap.manifest.Parts, snap.enterprise, c.parts)
+			}
+			taken := folderOf(t, dir)
+			for rel, content := range hostingData {
+				where, rest, _ := strings.Cut(rel, "/")
+				part := map[string]string{"cyfrs": c.cyfrs, "host": c.host}[where]
+				if got := under(taken, part)[rest]; got != content {
+					t.Errorf("the snapshot's %s/%s holds %q, want %q", part, rest, got, content)
+				}
+			}
+			for _, part := range []string{"database", "database-wal", "keyring"} {
+				if _, there := taken[part]; there {
+					t.Errorf("the snapshot holds %s, which a hosting machine has none of", part)
+				}
+			}
+			for _, line := range s.log() {
+				if strings.Contains(line, "cyfr.db") {
+					t.Errorf("a CYFR's database was read on its own: docker %s", line)
+				}
+			}
+			for _, secret := range []string{"keyring-of-A", "setup-token-of-A"} {
+				if strings.Contains(out, secret) || strings.Contains(strings.Join(s.log(), "\n"), secret) {
+					t.Errorf("a secret reached the output or a docker argv")
+				}
+			}
+		})
+	}
+}
+
+// A hosting machine one of whose CYFRs' secrets do not read refuses its
+// backup before anything is snapshotted, in the release's own words.
+func TestBackupOfAHostingMachineSaysTheReleasesRefusal(t *testing.T) {
+	s := newHostingScenario(t, nil)
+	said := "The hosted CYFR bbbbbbbbbbbbbbbb's secrets at /app/data/cyfrs/bbbbbbbbbbbbbbbb/secrets do not read (keyring: x), so this machine's CYFRs cannot be listed for a backup, an update or a restore; nothing was changed. Put that folder back from a backup, or remove the CYFR with Enterprise.Hosting.Operator.remove(\"bbbbbbbbbbbbbbbb\") while the stack runs, then run this again."
+	s.answer("eval.out", "")
+	s.answer("eval.err", "** (RuntimeError) "+said+"\n")
+	s.answer("eval.exit", "1")
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), said) {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+}
+
+// A hosting machine's backup, as an ordinary one's, refuses while a server
+// outside the stack holds any CYFR's file, naming that CYFR, and takes no
+// snapshot.
+func TestBackupOfAHostingMachineRefusesALiveHolderNamingItsCYFR(t *testing.T) {
+	s := newHostingScenario(t, nil)
+	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"bbbbbbbbbbbbbbbb","node":"cyfr@elsewhere","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "CYFR bbbbbbbbbbbbbbbb (held by cyfr@elsewhere, release 0.8.0)") {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a snapshot was taken (%v)", err)
+	}
 }

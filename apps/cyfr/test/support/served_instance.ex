@@ -75,6 +75,9 @@ defmodule CyfrWeb.ServedInstance do
   def held, do: []
 
   @impl Resolver
+  def ready?, do: true
+
+  @impl Resolver
   def acquire(%Route{} = route) do
     {acquire, instance} = :persistent_term.get(@answer)
     acquire.(route, instance)

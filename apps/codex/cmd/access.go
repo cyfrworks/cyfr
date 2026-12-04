@@ -6,6 +6,7 @@ package cmd
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -608,8 +609,9 @@ func printAddressChanges(out io.Writer, changes []string, known bool) {
 // reachedBy is how CYFR at head h, whose words are w, is reached, as
 // "CYFR will be reached" and "CYFR is reached" go on: who reaches it and
 // at what address, its browser address when it has one and its private
-// address when it has none, for domain the ports it opens on this
-// machine, and for proxy where the person's proxy forwards to.
+// address when it has none (on a hosting machine each CYFR's own, the
+// words' Hosted), for domain the ports it opens on this machine, and for
+// proxy where the person's proxy forwards to.
 func reachedBy(h access.Head, w access.Words) string {
 	switch h.Browser {
 	case access.BrowserTailnet:
@@ -617,7 +619,7 @@ func reachedBy(h access.Head, w access.Words) string {
 	case access.BrowserDomain:
 		return "by " + w.Who + ", at " + w.Browser + ", through ports " + w.Ports + " on this machine"
 	case access.BrowserProxy:
-		return "by " + w.Who + ", at " + w.Browser + ", through your proxy, which forwards to " + w.Forward
+		return "by " + w.Who + ", at " + cmp.Or(w.Browser, w.Hosted) + ", through your proxy, which forwards to " + w.Forward
 	}
 	return "from this computer at " + w.Private
 }
@@ -965,12 +967,14 @@ func proxyTrustLimit(publish string) string {
 }
 
 // printAddress prints CYFR's addresses after a change: its private
-// address, which this computer opens, and its browser address when it has
-// one, with its QR code for a phone to open it from; an address no QR code
-// holds, or one on a terminal that cannot draw it (setup.QRText), is
-// printed alone.
+// address, which this computer opens, when it has one (a hosting machine
+// has none of its own), and its browser address when it has one, with its
+// QR code for a phone to open it from; an address no QR code holds, or
+// one on a terminal that cannot draw it (setup.QRText), is printed alone.
 func printAddress(out io.Writer, w access.Words) {
-	fmt.Fprintln(out, "CYFR's address on this computer: "+hyperlink(out, w.Private))
+	if w.Private != "" {
+		fmt.Fprintln(out, "CYFR's address on this computer: "+hyperlink(out, w.Private))
+	}
 	if w.Browser == "" {
 		return
 	}

@@ -836,14 +836,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # Why a turn would not hand each entry of the list, and whether the grant
   # covers it, from the answers held: the answered servers read again,
-  # which answer from what they hold, one judgement at a time.
+  # which answer from what they hold. A judgement asked while another
+  # reads replaces it: the other runs to its end, since it only reads and
+  # a kill landing in a read takes its connection with it, and LiveView
+  # drops a replaced task's result, so the page shows the newest.
   defp judge(%{assigns: %{soul: %{"tools" => tools}}} = socket) do
     %{context: ctx, answers: answers} = socket.assigns
     answered = for {name, %{}} <- answers, do: name
     tag = CyfrWeb.ContextGuard.capture(socket)
 
     socket
-    |> cancel_async(:judgement)
     |> start_async(:judgement, fn -> {tag, Aqua.offerings(ctx, tools, answered)} end)
   end
 
