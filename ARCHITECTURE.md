@@ -209,7 +209,7 @@ A consent binds to the exact action and resources its preview showed. Who may co
 
 ### 5.5 Credentials
 
-A reagent's credential lives in one vault entry bound to its destination; CYFR attaches it to its request, sent once to the pinned address. Only a reagent whose consent discloses it holds it; a run that could read one at attach or was dispensed one since calls no reagent, itself included, and no tool (`Prima.Authority.credential_holder?/2`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
+A frame's credential may name one thread, which its row keeps through renewal and resume. A reagent's credential lives in one vault entry bound to its destination; CYFR attaches it to its request, sent once to the pinned address. Only a reagent whose consent discloses it holds it; a run that could read one at attach or was dispensed one since calls no reagent, itself included, and no tool (`Prima.Authority.credential_holder?/2`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
 
 ### 5.6 Egress
 
@@ -275,7 +275,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 Prism is one screen in two layers: the canvas and the other tinctures, in frames, and CYFR's own code drawn over them, the system layer.
 
 - **The system layer** is the one place the screen presents a consent, on Sanctum's preview, and draws every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks for the person runs as the person, on the preview of exactly that call, once they approve.
+- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks runs as the person, on the preview of exactly that call, once they approve. A stream bound to a canvas's thread opens for that thread alone, and its controls' calls carry the thread and its tincture as context, set from the credential's row.
 - **A public tincture** runs under its own profile, never a viewer's session.
 - **The layout** is the person's, stored by Arca, and changes only through the gate's `layout` operation, whoever arranges the screen.
 

@@ -19,6 +19,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
   use PrismWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
   alias Prism.Frames
@@ -548,6 +549,162 @@ defmodule PrismWeb.ShellDesktopTest do
       verb!(view, main, :press, %{"control" => "pause-schedule", "value" => digest.id}, nil)
       assert %{"outcome" => "cancelled"} = answer!(view, main, "pressed")
       assert status(ctx, digest.id) == "active"
+    end
+  end
+
+  # ---- the frame a control's call comes from -------------------------------------
+
+  # A write a canvas's control runs directly, which tells the case the
+  # thread and the tincture its call's context carries, and a stream bound
+  # to the frame's thread whose picture names the thread it was read for.
+  defmodule Framed do
+    @moduledoc false
+    @behaviour Prima.Provider
+
+    alias Prima.{Arg, Operation}
+
+    @impl true
+    def service, do: "probe"
+
+    @impl true
+    def tools do
+      [
+        Operation.tool([
+          Operation.new(
+            "frame_probe",
+            "touch",
+            "Tell the case the call's frame",
+            [
+              Arg.new("note", :string)
+            ],
+            kind: :write,
+            planes: [:external]
+          )
+        ])
+      ]
+    end
+
+    @impl true
+    def handle("frame_probe", ctx, %{"action" => "touch"} = args) do
+      send(:shell_frame_probe, {:framed, ctx.frame_thread, ctx.frame_ref, args["note"]})
+      {:ok, %{}}
+    end
+
+    @impl true
+    def streams do
+      {:ok, shape} =
+        Prima.Canvas.Shape.validate(%{
+          "type" => "object",
+          "fields" => %{"item" => %{"type" => "string"}},
+          "required" => ["item"]
+        })
+
+      [
+        %Prima.Provider.Stream{
+          name: "framed.items",
+          topic: :thread,
+          projection: ["item", "revision", "at"],
+          subject: ~S"\A[A-Za-z0-9_-]{1,64}\z",
+          bind: :thread,
+          deadline_bound: 600,
+          shape: Prima.Provider.Stream.delivered(shape),
+          refresh: {__MODULE__, :refresh},
+          key: "item",
+          stale_after: 60
+        }
+      ]
+    end
+
+    def refresh(_ctx, thread) do
+      at = DateTime.utc_now()
+      {:ok, [%{item: "seen-" <> thread, revision: DateTime.to_unix(at, :microsecond), at: at}]}
+    end
+  end
+
+  describe "a control's call" do
+    setup %{ctx: ctx, user: user, athanor: athanor} do
+      Process.register(self(), :shell_frame_probe)
+
+      desktop!(ctx, "framed", %{
+        "data" => ["framed.items"],
+        "controls" => [
+          %{
+            "id" => "touch",
+            "label" => "Touch",
+            "operation" => "frame_probe.touch",
+            "args" => %{"note" => "fixed"}
+          },
+          %{
+            "id" => "pick",
+            "label" => "Pick",
+            "operation" => "frame_probe.touch",
+            "pick" => %{"stream" => "framed.items", "field" => "/item", "arg" => "note"}
+          }
+        ]
+      })
+
+      layout!(user, athanor, [entry("main", "t:local.framed")])
+      :ok
+    end
+
+    # The thread the shell's canvas frame is bound to, written on its
+    # credential's row as a mint for that thread writes it.
+    defp bind_thread!(view, thread) do
+      {1, _} =
+        Arca.Repo.update_all(
+          from(f in Arca.Schemas.FrameCredential, where: f.id == ^canvas(view).credential_id),
+          set: [thread: thread]
+        )
+    end
+
+    defp pressed!(view, args) do
+      main = canvas(view).id
+      verb!(view, main, :press, args)
+      answer!(view, main, "pressed")
+    end
+
+    test "from a frame bound to a thread carries that thread and the frame's tincture, whatever its fixed arguments say; from a frame of none, unbound; from no frame, neither",
+         %{conn: conn} do
+      Sanctum.Catalog.with_providers([Framed], fn ->
+        view = shell!(conn)
+        reference = %{publisher: "local", name: "framed", version: "1.0.0"}
+
+        assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
+        assert_receive {:framed, :unbound, ^reference, "fixed"}
+
+        bind_thread!(view, "thread_x")
+        assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
+        assert_receive {:framed, "thread_x", ^reference, "fixed"}
+
+        # The person's own call, from no frame, carries neither.
+        assert {:ok, _} =
+                 PrismWeb.Ops.call_tool(assigns(view).context, "frame_probe/touch", %{
+                   "note" => "own"
+                 })
+
+        assert_receive {:framed, nil, nil, "own"}
+      end)
+    end
+
+    test "with a pick reads the stream as the frame's binding sees it: a frame of no thread is refused it",
+         %{conn: conn} do
+      Sanctum.Catalog.with_providers([Framed], fn ->
+        view = shell!(conn)
+
+        assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
+                 pressed!(view, %{"control" => "pick", "value" => "seen-thread_x"})
+
+        bind_thread!(view, "thread_x")
+
+        assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
+                 pressed!(view, %{"control" => "pick", "value" => "seen-thread_y"})
+
+        assert %{"outcome" => "accepted"} =
+                 pressed!(view, %{"control" => "pick", "value" => "seen-thread_x"})
+
+        assert_receive {:framed, "thread_x", _reference, "seen-thread_x"}
+        refute_received {:framed, _thread, _reference, _note}
+      end)
     end
   end
 

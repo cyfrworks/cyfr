@@ -43,7 +43,8 @@ defmodule Emissary.Web.FrameSocket do
   read (a canvas on its own path alone, `not_a_canvas` and
   `canvas_path_required`); the bind; the declaration (a stream the
   tincture declares with a subject that declaration takes, and none for a
-  stream bound to its holder, whose subject the gate supplies). Then the
+  stream bound to its holder or to the frame's thread, whose subject the
+  gate supplies from the frame's context). Then the
   gate's one stream
   entry opens it (`Sanctum.Gate.open_stream/3`), which records it. A
   refusal before the gate is recorded once as an admission decision of
@@ -515,7 +516,7 @@ defmodule Emissary.Web.FrameSocket do
 
   defp granted(name, subject, %{declaration: declaration}) do
     if Enum.any?(declaration.streams, &(&1.name == name and takes?(&1.subject, subject))) and
-         not (is_binary(subject) and holder_bound?(name)),
+         not (is_binary(subject) and bound?(name)),
        do: :ok,
        else: {:error, Prima.Refusal.undeclared(:stream)}
   end
@@ -528,11 +529,12 @@ defmodule Emissary.Web.FrameSocket do
   defp takes?(declared, subject),
     do: declared == Prima.Manifest.Tincture.any_subject() or declared == subject
 
-  # A stream bound to its holder takes no subject from the frame: the
-  # gate supplies the holder's own.
-  defp holder_bound?(name) do
+  # A stream bound to its holder or to the frame's thread takes no subject
+  # from the frame: the gate supplies the holder's own, or the thread the
+  # frame's credential row is bound to.
+  defp bound?(name) do
     case Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name) do
-      {:ok, stream} -> Prima.Provider.Stream.holder_bound?(stream)
+      {:ok, stream} -> Prima.Provider.Stream.bound?(stream)
       {:error, :undeclared_stream} -> false
     end
   end

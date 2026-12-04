@@ -146,6 +146,34 @@ defmodule Sanctum.Gate.StreamsTest do
     end
   end
 
+  defmodule Threaded do
+    @moduledoc false
+    @behaviour Prima.Provider
+
+    @impl true
+    def service, do: "threaded"
+
+    @impl true
+    def tools, do: []
+
+    @impl true
+    def handle(_tool, _ctx, _args), do: {:error, :unreachable}
+
+    @impl true
+    def streams do
+      [
+        %Prima.Provider.Stream{
+          name: "threaded.rows",
+          topic: :thread,
+          projection: ["id"],
+          subject: ~S"\A[A-Za-z0-9_-]{1,64}\z",
+          bind: :thread,
+          deadline_bound: 60
+        }
+      ]
+    end
+  end
+
   defmodule Twin do
     @moduledoc false
     @behaviour Prima.Provider
@@ -420,10 +448,43 @@ defmodule Sanctum.Gate.StreamsTest do
 
     test "the prompt stream is declared bound to its holder" do
       assert {:ok, {Cyfr.Providers.Prompts, stream}} = Catalog.lookup_stream("prompt.changes")
-      assert Prima.Provider.Stream.holder_bound?(stream)
+      assert stream.bind == :holder
       assert stream.topic == :prompts
       assert stream.projection == ["kind", "ref", "fact", "expires_at"]
       assert stream.deadline_bound == 86_400
+    end
+  end
+
+  describe "a stream bound to the frame's thread" do
+    test "takes the thread of the caller's frame opening, and refuses another", %{ctx: ctx} do
+      bound = %{framed(ctx, "threaded") | frame_thread: "thread_x"}
+
+      Catalog.with_providers([Threaded], fn ->
+        assert {:ok, %{subject: "thread_x", topic: :thread}} =
+                 Sanctum.Gate.open_stream(bound, "threaded.rows")
+
+        assert {:ok, %{subject: "thread_x"}} =
+                 Sanctum.Gate.open_stream(bound, "threaded.rows", "thread_x")
+
+        assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
+                 Sanctum.Gate.open_stream(bound, "threaded.rows", "thread_y")
+
+        assert message == "The stream threaded.rows does not take that subject"
+      end)
+    end
+
+    test "refuses a frame bound to no thread, and a caller from no frame, whatever it names",
+         %{ctx: ctx} do
+      unbound = %{framed(ctx, "threaded") | frame_thread: :unbound}
+
+      Catalog.with_providers([Threaded], fn ->
+        for caller <- [unbound, ctx], subject <- [nil, "thread_x"] do
+          assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
+                   Sanctum.Gate.open_stream(caller, "threaded.rows", subject)
+
+          assert message =~ "bound to none"
+        end
+      end)
     end
   end
 

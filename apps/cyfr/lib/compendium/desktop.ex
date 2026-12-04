@@ -23,7 +23,10 @@ defmodule Compendium.Desktop do
   value the picked stream publishes now: the stream's current state is
   read at the press, under the caller's context and only once the gate
   admits the caller to open that stream (`Sanctum.Catalog.authorize_stream/2`),
-  and the value must be one of the strings at the pick's field in it. A
+  as the frame's binding sees it: a stream bound to the frame's thread
+  (`bind: :thread`) is read for the context's `frame_thread`, and refused
+  for a call whose frame is bound to none. The value must be one of the
+  strings at the pick's field in it. A
   value is never substituted, and a control without a pick takes none.
   Which resource the operation reaches, and whether the caller owns it,
   is the gate's to decide when the caller runs the call; nothing is run
@@ -146,6 +149,7 @@ defmodule Compendium.Desktop do
   defp published(ctx, %Tincture.Pick{stream: name, subject: subject, field: field}) do
     with :ok <- authorized(name, ctx),
          {:ok, stream} <- refreshing(name),
+         {:ok, subject} <- bound(stream, ctx, subject),
          {:ok, items} <- current(stream, ctx, subject),
          {:ok, segments} <- Tincture.pointer_segments(field) do
       {:ok,
@@ -173,6 +177,22 @@ defmodule Compendium.Desktop do
       _none -> :error
     end
   end
+
+  # A thread-bound stream is read as the frame's opening sees it, for the
+  # thread its credential's row is bound to, as the gate opens it.
+  defp bound(%Prima.Provider.Stream{bind: :thread, name: name}, ctx, _subject) do
+    case ctx.frame_thread do
+      thread when is_binary(thread) ->
+        {:ok, thread}
+
+      _none ->
+        {:error,
+         {:invalid_argument,
+          "The stream #{name} is read by a frame bound to a thread, and this one is bound to none."}}
+    end
+  end
+
+  defp bound(%Prima.Provider.Stream{}, _ctx, subject), do: {:ok, subject}
 
   defp current(%Prima.Provider.Stream{refresh: {module, function}}, ctx, subject) do
     case apply(module, function, [ctx, subject]) do

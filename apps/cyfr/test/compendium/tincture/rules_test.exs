@@ -785,6 +785,13 @@ defmodule Compendium.Tincture.RulesTest do
         shape: object_shape(["name"])
       }
 
+      # A stream bound to the frame's thread takes its subject from the
+      # gate, so a canvas names it with none.
+      threaded = %{subjected | bind: :thread}
+
+      assert Rules.check_streams(desktop_of(%{"data" => ["notes.changes"]}), [threaded | table]) ==
+               :ok
+
       for {block, table, sentence} <- [
             {%{"data" => ["executions.deltas"]}, table,
              "tincture.canvas.data names executions.deltas, which a canvas cannot read: " <>
