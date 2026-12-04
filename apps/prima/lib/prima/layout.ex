@@ -270,7 +270,8 @@ defmodule Prima.Layout do
          {:ok, workspace} <-
            tincture(Map.get(document, "workspace"), "the workspace threads' canvas"),
          {:ok, postures} <- postures("the layout", Map.get(document, "postures")) do
-      {:ok, %__MODULE__{version: @version, daily: daily, workspace: workspace, postures: postures}}
+      {:ok,
+       %__MODULE__{version: @version, daily: daily, workspace: workspace, postures: postures}}
     end
   end
 

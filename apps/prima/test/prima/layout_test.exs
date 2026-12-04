@@ -45,6 +45,7 @@ defmodule Prima.LayoutTest do
       assert {:ok,
               %Layout{version: 4, daily: "t:local.canvas", workspace: "t:local.markets"} = layout} =
                Layout.validate(v["valid"])
+
       assert Layout.to_json(layout) == v["valid"]
       assert Layout.encode(layout) == v["canonical"]
       assert Layout.digest(layout) == v["digest"]
@@ -152,7 +153,8 @@ defmodule Prima.LayoutTest do
     end
 
     test "a posture answers the daily thread's apps, and a posture the document does not name is empty" do
-      {:ok, layout} = Layout.validate(document(%{"desk" => %{"tinctures" => [full("t:local.vault", 0)]}}))
+      {:ok, layout} =
+        Layout.validate(document(%{"desk" => %{"tinctures" => [full("t:local.vault", 0)]}}))
 
       assert {:ok, [%{tincture: "t:local.vault", placement: :full, order: 0}]} =
                Layout.arrangement(layout, "desk")

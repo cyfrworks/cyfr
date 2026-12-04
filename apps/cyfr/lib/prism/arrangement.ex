@@ -83,7 +83,10 @@ defmodule Prism.Arrangement do
     with :ok <- posture_allows(posture, gesture),
          apps = get_in(postures, [posture, :apps]) || [],
          {:ok, apps} <- made(apps, gesture) do
-      checked(%{document | postures: Map.put(postures, posture, %{apps: renumber(apps, gesture)})})
+      checked(%{
+        document
+        | postures: Map.put(postures, posture, %{apps: renumber(apps, gesture)})
+      })
     end
   end
 
