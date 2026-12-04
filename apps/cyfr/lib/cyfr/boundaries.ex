@@ -2782,7 +2782,7 @@ defmodule Cyfr.Boundaries do
     },
     %{
       behaviour: "Cyfr.Instances.Resolver",
-      what: "which CYFR a route reaches",
+      what: "which CYFR a route reaches, and whether the machine is ready",
       declared_by: :cyfr,
       implemented_by: "Cyfr.Instances.Configured",
       written_at_boot_by: @boot_writer

@@ -6,7 +6,7 @@ This document outlines CYFR's architecture in the present tense of its end state
 
 ### 1.1 What CYFR is for
 
-CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation, admitted by one gate under a consent for exactly that action and those resources, carries an action out. No model sees a credential.
+CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation, admitted by one gate under a consent for that action and those resources, carries an action out. No model sees a credential.
 
 ### 1.2 Principles
 
@@ -160,7 +160,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
-| Which CYFR a route reaches (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
+| Which CYFR a route reaches, and whether the machine is ready (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
 
 Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
 
@@ -201,7 +201,7 @@ Identity and standing are established at the authentication boundary (`Sanctum.C
 
 ### 5.3 One gate
 
-The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum itself decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
+The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
 
 ### 5.4 Consent
 
@@ -237,11 +237,11 @@ Only Sanctum reads security rows, and only Sanctum and Arca name their stores, b
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, verified in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are kept apart.
+A row or document the host owns publishes fenced: staged immutable, committed only while the writer's live ownership and the revision it read still hold, verified in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are kept apart.
 
 ### 6.4 Decision audit
 
-The gate records a decision for every admission but the reads its catalog lists as unrecorded, for every refusal, and a completion after. The audit never decides: a lost audit write is counted and the result stands, and a missing completion is unknown, never success. Audit traffic never consumes the capacity that renewing ownership needs.
+The gate records a decision for every admission but the reads its catalog lists as unrecorded, for every refusal, and a completion after. The audit never decides: a lost write is counted and the result stands, and a missing completion is unknown, never success. Audit traffic never consumes the capacity renewing ownership needs.
 
 ### 6.5 Attempts and outcomes
 
@@ -275,7 +275,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 Prism is one screen in two layers: the canvas and the other tinctures, in frames, and CYFR's own code drawn over them, the system layer.
 
 - **The system layer** is the one place the screen presents a consent, on Sanctum's preview, and draws every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks for the person runs as the person, on the preview of exactly that call, once they approve.
+- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks for the person runs as the person, on the preview of that call, once they approve.
 - **A public tincture** runs under its own profile, never a viewer's session.
 - **The layout** is the person's, stored by Arca, and changes only through the gate's `layout` operation, whoever arranges the screen.
 
