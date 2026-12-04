@@ -359,8 +359,18 @@ defmodule Arca.PlatformSettingsTest do
           "arca-settings-" <> Integer.to_string(System.unique_integer([:positive]))
         )
 
-      on_exit(fn -> File.rm_rf!(root) end)
-      {:ok, a: open!(root, "a"), b: open!(root, "b")}
+      # The openings run on the SQL sandbox's pool, whose stop returns while
+      # its connections still write the file's -wal beside it
+      # (`Arca.Test.StoppedOpening`).
+      on_exit(fn -> Arca.Test.StoppedOpening.remove_folder!(root) end)
+      a = open!(root, "a")
+      b = open!(root, "b")
+
+      # ExUnit has stopped every opening the case started, a's later one
+      # among them, before this runs: a CYFR still open here is an opening
+      # its close left behind. It runs before the removal above.
+      on_exit(fn -> assert Enum.map([a, b], &Arca.Instance.lookup(&1.id)) == [:none, :none] end)
+      {:ok, a: a, b: b}
     end
 
     test "a setting A's administrator changes is not B's effective value", %{a: a, b: b} do
