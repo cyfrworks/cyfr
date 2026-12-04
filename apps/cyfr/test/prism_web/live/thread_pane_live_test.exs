@@ -483,7 +483,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     [pointer] = Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
 
-    for n <- 1..499 do
+    for n <- 1..500 do
       {:ok, _} =
         Threads.append(actor, thread.id, %{
           author: Prima.Author.agent(),
@@ -678,7 +678,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         content: "a post"
       })
 
-    for n <- 1..499 do
+    for n <- 1..500 do
       {:ok, _} =
         Threads.append(actor, thread.id, %{
           author: Prima.Author.agent(),
@@ -4432,6 +4432,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
 
     defp card_el(id, part), do: ~s([id$="-card-#{id}-#{part}"])
+    defp reply_el(id), do: ~s([id*="-card-#{id}-reply-"])
     defp opened_el(id), do: ~s([id$="-opened-#{id}"])
     defp opened_el(id, part), do: ~s([id$="-opened-#{id}-#{part}"])
 
@@ -4529,13 +4530,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         ])
 
       pane = open_pane(conn, athanor, today)
-      refute has_element?(pane, card_el(words, "pick-0"))
+      refute has_element?(pane, ~s([id*="-card-#{words}-pick-"]))
 
       pane
-      |> form(card_el(many, "reply"), %{"picked" => ["0", "2"], "words" => ""})
+      |> form(reply_el(many), %{"picked" => ["0", "2"], "words" => ""})
       |> render_submit()
 
-      pane |> form(card_el(words, "reply"), %{"words" => "  Because.  "}) |> render_submit()
+      pane |> form(reply_el(words), %{"words" => "  Because.  "}) |> render_submit()
 
       assert [%{act: picked}, %{act: said}] = acts(here, today)
       assert %{"picked" => [0, 2], "labels" => ["Mon", "Wed"]} = picked
@@ -4774,6 +4775,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert has_element?(pane, drawn <> ~s( [id$="-act-0-params"]), ~s("column": "done"))
       refute has_element?(pane, drawn <> ~s( [id$="-act-0-title"]))
+      # One canvas: the heading alone names it.
+      refute has_element?(pane, drawn <> ~s( [id$="-act-0-canvas"]))
 
       text = pane |> element(drawn <> ~s( [id$="-act-1-text"])) |> render()
       assert text =~ "cut, 1200 bytes in all"
@@ -4784,6 +4787,152 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       whole = byte_size(PrismWeb.DisplayHelpers.format_json(Jason.encode!(params)))
       assert params_html =~ "cut, #{whole} bytes in all"
       assert [_one] = Regex.scan(~r/From board/, render(pane))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the same Save sent twice writes one change of the person's",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id}] = aqua_cards!(here, today, [%{"title" => "Draft", "text" => "one"}])
+      pane = open_pane(conn, athanor, today)
+      pane |> element(card_el(id, "edit-open")) |> render_click()
+
+      save = %{"card" => id, "title" => "Final", "text" => "one"}
+      render_submit(pane, "card_save", save)
+      render_submit(pane, "card_save", save)
+
+      assert [%{act: %{"set" => %{"title" => "Final"}}}] = acts(here, today)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a Save measures the edit against the card as Edit opened it: a text Aqua changed " <>
+           "meanwhile and the person left alone is not sent",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id, key: key}] = aqua_cards!(here, today, [%{"title" => "Draft", "text" => "one"}])
+      pane = open_pane(conn, athanor, today)
+      pane |> element(card_el(id, "edit-open")) |> render_click()
+
+      aqua_cards!(here, today, [%{"card" => key, "text" => "Aqua's"}])
+      heard(pane, athanor, today)
+
+      # The browser keeps the text the person saw in the field they left
+      # alone, whatever the read drew meanwhile.
+      pane |> form(card_el(id, "edit"), %{"title" => "New", "text" => "one"}) |> render_submit()
+
+      assert [%{act: %{"set" => set}}] = acts(here, today)
+      assert set == %{"title" => "New"}
+      assert %{"title" => "New", "text" => "Aqua's"} = card_now(here, today, id).fields
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "words typed under a question that changed are not sent as an answer to the new one",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id, key: key}] = aqua_cards!(here, today, [%{"title" => "Why?", "asks" => "words"}])
+      pane = open_pane(conn, athanor, today)
+      asked = card_now(here, today, id).question
+      [_, typed_in] = Regex.run(~r/id="([^"]*-card-#{id}-reply[^"]*)"/, render(pane))
+
+      aqua_cards!(here, today, [%{"card" => key, "title" => "Why now?"}])
+      heard(pane, athanor, today)
+
+      # The form the words were typed in is gone, so the browser cannot
+      # send them under the new question; sent as that form held them,
+      # they are refused.
+      refute has_element?(pane, "#" <> typed_in)
+      render_submit(pane, "card_answer", %{"card" => id, "question" => asked, "words" => "typed"})
+
+      assert acts(here, today) == []
+      assert card_now(here, today, id).waits
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a card inside a group of another day inside a group drawn here is drawn once",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      yesterday = day!(here, -1)
+      [%{id: middle}] = aqua_cards!(here, yesterday, [%{"title" => "B", "kind" => "group"}])
+      named = Prima.Card.key(seq_of(middle), yesterday.day)
+
+      [%{id: outer}, _moved, %{id: inner}] =
+        aqua_cards!(here, today, [
+          %{"as" => "a", "title" => "A", "kind" => "group"},
+          %{"card" => named, "inside" => "a"},
+          %{"title" => "C", "inside" => named}
+        ])
+
+      pane = open_pane(conn, athanor, today)
+      html = render(pane)
+      assert has_element?(pane, card_el(outer, "member-#{middle}-member-#{inner}"))
+      assert [_once] = Regex.scan(~r/data-card="#{inner}"/, html)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a post and a card written after it before the pane hears of the post draw in the " <>
+           "order a reopened pane draws them",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      pane = open_pane(conn, athanor, today)
+
+      :sys.suspend(pane.pid)
+
+      {:ok, post} =
+        Aqua.Tape.append(here, today.id, %{
+          author: here.user_id,
+          sent_by: "person",
+          kind: "text",
+          content: "first"
+        })
+
+      [%{id: card}] = aqua_cards!(here, today, [%{"title" => "after"}])
+      :sys.resume(pane.pid)
+      heard(pane, athanor, today)
+
+      order = fn html ->
+        {at_post, _} = :binary.match(html, "-m-#{post.id}")
+        {at_card, _} = :binary.match(html, "-m-#{card}")
+        at_post < at_card
+      end
+
+      assert order.(render(pane))
+      assert order.(render(open_pane(conn, athanor, today)))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a canvas's message of two canvases names each entry's canvas",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      acts = [
+        %{
+          "card" => "msg_a",
+          "key" => "C1",
+          "title" => "Plan",
+          "act" => "dismiss",
+          "canvas" => @canvas
+        },
+        %{
+          "card" => "msg_b",
+          "key" => "C2",
+          "title" => "Run",
+          "act" => "dismiss",
+          "canvas" => "t:bob.tracker:2.0.0"
+        }
+      ]
+
+      {:ok, message} =
+        Threads.append(Sanctum.Context.actor(here), today.id, %{
+          author: Prima.Author.system(),
+          sent_by: Prima.Author.system(),
+          content: "From two canvases",
+          payload: %{"card_send" => %{"acts" => acts}}
+        })
+
+      pane = open_pane(conn, athanor, today)
+      drawn = ~s([id$="-msg-#{message.id}"])
+      assert has_element?(pane, drawn <> ~s( [id$="-act-0-canvas"]), "board")
+      assert has_element?(pane, drawn <> ~s( [id$="-act-1-canvas"]), "tracker")
       Cyfr.Test.Sandbox.end_views()
     end
 

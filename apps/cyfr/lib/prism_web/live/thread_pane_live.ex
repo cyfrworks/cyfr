@@ -490,17 +490,19 @@ defmodule PrismWeb.ThreadPaneLive do
           into: MapSet.new(),
           do: id
 
+    # A card drawn here is drawn on its own only when no group drawn here
+    # holds it, at any depth and whichever day that group was made.
+    children = children_of(cards)
+    held = Enum.reduce(drawn, MapSet.new(), &descend(&1, children, &2))
+
     items =
       for id <- drawn, %{card: card} = entry = cards[id], into: %{} do
-        in_group = MapSet.member?(drawn, card.fields["inside"])
+        shown =
+          if MapSet.member?(held, id),
+            do: %{view: nil, in_group: true},
+            else: %{view: view(entry, children), in_group: false}
 
-        {id,
-         %{
-           id: id,
-           seq: card.seq,
-           kind: "card",
-           shown_card: %{view: view(entry, cards), in_group: in_group}
-         }}
+        {id, %{id: id, seq: card.seq, kind: "card", shown_card: shown}}
       end
 
     changes =
@@ -521,7 +523,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket
     |> assign(:thread_cards, cards)
     |> assign(:card_items, Map.merge(items, changes))
-    |> assign(:opened_card, opened(cards, socket.assigns.opened_card))
+    |> assign(:opened_card, opened(cards, children, socket.assigns.opened_card))
   end
 
   defp read_cards(socket), do: socket
@@ -529,10 +531,21 @@ defmodule PrismWeb.ThreadPaneLive do
   # The cards read again, and each card, group or line whose drawing moved
   # drawn again: a new one after the rows drawn, one gone taken away.
   # Called as a drawn row lands, as a turn ends and after the person's own
-  # act; whatever announces a change of a card calls it too.
-  defp reread_cards(socket) do
+  # act; whatever announces a change of a card calls it too. Called for a
+  # row that lands, `upto` its seq, a new card or line written after that
+  # row waits for a later read, so the rows stand in the order of their
+  # seq whatever order the pane heard of them.
+  defp reread_cards(socket, upto \\ nil) do
     before = socket.assigns.card_items
     socket = read_cards(socket)
+
+    later =
+      for {id, item} <- socket.assigns.card_items,
+          not Map.has_key?(before, id),
+          upto && item.seq > upto,
+          do: id
+
+    socket = assign(socket, :card_items, Map.drop(socket.assigns.card_items, later))
     now = socket.assigns.card_items
 
     socket =
@@ -563,16 +576,28 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # A card as drawn: how it reads now, its key as named from the thread
-  # read, and the cards inside it, by the relations that stand.
-  defp view(%{card: card, key: key}, cards) do
-    members =
-      cards
-      |> Map.values()
-      |> Enum.filter(&(&1.card.fields["inside"] == card.id))
-      |> Enum.sort_by(& &1.card.seq)
-      |> Enum.map(&view(&1, cards))
+  # The cards inside each card, by the relations that stand (the read
+  # leaves none on a loop), in the order they were made.
+  defp children_of(cards) do
+    cards
+    |> Map.values()
+    |> Enum.filter(&is_binary(&1.card.fields["inside"]))
+    |> Enum.group_by(& &1.card.fields["inside"])
+    |> Map.new(fn {id, entries} -> {id, Enum.sort_by(entries, & &1.card.seq)} end)
+  end
 
+  # Every card inside `id` at any depth, each walked once.
+  defp descend(id, children, held) do
+    for %{card: %{id: child}} <- Map.get(children, id, []),
+        not MapSet.member?(held, child),
+        reduce: held,
+        do: (acc -> descend(child, children, MapSet.put(acc, child)))
+  end
+
+  # A card as drawn: how it reads now, its key as named from the thread
+  # read, and the cards inside it.
+  defp view(%{card: card, key: key}, children) do
+    members = for entry <- Map.get(children, card.id, []), do: view(entry, children)
     %{card: card, key: key, members: members}
   end
 
@@ -601,26 +626,28 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # The card the chat is opened at, as the thread read holds it: a daily
   # thread reads every day's cards, so a card of another day is among them.
-  defp opened(_cards, nil), do: nil
+  defp opened(_cards, _children, nil), do: nil
 
-  defp opened(cards, %{id: id}) do
+  defp opened(cards, children, %{id: id}) do
     case Map.fetch(cards, id) do
-      {:ok, entry} -> %{id: id, view: view(entry, cards)}
+      {:ok, entry} -> %{id: id, view: view(entry, children)}
       :error -> nil
     end
   end
 
-  # Whichever card the person edits: the drawings that hold it, the one it
-  # left and the one it opens, drawn again.
-  defp editing(socket, id) do
-    was = socket.assigns.editing
-    socket = assign(socket, :editing, id)
+  # The card the person edits, with the title and the text it read when
+  # Edit opened, which a Save is measured against; nil for none. The
+  # drawings that hold the card it left and the one it opens are drawn
+  # again.
+  defp editing(socket, edit) do
+    ids = for %{card: id} <- [socket.assigns.editing, edit], do: id
+    socket = assign(socket, :editing, edit)
 
     socket.assigns.card_items
     |> Map.values()
     |> Enum.filter(fn
-      %{shown_card: %{view: view}} -> (was && holds?(view, was)) || (id && holds?(view, id))
-      _line -> false
+      %{shown_card: %{view: %{} = view}} -> Enum.any?(ids, &holds?(view, &1))
+      _other -> false
     end)
     |> Enum.reduce(socket, &stream_insert(&2, :messages, &1))
   end
@@ -1050,19 +1077,34 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event("card_dismiss", %{"card" => card_id}, socket),
     do: card_act(socket, %{"card" => card_id, "act" => "dismiss"})
 
-  def handle_event("card_edit", %{"card" => card_id}, socket),
-    do: {:noreply, editing(socket, card_id)}
+  def handle_event("card_edit", %{"card" => card_id}, socket) do
+    case socket.assigns.thread_cards do
+      %{^card_id => %{card: %{fields: fields}}} ->
+        edit = %{card: card_id, title: fields["title"], text: fields["text"] || ""}
+        {:noreply, editing(socket, edit)}
+
+      _unread ->
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("card_edit_cancel", _params, socket), do: {:noreply, editing(socket, nil)}
 
-  # A change of the fields the person changed from what the form showed
-  # them, and of no other: a field Aqua changed meanwhile and the person
-  # left alone keeps Aqua's words.
-  def handle_event("card_save", %{"card" => card_id} = params, socket) do
+  # A change of the fields the person changed from what the card read when
+  # Edit opened, and of no other: a field Aqua changed meanwhile and the
+  # person left alone keeps Aqua's words. Only the card being edited is
+  # saved, and a Save that lands closes the edit, so the same form sent
+  # twice writes one change.
+  def handle_event(
+        "card_save",
+        %{"card" => card_id} = params,
+        %{assigns: %{editing: %{card: card_id} = edit}} = socket
+      ) do
     set =
-      for field <- ~w(title text),
+      for {field, was} <- [{"title", edit.title}, {"text", edit.text}],
+          Map.has_key?(params, field),
           now = lines(params[field]),
-          now != lines(params["was_" <> field]),
+          now != was,
           into: %{},
           do: {field, now}
 
@@ -1070,6 +1112,8 @@ defmodule PrismWeb.ThreadPaneLive do
       do: {:noreply, editing(socket, nil)},
       else: card_act(socket, %{"card" => card_id, "act" => "change", "set" => set})
   end
+
+  def handle_event("card_save", _params, socket), do: {:noreply, socket}
 
   # A member's thread takes no line, so it offers no model for the next
   # one: a pick sent from it is dropped.
@@ -1339,7 +1383,8 @@ defmodule PrismWeb.ThreadPaneLive do
   # card of any day on a daily thread: it is drawn above the composer, as
   # it reads now.
   def handle_info({:open_card, id}, socket) when is_binary(id) do
-    {:noreply, assign(socket, :opened_card, opened(socket.assigns.thread_cards, %{id: id}))}
+    cards = socket.assigns.thread_cards
+    {:noreply, assign(socket, :opened_card, opened(cards, children_of(cards), %{id: id}))}
   end
 
   # A desktop asked about something it shows: Prism's sentence goes after
@@ -1424,10 +1469,10 @@ defmodule PrismWeb.ThreadPaneLive do
     if answer?(row), do: tell_host(socket, {:answer, row.thread_id, post(row)})
     {row, socket} = hold_choice(socket, row)
 
-    # The cards are read again before a post that lands is drawn, so a
-    # card its turn wrote before it stands above it.
+    # The cards are read again up to a post that lands before it is drawn,
+    # so a card its turn wrote before it stands above it.
     socket
-    |> then(&if(drawn?(row), do: reread_cards(&1), else: &1))
+    |> then(&if(drawn?(row), do: reread_cards(&1, row.seq), else: &1))
     |> hold_card(row)
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
     |> assign(:partials, Aqua.stream_landed(socket.assigns.partials, row))
@@ -3390,7 +3435,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:open?, open?)
       |> assign(:asks, if(card.waits and not card.hidden, do: card.fields["asks"]))
       |> assign(:choices, Enum.with_index(List.wrap(card.fields["choices"])))
-      |> assign(:edits?, open? and assigns.editing == card.id)
+      |> assign(:edits?, open? and match?(%{card: id} when id == card.id, assigns.editing))
 
     ~H"""
     <div
@@ -3408,13 +3453,11 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
       <form :if={@edits?} id={@id <> "-edit"} phx-submit="card_save" class="space-y-1.5">
         <input type="hidden" name="card" value={@card.id} />
-        <input type="hidden" name="was_title" value={@card.fields["title"]} />
-        <input type="hidden" name="was_text" value={@card.fields["text"] || ""} />
         <input
           id={@id <> "-edit-title"}
           type="text"
           name="title"
-          value={@card.fields["title"]}
+          value={@editing.title}
           aria-label="Title"
           class="min-h-6 w-full rounded border border-gray-700 bg-gray-950 px-2 py-1 text-sm text-gray-100"
         />
@@ -3424,7 +3467,7 @@ defmodule PrismWeb.ThreadPaneLive do
           rows="3"
           aria-label="Text"
           class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1 text-sm text-gray-100"
-        >{@card.fields["text"]}</textarea>
+        >{@editing.text}</textarea>
         <div class="flex gap-3 text-xs">
           <button
             id={@id <> "-save"}
@@ -3443,17 +3486,21 @@ defmodule PrismWeb.ThreadPaneLive do
           </button>
         </div>
       </form>
-      <p :if={not @edits?} id={@id <> "-title"} class="font-medium">{@card.fields["title"]}</p>
+      <p :if={not @edits?} id={@id <> "-title"} class="font-medium [overflow-wrap:anywhere]">
+        {@card.fields["title"]}
+      </p>
       <p
         :if={not @edits? and (@card.fields["text"] || "") != ""}
         id={@id <> "-text"}
-        class="whitespace-pre-wrap text-gray-300"
-      >
-        {@card.fields["text"]}
-      </p>
-      <p :if={@card.answer} id={@id <> "-answer"} class="whitespace-pre-wrap text-xs text-gray-400">
-        {answered(@card.answer.labels, @card.answer.words)}
-      </p>
+        class="whitespace-pre-wrap text-gray-300 [overflow-wrap:anywhere]"
+        phx-no-format
+      >{@card.fields["text"]}</p>
+      <p
+        :if={@card.answer}
+        id={@id <> "-answer"}
+        class="whitespace-pre-wrap text-xs text-gray-400 [overflow-wrap:anywhere]"
+        phx-no-format
+      >{answered(@card.answer.labels, @card.answer.words)}</p>
       <div :if={@asks == "one"} class="flex flex-wrap gap-2">
         <button
           :for={{label, at} <- @choices}
@@ -3462,21 +3509,29 @@ defmodule PrismWeb.ThreadPaneLive do
           phx-click="card_press"
           phx-value-press={Prima.Card.press(@card.id, @card.question, at)}
           phx-disable-with={label}
-          class="min-h-6 rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+          class="min-h-6 rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40 [overflow-wrap:anywhere]"
         >
           {label}
         </button>
       </div>
-      <form :if={@asks} id={@id <> "-reply"} phx-submit="card_answer" class="space-y-1.5">
+      <%!-- The answer's form is its question's: a question that changes
+            draws a new one, so words typed under the old one are not sent
+            under the new. --%>
+      <form
+        :if={@asks}
+        id={@id <> "-reply-" <> @card.question}
+        phx-submit="card_answer"
+        class="space-y-1.5"
+      >
         <input type="hidden" name="card" value={@card.id} />
         <input type="hidden" name="question" value={@card.question} />
         <label
           :for={{label, at} <- @choices}
           :if={@asks == "many"}
-          class="flex min-h-6 items-center gap-2 text-sm"
+          class="flex min-h-6 items-center gap-2 text-sm [overflow-wrap:anywhere]"
         >
           <input
-            id={@id <> "-pick-" <> Integer.to_string(at)}
+            id={@id <> "-pick-" <> @card.question <> "-" <> Integer.to_string(at)}
             type="checkbox"
             name="picked[]"
             value={at}
@@ -3485,7 +3540,7 @@ defmodule PrismWeb.ThreadPaneLive do
           {label}
         </label>
         <textarea
-          id={@id <> "-words"}
+          id={@id <> "-words-" <> @card.question}
           name="words"
           rows="2"
           aria-label="Your own answer"
@@ -3554,11 +3609,17 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # A canvas's message to Aqua, in the server's voice, drawn from the acts
   # its payload lists, the data Aqua's words were made from: under the
-  # canvas that sent them, each card with what was picked or set, each
-  # field by itself, a `params` as submitted, a value past the cut cut with
-  # its whole size told.
+  # canvas that sent them, each entry naming its own when they came from
+  # more than one, each card with what was picked or set, each field by
+  # itself, a `params` as submitted, a value past the cut cut with its
+  # whole size told.
   defp canvas_send(assigns) do
-    assigns = assign(assigns, :from, canvas_names(assigns.acts))
+    names = assigns.acts |> Enum.map(&canvas_name/1) |> Enum.uniq()
+
+    assigns =
+      assigns
+      |> assign(:from, Enum.join(names, ", "))
+      |> assign(:each?, length(names) > 1)
 
     ~H"""
     <div id={@id} class="flex flex-col items-start">
@@ -3572,10 +3633,17 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@id <> "-act-" <> Integer.to_string(n)}
           class="space-y-1"
         >
-          <p class="text-xs text-sky-300">{act["key"]} «{act["title"]}»</p>
+          <p class="text-xs text-sky-300">
+            {act["key"]} «{act["title"]}»<span
+              :if={@each?}
+              id={@id <> "-act-" <> Integer.to_string(n) <> "-canvas"}
+            > · {canvas_name(act)}</span>
+          </p>
           <%= case act["act"] do %>
             <% "answer" -> %>
-              <p class="whitespace-pre-wrap">{answered(act["labels"], act["words"])}</p>
+              <p class="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {answered(act["labels"], act["words"])}
+              </p>
             <% "dismiss" -> %>
               <p>Dismissed</p>
             <% _change -> %>
@@ -3605,17 +3673,12 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp canvas_acts(_msg), do: []
 
-  # The canvases a message's acts came from, by name.
-  defp canvas_names(acts) do
-    acts
-    |> Enum.map(fn act ->
-      case Prima.EntryRef.parse(act["canvas"] || "") do
-        {:ok, %{name: name}} -> name
-        _unnamed -> "a canvas"
-      end
-    end)
-    |> Enum.uniq()
-    |> Enum.join(", ")
+  # The canvas an act of a message came from, by name.
+  defp canvas_name(act) do
+    case Prima.EntryRef.parse(act["canvas"] || "") do
+      {:ok, %{name: name}} -> name
+      _unnamed -> "a canvas"
+    end
   end
 
   # Each field a change set, by itself, as it reads: a `params` as JSON,
