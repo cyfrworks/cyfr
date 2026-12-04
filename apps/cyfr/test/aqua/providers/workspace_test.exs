@@ -1400,7 +1400,39 @@ defmodule Aqua.Providers.WorkspaceTest do
     on_exit(fn -> :telemetry.detach(id) end)
   end
 
+  # The person's layout naming `keys`' canvases, written whole over the
+  # revision read, as the setting writes it.
+  defp layout!(ctx, keys) do
+    {:ok, %{document: document, revision: revision}} = Compendium.layout(ctx, "desk")
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", ctx, %{
+        "action" => "edit",
+        "document" => Map.merge(Prima.Layout.to_json(document), keys),
+        "revision" => revision
+      })
+  end
+
   describe "naming a workspace thread's canvas and title" do
+    test "an open answers the thread's canvas: the layout's workspace for a new thread, the new " <>
+           "default after an edit of that key, and for a further ask the one its Aqua named",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      tracker = tincture!(ctx, "tracker", %{"canvas" => %{}, "entry" => "index.html"})
+      layout!(ctx, %{"workspace" => board})
+
+      assert {:ok, %{workspace: first, canvas: ^board}} = open(ctx, daily, %{})
+
+      layout!(ctx, %{"workspace" => tracker})
+      assert {:ok, %{canvas: ^tracker}} = open(ctx, daily, %{"title" => "Sun report"})
+
+      {:ok, _} =
+        name(ctx, lineage!(turn!(ctx, daily.id)), %{"workspace" => first, "canvas" => board})
+
+      assert {:ok, %{workspace: ^first, canvas: ^board}} =
+               open(ctx, daily, %{"title" => nil, "workspace" => first, "ask" => "and more"})
+    end
+
     test "the row an open makes names no canvas, from a turn of Aqua's and from the person's own open alike",
          %{ctx: ctx, daily: daily} do
       assert open!(ctx, daily).canvas == nil

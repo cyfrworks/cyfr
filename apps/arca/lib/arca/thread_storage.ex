@@ -123,7 +123,8 @@ defmodule Arca.ThreadStorage do
 
   @doc """
   The athanor's threads, most recently active first. `opts`: `:limit`
-  (200 by default), `:kind` (one of `Arca.Schemas.Thread.kinds/0`, or a
+  (200 by default; `:none` reads every thread the other options admit, as
+  the shell's complete list of workspace threads does), `:kind` (one of `Arca.Schemas.Thread.kinds/0`, or a
   list of them; every kind when absent), `:archived` (`true` for the
   archived ones alone, `false` for the others; both when absent) and
   `:title`, text a thread's title holds: a plain substring match made by
@@ -140,8 +141,6 @@ defmodule Arca.ThreadStorage do
   def list(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" do
     Arca.Repo.Errors.on_file(actor, "ThreadStorage.list", fn ->
-      limit = Keyword.get(opts, :limit, 200)
-
       query =
         case Keyword.get(opts, :kind) do
           nil -> Thread
@@ -162,10 +161,11 @@ defmodule Arca.ThreadStorage do
           title when is_binary(title) -> from(c in query, where: ^titled(title))
         end
 
-      from(c in query,
-        order_by: [desc: coalesce(c.last_message_at, c.inserted_at)],
-        limit: ^limit
-      )
+      query =
+        from(c in query, order_by: [desc: coalesce(c.last_message_at, c.inserted_at), desc: c.id])
+
+      query
+      |> limited(Keyword.get(opts, :limit, 200))
       |> QueryHelpers.where_tenant(actor)
       |> Repo.all()
     end)
@@ -173,6 +173,11 @@ defmodule Arca.ThreadStorage do
   end
 
   def list(%Prima.Actor{}, _opts), do: {:error, :no_athanor}
+
+  defp limited(query, :none), do: query
+
+  defp limited(query, limit) when is_integer(limit) and limit > 0,
+    do: from(c in query, limit: ^limit)
 
   # A title holding `text`, matched by the store: ASCII letters folded to
   # lower case on both sides, by SQLite's `lower/1`, which folds ASCII
