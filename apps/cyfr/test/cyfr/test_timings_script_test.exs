@@ -6,6 +6,8 @@ defmodule Cyfr.TestTimingsScriptTest do
   `scripts/test-timings.exs` reads what `Prima.Test.TimingFormatter`
   writes: `summary`, `modules` and `weights` each answer the rows of a
   formatted run, and each refuses an empty directory and a malformed row.
+  A file's weight leaves out the tests its run marked `included`, which a
+  pull request's run skips.
 
   Checked here, at the umbrella level, because the script is the
   umbrella's: Prima's own suite is also run alone, from a copy of that
@@ -167,5 +169,22 @@ defmodule Cyfr.TestTimingsScriptTest do
       assert {_output, status} = script([command, refused])
       assert status != 0, "#{command} accepted #{refused}"
     end
+  end
+
+  test "weights leave out the seconds of a test the run included past the suite's exclusions",
+       %{dir: dir} do
+    File.mkdir_p!(dir)
+
+    File.write!(Path.join(dir, "p1.tsv"), """
+    test\tapps/x/test/long_test.exs\t3\tLong\tsync\tpassed\t2000000\tincluded
+    test\tapps/x/test/long_test.exs\t7\tLong\tsync\tpassed\t500000\t-
+    module\tapps/x/test/long_test.exs\tLong\tsync\t3000000
+    test\tapps/x/test/plain_test.exs\t3\tPlain\tasync\tpassed\t400000\t-
+    module\tapps/x/test/plain_test.exs\tPlain\tasync\t1000000
+    run\tx\t4000000\t-
+    """)
+
+    assert {weights, 0} = script(["weights", dir])
+    assert lines(weights) == ["1.0\tapps/x/test/long_test.exs", "1.0\tapps/x/test/plain_test.exs"]
   end
 end
