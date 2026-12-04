@@ -11,10 +11,15 @@ defmodule Arca.Repo.ConnectionTest do
   and read back what it wrote; a running repo holds the file by its
   pool's connections alone. A pool stopped while a query runs and while a
   transaction is open stops within its limit, and the file is released
-  while the client it cut off lives on.
+  while the client it cut off lives on. A stopped pool of one connection
+  or of many, written to at once, leaves the file the database alone: its
+  log folded in, `-wal` and `-shm` removed, and the rows read from the
+  file by a fresh handle. A query an interrupt cuts short, while the
+  interrupt stays set as a stopping pool's can, leaves no statement of it
+  to defer the close.
 
-  Every case reads this OS process's open descriptors from
-  `/proc/self/fd` and is tagged `:linux`; elsewhere they are excluded
+  The cases that read this OS process's open descriptors from
+  `/proc/self/fd` are tagged `:linux`; elsewhere they are excluded
   (`test_helper.exs`) and none of this runs. The overwrite read back
   whole is asserted beside the descriptors, not alone: alone it does not
   fail without `Arca.Repo.Connection`.
@@ -72,6 +77,48 @@ defmodule Arca.Repo.ConnectionTest do
         DateTime.to_iso8601(DateTime.utc_now())
       ])
     end)
+  end
+
+  # `count` rows written at once through `bind`, as many of them side by
+  # side as the pool has connections to run them: their keys.
+  defp written!(bind, count) do
+    1..count
+    |> Task.async_stream(
+      fn n ->
+        key = "folded-#{n}"
+
+        bind.(fn ->
+          Arca.Repo.query!(
+            "INSERT INTO server_meta (key, value, updated_at) VALUES (?1, 'x', ?2)",
+            [key, DateTime.to_iso8601(DateTime.utc_now())]
+          )
+        end)
+
+        key
+      end,
+      max_concurrency: count
+    )
+    |> Enum.map(fn {:ok, key} -> key end)
+  end
+
+  # What stands beside a stopped file, then the keys a fresh handle reads
+  # from it.
+  defp stopped_file(database) do
+    beside = Enum.filter(["-wal", "-shm"], &File.exists?(database <> &1))
+    {:ok, db} = Exqlite.Sqlite3.open(database)
+
+    try do
+      {:ok, rows} =
+        Arca.Repo.select_unopened(
+          db,
+          "SELECT key FROM server_meta WHERE key LIKE 'folded-%' ORDER BY key",
+          []
+        )
+
+      {beside, List.flatten(rows)}
+    after
+      Exqlite.Sqlite3.close(db)
+    end
   end
 
   # The file overwritten, the caller's statements let go and collected,
@@ -142,6 +189,29 @@ defmodule Arca.Repo.ConnectionTest do
       assert descriptors(target.database) == held
     end
 
+    test "stopped, has folded its log into the file and removed -wal and -shm, for one connection and for ten",
+         %{instance: instance, target: target} do
+      for size <- [1, 10] do
+        database = Path.join(Path.dirname(target.database), "pool-#{size}.db")
+        :ok = Offline.create(%{target | database: database}, instance.id)
+
+        {:ok, repo} =
+          Arca.Repo.start_link(
+            name: nil,
+            database: database,
+            pool: DBConnection.ConnectionPool,
+            pool_size: size
+          )
+
+        Process.unlink(repo)
+        keys = written!(&Arca.Instance.bound(repo, &1), size * 4)
+
+        :ok = Supervisor.stop(repo)
+
+        assert stopped_file(database) == {[], Enum.sort(keys)}, "a pool of #{size}"
+      end
+    end
+
     test "whose supervisor ends while its start waits on the file takes the start's opening with it",
          %{target: target} do
       # A file another connection holds exclusively: the start's opening of
@@ -188,6 +258,70 @@ defmodule Arca.Repo.ConnectionTest do
       # Killed with its supervisor, not ended on its own once its wait on
       # the file has passed.
       assert_receive {:DOWN, ^watched, :process, ^opening, :killed}, 5_000
+    end
+  end
+
+  describe "a query an interrupt cuts short" do
+    @tag :linux
+    test "leaves no statement to collect though the interrupt, still set, refuses its prepare again",
+         %{target: target} do
+      {:ok, state} = Arca.Repo.Connection.connect(database: target.database, journal_mode: :wal)
+      test = self()
+
+      # A client whose heap is large from its start, so it collects
+      # nothing by chance.
+      client =
+        :erlang.spawn_opt(
+          fn ->
+            rows =
+              "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000)"
+
+            # A stream part-way through: SQLite clears an interrupt only once
+            # no statement of the handle runs, so it is still set when the
+            # count's failure prepares the count again.
+            stream = Exqlite.Query.build(statement: rows <> " SELECT x FROM c")
+
+            {:ok, stream, cursor, state} =
+              Arca.Repo.Connection.handle_declare(stream, [], [], state)
+
+            {:cont, _rows, state} =
+              Arca.Repo.Connection.handle_fetch(stream, cursor, [max_rows: 1], state)
+
+            send(test, :counting)
+            count = Exqlite.Query.build(statement: rows <> " SELECT count(*) FROM c")
+            {:error, error, state} = Arca.Repo.Connection.handle_execute(count, [], [], state)
+
+            {:ok, _result, state} =
+              Arca.Repo.Connection.handle_deallocate(stream, cursor, [], state)
+
+            :ok = Arca.Repo.Connection.disconnect(error, state)
+            send(test, {:counted, error})
+            receive do: (:never -> :ok)
+          end,
+          min_heap_size: 1_000_000
+        )
+
+      on_exit(fn -> Process.exit(client, :kill) end)
+      assert_receive :counting
+
+      wait_until(
+        fn ->
+          match?(
+            {:current_function, {Exqlite.Sqlite3NIF, :multi_step, 3}},
+            Process.info(client, :current_function)
+          )
+        end,
+        5_000,
+        "the count running"
+      )
+
+      :ok = Exqlite.Sqlite3.cancel(state.sqlite.db)
+
+      assert_receive {:counted, %Exqlite.Error{message: "interrupted"}}, 5_000
+      # The handle closed whole while the client idles: the count's
+      # statement was collected, not left to defer the close.
+      assert descriptors(target.database) == []
+      assert Process.alive?(client)
     end
   end
 
@@ -243,6 +377,16 @@ defmodule Arca.Repo.ConnectionTest do
 
       assert descriptors(target.database) == []
       assert overwritten_and_read_back(target.database, statements)
+    end
+
+    test "has folded its log into the file and removed -wal and -shm when the stop returns, the rows read from the file",
+         %{instance: instance, target: target} do
+      opening = open!(instance, target)
+      keys = written!(&Arca.Instance.bind(instance, &1), 40)
+
+      :ok = Supervisor.stop(opening, :shutdown, 30_000)
+
+      assert stopped_file(target.database) == {[], Enum.sort(keys)}
     end
 
     @tag :linux
