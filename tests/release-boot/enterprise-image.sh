@@ -17,9 +17,16 @@
 #               its build context `enterprise` and CYFR_RELEASE=
 #               cyfr_enterprise, labelled `Apache-2.0 AND FSL-1.1-Apache-2.0`;
 #               its /app holds the same names; its bin/cyfr is a link to the
-#               release's own bin/cyfr_enterprise, its lib/ one
-#               `enterprise-*` library, and LICENSE, FAIR_SOURCE.md and
-#               LICENSES/ (both licence texts) are the checkout's.
+#               release's own bin/cyfr_enterprise, and LICENSE, FAIR_SOURCE.md
+#               and LICENSES/ (both licence texts) are the checkout's.
+#
+#   whole       the enterprise image's libraries are the ordinary image's
+#               and exactly enterprise-<version>, which the ordinary image's
+#               lack; the applications its release file boots are the
+#               ordinary release's and exactly `enterprise`. The word
+#               search for "enterprise" stays only where no list can be
+#               read: the text of bin/ and releases/ (scripts, sys.config,
+#               vm.args) and the core's assets.
 #
 #   eval        `/app/bin/cyfr eval` in the enterprise image runs the
 #               cyfr_enterprise release: Enterprise.Hosting loads and its
@@ -129,8 +136,6 @@ read_out "$ENTERPRISE" "$WORK/enterprise"
 [ -L "$WORK/enterprise/bin/cyfr" ] && [ "$(readlink "$WORK/enterprise/bin/cyfr")" = cyfr_enterprise ] &&
   [ -f "$WORK/enterprise/bin/cyfr_enterprise" ] ||
   fail "the enterprise image's bin/cyfr is not a link to the release's own bin/cyfr_enterprise"
-libraries="$(cd "$WORK/enterprise/lib" && find . -mindepth 1 -maxdepth 1 -name 'enterprise-*' | wc -l)"
-[ "$libraries" -eq 1 ] || fail "the enterprise image's lib/ holds $libraries enterprise-* libraries, not one"
 for file in LICENSE FAIR_SOURCE.md; do
   cmp -s "$ROOT/$file" "$WORK/enterprise/$file" || fail "the enterprise image's $file is not the checkout's"
 done
@@ -138,6 +143,36 @@ diff -r "$ROOT/LICENSES" "$WORK/enterprise/LICENSES" >/dev/null || fail "the ent
 [ -f "$WORK/enterprise/LICENSES/FSL-1.1-Apache-2.0.txt" ] && [ -f "$WORK/enterprise/LICENSES/Apache-2.0.txt" ] ||
   fail "the enterprise image's LICENSES/ does not hold both licence texts"
 echo "bin/cyfr -> $(readlink "$WORK/enterprise/bin/cyfr"); LICENSE, FAIR_SOURCE.md and LICENSES/ ($(cd "$WORK/enterprise/LICENSES" && echo *)) are the checkout's"
+
+step "its libraries and its boot configuration's applications are the ordinary image's and the hosting application's, whole"
+# The two sets, compared whole: the enterprise image's libraries are the
+# ordinary image's and exactly one more, enterprise-<version>, which the
+# ordinary image's do not hold; the applications its release file (.rel)
+# boots are the ordinary release's and exactly `enterprise`.
+python3 -I - "$WORK/ordinary" "$WORK/enterprise" <<'PY' || fail "the two images' libraries or boot applications differ by other than the hosting application"
+import glob, os, re, sys
+ordinary, enterprise = sys.argv[1:]
+
+def libraries(app):
+    return set(os.listdir(os.path.join(app, "lib")))
+
+def booted(app):
+    rels = glob.glob(os.path.join(app, "releases", "*", "*.rel"))
+    if len(rels) != 1:
+        sys.exit(f"{app}: {len(rels)} release files, not one")
+    text = open(rels[0]).read()
+    return set(re.findall(r'\{\s*(\w+)\s*,\s*"', text[text.index("["):]))
+
+ord_libs, ent_libs = libraries(ordinary), libraries(enterprise)
+extra, missing = ent_libs - ord_libs, ord_libs - ent_libs
+print(f"libraries: the enterprise image's are the ordinary image's {len(ord_libs)} and {sorted(extra)}; it lacks {sorted(missing)}")
+ok = not missing and len(extra) == 1 and re.fullmatch(r"enterprise-\d[\w.+-]*", next(iter(extra), ""))
+ok = ok and not any(name.startswith("enterprise-") for name in ord_libs)
+ord_apps, ent_apps = booted(ordinary), booted(enterprise)
+print(f"boot applications: the enterprise release's are the ordinary release's {len(ord_apps)} and {sorted(ent_apps - ord_apps)}; it lacks {sorted(ord_apps - ent_apps)}")
+ok = ok and "cyfr" in ord_apps and ent_apps == ord_apps | {"enterprise"} and "enterprise" not in ord_apps
+sys.exit(0 if ok else 1)
+PY
 
 step "/app/bin/cyfr eval runs the cyfr_enterprise release"
 eval_probe='apps = for app <- ~w(prima arca sanctum cyfr enterprise)a, Application.load(app) in [:ok, {:error, {:already_loaded, app}}], do: Atom.to_string(app)

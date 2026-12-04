@@ -46,10 +46,6 @@ runs:
           true|false) ;;
           *) echo "::error::image-build write must be 'true' or 'false', got '$WRITE'"; exit 1 ;;
         esac
-        if [ "$IMAGE" = enterprise ] && [ "$WRITE" = true ]; then
-          echo "::error::image-build writes no cache of the enterprise image: it reads the app image's"
-          exit 1
-        fi
     # Each image's upgrade layer is keyed on what Debian's archive holds
     # (both Dockerfiles' APT_REFRESH, scripts/apt-key.sh): reused while the
     # archive is unchanged, built again on it as soon as a package moves.

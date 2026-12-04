@@ -84,6 +84,8 @@ BOTH = f"{APACHE} AND {FSL}"
 SELECTOR = "FROM final-${CYFR_RELEASE}"
 SELECTED = {"final-cyfr": APACHE, "final-cyfr_enterprise": BOTH}
 SELECTOR_DEFAULT = "ARG CYFR_RELEASE=cyfr"
+# An ARG line's names, each with its default when it gives one.
+ARG_LINE = re.compile(r"^\s*ARG\s+(.*)$", re.IGNORECASE)
 
 
 def header_id(line):
@@ -198,8 +200,9 @@ def selector_breaches(lines, last_set, last_from, finals):
         if not finals[name]:
             breaches.append(f"the stage {name} labels no licence; it must be {SELECTED[name]}")
     first_from = next(n for n, line in enumerate(lines, 1) if FROM_LINE.match(line))
-    if SELECTOR_DEFAULT not in (line.strip() for line in lines[: first_from - 1]):
-        breaches.append(f"no line before the first FROM is {SELECTOR_DEFAULT}, the ordinary image's default")
+    defaults = [n for n, line in enumerate(lines, 1) if (m := ARG_LINE.match(line)) and any(word.startswith("CYFR_RELEASE=") for word in m.group(1).split())]
+    if [n for n in defaults if n < first_from and lines[n - 1].strip() == SELECTOR_DEFAULT] != defaults or len(defaults) != 1:
+        breaches.append(f"the lines giving CYFR_RELEASE a default are {defaults}, not one line before the first FROM reading {SELECTOR_DEFAULT}, the ordinary image's default")
     return breaches
 
 
