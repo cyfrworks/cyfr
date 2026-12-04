@@ -898,6 +898,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
          %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
       seeded!(ctx)
       canvas!(ctx, "board")
+      # The local canvas of the same name holds the versions the other
+      # publisher's would be read under: only its publisher keeps it from
+      # opening.
+      canvas!(ctx, "garden")
       canvas!(ctx, "garden", publisher: "acme")
       edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
       [garden] = workspaces!(athanor.id, [{"Garden", "t:acme.garden"}], 1)
