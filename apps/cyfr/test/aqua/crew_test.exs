@@ -3837,7 +3837,9 @@ defmodule Aqua.CrewTest do
         _stage -> :ok
       end)
 
-      refute match?({:ok, %{"applied" => _}}, drain(ctx))
+      # The runner refuses a send while the opening no longer acts, and
+      # the record waits for a drain that holds its slot.
+      assert drain(ctx) == {:ok, %{"pending" => 1}}
       assert told(ctx, today) == []
       assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [nil, nil]
       assert [_one] = waiting(ctx, today)
