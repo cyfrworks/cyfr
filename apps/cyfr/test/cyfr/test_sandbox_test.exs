@@ -161,6 +161,130 @@ defmodule Cyfr.Test.SandboxTest do
     end
   end
 
+  describe "a waiting call's slot its holder still held at the test's end" do
+    setup do
+      instance = Arca.Test.SuiteBoot.instance()
+      budget = %Prima.Authority.Budget{id: "bgt_#{System.unique_integer([:positive])}", cap: 1}
+      test = self()
+
+      # Started before the sandbox, so the sweep spares it. Told to, it
+      # holds the shared connection in a transaction from inside the test,
+      # so the give-back the sweep's kill of the holder starts waits for the
+      # connection; it lets go once that give-back has ended, or 2 s after it
+      # started waiting, whichever comes first.
+      blocker =
+        spawn(fn ->
+          receive do
+            {:hold, holder} ->
+              on_suite(fn ->
+                Arca.Repo.transaction(fn ->
+                  send(test, :holding)
+                  await_give_back(holder)
+                end)
+              end)
+          end
+        end)
+
+      # Registered before the sandbox, so it runs after the sweep.
+      on_exit(fn ->
+        assert Sanctum.Authority.BudgetCounter.watched(instance.id, budget.id, "held") == nil
+      end)
+
+      Sandbox.setup!()
+      {:ok, instance: instance, budget: budget, blocker: blocker}
+    end
+
+    test "is given back before the sweep stops the give-back, so no slot outlives the test",
+         %{instance: instance, budget: budget, blocker: blocker} do
+      test = self()
+      actor = %{Prima.Actor.system(instance) | athanor_id: "ath_sweep"}
+
+      holder =
+        spawn(fn ->
+          charge = {actor, budget.id, "chg_sweep"}
+
+          acquired =
+            Sanctum.Authority.BudgetGuard.acquire(instance, budget, "held", self(), charge)
+
+          send(test, {:acquired, acquired})
+
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      assert_receive {:acquired, :ok}
+      send(blocker, {:hold, holder})
+      assert_receive :holding
+    end
+  end
+
+  describe "a slot still held by a dead holder when the sweep's bound passes" do
+    test "fails the sweep, named, once the sweep has stopped everything it stops" do
+      instance = Arca.Test.SuiteBoot.instance()
+      budget = %Prima.Authority.Budget{id: "bgt_#{System.unique_integer([:positive])}", cap: 1}
+
+      # Taken on the table itself, so no guard watches the holder and none
+      # gives its slot back once it has gone.
+      holder = spawn(fn -> :ok end)
+      gone = Process.monitor(holder)
+      assert_receive {:DOWN, ^gone, :process, ^holder, _reason}
+      :ok = Sanctum.Authority.BudgetCounter.take(instance, budget, "orphan", holder, nil)
+      on_exit(fn -> Sanctum.Authority.BudgetCounter.release(instance, budget.id, "orphan") end)
+
+      # Work on a supervisor the sweep stops after the give-backs'.
+      {:ok, later} =
+        Task.Supervisor.start_child(Opus.TaskSupervisor, fn ->
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      watch = Process.monitor(later)
+      swept = spawn(fn -> :ok end)
+
+      error = assert_raise ExUnit.AssertionError, fn -> Sandbox.sweep!(swept, [], 100) end
+      assert error.message =~ budget.id
+      assert_received {:DOWN, ^watch, :process, ^later, _reason}
+    end
+  end
+
+  # Once `holder` is gone, the guard's give-back of its slot: awaited to its
+  # end, or 2 s, while the caller holds the connection it waits for.
+  defp await_give_back(holder) do
+    ref = Process.monitor(holder)
+    assert_receive {:DOWN, ^ref, :process, ^holder, _reason}, 30_000
+    guard = Process.whereis(Sanctum.Authority.BudgetGuard)
+
+    Prima.Test.Wait.wait_until(
+      fn -> give_back(guard) != nil end,
+      10_000,
+      "the guard's give-back to start"
+    )
+
+    give_back = give_back(guard)
+    watch = Process.monitor(give_back)
+
+    receive do
+      {:DOWN, ^watch, :process, _pid, _reason} -> :ok
+    after
+      2_000 -> :ok
+    end
+  end
+
+  # The give-back waits for the connection the caller holds, so it is
+  # still running once found.
+  defp give_back(guard) do
+    Sanctum.TaskSupervisor
+    |> Task.Supervisor.children()
+    |> Enum.find(fn task ->
+      case Process.info(task, :dictionary) do
+        {:dictionary, dictionary} -> Keyword.get(dictionary, :"$callers") == [guard]
+        nil -> false
+      end
+    end)
+  end
+
   describe "a sync test's descendants" do
     setup do
       collector = spawn(fn -> collect(%{}) end)
