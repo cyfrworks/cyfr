@@ -218,8 +218,36 @@ defmodule Enterprise.Test.Hosting do
         {:local, segments} = Keyword.fetch!(places, :database),
         List.starts_with?(segments, root) do
       opening = Cyfr.Instances.Owner.instance(owner)
+      tree = monitor_tree(owner)
       DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
+      await_ended(tree)
       end_fills(opening)
+    end
+
+    :ok
+  end
+
+  # Every process the owner started, by its ancestors, monitored before the
+  # stop. The suite's config puts an opening's pool on the SQL sandbox
+  # (`config/test.exs`), whose ownership manager does not trap exits: the
+  # opening's stop ends it at once and returns while the connection pool it
+  # started, a process of this tree, still closes the pool's connections in
+  # its own terminate, each folding and removing the write-ahead log. The
+  # folder is removed once every one of them has ended.
+  defp monitor_tree(owner) do
+    for pid <- Process.list(),
+        {:dictionary, dictionary} <- [Process.info(pid, :dictionary)],
+        owner in Keyword.get(dictionary, :"$ancestors", []),
+        do: {pid, Process.monitor(pid)}
+  end
+
+  defp await_ended(tree) do
+    for {pid, ref} <- tree do
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+      after
+        30_000 -> raise "a process of an opening stopped at the test's exit did not end in 30 s"
+      end
     end
 
     :ok
