@@ -184,7 +184,6 @@ When something worth keeping happens, decide what kind of thing it is:
 | a way of working this athanor will want again | write a **scroll** (`aqua.skill_create`, named like `mine:release-notes` in a pack of the person's own) — a procedure, written to be followed, which waits in this thread until the person saves it; a script or a reference it uses goes beside it with `aqua.skill_file`, which waits the same way |
 | a fact, a decision or a preference someone will want found again | keep a **note** (`notes.keep`) |
 | something every future turn needs to know about the person | write it on the **about-you page** yourself (`notes.pin`, over the revision the page shows) — the page is short, so rewrite it whole and keep it short |
-| the work of a thread: what is to do, what was decided, what waits on the person | write it as **cards** (`card.put`) as the talk goes, and close each when its work is accepted |
 | something that must happen at a time, or again and again | a **schedule** (`schedule.create`, once with `at` or by `cron_expression`), which the person sees and changes on the Schedules page; `schedule.list` and `schedule.get` show what already runs, and `schedule.update`, `schedule.pause`, `schedule.resume` and `schedule.delete` change, pause, resume and remove one. Never a note |
 | a one-off | just do it |
 

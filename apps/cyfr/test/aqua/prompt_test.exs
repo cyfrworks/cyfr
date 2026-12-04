@@ -573,8 +573,10 @@ defmodule Aqua.PromptTest do
   describe "cards" do
     @cards "\n\n---\n\n## Cards\n\n"
     @two_rules [
-      "- Before writing cards for a thread whose canvas you have not read, read the manifest " <>
-        "of the canvas `card.read` names, with `entry.inspect` and that reference as it comes.\n",
+      "- Before writing cards for a thread, read the manifest of the version `card.read` " <>
+        "names, with `entry.inspect` and that reference as it comes, whenever nothing you " <>
+        "still hold is a reading of that version: a new session, a compaction, a thread " <>
+        "another turn opened, a version that changed.\n",
       "- Write `params` only as that manifest lays them out, whole, and none while " <>
         "`card.read` names no version.\n"
     ]
@@ -618,8 +620,31 @@ defmodule Aqua.PromptTest do
       end
     end
 
+    # Only the Cards paragraph, given with `card.put`, tells a brain to
+    # write cards: the shipped soul offered its list less `card.put` is
+    # told nothing of them, its scroll index included.
+    test "the shipped soul offered its list less card.put holds no word of cards", %{ctx: ctx} do
+      soul_file = Path.expand("../../../../seed/aqua/aqua.md", __DIR__)
+      {:ok, parsed} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file))
+      assert "card.put" in parsed.tools
+
+      soul = %{
+        "name" => "aqua",
+        "prompt" => parsed.prompt,
+        "tools" => List.delete(parsed.tools, "card.put")
+      }
+
+      for own_tools? <- [true, false] do
+        text = Prompt.compose(ctx, agent: soul, own_tools?: own_tools?, authority: nil).text
+
+        assert text =~ "\n- cyfr:planner — "
+        refute text =~ ~r/\bcards?\b/i
+      end
+    end
+
     # A crew member is offered the soul's list, `card.put` among it, and
-    # is told nothing of cards: they are the soul's.
+    # is told nothing of cards, its scroll index included: they are the
+    # soul's.
     test "a crew member's prompt holds no card", %{ctx: ctx} do
       member = %{
         "name" => "builder",
@@ -637,8 +662,8 @@ defmodule Aqua.PromptTest do
             turn_id: "trn_member"
           ).text
 
-        refute text =~ "## Cards"
-        refute text =~ "## Open cards"
+        assert text =~ "\n- cyfr:planner — "
+        refute text =~ ~r/\bcards?\b/i
         refute text =~ "card.put"
         refute text =~ "card.read"
         refute text =~ "## Plans"
@@ -691,22 +716,34 @@ defmodule Aqua.PromptTest do
 
     # Nothing of a canvas is in a turn's prompt: the thread's own canvas
     # moves no byte of it, so a program's cached prefix stays.
-    test "a workspace thread's prompt and facts are the same bytes whichever canvas it names, " <>
-           "and name none",
+    test "a workspace thread's prompt and facts are the same bytes whichever installed canvas " <>
+           "it names, and hold none's name, description or layout",
          %{ctx: ctx} do
       {thread, turn} = workspace_turn!(ctx, "Fares")
       actor = Sanctum.Context.actor(ctx)
 
+      zebrafinch =
+        canvas!(ctx, "zebrafinch", "Lanes for migrating ospreys", %{
+          "type" => "object",
+          "fields" => %{"quokkalane" => %{"type" => "enum", "values" => ["wombat", "dingo"]}}
+        })
+
+      yakherd =
+        canvas!(ctx, "yakherd", "A ledger of narwhal tusks", %{
+          "type" => "object",
+          "fields" => %{"axolotltier" => %{"type" => "number"}}
+        })
+
       {:ok, _} =
         Arca.Cards.put(actor, turn.id, %{
           fence: turn.fence,
-          cards: [%{"title" => "Lisbon", "kind" => "task", "params" => %{"lane" => "quokka"}}]
+          cards: [%{"title" => "Lisbon", "kind" => "task"}]
         })
 
       soul = Map.put(agent(), "tools", ["card.put", "card.read", "workspace.canvas"])
 
       composed =
-        for canvas <- [nil, "t:local.zebrafinch", "t:alice.yakherd"] do
+        for canvas <- [nil, zebrafinch, yakherd] do
           {1, _} =
             from(c in Arca.Schemas.Thread,
               where: c.athanor_id == ^ctx.athanor_id and c.id == ^thread.id
@@ -732,11 +769,39 @@ defmodule Aqua.PromptTest do
       assert [{instructions, facts}] = Enum.uniq(composed)
       assert facts =~ "This thread has 1 open"
 
-      for name <- ["zebrafinch", "yakherd", "quokka"] do
-        refute instructions =~ name
-        refute facts =~ name
+      for word <- ~w(zebrafinch yakherd ospreys narwhal quokkalane wombat dingo axolotltier) do
+        refute instructions =~ word
+        refute facts =~ word
       end
     end
+  end
+
+  # A canvas installed in the test's athanor: its manifest carries the
+  # canvas block with `params` laid out as `params`, and its row and its
+  # manifest say `description`.
+  defp canvas!(ctx, name, description, params) do
+    {:ok, _} =
+      Sanctum.Test.EntryHelpers.register_test_entry(
+        name,
+        "1.0.0",
+        "t",
+        %{
+          "name" => name,
+          "version" => "1.0.0",
+          "publisher" => "local",
+          "description" => description,
+          "tincture" => %{"canvas" => %{"params" => params}, "entry" => "index.html"}
+        },
+        ctx
+      )
+
+    {1, _} =
+      from(e in Arca.Schemas.Entry,
+        where: e.athanor_id == ^ctx.athanor_id and e.name == ^name and e.kind == "t"
+      )
+      |> Arca.Repo.update_all(set: [description: description])
+
+    "t:local." <> name
   end
 
   # A workspace thread of the test's athanor with its opening, and a turn
@@ -1070,10 +1135,13 @@ defmodule Aqua.PromptTest do
       # ones change them on the person's word; the thread keeps no notes.
       assert cue =~
                "On your first turn here, read what was asked: if a better title, or a canvas " <>
-                 "that fits the work, would serve, set them with `workspace.canvas` " <>
-                 "(`entry.list` with `kind` `t` lists the canvases installed), and leave the " <>
-                 "person's default when none fits better. After that, change either on the " <>
-                 "person's word."
+                 "that fits the work, would serve, set them with `workspace.canvas`, and leave " <>
+                 "the person's default when none fits better. After that, change either on the " <>
+                 "person's word. A canvas is a row of `entry.list` with `kind` `t` whose " <>
+                 "manifest carries the `tincture.canvas` block: read it with `entry.inspect` by " <>
+                 "its `entry_ref` exactly as the list answered it. `workspace.canvas` takes no " <>
+                 "`entry_ref`: its `canvas` names the canvas without a version, as `t:`, its " <>
+                 "publisher, a dot and its name."
 
       refute cue =~ "notes"
 

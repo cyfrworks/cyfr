@@ -135,9 +135,10 @@ defmodule Aqua.Prompt do
            "`mark` when its work is accepted. When a member's reply asks the person, answer " <>
            "it yourself when you know the answer, or else ask the person with a card, your " <>
            "recommendation in its words.\n\n" <>
-           "- Before writing cards for a thread whose canvas you have not read, read the " <>
-           "manifest of the canvas `card.read` names, with `entry.inspect` and that " <>
-           "reference as it comes.\n" <>
+           "- Before writing cards for a thread, read the manifest of the version `card.read` " <>
+           "names, with `entry.inspect` and that reference as it comes, whenever nothing you " <>
+           "still hold is a reading of that version: a new session, a compaction, a thread " <>
+           "another turn opened, a version that changed.\n" <>
            "- Write `params` only as that manifest lays them out, whole, and none while " <>
            "`card.read` names no version.\n\n" <>
            "A message from a canvas says what a canvas did to cards on the person's screen: " <>
@@ -450,9 +451,13 @@ defmodule Aqua.Prompt do
         "from them. The report lands on the daily thread. While you wait on something " <>
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
         "On your first turn here, read what was asked: if a better title, or a canvas " <>
-        "that fits the work, would serve, set them with `workspace.canvas` (`entry.list` " <>
-        "with `kind` `t` lists the canvases installed), and leave the person's default " <>
-        "when none fits better. After that, change either on the person's word."
+        "that fits the work, would serve, set them with `workspace.canvas`, and leave the " <>
+        "person's default when none fits better. After that, change either on the " <>
+        "person's word. A canvas is a row of `entry.list` with `kind` `t` whose manifest " <>
+        "carries the `tincture.canvas` block: read it with `entry.inspect` by its " <>
+        "`entry_ref` exactly as the list answered it. `workspace.canvas` takes no " <>
+        "`entry_ref`: its `canvas` names the canvas without a version, as `t:`, its " <>
+        "publisher, a dot and its name."
     ]
   end
 

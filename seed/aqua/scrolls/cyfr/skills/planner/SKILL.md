@@ -1,6 +1,6 @@
 ---
 name: "planner"
-description: "Plan a piece of work as cards: ask the questions that shape it, write its tasks as cards, have a crew member review them, then ask the person with a card"
+description: "Plan a piece of work with the person: the questions that shape it, its tasks, a crew member's review, and the person's word to start"
 ---
 
 # Planner
@@ -15,8 +15,9 @@ the work only on the person's answer to the last card.
    (below). Be specific: exact names, versions, fields.
 2. Ask the person the questions that shape the work, each a card that
    asks, with your recommendation in its text:
-   `card(action: "put", cards: [...])`, each card with `asks` `one`,
-   `many` or `words` and its `choices`. A list of open decisions is one
+   `card(action: "put", cards: [...])`, each card with `asks` `one` or
+   `many` and its `choices`, or with `asks` `words` and no `choices`. A
+   list of open decisions is one
    question card for each decision inside one group card, made by one
    call: the group first, under an `as` name, and each question naming
    it in `inside`. The person answers each on its own, in any order.
@@ -24,9 +25,12 @@ the work only on the person's answer to the last card.
    done, ordered by `after`, with a group around the ones that belong
    together. Order them by impact and effort, and where several
    approaches exist, say the trade-offs in the card's text.
-4. Hand the cards to a crew member to review:
-   `crew(action: "ask", member: "...", task: "...", card: "...")`
-   naming the group. Change the cards as the review finds.
+4. Hand the tasks to a crew member to review:
+   `crew(action: "ask", member: "...", task: "...", card: "...")`, the
+   job on the group card. The member is handed the group's title and
+   text and none of the cards inside it, and reads no card itself, so
+   write each task and how to tell it is done in `task`. Change the cards
+   as the review finds.
 5. Ask the person with a card whether to start, and start nothing
    before the answer.
 
