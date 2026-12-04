@@ -222,10 +222,17 @@ describe("the card pieces", () => {
     }
   })
 
-  test("fold each binding's changes in turn: an answer, a displaced file, a dismissal; a summary and a reset", () => {
+  test("fold each binding's changes in turn: an answer, a displaced file, a dismissal, a new title; the summaries and a reset", () => {
     for (const [name, binding] of Object.entries(BINDINGS)) {
       let held = pictures[name]
       for (const {items, cards: drawn} of binding.changes) {
+        // A write's items come in the order it sends them, revisions rising.
+        const revisions = items.map((item) => item.revision)
+        assert.deepEqual(
+          revisions,
+          [...revisions].sort((a, b) => a - b),
+          `${name} ${revisions}`
+        )
         held = foldAll(items, held)
         assert.deepEqual(
           cards(held).map((card) => card[KEY]),
@@ -275,6 +282,24 @@ describe("the card pieces", () => {
 
     // The dismissal takes its card away.
     assert.equal(cardOf(foldAll(dismissal, picture), dismissal[0][KEY]), undefined)
+
+    // One history: each write that moves the workspace thread's summary
+    // sends it on both bindings under one revision, the bound thread's own
+    // item with its window counts, the daily binding's summary without them.
+    const COUNTS = ["open_more", "closed_more", "jobs_more", "threads_more"]
+    const summaries = (binding) =>
+      binding.changes.flatMap(({items}) => items).filter((item) => item.kind === "thread" && item[KEY] === workspace.subject)
+    const own = summaries(workspace)
+    assert.ok(own.length > 0)
+    assert.deepEqual(
+      summaries(daily),
+      own.map((item) => Object.fromEntries(Object.entries(item).filter(([field]) => !COUNTS.includes(field))))
+    )
+    for (const item of own) assert.deepEqual(COUNTS.filter((field) => field in item), COUNTS)
+    // The new title reaches both pictures.
+    const [retitled] = workspace.changes.at(-1).items
+    const daylong = foldAll(daily.changes.slice(0, -1).flatMap(({items}) => items), pictures.daily)
+    assert.equal(daylong.items.get(workspace.subject).title, retitled.title)
   })
 
   test("send a choice and Dismiss through cyfr.card, each a list of one, and send no change", async () => {
