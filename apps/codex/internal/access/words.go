@@ -53,11 +53,15 @@ func (w Words) Shared() string {
 }
 
 // Sentences are the lines the words are printed as, in the order shown:
-// who reaches CYFR, its address on this computer, its browser address when
-// it has one, whether its link is on, the certificate email, the ports,
-// and with proxy where the person's proxy sends CYFR's requests.
+// who reaches CYFR, its address on this computer when it has one (a
+// hosting machine has none of its own), its browser address when it has
+// one, whether its link is on, the certificate email, the ports, and with
+// proxy where the person's proxy sends CYFR's requests.
 func (w Words) Sentences() []string {
-	lines := []string{"Who can reach CYFR: " + w.Who, "Address on this computer: " + w.Private}
+	lines := []string{"Who can reach CYFR: " + w.Who}
+	if w.Private != "" {
+		lines = append(lines, "Address on this computer: "+w.Private)
+	}
 	if w.Browser != "" {
 		lines = append(lines, "Browser address: "+w.Browser)
 	}

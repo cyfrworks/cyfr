@@ -5,6 +5,7 @@ package access
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,6 +28,7 @@ type vectors struct {
 		ProxyHosts   []nameVector `json:"proxy_hosts"`
 	} `json:"names"`
 	Words []wordsVector `json:"words"`
+	Heads []headsVector `json:"heads"`
 }
 
 type refusalVector struct {
@@ -72,6 +74,16 @@ type nameVector struct {
 	Why   string `json:"why"`
 }
 
+// headsVector is a .env's own read: the head it holds, or the refusal
+// that says why it holds none, on an ordinary machine and a hosting one
+// (CYFR_ENTERPRISE=on).
+type headsVector struct {
+	Name    string            `json:"name"`
+	Env     map[string]string `json:"env"`
+	Head    *Head             `json:"head"`
+	Refusal *refusalVector    `json:"refusal"`
+}
+
 type wordsVector struct {
 	Head      Head     `json:"head"`
 	Private   string   `json:"private"`
@@ -80,13 +92,14 @@ type wordsVector struct {
 
 func (c *Current) UnmarshalJSON(b []byte) error {
 	var raw struct {
-		Port    int    `json:"port"`
-		Publish string `json:"publish"`
-		Trusted bool   `json:"trusted"`
-		Link    bool   `json:"link"`
+		Port       int    `json:"port"`
+		Publish    string `json:"publish"`
+		Trusted    bool   `json:"trusted"`
+		Link       bool   `json:"link"`
+		Enterprise bool   `json:"enterprise"`
 	}
 	err := json.Unmarshal(b, &raw)
-	c.Port, c.Publish, c.Trusted, c.Link = raw.Port, raw.Publish, raw.Trusted, raw.Link
+	c.Port, c.Publish, c.Trusted, c.Link, c.Enterprise = raw.Port, raw.Publish, raw.Trusted, raw.Link, raw.Enterprise
 	return err
 }
 
@@ -111,7 +124,7 @@ func readVectors(t *testing.T) vectors {
 	if err := dec.Decode(&v); err != nil {
 		t.Fatalf("decode access.json: %v", err)
 	}
-	if len(v.Derive) == 0 || len(v.Boot) == 0 || len(v.Profiles) == 0 || len(v.Words) == 0 ||
+	if len(v.Derive) == 0 || len(v.Boot) == 0 || len(v.Profiles) == 0 || len(v.Words) == 0 || len(v.Heads) == 0 ||
 		len(v.Names.TailnetNames) == 0 || len(v.Names.NodeIDs) == 0 || len(v.Names.Domains) == 0 ||
 		len(v.Names.ProxyHosts) == 0 {
 		t.Fatal("access.json has an empty or missing section")
@@ -235,5 +248,42 @@ func TestCanonicalEscapesOnlyWhatJSONRequires(t *testing.T) {
 	want := `{"browser":"none","host":"localhost","port":4000,"profiles":[],"public_url":"http://b/?a=1&b=<` + " " + `\"\\\u0001>"}`
 	if got := string(h.Canonical()); got != want {
 		t.Errorf("canonical\n got %s\nwant %s", got, want)
+	}
+}
+
+// Every .env's own read holds its head, or is refused with its code,
+// class, payload and sentence: on a hosting machine its access settings
+// alone, with no link key asked; on an ordinary machine, as the ordinary
+// release's CYFR description requires, a browser address for proxy, then
+// the link key. Both ways are among the vectors.
+func TestHeadsVectors(t *testing.T) {
+	var hosting, ordinary, refused int
+	for _, v := range readVectors(t).Heads {
+		if v.Env["CYFR_ENTERPRISE"] == "on" {
+			hosting++
+		} else {
+			ordinary++
+		}
+		h, err := headOf(v.Env)
+		if v.Refusal != nil {
+			refused++
+			var r *Refusal
+			if !errors.As(err, &r) {
+				t.Errorf("%s: %v, want refusal %s", v.Name, err, v.Refusal.Code)
+				continue
+			}
+			if r.Code != v.Refusal.Code || r.Class != v.Refusal.Class || !reflect.DeepEqual(r.Payload, v.Refusal.Payload) || r.Message() != v.Refusal.Sentence {
+				t.Errorf("%s: refusal %s %s %v %q, want %+v", v.Name, r.Code, r.Class, r.Payload, r.Message(), *v.Refusal)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", v.Name, err)
+		} else if !reflect.DeepEqual(h, *v.Head) {
+			t.Errorf("%s: head\n got %+v\nwant %+v", v.Name, h, *v.Head)
+		}
+	}
+	if hosting == 0 || ordinary == 0 || refused == 0 {
+		t.Errorf("the heads vectors hold %d hosting, %d ordinary and %d refused; each is needed", hosting, ordinary, refused)
 	}
 }
