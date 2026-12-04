@@ -56,8 +56,10 @@ A tincture opens over a canvas, or is one, and its manifest says which: the `tin
 | `tincture.canvas.controls` | no | yes | controls the shell runs as the person on the person's tap | at most 32; `feed.press`, `execution.retry` or a direct write ([The canvas declaration](#the-canvas-declaration)) |
 | `tincture.canvas.prefs` | no | yes | the schema of the canvas's preferences document | 32 widgets, 16 fields each |
 | `tincture.canvas.chrome` | no | yes | the chrome declaration, read as tokens ([The chrome declaration](#the-chrome-declaration)) | a `.css` file in the version, at most 16,384 bytes |
+| `tincture.canvas.params` | no | yes | what the canvas reads of a card's `params` ([The canvas declaration](#the-canvas-declaration)) | one shape, as a stream's shape is written |
+| `tincture.canvas.acts` | no | yes | the acts on a card the canvas sends | each of `answer`, `dismiss`, `change.words`, `change.params`, once |
 
-Every key of the canvas block is optional. The grant of a tincture without a canvas block covers its frame's capabilities and background, its streams and its actions; a canvas's covers its `data`, its `feeds` and its `controls`. A version that declares more asks again, and one that changes only a size hint, its subjects, its `prefs` or its `chrome` asks nothing again.
+Every key of the canvas block is optional. The grant of a tincture without a canvas block covers its frame's capabilities and background, its streams and its actions; a canvas's covers its `data`, its `feeds`, its `controls` and its `acts`. A version that declares more asks again, and one that changes only a size hint, its subjects, its `params`, its `prefs` or its `chrome` asks nothing again.
 
 The smallest tincture without a canvas block and the smallest canvas that reads something:
 

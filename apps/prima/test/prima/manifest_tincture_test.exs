@@ -437,7 +437,7 @@ defmodule Prima.ManifestTinctureTest do
       refute desktop_digest(%{}) == Tincture.digest(app)
     end
 
-    # The plan's tracker: what a canvas reads of a card's params.
+    # A tracker's reading and its unit: what a canvas reads of a card's params.
     @tracker %{
       "type" => "object",
       "fields" => %{
