@@ -266,13 +266,11 @@ defmodule Compendium do
   A canvas's send of acts on cards held to what its frame may send: its
   thread, its declared acts, the cards and choices its thread's stream
   publishes now and each act's fields, or the refusal
-  (`Compendium.Desktop.card/4`), read from the stream the tincture rules
-  name (`Compendium.Tincture.Rules.cards_stream/0`). Nothing is run.
+  (`Compendium.Desktop.card/3`). Nothing is run.
   """
   @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()]) ::
           {:ok, [map()]} | {:error, term()}
-  def desktop_card(ctx, desktop, acts),
-    do: Compendium.Desktop.card(ctx, desktop, acts, Rules.cards_stream())
+  defdelegate desktop_card(ctx, desktop, acts), to: Compendium.Desktop, as: :card
 
   @doc """
   What a frame's request asks the person for, a grant of an installed

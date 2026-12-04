@@ -159,7 +159,6 @@ defmodule Compendium.Tincture.Rules do
   # acts and the stream of its thread's cards before it runs: no control
   # runs it and no request asks for it, so no prompt is drawn for it.
   @card_act "card.act"
-  @cards_stream "cards.changes"
 
   # The person's own acts: each tool only an agent asks for, which binds
   # or ends a feed, schedules or rearranges the screen, and, beside them,
@@ -507,7 +506,7 @@ defmodule Compendium.Tincture.Rules do
   static or dynamic, no frame capability, no background and no system
   action; it fills the screen, so it declares no size; and it is never
   opened with a subject, so it declares no `tincture.subjects`. One that
-  declares `acts` names `#{@cards_stream}` in its `data`. Each refusal
+  declares `acts` names `#{Tincture.cards_stream()}` in its `data`. Each refusal
   says which.
 
   A manifest that declares none of the blocks answers the empty
@@ -826,14 +825,6 @@ defmodule Compendium.Tincture.Rules do
 
   defp card_act_sentence,
     do: "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
-
-  @doc """
-  The stream a canvas reads its thread's cards from, `#{@cards_stream}`:
-  a canvas that declares acts names it in its `data`, and each act it
-  sends is held to the cards and choices it publishes now.
-  """
-  @spec cards_stream() :: String.t()
-  def cards_stream, do: @cards_stream
 
   defp persons?(operation, declared),
     do: operation in @persons_controls or declared.consent == :interactive
@@ -1181,9 +1172,9 @@ defmodule Compendium.Tincture.Rules do
       declaration.subjects != [] ->
         desktop_refuse("a canvas declares no tincture.subjects: it is never opened with one")
 
-      declaration.desktop.acts != [] and @cards_stream not in declaration.desktop.data ->
+      declaration.desktop.acts != [] and Tincture.cards_stream() not in declaration.desktop.data ->
         desktop_refuse(
-          "a canvas that declares acts names #{@cards_stream} in tincture.canvas.data: " <>
+          "a canvas that declares acts names #{Tincture.cards_stream()} in tincture.canvas.data: " <>
             "it acts on the cards that stream hands it"
         )
 

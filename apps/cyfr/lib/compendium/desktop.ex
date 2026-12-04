@@ -34,14 +34,15 @@ defmodule Compendium.Desktop do
 
   ## A canvas's acts on cards
 
-  `card/4` reads a canvas's send of acts on cards (`Prima.TinctureWire`'s
+  `card/3` reads a canvas's send of acts on cards (`Prima.TinctureWire`'s
   `card`) before the shell runs it as `card.act`, with no input of the
   person's asked. The frame must be bound to a thread (the context's
   `frame_thread`). Then, each check over every entry in the list's order
   before the next check: the act is one the served version's declaration
   lists (`acts`: a `set` of `title` or `text` wants `change.words`, one of
   `params` wants `change.params`); the card is one the stream of its
-  thread's cards publishes now, read as a pick is read, as the frame's binding sees it, and an
+  thread's cards (`Prima.Manifest.Tincture.cards_stream/0`) publishes
+  now, read as a pick is read, as the frame's binding sees it, and an
   answer's `press` one value that stream publishes for that card; and a
   change's `set` is the person's fields within their bounds
   (`Prima.Card.check_set/2`). The first entry refused refuses the whole
@@ -243,24 +244,22 @@ defmodule Compendium.Desktop do
   # ---- acts on cards ----------------------------------------------------------
 
   @doc """
-  `acts`, a canvas's send, held to what the frame of `ctx` may send, its
-  cards read from `stream`, the stream of a thread's cards
-  (`Compendium.Tincture.Rules.cards_stream/0`, which the facade hands
-  in): `{:ok, acts}` to run as `card.act` under `ctx`, or the refusal,
-  nothing run. `{:invalid_argument, sentence}` for a frame bound to no thread; a
+  `acts`, a canvas's send, held to what the frame of `ctx` may send:
+  `{:ok, acts}` to run as `card.act` under `ctx`, or the refusal, nothing
+  run. `{:invalid_argument, sentence}` for a frame bound to no thread; a
   refusal of the cards' stream as its open or its read answers it;
   `{:entry, index, {:invalid_argument, sentence}}` for the first entry
   whose act `desktop` does not declare, then whose card or press the
   stream does not publish now, then whose `set` the card grammar refuses.
   """
-  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], String.t()) ::
+  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()]) ::
           {:ok, [map()]} | {:error, term()}
-  def card(%Context{frame_thread: thread} = ctx, desktop, acts, stream)
-      when is_binary(thread) and is_list(acts) and is_binary(stream) do
+  def card(%Context{frame_thread: thread} = ctx, desktop, acts)
+      when is_binary(thread) and is_list(acts) do
     declared = if desktop, do: desktop.acts, else: []
 
     with :ok <- each_entry(acts, &act_declared(declared, &1)),
-         {:ok, items} <- state(ctx, stream, nil),
+         {:ok, items} <- state(ctx, Tincture.cards_stream(), nil),
          cards = for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item}),
          :ok <- each_entry(acts, &card_published(cards, &1)),
          :ok <- each_entry(acts, &act_fields/1) do
@@ -268,7 +267,7 @@ defmodule Compendium.Desktop do
     end
   end
 
-  def card(%Context{}, _desktop, _acts, _stream),
+  def card(%Context{}, _desktop, _acts),
     do: {:error, {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
 
   defp each_entry(acts, check) do

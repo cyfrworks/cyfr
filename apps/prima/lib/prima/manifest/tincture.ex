@@ -209,6 +209,9 @@ defmodule Prima.Manifest.Tincture do
   # The stream a desktop reads a feed's results from, by the feed's name.
   @feed_results "feed.results"
 
+  # The stream of a thread's cards, which a canvas that declares acts reads.
+  @cards_stream "cards.changes"
+
   # Bounds on what one manifest may declare, so a declaration a digest,
   # a consent sheet and a shell render is bounded before any rule reads it.
   @max_streams 32
@@ -250,6 +253,15 @@ defmodule Prima.Manifest.Tincture do
   @doc "The stream a desktop reads a feed's results from: `#{@feed_results}`, by the feed's name."
   @spec feed_results() :: String.t()
   def feed_results, do: @feed_results
+
+  @doc """
+  The stream a canvas reads the cards of its thread from,
+  `#{@cards_stream}`: a canvas that declares `acts` names it in its
+  `data`, and each act it sends is held to the cards and choices it
+  publishes now.
+  """
+  @spec cards_stream() :: String.t()
+  def cards_stream, do: @cards_stream
 
   @doc "The kinds of subject `tincture.subjects` names."
   @spec subject_kinds() :: [String.t()]
