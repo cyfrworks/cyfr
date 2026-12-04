@@ -105,6 +105,40 @@ defmodule Aqua.TwoCyfrsTest do
       topic = Bus.vault_entries(Context.actor(a))
       assert Enum.count(subscribed(watch), &(&1 == topic)) == 1
     end
+
+    test "at B's close drops B's identical athanor, so a tick reads A's alone and tells it" do
+      watch = start_supervised!(Aqua.Status)
+      a = person!(Instances.a())
+      b = person!(Instances.b())
+
+      for ctx <- [a, b] do
+        actor = Context.actor(ctx)
+        :ok = Bus.subscribe(actor, Bus.system(actor))
+        # A status no read answers, so the first read of each differs from it.
+        :ok = Aqua.Status.watch(ctx, told(ctx))
+      end
+
+      :sys.get_state(watch)
+
+      # B's close as its owner announces it on the host topic, sent to this
+      # watch alone: the suite's other holders of B are left as they are.
+      send(watch, Bus.InstanceEvent.new(:closed, Instances.b()))
+      a_key = {Instances.a().id, @athanor}
+      assert Map.keys(:sys.get_state(watch).watched) == [a_key]
+      refute Bus.vault_entries(Context.actor(b)) in subscribed(watch)
+      assert Bus.vault_entries(Context.actor(a)) in subscribed(watch)
+
+      # The tick starts its reads as it is handled, before any answers.
+      send(watch, :tick)
+      assert Map.keys(:sys.get_state(watch).reading) == [a_key]
+
+      a_id = Instances.a().id
+      assert_receive %SystemStatus{instance: %{id: ^a_id}, athanor_id: @athanor}, 5_000
+
+      wait_until(fn -> :sys.get_state(watch).reading == %{} end, 5_000, "A's read to end")
+      b_id = Instances.b().id
+      refute_received %SystemStatus{instance: %{id: ^b_id}}
+    end
   end
 
   describe "a thread's runner" do

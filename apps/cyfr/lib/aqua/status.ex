@@ -32,7 +32,11 @@ defmodule Aqua.Status do
   them settles; it reads every watched athanor's status again on a
   minute's tick, after the kept context is established again
   (`Sanctum.Tenancy.revalidate/1`): a context that no longer stands, or
-  an expired opening, drops the athanor. A status that differs from the
+  an expired opening, drops the athanor. A CYFR's close
+  (`Cyfr.Bus.InstanceEvent` `:closed` on `Cyfr.Bus.instances/0`) drops
+  every athanor watched in that opening at once, and a read under way for
+  one ends without effect; a page that reads the status after the CYFR
+  opens again starts a new watch. A status that differs from the
   one last told is published, and only then. A read runs on
   `Aqua.TaskSupervisor` and is abandoned after a few seconds, and a read
   that fails publishes nothing, so the watch outlives every read.
@@ -48,7 +52,7 @@ defmodule Aqua.Status do
 
   require Logger
 
-  alias Cyfr.Bus.{Entries, SystemStatus, VaultEntry}
+  alias Cyfr.Bus.{Entries, InstanceEvent, SystemStatus, VaultEntry}
   alias Sanctum.Context
 
   @tick_ms 60_000
@@ -118,6 +122,7 @@ defmodule Aqua.Status do
   @impl true
   def init(opts) do
     [%Prima.Provider.Stream{deadline_bound: bound}] = Aqua.Providers.Status.streams()
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
 
     {:ok,
      %{
@@ -168,6 +173,17 @@ defmodule Aqua.Status do
 
   def handle_info(%Entries{instance: %Prima.Instance{} = instance, athanor_id: id}, state),
     do: {:noreply, settle(state, watched(instance, id))}
+
+  # Only the opening that closed: a watch the CYFR's next opening started
+  # keeps its own context.
+  def handle_info(%InstanceEvent{kind: :closed, instance: instance}, state) do
+    closed =
+      for {id, %{ctx: ctx}} <- state.watched, Prima.Instance.same?(ctx.instance, instance), do: id
+
+    {:noreply, Enum.reduce(closed, state, &drop(&2, &1))}
+  end
+
+  def handle_info(%InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info({:settled, id}, state) do
     state = %{state | settling: MapSet.delete(state.settling, id)}
