@@ -807,6 +807,20 @@ defmodule PrismWeb.ShellCanvasTest do
              ]
     end
 
+    test "the daily thread alone, its canvas nobody installed and nothing placed, opens and mints nothing: the picker is drawn, with no switcher",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets")
+      tincture!(ctx, "app-dash")
+      layout!(user, athanor, "t:local.no-canvas")
+      view = shell!(conn)
+
+      assert opened(view) == []
+      assert Frames.visible_canvas(frames(view)) == "daily"
+      assert render(view) =~ ~s(id="shell-picker")
+      refute render(view) =~ ~s(id="canvas-switcher")
+      assert rows() == []
+    end
+
     test "a canvas nobody installed is not shown: the picker is drawn and its apps still open",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       tincture!(ctx, "app-dash")
@@ -1829,10 +1843,22 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       canvas!(ctx, "notes-canvas")
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-      layout!(user, athanor, "t:local.notes-canvas", workspace: "t:local.markets")
+      layout!(user, athanor, "t:local.markets")
       work = thread!(ctx, "Work")
 
       view = shell!(conn)
+      daily_trial = validation(view)
+      assert %{state: :live, reference: %{name: "markets"}} = daily_trial
+
+      # The daily thread given another canvas: its trial goes, nothing
+      # activated, and the canvas named opens as its versions say.
+      layout!(user, athanor, "t:local.notes-canvas", workspace: "t:local.markets")
+      settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
+
+      assert validation(view) == nil
+      assert row(daily_trial.id).state == "revoked"
+      assert %{working: nil, kept: nil, failed: nil} = versions(ctx, "markets")
+
       render_hook(view, "switch_canvas", %{"canvas" => work})
       trial = validation(view, work)
       assert %{state: :live, reference: %{name: "markets"}} = trial

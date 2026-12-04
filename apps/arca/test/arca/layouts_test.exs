@@ -194,10 +194,16 @@ defmodule Arca.LayoutsTest do
     assert publish_bytes!(actor, user, ~s({"daily":"t:local.canvas","version":4}), 0) == 1
     assert {:error, :corrupt} = Layouts.get(actor, user)
 
-    assert publish_bytes!(actor, user, ~s({"daily":"t:local.canvas"}), 1) == 2
+    unknown_key =
+      ~s({"daily":"t:local.canvas","desks":[],"postures":{},"version":4,"workspace":"t:local.canvas"})
+
+    assert publish_bytes!(actor, user, unknown_key, 1) == 2
     assert {:error, :corrupt} = Layouts.get(actor, user)
 
-    assert publish_bytes!(actor, user, "not json", 2) == 3
+    assert publish_bytes!(actor, user, ~s({"daily":"t:local.canvas"}), 2) == 3
+    assert {:error, :corrupt} = Layouts.get(actor, user)
+
+    assert publish_bytes!(actor, user, "not json", 3) == 4
     assert {:error, :corrupt} = Layouts.get(actor, user)
   end
 
