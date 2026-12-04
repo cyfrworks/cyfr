@@ -802,8 +802,9 @@ defmodule Sanctum.TinctureAuth do
 
   @doc """
   The binding of the context's person's live frame credential `id`: the
-  thread its row names (nil for none) and the pinned reference of its
-  tincture, read from the row in the context's athanor at every call, so
+  thread its row names (nil for none), the pinned reference of its
+  tincture, and the release digest and grant revision it was minted
+  under, read from the row in the context's athanor at every call, so
   a call made for the frame never takes either from the frame. The row is
   held as a renewal holds it: minted under the context's own source, which
   still stands. `:not_found` for a row that is not the person's there or
@@ -813,7 +814,13 @@ defmodule Sanctum.TinctureAuth do
   standing's refusals as `mint_frame_credential/6` answers them.
   """
   @spec frame_binding(Context.t(), String.t()) ::
-          {:ok, %{thread: String.t() | nil, reference: Context.frame_ref()}}
+          {:ok,
+           %{
+             thread: String.t() | nil,
+             reference: Context.frame_ref(),
+             version_digest: String.t(),
+             grant_revision: non_neg_integer()
+           }}
           | {:error,
              mint_refusal()
              | :not_found
@@ -832,7 +839,9 @@ defmodule Sanctum.TinctureAuth do
           {:ok,
            %{
              thread: row.thread,
-             reference: %{publisher: row.publisher, name: row.name, version: row.version}
+             reference: %{publisher: row.publisher, name: row.name, version: row.version},
+             version_digest: row.version_digest,
+             grant_revision: row.grant_revision
            }},
         else: {:error, :expired_credential}
     else

@@ -1322,7 +1322,11 @@ defmodule PrismWeb.ShellLive do
   # ---- a canvas's acts on cards -------------------------------------------------
 
   # A send of acts on cards from the canvas shown live, with no input of
-  # the person's: the Compendium holds the list to the frame's thread,
+  # the person's. Its credential must still stand on the release and the
+  # grant it was minted under, compared as a frame's admission compares
+  # them (`Compendium.tincture_frame_version/4`), so a canvas kept live
+  # across a changed grant or release acts on nothing under the old one.
+  # Then the Compendium holds the list to the frame's thread,
   # the acts the served version declares, the cards and choices the
   # thread's stream publishes now and each act's fields, the same for
   # every canvas. Then it runs as `card.act` through the gate as the
@@ -1332,7 +1336,10 @@ defmodule PrismWeb.ShellLive do
   # refused. Nothing is tried again.
   defp send_acts(socket, frame, %{"acts" => acts, "call" => call}) do
     outcome =
-      with {:ok, ctx} <- framed(socket.assigns.context, frame),
+      with {:ok, binding} <- binding(socket.assigns.context, frame),
+           ctx = bound(socket.assigns.context, binding),
+           %{reference: ref, version_digest: digest, grant_revision: revision} = binding,
+           {:ok, _manifest} <- Compendium.tincture_frame_version(ctx, ref, digest, revision),
            {:ok, acts} <- Compendium.desktop_card(ctx, frame.desktop, acts),
            {:ok, _sent} <- call_tool(ctx, "card/act", %{"acts" => acts}) do
         Prima.TinctureWire.card_answer(call, "accepted")
@@ -1353,17 +1360,17 @@ defmodule PrismWeb.ShellLive do
   # from that row by the id this server holds for the frame, never from
   # the frame or what it sent. The bearer is the bridge's alone once it is
   # handed over. A credential that no longer opens anything makes no call.
-  defp framed(%Sanctum.Context{} = ctx, %{credential_id: id}) when is_binary(id) do
-    case Sanctum.TinctureAuth.frame_binding(ctx, id) do
-      {:ok, %{thread: thread, reference: ref}} ->
-        {:ok, %{ctx | frame_thread: thread || :unbound, frame_ref: ref}}
-
-      {:error, _refused} = refused ->
-        refused
-    end
+  defp framed(%Sanctum.Context{} = ctx, frame) do
+    with {:ok, binding} <- binding(ctx, frame), do: {:ok, bound(ctx, binding)}
   end
 
-  defp framed(%Sanctum.Context{}, _frame), do: {:error, :invalid_credential}
+  defp binding(%Sanctum.Context{} = ctx, %{credential_id: id}) when is_binary(id),
+    do: Sanctum.TinctureAuth.frame_binding(ctx, id)
+
+  defp binding(%Sanctum.Context{}, _frame), do: {:error, :invalid_credential}
+
+  defp bound(ctx, %{thread: thread, reference: ref}),
+    do: %{ctx | frame_thread: thread || :unbound, frame_ref: ref}
 
   defp refusal_class(reason),
     do: reason |> Prima.Refusal.classify() |> Map.fetch!(:class) |> Atom.to_string()
