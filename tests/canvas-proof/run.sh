@@ -177,9 +177,9 @@ for published in \
 done
 
 # The shipped canvas is installed by the seed; its page reads four bus
-# streams, so the person grants it (version 0.7.0) before the proof shows
+# streams, so the person grants it (version 0.8.0) before the proof shows
 # it, as they grant every canvas.
-server_fixture "$CELL" grant "$TOKEN" canvas 0.7.0 >/dev/null
+server_fixture "$CELL" grant "$TOKEN" canvas 0.8.0 >/dev/null
 
 source_answer="$(canvas_fixture source "$TOKEN" candles)"
 [ -n "$source_answer" ] || fail "the feed's source was not published"

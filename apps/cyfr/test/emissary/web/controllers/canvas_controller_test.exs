@@ -6,7 +6,7 @@ defmodule Emissary.Web.CanvasControllerTest do
   A canvas's page (`/_c/v1/<asset credential>/<frame id>`): the version's
   own entry, served only for a standing asset credential and a standing
   frame of its person, athanor and version, while its release digest is
-  the credential's, for a version that declares the desktop block, and 404
+  the credential's, for a version that declares the canvas block, and 404
   with no body otherwise, a missing entry included; CYFR's prefix (a
   doctype, its `<base>` and the SDK's script) followed by the entry's
   bytes as published, which the HTML parser reads with CYFR's two
@@ -135,7 +135,7 @@ defmodule Emissary.Web.CanvasControllerTest do
       ctx,
       name,
       Map.merge(
-        %{"desktop" => %{"data" => ["runs.changes"]}},
+        %{"canvas" => %{"data" => ["runs.changes"]}},
         tincture
       )
     )
@@ -759,7 +759,7 @@ defmodule Emissary.Web.CanvasControllerTest do
       plants = [
         {"desk-dash", %{"frame" => %{"placement" => "desktop"}, "entry" => "index.html"}},
         {"desk-js", %{"frame" => %{"placement" => "desktop"}, "entry" => "main.js"}},
-        {"off-canvas", %{"desktop" => %{}, "entry" => "main.js"}}
+        {"off-canvas", %{"canvas" => %{}, "entry" => "main.js"}}
       ]
 
       scripts = %{"main.js" => ~s|const t = "<head></head>";\n|}
@@ -800,7 +800,7 @@ defmodule Emissary.Web.CanvasControllerTest do
 
   describe "a desktop's chrome declaration" do
     test "is never served, while the version's other styles are", %{source: source} do
-      tincture = %{"entry" => "index.html", "desktop" => %{"chrome" => "chrome.css"}}
+      tincture = %{"entry" => "index.html", "canvas" => %{"chrome" => "chrome.css"}}
       credential = asset!(source, put_version!(source, "dressed", tincture))
 
       lay!(source, "dressed", [

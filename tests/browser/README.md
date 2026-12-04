@@ -51,7 +51,7 @@ tinctures under `tinctures/` publicly in that person's athanor, grants
 opens only under its owner's grant), and runs `frame-facts.mjs` against
 it. The person's layout names no canvas
 (`browser_picker_layout`), so the shell runs none and draws the picker;
-the frame experiments open each tincture by the desktop's address that
+the frame experiments open each tincture by the shell's address that
 names it, as Search does (`openApp`), and launch it again from the picker
 once its frame closed; canvases are the canvas proof's
 (`tests/canvas-proof/`). The tincture, containment and
@@ -320,7 +320,7 @@ WebAssembly; what a frame then may do is the table below.
 
 The fixture's person, signed in (`session.exs` signs the session's cookie as
 a sign-in's response does), opens `frame-probe` from the Prism shell at
-`/a/<athanor>`, the desktop, on the site origin. The shell creates the frame as
+`/a/<athanor>`, the shell, on the site origin. The shell creates the frame as
 it creates every frame: the probe declares no capability, so
 `sandbox="allow-scripts"`, at the probe's public address, whose document
 carries the policy the frame's rules derive
@@ -352,7 +352,7 @@ observed in.
 | module script of its own (`module.js`) | allowed: sent with `Origin: null` (cors), ran; no CSP report | allowed, as Chromium | allowed, as Chromium |
 | Worker from a `blob:` URL | allowed: the worker ran (`worker-src 'self' blob:`) | allowed | allowed |
 | `WebAssembly.instantiate` of the smallest module | allowed (`'wasm-unsafe-eval'`) | allowed | allowed |
-| fetch of an asset answered 302 to another asset | allowed when the 302 carries `access-control-allow-origin: *` (followed, `redirected: true`, readable); refused when it carries no CORS header; the server's own 302 (`/a`, the desktop's address, to `/login`) refused the same way | as Chromium | as Chromium |
+| fetch of an asset answered 302 to another asset | allowed when the 302 carries `access-control-allow-origin: *` (followed, `redirected: true`, readable); refused when it carries no CORS header; the server's own 302 (`/a`, the shell's address, to `/login`) refused the same way | as Chromium | as Chromium |
 
 What the rows mean for the rules: a sandboxed frame without
 `allow-same-origin` is a `null` origin to every browser, so any data request

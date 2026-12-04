@@ -1208,7 +1208,7 @@ defmodule Sanctum.Consent.BlobBuilder do
 
   defp declaration_rows(node_key, canonical) do
     frame =
-      if canonical["desktop"],
+      if canonical["canvas"],
         do: Map.put(canonical["frame"], "placement", "canvas"),
         else: canonical["frame"]
 
@@ -1220,7 +1220,7 @@ defmodule Sanctum.Consent.BlobBuilder do
 
     [row("frame", node_key, frame, false)] ++
       Enum.map(canonical["streams"], &row("streams", node_key, &1, false)) ++
-      actions ++ controls_rows(node_key, canonical["desktop"])
+      actions ++ controls_rows(node_key, canonical["canvas"])
   end
 
   # A desktop's controls, in the order of their ids, each as the person

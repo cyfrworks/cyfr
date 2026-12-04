@@ -54,7 +54,7 @@
 #   write TOKEN CANVAS KIND DESKTOP_JSON
 #       A new version of the canvas CANVAS written with `canvas.write`,
 #       through `console`: its page the files KIND names (below), on the
-#       vanilla template, and DESKTOP_JSON the parts of its desktop block
+#       vanilla template, and DESKTOP_JSON the parts of its canvas block
 #       (what it reads). Answers the console's answer.
 #
 #   accept TOKEN BINDING DATA_JSON

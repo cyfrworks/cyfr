@@ -34,10 +34,10 @@ import {
   WIDGETS,
   attentionColumn,
   byNextFire,
+  canvas,
   causes,
   covered,
   deliveryNote,
-  desktop,
   entryName,
   entryRef,
   firstSteps,
@@ -71,9 +71,9 @@ import {
   text,
   today,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.7.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.8.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.7.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.8.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -102,13 +102,13 @@ function sdk() {
     installed: null,
     covered: null,
     posture: null,
-    desktop: null
+    canvas: null
   }
   const answers = {press: [], prefs: []}
   const cyfr = {
-    desktop: null,
+    canvas: null,
     on(event, handler) {
-      assert.ok(["installed", "covered", "posture", "desktop"].includes(event), event)
+      assert.ok(["installed", "covered", "posture", "canvas"].includes(event), event)
       calls[event] = handler
       return () => {
         calls[event] = null
@@ -200,7 +200,7 @@ function contract() {
   const handles = new Map()
   const states = []
   const cyfr = {
-    desktop: null,
+    canvas: null,
     on: () => () => {},
     ready() {},
     stream(name, _subject, onEvent) {
@@ -501,7 +501,7 @@ describe("the installed tinctures", () => {
     page.calls.installed("not a list")
     assert.deepEqual(page.state().tinctures, [])
     page.stop()
-    for (const event of ["installed", "covered", "posture", "desktop"]) {
+    for (const event of ["installed", "covered", "posture", "canvas"]) {
       assert.equal(page.calls[event], null, `the stopped page still hears ${event}`)
     }
   })
@@ -1125,34 +1125,34 @@ describe("a schedule's Pause and Resume", () => {
 })
 
 describe("the sections the person hides", () => {
-  const prefs = (widgets, revision = 1) => ({prefs: {document: {widgets, desktop: {}}, revision}})
+  const prefs = (widgets, revision = 1) => ({prefs: {document: {widgets, canvas: {}}, revision}})
 
-  test("are the document's widgets whose entry says on: false, from the open and each desktop event", async () => {
+  test("are the document's widgets whose entry says on: false, from the open and each canvas event", async () => {
     const shell = sdk()
-    shell.cyfr.desktop = prefs({tinctures: {on: false}, runs: {on: true}})
+    shell.cyfr.canvas = prefs({tinctures: {on: false}, runs: {on: true}})
     const states = []
     const stop = start(shell.cyfr, (state) => states.push(state))
     shell.calls.installed([])
     assert.deepEqual(hidden(states.at(-1)), ["tinctures"])
 
-    shell.calls.desktop(prefs({attention: {on: false}, schedules: {on: false, rect: {x: 0, y: 0, w: 10, h: 10}}}, 2))
+    shell.calls.canvas(prefs({attention: {on: false}, schedules: {on: false, rect: {x: 0, y: 0, w: 10, h: 10}}}, 2))
     assert.deepEqual(hidden(states.at(-1)), ["attention", "schedules"])
     // What reads as no document leaves the one held.
-    for (const value of [null, {prefs: null}, {prefs: {document: "x", revision: 3}}]) shell.calls.desktop(value)
+    for (const value of [null, {prefs: null}, {prefs: {document: "x", revision: 3}}]) shell.calls.canvas(value)
     assert.deepEqual(hidden(states.at(-1)), ["attention", "schedules"])
     stop()
 
     assert.deepEqual(hidden(EMPTY), [])
     assert.equal(isShown({widgets: {runs: {on: "false"}}}, "runs"), true)
     assert.equal(isShown(null, "runs"), true)
-    assert.deepEqual(hidden(desktop(EMPTY, prefs({runs: {on: false}}))), ["runs"])
+    assert.deepEqual(hidden(canvas(EMPTY, prefs({runs: {on: false}}))), ["runs"])
   })
 
   test("a hide or a show writes that widget's on alone", async () => {
     const shell = sdk()
-    shell.answers.prefs.push({outcome: "saved", document: {widgets: {runs: {on: false}}, desktop: {}}, revision: 2})
+    shell.answers.prefs.push({outcome: "saved", document: {widgets: {runs: {on: false}}, canvas: {}}, revision: 2})
     assert.equal((await showWidget(shell.cyfr, "runs", false)).outcome, "saved")
-    shell.answers.prefs.push({outcome: "refused", reason: "invalid_argument", document: {widgets: {}, desktop: {}}, revision: 2})
+    shell.answers.prefs.push({outcome: "refused", reason: "invalid_argument", document: {widgets: {}, canvas: {}}, revision: 2})
     assert.equal((await showWidget(shell.cyfr, "runs", true)).outcome, "refused")
     shell.answers.prefs.push({outcome: "cancelled"})
     assert.equal((await showWidget(shell.cyfr, "tinctures", false)).outcome, "cancelled")
@@ -1165,7 +1165,7 @@ describe("the sections the person hides", () => {
 
   test("a stale write is not written again: one tap, one write, its answer the document now held", async () => {
     const shell = sdk()
-    const current = {widgets: {tinctures: {on: false}}, desktop: {}}
+    const current = {widgets: {tinctures: {on: false}}, canvas: {}}
     shell.answers.prefs.push({outcome: "stale", document: current, revision: 7})
     const answer = await showWidget(shell.cyfr, "runs", false)
     assert.deepEqual(answer, {outcome: "stale", document: current, revision: 7})
@@ -1177,11 +1177,11 @@ describe("the first steps", () => {
   // The schedules stream's first picture heard whole, as after its snapshot.
   const heard = (state = EMPTY) => snapshotted(resynced(state, "schedules.changes"), "schedules.changes")
 
-  test("are offered at first, both, in order, whatever the desktop holds", () => {
-    const [aqua, desktops] = STEPS
-    assert.deepEqual([aqua.page, aqua.title, desktops.page, desktops.title], ["aqua_setup", "Set up Aqua", "desktops", "Choose a desktop"])
+  test("are offered at first, both, in order, whatever the canvas holds", () => {
+    const [aqua, canvases] = STEPS
+    assert.deepEqual([aqua.page, aqua.title, canvases.page, canvases.title], ["aqua_setup", "Set up Aqua", "canvases", "Choose a canvas"])
     assert.equal(aqua.text, "Aqua makes tinctures and reagents for you and runs them.")
-    assert.deepEqual(firstSteps(EMPTY), {offered: [aqua, desktops], hidden: []})
+    assert.deepEqual(firstSteps(EMPTY), {offered: [aqua, canvases], hidden: []})
 
     // Tinctures, runs and a schedule change nothing: only the person hides a step.
     const busy = fold(
@@ -1190,20 +1190,20 @@ describe("the first steps", () => {
       {kind: "changed", schedule_id: "s1", name: "Morning", status: "active"},
       1
     )
-    assert.deepEqual(firstSteps(busy), {offered: [aqua, desktops], hidden: []})
+    assert.deepEqual(firstSteps(busy), {offered: [aqua, canvases], hidden: []})
   })
 
   test("Aqua's setup stays offered while no model is connected, ready members and no seat among it, and leaves once one is connected, hidden or not", async () => {
-    const [aqua, desktops] = STEPS
+    const [aqua, canvases] = STEPS
     const status = (fields) => ({kind: "changed", health: "ok", crew_ready: 2, crew_total: 2, ...fields})
     const unseated = fold(EMPTY, "system.changes", status({model_connected: false}))
-    assert.deepEqual(firstSteps(unseated), {offered: [aqua, desktops], hidden: []})
+    assert.deepEqual(firstSteps(unseated), {offered: [aqua, canvases], hidden: []})
 
     const connected = fold(unseated, "system.changes", status({model_connected: true}))
-    assert.deepEqual(firstSteps(connected), {offered: [desktops], hidden: []})
-    const hiddenAqua = desktop(connected, {prefs: {document: {desktop: {hide_aqua_setup: true}}, revision: 1}})
-    assert.deepEqual(firstSteps(hiddenAqua), {offered: [desktops], hidden: []})
-    assert.deepEqual(firstSteps(fold(hiddenAqua, "system.changes", status({model_connected: false}))), {offered: [desktops], hidden: [aqua]})
+    assert.deepEqual(firstSteps(connected), {offered: [canvases], hidden: []})
+    const hiddenAqua = canvas(connected, {prefs: {document: {canvas: {hide_aqua_setup: true}}, revision: 1}})
+    assert.deepEqual(firstSteps(hiddenAqua), {offered: [canvases], hidden: []})
+    assert.deepEqual(firstSteps(fold(hiddenAqua, "system.changes", status({model_connected: false}))), {offered: [canvases], hidden: [aqua]})
 
     // The page opens the status beside its other streams, and the manifest declares it.
     const {cyfr, opens} = sdk()
@@ -1211,39 +1211,39 @@ describe("the first steps", () => {
     await settle()
     assert.ok(opens.some((open) => open.name === "system.changes"), opens.map((open) => open.name).join())
     stop()
-    assert.ok(manifest().tincture.desktop.data.includes("system.changes"), manifest().tincture.desktop.data.join())
+    assert.ok(manifest().tincture.canvas.data.includes("system.changes"), manifest().tincture.canvas.data.join())
   })
 
   test("opening a step opens its page and hides nothing: the tap carries one verb", () => {
     const {cyfr, calls} = shell()
-    const state = desktop(EMPTY, {prefs: {document: {desktop: {}}, revision: 1}})
+    const state = canvas(EMPTY, {prefs: {document: {canvas: {}}, revision: 1}})
     for (const step of firstSteps(state).offered) takeStep(cyfr, step)
-    assert.deepEqual(calls.settings, [["aqua_setup", null], ["desktops", null]])
+    assert.deepEqual(calls.settings, [["aqua_setup", null], ["canvases", null]])
     assert.deepEqual(calls.prefs, [])
     assert.deepEqual(firstSteps(state).offered, STEPS)
   })
 
-  test("a hidden step is kept in the preferences' desktop, stays hidden when the page opens again, and Getting started offers it again", async () => {
+  test("a hidden step is kept in the preferences' canvas, stays hidden when the page opens again, and Getting started offers it again", async () => {
     const {cyfr, calls, answers} = shell()
-    const told = (document, revision) => desktop(EMPTY, {prefs: {document, revision}})
-    let state = told({widgets: {runs: {on: false}}, desktop: {}}, 1)
-    const [aqua, desktops] = STEPS
+    const told = (document, revision) => canvas(EMPTY, {prefs: {document, revision}})
+    let state = told({widgets: {runs: {on: false}}, canvas: {}}, 1)
+    const [aqua, canvases] = STEPS
 
-    const first = {widgets: {runs: {on: false}}, desktop: {hide_aqua_setup: true}}
+    const first = {widgets: {runs: {on: false}}, canvas: {hide_aqua_setup: true}}
     answers.prefs.push({outcome: "saved", document: first, revision: 2})
     assert.equal((await hideStep(cyfr, state, aqua)).outcome, "saved")
     state = told(first, 2)
-    assert.deepEqual(firstSteps(state), {offered: [desktops], hidden: [aqua]})
+    assert.deepEqual(firstSteps(state), {offered: [canvases], hidden: [aqua]})
 
-    const both = {widgets: {runs: {on: false}}, desktop: {hide_aqua_setup: true, hide_desktops: true}}
+    const both = {widgets: {runs: {on: false}}, canvas: {hide_aqua_setup: true, hide_canvases: true}}
     answers.prefs.push({outcome: "saved", document: both, revision: 3})
-    await hideStep(cyfr, state, desktops)
+    await hideStep(cyfr, state, canvases)
     state = told(both, 3)
-    assert.deepEqual(firstSteps(state), {offered: [], hidden: [aqua, desktops]})
+    assert.deepEqual(firstSteps(state), {offered: [], hidden: [aqua, canvases]})
 
     // The page opened again, its open carrying that document, keeps both hidden.
     const reload = {
-      desktop: {prefs: {document: both, revision: 3}},
+      canvas: {prefs: {document: both, revision: 3}},
       on: () => () => {},
       ready() {},
       stream() {
@@ -1253,20 +1253,20 @@ describe("the first steps", () => {
     const states = []
     const stop = start(reload, (s) => states.push(s))
     await settle()
-    assert.deepEqual(firstSteps(states.at(-1)), {offered: [], hidden: [aqua, desktops]})
+    assert.deepEqual(firstSteps(states.at(-1)), {offered: [], hidden: [aqua, canvases]})
     stop()
 
-    // Getting started: the desktop without the steps' fields, so both are offered again.
-    answers.prefs.push({outcome: "saved", document: {widgets: {runs: {on: false}}, desktop: {}}, revision: 4})
+    // Getting started: the canvas without the steps' fields, so both are offered again.
+    answers.prefs.push({outcome: "saved", document: {widgets: {runs: {on: false}}, canvas: {}}, revision: 4})
     await showSteps(cyfr, state)
-    state = told({widgets: {runs: {on: false}}, desktop: {}}, 4)
-    assert.deepEqual(firstSteps(state), {offered: [aqua, desktops], hidden: []})
+    state = told({widgets: {runs: {on: false}}, canvas: {}}, 4)
+    assert.deepEqual(firstSteps(state), {offered: [aqua, canvases], hidden: []})
 
-    // Each write named the whole desktop, never a widget.
+    // Each write named the whole canvas, never a widget.
     assert.deepEqual(calls.prefs, [
-      {desktop: {hide_aqua_setup: true}},
-      {desktop: {hide_aqua_setup: true, hide_desktops: true}},
-      {desktop: {}}
+      {canvas: {hide_aqua_setup: true}},
+      {canvas: {hide_aqua_setup: true, hide_canvases: true}},
+      {canvas: {}}
     ])
 
     // The page draws Getting started from the hidden steps, and every step
@@ -1291,7 +1291,7 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
     page.calls.installed([{ref: "t:local.notes", name: "Notes", icon: null, open: false}])
     page.calls.covered([{x: 0, y: 0, width: 10, height: 10}])
     page.calls.posture("hand")
-    page.calls.desktop({prefs: {document: {widgets: {runs: {on: false}}, desktop: {}}, revision: 4}})
+    page.calls.canvas({prefs: {document: {widgets: {runs: {on: false}}, canvas: {}}, revision: 4}})
     await settle()
     assert.deepEqual(hidden(page.state()), ["runs"])
     assert.equal(page.state().runs.length, 1)
@@ -1330,7 +1330,7 @@ describe("on the SDK itself", () => {
     onWindowMessage({source: win.parent, data: {v: 1, type: HANDSHAKE, frame}, ports: [channel.port2]})
     channel.port1.postMessage(toFrameMessage("canvas", frame, reply.canvas))
     channel.port1.postMessage({v: 1, type: CREDENTIAL, frame, credential: reply.credential})
-    await eventually(() => api.desktop !== null)
+    await eventually(() => api.canvas !== null)
     const tell = (verb, args) => channel.port1.postMessage(toFrameMessage(verb, frame, args))
     return {api, heard, tell, frame, document: reply.canvas.prefs.document, close: () => channel.port1.close()}
   }
@@ -1349,7 +1349,7 @@ describe("on the SDK itself", () => {
 
       const write = showWidget(shell.api, "runs", false)
       await eventually(() => verbs(shell.heard, "prefs").length === 1)
-      const current = {widgets: {tinctures: {on: false}, schedules: {on: false}}, desktop: {}}
+      const current = {widgets: {tinctures: {on: false}, schedules: {on: false}}, canvas: {}}
       shell.tell("prefs", {call: 1, outcome: "stale", document: current, revision: 7})
       assert.deepEqual(await write, {outcome: "stale", document: current, revision: 7})
       await eventually(() => hidden(states.at(-1)).length === 2)
@@ -1360,7 +1360,7 @@ describe("on the SDK itself", () => {
       // The person's next tap writes over it.
       const again = showWidget(shell.api, "runs", false)
       await eventually(() => verbs(shell.heard, "prefs").length === 2)
-      const saved = {widgets: {tinctures: {on: false}, schedules: {on: false}, runs: {on: false}}, desktop: {}}
+      const saved = {widgets: {tinctures: {on: false}, schedules: {on: false}, runs: {on: false}}, canvas: {}}
       shell.tell("prefs", {call: 2, outcome: "saved", document: saved, revision: 8})
       assert.deepEqual(await again, {outcome: "saved", document: saved, revision: 8})
       await eventually(() => hidden(states.at(-1)).length === 3)
@@ -1410,17 +1410,17 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.7.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.8.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.7.0")
+    assert.equal(declared.version, "0.8.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
   })
 
   test("declares retry-run exactly as the guide spells it, beside pause and resume, and reads the four streams", () => {
-    const {desktop: block} = manifest().tincture
+    const {canvas: block} = manifest().tincture
     const pick = {stream: "schedules.changes", field: "/schedule_id", arg: "schedule_id"}
     assert.deepEqual(block.controls, [
       {id: PAUSE, label: "Pause", operation: "schedule.pause", pick},
@@ -1431,11 +1431,11 @@ describe("the manifest", () => {
     assert.equal(block.chrome, "chrome.css")
   })
 
-  test("declares a widget for each section, tinctures among them, and each step's field on the desktop as a boolean", () => {
+  test("declares a widget for each section, tinctures among them, and each step's field on the canvas as a boolean", () => {
     assert.deepEqual(WIDGETS, ["attention", "runs", "tinctures", "schedules"])
-    assert.deepEqual(manifest().tincture.desktop.prefs, {
+    assert.deepEqual(manifest().tincture.canvas.prefs, {
       widgets: Object.fromEntries(WIDGETS.map((widget) => [widget, {}])),
-      desktop: {fields: Object.fromEntries(STEPS.map((step) => [step.field, {type: "boolean"}]))}
+      canvas: {fields: Object.fromEntries(STEPS.map((step) => [step.field, {type: "boolean"}]))}
     })
   })
 })

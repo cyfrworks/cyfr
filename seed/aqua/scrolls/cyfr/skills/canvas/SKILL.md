@@ -5,11 +5,11 @@ description: "Write a canvas, one page of the person's screen, from the shapes o
 
 # Canvas
 
-A canvas is a tincture whose manifest carries the `tincture.desktop`
+A canvas is a tincture whose manifest carries the `tincture.canvas`
 block: one page of the person's screen, written in HTML, CSS and
 JavaScript on the `vanilla` template or in React on the `react` template.
 The first time you name a canvas to the person, say what it is in this
-sentence: "A canvas is the tincture beneath the others: your desktop page." And what a tincture is: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it."
+sentence: "A canvas is the tincture beneath the others: what fills your screen." And what a tincture is: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it."
 The Tincture Guide's "Tincture or Canvas" and "The canvas declaration" give
 every key of the block, its bounds and the chrome grammar; the write
 takes the keys as its arguments. CYFR puts its SDK,
@@ -149,7 +149,7 @@ working, which is kept, and which validation last failed.
   after five minutes or when the confirmation its call needed expired,
   `dismissed` or `too_soon`; a cancelled confirmation carries no reason);
   its `requested` promise holds the request's id while it waits. Declare a control instead for a
-  fixed act the desktop offers on a tap: the person sees it in the
+  fixed act the canvas offers on a tap: the person sees it in the
   canvas's grant before it ever runs. Never put a secret in a request.
 - `cyfr.settings(page, ref)` opens one of CYFR's pages; an
   `attention.changes` item whose `destination` names a page (a run, a

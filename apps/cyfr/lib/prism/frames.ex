@@ -40,7 +40,7 @@ defmodule Prism.Frames do
   sandbox.
 
     * A canvas or validation frame opens only a version that declares the
-      desktop block (`Prima.Manifest.Tincture.canvas?/1`), and an app or a
+      canvas block (`Prima.Manifest.Tincture.canvas?/1`), and an app or a
       launched frame never opens one. Anything else is refused
       `:undeclared`.
     * One builder makes every canvas frame, live or validation,
@@ -50,7 +50,7 @@ defmodule Prism.Frames do
       canvas's (`Compendium.tincture_canvas_sandbox_tokens/0`) and it has
       no `allow`. It holds its handshake's `canvas` block: the mode, its
       data path and the streams the served version's stored declaration
-      names, never anything a frame or a page sends; the version's desktop
+      names, never anything a frame or a page sends; the version's canvas
       block (`desktop`), whose controls and preferences schema the shell
       reads; the chrome tokens of the version it serves (`chrome`, as the
       card holds them, `Prism.TinctureRegistry.chrome/3`); and the asset

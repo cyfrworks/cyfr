@@ -57,7 +57,7 @@ defmodule PrismWeb.ShellProgramsTest do
       "name" => "markets",
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => %{"entry" => "index.html", "desktop" => %{}}
+      "tincture" => %{"entry" => "index.html", "canvas" => %{}}
     }
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "markets", "1.0.0",

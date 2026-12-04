@@ -19,7 +19,7 @@ defmodule PrismWeb.TipsLive do
   # Each tip's "Show me", by the tip's id: a path under the athanor,
   # linked through `PrismWeb.Nav.href/2`.
   @show_me [
-    {"desktop", "/?shell=desktops"},
+    {"desktop", "/?shell=canvases"},
     {"modes", "/settings"},
     {"people", "/settings"},
     {"keys", "/api-keys"},

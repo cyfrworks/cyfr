@@ -873,7 +873,7 @@ describe("a canvas frame's bridge", () => {
       // The shell's answer, once; a write's answer moves what the bridge
       // holds for the next one it answers itself.
       tell("pressed", pressed)
-      const saved = {call: 5, outcome: "saved", document: {widgets: {runs: {on: false}}, desktop: {}}, revision: 9}
+      const saved = {call: 5, outcome: "saved", document: {widgets: {runs: {on: false}}, canvas: {}}, revision: 9}
       tell("prefs", saved)
       await send(bridge, port, {v: 1, verb: "prefs", frame: CANVAS, args: {document: {}, call: 6}})
       await eventually(() => bridge.heard.length === 9)
@@ -905,7 +905,7 @@ describe("a canvas frame's bridge", () => {
     }
     const {hook, events} = mountBridge(el, LIVE)
     el.dispatchEvent(new Event("load"))
-    await eventually(() => api.desktop !== null)
+    await eventually(() => api.canvas !== null)
     const tell = (verb, args) => el.dispatchEvent(new CustomEvent(TO_CANVAS_EVENT, {detail: {verb, args}}))
     const close = () => {
       hook.destroyed()
@@ -964,7 +964,7 @@ describe("a canvas frame's bridge", () => {
       await forge(page, {v: 1, verb: "press", frame: CANVAS, args: {control: "pause-digest", call}})
       assert.equal(settled, undefined)
 
-      const document = {widgets: {runs: {on: false}}, desktop: {}}
+      const document = {widgets: {runs: {on: false}}, canvas: {}}
       page.tell("prefs", {call, outcome: "saved", document, revision: 1})
       assert.deepEqual({...(await writing)}, {outcome: "saved", document, revision: 1})
     } finally {

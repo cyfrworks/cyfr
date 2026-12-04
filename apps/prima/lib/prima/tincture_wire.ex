@@ -186,7 +186,7 @@ defmodule Prima.TinctureWire do
 
   ## A canvas
 
-  A canvas (a tincture that declares the `tincture.desktop` block) is opened at its page,
+  A canvas (a tincture that declares the `tincture.canvas` block) is opened at its page,
   `page_path/2` (`/_c/v1/<asset credential>/<frame id>`, under
   `page_prefix/0`), and reads its streams at its open's data path alone:
   `data_path/1` (`/_f/v1/o/<frame id>/`) and its one route under it,
@@ -305,7 +305,7 @@ defmodule Prima.TinctureWire do
                  )
   # CYFR's own ceiling on a canonical name, not WIT's.
   @max_function_name_bytes 512
-  # A control's or a widget's id, as the desktop block spells them.
+  # A control's or a widget's id, as the canvas block spells them.
   @desktop_id ~r/\A[a-z][a-z0-9_-]{0,62}\z/
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
   @subject_id ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@\/-]{0,255}\z/
@@ -403,11 +403,11 @@ defmodule Prima.TinctureWire do
   @spec stages() :: [String.t()]
   def stages, do: @stages
 
-  @doc "Whether `id` is a desktop control's id, as the desktop block spells one."
+  @doc "Whether `id` is a canvas control's id, as the canvas block spells one."
   @spec control?(term()) :: boolean()
   def control?(id), do: is_binary(id) and Regex.match?(@desktop_id, id)
 
-  @doc "Whether `id` is a widget's id, as the desktop block's `prefs` spells one."
+  @doc "Whether `id` is a widget's id, as the canvas block's `prefs` spells one."
   @spec widget?(term()) :: boolean()
   def widget?(id), do: control?(id)
 

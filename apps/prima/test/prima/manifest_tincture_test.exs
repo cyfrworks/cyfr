@@ -3,12 +3,12 @@
 
 defmodule Prima.ManifestTinctureTest do
   @moduledoc """
-  The frame, streams, actions and desktop blocks: their shapes, read into
+  The frame, streams, actions and canvas blocks: their shapes, read into
   `Prima.Manifest.Tincture`, refused at every manifest write when wrong,
   and their digest — the same for two declarations that mean the same
   thing, and moved by a declaration that asks for more; the frame's size
   hint, held to its bounds, left out of the digest and declaring nothing
-  on its own; the desktop block's bounds, and its prefs and chrome left
+  on its own; the canvas block's bounds, and its prefs and chrome left
   out of the digest; and an app's subjects.
   """
 
@@ -97,8 +97,8 @@ defmodule Prima.ManifestTinctureTest do
     refused(%{"streams" => [%{"name" => "deltas"}]})
     refused(%{"streams" => [%{"name" => "executions.deltas", "subject" => "a b"}]})
     refused(%{"streams" => [%{"name" => "executions.deltas", "topic" => "x"}]})
-    refused(%{"desktop" => "yes"})
-    refused(%{"desktop" => %{"wallpaper" => "x.png"}})
+    refused(%{"canvas" => "yes"})
+    refused(%{"canvas" => %{"wallpaper" => "x.png"}})
     refused(%{"subjects" => "run"})
   end
 
@@ -238,13 +238,13 @@ defmodule Prima.ManifestTinctureTest do
   end
 
   describe "the blocks" do
-    test "the blocks are frame, streams, actions and desktop" do
-      assert Tincture.blocks() == ~w(frame streams actions desktop)
+    test "the blocks are frame, streams, actions and canvas" do
+      assert Tincture.blocks() == ~w(frame streams actions canvas)
       assert Tincture.desktop_keys() == ~w(data feeds controls prefs chrome)
     end
 
     # An app's canonical form is exactly its frame, streams and actions, as
-    # it was before the desktop block: the digest below is the one main's
+    # it was before the canvas block: the digest below is the one main's
     # module took of this declaration before the block existed, so a grant
     # bound to an app's digest holds across the change, and holds with a
     # size hint added.
@@ -269,7 +269,7 @@ defmodule Prima.ManifestTinctureTest do
     end
   end
 
-  describe "the desktop block" do
+  describe "the canvas block" do
     # The plan's example, its pick's field spelled as the RFC 6901 pointer
     # the grammar reads.
     @desktop %{
@@ -299,12 +299,12 @@ defmodule Prima.ManifestTinctureTest do
         "widgets" => %{
           "weather" => %{"fields" => %{"units" => %{"type" => "enum", "values" => ["c", "f"]}}}
         },
-        "desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}
+        "canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}
       },
       "chrome" => "chrome.css"
     }
 
-    defp desktop(block), do: %{"desktop" => block}
+    defp desktop(block), do: %{"canvas" => block}
 
     defp desktop_digest(block),
       do:
@@ -353,13 +353,34 @@ defmodule Prima.ManifestTinctureTest do
              }
     end
 
+    test "the block is spelled canvas: desktop is an unknown key, which validates and declares no canvas" do
+      for key <- ["desktop", "wallpaper"] do
+        unknown = manifest(%{"entry" => "index.html", key => @desktop})
+        assert Manifest.validate(unknown, fn _ -> true end) == :ok, key
+        assert {:ok, decl} = Tincture.from_manifest(unknown)
+        refute Tincture.canvas?(decl), key
+        assert decl.streams == [], key
+        refute Tincture.declared?(unknown), key
+      end
+
+      assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
+      assert Tincture.canvas?(decl)
+    end
+
+    test "the preferences schema's own section is spelled canvas: one spelled desktop is refused" do
+      prefs = %{"desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
+
+      assert refused(desktop(%{"prefs" => prefs})) ==
+               "tincture.canvas.prefs declares unknown key(s): desktop"
+    end
+
     test "every key is optional: a bare block is a desktop that reads nothing and offers nothing" do
       assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(%{})))
       assert Tincture.canvas?(decl)
       assert decl.streams == []
       assert decl.desktop == %Tincture.Desktop{}
       assert Tincture.declared?(manifest(desktop(%{})))
-      assert Tincture.canonical(decl)["desktop"] == %{"controls" => []}
+      assert Tincture.canonical(decl)["canvas"] == %{"controls" => []}
 
       # Each key alone.
       for key <- Tincture.desktop_keys() do
@@ -370,8 +391,8 @@ defmodule Prima.ManifestTinctureTest do
 
     test "a desktop lists no streams of its own" do
       for streams <- [[], [%{"name" => "runs.changes"}]] do
-        assert refused(%{"desktop" => %{}, "streams" => streams}) ==
-                 "a tincture.desktop lists no tincture.streams: its data and feeds are the streams it reads"
+        assert refused(%{"canvas" => %{}, "streams" => streams}) ==
+                 "a tincture.canvas lists no tincture.streams: its data and feeds are the streams it reads"
       end
     end
 
@@ -401,7 +422,7 @@ defmodule Prima.ManifestTinctureTest do
 
       for same <- [
             Map.delete(@desktop, "prefs"),
-            put_in(@desktop, ["prefs", "desktop", "fields", "dense"], %{"type" => "boolean"}),
+            put_in(@desktop, ["prefs", "canvas", "fields", "dense"], %{"type" => "boolean"}),
             Map.delete(@desktop, "chrome"),
             Map.put(@desktop, "chrome", "themes/night.css"),
             Map.put(@desktop, "controls", Enum.reverse(@desktop["controls"]))
@@ -419,7 +440,7 @@ defmodule Prima.ManifestTinctureTest do
     test "null and false desktop names refuse without raising" do
       for {key, valid} <- [{"data", "ok.changes"}, {"feeds", "ok"}], value <- [nil, false] do
         sentence = refused(desktop(%{key => [valid, value]}))
-        assert sentence =~ "tincture.desktop.#{key} entries are each", inspect({key, value})
+        assert sentence =~ "tincture.canvas.#{key} entries are each", inspect({key, value})
         assert sentence =~ "got #{if value == nil, do: "nothing", else: "false"}"
       end
 
@@ -442,7 +463,7 @@ defmodule Prima.ManifestTinctureTest do
       enum = fn value ->
         %{
           "prefs" => %{
-            "desktop" => %{"fields" => %{"u" => %{"type" => "enum", "values" => [value]}}}
+            "canvas" => %{"fields" => %{"u" => %{"type" => "enum", "values" => [value]}}}
           }
         }
       end
@@ -463,10 +484,10 @@ defmodule Prima.ManifestTinctureTest do
                Tincture.from_manifest(manifest(desktop(%{"data" => names, "feeds" => feeds})))
 
       assert refused(desktop(%{"data" => ["s0.changes" | names]})) ==
-               "tincture.desktop.data names at most 32"
+               "tincture.canvas.data names at most 32"
 
       assert refused(desktop(%{"feeds" => ["f0" | feeds]})) ==
-               "tincture.desktop.feeds names at most 32"
+               "tincture.canvas.feeds names at most 32"
 
       assert refused(desktop(%{"data" => ["runs"]})) =~ "each a dotted stream name"
       assert refused(desktop(%{"feeds" => ["Weather"]})) =~ "each a feed's name"
@@ -547,7 +568,7 @@ defmodule Prima.ManifestTinctureTest do
       assert refused(desktop(%{"controls" => [pick.("server")]})) =~ "the pick must be an object"
     end
 
-    test "prefs are at most 32 widgets of at most 16 typed fields, and a desktop section" do
+    test "prefs are at most 32 widgets of at most 16 typed fields, and a canvas section" do
       widgets = Map.new(1..32, &{"w#{&1}", %{}})
       fields = Map.new(1..16, &{"f#{&1}", %{"type" => "boolean"}})
 
@@ -584,12 +605,10 @@ defmodule Prima.ManifestTinctureTest do
                  "which every widget carries already"
       end
 
-      # The desktop's own section has no fixed fields.
+      # The canvas section has no fixed fields.
       assert {:ok, _} =
                Tincture.from_manifest(
-                 manifest(
-                   prefs.(%{"desktop" => %{"fields" => %{"on" => %{"type" => "boolean"}}}})
-                 )
+                 manifest(prefs.(%{"canvas" => %{"fields" => %{"on" => %{"type" => "boolean"}}}}))
                )
 
       assert {:ok, typed} =
@@ -632,7 +651,7 @@ defmodule Prima.ManifestTinctureTest do
       # The canonical JSON encoder refuses floats, so the document has no
       # number field: a whole number is an integer.
       assert refused(widget.(%{"b" => %{"type" => "number"}})) ==
-               "tincture.desktop.prefs.widgets.weather.fields.b must be an object whose type " <>
+               "tincture.canvas.prefs.widgets.weather.fields.b must be an object whose type " <>
                  "is one of boolean, integer, string, enum"
 
       assert refused(widget.(%{"b" => %{"type" => "boolean", "max" => 1}})) =~
@@ -654,7 +673,7 @@ defmodule Prima.ManifestTinctureTest do
             "https://x.test/a.css",
             1
           ] do
-        assert refused(desktop(%{"chrome" => path})) =~ "tincture.desktop.chrome must be",
+        assert refused(desktop(%{"chrome" => path})) =~ "tincture.canvas.chrome must be",
                inspect(path)
       end
     end

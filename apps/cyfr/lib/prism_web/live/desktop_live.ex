@@ -37,7 +37,7 @@ defmodule PrismWeb.DesktopLive do
         {:ok, redirect(socket, to: "/login?error=no_athanor")}
 
       _athanor ->
-        {:ok, socket |> assign(:page_title, "Desktop") |> assign(:overlay, false)}
+        {:ok, socket |> assign(:page_title, "Canvas") |> assign(:overlay, false)}
     end
   end
 

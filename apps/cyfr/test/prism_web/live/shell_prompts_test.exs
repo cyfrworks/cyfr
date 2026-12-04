@@ -137,7 +137,7 @@ defmodule PrismWeb.ShellPromptsTest do
       name,
       %{
         "entry" => "index.html",
-        "desktop" => %{}
+        "canvas" => %{}
       },
       [{"index.html", "<html><head></head><body>canvas</body></html>"}]
     )
@@ -452,7 +452,7 @@ defmodule PrismWeb.ShellPromptsTest do
     wait_until(
       fn -> render(view) =~ ~s(data-ref="#{ref}") end,
       2_000,
-      "the desktop's own wait"
+      "the canvas's own wait"
     )
 
     wait_until(
@@ -786,7 +786,7 @@ defmodule PrismWeb.ShellPromptsTest do
       refute layer(view) =~ ~s(data-kind="pairing")
 
       assert view |> element(~s([data-test="held-back"])) |> render() =~
-               "Something on your desktop is waiting for your answer. Go back to the desktop to see it."
+               "Something on your canvas is waiting for your answer. Go back to the canvas to see it."
 
       # Pressed again: the same prompt waits, no second one.
       prompt_id = assigns(view).pairing_prompt

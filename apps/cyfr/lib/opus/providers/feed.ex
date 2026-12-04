@@ -155,7 +155,7 @@ defmodule Opus.Providers.Feed do
             ),
             Arg.new("pick", :string,
               description:
-                "press: the value a desktop's control picked, which fills the argument the " <>
+                "press: the value a canvas's control picked, which fills the argument the " <>
                   "action's pick names; given exactly when the action names a pick"
             )
           ],

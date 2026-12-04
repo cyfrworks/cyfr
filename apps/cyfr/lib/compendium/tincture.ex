@@ -128,7 +128,7 @@ defmodule Compendium.Tincture do
   the version's files as `{relative_path, byte_count}`, the excluded ones
   already out.
 
-  A desktop (a declaration with the `tincture.desktop` block) is also
+  A canvas (a declaration with the `tincture.canvas` block) is also
   held to what its controls run (`Compendium.tincture_check_desktop/2`)
   and holds its page, its entry
   (`Compendium.tincture_check_canvas_files/2`); its chrome declaration,

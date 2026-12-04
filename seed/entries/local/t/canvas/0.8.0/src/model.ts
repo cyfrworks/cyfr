@@ -7,7 +7,7 @@
 export interface Sdk {
   // Answers the function that stops the handler hearing more.
   on(
-    event: "installed" | "covered" | "posture" | "state" | "desktop",
+    event: "installed" | "covered" | "posture" | "state" | "canvas",
     handler: (value: unknown) => void
   ): (() => void) | void;
   // Besides each change, the handler hears the delivery contract's
@@ -24,11 +24,11 @@ export interface Sdk {
   // A control the canvas declares, with the value its pick takes.
   press(control: string, value: string | null): Promise<Pressed>;
   // Each widget the document names replaces that widget's whole entry, and
-  // a `desktop` it names replaces the stored one whole.
-  prefs(document: { widgets?: Record<string, { on: boolean }>; desktop?: Record<string, unknown> }): Promise<Written>;
+  // a `canvas` it names replaces the stored one whole.
+  prefs(document: { widgets?: Record<string, { on: boolean }>; canvas?: Record<string, unknown> }): Promise<Written>;
   // `prefs` is the person's preferences document for this canvas, null
   // until the canvas's open arrives.
-  readonly desktop: { prefs: { document: unknown; revision: number } } | null;
+  readonly canvas: { prefs: { document: unknown; revision: number } } | null;
   ready(): void;
 }
 
@@ -183,7 +183,7 @@ export const EMPTY: State = {
 // refused, or unanswered and to be tried again. Answers the function that
 // stops it all.
 export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
-  let state = desktop(EMPTY, sdk.desktop);
+  let state = canvas(EMPTY, sdk.canvas);
   let stopped = false;
   const change = (next: State) => {
     if (stopped) return;
@@ -195,7 +195,7 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
     sdk.on("installed", (list) => change(installed(state, list))),
     sdk.on("covered", (rects) => change(covered(state, rects))),
     sdk.on("posture", (posture) => change(postured(state, posture))),
-    sdk.on("desktop", (value) => change(desktop(state, value))),
+    sdk.on("canvas", (value) => change(canvas(state, value))),
   ];
 
   const followers = STREAMS.map((name) =>
@@ -300,7 +300,7 @@ export async function pressSchedule(sdk: Sdk, row: ScheduleRow): Promise<string 
 // Shows or hides a section, for the person's tap: one tap, one write. A
 // write that came second to another is not written again, since only the
 // person's input carries a write: its answer holds the current document,
-// which the page shows (through the `desktop` event) for the next tap.
+// which the page shows (through the `canvas` event) for the next tap.
 export async function showWidget(sdk: Sdk, widget: string, on: boolean): Promise<Written> {
   return sdk.prefs({ widgets: { [widget]: { on } } });
 }
@@ -317,8 +317,8 @@ export function hidden(state: State): string[] {
   return WIDGETS.filter((widget) => !isShown(state.prefs, widget));
 }
 
-// A first step the desktop offers: one of CYFR's own pages, the field of
-// the preferences' `desktop` that hides it, and, for a step CYFR can see
+// A first step the canvas offers: one of CYFR's own pages, the field of
+// the preferences' `canvas` that hides it, and, for a step CYFR can see
 // taken, whether it is.
 export interface Step {
   page: string;
@@ -338,10 +338,10 @@ export const STEPS: Step[] = [
     done: (state) => state.system?.model_connected === true,
   },
   {
-    page: "desktops",
-    field: "hide_desktops",
-    title: "Choose a desktop",
-    text: "Pick the desktop you want to see here.",
+    page: "canvases",
+    field: "hide_canvases",
+    title: "Choose a canvas",
+    text: "Pick the canvas you want to see here.",
   },
 ];
 
@@ -351,7 +351,7 @@ export const STEPS: Step[] = [
 // the shell, so the tap that opens the page cannot also write the
 // preferences.
 export function firstSteps(state: State): { offered: Step[]; hidden: Step[] } {
-  const kept = deskFields(state.prefs);
+  const kept = canvasFields(state.prefs);
   const open = STEPS.filter((step) => !step.done?.(state));
   return {
     offered: open.filter((step) => kept[step.field] !== true),
@@ -365,22 +365,22 @@ export function takeStep(sdk: Sdk, step: Step): void {
 }
 
 // Hides a step, for the person's tap: one tap, one write, of the whole
-// `desktop` the canvas holds with the step's field set, since a written
-// `desktop` replaces the stored one whole.
+// `canvas` the canvas holds with the step's field set, since a written
+// `canvas` replaces the stored one whole.
 export async function hideStep(sdk: Sdk, state: State, step: Step): Promise<Written> {
-  return sdk.prefs({ desktop: { ...deskFields(state.prefs), [step.field]: true } });
+  return sdk.prefs({ canvas: { ...canvasFields(state.prefs), [step.field]: true } });
 }
 
 // Offers every hidden step again, for the person's tap on "Getting
-// started": the held `desktop` without the steps' fields.
+// started": the held `canvas` without the steps' fields.
 export async function showSteps(sdk: Sdk, state: State): Promise<Written> {
-  const kept = { ...deskFields(state.prefs) };
+  const kept = { ...canvasFields(state.prefs) };
   for (const step of STEPS) delete kept[step.field];
-  return sdk.prefs({ desktop: kept });
+  return sdk.prefs({ canvas: kept });
 }
 
-function deskFields(document: unknown): Item {
-  return isItem(document) && isItem(document.desktop) ? document.desktop : {};
+function canvasFields(document: unknown): Item {
+  return isItem(document) && isItem(document.canvas) ? document.canvas : {};
 }
 
 export function installed(state: State, list: unknown): State {
@@ -404,7 +404,7 @@ export function postured(state: State, posture: unknown): State {
   return posture === "desk" || posture === "hand" ? { ...state, posture } : state;
 }
 
-export function desktop(state: State, value: unknown): State {
+export function canvas(state: State, value: unknown): State {
   const prefs = isItem(value) && isItem(value.prefs) ? value.prefs : null;
   return prefs && isItem(prefs.document) ? { ...state, prefs: prefs.document } : state;
 }

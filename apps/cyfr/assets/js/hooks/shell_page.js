@@ -14,7 +14,7 @@
 // address with `?publisher=&tincture_name=` (the palette's and Aqua's focus
 // on a tincture, PrismWeb.DesktopLive) is handed to the shell as
 // `focus_named`, once: the shell's answer names the desktop's plain address,
-// which replaces the named one, and with `?shell=desktops` (the palette's desktops) or
+// which replaces the named one, and with `?shell=canvases` (the palette's canvases) or
 // `?shell=threads&ref=<id>` (the palette's threads, the ref optional) as
 // the shell's key `shell_key`, each read when the hook mounts and after
 // each move of the page.
@@ -61,9 +61,9 @@ function desktopUrl(href, origin) {
   return url.origin === origin && DESKTOP.test(url.pathname) ? url : null
 }
 
-// The keys an address may name: the chooser of desktops and the person's
+// The keys an address may name: the chooser of canvases and the person's
 // threads.
-const SHELL_KEYS = new Set(["desktops", "threads"])
+const SHELL_KEYS = new Set(["canvases", "threads"])
 
 // The shell's key a desktop address names, or null.
 export function shellKeyOf(href, origin) {

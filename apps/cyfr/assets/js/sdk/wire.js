@@ -553,9 +553,9 @@ export const ANSWER_VERBS = Object.freeze([...new Set(Object.values(ANSWER_OF).f
 export const APP_ANSWERS = Object.freeze([...new Set([...ANSWER_OF.open, ...ANSWER_OF.request])])
 
 // What a page hears through `cyfr.on`: on a canvas what the shell tells
-// it and `desktop`, its preferences, appearance and person; on another
+// it and `canvas`, its preferences, appearance and person; on another
 // tincture, `subject`, what it was opened on again.
-export const CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "desktop", "subject"])
+export const CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "canvas", "subject"])
 
 const POSTURES = ["desk", "hand"]
 const SHELL_STATES = ["live", "frozen"]

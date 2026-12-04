@@ -24,7 +24,7 @@ defmodule Compendium.DesktopTest do
   defp desktop(controls) do
     {:ok, declaration} =
       Tincture.from_manifest(%{
-        "tincture" => %{"desktop" => %{"data" => ["schedules.changes"], "controls" => controls}}
+        "tincture" => %{"canvas" => %{"data" => ["schedules.changes"], "controls" => controls}}
       })
 
     declaration.desktop
@@ -101,7 +101,7 @@ defmodule Compendium.DesktopTest do
     assert {:error, {:invalid_argument, sentence}} =
              Compendium.desktop_control(ctx, desktop, "list", nil)
 
-    assert sentence =~ "tincture.desktop.controls list"
+    assert sentence =~ "tincture.canvas.controls list"
 
     assert {:error, {:invalid_argument, _}} = Compendium.desktop_control(ctx, nil, "fixed", nil)
   end

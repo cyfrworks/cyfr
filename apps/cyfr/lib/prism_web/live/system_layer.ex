@@ -3105,7 +3105,7 @@ defmodule PrismWeb.SystemLayer do
         role="status"
         class="pointer-events-none absolute bottom-10 left-2 z-[67] max-w-xs rounded-md bg-black/70 px-2 py-1 text-xs text-white/90"
       >
-        Something on your desktop is waiting for your answer. Go back to the desktop to see it.
+        Something on your canvas is waiting for your answer. Go back to the canvas to see it.
       </p>
 
       <.notice :if={@notice} id={@id} notice={@notice} error={@notice_error} myself={@myself} />

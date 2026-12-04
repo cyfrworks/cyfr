@@ -250,7 +250,7 @@
   });
   var ANSWER_VERBS = Object.freeze([...new Set(Object.values(ANSWER_OF).flat())]);
   var APP_ANSWERS = Object.freeze([.../* @__PURE__ */ new Set([...ANSWER_OF.open, ...ANSWER_OF.request])]);
-  var CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "desktop", "subject"]);
+  var CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "canvas", "subject"]);
   var POSTURES = ["desk", "hand"];
   var SHELL_STATES = ["live", "frozen"];
   var MAX_STREAMS = 64;
@@ -480,8 +480,8 @@
     }
     function tellDesktop() {
       const value = desktopValue();
-      latest.set("desktop", value);
-      for (const entry of handlers.get("desktop")) deliver("desktop", entry, value);
+      latest.set("canvas", value);
+      for (const entry of handlers.get("canvas")) deliver("canvas", entry, value);
     }
     function desktopValue() {
       return desktop === null ? null : Object.freeze(__spreadValues({}, desktop));
@@ -864,14 +864,14 @@
         return standalone;
       },
       /**
-       * On a canvas, its desktop as the shell told it: `prefs` (the person's
+       * On a canvas, what the shell told it of itself: `prefs` (the person's
        * preferences document for this canvas and its `revision`),
        * `appearance` (`mode`, `accent`, `locale`, `time_zone`, `safe_areas`)
        * and `person` (`name`, their display name, or null). Null until the
-       * canvas's open arrives; `cyfr.on("desktop", …)` hears it then and
+       * canvas's open arrives; `cyfr.on("canvas", …)` hears it then and
        * after each write.
        */
-      get desktop() {
+      get canvas() {
         return desktopValue();
       },
       /**
@@ -998,7 +998,7 @@
       },
       /**
        * On a canvas, write the person's preferences for it: `document`,
-       * `{widgets: {<id>: {on, rect, <field>…}}, desktop: {<field>…}}`, each
+       * `{widgets: {<id>: {on, rect, <field>…}}, canvas: {<field>…}}`, each
        * widget it names replacing that widget's whole entry, over the
        * revision the canvas holds. Answers `{outcome, document, revision}`:
        * `saved`, `stale` (another write came first; the document is the
@@ -1017,7 +1017,7 @@
       /**
        * On a canvas, ask Aqua about one of its widgets, by the widget's id:
        * Aqua's panel opens with a sentence CYFR writes naming the widget and
-       * the desktop, after the person's draft, and sends nothing. Only for
+       * the canvas, after the person's draft, and sends nothing. Only for
        * an input of the person's.
        */
       ask(widget) {
@@ -1077,14 +1077,14 @@
        * tinctures, `[{ref, name, icon, open}]`), `posture` (`desk` or
        * `hand`), `covered` (the rects of it, `{x, y, width, height}` in its
        * own pixels, that the shown tinctures cover), `state` (`live` or
-       * `frozen`) or `desktop` (as `cyfr.desktop` reads it); on another tincture,
+       * `frozen`) or `canvas` (as `cyfr.canvas` reads it); on another tincture,
        * `subject`, what it was opened on again. The latest value, if one has
        * come, is handed to a new handler first.
        * @returns {function} stops the handler hearing more
        */
       on(event, handler) {
         if (!CANVAS_EVENTS.includes(event)) {
-          throw new TypeError("cyfr.on takes installed, posture, covered, state, desktop or subject");
+          throw new TypeError("cyfr.on takes installed, posture, covered, state, canvas or subject");
         }
         if (typeof handler !== "function") throw new TypeError("cyfr.on takes a function");
         const entry = { handler };

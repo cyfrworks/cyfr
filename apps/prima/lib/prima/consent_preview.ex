@@ -50,7 +50,7 @@ defmodule Prima.ConsentPreview do
       (`Prima.Authority.Blob.server_record?/1`). One row per server.
     * `limits` — the six fields of `Prima.Limits`, as `Prima.Limits.to_map/1` writes them.
     * `frame` — a tincture's `capabilities`, `placement` (`canvas` for a
-      desktop, one that declares the `tincture.desktop` block; absent for the
+      canvas, one that declares the `tincture.canvas` block; absent for the
       shell's default) and `background`.
     * `streams` — `name` and `subject` (a literal, `"*"`, or absent). One
       row per stream and subject, so one stream declared under two

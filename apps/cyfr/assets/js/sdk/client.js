@@ -133,8 +133,8 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 //
 // A canvas's page learns it is one from the first message on its port,
 // `canvas`, which comes before its credential and names its open's mode,
-// data path and declared streams, and the desktop's preferences,
-// appearance and person (`desktop`, and the `desktop` event); any other
+// data path and declared streams, and the canvas's preferences,
+// appearance and person (`canvas`, and the `canvas` event); any other
 // frame's first message is its credential, or the subject it was opened
 // on before it (`subject`).
 //
@@ -147,7 +147,7 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 // after a while, never tried again; a request, or a press the person
 // approves first, waits longer once the shell says the person is asked. A
 // write's answer carries the document and the revision the shell now
-// holds, which `desktop` and its event follow, so a stale write is
+// holds, which `canvas` and its event follow, so a stale write is
 // answered with the document to write over. Until the first of the two, shell verbs wait, since what
 // reaches the shell depends on which the page is. A canvas's streams go
 // over its data path's stream connection, only the pairs it declares and
@@ -292,8 +292,8 @@ export function createClient({
 
   function tellDesktop() {
     const value = desktopValue()
-    latest.set("desktop", value)
-    for (const entry of handlers.get("desktop")) deliver("desktop", entry, value)
+    latest.set("canvas", value)
+    for (const entry of handlers.get("canvas")) deliver("canvas", entry, value)
   }
 
   function desktopValue() {
@@ -815,14 +815,14 @@ export function createClient({
     },
 
     /**
-     * On a canvas, its desktop as the shell told it: `prefs` (the person's
+     * On a canvas, what the shell told it of itself: `prefs` (the person's
      * preferences document for this canvas and its `revision`),
      * `appearance` (`mode`, `accent`, `locale`, `time_zone`, `safe_areas`)
      * and `person` (`name`, their display name, or null). Null until the
-     * canvas's open arrives; `cyfr.on("desktop", …)` hears it then and
+     * canvas's open arrives; `cyfr.on("canvas", …)` hears it then and
      * after each write.
      */
-    get desktop() {
+    get canvas() {
       return desktopValue()
     },
 
@@ -956,7 +956,7 @@ export function createClient({
 
     /**
      * On a canvas, write the person's preferences for it: `document`,
-     * `{widgets: {<id>: {on, rect, <field>…}}, desktop: {<field>…}}`, each
+     * `{widgets: {<id>: {on, rect, <field>…}}, canvas: {<field>…}}`, each
      * widget it names replacing that widget's whole entry, over the
      * revision the canvas holds. Answers `{outcome, document, revision}`:
      * `saved`, `stale` (another write came first; the document is the
@@ -976,7 +976,7 @@ export function createClient({
     /**
      * On a canvas, ask Aqua about one of its widgets, by the widget's id:
      * Aqua's panel opens with a sentence CYFR writes naming the widget and
-     * the desktop, after the person's draft, and sends nothing. Only for
+     * the canvas, after the person's draft, and sends nothing. Only for
      * an input of the person's.
      */
     ask(widget) {
@@ -1040,14 +1040,14 @@ export function createClient({
      * tinctures, `[{ref, name, icon, open}]`), `posture` (`desk` or
      * `hand`), `covered` (the rects of it, `{x, y, width, height}` in its
      * own pixels, that the shown tinctures cover), `state` (`live` or
-     * `frozen`) or `desktop` (as `cyfr.desktop` reads it); on another tincture,
+     * `frozen`) or `canvas` (as `cyfr.canvas` reads it); on another tincture,
      * `subject`, what it was opened on again. The latest value, if one has
      * come, is handed to a new handler first.
      * @returns {function} stops the handler hearing more
      */
     on(event, handler) {
       if (!CANVAS_EVENTS.includes(event)) {
-        throw new TypeError("cyfr.on takes installed, posture, covered, state, desktop or subject")
+        throw new TypeError("cyfr.on takes installed, posture, covered, state, canvas or subject")
       }
       if (typeof handler !== "function") throw new TypeError("cyfr.on takes a function")
       const entry = {handler}

@@ -621,7 +621,7 @@ defmodule Aqua.Providers.Thread do
             ),
             Arg.new("title", :string,
               description:
-                "ask: a short title for the job, plain text on one line of at most #{Aqua.Crew.title_max()} characters, that a desktop shows for it; omit for none",
+                "ask: a short title for the job, plain text on one line of at most #{Aqua.Crew.title_max()} characters, that a canvas shows for it; omit for none",
               max: Aqua.Crew.title_max()
             ),
             Arg.new("scrolls", {:array, Arg.new(nil, :string)},

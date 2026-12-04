@@ -124,15 +124,15 @@ describe("a desktop address naming a tincture", () => {
 
 describe("a desktop address naming the chooser of desktops", () => {
   test("is handed to the shell as its key when the hook mounts on it", () => {
-    at("/a/@alice/?shell=desktops")
+    at("/a/@alice/?shell=canvases")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "desktops"}}])
+    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "canvases"}}])
   })
 
   test("is handed to the shell when the page moves to it", () => {
     const {pushed} = mount()
-    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/?shell=desktops"}})
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "desktops"}}])
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/?shell=canvases"}})
+    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "canvases"}}])
   })
 })
 
@@ -150,23 +150,23 @@ describe("a desktop address naming the person's threads", () => {
   })
 
   test("hands a ref with no other key", () => {
-    at("/?shell=desktops&ref=thread_1")
+    at("/?shell=canvases&ref=thread_1")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "desktops"}}])
+    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "canvases"}}])
   })
 })
 
 describe("shellKeyOf", () => {
   test("reads the chooser's key on the desktop's addresses alone", () => {
     for (const path of ["/", "/a", "/a/@alice", "/a/@alice/"]) {
-      assert.equal(shellKeyOf(path + "?shell=desktops", ORIGIN), "desktops", path)
+      assert.equal(shellKeyOf(path + "?shell=canvases", ORIGIN), "canvases", path)
     }
-    assert.equal(shellKeyOf("/a/@alice/compendium?shell=desktops", ORIGIN), null)
-    assert.equal(shellKeyOf("https://other.example/?shell=desktops", ORIGIN), null)
+    assert.equal(shellKeyOf("/a/@alice/compendium?shell=canvases", ORIGIN), null)
+    assert.equal(shellKeyOf("https://other.example/?shell=canvases", ORIGIN), null)
   })
 
   test("names no other key", () => {
-    for (const key of ["aqua", "chat", "schedules", ""]) {
+    for (const key of ["desktops", "aqua", "chat", "schedules", ""]) {
       assert.equal(shellKeyOf("/?shell=" + key, ORIGIN), null, key)
     }
     assert.equal(shellKeyOf("/", ORIGIN), null)

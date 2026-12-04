@@ -268,7 +268,7 @@ defmodule Sanctum.Gate.StreamsTest do
   defp canvas_row!(ctx, name) do
     tincture_row!(ctx, name, %{
       "entry" => "index.html",
-      "desktop" => %{"data" => ["runs.changes"], "feeds" => ["btc"]}
+      "canvas" => %{"data" => ["runs.changes"], "feeds" => ["btc"]}
     })
   end
 

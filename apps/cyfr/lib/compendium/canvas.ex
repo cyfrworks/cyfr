@@ -9,7 +9,7 @@ defmodule Compendium.Canvas do
   `canvas` tool (`Compendium.Providers.Canvas`) is their one door.
 
   A canvas is the tincture `t:local.<name>` that declares the
-  `tincture.desktop` block (`Prima.Manifest.Tincture.canvas?/1`). Which
+  `tincture.canvas` block (`Prima.Manifest.Tincture.canvas?/1`). Which
   of its versions a glass opens is its versions document
   (`Arca.CanvasVersions`), one fenced document per canvas in its athanor:
   every change here publishes it at the revision it read, and a document
@@ -58,7 +58,7 @@ defmodule Compendium.Canvas do
   @first_version "0.1.0"
   @outcomes ~w(ready not_ready died)
 
-  # The desktop block's parts `write/2` takes, each as an argument.
+  # The canvas block's parts `write/2` takes, each as an argument.
   @desktop_keys Prima.Manifest.Tincture.desktop_keys()
 
   # What one write may carry: the tool's own bounds, apart from the
@@ -129,7 +129,7 @@ defmodule Compendium.Canvas do
   @doc """
   Write a new version of the canvas `name` from `args`: `"name"`,
   `"template"` (one of `templates/0`), `"files"` (an object from each
-  file's relative path to its UTF-8 text) and the desktop block's parts,
+  file's relative path to its UTF-8 text) and the canvas block's parts,
   each optional: `"data"` (the canvas-readable streams it reads),
   `"feeds"` (the feeds it reads, by name), `"controls"`, `"prefs"` and
   `"chrome"` (the path of its chrome declaration among `files`), as
@@ -144,7 +144,7 @@ defmodule Compendium.Canvas do
   template's own files, which are the React scaffold's
   (`Compendium.Scaffold.react_template_files/1`).
 
-  The manifest (the desktop block of the parts given, the template's
+  The manifest (the canvas block of the parts given, the template's
   entry and build) is held to the manifest's grammar, the tincture rules,
   the streams a canvas may read and the operations its controls run, a
   name some installed version of which is not a canvas is a `conflict`,
@@ -185,7 +185,7 @@ defmodule Compendium.Canvas do
     do:
       {:error,
        {:invalid_argument,
-        "write takes name, template, files and the desktop block's " <>
+        "write takes name, template, files and the canvas block's " <>
           Enum.join(@desktop_keys, ", ")}}
 
   @doc """
@@ -485,7 +485,7 @@ defmodule Compendium.Canvas do
       else: invalid("files holds no #{@page}, the canvas's page")
   end
 
-  # The desktop block of the parts `args` names; the manifest's grammar
+  # The canvas block of the parts `args` names; the manifest's grammar
   # holds each to its shape.
   defp desktop(args),
     do:
@@ -521,7 +521,7 @@ defmodule Compendium.Canvas do
   # ---------------------------------------------------------------------------
 
   defp manifest(name, version, template, desktop) do
-    tincture = %{"desktop" => desktop, "entry" => template.entry}
+    tincture = %{"canvas" => desktop, "entry" => template.entry}
 
     %{
       "name" => name,
@@ -598,10 +598,10 @@ defmodule Compendium.Canvas do
   end
 
   # A stored manifest that does not decode is damage: it declares no
-  # desktop block, so the version is refused as a canvas.
+  # canvas block, so the version is refused as a canvas.
   defp canvas_manifest?(manifest) do
     case Prima.Manifest.decode_strict(manifest) do
-      {:ok, %{"tincture" => %{"desktop" => %{}}}} -> true
+      {:ok, %{"tincture" => %{"canvas" => %{}}}} -> true
       {:ok, _no_desktop} -> false
       {:error, :malformed_manifest} -> false
     end

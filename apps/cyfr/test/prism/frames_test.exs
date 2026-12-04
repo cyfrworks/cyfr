@@ -150,7 +150,7 @@ defmodule Prism.FramesTest do
       canvas = %{
         manifest: %{
           "tincture" => %{
-            "desktop" => %{},
+            "canvas" => %{},
             "entry" => "index.html"
           }
         }

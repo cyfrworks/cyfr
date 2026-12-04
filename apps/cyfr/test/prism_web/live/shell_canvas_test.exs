@@ -157,7 +157,7 @@ defmodule PrismWeb.ShellCanvasTest do
       ctx,
       name,
       version,
-      %{"entry" => "index.html", "desktop" => desktop},
+      %{"entry" => "index.html", "canvas" => desktop},
       [{"index.html", "<html><head></head><body>#{name}</body></html>"}],
       opts
     )
@@ -824,11 +824,11 @@ defmodule PrismWeb.ShellCanvasTest do
       assert render(view) =~ ~r/data-canvas-place="validation"[^>]*inert/
       refute render(view) =~ ~s(id="shell-picker")
 
-      %{"version" => version, "tincture" => %{"desktop" => %{"data" => data}}} = seed_manifest()
+      %{"version" => version, "tincture" => %{"canvas" => %{"data" => data}}} = seed_manifest()
       reply = handshake!(view, trial.id)
       assert reply["canvas"]["mode"] == "validation"
 
-      # The handshake names the streams the desktop block's data derives.
+      # The handshake names the streams the canvas block's data derives.
       assert reply["canvas"]["streams"] == Enum.map(data, &%{"name" => &1, "subject" => nil})
 
       canvas_verb!(view, trial.id, :ready)
@@ -1886,7 +1886,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       refute has_element?(view, "#desktop-chooser")
 
-      render_hook(view, "shell_key", %{"key" => "desktops"})
+      render_hook(view, "shell_key", %{"key" => "canvases"})
 
       for name <- ["markets", "notes-canvas", "garden"],
           do: assert(has_element?(view, chooser(name)), name)
@@ -1916,7 +1916,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       before = layout_tinctures(user, athanor)
 
-      render_hook(view, "shell_key", %{"key" => "desktops"})
+      render_hook(view, "shell_key", %{"key" => "canvases"})
       view |> element(chooser("notes-canvas") <> " button") |> render_click()
 
       assert Frames.visible_canvas(frames(view)) == "work"
@@ -1924,15 +1924,20 @@ defmodule PrismWeb.ShellCanvasTest do
       assert layout_tinctures(user, athanor) == before
     end
 
-    test "a desktop's settings opens it, an unknown key opens nothing, and Escape closes it",
+    test "a canvas's settings of canvases opens it, desktops or an unknown key opens nothing, and Escape closes it",
          %{conn: conn} do
       view = shell!(conn)
       main = canvas(view)
 
-      render_hook(view, "shell_key", %{"key" => "schedules"})
-      refute has_element?(view, "#desktop-chooser")
+      for key <- ["schedules", "desktops"] do
+        render_hook(view, "shell_key", %{"key" => key})
+        refute has_element?(view, "#desktop-chooser"), key
+      end
 
       canvas_verb!(view, main.id, :settings, %{"page" => "desktops"})
+      refute has_element?(view, "#desktop-chooser")
+
+      canvas_verb!(view, main.id, :settings, %{"page" => "canvases"})
       assert has_element?(view, "#desktop-chooser")
 
       render_keydown(view, "close_chooser", %{"key" => "Escape"})
@@ -1945,7 +1950,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "garden", "1.0.0", %{"data" => ["runs.changes"]}, publisher: "alice")
       view = shell!(conn)
 
-      render_hook(view, "shell_key", %{"key" => "desktops"})
+      render_hook(view, "shell_key", %{"key" => "canvases"})
       assert has_element?(view, chooser("garden"))
       assert has_element?(view, chooser("garden", "alice"), "by alice")
 
@@ -1957,7 +1962,7 @@ defmodule PrismWeb.ShellCanvasTest do
         "alice's garden to be written"
       )
 
-      render_hook(view, "shell_key", %{"key" => "desktops"})
+      render_hook(view, "shell_key", %{"key" => "canvases"})
       view |> element(chooser("garden") <> " button") |> render_click()
 
       wait_until(

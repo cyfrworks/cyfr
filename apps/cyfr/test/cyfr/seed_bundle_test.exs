@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.7.0 on the react template, the default layout's, and the publish check accepts it" do
+  test "the shipped canvas is 0.8.0 on the react template, the default layout's, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.7.0"
+    assert canvas.version == "0.8.0"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -55,6 +55,9 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert Prima.Manifest.validate(canvas.manifest, fn _ -> true end) == :ok
     assert {:ok, declaration} = Compendium.tincture_declaration(canvas.manifest)
     assert Prima.Manifest.Tincture.canvas?(declaration)
+    # Its block is the manifest's `canvas`; no `desktop` names it.
+    assert Map.has_key?(canvas.manifest["tincture"], "canvas")
+    refute Map.has_key?(canvas.manifest["tincture"], "desktop")
     assert declaration.frame.background == false
     assert declaration.frame.capabilities == []
 
@@ -103,7 +106,7 @@ defmodule Cyfr.Test.SeedBundleTest do
              widgets: Map.new(~w(attention runs tinctures schedules), &{&1, %{}}),
              desktop: %{
                "hide_aqua_setup" => %{"type" => "boolean"},
-               "hide_desktops" => %{"type" => "boolean"}
+               "hide_canvases" => %{"type" => "boolean"}
              }
            }
 
