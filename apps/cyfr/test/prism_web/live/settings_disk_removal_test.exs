@@ -131,7 +131,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     remove_disk(view, setup)
 
     _ref = asked(setup)
-    refute_receive {:control, "remove_disk", _message, _fields}, 300
+    refute_received {:control, "remove_disk", _message, _fields}
 
     # The sheet draws what goes from the confirmation's own preview, the one
     # a protected device draws too.

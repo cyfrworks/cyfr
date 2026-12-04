@@ -77,6 +77,20 @@ defmodule Opus.Programs.DiskRemovalTest do
     controller
   end
 
+  # Until the box has no open on the way and nothing in flight, beside or
+  # queued: whatever it sent the service by then, the service told the test
+  # before answering it.
+  defp settled do
+    box = GenServer.whereis(Opus.Programs.via(Opus.Programs.local()))
+
+    wait_until(fn ->
+      state = :sys.get_state(box)
+
+      state.inflight == nil and state.beside == %{} and state.opens == %{} and
+        :queue.is_empty(state.urgent) and :queue.is_empty(state.queue)
+    end)
+  end
+
   defp remove(ctx, person),
     do: Provider.handle("mcp_servers", ctx, %{"action" => "remove_disk", "person" => person})
 
@@ -184,7 +198,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert %Prima.Refusal{class: :forbidden, stage: :admission} = refusal
       assert {:error, :platform_admin_required} = Opus.Programs.remove_disk(person, mira.id)
       assert asked_confirmations(nell) == []
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
 
     test "to an administrator whose mark another administrator took away, read as it is now",
@@ -198,7 +213,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert admin.platform_admin
       assert {:error, :platform_admin_required} = remove(admin, mira.id)
       assert asked_confirmations(ops) == []
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
 
     test "with a confirmation given while an administrator, consumed only while the mark stands",
@@ -255,7 +271,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert {:error, {:confirmation_required, _}} =
                Sanctum.Consent.confirm_disk_removal(confirmed, change)
 
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
 
     test "with what goes in the preview the confirmation stores, which every surface that confirms draws",
@@ -277,7 +294,8 @@ defmodule Opus.Programs.DiskRemovalTest do
                  "their disk as they were then. If you let #{who} in again, they start with an " <>
                  "empty disk (their programs are still listed, and each is signed in again)."
 
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
 
     test "for an open athanor, before any confirmation is asked",
@@ -288,7 +306,8 @@ defmodule Opus.Programs.DiskRemovalTest do
                "Only an archived athanor's disk can be removed, and #{who}'s athanor is open."
 
       assert asked_confirmations(ops) == []
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
 
     test "without the administrator's fresh confirmation, or with one given for another person",
@@ -309,7 +328,8 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       assert is_binary(nells.confirmation_id)
       assert {:error, _not_mira} = remove(nells, mira.id)
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
 
     test "for a person this CYFR does not hold, or a value that names no person's id",
@@ -320,7 +340,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert {:error, {:invalid_argument, _}} =
                remove(admin, Users.identifier(SuiteBoot.instance(), mira.id) |> elem(1))
 
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
 
     test "where this CYFR could not send it: nothing was removed, which says nothing of the disk",
@@ -346,7 +367,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       # which rolls it back.
       Arca.Repo.query!("ALTER TABLE athanors RENAME TO athanors_unavailable")
       assert {:error, {:unavailable, "The athanor store"}} = remove(admin, mira.id)
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
   end
 
@@ -364,7 +386,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert message == "#{who}'s disk is removed."
       assert_receive {:control, "remove_disk", %{"athanor" => ^wire} = sent, _fields}, 2_000
       assert Map.keys(sent) == ~w(athanor type version)
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
 
       assert kept_session(mine) == nil
       assert kept_session(theirs) == "claude-session-nell"
@@ -780,7 +803,8 @@ defmodule Opus.Programs.DiskRemovalTest do
         else
           assert {:error, :not_held} = opened(mine)
 
-          refute_receive {:session, "open", %{"owner" => %{"athanor" => ^wire}}, _fields}, 300
+          settled()
+          refute_received {:session, "open", %{"owner" => %{"athanor" => ^wire}}, _fields}
         end
 
         assert {:ok, _session} = opened(theirs)
@@ -875,7 +899,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert sentence ==
                "Only an archived athanor's disk can be removed, and #{who}'s athanor is open."
 
-      refute_receive {:control, "remove_disk", _message, _fields}, 300
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
     end
   end
 end

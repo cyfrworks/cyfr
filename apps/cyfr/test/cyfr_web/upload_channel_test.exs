@@ -137,7 +137,14 @@ defmodule CyfrWeb.UploadChannelTest do
       assert render_upload(upload, "notes.txt", 50) =~ "50"
       assert has_element?(view, "#entry-#{ref}")
 
+      # The click's own render still holds the cancelled entry: the page
+      # drops it when it hears that the entry's channel has ended, so the
+      # test asks once that channel has gone.
+      %{"notes.txt" => channel} = Phoenix.LiveViewTest.UploadClient.channel_pids(upload)
+      ended = Process.monitor(channel)
+
       render_click(view, "cancel", %{"ref" => ref})
+      assert_receive {:DOWN, ^ended, :process, ^channel, _reason}, 5_000
       refute has_element?(view, "#entry-#{ref}")
     end
 

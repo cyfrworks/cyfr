@@ -113,7 +113,8 @@ defmodule Opus.EventsTest do
              Events.publish(record.id, nil, "execution.failed", 9, %{})
 
     id = record.id
-    refute_receive %Cyfr.Bus.ExecutionEvent{execution_id: ^id}, 100
+    # The producer's own call broadcasts: a broadcast of either would be here.
+    refute_received %Cyfr.Bus.ExecutionEvent{execution_id: ^id}
   end
 
   test "replay and subscription refuse a missing athanor" do
@@ -409,7 +410,8 @@ defmodule Opus.EventsTest do
         assert {:error, :unavailable} =
                  Events.push(record.id, %{"n" => 2}, record, origin: "host")
 
-        refute_receive %Cyfr.Bus.ExecutionEvent{type: "emit", execution_id: ^id}, 100
+        # The push broadcasts in its own call: a broadcast would be here.
+        refute_received %Cyfr.Bus.ExecutionEvent{type: "emit", execution_id: ^id}
 
         # Its row is its replay, and the deltas after it are numbered
         # under it.

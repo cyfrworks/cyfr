@@ -29,7 +29,8 @@ defmodule Emissary.MCP.IngressSymmetryTest do
                  "id" => 12_345
                })
 
-      refute_receive {:reached_handler, _}, 200
+      # The gate awaits the handler's task: a handler that ran has told us.
+      refute_received {:reached_handler, _}
     end)
   end
 
@@ -39,7 +40,8 @@ defmodule Emissary.MCP.IngressSymmetryTest do
       assert {:error, %Refusal{stage: :admission, reason: {:unknown_action, _}}} =
                Sanctum.Gate.call_external("ingress_probe", ctx, %{"action" => "nope"})
 
-      refute_receive {:reached_handler, _}, 200
+      # The gate awaits the handler's task: a handler that ran has told us.
+      refute_received {:reached_handler, _}
     end)
   end
 

@@ -302,7 +302,8 @@ defmodule Cyfr.ReleaseTest do
       assert_receive {:share_announced, :revoked,
                       %{share_id: ^share_id, kind: :revoked, user_id: nil}}
 
-      refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 100
+      # The step announces from this process, before it returns.
+      refute_received {:share_announced, _kind, %{share_id: ^share_id}}
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "revoked"
     end
 

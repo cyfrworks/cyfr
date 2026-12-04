@@ -223,6 +223,30 @@ defmodule Opus.BrowserTest do
     end
   end
 
+  # `pid` waits in its receive in `at`: it has read every message it takes.
+  defp waiting!(pid, at, what) do
+    eventually(
+      fn ->
+        Process.info(pid, [:status, :current_function]) == [
+          status: :waiting,
+          current_function: at
+        ]
+      end,
+      what
+    )
+  end
+
+  # What the holder has written by now reached the driver, and what the
+  # driver reports of it is in this mailbox: the holder has handled every
+  # message sent it before, its writer waits for its next write, and the
+  # driver has read every input the service handed it before answering.
+  defp written!(ctx, driver) do
+    writer = :sys.get_state(holder(ctx)).writer
+    waiting!(writer, {Opus.Browser, :write_loop, 3}, "the writer to wait for its next write")
+    _ = :sys.get_state(driver)
+    :ok
+  end
+
   defp refusal({:error, reason}), do: Sanctum.Refusals.render(reason)
 
   defp post(ctx, lineage, args) do
@@ -1934,7 +1958,8 @@ defmodule Opus.BrowserTest do
       send(holder, {:idle, token})
       ends.(monitors)
 
-      refute_receive %PageCall{}, 200
+      # Each holder's end is heard above, after everything it announced.
+      refute_received %PageCall{}
     end
 
     test "naming a put sent and not yet answered is announced with it, the earlier put still its own; the later's success forgets the earlier",
@@ -2520,7 +2545,8 @@ defmodule Opus.BrowserTest do
       first = jpeg()
       :ok = Driver.image(driver, cast, 1, first)
       assert_receive {Opus.Browser, _ref, {:image, 1, %Programs.Output{bytes: ^first}}}, 5_000
-      refute_receive {:driver, :seen, _s, ^cast, _seq}, 200
+      written!(ctx, driver)
+      refute_received {:driver, :seen, _s, ^cast, _seq}
 
       :ok = Opus.Browser.seen(watch, 1)
       assert_receive {:driver, :seen, _s, ^cast, 1}, 5_000
@@ -2531,7 +2557,8 @@ defmodule Opus.BrowserTest do
 
       # A stale acknowledgement, of the first again, tells the driver nothing.
       :ok = Opus.Browser.seen(watch, 1)
-      refute_receive {:driver, :seen, _s, ^cast, _seq}, 200
+      written!(ctx, driver)
+      refute_received {:driver, :seen, _s, ^cast, _seq}
     end
 
     test "a viewer that does not say it drew an image is handed no further one, and an action's response arrives whole beside it",
@@ -2711,7 +2738,7 @@ defmodule Opus.BrowserTest do
     end
 
     test "input that does not read is refused, and input from a page with no watch standing is dropped",
-         %{ctx: ctx, lineage: lineage} do
+         %{ctx: ctx, driver: driver, lineage: lineage} do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       watch = watch!(ctx, lineage["thread_id"])
       assert_receive {:driver, :req, _s, %{"op" => "cast"}}, 5_000
@@ -2736,7 +2763,8 @@ defmodule Opus.BrowserTest do
       :ok = Opus.Browser.unwatch(watch)
       assert_receive {:driver, :uncast, _s, _cast}, 5_000
       :ok = Opus.Browser.input(watch, [move])
-      refute_receive {:driver, :input, _s, _cast, _events}, 200
+      written!(ctx, driver)
+      refute_received {:driver, :input, _s, _cast, _events}
     end
 
     test "input waiting for the writer when its watch ends is not written",
@@ -2835,7 +2863,8 @@ defmodule Opus.BrowserTest do
       assert_receive {:driver, :uncast, _s, ^older_cast}, 5_000
       assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => newer_cast}}, 5_000
       :ok = Opus.Browser.seen(older, 1)
-      refute_receive {:driver, :seen, _s, _cast, _seq}, 200
+      written!(ctx, driver)
+      refute_received {:driver, :seen, _s, _cast, _seq}
       :ok = Driver.image(driver, older_cast, 1, jpeg())
       refute_receive {Opus.Browser, _ref, {:image, _n, _late}}, 200
 
@@ -2978,7 +3007,7 @@ defmodule Opus.BrowserTest do
     # Finding 2: a watch asked of a holder that answers only after its
     # caller stopped waiting is admitted for no one.
     test "a watch whose caller stopped waiting is not admitted, and no cast is asked for it",
-         %{ctx: ctx, lineage: lineage} do
+         %{ctx: ctx, driver: driver, lineage: lineage} do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       pid = holder(ctx)
       :ok = :sys.suspend(pid)
@@ -2993,7 +3022,8 @@ defmodule Opus.BrowserTest do
         end
 
       assert result == {:error, :unavailable}
-      refute_receive {:driver, :req, _s, %{"op" => "cast"}}, 500
+      written!(ctx, driver)
+      refute_received {:driver, :req, _s, %{"op" => "cast"}}
       assert :sys.get_state(pid).watches == %{}
       refute_received {Opus.Browser, _watch, :watching}
     end
@@ -3170,7 +3200,8 @@ defmodule Opus.BrowserTest do
       assert %{"type" => "answer", "id" => "watch-from-a-device", "error" => _refused} = answer
       refute Map.has_key?(answer, "result")
 
-      refute_receive {Opus.Browser, _watch, _message}, 200
+      # A watch admitted to this process is told so before its call returns.
+      refute_received {Opus.Browser, _watch, _message}
       refute_received {:driver, :req, _session, %{"op" => "cast"}}
       refute_received {:session, "open", _open, _fields}
       assert holder(ctx) == nil
@@ -3188,7 +3219,8 @@ defmodule Opus.BrowserTest do
                  "Aqua's browser shows only on a page of yours in CYFR."
       end
 
-      refute_receive {Opus.Browser, _watch, _message}, 200
+      # A watch admitted to this process is told so before its call returns.
+      refute_received {Opus.Browser, _watch, _message}
       refute_received {:session, "open", _open, _fields}
       assert holder(ctx) == nil
 

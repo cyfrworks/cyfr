@@ -53,6 +53,8 @@ defmodule Sanctum.QuestionsTest do
     reagent = ship!(person.ctx, "tables", "1.0.0", @asks)
     pid = self()
 
+    # The handler runs in the announcing process, so a refute that follows
+    # the return of the call that would announce needs no wait.
     :telemetry.attach_many(
       {__MODULE__, pid},
       @events,
@@ -323,7 +325,7 @@ defmodule Sanctum.QuestionsTest do
       assert meta.label == "tables wants to delete a table"
       assert %DateTime{} = meta.opened_at
       assert DateTime.compare(meta.expires_at, run.deadline) == :eq
-      refute_receive {:question, _, _, _}, 50
+      refute_received {:question, _, _, _}
 
       stored = row(person.ctx, ref)
       assert stored.state == "open"
@@ -356,7 +358,7 @@ defmodule Sanctum.QuestionsTest do
       end
 
       assert rows(person.ctx) == []
-      refute_receive {:question, _, _, _}, 50
+      refute_received {:question, _, _, _}
     end
 
     test "a summary of 200 characters and an operation of lines and tabs are asked", person do
@@ -418,7 +420,7 @@ defmodule Sanctum.QuestionsTest do
                  Arca.Questions.by_key(Context.actor(person.ctx), run.attempt_id, n)
       end
 
-      refute_receive {:question, _, _, _}, 50
+      refute_received {:question, _, _, _}
     end
 
     test "a retry is given its first decision; another request under its number is invalid",
@@ -474,7 +476,7 @@ defmodule Sanctum.QuestionsTest do
                Questions.ask(asking(person.ctx), run, 1, request())
 
       assert rows(person.ctx) == []
-      refute_receive {:question, _, _, _}, 50
+      refute_received {:question, _, _, _}
     end
 
     test "an ask is found only in its own athanor, by its own person", person do
@@ -504,7 +506,7 @@ defmodule Sanctum.QuestionsTest do
 
       put!(person.ctx, %{effect: "deny"})
       assert {:answer, :denied} = Questions.ask(asking(person.ctx), run, 2, request())
-      refute_receive {:question, _, _, _}, 50
+      refute_received {:question, _, _, _}
     end
 
     test "covers an unattended run of the same person", person do
@@ -605,7 +607,7 @@ defmodule Sanctum.QuestionsTest do
                })
 
       assert_receive {:question, :answered, %{ref: ^ref, expires_at: _}, false}
-      refute_receive {:question, _, _, _}, 50
+      refute_received {:question, _, _, _}
       assert row(person.ctx, ref).decided_by == person.ctx.user_id
       assert standing(person.ctx) == []
       assert {:answer, :allowed} = Questions.wait(person.ctx, run.attempt_id, 1, 0)
@@ -679,7 +681,7 @@ defmodule Sanctum.QuestionsTest do
 
       assert row(person.ctx, ref).state == won
       assert_receive {:question, :answered, %{ref: ^ref}, false}
-      refute_receive {:question, :answered, _, _}, 100
+      refute_received {:question, :answered, _, _}
     end
 
     test "an answer after the run ended, or past its deadline, is refused", person do
@@ -696,7 +698,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, %Prima.Refusal{class: :conflict}} =
                Questions.answer(person.ctx, late, once("allow"))
 
-      refute_receive {:question, :answered, _, _}, 50
+      refute_received {:question, :answered, _, _}
     end
 
     test "another person, or another athanor, finds no question", person do
@@ -862,7 +864,7 @@ defmodule Sanctum.QuestionsTest do
 
       assert row(person.ctx, ref).state == "open"
       assert standing(person.ctx) == []
-      refute_receive {:question, :answered, _, _}, 50
+      refute_received {:question, :answered, _, _}
 
       proven!(person.ctx, id)
       repeat = %{person.ctx | confirmation_id: id}
@@ -1609,7 +1611,7 @@ defmodule Sanctum.QuestionsTest do
 
       delete!(person.ctx, "1.0.0")
       assert [_kept] = answers(person.ctx)
-      refute_receive {:consent, _}, 50
+      refute_received {:consent, _}
     end
 
     test "of the last release by the projection's reconcile deletes its answers", person do
@@ -1971,7 +1973,7 @@ defmodule Sanctum.QuestionsTest do
 
       assert row(person.ctx, ref).state == "open"
       assert [%{id: ^id}] = standing(person.ctx)
-      refute_receive {:question, :answered, _, _}, 50
+      refute_received {:question, :answered, _, _}
       fixture
     end
 
@@ -2177,7 +2179,7 @@ defmodule Sanctum.QuestionsTest do
                  Prima.Confirmation.ref(id)
                )
 
-      refute_receive {:question, :answered, _, _}, 50
+      refute_received {:question, :answered, _, _}
     end
   end
 

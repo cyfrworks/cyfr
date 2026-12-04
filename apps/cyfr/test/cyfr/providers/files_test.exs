@@ -212,6 +212,8 @@ defmodule Cyfr.Providers.FilesTest do
   # Live
   # ---------------------------------------------------------------------------
 
+  # A write announces itself, and the bridge tells, from the writing process,
+  # this test's: once the call that emits it returns, what it told is here.
   describe "live" do
     test "a written file is told as the refresh lists it, and its delete removes it", %{
       ctx: ctx,
@@ -237,7 +239,7 @@ defmodule Cyfr.Providers.FilesTest do
       {:ok, _} = Arca.Files.delete(actor, "data/old")
       assert_receive %FileListed{kind: :removed} = left
       assert removed?(left, "data/old")
-      refute_receive %FileListed{}, 200
+      refute_received %FileListed{}
     end
 
     test "data/ deleted whole is removed as data", %{actor: actor} do
@@ -251,7 +253,7 @@ defmodule Cyfr.Providers.FilesTest do
 
     test "a write outside data/ tells nothing", %{actor: actor} do
       :ok = Arca.put(actor, ["threads", "thr_files", "m.json"], "{}")
-      refute_receive %FileListed{}, 200
+      refute_received %FileListed{}
     end
 
     test "an offer enters its recipient's own files once per file and leaves on each end", %{
@@ -271,7 +273,7 @@ defmodule Cyfr.Providers.FilesTest do
       assert [read_as(first)] == refreshed(ctx)
 
       for kind <- [:landed, :failed], do: offered(kind, offer, other_ctx, ctx, "a.csv")
-      refute_receive %FileListed{}, 200
+      refute_received %FileListed{}
 
       for kind <- [:accepted, :declined, :withdrawn, :expired] do
         offered(kind, offer, other_ctx, ctx, "a.csv")

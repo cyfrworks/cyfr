@@ -358,7 +358,7 @@ defmodule Compendium.Providers.LayoutTest do
       }
 
       {:error, {:conflict, _}} = edit(ctx, document("t:local.late"), 0)
-      refute_receive %Cyfr.Bus.LayoutPublished{}, 50
+      refute_received %Cyfr.Bus.LayoutPublished{}
 
       {:ok, %{revision: 1}} = edit(other, document(), 0)
       other_id = other.user_id

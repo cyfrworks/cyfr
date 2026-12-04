@@ -153,7 +153,7 @@ defmodule Arca.Retention.FileOffersTest do
 
     # Once: a second sweep ends nothing and announces nothing.
     assert {:ok, 0} = Retention.FileOffers.prune(sweeper, 7, false)
-    refute_receive {:expired, _}, 50
+    refute_received {:expired, _}
 
     # An offer still inside its expiry is untouched.
     assert [%{status: "offered"}] = rows(live)

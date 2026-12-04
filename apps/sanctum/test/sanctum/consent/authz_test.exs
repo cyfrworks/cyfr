@@ -830,7 +830,7 @@ defmodule Sanctum.Consent.AuthzTest do
         refute inspect(meta) =~ secret
       end
 
-      refute_receive {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      refute_received {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
     end
 
     test "a repeat before the proof waits on its own record: the same id, its expiry, nothing opened",
@@ -853,7 +853,7 @@ defmodule Sanctum.Consent.AuthzTest do
                  decide.(repeat)
       end
 
-      refute_receive {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      refute_received {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
 
       {:ok, open} =
         Arca.PendingConfirmations.list_open(Context.actor(session_ctx), session_ctx.user_id)

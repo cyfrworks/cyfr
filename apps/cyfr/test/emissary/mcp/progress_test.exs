@@ -75,7 +75,8 @@ defmodule Emissary.MCP.ProgressTest do
     stop!("req_done")
 
     :ok = Cyfr.Bus.broadcast_progress(actor(), step("req_done", :late))
-    refute_receive %Progress{}, 100
+    # A local publish reaches every subscriber before it returns.
+    refute_received %Progress{}
     assert Emissary.MCP.Progress.notification(step("req_done", :late)) == :ignore
   end
 

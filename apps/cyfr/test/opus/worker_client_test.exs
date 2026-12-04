@@ -50,6 +50,7 @@ defmodule Opus.WorkerClientTest do
       {:ok, worker_key} = Keys.locus_runtime_key(opts.service)
       key = WorkerAuth.dispatch_key(worker_key)
       verified = WorkerAuth.verify_request(key, header, body, System.system_time(:millisecond))
+      # Told before the answer: once a client call returns, every request it made is told.
       send(opts.test, {:request, conn.request_path, verified, Jason.decode!(body)})
       send(opts.test, {:body, conn.request_path, body})
 
@@ -145,16 +146,16 @@ defmodule Opus.WorkerClientTest do
     assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1")
     assert_receive {:request, "/worker/v1/kill", {:ok, _}, _}
     assert_receive {:request, "/worker/v1/kill", {:ok, _}, _}
-    refute_receive {:request, "/worker/v1/kill", _, _}
+    refute_received {:request, "/worker/v1/kill", _, _}
 
     assert {:error, :lost} = WorkerClient.status(endpoint)
     assert_receive {:request, "/worker/v1/status", {:ok, _}, _}
     assert_receive {:request, "/worker/v1/status", {:ok, _}, _}
-    refute_receive {:request, "/worker/v1/status", _, _}
+    refute_received {:request, "/worker/v1/status", _, _}
 
     assert {:error, :lost} = WorkerClient.start(endpoint, "token", "{}", "sealed")
     assert_receive {:request, "/worker/v1/start", {:ok, _}, _}
-    refute_receive {:request, "/worker/v1/start", _, _}
+    refute_received {:request, "/worker/v1/start", _, _}
   end
 
   test "an answer in another shape, and a status that is not one, are lost" do
@@ -241,7 +242,7 @@ defmodule Opus.WorkerClientTest do
 
     assert {:error, :malformed} = WorkerClient.start(endpoint, "token", "{}", "sealed")
     assert_receive {:request, "/worker/v1/start", _, _}
-    refute_receive {:request, "/worker/v1/start", _, _}
+    refute_received {:request, "/worker/v1/start", _, _}
 
     assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1")
     assert_receive {:request, "/worker/v1/kill", _, _}
@@ -272,7 +273,7 @@ defmodule Opus.WorkerClientTest do
              WorkerClient.start(endpoint, "token", "{}", "sealed")
 
     assert_receive {:request, "/worker/v1/start", {:ok, _}, _}
-    refute_receive {:request, "/worker/v1/start", _, _}
+    refute_received {:request, "/worker/v1/start", _, _}
 
     # Only a start's refusal names why; any other callback's 503 is lost.
     assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1")
@@ -364,7 +365,7 @@ defmodule Opus.WorkerClientTest do
             assert_receive {:body, ^route, _again}
           end
 
-          refute_receive {:body, ^route, _more}, 50
+          refute_received {:body, ^route, _more}
         end
       end
     end
@@ -393,7 +394,7 @@ defmodule Opus.WorkerClientTest do
 
         assert {:error, :lost} = WorkerClient.start(endpoint, "token", "{}", "sealed"), answer
         assert_receive {:body, "/worker/v1/start", _}
-        refute_receive {:body, "/worker/v1/start", _}, 50
+        refute_received {:body, "/worker/v1/start", _}
       end
 
       # A start's refusal is one only at this version.
@@ -540,6 +541,6 @@ defmodule Opus.WorkerClientTest do
 
     assert {:error, :unavailable} = WorkerClient.status(endpoint)
     assert {:error, :unavailable} = WorkerClient.kill(instance(), endpoint, "exec_1")
-    refute_receive {:request, _, _, _}
+    refute_received {:request, _, _, _}
   end
 end
