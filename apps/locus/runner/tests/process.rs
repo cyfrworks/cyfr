@@ -2191,10 +2191,19 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     };
     let line = cyfr_runner::control::encode(&sent).expect("an assign line");
     service.send_line(&line);
+    // While the runner waits on the attach, the run holds the input: the
+    // scan then finds its string, so the needle is one the scan can find.
+    let pid = service.pid();
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let held_at_attach = std::sync::Arc::clone(&held);
     service.serve(
         job.clone(),
         Box::new(move |call, job| match call.op.as_str() {
-            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value", "PROBE_UNREAD": unread})),
+            "attach" => {
+                let found = support::scan(pid, &[input.as_bytes()])[0];
+                held_at_attach.store(found, std::sync::atomic::Ordering::SeqCst);
+                Reply::Ok(json!({"PROBE_KEY": "the-value", "PROBE_UNREAD": unread}))
+            }
             _ => standard(call, job),
         }),
     );
@@ -2222,10 +2231,18 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
         "token, keys' hex, keys' bytes, unread secret"
     );
     // The input's string argument: the call document and the runner's own
-    // values built from it are wiped; the one copy left is Wasmtime's own,
-    // which it makes of the values at the call and frees unwiped, the
-    // limit `crate::imports` documents beside a lowered vault value's.
-    assert_eq!(found[6], 1, "the input's string, Wasmtime's copy alone");
+    // values built from it are wiped; what may be left is Wasmtime's own
+    // copy, which it makes of the values at the call and frees unwiped, the
+    // limit `crate::imports` documents beside a lowered vault value's. Freed,
+    // it stands only until the allocator reuses its memory: at most one.
+    assert!(
+        held.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "the scan found the input's string while the run held it"
+    );
+    assert!(
+        found[6] <= 1,
+        "the input's string, Wasmtime's copy alone: {found:?}"
+    );
 }
 
 // ============================================================================
