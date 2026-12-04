@@ -148,7 +148,9 @@ defmodule Opus.FeedsTest do
       assert updated == schedule.id
       assert_receive {:schedule_outcome, [:cyfr, :schedules, :completed], %{schedule_id: _}}
 
-      refute_receive %ScheduleCompleted{}, 300
+      # Both runs' tasks have ended and the scheduler heard them: all they said is here.
+      wait_until(fn -> :sys.get_state(Scheduler).tasks == %{} end)
+      refute_received %ScheduleCompleted{}
       refute_received %Cyfr.Bus.Schedules{schedule_id: ^id}
     end
 

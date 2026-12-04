@@ -442,7 +442,7 @@ defmodule Emissary.Web.MCPTransportTest do
       refute Enum.any?(Process.get_keys(), &match?({Emissary.MCP.Progress, _}, &1))
 
       # A step for the finished request, published now, reaches nobody here.
-      refute_receive %Cyfr.Bus.Progress{}, 100
+      refute_received %Cyfr.Bus.Progress{}
     end
   end
 

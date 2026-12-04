@@ -78,6 +78,10 @@ defmodule Cyfr.Test.Sandbox do
   what its work broadcasts, ends them and their work itself, as its last
   step (`end_views/0`).
 
+  A test that kills a process which may be using the connection kills it
+  between two of its queries (`kill_between_queries/1`): one killed while
+  it holds the connection takes the owner's checkout with it.
+
   A process that reaches the database after its owner has gone crashes
   with `DBConnection.OwnershipError`. Every such line logged at error level
   or above, from the first `setup!/1` on, is kept with the sandboxed tests
@@ -787,6 +791,35 @@ defmodule Cyfr.Test.Sandbox do
   @spec kill([pid()]) :: :ok
   def kill(pids) when is_list(pids),
     do: alone(fn -> Enum.each(pids, &Process.exit(&1, :kill)) end)
+
+  @doc """
+  Kill `pid` between two of its queries, and await its end, from a test
+  process bound to the suite's CYFR.
+
+  The test's processes share its owner's one connection, and a process
+  killed while it holds that connection, mid-query or inside a
+  transaction, takes the connection and the owner's checkout with it:
+  every query after it, the test's own and those of whatever answers the
+  death (a page hearing that its task has gone), finds no owner. So the
+  caller takes the connection first, which waits for the query or
+  transaction holding it to end, and sends the kill and awaits it while it
+  holds the connection: the process is then at most waiting for it, and a
+  death there leaves it whole. A process inside a transaction that waits
+  on the caller never gives the connection back, and the checkout's
+  timeout fails the test.
+  """
+  @spec kill_between_queries(pid()) :: :ok
+  def kill_between_queries(pid) when is_pid(pid) do
+    ref = Process.monitor(pid)
+
+    Arca.Repo.checkout(fn ->
+      Process.exit(pid, :kill)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+      end
+    end)
+  end
 
   # `fun` with the other normal schedulers blocked and the caller at the
   # highest priority: the one scheduler left takes up nothing below that

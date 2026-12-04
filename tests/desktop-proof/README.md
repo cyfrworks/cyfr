@@ -20,7 +20,7 @@ stands for a tincture's, with Prism's sandbox for no grant; no CYFR serves
 it. Its header names the rest.
 
 **`box/box.sh`, the box's screen with two CYFRs that answer** (the Test
-workflow's `desktop-home` job, last, Linux amd64 and arm64): the package as
+workflow's `desktop-home` jobs, a leg of its own, Linux amd64 and arm64): the package as
 the box's screen under Ubuntu 26.04's labwc, This box a folder's CYFR on the
 machine's Docker and `x.test` a CYFR elsewhere, both reading their people's
 accounts at `dir.test`, the cyfr.run stand-in (`tests/registry-stand-in/`),
@@ -31,7 +31,7 @@ alone. Its header lists its rows, its stand-ins and what stays the installed
 box's.
 
 **`*/run.sh`, against a real CYFR**: every tracked `tests/desktop-proof/*/run.sh`,
-in sorted order, run by `home.sh` (the Test workflow's `desktop-home` job, on
+in sorted order, run by `home.sh` (the Test workflow's `desktop-home` jobs, on
 Linux amd64 and arm64):
 
     tests/desktop-proof/home.sh DEB IMAGE

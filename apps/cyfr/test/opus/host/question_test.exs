@@ -362,7 +362,8 @@ defmodule Opus.Host.QuestionTest do
 
     assert %{state: "ended"} = Arca.Repo.get!(Arca.Schemas.Question, ref)
     assert_receive {:question, :withdrawn, %{ref: ^ref}}
-    refute_receive {:question, _stage, %{ref: ^ref}}, 200
+    # The cancel announces in its own call, after its commit: a second word would be here.
+    refute_received {:question, _stage, %{ref: ^ref}}
   end
 
   test "an ask whose admitted release was replaced in the registry since is refused, never bound to the new words",

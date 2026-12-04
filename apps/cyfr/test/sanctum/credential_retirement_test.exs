@@ -289,8 +289,9 @@ defmodule Sanctum.CredentialRetirementTest do
 
       assert {:error, :database_error} = Users.deny(instance(), user)
 
-      refute_receive %Cyfr.Bus.Session{kind: :revoked}, 100
-      refute_receive {:telemetry, _, _}, 100
+      # A denial announces from its caller's process before it returns.
+      refute_received %Cyfr.Bus.Session{kind: :revoked}
+      refute_received {:telemetry, _, _}
       assert {:ok, %{status: "active"}} = Users.get(instance(), user.id)
       assert {:ok, %{status: "active"}} = Athanors.get(instance(), own.id)
       assert {:ok, _} = Session.load(instance(), session.token)

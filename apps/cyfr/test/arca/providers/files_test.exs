@@ -653,7 +653,7 @@ defmodule Arca.Providers.FilesTest do
         assert_receive {:offer_event, [:cyfr, :arca, :file_offer, ^kind], ^offer_id}
       end
 
-      refute_receive {:offer_event, _event, _offer_id}, 100
+      refute_received {:offer_event, _event, _offer_id}
     end
 
     test "the handler refuses more than ten files, none, and an offer to oneself, before the store",

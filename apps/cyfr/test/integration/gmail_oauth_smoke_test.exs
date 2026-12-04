@@ -243,7 +243,8 @@ defmodule Cyfr.GmailOAuthSmokeTest do
     assert {:error, "token_url must use https://"} =
              VaultReader.oauth_token(ctx, resource, @provider, use!(ctx, committed.profile_id))
 
-    refute_receive :provider_called, 200
+    # The stub tells before it answers, and a refresh waits for the answer.
+    refute_received :provider_called
   end
 
   test "a scope projection outside the grant is refused at consent, not over-served",

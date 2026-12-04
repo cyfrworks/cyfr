@@ -181,8 +181,9 @@ defmodule Cyfr.BusTest do
       :ok = Bus.unsubscribe_standing(instance)
       assert Registry.keys(Cyfr.PubSub, self()) == []
 
+      # A publish sends to this node's subscribers before it returns.
       :ok = Bus.broadcast_global(instance, Bus.sessions(), told)
-      refute_receive %Session{}, 100
+      refute_received %Session{}
     end
 
     # One CYFR's global topic is its own: a fact told for B reaches no

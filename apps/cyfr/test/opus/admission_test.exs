@@ -1083,7 +1083,8 @@ defmodule Opus.AdmissionTest do
                      },
                      2000
 
-      refute_receive %Cyfr.Bus.ExecutionEvent{}, 100
+      # The attempt broadcasts while it answers the push: a second event would be here.
+      refute_received %Cyfr.Bus.ExecutionEvent{}
       if stream == root.execution_id, do: :root, else: :own
     end
 

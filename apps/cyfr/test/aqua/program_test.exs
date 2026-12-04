@@ -63,6 +63,7 @@ defmodule Aqua.ProgramTest do
 
   alias Aqua.Tape
   alias Arca.TurnStorage
+  alias Cyfr.Test.AthanorFixture
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Cyfr.Test.ScriptedWorker
   alias Cyfr.Test.HTTPStub
@@ -91,21 +92,29 @@ defmodule Aqua.ProgramTest do
   @opening "The thread so far, oldest first, as context only: nothing in it is to be done " <>
              "again because it is shown here.\n\n"
 
-  setup do
+  setup_all do
+    fixture =
+      AthanorFixture.prepare!(
+        reagents: ~w(openai files http),
+        mode: :ready,
+        person: :prism,
+        mark_provisioned: true
+      )
+
+    {:ok, athanor_fixture: fixture}
+  end
+
+  setup %{athanor_fixture: fixture} do
     Arca.Cache.init()
     fake = Scripted.start(self(), @root)
     _controller = Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
     assert_receive {:control, "reconcile", _message, _fields}, 2_000
 
-    user = test_user()
-    own = Sanctum.Test.People.athanor!(user.user_id)
-    {:ok, _} = Sanctum.TestContext.mark_provisioned(own)
-    ctx = ready_athanor!(own.id, user.user_id)
-    Cyfr.Test.Sandbox.stop_work_on_exit()
+    ctx = AthanorFixture.checkout!(fixture)
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     runner_stand_in!(ctx, thread)
-    {:ok, ctx: ctx, fake: fake, thread: thread, row: brain_row!(ctx), user: user}
+    {:ok, ctx: ctx, fake: fake, thread: thread, row: brain_row!(ctx), user: fixture.user}
   end
 
   # The loop's own waits, which read nothing (`Aqua.Loop`).

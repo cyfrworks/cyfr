@@ -44,47 +44,34 @@ defmodule Aqua.CrewTest do
   alias Arca.ThreadStorage, as: Threads
   alias Arca.TurnStorage
   alias Cyfr.Bus.ThreadEvent
-  alias Cyfr.Test.ScriptedWorker
+  alias Cyfr.Test.{AthanorFixture, ScriptedWorker}
 
   @model "r:local.openai"
   @openrouter "r:local.openrouter"
   @chat Aqua.ModelChat.functions().chat
 
-  setup do
-    Arca.Cache.init()
-    Cyfr.Test.Sandbox.setup!()
-
-    {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
-    athanor = Sanctum.Test.People.athanor!(user)
-    ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
-    segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
-    on_exit(fn -> File.rm_rf!(tree) end)
-
-    # The shipped brains of the soul and its crew, in a seed of this
-    # test's own; the suite's own carries none. The seed ships no crew, so
-    # this one lays its own: a member on a brain whose key is not bound
-    # here, and two on programs not installed here.
-    seed = Cyfr.Test.SeedBundle.lay!(~w(openai openrouter files http))
-
-    for {name, brain} <- [
+  setup_all do
+    fixture =
+      AthanorFixture.prepare!(
+        reagents: ~w(openai openrouter files http),
+        seed_members: [
           {"explorer", [brain_ref: @openrouter, model: "gemini-pro-latest"]},
           {"claude-code", [program: "claude", model: "opus"]},
           {"openai-codex", [program: "openai-codex", model: "gpt-6.1-sol"]}
         ],
-        do: :ok = Cyfr.Test.SeedBundle.member!(seed, name, brain)
+        mode: :provision,
+        person: :local,
+        after_build: &member!(&1, "planner")
+      )
 
-    Cyfr.Test.Sandbox.stop_work_on_exit()
+    {:ok, athanor_fixture: fixture}
+  end
 
-    # Filled now, through the explicit verb, as a person's athanor stands
-    # once its fill has run.
-    {:ok, %{provisioned_at: %DateTime{}}} =
-      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
-
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
-
+  setup %{athanor_fixture: fixture} do
+    Arca.Cache.init()
+    Cyfr.Test.Sandbox.setup!()
+    ctx = AthanorFixture.checkout!(fixture)
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
-    member!(ctx, "planner")
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)

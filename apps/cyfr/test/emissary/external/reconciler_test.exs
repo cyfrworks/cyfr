@@ -309,7 +309,10 @@ defmodule Emissary.External.ReconcilerTest do
 
     sync_reconciler()
     assert_receive {:reconciled, %{server: "vaultsrv"}}, 2_000
-    refute_receive {:reconciled, %{server: "literalsrv"}}, 200
+    # One pass reports every server it restarts; a retry's pass is over
+    # once the reconciler answers again.
+    sync_reconciler()
+    refute_received {:reconciled, %{server: "literalsrv"}}
   end
 
   test "an archived athanor has every one of its server processes stopped" do
@@ -358,7 +361,7 @@ defmodule Emissary.External.ReconcilerTest do
     {:ok, _} = Vault.revoke(ctx, entry.id)
     sync_reconciler()
 
-    refute_receive {:reconciled, %{server: "quietsrv"}}, 200
+    refute_received {:reconciled, %{server: "quietsrv"}}
   end
 
   # Where the servers below post: an entry they name is bound to it.

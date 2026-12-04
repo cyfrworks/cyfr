@@ -68,9 +68,7 @@ defmodule Aqua.LoopTest do
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ThreadEvent
-  alias Cyfr.Test.ScriptedWorker
-  alias Cyfr.Test.StoreRefusal
-  alias Sanctum.Consent.{Bootstrap}
+  alias Cyfr.Test.{AthanorFixture, ScriptedWorker, StoreRefusal}
 
   @soul "agent:local.aqua"
   @model "r:local.openai"
@@ -87,22 +85,26 @@ defmodule Aqua.LoopTest do
   # the test or the sandbox drops the connection the snapshot reads.
   @turn_end_test_timeout 240_000
 
+  setup_all do
+    fixture =
+      AthanorFixture.prepare!(
+        reagents: ~w(openai files http),
+        mode: :ready,
+        person: :loop,
+        mark_provisioned: false
+      )
+
+    {:ok, athanor_fixture: fixture}
+  end
+
   setup tags do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(Map.take(tags, [:ownership_timeout]))
 
-    # The test's storage is the tree of an athanor minted for it alone,
-    # under the partition's storage root: nothing else names the tree, and
-    # it is removed, and nothing else, when the test ends. The athanor is
-    # its person's own, who sends the turns.
-    ctx = person!()
-    tree = own_tree!(ctx)
     keys = [cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
     on_exit(fn ->
-      File.rm_rf!(tree)
-
       for {{app, key}, value} <- prev do
         if value,
           do: Application.put_env(app, key, value),
@@ -110,56 +112,12 @@ defmodule Aqua.LoopTest do
       end
     end)
 
-    # The shipped reagents the turns run on, in a seed of this test's own;
-    # the suite's own carries none.
-    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
-
-    # The loops' work stops before their tree is removed and the seed tree restored.
-    Cyfr.Test.Sandbox.stop_work_on_exit()
-
-    :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
-    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
-    # The brain unseals its key when its runner attaches.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ctx = AthanorFixture.checkout!(tags.athanor_fixture)
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread}
-  end
-
-  # A person minted for the test with their own athanor, signed in
-  # through Prism.
-  defp person! do
-    n = System.unique_integer([:positive])
-
-    {:ok, person} =
-      Sanctum.Test.People.linked(%{
-        id: "github|https://github.com|loop#{n}",
-        provider: "github",
-        email: "loop#{n}@example.com",
-        verified: true,
-        name: "Loop"
-      })
-
-    %{
-      Sanctum.TestContext.local(:prism)
-      | user_id: person.id,
-        athanor_id: Sanctum.Test.People.athanor!(person).id
-    }
-  end
-
-  # The athanor's tree under the partition's storage root, which no earlier
-  # test may have left behind: an athanor whose tree already exists is not
-  # this test's alone.
-  defp own_tree!(ctx) do
-    segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
-    refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
-    tree
   end
 
   test "a loop that lost its turn writes no failure sentence: the row presents the fence the " <>

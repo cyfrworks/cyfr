@@ -490,7 +490,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       send(infra, {:lift, real(self())})
       assert_receive {:answered, :ignore}, 5_000
       next_started!(restarting(@post_gate))
-      quiet!()
+      settled!(infra)
 
       # The step is the product's transient child: once its rerun has
       # answered it stays listed, with no process, for the next cascade.
@@ -507,7 +507,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
         restarting(Enum.drop_while(@post_gate, &(id_of(&1) != Compendium.Supervisor)))
       )
 
-      quiet!()
+      settled!(infra)
       refute_received {:paused, _}
 
       # A rerun that keeps refusing, its CYFR sharing an open one's file,
@@ -759,6 +759,14 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   end
 
   defp quiet!, do: refute_receive({:started, _}, 200)
+
+  # A supervisor starts every child of a restart inside the one message
+  # that restarts them, each child's start sent before its init returns:
+  # once it has answered after the starts heard, a further one is here.
+  defp settled!(supervisor) do
+    _ = :sys.get_state(supervisor)
+    refute_received {:started, _}
+  end
 
   # Every stand-in stopped so far, in the order they stopped, with
   # `:infra_down` where the monitored tier's exit arrived among them.

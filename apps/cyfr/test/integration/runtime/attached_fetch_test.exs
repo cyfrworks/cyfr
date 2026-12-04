@@ -607,7 +607,7 @@ defmodule Cyfr.AttachedFetchTest do
     assert headers["location"] == "/landing"
     sent = upstream!()
     assert sent.path == "/redirect" and header(sent, "x-api-key") == [@shared_secret]
-    refute_receive {:upstream, _followed}, 500
+    refute_received {:upstream, _followed}
     assert_never_in_runner(played, @shared_secret)
     assert share_used(terry, share) == %{alice.user.id => 2}
 

@@ -41,8 +41,20 @@
 # the tests that read a module's beam (Prima.EffectsTest's compiled view,
 # Prima.VersionTest, Prima.Test.BeamsTest, Cyfr.SeedOfferTest) fail under it.
 #
-# Under a heavy-check on one quarter (HEAVY_CHECK_HELD=1) a run takes one
-# partition, and more is refused with 64. `-- --repeat-until-failure` is
+# Under a heavy-check on one quarter (HEAVY_CHECK_HELD=1) a run takes at
+# most two partitions, and more is refused with 64. This is the one place
+# that decides how a quarter's test run is split: a run given two starts
+# the second only when its selection holds at least HELD_SPLIT_FILES
+# distinct test files, names no line and has a quarter of at least four
+# processors, two to each partition; otherwise it runs whole, as -n 1
+# would, with its Mix arguments as given. -n 2 takes no --shard there: a
+# shard's files would depend on its processors. A quarter's
+# test run uses about one of its four processors, so a broad selection
+# finishes sooner in two: measured on one quarter, 91 files took 329 s in
+# one partition and 200 s in two, and 15 files 39 s and 33 s; for 3
+# files a second VM's start costs more than it shares (9.0 s and 9.9 s).
+# The handoff's test rows name -n 2 and leave the choice here
+# (scripts/stages.tsv). `-- --repeat-until-failure` is
 # refused with 64 on any quarters: a second pass in one VM would run after
 # the suite's own after_suite cleanups, so the way to repeat a run is to
 # run the invocation again. A passing run removes its run directory, unless
@@ -181,8 +193,12 @@ if [ "${#PARTITIONS}" -gt 2 ] || [ "$PARTITIONS" -gt 32 ]; then
   echo 'at most 32 partitions are supported' >&2; exit 64
 fi
 case "$keep" in ''|0|1) ;; *) echo 'CYFR_TEST_KEEP is 1 (keep a passing run'"'"'s directory) or unset' >&2; exit 64 ;; esac
-if [ "$held" = 1 ] && [ "$PARTITIONS" -gt 1 ]; then
-  echo 'a check on one quarter runs one partition: -n 1' >&2; exit 64
+HELD_SPLIT_FILES=15
+if [ "$held" = 1 ] && [ "$PARTITIONS" -gt 2 ]; then
+  echo 'a check on one quarter runs at most two partitions: -n 1 or -n 2' >&2; exit 64
+fi
+if [ "$held" = 1 ] && [ "$PARTITIONS" = 2 ] && [ -n "$SHARD" ]; then
+  echo 'a check on one quarter decides its own split: -n 2 takes no --shard' >&2; exit 64
 fi
 # The partitions this run's shard holds: every one without --shard.
 in_shard() { [ $((($1 - 1) % shard_count + 1)) = "$shard_index" ]; }
@@ -268,6 +284,13 @@ for j in ${path_index[@]+"${path_index[@]}"}; do
   while [[ $path =~ $line_suffix ]]; do path=${BASH_REMATCH[1]}; done
   [ -e "$path" ] || { echo "no such test path: ${args[$j]}" >&2; exit 64; }
 done
+# One quarter's split (the header's rule), where the arguments decide it:
+# a run that names a line, or a quarter of fewer than four processors,
+# stays whole.
+if [ "$held" = 1 ] && [ "$PARTITIONS" = 2 ] && { [ "$located" = true ] || [ "$cores" -lt 4 ]; }; then
+  PARTITIONS=1 shard_partitions=(1)
+  echo "==> one partition on this quarter: $([ "$located" = true ] && echo 'a named line' || echo "$cores processors")"
+fi
 # Mix applies a line filter to the whole run: beside a path with a line, a
 # path without one runs nothing of its own. A split cannot reproduce that.
 if [ "$PARTITIONS" -gt 1 ] && [ "$located" = true ] && [ "$unlocated" = true ]; then
@@ -718,6 +741,21 @@ report_coverage() {
   return 0
 }
 
+# One quarter's split (the header's rule), where the selection decides it:
+# fewer distinct files than HELD_SPLIT_FILES run whole in the first
+# partition, on every processor, with the Mix arguments as given.
+whole=false
+if [ "$held" = 1 ] && [ "$PARTITIONS" = 2 ] && [ "$selection" = run ]; then
+  files=$(cat "$out_dir/assign/p1" "$out_dir/assign/p2" | sort -zu | tr -cd '\0' | wc -c) || exit 1
+  if [ "$files" -lt "$HELD_SPLIT_FILES" ]; then
+    whole=true
+    : >"$out_dir/assign/p2" || exit 1
+    per=$compile_cores
+    partition_flags="+S ${per}:${per} +SDcpu ${per} $erl_common"
+    echo "==> one partition on this quarter: $files test files, $per schedulers"
+  fi
+fi
+
 skipped=0
 for ((i=1; i<=PARTITIONS; i++)); do
   started[$i]=false
@@ -738,7 +776,7 @@ partition_pid=()
 merge_state=pending
 for ((i=1; i<=PARTITIONS; i++)); do
   [ "${started[$i]}" = true ] || continue
-  if [ "$PARTITIONS" -gt 1 ]; then
+  if [ "$PARTITIONS" -gt 1 ] && [ "$whole" = false ]; then
     part_args=(${rest[@]+"${rest[@]}"})
     while IFS= read -r -d '' unit; do part_args[${#part_args[@]}]=$unit; done <"$out_dir/assign/p$i"
   else

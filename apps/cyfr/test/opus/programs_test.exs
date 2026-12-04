@@ -112,6 +112,24 @@ defmodule Opus.ProgramsTest do
     end
   end
 
+  # Until the box has no open and no close on the way and is idle: whatever
+  # it sent the service by then, the service told the test before answering.
+  defp await_box do
+    box = GenServer.whereis(Programs.via("local"))
+
+    eventually(
+      fn ->
+        state = :sys.get_state(box)
+
+        state.opens == %{} and
+          Enum.all?(state.closing, fn {_id, record} -> record.inflight == nil end)
+      end,
+      "the box's opens and closes to settle"
+    )
+
+    await_idle(box)
+  end
+
   defp eventually(check, what, deadline \\ System.monotonic_time(:millisecond) + 3_000) do
     case check.() do
       falsy when falsy in [nil, false] ->
@@ -370,7 +388,8 @@ defmodule Opus.ProgramsTest do
       # Nothing was sent, and nothing read: the row comes before the store
       # and before the vault, so a BEAM that holds no claim resolves no
       # env template.
-      refute_receive {:control, "sync", _sync, _fields}, 200
+      await_box()
+      refute_received {:control, "sync", _sync, _fields}
       refute_received {:sealed_env, _server, _env}
       assert %{owner: @peer, fence: fence} = claim_row(ctx, row)
       assert fence == peer.fence
@@ -474,7 +493,8 @@ defmodule Opus.ProgramsTest do
                  epoch: 1
                })
 
-      refute_receive {:control, "release", _release, _fields}, 200
+      await_box()
+      refute_received {:control, "release", _release, _fields}
     end
 
     # The box lives across openings. What it cached for one that has ended
@@ -612,7 +632,7 @@ defmodule Opus.ProgramsTest do
       # before it, and nothing on the next tick.
       refute_received {:control, _type, _message, _fields}
       tick(controller)
-      refute_receive {:control, _type, _message, _fields}, 200
+      refute_received {:control, _type, _message, _fields}
     end
 
     # The controller speaks to the service at its boot's generation, not
@@ -1137,7 +1157,7 @@ defmodule Opus.ProgramsTest do
     assert {answer, claim} == {{:error, :control_plane_lost}, {:error, :not_found}}
 
     tick(controller)
-    refute_receive {:control, _type, _message, _fields}, 200
+    refute_received {:control, _type, _message, _fields}
   end
 
   test "a call refused as epoch_ahead syncs again and is sent once more", %{ctx: ctx, fake: fake} do
@@ -1155,7 +1175,8 @@ defmodule Opus.ProgramsTest do
     # again and the call sent once more, which runs.
     assert_receive {:control, "sync", _again, _fields}, 2_000
     assert_receive {:invoke, "tools/call", _retried}
-    refute_receive {:invoke, "tools/call", _twice}, 200
+    eventually(fn -> :sys.get_state(pid).in_flight == %{} end, "the server's calls to end")
+    refute_received {:invoke, "tools/call", _twice}
   end
 
   test "a server that fails is not restarted, and its failures take no other server down",
@@ -1200,7 +1221,8 @@ defmodule Opus.ProgramsTest do
     assert {:error, message} = Emissary.External.Server.call_tool(pid, "search", %{})
     assert message =~ "changed"
     assert %{status: :error} = :sys.get_state(pid)
-    refute_receive {:control, "sync", _sync, _fields}, 200
+    await_box()
+    refute_received {:control, "sync", _sync, _fields}
   end
 
   # No count of programs is a person's: one athanor may define as many as
@@ -1241,7 +1263,8 @@ defmodule Opus.ProgramsTest do
                epoch: 1
              })
 
-    refute_receive {:control, "sync", _sync, _fields}, 200
+    await_box()
+    refute_received {:control, "sync", _sync, _fields}
   end
 
   test "an mcp program refuses an attach-only entry before starting a backend", %{
@@ -1303,7 +1326,8 @@ defmodule Opus.ProgramsTest do
                epoch: 1
              })
 
-    refute_receive {:control, "sync", _sync, _fields}, 200
+    await_box()
+    refute_received {:control, "sync", _sync, _fields}
     refute_received {:sealed_env, _server, _env}
 
     # Its server process and its Test answer say why, never which entry.
@@ -1315,7 +1339,8 @@ defmodule Opus.ProgramsTest do
 
     assert sentence == Sanctum.Refusals.render(:disclosure_refused)
     refute sentence =~ "gh-token"
-    refute_receive {:control, "sync", _sync, _fields}, 200
+    await_box()
+    refute_received {:control, "sync", _sync, _fields}
 
     # Nothing of the entry was unsealed.
     assert {:ok, %{last_used_at: nil}} = Arca.VaultStorage.get(actor, attached.id)
@@ -1360,7 +1385,8 @@ defmodule Opus.ProgramsTest do
     assert {:ok, %{last_used_at: nil}} =
              Arca.VaultStorage.get(Sanctum.Context.actor(ctx), disclosed.id)
 
-    refute_receive {:control, "sync", _sync, _fields}, 200
+    await_box()
+    refute_received {:control, "sync", _sync, _fields}
     refute_received {:sealed_env, _server, _env}
 
     # An entry that is not there refuses the sync alike, the disclosed one
@@ -1404,7 +1430,8 @@ defmodule Opus.ProgramsTest do
                epoch: 1
              })
 
-    refute_receive {:control, "sync", _sync, _fields}, 200
+    await_box()
+    refute_received {:control, "sync", _sync, _fields}
     refute_received {:sealed_env, _server, _env}
 
     # The reader the sync would unseal through, asked directly: no entry of
@@ -1984,7 +2011,8 @@ defmodule Opus.ProgramsTest do
                })
 
       assert sentence =~ "hosts"
-      refute_receive {:control, "sync", _sync, _fields}, 200
+      await_box()
+      refute_received {:control, "sync", _sync, _fields}
     end
 
     test "a program's hosts are defined with it, shown as a list, checked and cleared",
@@ -3081,7 +3109,8 @@ defmodule Opus.ProgramsTest do
       Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
 
       assert box_open(holder, "k") == {:error, :control_plane_lost}
-      refute_receive {:session, "open", _wire, _fields}, 300
+      await_box()
+      refute_received {:session, "open", _wire, _fields}
       Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
     end
 
@@ -3130,7 +3159,8 @@ defmodule Opus.ProgramsTest do
       # keeps the owner for the other.
       Process.exit(killed, :kill)
       assert_receive {:session, "close", %{"session" => ^first}, _}, 2_000
-      refute_receive {:control, "release", _message, _fields}, 300
+      await_box()
+      refute_received {:control, "release", _message, _fields}
       assert %{^second => %{running: true}} = Scripted.sessions(fake, row.id)
     end
 
@@ -3152,7 +3182,8 @@ defmodule Opus.ProgramsTest do
 
       assert_receive {:session, "close", %{"session" => closed}, _}, 3_000
       refute closed == sibling
-      refute_receive {:control, "release", _message, _fields}, 300
+      await_box()
+      refute_received {:control, "release", _message, _fields}
       assert %{^sibling => %{running: true}} = Scripted.sessions(fake, row.id)
     end
 
@@ -3215,8 +3246,11 @@ defmodule Opus.ProgramsTest do
       send(closing, {:close, "a"})
       assert_receive {:session, "close", %{"session" => ^session}, _}, 2_000
       assert_receive {:closed, ^closing, "a", {:error, :unanswered}}, 3_000
+      gone = Process.monitor(closing)
       send(closing, :stop)
-      refute_receive {:control, "release", _message, _fields}, 300
+      assert_receive {:DOWN, ^gone, :process, ^closing, _reason}, 3_000
+      await_box()
+      refute_received {:control, "release", _message, _fields}
 
       # The sweep sends it again, and the program ends.
       tick(controller)
@@ -3340,7 +3374,8 @@ defmodule Opus.ProgramsTest do
 
       send(leaving, :release)
       assert_receive {:session, "close", %{"session" => ^left}, _fields}, 2_000
-      refute_receive {:session, "close", %{"session" => ^sibling}, _fields}, 200
+      await_box()
+      refute_received {:session, "close", %{"session" => ^sibling}, _fields}
     end
 
     test "a close of a holder's own lifetime ends nothing of another holder's of the same key",
@@ -3454,7 +3489,8 @@ defmodule Opus.ProgramsTest do
       assert_receive {:opened, ^holder, "k", {:error, {:refused, :stale_boot, "bb_second"}}},
                      3_000
 
-      refute_receive {:session, "open", _wire, _fields}, 100
+      await_box()
+      refute_received {:session, "open", _wire, _fields}
     end
 
     test "a confirmed close is answered at once and sent once, whoever asks again",
