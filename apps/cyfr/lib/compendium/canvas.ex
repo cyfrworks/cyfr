@@ -142,7 +142,7 @@ defmodule Compendium.Canvas do
   its page and files under `src/` and `public/`, which may also be the
   build's sources (`build_source_extensions/0`). Neither is one of the
   template's own files, which are its scaffold's, the card pieces among
-  them (`Compendium.Scaffold.template_files/2`).
+  them (`Compendium.Scaffold.template_files/2`), nor a path beneath one.
 
   The manifest (the canvas block of the parts given, the template's
   entry and build) is held to the manifest's grammar, the tincture rules,
@@ -419,6 +419,7 @@ defmodule Compendium.Canvas do
 
   defp file(path, text, template, template_files) when is_binary(path) do
     segments = String.split(path, "/")
+    own = own_file(segments, template_files)
 
     cond do
       Prima.PathSafety.validate_segments(segments) != :ok ->
@@ -427,9 +428,15 @@ defmodule Compendium.Canvas do
       List.last(segments) == EntryPath.manifest_name() ->
         invalid("files: #{path} is the manifest, which the write makes itself")
 
-      Map.has_key?(template_files, path) ->
+      own == path ->
         invalid(
           "files: #{path} is the #{template.name} template's own, so files does not name it"
+        )
+
+      own != nil ->
+        invalid(
+          "files: #{path} is beneath #{own}, the #{template.name} template's own, so files " <>
+            "does not name it"
         )
 
       not is_binary(text) or not String.valid?(text) ->
@@ -442,6 +449,11 @@ defmodule Compendium.Canvas do
 
   defp file(path, _text, _template, _template_files),
     do: invalid("files: #{inspect(path, printable_limit: 120)} is not a relative path")
+
+  # The template's own file that `segments` names or lies beneath, or nil:
+  # a version cannot hold a file and a folder of one name.
+  defp own_file(segments, template_files),
+    do: Enum.find(Map.keys(template_files), &List.starts_with?(segments, String.split(&1, "/")))
 
   # Where a file may be and what it may end in: a vanilla canvas serves
   # every file, and a React one serves only its build, so beside its page

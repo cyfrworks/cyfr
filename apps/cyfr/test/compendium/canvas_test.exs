@@ -459,6 +459,26 @@ defmodule Compendium.CanvasTest do
       assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
     end
 
+    test "a path beneath a file the template adds is refused before anything is allocated",
+         %{ctx: ctx} do
+      assert {:ok, %{version: "0.1.0"}} = Canvas.write(ctx, write_args())
+      before = versions!(ctx)
+
+      for {template, files, own} <- [
+            {"vanilla", Map.put(@files, "cards.js/extra.js", "export {}"), "cards.js"},
+            {"react", Map.put(react_page(), "src/cards.js/extra.ts", "export {}"), "src/cards.js"}
+          ] do
+        assert {:error, {:invalid_argument, sentence}} =
+                 Canvas.write(ctx, write_args(template: template, files: files))
+
+        assert sentence =~ "is beneath #{own}, the #{template} template's own", template
+        assert versions!(ctx) == before, template
+      end
+
+      assert ScriptedBuilder.requests() == []
+      refute version_exists?(ctx, "0.1.1")
+    end
+
     @tag :capture_log
     test "a refused, failed or timed-out build, or one that publish refuses, allocates and " <>
            "publishes nothing",

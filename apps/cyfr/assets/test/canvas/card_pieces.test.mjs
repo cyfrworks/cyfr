@@ -82,9 +82,16 @@ const ofClass = (node, name) => all(node, (element) => (element.attributes.class
 const textOf = (node) => (node.tag ? node.children.map(textOf).join("") : node.text)
 
 const foldAll = (items, picture = EMPTY) => items.reduce(fold, picture)
-const picture = foldAll(vector.picture)
+// The vector's two bindings, a workspace thread's and the daily one, each
+// with its picture folded.
+const {workspace, daily} = vector.bindings
+const BINDINGS = {workspace, daily}
+const pictures = {workspace: foldAll(workspace.picture), daily: foldAll(daily.picture)}
+const picture = pictures.workspace
 const cardOf = (picture, id) => cards(picture).find((card) => card[KEY] === id)
-const byKind = (kind) => cards(picture).find((card) => card.card_kind === kind)
+const byKind = (kind, held = picture) => cards(held).find((card) => card.card_kind === kind)
+const asking = (asks) => cards(picture).find((card) => card.asks === asks)
+const allCards = Object.values(pictures).flatMap((held) => cards(held))
 
 // A canvas's SDK, shown live, and every message it posts the shell.
 async function canvasSdk() {
@@ -113,35 +120,44 @@ describe("the card pieces", () => {
     assert.deepEqual(vector.envelope.reread, [RESET])
   })
 
-  test("fold the picture into its cards, in order, each with the jobs and files that name it", () => {
-    const drawn = cards(picture)
-    assert.deepEqual(
-      drawn.map((card) => card[KEY]),
-      vector.cards
-    )
-    const jobs = vector.picture.filter((item) => item.kind === "job")
-    const files = vector.picture.filter((item) => item.kind === "file")
-    for (const card of drawn) {
+  test("fold each binding's picture into its cards, in order, each with the jobs and files that name it", () => {
+    for (const [name, binding] of Object.entries(BINDINGS)) {
+      const drawn = cards(pictures[name])
       assert.deepEqual(
-        card.jobs,
-        jobs.filter((job) => job.card === card[KEY])
+        drawn.map((card) => card[KEY]),
+        binding.cards,
+        name
       )
-      assert.deepEqual(
-        card.files,
-        files.filter((file) => file.card === card[KEY])
-      )
+      const jobs = binding.picture.filter((item) => item.kind === "job")
+      const files = binding.picture.filter((item) => item.kind === "file")
+      for (const card of drawn) {
+        assert.deepEqual(
+          card.jobs,
+          jobs.filter((job) => job.card === card[KEY])
+        )
+        assert.deepEqual(
+          card.files,
+          files.filter((file) => file.card === card[KEY])
+        )
+      }
+      // A job that names no card, and a thread's summary, are no card.
+      assert.equal(drawn.flatMap((card) => card.jobs).length, jobs.filter((job) => job.card !== null).length, name)
+      assert.ok(drawn.every((card) => card.kind === "card"), name)
     }
-    // The positive controls: a card carries a job and two files, and a job
-    // that names no card stands on none.
+    // The positive controls: a task carries a job and a full window of
+    // twenty files, a job names no card, and the daily picture holds a full
+    // window of open cards beside a workspace thread's summary.
     const task = byKind("task")
     assert.equal(task.jobs.length, 1)
-    assert.equal(task.files.length, 2)
-    assert.ok(jobs.some((job) => job.card === null))
-    assert.equal(drawn.flatMap((card) => card.jobs).length, jobs.length - 1)
+    assert.equal(task.files.length, 20)
+    assert.ok(workspace.picture.some((item) => item.kind === "job" && item.card === null))
+    assert.equal(cards(pictures.daily).filter((card) => card.stands === "open").length, 200)
+    assert.ok(daily.picture.some((item) => item.kind === "thread" && item[KEY] === workspace.subject))
+    assert.equal(daily.picture.find((item) => item[KEY] === daily.subject).open_more, 30)
   })
 
   test("draw each card by its fields: a kind they know by its look, any other plain", () => {
-    for (const card of cards(picture)) {
+    for (const card of allCards) {
       const element = drawCard(card, null, doc)
       const known = KINDS.includes(card.card_kind)
       assert.equal(element.attributes.class, known ? `card card-${card.card_kind}` : "card", card.card_kind)
@@ -149,10 +165,13 @@ describe("the card pieces", () => {
       assert.equal(textOf(ofClass(element, "card-title")[0]), card.title)
     }
     // The positive control: the vector holds a kind no piece knows.
-    assert.ok(cards(picture).some((card) => !KINDS.includes(card.card_kind)))
+    assert.ok(allCards.some((card) => !KINDS.includes(card.card_kind)))
 
-    const group = drawCard(byKind("group"), null, doc)
-    assert.equal(textOf(ofClass(group, "card-count")[0]), `${byKind("group").done} of ${byKind("group").of} tasks done`)
+    for (const held of Object.values(pictures)) {
+      const counted = byKind("group", held)
+      const group = drawCard(counted, null, doc)
+      assert.equal(textOf(ofClass(group, "card-count")[0]), `${counted.done} of ${counted.of} tasks done`)
+    }
 
     const task = drawCard(byKind("task"), null, doc)
     assert.deepEqual(
@@ -165,23 +184,37 @@ describe("the card pieces", () => {
     )
     assert.equal(textOf(ofClass(task, "card-text")[0]), byKind("task").text)
 
-    const question = drawCard(byKind("question"), null, doc)
-    assert.equal(textOf(ofClass(question, "card-mark")[0]), "Needs you")
+    // A question that asks one: its choices pressable while it waits.
+    const one = drawCard(asking("one"), null, doc)
+    assert.equal(textOf(ofClass(one, "card-mark")[0]), "Needs you")
     assert.deepEqual(
-      ofClass(question, "card-choice").map(textOf),
-      byKind("question").choices
+      ofClass(one, "card-choice").map(textOf),
+      asking("one").choices
     )
-    assert.ok(ofClass(question, "card-choice").every((choice) => !choice.disabled))
+    assert.ok(ofClass(one, "card-choice").every((choice) => !choice.disabled))
+
+    // One that asks many carries no press value: its choices are shown and
+    // none is pressable, since several are picked in the chat.
+    const many = drawCard(asking("many"), null, doc)
+    assert.equal(textOf(ofClass(many, "card-mark")[0]), "Needs you")
+    assert.deepEqual(
+      ofClass(many, "card-choice").map(textOf),
+      asking("many").choices
+    )
+    assert.ok(ofClass(many, "card-choice").every((choice) => choice.disabled))
   })
 
   test("read no params: each card draws the same whatever its params hold", () => {
-    const params = vector.picture.filter((item) => item.kind === "card").map((card) => card.params)
+    const params = Object.values(BINDINGS)
+      .flatMap((binding) => binding.picture)
+      .filter((item) => item.kind === "card")
+      .map((card) => card.params)
     // The positive controls: an object, a list and a number with a fraction.
     assert.ok(params.some((value) => value !== null && typeof value === "object" && !Array.isArray(value)))
     assert.ok(params.some(Array.isArray))
     assert.ok(params.some((value) => typeof value === "number" && !Number.isInteger(value)))
 
-    for (const card of cards(picture)) {
+    for (const card of allCards) {
       const drawn = html(drawCard(card, null, doc))
       for (const other of [null, {column: "done"}, [1, 2], 2.5]) {
         assert.equal(html(drawCard({...card, params: other}, null, doc)), drawn, card.card_kind)
@@ -189,21 +222,32 @@ describe("the card pieces", () => {
     }
   })
 
-  test("fold each change in turn: an answer, a removed file, a removed card and a reset", () => {
-    let held = picture
-    for (const {item, cards: drawn} of vector.changes) {
-      held = fold(held, item)
-      assert.deepEqual(
-        cards(held).map((card) => card[KEY]),
-        drawn,
-        item.kind
-      )
-      if (item.kind === REMOVAL) assert.ok(!held.items.has(item[KEY]), item[KEY])
+  test("fold each binding's changes in turn: an answer, a displaced file, a dismissal; a summary and a reset", () => {
+    for (const [name, binding] of Object.entries(BINDINGS)) {
+      let held = pictures[name]
+      for (const {items, cards: drawn} of binding.changes) {
+        held = foldAll(items, held)
+        assert.deepEqual(
+          cards(held).map((card) => card[KEY]),
+          drawn,
+          `${name} ${items.map((item) => item.kind)}`
+        )
+        for (const item of items) {
+          if (item.kind === REMOVAL || item.kind === RESET) assert.ok(!held.items.has(item[KEY]), item[KEY])
+          else assert.equal(held.items.get(item[KEY]), item)
+        }
+      }
     }
-    assert.deepEqual(cards(held), [])
+    // The daily binding ends on its reset, which clears the picture.
+    const [reset] = daily.changes.at(-1).items
+    assert.equal(reset.kind, RESET)
+    assert.equal(reset[KEY], daily.subject)
+    assert.deepEqual([...foldAll(daily.changes.flatMap(({items}) => items), pictures.daily).items.keys()], [])
 
-    const [answered, removedFile] = vector.changes.map(({item}) => item)
-    const afterAnswer = fold(picture, answered)
+    // The answer: the question no longer waits, its pick shown, no press.
+    const [answer, window, dismissal] = workspace.changes.map(({items}) => items)
+    const afterAnswer = foldAll(answer, picture)
+    const [answered] = answer
     const question = drawCard(cardOf(afterAnswer, answered[KEY]), null, doc)
     assert.equal(ofClass(question, "card-mark")[0].attributes.class, "card-mark card-mark-open")
     assert.deepEqual(
@@ -212,19 +256,31 @@ describe("the card pieces", () => {
     )
     assert.ok(ofClass(question, "card-choice").every((choice) => choice.disabled))
 
-    const task = cards(fold(afterAnswer, removedFile)).find((card) => card.files.length > 0)
+    // The 21st file: the newest drawn, the oldest of the twenty taken away,
+    // and the card says one more.
+    const [newest, displaced, counted] = window
+    assert.deepEqual([newest.kind, displaced.kind, counted.kind], ["file", REMOVAL, "card"])
+    const task = cardOf(foldAll(window, afterAnswer), counted[KEY])
     assert.deepEqual(
       task.files.map((file) => file[KEY]),
-      byKind("task")
-        .files.map((file) => file[KEY])
-        .filter((id) => id !== removedFile[KEY])
+      [
+        ...byKind("task")
+          .files.map((file) => file[KEY])
+          .filter((id) => id !== displaced[KEY]),
+        newest[KEY]
+      ]
     )
+    assert.equal(task.files.length, 20)
+    assert.equal(textOf(ofClass(drawCard(task, null, doc), "card-more")[0]), "and 1 more")
+
+    // The dismissal takes its card away.
+    assert.equal(cardOf(foldAll(dismissal, picture), dismissal[0][KEY]), undefined)
   })
 
   test("send a choice and Dismiss through cyfr.card, each a list of one, and send no change", async () => {
     const sdk = await canvasSdk()
     try {
-      const question = byKind("question")
+      const question = asking("one")
       const element = drawCard(question, sdk.api, doc)
       ofClass(element, "card-choice")[1].click()
       ofClass(element, "card-dismiss")[0].click()
@@ -237,8 +293,10 @@ describe("the card pieces", () => {
       )
       for (const {call} of sent) sdk.answer(call)
 
-      // A question answered offers no press; Dismiss still sends.
-      const [{item: answered}] = vector.changes
+      // A question answered offers no press, and one that asks many none
+      // at all; Dismiss still sends.
+      const [answered] = workspace.changes[0].items
+      for (const choice of ofClass(drawCard(asking("many"), sdk.api, doc), "card-choice")) choice.click()
       const after = drawCard(cardOf(fold(picture, answered), answered[KEY]), sdk.api, doc)
       for (const choice of ofClass(after, "card-choice")) choice.click()
       ofClass(after, "card-dismiss")[0].click()
