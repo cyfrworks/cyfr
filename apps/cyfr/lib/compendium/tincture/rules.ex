@@ -154,6 +154,13 @@ defmodule Compendium.Tincture.Rules do
   # The consent walk's own tool, whose operations a grant's prompt takes.
   @consent_tool "profile."
 
+  # The one operation on a card a frame reaches, and only through
+  # `cyfr.card`, which the shell checks against the canvas's declared
+  # acts and the stream of its thread's cards before it runs: no control
+  # runs it and no request asks for it, so no prompt is drawn for it.
+  @card_act "card.act"
+  @cards_stream "cards.changes"
+
   # The person's own acts: each tool only an agent asks for, which binds
   # or ends a feed, schedules or rearranges the screen, and, beside them,
   # every operation that asks for the person's own confirmation (consent
@@ -499,8 +506,9 @@ defmodule Compendium.Tincture.Rules do
   `tincture.connect` origin, no `caps.egress`, no dependency on an entry,
   static or dynamic, no frame capability, no background and no system
   action; it fills the screen, so it declares no size; and it is never
-  opened with a subject, so it declares no `tincture.subjects`. Each
-  refusal says which.
+  opened with a subject, so it declares no `tincture.subjects`. One that
+  declares `acts` names `#{@cards_stream}` in its `data`. Each refusal
+  says which.
 
   A manifest that declares none of the blocks answers the empty
   declaration. Which streams exist, and that only a desktop names one that
@@ -718,7 +726,8 @@ defmodule Compendium.Tincture.Rules do
   (`consent: :staging`, or the `profile` tool's; a desktop asks for a
   grant itself), an
   administrator's (`scope: :platform` or the `admin` permission), one
-  reachable only inside a run, and every `read`.
+  reachable only inside a run, every `read`, and `#{@card_act}`, which a
+  canvas sends with `cyfr.card` alone.
   """
   @spec control_runs(String.t()) :: {:ok, :direct | :asks} | {:error, refusal()}
   def control_runs(operation) when is_binary(operation) do
@@ -727,6 +736,9 @@ defmodule Compendium.Tincture.Rules do
       {:ok, runs}
     end
   end
+
+  defp control_operation(_declared, @card_act, where),
+    do: refuse("#{where} runs #{@card_act}, #{card_act_sentence()}")
 
   defp control_operation(nil, operation, where),
     do: refuse("#{where} runs #{operation}, which no provider declares")
@@ -751,7 +763,8 @@ defmodule Compendium.Tincture.Rules do
   only an agent asks for (`#{Enum.join(@persons_controls, "`, `")}`) or
   an operation that asks for the person's own confirmation, which is
   neither a read, a step of a grant's consent walk, an administrator's
-  nor reachable only inside a run. Refused, naming which, otherwise. A
+  nor reachable only inside a run. Refused, naming which, otherwise, and
+  `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`. A
   grant is asked for as `grant`, never by an operation of its walk.
   """
   @spec request_operation(String.t()) :: :ok | {:error, refusal()}
@@ -759,6 +772,9 @@ defmodule Compendium.Tincture.Rules do
     where = "a request for #{operation}"
 
     case catalogued(operation) do
+      _any when operation == @card_act ->
+        refuse("#{where}, #{card_act_sentence()}")
+
       nil ->
         refuse("#{where} names an operation no provider declares")
 
@@ -807,6 +823,17 @@ defmodule Compendium.Tincture.Rules do
         :ok
     end
   end
+
+  defp card_act_sentence,
+    do: "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
+
+  @doc """
+  The stream a canvas reads its thread's cards from, `#{@cards_stream}`:
+  a canvas that declares acts names it in its `data`, and each act it
+  sends is held to the cards and choices it publishes now.
+  """
+  @spec cards_stream() :: String.t()
+  def cards_stream, do: @cards_stream
 
   defp persons?(operation, declared),
     do: operation in @persons_controls or declared.consent == :interactive
@@ -1153,6 +1180,12 @@ defmodule Compendium.Tincture.Rules do
 
       declaration.subjects != [] ->
         desktop_refuse("a canvas declares no tincture.subjects: it is never opened with one")
+
+      declaration.desktop.acts != [] and @cards_stream not in declaration.desktop.data ->
+        desktop_refuse(
+          "a canvas that declares acts names #{@cards_stream} in tincture.canvas.data: " <>
+            "it acts on the cards that stream hands it"
+        )
 
       true ->
         :ok
