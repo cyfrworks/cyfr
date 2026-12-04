@@ -24,9 +24,9 @@ defmodule Opus.Schedules.SchedulerTest do
   @crash_email "planted-email-3f1a@example.test"
   @crash_input "planted-input-9c2e"
 
-  setup do
+  setup tags do
     Arca.Cache.init()
-    Cyfr.Test.Sandbox.setup!()
+    Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "scheduler_#{System.unique_integer([:positive])}")
     keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :test_storage]

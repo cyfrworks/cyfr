@@ -21,7 +21,7 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
   # Each real build starts with a fresh Cargo home: a cold registry download
   # can outlast the repo's ownership timeout while this test holds its connection.
   @timeout_ms 900_000
-  @moduletag timeout: @timeout_ms, ownership_timeout: @timeout_ms
+  @moduletag timeout: @timeout_ms
 
   @reference "r:local.locker:0.1.0"
   @src EntryPath.version_dir("r", "local", "locker", "0.1.0") ++ ["src"]

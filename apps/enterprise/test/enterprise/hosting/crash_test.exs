@@ -325,10 +325,10 @@ defmodule Enterprise.Hosting.CrashTest do
     # The scheduler runs each open CYFR's due schedules; the suite's own
     # CYFR, whose pool lends connections to the test's owner alone, is
     # among them.
-    setup do
+    setup tags do
       Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
       Prima.Test.Env.put_app_env(:cyfr, :cron_scheduler_enabled, true)
-      _owner = Arca.Test.Sandbox.start_owner!()
+      _owner = Arca.Test.Sandbox.start_owner!(tags)
       _scheduler = start_supervised!(Opus.Schedules.Scheduler)
 
       {:ok, %{id: a}} = Operator.create(%{address: "https://a.hosting.test"}, open: true)

@@ -177,7 +177,8 @@ defmodule Cyfr.Test.Sandbox do
   Start this test's sandbox owner (shared unless the test is async), let
   the supervisors reach it, and stop the test's background work and then
   the owner when the test ends. Tags follow `Arca.Test.Sandbox.start_owner!/1`,
-  including `:ownership_timeout`. Answers the owner pid.
+  including `:ownership_timeout`, and a `:timeout` past the repo's ownership
+  timeout owns the checkout that long. Answers the owner pid.
   """
   @spec setup!(map()) :: pid()
   def setup!(tags \\ %{}) do
