@@ -84,7 +84,9 @@ defmodule PrismWeb.ThreadPaneLive do
   pictures, files and links), the workspace thread's state as it is now
   (`Aqua.workspace/2`, worded by `PrismWeb.DisplayHelpers.work_state/1`,
   never the outcome the report was written with), and Open, which asks
-  the host to open that thread, `{:open_thread, id}`. The state is read
+  the host to open that thread, `{:open_thread, id}`. A pointer's line
+  names the thread's title as it is now where its Aqua renamed it since,
+  and a report's label reads that title. The state and the title are read
   again when the person's list announces the thread (`Cyfr.Bus.ThreadListed`,
   on their `Cyfr.Bus.threads/2` topic); a thread the list says left takes
   its cards with it. A thread that cannot be found any more has no Open.
@@ -2301,7 +2303,7 @@ defmodule PrismWeb.ThreadPaneLive do
                     id={@dom <> "-msg-" <> msg.id}
                     msg={msg}
                     work={@works[msg.workspace_id]}
-                    author={author_label(msg, @members, @context)}
+                    author={work_label(msg, @works[msg.workspace_id])}
                     athanor_route={@athanor_route}
                   />
                 <% true -> %>
@@ -2967,9 +2969,15 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :athanor_route, :any, required: true
 
   # A workspace thread's pointer or report: the post as it was written, then
-  # its thread's state as it is now and Open, or that it is gone.
+  # its thread's state as it is now, its title as it is now where its Aqua
+  # renamed it since the post, and Open, or that it is gone.
   defp work_card(assigns) do
-    assigns = assign(assigns, :payload, Threads.payload(assigns.msg))
+    payload = Threads.payload(assigns.msg)
+
+    assigns =
+      assigns
+      |> assign(:payload, payload)
+      |> assign(:retitled, retitled(assigns.msg, assigns.work, payload))
 
     ~H"""
     <div id={@id <> "-card"}>
@@ -2985,6 +2993,9 @@ defmodule PrismWeb.ThreadPaneLive do
       <div class={["mt-0.5 flex items-center gap-2 px-1 text-xs", role_align_row(role_of(@msg))]}>
         <%= case @work do %>
           <% %{id: id, state: state} -> %>
+            <span :if={@retitled} id={@id <> "-title"} class="min-w-0 truncate text-gray-300">
+              {@retitled}
+            </span>
             <span id={@id <> "-state"} data-state={state} class="text-gray-400">
               {work_state(state)}
             </span>
@@ -3260,19 +3271,27 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp fired_by(_msg), do: nil
 
+  # A workspace thread's pointer, whose post is the title it was written
+  # with, and its report, which names the thread by the title it has now,
+  # or by the one it kept once the thread is gone.
+  defp work_label(%{kind: "pointer"}, _work), do: "Workspace thread"
+  defp work_label(%{kind: "report"}, %{title: title}), do: "Report · #{title}"
+  defp work_label(%{kind: "report"} = msg, _gone), do: "Report · #{Threads.payload(msg)["title"]}"
+
+  # The title a workspace thread has now, where it is not the one its
+  # pointer was written with.
+  defp retitled(%{kind: "pointer"}, %{title: title}, %{"title" => written})
+       when title != written,
+       do: title
+
+  defp retitled(_msg, _work, _payload), do: nil
+
   defp author_label(%{author: @system_author} = msg, _members, _ctx) do
     if name = fired_by(msg), do: "Schedule · #{name}"
   end
 
   defp author_label(%{kind: kind}, _members, _ctx) when kind in ["error", "system", "nudge"],
     do: nil
-
-  # A workspace thread's pointer, whose post is its title, and its report,
-  # which names it.
-  defp author_label(%{kind: "pointer"}, _members, _ctx), do: "Workspace thread"
-
-  defp author_label(%{kind: "report"} = msg, _members, _ctx),
-    do: "Report · #{Threads.payload(msg)["title"]}"
 
   # A copy of an assistant's line is the person's, and says so.
   defp author_label(msg, members, ctx) do

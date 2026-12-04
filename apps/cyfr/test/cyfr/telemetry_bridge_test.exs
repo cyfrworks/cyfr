@@ -43,8 +43,9 @@ defmodule Cyfr.TelemetryBridgeTest do
   alias Cyfr.Telemetry.Catalog
 
   @athanor "ath_bridge"
-  # Read against a person's own athanor (its own test below), so no case.
+  # Read against a person's own athanor (their own tests below), so no case.
   @thread_archived [:cyfr, :arca, :thread, :archived]
+  @thread_named [:cyfr, :arca, :thread, :named]
   @user "user_bridge"
   # A confirmation as the stream names it, and the secret its asker alone holds.
   @ref "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4"
@@ -305,7 +306,7 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "every roster event has its message here, and nothing else does" do
-      events = [@thread_archived | Enum.map(cases(), &elem(&1, 0))]
+      events = [@thread_archived, @thread_named | Enum.map(cases(), &elem(&1, 0))]
       assert Enum.sort(events) == Catalog.consumed_by(:bridge)
     end
   end
@@ -368,6 +369,68 @@ defmodule Cyfr.TelemetryBridgeTest do
 
       # Read when delivered: a thread gone by then is told nothing.
       :telemetry.execute(@thread_archived, %{count: 1}, %{
+        instance: instance(),
+        athanor_id: athanor.id,
+        thread_id: "thread_gone"
+      })
+
+      refute_received %Cyfr.Bus.ThreadListed{id: "thread_gone"}
+    end
+
+    # A workspace thread its Aqua named a canvas or a title for names no
+    # person either: it is read when its message is delivered, title
+    # included, and told to its athanor's person.
+    test "a workspace thread named reaches its person's list as it reads then" do
+      {:ok, user} =
+        Sanctum.Test.People.linked(%{id: "bridge-named", provider: "local", verified: true})
+
+      athanor = Sanctum.Test.People.athanor!(user)
+      actor = Prima.Actor.in_athanor(instance(), athanor.id)
+      {:ok, daily} = Arca.ThreadStorage.daily(actor, ~D[2026-01-02])
+
+      {:ok, %{workspace: workspace}} =
+        Arca.TurnStorage.open_workspace(actor, %{
+          daily_id: daily.id,
+          id: Prima.UUID7.generate_id("thread"),
+          title: "Moon report",
+          opening: %{
+            id: Prima.UUID7.generate_id("msg"),
+            author: user.id,
+            content: "write the moon report",
+            payload: %{"ask" => "write the moon report"}
+          },
+          pointer: %{
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            content: "Moon report",
+            payload: %{"title" => "Moon report"}
+          },
+          files: fn _thread, _message -> {:ok, []} end,
+          person_id: user.id,
+          origin: :interactive
+        })
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, daily.id, %{
+          message: %{author: user.id, sent_by: "person", content: "call it the moon board"},
+          turn: %{agent: "aqua", requested_by: user.id, origin: :interactive}
+        })
+
+      :ok = Bus.subscribe(actor, Bus.threads(actor, user.id))
+
+      {:ok, _} =
+        Arca.ThreadStorage.name_workspace(actor, turn.id, workspace.id, %{
+          fence: turn.fence,
+          title: "Moon board"
+        })
+
+      id = workspace.id
+
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :workspace, id: ^id, title: "Moon board"},
+                     1_000
+
+      # Read when delivered: a thread gone by then is told nothing.
+      :telemetry.execute(@thread_named, %{count: 1}, %{
         instance: instance(),
         athanor_id: athanor.id,
         thread_id: "thread_gone"

@@ -518,6 +518,78 @@ defmodule Arca.ThreadStorage do
 
   def update(%Prima.Actor{}, _id, _attrs), do: {:error, :no_athanor}
 
+  @doc """
+  Name the workspace thread `workspace_id`'s canvas, its title or both,
+  from the open turn `turn_id` under its fence, in one transaction.
+
+  `attrs`: `:fence` (the turn's), and `:canvas` and `:title`, each written
+  only when its key is present; a key left out leaves that field as it
+  is. The turn must run in a daily thread of the athanor or in that
+  workspace thread itself, so a workspace thread's turn names its own
+  thread and no other (`{:error, :not_addressable}`). The fence is held
+  first (`Arca.TurnStorage.held!/3`): `:superseded` or `:not_open` writes
+  nothing. A thread of another athanor is `:not_found`, and one of
+  another kind `:not_a_workspace`. Who the turn's agent is, and whether
+  `:canvas` names an installed canvas, are the caller's to have asked.
+
+  The change is announced once after its commit
+  (`[:cyfr, :arca, :thread, :named]`), where the person's list hears the
+  thread's title and each open shell reads its canvas again.
+  """
+  @spec name_workspace(Prima.Actor.t(), String.t(), String.t(), map()) ::
+          {:ok, map()}
+          | {:error,
+             :no_athanor
+             | :not_found
+             | :not_a_workspace
+             | :not_addressable
+             | :superseded
+             | :not_open
+             | :database_error
+             | :instance_closed}
+  def name_workspace(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, workspace_id, attrs)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
+             is_binary(workspace_id) and is_map(attrs) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.name_workspace", fn ->
+      Repo.locking_transaction(fn ->
+        turn = Arca.TurnStorage.held!(actor, turn_id, attrs)
+
+        workspace =
+          case held_row(actor, workspace_id) do
+            %Thread{kind: "workspace"} = workspace -> workspace
+            %Thread{} -> Repo.rollback(:not_a_workspace)
+            nil -> Repo.rollback(:not_found)
+          end
+
+        case held_row(actor, turn.thread_id) do
+          %Thread{kind: "daily"} -> :ok
+          %Thread{id: ^workspace_id} -> :ok
+          _other -> Repo.rollback(:not_addressable)
+        end
+
+        workspace
+        |> Ecto.Changeset.change(Map.take(attrs, [:canvas, :title]))
+        |> Repo.update!()
+      end)
+    end)
+    |> case do
+      {:ok, %Thread{} = named} ->
+        :telemetry.execute([:cyfr, :arca, :thread, :named], %{count: 1}, %{
+          instance: actor.instance,
+          athanor_id: athanor_id,
+          thread_id: named.id
+        })
+
+        {:ok, named}
+
+      other ->
+        other
+    end
+    |> Arca.Data.project()
+  end
+
+  def name_workspace(%Prima.Actor{}, _turn_id, _workspace_id, _attrs), do: {:error, :no_athanor}
+
   # ---------------------------------------------------------------------------
   # Child threads
   # ---------------------------------------------------------------------------
