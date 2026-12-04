@@ -1594,7 +1594,7 @@ type stackConfig struct {
 	state                    []string
 	storage                  string // local | s3
 	// hostState is the host's state's container path on S3 storage,
-	// <data path>/host, a part of the snapshot of its own (readHostState);
+	// <data path>/host, a part of the snapshot of its own (readFolder);
 	// empty on local storage, whose storage root holds it.
 	hostState string
 	// enterprise is a hosting machine's configuration: the cyfr service's
@@ -2963,11 +2963,7 @@ func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 	deadline := time.Now().Add(liveSlotsWindow)
 	for {
 		ctx, cancel := u.detached(composeRunTimeout)
-		args, err := u.offlineEval(ctx, liveSlotsExpr)
-		output := ""
-		if err == nil {
-			output, err = u.dockerOutput(ctx, args...)
-		}
+		output, err := u.offlineRead(ctx, liveSlotsExpr)
 		cancel()
 		if err != nil {
 			return "", nil, fmt.Errorf("The offline roster read failed (%v)", err)

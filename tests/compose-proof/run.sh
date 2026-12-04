@@ -2499,11 +2499,12 @@ assert created["status"] == "ready" and created["tool_names"] == ["hold"], creat
 # ---------------------------------------------------------------------------
 
 restore_case() {
-  local name barred_exit expr prefix snapshot container exit_code logs out restore_id
+  local name barred_exit expr prefix count snapshot container exit_code logs out restore_id
   name="$(barrier name)"
   barred_exit="$(barrier barred_exit)"
   expr="$(barrier declare_expr)"
   prefix="$(barrier declared_prefix)"
+  count="$(barrier count_prefix)"
   snapshot="/srv/cyfr/backups/20261018T000000Z"
 
   step "the stack stopped and its cyfr container removed, as cyfr restore leaves it before a part lands"
@@ -2537,11 +2538,12 @@ restore_case() {
   step "the declaration, as cyfr restore runs it: the bar set empty in a one-off cyfr container"
   out="$(compose run --rm --no-deps -T -e "$name=" cyfr bin/cyfr eval "$expr" 2>&1)" ||
     fail "the declaration failed: $(printf '%s\n' "$out" | tail -n 20)"
-  restore_id="$(printf '%s\n' "$out" | sed -n "s/^$prefix//p" | tail -n 1)"
+  restore_id="$(printf '%s\n' "$out" | sed -n "s/^$prefix[A-Za-z0-9_-]*://p" | tail -n 1)"
   case "$restore_id" in
     rst_?*) ;;
     *) fail "the declaration printed no restore id: $(printf '%s\n' "$out" | tail -n 20)" ;;
   esac
+  printf '%s\n' "$out" | grep -qx "${count}1" || fail "the declaration did not count its one CYFR: $(printf '%s\n' "$out" | tail -n 20)"
   ok "declared: $prefix$restore_id"
 }
 

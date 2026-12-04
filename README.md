@@ -1051,8 +1051,12 @@ and `docker-compose.yml`, and declares the restore before anything starts,
 in a one-off container that sets the bar empty for itself alone:
 
 ```sh
-docker compose run --rm --no-deps -T -e CYFR_RESTORE_INCOMPLETE= cyfr bin/cyfr eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())'
+docker compose run --rm --no-deps -T -e CYFR_RESTORE_INCOMPLETE= cyfr bin/cyfr eval 'Cyfr.Release.mark_restore()'
 ```
+
+It prints a line `CYFR_RESTORE_ID=<CYFR id>:<restore id>` for each CYFR it
+declared the restore in, then `CYFR_RESTORE_DECLARED=<count>`; a run that
+prints no count did not declare every CYFR, and is run again.
 
 and only then takes the bar out of `.env` and starts the stack
 (`--no-start` leaves it stopped). It runs as you, with no sudo, also on

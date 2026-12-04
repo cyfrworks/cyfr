@@ -845,6 +845,20 @@ func TestBackupOfAHostingMachineHoldsEveryCYFRAndTheHostsState(t *testing.T) {
 	}
 }
 
+// A hosting machine one of whose CYFRs' secrets do not read refuses its
+// backup before anything is snapshotted, in the release's own words.
+func TestBackupOfAHostingMachineSaysTheReleasesRefusal(t *testing.T) {
+	s := newHostingScenario(t, nil)
+	said := "The hosted CYFR bbbbbbbbbbbbbbbb's secrets at /app/data/cyfrs/bbbbbbbbbbbbbbbb/secrets do not read (keyring: x), so this machine's CYFRs cannot be listed for a backup, an update or a restore; nothing was changed. Put that folder back from a backup, or remove the CYFR with Enterprise.Hosting.Operator.remove(\"bbbbbbbbbbbbbbbb\") while the stack runs, then run this again."
+	s.answer("eval.out", "")
+	s.answer("eval.err", "** (RuntimeError) "+said+"\n")
+	s.answer("eval.exit", "1")
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), said) {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+}
+
 // A hosting machine's backup, as an ordinary one's, refuses while a server
 // outside the stack holds any CYFR's file, naming that CYFR, and takes no
 // snapshot.

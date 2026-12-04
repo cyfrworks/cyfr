@@ -816,8 +816,10 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	// The roster is this snapshot's parts and the link's region, which a
 	// server whose link has started holds too (TestBackupHoldsTheLinksRegion),
 	// and the host's state, which a snapshot of S3 storage holds where this
-	// one holds the storage root (TestBackupOnS3HoldsTheHostsState).
-	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", hostPart, "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}) {
+	// one holds the storage root (TestBackupOnS3HoldsTheHostsState), and a
+	// hosting machine's CYFRs, a part of its own on S3 storage
+	// (TestBackupOfAHostingMachineHoldsEveryCYFRAndTheHostsState).
+	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", hostPart, cyfrsPart, "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}) {
 		t.Errorf("snapshotParts %v is not the roster this snapshot was taken with", snapshotParts)
 	}
 	// The update names the root with its links resolved: macOS's temporary
