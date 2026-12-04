@@ -14,13 +14,15 @@ defmodule Aqua.Providers.Thread do
   are shown and never fetched, and a screenshot the same attempt of the
   turn took (`Aqua.Attachments.drafted/3`), copied into the post with
   the read threads it was taken with. The lineage the gate stamps names the
-  thread and the turn; no argument does.
+  thread and the turn; no argument does. The soul's post may name a card
+  of its thread by key (`card`), and its files then stand on that card
+  (`Arca.Cards.read/3`); a crew member's post names none.
 
   ## Recall
 
   `thread.search` and `thread.events` are the two a turn reads with, as
-  the person does at the door: a search finds past posts of the
-  athanor's daily and workspace threads by a plain substring of their
+  the person does at the door: a search finds past posts and card rows of
+  the athanor's daily and workspace threads by a plain substring of their
   text, case folded (`Arca.ThreadStorage.search/3`), and answers each as a pointer (its
   thread, the day or the title, the post, its `seq`, who wrote it, when,
   and 240 bytes around the match); `events` then reads that thread
@@ -479,7 +481,7 @@ defmodule Aqua.Providers.Thread do
               required: true,
               max: @query_max,
               description:
-                "search: the words to find in past posts of the daily and workspace threads, matched as written, case ignored (at most #{@query_max} bytes)"
+                "search: the words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most #{@query_max} bytes)"
             ),
             Arg.new("limit", :integer,
               min: 1,
@@ -575,6 +577,10 @@ defmodule Aqua.Providers.Thread do
               max: 64,
               description:
                 "post: the message_id a browser.screenshot of this turn answered; the post shows that picture"
+            ),
+            Arg.new("card", :string,
+              description:
+                "post: the key of a card of this thread the post is on, like C17; its files then stand on that card"
             )
           ],
           kind: :write,
@@ -629,6 +635,10 @@ defmodule Aqua.Providers.Thread do
               description:
                 "ask: a short title for the job, plain text on one line of at most #{Aqua.Crew.title_max()} characters, that a canvas shows for it; omit for none",
               max: Aqua.Crew.title_max()
+            ),
+            Arg.new("card", :string,
+              description:
+                "ask: the key of a card of this thread the job is on, like C17; the member reads its title and text as they are now, after the job"
             ),
             Arg.new("scrolls", {:array, Arg.new(nil, :string)},
               description:
@@ -1219,12 +1229,18 @@ defmodule Aqua.Providers.Thread do
          {:ok, links} <- links(args["links"]),
          :ok <- something(text, files ++ List.wrap(shot), links),
          {:ok, turn} <- calling(ctx, args),
+         {:ok, card_id} <- post_card(ctx, args, args["card"]),
          {:ok, drafted} <- drafted(ctx, turn, shot) do
       id = Prima.UUID7.generate_id("msg")
 
       with {:ok, refs} <- Aqua.Attachments.copy(ctx, turn.thread_id, id, files ++ drafted),
            {:ok, row} <-
-             Tape.post(ctx, turn, %{id: id, content: text, payload: posted(refs, links)}) do
+             Tape.post(ctx, turn, %{
+               id: id,
+               content: text,
+               payload: posted(refs, links),
+               card_id: card_id
+             }) do
         # Published: the draft's own bytes go, the post keeps its copy.
         drop_draft(ctx, turn, shot)
         {:ok, %{posted: row.id, thread: turn.thread_id, seq: row.seq, files: length(refs)}}
@@ -1267,6 +1283,22 @@ defmodule Aqua.Providers.Thread do
       {:ok, turn} -> {:ok, turn}
       {:error, :not_addressable} -> {:error, :not_in_a_turn}
       {:error, reason} -> {:error, post_refusal(reason)}
+    end
+  end
+
+  # The card a post is on, by its key as the turn's thread names it: a call
+  # of Aqua's own turn's alone, judged by the marks card.put is
+  # (`Aqua.Providers.Card.own_turn/2`), so a page's call and a reagent's
+  # through the turn name none.
+  defp post_card(_ctx, _args, nil), do: {:ok, nil}
+
+  defp post_card(ctx, args, key) when is_binary(key) do
+    with {:ok, turn} <- Aqua.Providers.Card.own_turn(ctx, args) do
+      case Arca.Cards.read(Sanctum.Context.actor(ctx), turn.thread_id, card: key, per_card: 0) do
+        {:ok, %{cards: [%{card: card}]}} -> {:ok, card.id}
+        {:error, :not_found} -> {:error, {:not_found, "card", key}}
+        {:error, _unread} -> {:error, {:unavailable, "Cards"}}
+      end
     end
   end
 

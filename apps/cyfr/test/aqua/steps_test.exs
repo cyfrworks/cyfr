@@ -72,6 +72,8 @@ defmodule Aqua.StepsTest do
     assert Steps.sentence("workspace", "open") == "Opened a workspace thread"
     assert Steps.sentence("workspace", "report") == "Reported back to the daily thread"
     assert Steps.sentence("thread", "post") == "Posted in the thread"
+    assert Steps.sentence("card", "put") == "Wrote cards"
+    assert Steps.sentence("card", "read") == "Read the cards"
     assert Steps.sentence("execution", "run") == "Ran a reagent"
     assert Steps.sentence("http", "post") == "Sent a request on the web"
     assert Steps.sentence("server:anything", "say_hello") == "Used a tool"

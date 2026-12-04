@@ -225,6 +225,74 @@ defmodule Compendium do
     end
   end
 
+  @doc """
+  Whether a frame's credential still stands on what it was minted under,
+  read now: the version `reference` names must still carry the release
+  digest `digest` (`inspect_entry/2`) and the grant it opens under must
+  still be at `revision` (`tincture_grant_revision/2`). Answers the
+  version's manifest, or the refusal: `forbidden` (`frame_moved`) for
+  another release, a version no longer installed or another grant
+  revision; `consent_required` while the tincture holds no grant that
+  covers the version; `unavailable` when either cannot be read. The one
+  comparison a frame's admission and the check of a canvas's acts
+  (`desktop_card/4`) make.
+  """
+  @spec tincture_frame_version(Context.t(), map(), String.t(), non_neg_integer()) ::
+          {:ok, map()} | {:error, Prima.Refusal.t()}
+  def tincture_frame_version(
+        %Context{} = ctx,
+        %{publisher: publisher, name: name, version: version},
+        digest,
+        revision
+      ) do
+    reference = Prima.EntryRef.build("t", publisher, name, version)
+
+    with {:ok, manifest} <- frame_release(ctx, reference, digest),
+         :ok <- frame_grant(ctx, reference, revision) do
+      {:ok, manifest}
+    end
+  end
+
+  defp frame_release(ctx, reference, digest) do
+    case inspect_entry(ctx, reference) do
+      {:ok, %{"release_digest" => ^digest} = row} -> {:ok, frame_manifest(row["manifest"])}
+      {:ok, _another_digest} -> {:error, frame_moved()}
+      {:error, {:not_found, _reference}} -> {:error, frame_moved()}
+      {:error, _unanswered} -> {:error, Prima.Refusal.classify(:unavailable)}
+    end
+  end
+
+  # A version that reads more than the grant names, or a tincture with no
+  # grant, waits for the person and reaches nothing.
+  defp frame_grant(ctx, reference, revision) do
+    case tincture_grant_revision(ctx, reference) do
+      {:ok, ^revision} -> :ok
+      {:ok, _another_revision} -> {:error, frame_moved()}
+      {:error, :ungranted} -> {:error, Prima.Refusal.classify(:consent_required)}
+      {:error, :unavailable} -> {:error, Prima.Refusal.classify(:unavailable)}
+      {:error, {:refused, reason}} -> {:error, Sanctum.Refusals.classify(reason)}
+    end
+  end
+
+  defp frame_manifest(manifest) when is_map(manifest), do: manifest
+
+  defp frame_manifest(manifest) when is_binary(manifest) do
+    case Jason.decode(manifest) do
+      {:ok, decoded} when is_map(decoded) -> decoded
+      _ -> %{}
+    end
+  end
+
+  defp frame_manifest(_manifest), do: %{}
+
+  defp frame_moved do
+    %Prima.Refusal{
+      class: :forbidden,
+      reason: :frame_moved,
+      message: "This tincture changed since its frame opened — open it again"
+    }
+  end
+
   # ---------------------------------------------------------------------------
   # Canvases (`Compendium.Canvas`)
   # ---------------------------------------------------------------------------
@@ -261,6 +329,21 @@ defmodule Compendium do
           {:ok, {:direct, Compendium.Desktop.call()} | {:asks, Compendium.Desktop.ask()}}
           | {:error, term()}
   defdelegate desktop_control(ctx, desktop, id, value), to: Compendium.Desktop, as: :control
+
+  @doc """
+  A canvas's send of acts on cards held to what its frame may send: its
+  thread, its credential's standing on the release and grant in
+  `standing`, its declared acts, the cards and choices its thread's stream
+  publishes now and each act's fields, or the refusal
+  (`Compendium.Desktop.card/4`). Nothing is run.
+  """
+  @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()], %{
+          required(:version_digest) => String.t(),
+          required(:grant_revision) => non_neg_integer(),
+          optional(atom()) => term()
+        }) ::
+          {:ok, [map()]} | {:error, term()}
+  defdelegate desktop_card(ctx, desktop, acts, standing), to: Compendium.Desktop, as: :card
 
   @doc """
   What a frame's request asks the person for, a grant of an installed

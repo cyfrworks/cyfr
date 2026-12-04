@@ -518,7 +518,11 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, %{credential: bearer, id: id}} =
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
 
-      assert {:ok, %{reference: @tincture}} = TinctureAuth.frame_binding(ctx, id)
+      # The row's thread, reference, and the release digest and grant
+      # revision it was minted under, which a canvas's send is held to.
+      assert TinctureAuth.frame_binding(ctx, id) ==
+               {:ok,
+                %{thread: nil, reference: @tincture, version_digest: @digest, grant_revision: 1}}
 
       end_session!(session)
 

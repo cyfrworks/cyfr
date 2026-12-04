@@ -23,13 +23,14 @@ defmodule Sanctum.Gate.CatalogThreadsTest do
     {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
 
-  test "exactly five catalogued reads declare the threads their answers carry" do
+  test "exactly six catalogued reads declare the threads their answers carry" do
     declared =
       for {_tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
           %Prima.Operation{threads: {_module, _function} = threads} = op <- operations,
           do: {"#{op.tool}.#{op.action}", threads}
 
     assert Enum.sort(declared) == [
+             {"card.read", {Aqua.Providers.Card, :read_threads}},
              {"execution.list", {Opus.Provider, :read_threads}},
              {"execution.logs", {Opus.Provider, :read_threads}},
              {"file.read", {Arca.Providers.Files, :read_threads}},
@@ -53,6 +54,27 @@ defmodule Sanctum.Gate.CatalogThreadsTest do
       assert Prima.Operation.read_threads(op, actor, {:ok, %{results: [], count: 0}}) == [],
              name
     end
+  end
+
+  test "a card read answers the threads of every row of the cards it answers, and none when " <>
+         "it names none",
+       %{actor: actor} do
+    op = operation("card.read")
+    view = %{key: "C1", title: "Book the hall"}
+
+    assert Prima.Operation.read_threads(
+             op,
+             actor,
+             {:ok, %{card: view, read_threads: ["thr_b", "thr_a"]}}
+           ) == ["thr_a", "thr_b"]
+
+    assert Prima.Operation.read_threads(
+             op,
+             actor,
+             {:ok, %{cards: [view], next: nil, read_threads: ["thr_a"]}}
+           ) == ["thr_a"]
+
+    assert Prima.Operation.read_threads(op, actor, {:ok, %{cards: [], next: nil}}) == []
   end
 
   test "a file read answers the threads its guest object holds, and none for any other file",

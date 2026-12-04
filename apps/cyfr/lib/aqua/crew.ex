@@ -175,9 +175,13 @@ defmodule Aqua.Crew do
   @doc """
   `crew.ask`: ask `args["member"]` to do `args["task"]` from the turn the
   lineage names (`args["thread_id"]`, `args["root_execution_id"]`), with
-  `args["title"]` (what a desktop shows for the job: trimmed, 1 to
+  `args["title"]` (what a canvas shows for the job: trimmed, 1 to
   `title_max/0` code points of plain text on one line, and none when
-  absent or blank), `args["scrolls"]` (the scrolls the member is to
+  absent or blank), `args["card"]` (the key of a card of the turn's
+  thread the job is on: the request names it, and keeps its title and
+  text as they read now, which the member reads after the job's words,
+  `Aqua.Reader.carried/2`, within the bound its scrolls are held to,
+  `within_bound/4`), `args["scrolls"]` (the scrolls the member is to
   follow, read now and kept in the request, `scrolls/3`) and
   `args["options"]` (the brain's options for the job, merged over the
   member's own) and `args["files"]` (true passes on every file of the
@@ -205,6 +209,8 @@ defmodule Aqua.Crew do
          {:ok, roster} <- Aqua.AgentConfig.roster(ctx),
          :ok <- Admission.request(thread, turn.agent, member, roster),
          :ok <- asker_ready(ctx, turn, roster, member),
+         {:ok, card} <- job_card(ctx, thread.id, args["card"]),
+         :ok <- within_bound(ctx.instance, scrolls, "crew.ask", card && card.as_read),
          {:ok, files} <- opening_files(ctx, turn, files?),
          {:ok, origin} <- Prima.Origin.from_wire(turn.origin),
          {:ok, %{message: row}} <-
@@ -215,9 +221,11 @@ defmodule Aqua.Crew do
                addressee: member,
                status: "pending",
                content: task,
+               card_id: card && card.id,
                payload:
                  %{"from_turn" => turn.id}
                  |> titled(title)
+                 |> with_card(card)
                  |> with_scrolls(scrolls)
                  |> with_files(files)
              },
@@ -499,6 +507,38 @@ defmodule Aqua.Crew do
   defp titled(payload, nil), do: payload
   defp titled(payload, title), do: Map.put(payload, "title", title)
 
+  # The card a job is on, by its key as the asking thread names it: its
+  # first row's id, which the request names, and its title and text as
+  # they read now, which the request keeps for the member to read.
+  defp job_card(_ctx, _thread_id, nil), do: {:ok, nil}
+
+  defp job_card(ctx, thread_id, key) when is_binary(key) do
+    case Arca.Cards.read(Context.actor(ctx), thread_id, card: key, per_card: 0) do
+      {:ok, %{cards: [%{card: card, key: named}]}} ->
+        {:ok,
+         %{
+           id: card.id,
+           as_read: %{
+             "key" => named,
+             "title" => card.fields["title"],
+             "text" => card.fields["text"] || ""
+           }
+         }}
+
+      {:error, :not_found} ->
+        {:error, {:not_found, "card", key}}
+
+      {:error, _unread} ->
+        {:error, {:unavailable, "Cards"}}
+    end
+  end
+
+  defp job_card(_ctx, _thread_id, _key),
+    do: {:error, {:invalid_argument, "crew.ask takes 'card' as a card's key"}}
+
+  defp with_card(payload, nil), do: payload
+  defp with_card(payload, %{as_read: as_read}), do: Map.put(payload, "card_as_read", as_read)
+
   @doc """
   The scrolls a job hands over, as the row that hands it keeps them: each
   of `names` read by name under the caller's actor (`Compendium.skill/2`),
@@ -567,25 +607,28 @@ defmodule Aqua.Crew do
   end
 
   @doc """
-  Whether `scrolls`, as a job's row keeps them, fit the bound one job
-  carries as a member reads them (`Aqua.Reader.scrolls/2`): measured on
-  what is rendered, each frame, delimiter and separator with it, the
-  stand-in no shorter than the mark it becomes (`Aqua.Reader.deliver/3`).
-  Past it, the refusal names `operation`, the bytes and the bound.
+  Whether `scrolls`, and the card `card_as_read` when one is given, as a
+  job's row keeps them, fit the bound one job carries as a member reads
+  them (`Aqua.Reader.carried/2`): measured on what is rendered, each
+  frame, delimiter and separator with it, the stand-in no shorter than
+  the mark it becomes (`Aqua.Reader.deliver/3`). Past it, the refusal
+  names `operation`, the bytes and the bound.
   """
-  @spec within_bound(Prima.Instance.t(), [map()], String.t()) ::
+  @spec within_bound(Prima.Instance.t(), [map()], String.t(), map() | nil) ::
           :ok | {:error, {:invalid_argument, String.t()}}
-  def within_bound(%Prima.Instance{} = instance, scrolls, operation) do
-    bytes = byte_size(Aqua.Reader.scrolls(scrolls, Aqua.Reader.token(instance)))
+  def within_bound(%Prima.Instance{} = instance, scrolls, operation, card_as_read \\ nil) do
+    carried = %{"scrolls" => scrolls, "card_as_read" => card_as_read}
+    bytes = byte_size(Aqua.Reader.carried(carried, Aqua.Reader.token(instance)))
 
     %{bytes: most} = Compendium.skill_bound()
+    named = if card_as_read, do: "the card and the scrolls", else: "the scrolls"
 
     if bytes <= most,
       do: :ok,
       else:
         {:error,
          {:invalid_argument,
-          "#{operation}: the scrolls named come to #{bytes} bytes as the member reads them, " <>
+          "#{operation}: #{named} named come to #{bytes} bytes as the member reads them, " <>
             "more than the #{most} one job carries"}}
   end
 
@@ -1290,8 +1333,9 @@ defmodule Aqua.Crew do
 
   # The delivered row names the request it carries, which the child
   # turn's reply answers, and the soul's turn it came from, whose read
-  # threads the member's turn reads with it; it carries the scrolls the
-  # request kept, which the member reads after the job (`Aqua.Reader`); it
+  # threads the member's turn reads with it; it carries the card and the
+  # scrolls the request kept, which the member reads after the job
+  # (`Aqua.Reader.carried/2`), never the card as it reads later; it
   # references the request's attachments, which stay stored under the
   # request's own row.
   defp delivered_payload(request) do
@@ -1305,6 +1349,7 @@ defmodule Aqua.Crew do
 
     from_turn
     |> Map.merge(%{"request_id" => request.id, "from_thread" => request.thread_id})
+    |> Map.merge(Map.take(payload, ["card_as_read"]))
     |> with_scrolls(List.wrap(payload["scrolls"]))
   end
 

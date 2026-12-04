@@ -17,6 +17,7 @@ const (
 	Browser            = "browser"
 	Build              = "build"
 	Canvas             = "canvas"
+	Card               = "card"
 	Confirmation       = "confirmation"
 	Decision           = "decision"
 	Door               = "door"
@@ -85,6 +86,7 @@ const (
 	CanvasRestore           = "restore"
 	CanvasVersions          = "versions"
 	CanvasWrite             = "write"
+	CardAct                 = "act"
 	ConfirmationCancel      = "cancel"
 	ConfirmationConfirm     = "confirm"
 	ConfirmationPending     = "pending"
@@ -317,6 +319,7 @@ var Actions = map[string][]string{
 	"browser":             {"status", "turn_off", "turn_on", "watch"},
 	"build":               {"compile", "status", "toolchains", "validate"},
 	"canvas":              {"activate", "catalog", "restore", "versions", "write"},
+	"card":                {"act"},
 	"confirmation":        {"cancel", "confirm", "pending", "request"},
 	"decision":            {"correlate", "get", "get_global", "list", "list_global"},
 	"door":                {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
@@ -909,6 +912,67 @@ func (args CanvasWriteArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CanvasWrite, fields: fields(args)})
+}
+
+// CardActArgs carries arguments for card.act.
+type CardActArgs struct {
+	// act: each an answer, a dismissal or a change of one card, in order
+	Acts []CardActArgsActsItem `json:"acts"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args CardActArgs) MarshalJSON() ([]byte, error) {
+	type fields CardActArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: CardAct, fields: fields(args)})
+}
+
+type CardActArgsActsItem struct {
+	// the card's id: its first row's
+	Card string `json:"card"`
+	Act  string `json:"act"`
+	// the person's own id for this act, so a retry answers the first and writes nothing
+	ClientId Field[string] `json:"client_id,omitzero"`
+	// answer: the value of the choice pressed, as the card gives it
+	Press Field[string] `json:"press,omitzero"`
+	// answer: the identity of the question answered, as the card gives it
+	Question Field[string] `json:"question,omitzero"`
+	// answer: the places of the choices picked, counted from 0
+	Picked Field[[]int] `json:"picked,omitzero"`
+	// answer: the person's own words
+	Words Field[string] `json:"words,omitzero"`
+	// change: the card's new title, text or params, each whole
+	Set Field[CardActArgsActsItemSet] `json:"set,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CardActArgsActsItem) UnmarshalJSON(data []byte) error {
+	type fields CardActArgsActsItem
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CardActArgsActsItem(value)
+	return nil
+}
+
+type CardActArgsActsItemSet struct {
+	Title  Field[string] `json:"title,omitzero"`
+	Text   Field[string] `json:"text,omitzero"`
+	Params Field[*any]   `json:"params,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CardActArgsActsItemSet) UnmarshalJSON(data []byte) error {
+	type fields CardActArgsActsItemSet
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CardActArgsActsItemSet(value)
+	return nil
 }
 
 // ConfirmationCancelArgs carries arguments for confirmation.cancel.
@@ -4945,7 +5009,7 @@ func (args ThreadRestartForConsentArgs) MarshalJSON() ([]byte, error) {
 
 // ThreadSearchArgs carries arguments for thread.search.
 type ThreadSearchArgs struct {
-	// search: the words to find in past posts of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
+	// search: the words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
 	Q string `json:"q"`
 	// search: how many posts to answer at most (default and ceiling 20)
 	Limit Field[int] `json:"limit,omitzero"`

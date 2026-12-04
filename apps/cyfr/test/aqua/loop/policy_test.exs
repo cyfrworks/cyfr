@@ -254,7 +254,7 @@ defmodule Aqua.Loop.PolicyTest do
       # The answer names one thread and no execution: the reads whose
       # declaration reads the answer's own ids carry it, every other none.
       assert for({name, ["thr_a"]} <- carried, do: name) |> Enum.sort() ==
-               ["file.read", "thread.events", "thread.search"]
+               ["card.read", "file.read", "thread.events", "thread.search"]
 
       assert for({name, [_ | _] = threads} <- carried, threads != ["thr_a"], do: name) == []
     end
