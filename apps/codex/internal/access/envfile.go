@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/release"
 )
 
 // composeKey is the first name, in byte order, of the COMPOSE_* settings
@@ -442,7 +443,8 @@ func checkEnv(data []byte) error {
 }
 
 // ReadProjectAlone is one reading of dir's .env from that file alone: its
-// values, the head they name and the server's private address. Unlike
+// values, the head they name and the server's private address, "" on a
+// hosting machine, which has none of its own (headOf). Unlike
 // ReadEnvValues and Engine.Head, which read as compose does under this
 // process's environment, no value is taken or interpolated from the
 // environment, so whoever started this process sets nothing of what is
@@ -464,6 +466,9 @@ func ReadProjectAlone(dir string) (map[string]string, Head, string, error) {
 	head, err := headOf(values)
 	if err != nil {
 		return nil, Head{}, "", refused.err(err)
+	}
+	if hosting, _ := release.Enterprise(values); hosting {
+		return values, head, "", nil
 	}
 	private, err := ResolveLink(values[link.PublicVar], head.Port)
 	if err != nil {
