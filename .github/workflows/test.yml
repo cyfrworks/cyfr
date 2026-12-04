@@ -1849,14 +1849,24 @@ jobs:
   # Each Compose proof case makes its own project, command line and
   # stand-in, so a group holds whole cases: a mode switch, an interrupted
   # operation and its recovery stay inside the case that makes them.
-  # A person's machine, the backends role's longest suite, in a job of its
+  # A person's machine, the backends role's longest suite, in jobs of its
   # own beside the Backends image's others, on the same image and the same
-  # preparation, run whole.
+  # preparation: the default run, which leaves out the cases vm.py's APART
+  # names, and a job running those by name, so every case of its CASES runs
+  # in one job (tests/ci-guards-test.sh holds it).
   locus-machine-image:
-    name: Backends image (a person's machine)
+    name: Backends image (a person's machine, ${{ matrix.title }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: locus-image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - title: its sessions
+            names: ''
+          - title: its measurements
+            names: measurements
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *backends-apparmor
@@ -1876,7 +1886,7 @@ jobs:
       # makes and one waits; and a session's churn prints the processor time
       # with and without free-page reporting from order 0.
       - name: A person's machine
-        run: python3 tests/locus-backends-image/vm.py cyfr-locus:backends
+        run: python3 tests/locus-backends-image/vm.py cyfr-locus:backends ${{ matrix.names }}
 
   app-image-suites:
     name: App image (${{ matrix.title }})
@@ -1898,9 +1908,9 @@ jobs:
             images: [app]
             cases: [modes, shutdown]
           - group: c
-            title: the Compose proof's bind and restore-identity cases
+            title: the Compose proof's bind, restore-identity and enterprise cases, and the enterprise image's proof and scan
             images: [app]
-            cases: [bind, restore-identity]
+            cases: [bind, restore-identity, enterprise]
     steps: &app-image-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
@@ -2087,6 +2097,42 @@ jobs:
         env:
           COMPOSE_PROOF_SKIP_BUILD: '1'
         run: tests/compose-proof/run.sh --case update-interrupt --locus-image cyfr-locus:backends
+
+      # The enterprise image (Dockerfile with the hosting application as its
+      # build context and CYFR_RELEASE=cyfr_enterprise), built here over the
+      # app image's layer cache, which it shares up to its own compile, and
+      # read beside the app image above (tests/release-boot/
+      # enterprise-image.sh): each image's label, contents and notices, and
+      # the enterprise image's bin/cyfr eval, start (healthy with no CYFR
+      # open) and rpc reaching cyfr_enterprise. Then the Compose proof's
+      # enterprise case runs a hosting machine on it, and it is scanned as
+      # the app image is.
+      - name: Build the enterprise image
+        if: contains(matrix.cases, 'enterprise')
+        uses: ./.github/actions/image-build
+        with:
+          image: enterprise
+          write: 'false'
+      - name: The enterprise image and the app image, read from the same tree
+        if: contains(matrix.cases, 'enterprise')
+        run: bash tests/release-boot/enterprise-image.sh cyfr-enterprise:push cyfr:push
+      - name: The Compose proof (enterprise)
+        if: contains(matrix.cases, 'enterprise')
+        env:
+          COMPOSE_PROOF_SKIP_BUILD: '1'
+          COMPOSE_PROOF_ENTERPRISE_IMAGE: cyfr-enterprise:push
+        run: tests/compose-proof/run.sh --case enterprise
+      - name: Scan the enterprise image
+        if: contains(matrix.cases, 'enterprise')
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.75.0
+          image-ref: cyfr-enterprise:push
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
 
       # The app image as this job loaded it, the one push-time build of it,
       # so a finding stops the commit that brought it in rather than a

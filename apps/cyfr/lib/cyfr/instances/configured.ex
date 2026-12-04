@@ -7,6 +7,7 @@ defmodule Cyfr.Instances.Configured do
   the one its environment describes (`Cyfr.RuntimeConfig.instance_description/0`).
 
     * `boot/0` and `held/0` answer that description.
+    * `ready?/0` is true while that CYFR has a live opening.
     * `acquire/1` answers its live opening on the loopback listener
       whatever the host, since that listener is the machine's own and its
       host decides nothing; on the tunnel while its link is on; and on the
@@ -28,6 +29,9 @@ defmodule Cyfr.Instances.Configured do
 
   @impl true
   def held, do: [Cyfr.RuntimeConfig.instance_description()]
+
+  @impl true
+  def ready?, do: Cyfr.Instances.open_instances() != []
 
   @impl true
   def acquire(%Route{} = route) do

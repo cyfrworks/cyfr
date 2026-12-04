@@ -31,13 +31,16 @@ type Target struct {
 // loopback listener's port, where the proxy listener is published when
 // .env has proxy, whether .env states whose forwarded headers the proxy
 // listener trusts, read by the boot's rule (TrustErr is the boot's
-// refusal of a stated trust no rule reads), and whether the link is on.
+// refusal of a stated trust no rule reads), whether the link is on, and
+// whether this is a hosting machine (CYFR_ENTERPRISE=on,
+// release.Enterprise), whose proxy needs no domain.
 type Current struct {
-	Port     int
-	Publish  string
-	Trusted  bool
-	TrustErr error
-	Link     bool
+	Port       int
+	Publish    string
+	Trusted    bool
+	TrustErr   error
+	Link       bool
+	Enterprise bool
 }
 
 // Join is a tailnet join's record: the machine's name and its stable node
@@ -125,7 +128,7 @@ func Options(kind string) []string {
 // it.
 func Kept(h Head, link string) Target {
 	t := Target{Browser: h.Browser, ACMEEmail: h.ACMEEmail, Publish: h.Publish, Link: link}
-	if h.Browser == BrowserDomain || h.Browser == BrowserProxy {
+	if (h.Browser == BrowserDomain || h.Browser == BrowserProxy) && h.PublicURL != "" {
 		t.Domain = h.Host
 	}
 	return t
@@ -135,6 +138,9 @@ func Kept(h Head, link string) Target {
 // tailnet, the join record, with the .env change that writes it. A domain
 // is read without case; every other input is taken as given. An input that
 // is not UTF-8 is refused first, by the name it would be written under.
+// Proxy with no domain is a hosting machine's alone: its head has host
+// localhost and no browser address of the machine's own, each request's
+// host choosing among its CYFRs; an ordinary machine refuses it.
 func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	if key := unreadableInput(t, join); key != "" {
 		return Derivation{}, refuse("access_setting_invalid", map[string]string{"key": key})
@@ -183,6 +189,11 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		}
 		h.Host, h.NodeID, h.PublicURL = join.Name, join.NodeID, "https://"+join.Name
 	case BrowserDomain, BrowserProxy:
+		if domain == "" && t.Browser == BrowserProxy && cur.Enterprise {
+			// A hosting machine's proxy: no browser address of its own.
+			h.Host = "localhost"
+			break
+		}
 		if domain == "" {
 			return Derivation{}, refuse("access_domain_host_invalid", map[string]string{"browser": t.Browser})
 		}
@@ -526,7 +537,7 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 		if browser == BrowserProxy {
 			valid = ProxyHost
 		}
-		if !valid(host) {
+		if !valid(host) && !addressless(browser, host, publicURL) {
 			payload := omitEmpty(map[string]string{"browser": browser, "host": host})
 			if name, ported := strings.CutSuffix(host, ":443"); browser == BrowserProxy && ported && PublicDomain(name) {
 				// The one fault is the default port written out.
@@ -538,7 +549,7 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 	switch {
 	case browser == BrowserNone && publicURL != "":
 		return Head{}, refuse("access_none_mismatch", map[string]string{"key": "CYFR_PUBLIC_URL", "value": publicURL})
-	case browser != BrowserNone && publicURL != "https://"+host:
+	case browser != BrowserNone && !addressless(browser, host, publicURL) && publicURL != "https://"+host:
 		return Head{}, refuse("access_public_url_mismatch", omitEmpty(map[string]string{"browser": browser, "expected": "https://" + host, "value": publicURL}))
 	case browser != BrowserDomain && email != "":
 		return Head{}, refuse("access_key_outside_browser", map[string]string{"key": "CADDY_ACME_EMAIL", "browser": browser, "needs": BrowserDomain})
@@ -569,6 +580,15 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 		Browser: browser, Host: host, NodeID: nodeID, PublicURL: publicURL, Port: p,
 		ACMEEmail: email, Publish: publish, Profiles: Profiles(browser, on),
 	}, nil
+}
+
+// addressless reports whether the settings are proxy with no browser
+// address of the machine's own: CYFR_HOST localhost and no
+// CYFR_PUBLIC_URL, the head a hosting machine's derivation writes. Both
+// releases boot it; the ordinary CYFR's description refuses it, as the
+// engine's head read does on an ordinary machine (headOf).
+func addressless(browser, host, publicURL string) bool {
+	return browser == BrowserProxy && host == "localhost" && publicURL == ""
 }
 
 // exposure is how far a kind reaches: public for a domain, whether

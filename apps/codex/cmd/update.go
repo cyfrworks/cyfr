@@ -161,7 +161,31 @@ var stopOrder = []string{"caddy", "tailscale", "cyfr", "locus", "locus-guard"}
 
 // managedRepositories are the repositories the release's manifest carries a
 // digest for, normalized as Docker normalizes a reference.
-var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
+var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrEnterprise, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
+
+// cyfrRepository is the repository a machine's cyfr lines run: the
+// enterprise image on a hosting machine (.env's CYFR_ENTERPRISE=on), the
+// ordinary image otherwise.
+func cyfrRepository(enterprise bool) string {
+	if enterprise {
+		return release.RepoCyfrEnterprise
+	}
+	return release.RepoCyfr
+}
+
+// enterpriseMachine reads whether the .env at path makes this a hosting
+// machine (release.Enterprise); a .env that is not there is an ordinary
+// machine's, and a value the setting does not take refuses.
+func enterpriseMachine(path string) (bool, error) {
+	if !fileExists(path) {
+		return false, nil
+	}
+	values, err := access.ReadEnvValues(path)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w; nothing was changed", path, engineFailure(err))
+	}
+	return release.Enterprise(values)
+}
 
 var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -278,7 +302,11 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if err := u.fetchManifest(); err != nil {
 		return err
 	}
-	plan, err := planCompose("docker-compose.yml", u.manifest, u.version)
+	enterprise, err := enterpriseMachine(".env")
+	if err != nil {
+		return err
+	}
+	plan, err := planCompose("docker-compose.yml", u.manifest, u.version, enterprise)
 	if err != nil {
 		return err
 	}
@@ -1053,11 +1081,14 @@ type composePlan struct {
 	// repository as written once (pinRelease).
 	release []byte
 	pulls   []string
+	// enterprise is a hosting machine's: its cyfr lines run the enterprise
+	// image (cyfrRepository).
+	enterprise bool
 }
 
 // planCompose reads the person's compose file and refuses one that lacks
 // the bundled stack (stackLacks) before any docker call.
-func planCompose(path string, m *release.Manifest, ver string) (*composePlan, error) {
+func planCompose(path string, m *release.Manifest, ver string, enterprise bool) (*composePlan, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cyfr update could not read %s (%v); nothing was changed. Run 'cyfr init --force' to regenerate it (.env is kept)", path, err)
@@ -1076,8 +1107,8 @@ func planCompose(path string, m *release.Manifest, ver string) (*composePlan, er
 	if lacks := stackLacks(services); len(lacks) > 0 {
 		return nil, fmt.Errorf("docker-compose.yml lacks the bundled stack's %s, so this project predates the stack; nothing was changed.\nRun 'cyfr init --force' to regenerate docker-compose.yml (.env is kept), then 'cyfr update' again.", strings.Join(lacks, " and "))
 	}
-	plan := &composePlan{path: path, original: data}
-	plan.managed, plan.overrides, _ = imageLines(services, m, ver)
+	plan := &composePlan{path: path, original: data, enterprise: enterprise}
+	plan.managed, plan.overrides, _ = imageLines(services, m, ver, enterprise)
 	return plan, nil
 }
 
@@ -1085,8 +1116,11 @@ func planCompose(path string, m *release.Manifest, ver string) (*composePlan, er
 // value the release pins it to, cyfr and cyfr-locus at the version and the
 // manifest's digest, the bundled Caddy and Tailscale at their own tags and
 // the digest; every other line an override; and the managed images to
-// pull, each repository as written once, by the manifest's digest.
-func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, overrides []imageLine, pulls []string) {
+// pull, each repository once, by the manifest's digest. A line naming the
+// ordinary or the enterprise cyfr image is pinned to the one the machine
+// runs (cyfrRepository), so a hosting machine's cyfr and link services run
+// the enterprise image and an ordinary machine's the ordinary one.
+func imageLines(services *yaml.Node, m *release.Manifest, ver string, enterprise bool) (managed, overrides []imageLine, pulls []string) {
 	for i := 0; i+1 < len(services.Content); i += 2 {
 		name, svc := services.Content[i].Value, services.Content[i+1]
 		node := serviceImage(svc, 0)
@@ -1104,7 +1138,11 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, 
 			overrides = append(overrides, line)
 			continue
 		}
-		want, _ := m.Digest(repo)
+		pinned := line.repository
+		if repo == release.RepoCyfr || repo == release.RepoCyfrEnterprise {
+			pinned = cyfrRepository(enterprise)
+		}
+		want, _ := m.Digest(normalizeRepository(pinned))
 		switch repo {
 		case release.RepoCaddy, release.RepoTailscale:
 			line.replacement = line.repository
@@ -1113,10 +1151,10 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, 
 			}
 			line.replacement += "@" + want
 		default:
-			line.replacement = line.repository + ":" + ver + "@" + want
+			line.replacement = pinned + ":" + ver + "@" + want
 		}
 		managed = append(managed, line)
-		if pull := line.repository + "@" + want; !slices.Contains(pulls, pull) {
+		if pull := pinned + "@" + want; !slices.Contains(pulls, pull) {
 			pulls = append(pulls, pull)
 		}
 	}
@@ -1126,7 +1164,7 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, 
 // pinRelease answers the release's docker-compose.yml with every managed
 // image line rewritten in place to the value imageLines pins it to, every
 // other byte as the release ships it, and the images to pull.
-func pinRelease(data []byte, m *release.Manifest, ver string) ([]byte, []string, error) {
+func pinRelease(data []byte, m *release.Manifest, ver string, enterprise bool) ([]byte, []string, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, nil, err
@@ -1138,7 +1176,7 @@ func pinRelease(data []byte, m *release.Manifest, ver string) ([]byte, []string,
 	if services == nil || services.Kind != yaml.MappingNode {
 		return nil, nil, errors.New("it has no services")
 	}
-	managed, _, pulls := imageLines(services, m, ver)
+	managed, _, pulls := imageLines(services, m, ver, enterprise)
 	type edit struct {
 		start, end int
 		text       string
@@ -1197,7 +1235,7 @@ func (p *composePlan) homeRelease() string {
 func sharedRelease(images iter.Seq2[string, string]) string {
 	found := ""
 	for repository, tag := range images {
-		if normalizeRepository(repository) != release.RepoCyfr {
+		if repo := normalizeRepository(repository); repo != release.RepoCyfr && repo != release.RepoCyfrEnterprise {
 			continue
 		}
 		if !release.IsVersion(tag) || found != "" && tag != found {
@@ -1556,10 +1594,23 @@ type stackConfig struct {
 	state                    []string
 	storage                  string // local | s3
 	// hostState is the host's state's container path on S3 storage,
-	// <data path>/host, a part of the snapshot of its own (readHostState);
+	// <data path>/host, a part of the snapshot of its own (readFolder);
 	// empty on local storage, whose storage root holds it.
 	hostState string
-	// keyring is the snapshot's keyring file, dotenv lines.
+	// enterprise is a hosting machine's configuration: .env's
+	// release.EnterpriseVar is `on` (enterpriseMachine), the one source of
+	// the machine's kind, which no container reads. Its CYFRs lie under the
+	// storage root, each its own file, keyring and storage (cyfrs/<id>/),
+	// so it has no single database (dbPath and dbReal are empty) and no
+	// keyring of its own (keyring is empty).
+	enterprise bool
+	// cyfrs is an enterprise machine's CYFRs' container path on S3
+	// storage, <data path>/cyfrs, each CYFR's file and secrets, a part of
+	// the snapshot of its own; empty elsewhere, where the storage root
+	// holds it or there is none.
+	cyfrs string
+	// keyring is the snapshot's keyring file, dotenv lines; empty on an
+	// enterprise machine.
 	keyring string
 	// kept is the Locus service's kept-homes mount, nil where the
 	// configuration runs no Locus service (snapshot_homes.go).
@@ -1762,14 +1813,19 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return err
 	}
-	dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-	if err != nil {
+	if c.enterprise, err = enterpriseMachine(".env"); err != nil {
 		return err
 	}
-	if _, ok := containerToHost(dbPath); !ok {
-		return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
+	if !c.enterprise {
+		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
+		if err != nil {
+			return err
+		}
+		if _, ok := containerToHost(dbPath); !ok {
+			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
+		}
+		c.dbPath = dbPath
 	}
-	c.dbPath = dbPath
 	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
 	case "", "local":
 		c.storage = "local"
@@ -1791,6 +1847,12 @@ func (u *updater) readConfig() error {
 		if _, ok := containerToHost(c.hostState); !ok {
 			return fmt.Errorf("The host's state %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", c.hostState, u.command)
 		}
+		if c.enterprise {
+			c.cyfrs = path.Join(dataPath, cyfrsPart)
+			if _, ok := containerToHost(c.cyfrs); !ok {
+				return fmt.Errorf("The CYFRs' folder %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", c.cyfrs, u.command)
+			}
+		}
 	default:
 		return fmt.Errorf("CYFR_STORAGE=%s is neither local nor s3; nothing was changed", storage)
 	}
@@ -1799,19 +1861,23 @@ func (u *updater) readConfig() error {
 	// access.ReadEnvValues reads the value back exactly. The keyring is
 	// the one key to a CYFR's data: nothing derives it, and no other
 	// setting stands in for it.
-	ring := cyfr.Environment[keyringVar]
-	if ring == nil || strings.TrimSpace(*ring) == "" {
-		return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, keyringVar, u.command)
+	// An enterprise machine's CYFRs each keep their keyring in their own
+	// secrets folder, under the storage root, and have their own ids.
+	if !c.enterprise {
+		ring := cyfr.Environment[keyringVar]
+		if ring == nil || strings.TrimSpace(*ring) == "" {
+			return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, keyringVar, u.command)
+		}
+		keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
+		if err != nil {
+			return engineFailure(err)
+		}
+		c.keyring = string(keyringText)
 	}
-	keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
-	if err != nil {
-		return engineFailure(err)
-	}
-	c.keyring = string(keyringText)
 	// The CYFR's id, which init mints into a new .env alone: the release
 	// an update starts refuses its boot without it, so the update refuses
 	// before anything stops. A backup starts no other release.
-	if u.command == "update" && env(instanceIDVar) == "" {
+	if u.command == "update" && !c.enterprise && env(instanceIDVar) == "" {
 		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; nothing was changed. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, instanceIDVar)
 	}
 	if f, err := os.Open(".env"); err != nil {
@@ -1832,6 +1898,11 @@ func (u *updater) readConfig() error {
 // keyringVar is the setting holding the keys to a CYFR's data, which the
 // snapshot's keyring file carries.
 const keyringVar = "CYFR_CRYPTO_KEYRING"
+
+// cyfrsPart is an enterprise machine's CYFRs' folder under the storage
+// root, cyfrs/<id>/ each, and on S3 storage the snapshot's part that
+// copies it (stackConfig.cyfrs).
+const cyfrsPart = "cyfrs"
 
 // s3OutsideSnapshot is the stated limit of a snapshot of a cell whose store
 // is S3.
@@ -1968,7 +2039,7 @@ func (u *updater) fetchScaffold() error {
 	if !ok {
 		return fmt.Errorf("Release %s's scaffold carries no docker-compose.yml; the running stack was not touched, and %s", u.version, u.composeAsRead())
 	}
-	pinned, pulls, err := pinRelease(compose, u.manifest, u.version)
+	pinned, pulls, err := pinRelease(compose, u.manifest, u.version, u.compose.enterprise)
 	if err != nil {
 		return fmt.Errorf("Release %s's docker-compose.yml could not be pinned to its manifest (%v); the running stack was not touched, and %s", u.version, err, u.composeAsRead())
 	}
@@ -2619,8 +2690,10 @@ func shortFingerprint(fingerprint string) string {
 	return fingerprint
 }
 
-// rosterSlot is one live slot as the roster and the offline read answer it.
+// rosterSlot is one live slot as the roster and the offline read answer it:
+// Instance is the CYFR whose file it holds (Cyfr.Release.holders/0).
 type rosterSlot struct {
+	Instance   string  `json:"instance"`
 	Node       string  `json:"node"`
 	Owner      *string `json:"owner"`
 	Release    string  `json:"release"`
@@ -2891,11 +2964,7 @@ func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 	deadline := time.Now().Add(liveSlotsWindow)
 	for {
 		ctx, cancel := u.detached(composeRunTimeout)
-		args, err := u.offlineEval(ctx, liveSlotsExpr)
-		output := ""
-		if err == nil {
-			output, err = u.dockerOutput(ctx, args...)
-		}
+		output, err := u.offlineRead(ctx, liveSlotsExpr)
 		cancel()
 		if err != nil {
 			return "", nil, fmt.Errorf("The offline roster read failed (%v)", err)
@@ -2921,11 +2990,12 @@ func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 	}
 }
 
-// slotNames names live slots, each by its node and release.
+// slotNames names live slots, each by its CYFR, its holder's node and
+// its release.
 func slotNames(slots []rosterSlot) string {
 	var nodes []string
 	for _, slot := range slots {
-		nodes = append(nodes, fmt.Sprintf("%s (release %s)", slot.Node, slot.Release))
+		nodes = append(nodes, fmt.Sprintf("CYFR %s (held by %s, release %s)", slot.Instance, slot.Node, slot.Release))
 	}
 	return strings.Join(nodes, ", ")
 }

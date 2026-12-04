@@ -1,7 +1,22 @@
 # syntax=docker/dockerfile:1.7-labs
 # (parser directive above must be the first line; needed for COPY --parents)
 
-# ---- The release build ----
+# The release this image carries: cyfr, the ordinary one (the default), or
+# cyfr_enterprise, the hosting application's. It chooses the stage the
+# release is built in and the image's licence label, at the last stage;
+# any other value names no stage and fails the build.
+ARG CYFR_RELEASE=cyfr
+
+# ---- The hosting application's source ----
+# Empty: `.dockerignore` keeps apps/enterprise (FSL-1.1-Apache-2.0) out of
+# the build context. The enterprise build passes `--build-context
+# enterprise=apps/enterprise`, which takes this stage's place; without it
+# the stage is empty and builder-cyfr_enterprise says the context is
+# missing, where no stage would make it a pull of an image named
+# enterprise.
+FROM scratch AS enterprise
+
+# ---- What both releases build on ----
 FROM hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005@sha256:fd5f8520b3836b8b1e5d5e6dd890d1fda394e4e378bbc0cbc67cd618f321e29b AS builder
 
 RUN apt-get update && apt-get install -y \
@@ -61,8 +76,33 @@ COPY apps/ apps/
 COPY reagent-guide.md tincture-guide.md integration-guide.md ./
 COPY wit/ wit/
 
-# Full compile + build assets + release
+# The licence notices, which cyfr_enterprise's assembly lays beside it
+# (mix.exs `licence_notices/1`).
+COPY LICENSE FAIR_SOURCE.md ./
+COPY LICENSES/ LICENSES/
+
+# ---- Each release: compile, build the assets, assemble ----
+# The ordinary release, from the tree alone.
+FROM builder AS builder-cyfr
 RUN mix compile && mix assets.deploy && mix release cyfr
+
+# The hosting application's release, with the hosting application from the
+# enterprise context alone. Its bin/cyfr is a link to the release's own
+# script, which resolves its link, so every `bin/cyfr` command reaches
+# cyfr_enterprise.
+FROM builder AS builder-cyfr_enterprise
+COPY --from=enterprise / apps/enterprise/
+RUN [ -f apps/enterprise/mix.exs ] || { echo "CYFR_RELEASE=cyfr_enterprise needs the hosting application: --build-context enterprise=apps/enterprise" >&2; exit 1; } \
+    && mix compile && mix assets.deploy && mix release cyfr_enterprise \
+    && ln -s cyfr_enterprise _build/prod/rel/cyfr_enterprise/bin/cyfr
+
+# The release CYFR_RELEASE names. The ordinary build reaches no instruction
+# that reads the enterprise stage, and must not: BuildKit keys a copy from
+# an empty scratch stage and the same copy from a named context alike, so
+# on a builder that built the enterprise image a copy from that stage in
+# the ordinary build would take the enterprise build's cached layer, the
+# hosting application's files with it.
+FROM builder-${CYFR_RELEASE} AS release
 
 # ---- The runtime ----
 # Runtime libraries, locales and service user. Build toolchains are provided
@@ -110,13 +150,13 @@ ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
 LABEL org.opencontainers.image.source="https://github.com/cyfrworks/cyfr"
-LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 ENV ELIXIR_ERL_OPTIONS="+fnu"
 
 WORKDIR /app
 
-COPY --from=builder /app/_build/prod/rel/cyfr ./
+ARG CYFR_RELEASE
+COPY --from=release /app/_build/prod/rel/${CYFR_RELEASE} ./
 COPY --from=builder /opt/wasm-tools/wasm-tools /usr/local/bin/wasm-tools
 COPY --from=builder /opt/cosign/cosign /usr/local/bin/cosign
 # The link service, which docker-compose.yml's link service runs from this
@@ -178,8 +218,10 @@ ARG CYFR_HOST_API_PORT=4300
 # The endpoint, and the host API the execution workers reach.
 EXPOSE ${CYFR_PORT} ${CYFR_HOST_API_PORT}
 
-# Readiness, not liveness: /api/health/ready answers 503 until the DB,
-# cache and registries are actually up; start-period covers boot
+# Readiness, not liveness: /api/health/ready on the loopback listener
+# answers 503 until the machine is ready (the ordinary release's one CYFR
+# open, the hosting release's index loaded) and every open CYFR's
+# database, cache and registries are up; start-period covers boot
 # migrations. The probe asks the loopback listener at the address it binds
 # (CYFR_BIND_ADDRESS: compose fixes cyfr's address on its default network,
 # and a bare install binds 127.0.0.1, the default), an IPv6 one in
@@ -190,3 +232,12 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=3 \
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["/app/bin/cyfr", "start"]
+
+# ---- The image, labelled by the licences of the code it carries ----
+FROM runner AS final-cyfr
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+
+FROM runner AS final-cyfr_enterprise
+LABEL org.opencontainers.image.licenses="Apache-2.0 AND FSL-1.1-Apache-2.0"
+
+FROM final-${CYFR_RELEASE}

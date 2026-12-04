@@ -334,8 +334,9 @@ func (r *restorer) writeHomes() error {
 // checkRoom refuses, before anything stops, a snapshot the disk that holds
 // backups/ has not the room for: every part it reads through the stack,
 // the folders programs keep, the storage root, the SQLite database with
-// its WAL and, on S3 storage, the host's state, each as many bytes as it
-// takes on its own disk (du), and a twentieth more for the archives' own
+// its WAL and, on S3 storage, the host's state and a hosting machine's
+// CYFRs (a hosting machine has no database of its own), each as many
+// bytes as it takes on its own disk (du), and a twentieth more for the archives' own
 // records and the few kilobytes of the parts written from the host's own
 // files (the scaffold, the keyring, .env and the compose file). A part
 // that is not there measures nothing: du names it and still prints its
@@ -368,11 +369,14 @@ func (u *updater) checkRoom() error {
 	if c.storage == "local" {
 		measure("the storage root", false, c.dataPath)
 	}
-	if c.storage != "local" || !underPath(c.dbReal, c.dataPath) {
+	if !c.enterprise && (c.storage != "local" || !underPath(c.dbReal, c.dataPath)) {
 		measure("the database", false, c.dbReal, c.dbReal+"-wal")
 	}
 	if c.hostState != "" {
 		measure("the host's state", false, c.hostState)
+	}
+	if c.cyfrs != "" {
+		measure("the CYFRs", false, c.cyfrs)
 	}
 	if !measured {
 		return nil

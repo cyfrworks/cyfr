@@ -333,7 +333,7 @@ func TestRestoreLoadsTheProfileBeforeItStarts(t *testing.T) {
 	appArmorOn(t)
 	askTerminal = func() bool { return false }
 	_, err := r.restore(true)
-	want := notLoaded("cyfr up") + "\nEvery part is back and the restore " + testRestored + " is declared, and the stack is left stopped"
+	want := notLoaded("cyfr up") + "\nEvery part is back and the restore " + testDeclared + " is declared, and the stack is left stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restore answered %v, want %q", err, want)
 	}

@@ -26,8 +26,9 @@
 #            not there, which it does not make. Through the same cold eval,
 #            with no application of CYFR's started, on a file of its own:
 #            `holders/0` answers none for no file, `migrate/0` makes it,
-#            `mark_restore/0` declares a restore in it, whose marker that
-#            file then holds, and leaves no holder, `cipher_audit/0` reads
+#            `mark_restore/0` declares a restore in it, printing that
+#            file's CYFR and the restore whose marker the file then holds
+#            and their count, and leaves no holder, `cipher_audit/0` reads
 #            it and `rotate_cipher_keys/0`, as README runs it, re-seals it
 #            and leaves no holder. The schema fingerprint `cyfr update` reads
 #            before it stops anything, by the expression it runs, answers the
@@ -85,7 +86,8 @@
 #
 #   marked restore  the same copy, stopped and declared restored as
 #            `cyfr restore` declares one (`bin/cyfr eval` of
-#            `Cyfr.Release.mark_restore/0`), then booted: the boot consumes
+#            `Cyfr.Release.mark_restore/0`, its one CYFR's line and the
+#            count 1), then booted: the boot consumes
 #            the marker before its gate opens, so the pre-backup session is
 #            refused, the person's vault entry answers `entry_unavailable`
 #            to a host-side read, and the tincture's profile needs consent.
@@ -454,10 +456,10 @@ cold="$(cell_cyfr "$CELL" CYFR_DATABASE_PATH="$MADE" eval '
 [] = Cyfr.Release.holders()
 :ok = Cyfr.Release.migrate()
 [] = Cyfr.Release.holders()
-restore_id = Cyfr.Release.mark_restore()
+:ok = Cyfr.Release.mark_restore()
 [] = Cyfr.Release.holders()
 # The marker is in the file made, read on a repo of its own.
-{:ok, ^restore_id} =
+{:ok, restore_id} =
   Arca.Instance.on_own_repo(System.fetch_env!("CYFR_DATABASE_PATH"), fn _repo ->
     Arca.ServerMetaStorage.get("restore_pending")
   end)
@@ -467,8 +469,11 @@ restore_id = Cyfr.Release.mark_restore()
 [] = Cyfr.Release.holders()
 started = Enum.map(Application.started_applications(), &elem(&1, 0))
 [] = Enum.filter(started, &(&1 in [:prima, :arca, :sanctum, :cyfr]))
-IO.puts("COLD_RESTORE_ID=" <> restore_id)' | sed -n 's/^COLD_RESTORE_ID=//p')"
+IO.puts("COLD_RESTORE_ID=" <> restore_id)')"
+declared="$(printf '%s\n' "$cold" | sed -n 's/^CYFR_RESTORE_ID=[A-Za-z0-9_-]*://p')"
+cold="$(printf '%s\n' "$cold" | sed -n 's/^COLD_RESTORE_ID=//p')"
 [[ "$cold" =~ ^rst_ ]] || fail "the cold eval's maintenance did not run through: ${cold:-no answer}"
+[ "$declared" = "$cold" ] || fail "mark_restore/0 printed ${declared:-no declaration}, the file holds $cold"
 [ -f "$MADE" ] || fail "migrate/0 made no file at $MADE"
 echo "made, marked ($cold, read back from $MADE), audited and re-sealed $MADE with no CYFR application started"
 
@@ -791,11 +796,17 @@ mcp_status() {
 }
 
 step "the copy, stopped, declared restored as cyfr restore declares one"
-marked="$(cell_cyfr "$COPY" eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())' |
-  sed -n 's/^CYFR_RESTORE_ID=//p')"
+# The restore id of the copy's one CYFR, read from the declaration's lines
+# (tests/fixtures/restore_barrier.json): its one line and the count 1.
+declare_copy() {
+  local out
+  out="$(cell_cyfr "$COPY" eval 'Cyfr.Release.mark_restore()')" || fail "mark_restore/0 failed: $out"
+  printf '%s\n' "$out" | grep -qx 'CYFR_RESTORE_DECLARED=1' || fail "mark_restore/0 did not count one CYFR: $out"
+  printf '%s\n' "$out" | sed -n 's/^CYFR_RESTORE_ID=[A-Za-z0-9_-]*:\(rst_[A-Za-z0-9_-]*\)$/\1/p'
+}
+marked="$(declare_copy)"
 [ -n "$marked" ] || fail "mark_restore/0 printed no restore id"
-again="$(cell_cyfr "$COPY" eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())' |
-  sed -n 's/^CYFR_RESTORE_ID=//p')"
+again="$(declare_copy)"
 [ "$again" = "$marked" ] || fail "a second mark declared another restore: $again, not $marked"
 echo "declared restore $marked"
 

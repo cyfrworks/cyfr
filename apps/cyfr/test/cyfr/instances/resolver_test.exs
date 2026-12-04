@@ -17,6 +17,9 @@ defmodule Cyfr.Instances.ResolverTest do
     def held, do: []
 
     @impl true
+    def ready?, do: false
+
+    @impl true
     def acquire(%Route{host: "known"}),
       do: {:ok, %Prima.Instance{id: "aaaaaaaaaaaaaaaa", activation: String.duplicate("b", 26)}}
 
@@ -26,6 +29,13 @@ defmodule Cyfr.Instances.ResolverTest do
   defmodule NoAcquire do
     def boot, do: []
     def held, do: []
+    def ready?, do: true
+  end
+
+  defmodule NoReady do
+    def boot, do: []
+    def held, do: []
+    def acquire(_route), do: {:error, :unknown}
   end
 
   setup do
@@ -55,11 +65,14 @@ defmodule Cyfr.Instances.ResolverTest do
     assert {:ok, %Prima.Instance{}} = Resolver.acquire(Route.new(:proxy, "KNOWN:443"))
     assert {:error, :unknown} = Resolver.acquire(Route.new(:proxy, "other"))
     assert Resolver.boot() == []
+    refute Resolver.ready?()
   end
 
-  test "a module without the three callbacks is refused at install" do
-    assert_raise ArgumentError, ~r/boot\/0, held\/0 and acquire\/1/, fn ->
-      Resolver.install!(NoAcquire)
+  test "a module without the four callbacks is refused at install" do
+    for module <- [NoAcquire, NoReady] do
+      assert_raise ArgumentError, ~r/boot\/0, held\/0, acquire\/1 and ready\?\/0/, fn ->
+        Resolver.install!(module)
+      end
     end
 
     assert_raise Resolver.NotInstalledError, fn -> Resolver.impl!() end

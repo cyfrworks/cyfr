@@ -165,7 +165,8 @@ Prerequisites: harness.py's, /dev/kvm and /dev/net/tun on the host, and
 the public network for the routes case's reaching steps, which are
 skipped, each with its reason, under CYFR_TEST_OFFLINE=1. Usage:
 tests/locus-backends-image/vm.py IMAGE [CASE]...: with no CASE every case
-but replay, the guest checks first; with CASEs those alone, in order.
+but replay and measurements, which a job of its own names, the guest checks
+first; with CASEs those alone, in order.
 """
 
 import hashlib
@@ -1446,6 +1447,16 @@ def removal_in_vm(image):
         stack.down()
 
 
+def started_again(stack, restarts):
+    """Whether the Locus container runs a life after its `restarts`th. Docker says a container waiting to restart is
+    running too; its status alone says it runs again. A restart Docker could not start leaves the container exited,
+    its error said, and is never tried again: the suite fails at once with that error."""
+    info = stack.inspect(stack.container)
+    if info["State"]["Error"]:
+        sys.exit(f"FAIL: the Locus container did not start again: {info['State']['Error']}")
+    return info["RestartCount"] > restarts and info["State"]["Status"] == "running"
+
+
 def guard_lost_at_start(image):
     """The guard killed during a session's start ends the VM, which the keeper says before it says it ends with its
     role's route; the start is refused or its connection cut, and once the container is started again behind the
@@ -1491,10 +1502,7 @@ def guard_lost_at_start(image):
                or result.get("open") in refusals,
                "the start under way is refused 503 guard_unavailable or unavailable, or its connection is cut", result)
 
-        def again():
-            info = stack.inspect(stack.container)
-            return info["RestartCount"] > restarts and info["State"]["Running"]
-        eventually(again, "the Locus container to start again", timeout_s=120)
+        eventually(lambda: started_again(stack, restarts), "the Locus container to start again", timeout_s=120)
         # The guard's container starts again too, its port published once it does.
         eventually(lambda: stack.compose("port", GUARD, str(PORT), check=False).stdout.strip(),
                    "the guard's port to be published again", timeout_s=120)
@@ -1550,10 +1558,7 @@ def keeper_lost(image):
         restarts = stack.inspect(stack.container)["RestartCount"]
         run("docker", "exec", "-u", "0", stack.container, "kill", "-KILL", str(keepers[0]), check=False)
 
-        def again():
-            info = stack.inspect(stack.container)
-            return info["RestartCount"] > restarts and info["State"]["Running"]
-        eventually(again, "the Locus container to start again", timeout_s=60)
+        eventually(lambda: started_again(stack, restarts), "the Locus container to start again", timeout_s=60)
         stack.published()
         # The keeper is the one child of the container's PID 1, docker-init (docker-compose.yml's `init: true`), which
         # exits as its child does: the kernel then ends the container's PID namespace and every VMM in it, as the
@@ -1833,11 +1838,14 @@ def measurements(image):
         stack.down()
 
 
-# A person's sessions in their VM, every run's, in order; then the cases a run names alone, no default run's.
+# A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
          cache_given_back, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
          measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}
+# The cases of CASES a job of their own runs by name, beside the default run, which leaves them out: test.yml's
+# locus-machine-image runs each case of CASES in one of its jobs (tests/ci-guards-test.sh holds it).
+APART = (measurements,)
 
 
 def main():
@@ -1942,7 +1950,7 @@ def main():
             run("docker", "volume", "rm", "--force", volume, check=False)
     print("ok: a person's machine boots from the image's programs, as the keeper makes them", flush=True)
 
-    for case in CASES:
+    for case in (case for case in CASES if case not in APART):
         print(f"== {case.__name__}: {case.__doc__.split(chr(10))[0]}", flush=True)
         case(image)
     print("PASS: a person's machine boots from the image's programs, and a person's sessions run in their own VM")

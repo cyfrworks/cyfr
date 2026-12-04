@@ -5,14 +5,17 @@
 # The tag pipeline's graph: .github/workflows/release.yml publishes nothing
 # unless all six verification workflows passed and the tag names the
 # version apps/prima/mix.exs declares, can neither be cancelled nor let a
-# failure pass, builds both images for both platforms with the scan reading
+# failure pass, builds the three images for both platforms (the
+# enterprise image from the Dockerfile with the hosting application as its
+# build context and CYFR_RELEASE, the others with neither) with the scan reading
 # the loaded image and each image's upgrade layer keyed on the archive's
 # key (scripts/apt-key.sh, APT_REFRESH in both Dockerfiles), boots each loaded image on its
 # platform's runner before its digest is uploaded, merges each image's two digests
 # by exact name, attests the merge's printed digest and hands it to the
 # CLI release, which pins the scaffold's compose to the merged digests,
 # writes release.json with the schema fingerprint its merged cyfr image
-# answers, checks it and signs it before GoReleaser attaches both, has every
+# answers and its merged enterprise image answers the same, checks it and
+# signs it before GoReleaser attaches both, has every
 # command line binary checked before it is archived
 # (scripts/ci/release-binary-check.sh), builds, installs and smokes the
 # CYFR app's five installers on each system's and architecture's own
@@ -163,7 +166,18 @@ HOMEBREW = "Publish Homebrew cask to tap"
 IGNORED = re.compile(r"\|\|\s*(true|:)(?=\s|;|\)|$)", re.MULTILINE)
 # The CLI release's permissions, which it may narrow and never widen.
 RELEASE_PERMISSIONS = {"contents": "write", "id-token": "write", "attestations": "write"}
-IMAGES = {"cyfr": "Dockerfile", "cyfr-locus": "Dockerfile.locus"}
+IMAGES = {"cyfr": "Dockerfile", "cyfr-enterprise": "Dockerfile", "cyfr-locus": "Dockerfile.locus"}
+# The enterprise image alone is given the hosting application, as the
+# build context the Dockerfile's empty `enterprise` stage stands for, and
+# the release that carries it; every other row names neither.
+ENTERPRISE_ROW = {"contexts": "enterprise=apps/enterprise", "release": "cyfr_enterprise"}
+BUILD_CONTEXTS = "${{ matrix.contexts }}"
+# The build argument's second line, CYFR_RELEASE where the row names one:
+# in release.yml from the matrix, in the image-build action for its
+# enterprise image.
+RELEASE_ARG = "${{ matrix.release && format('CYFR_RELEASE={0}', matrix.release) || '' }}"
+ACTION_RELEASE_ARG = "${{ inputs.image == 'enterprise' && 'CYFR_RELEASE=cyfr_enterprise' || '' }}"
+ACTION_CONTEXTS = "${{ inputs.image == 'enterprise' && 'enterprise=apps/enterprise' || '' }}"
 PUSH_BY_DIGEST = (
     "type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},"
     "push-by-digest=true,name-canonical=true,push=true"
@@ -210,6 +224,7 @@ MERGED_UPLOAD = {
 }
 MERGED_DOWNLOADS = {
     "merged-cyfr": "${{ runner.temp }}/merged/cyfr",
+    "merged-cyfr-enterprise": "${{ runner.temp }}/merged/cyfr-enterprise",
     "merged-cyfr-locus": "${{ runner.temp }}/merged/cyfr-locus",
 }
 # The CLI release's manifest steps, in this order: the scaffold pinned to
@@ -234,6 +249,23 @@ SCHEMA_READ = (
 )
 SCHEMA_ARG = '--arg schema "$schema" \\'
 SCHEMA_KEY = "schema_fingerprint: $schema}"
+# The enterprise image's digest, the fingerprint it answers by that
+# digest, which must be the cyfr image's before anything is written, and
+# its key in release.json.
+ENTERPRISE_DIGEST = 'enterprise=$(cat "$RUNNER_TEMP/merged/cyfr-enterprise/digest")'
+HOSTED_READ = (
+    """hosted=$(CYFR_SECRET_KEY_BASE=$(openssl rand -hex 48) docker run --rm -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE """
+    """"ghcr.io/cyfrworks/cyfr-enterprise@$enterprise" bin/cyfr eval 'IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current())' """
+    """| sed -n 's/^CYFR_SCHEMA=//p')"""
+)
+HOSTED_REFUSAL = [
+    'if [ -z "$schema" ] || [ "$hosted" != "$schema" ]; then',
+    "echo \"::error::the enterprise image's schema fingerprint '$hosted' is not the cyfr image's '$schema'\"",
+    "exit 1",
+    "fi",
+]
+ENTERPRISE_ARG = '--arg enterprise "$enterprise" \\'
+ENTERPRISE_KEY = "cyfr_enterprise: $enterprise,"
 VALIDATE_RUN = (
     'python3 -I tests/ci-release-graph.py --manifest "$RUNNER_TEMP/release/release.json" '
     '--version "$GITHUB_REF_NAME" --scaffold apps/codex/cyfr-scaffold.tar.gz'
@@ -420,6 +452,12 @@ def check_build(wf):
     rows = {r["image"]: r.get("file") for r in matrix.get("include", []) if "image" in r}
     if rows != IMAGES:
         return f"the build matrix files are {rows}", name
+    for row in matrix.get("include", []):
+        if "image" in row:
+            want = ENTERPRISE_ROW if row["image"] == "cyfr-enterprise" else {}
+            got = {k: row[k] for k in ("contexts", "release") if k in row}
+            if got != want:
+                return f"the build matrix's {row['image']} row is given {got}, not {want}", name
     if strategy.get("fail-fast") is False:
         return "one failed build does not stop the others", name
 
@@ -438,9 +476,11 @@ def check_build(wf):
     )
     if reason:
         return reason, name
-    reason = check_apt_refresh(job, inputs)
+    reason = check_apt_refresh(job, inputs, RELEASE_ARG)
     if reason:
         return reason, name
+    if inputs.get("build-contexts") != BUILD_CONTEXTS:
+        return f"the build's contexts are {inputs.get('build-contexts')!r}, not {BUILD_CONTEXTS!r}", name
     outputs = [o.strip() for o in str(inputs.get("outputs", "")).splitlines() if o.strip()]
     if (
         len(outputs) != 2
@@ -483,11 +523,11 @@ def check_build(wf):
     return None, name
 
 
-def check_apt_refresh(job, inputs):
-    args = str(inputs.get("build-args", "")).strip()
-    match = APT_ARG.match(args)
-    if not match:
-        return f"the build's build-args are {args!r}, not APT_REFRESH from a step's output"
+def check_apt_refresh(job, inputs, release_arg):
+    lines = [line.strip() for line in str(inputs.get("build-args", "")).strip().splitlines()]
+    match = APT_ARG.match(lines[0]) if lines else None
+    if not match or lines[1:] != [release_arg]:
+        return f"the build's build-args are {lines!r}, not APT_REFRESH from a step's output and {release_arg!r}"
     step_id, output = match.groups()
     written = f'echo "{output}=$apt_key" >> "$GITHUB_OUTPUT"'
     steps = job.get("steps", [])
@@ -562,7 +602,10 @@ def check_ci_builds(workflows, actions):
     builds = steps_using(job, "docker/build-push-action")
     if len(builds) != 1 or any(BUILD_RUN.search(str(s.get("run", ""))) for s in job["steps"]):
         return f"{IMAGE_BUILD} does not build once, through build-push-action"
-    reason = check_apt_refresh(job, builds[0].get("with") or {})
+    inputs = builds[0].get("with") or {}
+    reason = check_apt_refresh(job, inputs, ACTION_RELEASE_ARG)
+    if reason is None and inputs.get("build-contexts") != ACTION_CONTEXTS:
+        reason = f"the build's contexts are {inputs.get('build-contexts')!r}, not {ACTION_CONTEXTS!r}"
     return f"{IMAGE_BUILD}: {reason}" if reason else None
 
 
@@ -608,7 +651,7 @@ def check_merge(wf, build):
     if build not in needs_of(job):
         return "the merge does not need the build", name
     if sorted(job.get("strategy", {}).get("matrix", {}).get("image", [])) != sorted(IMAGES):
-        return "the merge matrix is not both images", name
+        return "the merge matrix is not the three images", name
     downloads = steps_using(job, "actions/download-artifact")
     names = sorted(d.get("with", {}).get("name", "") for d in downloads)
     if names != ["digest-${{ matrix.image }}-amd64", "digest-${{ matrix.image }}-arm64"] or any(
@@ -905,7 +948,7 @@ def check_release_manifest(wf, merge, release):
             for i in downloads
         )
     ):
-        return "the CLI release does not download the two merged digests and the checked installers by exact name"
+        return "the CLI release does not download the three merged digests and the checked installers by exact name"
 
     def only(predicate, what):
         at = [i for i, s in enumerate(steps) if predicate(s)]
@@ -928,6 +971,18 @@ def check_release_manifest(wf, merge, release):
     lines = run_lines(steps[manifest])
     if SCHEMA_READ not in lines or SCHEMA_ARG not in lines or not any(SCHEMA_KEY in line for line in lines):
         return "the CLI release's manifest does not carry the schema fingerprint its merged cyfr image answers"
+    if (
+        ENTERPRISE_DIGEST not in lines or HOSTED_READ not in lines or ENTERPRISE_ARG not in lines
+        or not any(ENTERPRISE_KEY in line for line in lines)
+    ):
+        return "the CLI release's manifest does not carry its merged enterprise image's digest and fingerprint"
+    refusal_at = [i for i in range(len(lines)) if lines[i : i + len(HOSTED_REFUSAL)] == HOSTED_REFUSAL]
+    jq_at = next((i for i, line in enumerate(lines) if line.startswith("jq -n")), None)
+    if (
+        len(refusal_at) != 1 or jq_at is None
+        or not (lines.index(SCHEMA_READ) < refusal_at[0] and lines.index(HOSTED_READ) < refusal_at[0] < jq_at)
+    ):
+        return "the CLI release writes release.json without refusing an enterprise image whose fingerprint is not the cyfr image's"
     for at, want in [
         (scaffold, SCAFFOLD_RUN), (validate, VALIDATE_RUN), (sign, SIGN_RUN), (note, NOTE_WRITE_RUN),
     ]:
@@ -1567,7 +1622,7 @@ def strict_json(data):
 def validate_manifest(obj, rule=SEMVER):
     """None when obj is a release manifest, else the reason it is not:
     exactly version, images, scaffold and schema_fingerprint; images exactly
-    cyfr, cyfr_locus, caddy and tailscale; every digest sha256:<64 lowercase
+    cyfr, cyfr_enterprise, cyfr_locus, caddy and tailscale; every digest sha256:<64 lowercase
     hex>; the schema fingerprint 64 lowercase hex; the version a release
     version by rule."""
     if not isinstance(obj, dict):
@@ -1581,8 +1636,8 @@ def validate_manifest(obj, rule=SEMVER):
     if not isinstance(version, str) or not rule.fullmatch(version):
         return f"the version {version!r} is not a {RELEASE_VERSION}"
     images = obj["images"]
-    if not isinstance(images, dict) or set(images) != {"cyfr", "cyfr_locus", *PINNED_REPOS}:
-        return f"the images are {images!r}, not exactly caddy, cyfr, cyfr_locus and tailscale"
+    if not isinstance(images, dict) or set(images) != {"cyfr", "cyfr_enterprise", "cyfr_locus", *PINNED_REPOS}:
+        return f"the images are {images!r}, not exactly caddy, cyfr, cyfr_enterprise, cyfr_locus and tailscale"
     for name, digest in [*sorted(images.items()), ("scaffold", obj["scaffold"])]:
         if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
             return f"{name}'s digest {digest!r} is not sha256:<64 lowercase hex>"
@@ -2097,6 +2152,7 @@ def installers_mode(argv):
 
 FAKE_CYFR = "sha256:" + hashlib.sha256(b"cyfr").hexdigest()
 FAKE_LOCUS = "sha256:" + hashlib.sha256(b"cyfr-locus").hexdigest()
+FAKE_ENTERPRISE = "sha256:" + hashlib.sha256(b"cyfr-enterprise").hexdigest()
 
 
 def run_scaffold(root, args):
@@ -2954,7 +3010,7 @@ def manifest_mode_failures(pinned, version):
             scaffold = "sha256:" + hashlib.sha256(f.read()).hexdigest()
         return {
             "version": at,
-            "images": {"cyfr": FAKE_CYFR, "cyfr_locus": FAKE_LOCUS, "caddy": caddy, "tailscale": tailscale},
+            "images": {"cyfr": FAKE_CYFR, "cyfr_enterprise": FAKE_ENTERPRISE, "cyfr_locus": FAKE_LOCUS, "caddy": caddy, "tailscale": tailscale},
             "scaffold": scaffold,
             "schema_fingerprint": "5e" * 32,
         }
@@ -3176,6 +3232,47 @@ def no_locus(wf):
     matrix = wf["jobs"]["images"]["strategy"]["matrix"]
     matrix["image"].remove("cyfr-locus")
     matrix["include"] = [r for r in matrix["include"] if r.get("image") != "cyfr-locus"]
+
+
+def no_enterprise(wf):
+    matrix = wf["jobs"]["images"]["strategy"]["matrix"]
+    matrix["image"].remove("cyfr-enterprise")
+    matrix["include"] = [r for r in matrix["include"] if r.get("image") != "cyfr-enterprise"]
+
+
+def enterprise_row(wf):
+    return next(r for r in wf["jobs"]["images"]["strategy"]["matrix"]["include"] if r.get("image") == "cyfr-enterprise")
+
+
+def enterprise_without_context(wf):
+    del enterprise_row(wf)["contexts"]
+
+
+def enterprise_as_cyfr(wf):
+    enterprise_row(wf)["release"] = "cyfr"
+
+
+def context_on_cyfr(wf):
+    row = next(r for r in wf["jobs"]["images"]["strategy"]["matrix"]["include"] if r.get("image") == "cyfr")
+    row["contexts"] = "enterprise=apps/enterprise"
+
+
+def contexts_not_given(wf):
+    del step_using(wf, "images", "build-push-action")["with"]["build-contexts"]
+
+
+def release_arg_dropped(wf):
+    inputs = step_using(wf, "images", "build-push-action")["with"]
+    inputs["build-args"] = inputs["build-args"].splitlines()[0] + "\n"
+
+
+def merge_without_enterprise(wf):
+    wf["jobs"]["merge"]["strategy"]["matrix"]["image"].remove("cyfr-enterprise")
+
+
+def enterprise_digest_not_downloaded(wf):
+    steps = wf["jobs"]["release"]["steps"]
+    wf["jobs"]["release"]["steps"] = [s for s in steps if s.get("with", {}).get("name") != "merged-cyfr-enterprise"]
 
 
 def group_publish(wf):
@@ -3681,6 +3778,33 @@ def schema_from_a_tag(wf):
     step["run"] = step["run"].replace('"ghcr.io/cyfrworks/cyfr@$cyfr"', '"ghcr.io/cyfrworks/cyfr:$GITHUB_REF_NAME"', 1)
 
 
+def hosted_fingerprint_unchecked(wf):
+    step = release_step(wf, is_manifest)
+    step["run"] = step["run"].replace('[ "$hosted" != "$schema" ]', '[ -z "$hosted" ]', 1)
+
+
+def hosted_fingerprint_from_a_tag(wf):
+    step = release_step(wf, is_manifest)
+    step["run"] = step["run"].replace(
+        '"ghcr.io/cyfrworks/cyfr-enterprise@$enterprise"', '"ghcr.io/cyfrworks/cyfr-enterprise:$GITHUB_REF_NAME"', 1
+    )
+
+
+def hosted_refusal_ignored(wf):
+    step = release_step(wf, is_manifest)
+    step["run"] = step["run"].replace("\n  exit 1\nfi", "\nfi", 1).replace("\n            exit 1\n          fi", "\n          fi", 1)
+    lines = step["run"].splitlines()
+    at = next(i for i, line in enumerate(lines) if "the enterprise image's schema fingerprint" in line)
+    if lines[at + 1].strip() == "exit 1":
+        del lines[at + 1]
+    step["run"] = "\n".join(lines) + "\n"
+
+
+def enterprise_not_written(wf):
+    step = release_step(wf, is_manifest)
+    step["run"] = step["run"].replace(" cyfr_enterprise: $enterprise,", "", 1)
+
+
 def schema_not_written(wf):
     step = release_step(wf, is_manifest)
     step["run"] = step["run"].replace(", schema_fingerprint: $schema}", "}", 1)
@@ -4117,6 +4241,14 @@ MUTANTS = [
     ("the merge runs always()", merge_always),
     ("continue-on-error on the build job", build_continues),
     ("no cyfr-locus row", no_locus),
+    ("no cyfr-enterprise row", no_enterprise),
+    ("the enterprise image built without the hosting application's context", enterprise_without_context),
+    ("the enterprise image assembling the cyfr release", enterprise_as_cyfr),
+    ("the cyfr image given the hosting application's context", context_on_cyfr),
+    ("the build given no matrix contexts", contexts_not_given),
+    ("the build given no CYFR_RELEASE", release_arg_dropped),
+    ("the merge without the enterprise image", merge_without_enterprise),
+    ("the enterprise digest not downloaded by the CLI release", enterprise_digest_not_downloaded),
     ("the concurrency group publish", group_publish),
     ("a job-level concurrency", job_concurrency),
     ("continue-on-error on the scan step", scan_continues),
@@ -4208,6 +4340,10 @@ MUTANTS = [
     ("no schema fingerprint read for the manifest", schema_not_read),
     ("the schema fingerprint read from a tag, not the merged digest", schema_from_a_tag),
     ("the schema fingerprint read and not written", schema_not_written),
+    ("the enterprise image's fingerprint not compared", hosted_fingerprint_unchecked),
+    ("the enterprise image's fingerprint read from a tag", hosted_fingerprint_from_a_tag),
+    ("the enterprise image's fingerprint refusal not exiting", hosted_refusal_ignored),
+    ("the enterprise digest not written to release.json", enterprise_not_written),
     ("no RELEASE_MANIFEST_DIR on GoReleaser", no_manifest_dir_env),
     ("a RELEASE_MANIFEST_DIR that is not the manifest's", manifest_dir_elsewhere),
 ]
@@ -4248,6 +4384,16 @@ def image_build_twice(workflows, actions):
     steps.append({"name": "Build again", "shell": "bash", "run": "docker build -f Dockerfile ."})
 
 
+def image_build_without_release(workflows, actions):
+    build = next(s for s in actions["image-build"]["runs"]["steps"] if "build-push-action" in str(s.get("uses")))
+    build["with"]["build-args"] = build["with"]["build-args"].splitlines()[0] + "\n"
+
+
+def image_build_without_context(workflows, actions):
+    build = next(s for s in actions["image-build"]["runs"]["steps"] if "build-push-action" in str(s.get("uses")))
+    del build["with"]["build-contexts"]
+
+
 def another_action_builds(workflows, actions):
     actions["planted"] = {"runs": {"using": "composite", "steps": [{"uses": "docker/build-push-action@v7"}]}}
 
@@ -4260,6 +4406,8 @@ CI_BUILD_MUTANTS = [
     ("the action's build without APT_REFRESH", image_build_without_key),
     ("the action building a second time with no key", image_build_twice),
     ("another action that builds an image", another_action_builds),
+    ("the action's enterprise image without CYFR_RELEASE", image_build_without_release),
+    ("the action's enterprise image without the hosting application's context", image_build_without_context),
 ]
 
 # Mutants of test.yml's static job, each refused by check_static.
