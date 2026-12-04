@@ -7,7 +7,11 @@
 #   - an install into an empty folder lays down a wac that reports the
 #     pinned version, and a second one keeps it;
 #   - a download served with those same bytes is installed, and one served
-#     with a byte changed is refused for its digest, with nothing laid down;
+#     with a byte changed is refused for its digest, asked for once, with
+#     nothing laid down;
+#   - a download refused once and then served is installed on its second
+#     try; one refused every time fails after three tries with the last
+#     refusal's words, nothing laid down;
 #   - on macOS on Apple silicon, upstream's macOS binary is laid down, and
 #     one with a byte changed is refused for its digest, with nothing laid
 #     down; this Linux machine cannot run it, so the install's last step,
@@ -16,7 +20,8 @@
 #     and are refused, with nothing laid down.
 # The served downloads come from a curl on PATH that copies a file to
 # curl's output, and the machine is the answer of a uname on PATH; the
-# first install and the macOS binary download from GitHub.
+# first install and the macOS binary download from GitHub. The retry's
+# pause is a sleep on PATH that returns at once.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 wac="$root/scripts/wac.sh"
@@ -29,12 +34,19 @@ version=$("$wac" version)
 [ "$("$scratch/real/wac" --version)" = "wac-cli $version" ] ||
   fail "the installed wac is not the pinned $version: $("$scratch/real/wac" --version)"
 
-# curl and uname as the script calls them: curl writes the file named by
-# SERVE to its -o argument; uname answers -s with UNAME_S and -m with
-# UNAME_M when set.
+# curl and uname as the script calls them: curl counts its calls in CALLS,
+# refuses the first REFUSE of them (none unset) as GitHub's download did
+# five times (HTTP 618), then writes the file named by SERVE to its -o
+# argument; uname answers -s with UNAME_S and -m with UNAME_M when set.
 mkdir "$scratch/bin"
 cat >"$scratch/bin/curl" <<'EOF'
 #!/usr/bin/env bash
+n=$(($(cat "$CALLS" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$CALLS"
+if [ "$n" -le "${REFUSE:-0}" ]; then
+  echo "curl: (22) The requested URL returned error: 618 (call $n)" >&2
+  exit 22
+fi
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) out=$2; shift ;; esac
   shift
@@ -49,8 +61,10 @@ case "${1:-}" in
 esac
 exec /usr/bin/uname "$@"
 EOF
-chmod +x "$scratch/bin/curl" "$scratch/bin/uname"
-served() { env PATH="$scratch/bin:$PATH" "$@"; }
+printf '#!/bin/sh\nexit 0\n' >"$scratch/bin/sleep"
+chmod +x "$scratch/bin/curl" "$scratch/bin/uname" "$scratch/bin/sleep"
+served() { rm -f "$scratch/calls"; env PATH="$scratch/bin:$PATH" CALLS="$scratch/calls" "$@"; }
+calls() { cat "$scratch/calls" 2>/dev/null || echo 0; }
 
 # A kept wac downloads nothing: the served download is absent.
 before=$(stat -c %Y.%i "$scratch/real/wac")
@@ -62,6 +76,21 @@ cp "$scratch/real/wac" "$scratch/same"
 served env SERVE="$scratch/same" "$wac" install "$scratch/served" >/dev/null ||
   fail "the release's own bytes, served, were refused"
 cmp -s "$scratch/served/wac" "$scratch/same" || fail "the served release was not what was laid down"
+
+# A download refused once is asked for again and installed.
+served env SERVE="$scratch/same" REFUSE=1 "$wac" install "$scratch/second-try" >/dev/null 2>"$scratch/err" ||
+  fail "a download refused once and then served was not installed: $(cat "$scratch/err")"
+cmp -s "$scratch/second-try/wac" "$scratch/same" || fail "the second try's download was not what was laid down"
+[ "$(calls)" = 2 ] || fail "a download refused once was asked for $(calls) times, not 2"
+
+# A download refused every time fails after three tries with the last
+# refusal's words.
+if served env SERVE="$scratch/same" REFUSE=3 "$wac" install "$scratch/never" >/dev/null 2>"$scratch/err"; then
+  fail "a download refused every time was installed"
+fi
+[ "$(calls)" = 3 ] || fail "a download refused every time was asked for $(calls) times, not 3"
+grep -q 'returned error: 618 (call 3)' "$scratch/err" || fail "the failure does not carry the last refusal: $(cat "$scratch/err")"
+[ ! -e "$scratch/never/wac" ] || fail "a download refused every time laid something down"
 
 # FILE COPY: COPY is FILE with one byte changed in the middle.
 tamper() {
@@ -79,6 +108,7 @@ refused_digest() {
   fi
   grep -q 'does not match its pinned sha256' "$scratch/err" ||
     fail "the refusal does not name the digest check: $(cat "$scratch/err")"
+  [ "$(calls)" = 1 ] || fail "a download refused for its digest was asked for $(calls) times, not once ($*)"
   [ ! -e "$dir/wac" ] || fail "a refused download was laid down ($*)"
 }
 

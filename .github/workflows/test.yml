@@ -247,10 +247,14 @@ jobs:
       # (scripts/wac.sh), at `_tools/wac`, where their build script names it.
       - name: Install the pinned wac
         run: scripts/wac.sh install _tools
-      # The installer lays down upstream's release and keeps it, and refuses
-      # a download whose digest is not the pinned one (tests/wac-test.sh).
-      - name: The pinned wac's install and its digest refusal
+      # The installer lays down upstream's release and keeps it, asks again
+      # for a download refused, and refuses a download whose digest is not
+      # the pinned one (tests/wac-test.sh).
+      - name: The pinned wac's install, its retry and its digest refusal
         run: bash tests/wac-test.sh
+      # The same for the pinned wasm-tools' archive (tests/wasm-tools-test.sh).
+      - name: The pinned wasm-tools' install, its retry and its digest refusal
+        run: bash tests/wasm-tools-test.sh
       # The steps below read the compiled application. The cache keeps
       # _build across commits, and incremental state can keep what the
       # tree no longer has, so this compile is forced as the test job's is.
