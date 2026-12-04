@@ -114,10 +114,10 @@ handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,a
 # it: the core's worker service suite runs against the test build of the
 # runtime role (stage-deps.sh builds what is stale first). The tagged Go
 # tests, which run the checkout's build of the program under the service,
-# are named (above): test.yml runs the same command, which
-# tests/stage-test.sh holds equal, and its folder is test so that
-# stage-deps.sh builds the pair for it too; -v keeps the count cases' gaps
-# in the log, as test.yml's step does.
+# are named (above): test.yml runs the same command in a step of its own,
+# which tests/stage-test.sh holds equal whichever job holds it, and the
+# row's folder is test so that stage-deps.sh builds the pair for it too;
+# -v keeps the count cases' gaps in the log, as that step does.
 handoff	runner-launch	1	600	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,apps/locus/keeper/internal/directchild/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 2 -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs
 handoff	runner-launch-go	1	1800	test	named	cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
 # The Go builder's tests in the test build run its direct launcher and
