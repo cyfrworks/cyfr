@@ -7,7 +7,7 @@ defmodule Arca.Schemas.Message do
 
   One row per thread entry, in `seq` order. `author` is a user id or one
   of the two reserved authors below (`agent_author/0`, `system_author/0`);
-  `kind` is `text | error | system`.
+  `kind` is one of `@kinds` below.
 
   `sent_by` is who said it, `"person"` or an agent name, on every row: a
   turn's own rows carry its agent, so what anyone else wrote into a turn
@@ -49,7 +49,17 @@ defmodule Arca.Schemas.Message do
   model step whose request first held it, which places it in every later
   reading of the thread (`Arca.TurnStorage.projection/2`). A post with
   none still waits; one carried is no steer and the turn reads it as
-  history.
+  history. On a canvas's act on a card it means something else: the
+  message that told Aqua of the act, nil until one has. That id names no
+  step, and a thread's projection places only a turn's posts, so the row
+  is placed nowhere.
+
+  A card is a run of rows. Its first row is a `card` row with no
+  `card_id` and `card_rev` 1; each later row of it, Aqua's change, the
+  person's act or a canvas's act, names that first row in `card_id` and
+  carries the card's next `card_rev`, which orders the card's rows as ids
+  cannot. A request or a post that names a card carries its `card_id`
+  and no `card_rev`.
   """
 
   use Ecto.Schema
@@ -66,7 +76,7 @@ defmodule Arca.Schemas.Message do
   # `page_call`'s `resolved_at` is when its request ended unanswered
   # (`Arca.TurnStorage.end_call/4`).
   @kinds ~w(text error system tool_call tool_result compaction turn_aborted
-             opening pointer report page_call page_result nudge)
+             opening pointer report page_call page_result nudge card)
   @statuses ~w(pending error expired answered proposed)
 
   @doc """
@@ -112,6 +122,8 @@ defmodule Arca.Schemas.Message do
     field :reply_to, :string
     field :outcome, :string
     field :workspace_id, :string
+    field :card_id, :string
+    field :card_rev, :integer
   end
 
   @fields [
@@ -134,7 +146,9 @@ defmodule Arca.Schemas.Message do
     :addressee,
     :reply_to,
     :outcome,
-    :workspace_id
+    :workspace_id,
+    :card_id,
+    :card_rev
   ]
 
   def changeset(row, attrs) do

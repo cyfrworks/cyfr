@@ -53,6 +53,15 @@ fn a_childs_case() {
     let Ok(case) = std::env::var(CASE) else {
         return;
     };
+    // A closed log: this child's standard error becomes a pipe whose reader
+    // it drops itself, so no other process holds a copy of the reader.
+    if case == "write-closed" {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        // SAFETY: duplicates a descriptor this child owns onto its standard error.
+        let fd = unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&writer), 2) };
+        assert_eq!(fd, 2, "the closed log is standard error");
+    }
     cyfr_runner::filter::install().expect("the filter installs");
     let ok = match case.as_str() {
         // Outside the list.
@@ -335,9 +344,7 @@ fn a_bounded_argument_is_compared_as_the_32_bits_the_kernel_reads() {
 
 #[test]
 fn a_write_to_a_closed_log_under_the_filter_is_its_error() {
-    let (reader, writer) = std::io::pipe().expect("a pipe");
-    drop(reader);
-    let status = child("write-closed", Stdio::from(writer));
+    let status = child("write-closed", Stdio::null());
     assert_eq!(status.code(), Some(0), "{status:?}");
 }
 
