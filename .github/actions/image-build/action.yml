@@ -17,7 +17,7 @@
 # registry down) is a warning from BuildKit and a cold build. A write that
 # fails fails the step.
 name: Build an image
-description: Build the app or the Locus image over the layer cache, loading it under its tag or writing the cache
+description: Build the app, the enterprise or the Locus image over the layer cache, loading it under its tag or writing the cache
 inputs:
   image:
     description: "'app' (Dockerfile, loaded as cyfr:push), 'enterprise' (Dockerfile with apps/enterprise, loaded as cyfr-enterprise:push, never written) or 'locus' (Dockerfile.locus, loaded as cyfr-locus:ci)"
