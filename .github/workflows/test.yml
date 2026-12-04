@@ -1061,8 +1061,8 @@ jobs:
   # shipped binary carries). Its timeout is past go test's ten minutes,
   # which the count's three 90 s cases bring the runtime package near, and
   # under the job's 30; -v prints the count cases' gaps, which go test
-  # keeps of a passing test only then; the stage table's runner-launch row
-  # runs the same command. No job waits for these.
+  # keeps of a passing test only then; the stage table runs the same command
+  # in a row of its own. No job waits for these.
   runtime-service:
     name: The runtime service's tests on the real runner (amd64)
     needs: locus-bins
@@ -1188,7 +1188,7 @@ jobs:
 
   # Dockerfile built once per run, beside the Locus image, for every job
   # that runs it: the app-image-suites and app-image-locus-suites jobs'
-  # groups each load this build, and desktop-home's amd64 leg.
+  # groups each load this build, and the desktop-home job's legs.
   app-image:
     name: The app image, built once for this run
     runs-on: ubuntu-latest
@@ -1219,8 +1219,8 @@ jobs:
           retention-days: 1
           overwrite: true
 
-  # The same build on a native arm64 runner, for desktop-home's arm64 leg
-  # alone.
+  # The same build on a native arm64 runner, for the desktop-home-arm64
+  # job's legs alone.
   app-image-arm64:
     name: The app image on arm64, built once for this run
     runs-on: ubuntu-24.04-arm
@@ -1230,31 +1230,25 @@ jobs:
     steps: *app-image-build
 
   # The CYFR app against a real CYFR (tests/desktop-proof/README.md), on
-  # amd64 and native arm64: this tree's app package, built here, installed
-  # in a client container with no Docker, and every tracked
-  # tests/desktop-proof/*/run.sh run against a CYFR and an account
-  # directory from this run's app image of the same architecture; then the
-  # setup proof and the box's screen with two CYFRs. On Ubuntu 26.04, the
-  # box's own, whose AppArmor holds the profile the box's screen needs
-  # (tests/desktop-proof/screen/app.sh).
-  desktop-home:
-    name: CYFR app against a real CYFR (Linux ${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    # Electron's download, the package, two homes, the proofs and the box.
-    timeout-minutes: 60
-    needs: [app-image, app-image-arm64]
+  # amd64 and native arm64: this tree's app package, built once per
+  # architecture by the desktop-package jobs, installed in a client
+  # container with no Docker, and every tracked tests/desktop-proof/*/run.sh
+  # run against a CYFR and an account directory from this run's app image
+  # of the same architecture; beside them the setup proof and the box's
+  # screen with two CYFRs, each a leg of its own on a runner of its own.
+  # On Ubuntu 26.04, the box's own, whose AppArmor holds the profile the
+  # box's screen needs (tests/desktop-proof/screen/app.sh). One job per
+  # architecture, each waiting for its own architecture's package and
+  # image alone.
+  desktop-package:
+    name: The CYFR app's package (Linux ${{ matrix.arch }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     strategy:
-      fail-fast: false
       matrix:
-        include:
-          - {arch: amd64, runner: ubuntu-26.04, artifact: app-image}
-          - {arch: arm64, runner: ubuntu-26.04-arm, artifact: app-image-arm64}
-    steps:
+        arch: [amd64]
+    steps: &desktop-package-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
-      - name: Load the Locus containers' AppArmor profile
-        run: scripts/ci/apparmor-profile.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/codex/go.mod
@@ -1271,6 +1265,65 @@ jobs:
           cd apps/codex/desktop
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/build.mjs --cyfr "$RUNNER_TEMP/cyfr/cyfr" --version 0.0.0-ci --arch ${{ matrix.arch }}
+      # Read only by this run's jobs. A re-run of this job replaces it.
+      - name: Upload the app's package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-package-${{ matrix.arch }}
+          path: apps/codex/desktop/dist/cyfr-desktop_0.0.0-ci_linux_${{ matrix.arch }}.deb
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  desktop-package-arm64:
+    name: The CYFR app's package (Linux ${{ matrix.arch }})
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        arch: [arm64]
+    steps: *desktop-package-steps
+
+  desktop-home:
+    name: CYFR app against a real CYFR (Linux ${{ matrix.arch }}, ${{ matrix.title }})
+    runs-on: ubuntu-26.04
+    # The longest leg, the proofs, runs two homes and every script.
+    timeout-minutes: 60
+    needs: [desktop-package, app-image]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64]
+        artifact: [app-image]
+        proof: [home, setup, box]
+        include:
+          - {proof: home, title: the proofs}
+          - {proof: setup, title: the setup proof}
+          - {proof: box, title: the box's screen}
+    steps: &desktop-proof-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Every Locus container runs under the AppArmor profile cyfr-locus,
+      # which a host loads at install (cyfr init) and this runner here.
+      - name: Load the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/codex/desktop/package-lock.json
+      # The proofs pack with the app's esbuild (tests/desktop-proof/pack.mjs).
+      - name: Install the app's packages
+        working-directory: apps/codex/desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Fetch the app's package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-package-${{ matrix.arch }}
+          path: apps/codex/desktop/dist
       - name: Fetch the app image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1281,8 +1334,10 @@ jobs:
       # The proofs' one client image, made once and through an archive
       # answering wrongly (tests/desktop-proof/client-image-test.sh).
       - name: The proofs' client image is made once
+        if: matrix.proof == 'home'
         run: bash tests/desktop-proof/client-image-test.sh
       - name: The proofs against a real CYFR
+        if: matrix.proof == 'home'
         env:
           PROOF_OUT: ${{ runner.temp }}/desktop-proof
         run: bash tests/desktop-proof/home.sh "apps/codex/desktop/dist/cyfr-desktop_0.0.0-ci_linux_${{ matrix.arch }}.deb" cyfr:push
@@ -1290,8 +1345,10 @@ jobs:
       # Docker behind a client of Ubuntu 26.04 (tests/setup-proof/app.sh),
       # whose teardown removes only what it made.
       - name: The setup proof in the app removes only what it made
+        if: matrix.proof == 'setup'
         run: bash tests/setup-proof/app-cleanup-test.sh
       - name: The app sets CYFR up on this computer
+        if: matrix.proof == 'setup'
         env:
           SETUP_PROOF_OUT: ${{ runner.temp }}/desktop-proof/setup-here
         run: bash tests/setup-proof/app.sh "apps/codex/desktop/dist/cyfr-desktop_0.0.0-ci_linux_${{ matrix.arch }}.deb" cyfr:push
@@ -1299,6 +1356,7 @@ jobs:
       # (tests/desktop-proof/box/box.sh), last: the package is installed on
       # this disposable runner first, which loads its AppArmor profile.
       - name: The box's screen with two CYFRs
+        if: matrix.proof == 'box'
         env:
           PROOF_OUT: ${{ runner.temp }}/desktop-proof
         run: |
@@ -1316,10 +1374,27 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: desktop-proof-${{ matrix.arch }}
+          name: desktop-proof-${{ matrix.arch }}-${{ matrix.proof }}
           path: ${{ runner.temp }}/desktop-proof
           if-no-files-found: ignore
           retention-days: 7
+
+  desktop-home-arm64:
+    name: CYFR app against a real CYFR (Linux ${{ matrix.arch }}, ${{ matrix.title }})
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    needs: [desktop-package-arm64, app-image-arm64]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64]
+        artifact: [app-image-arm64]
+        proof: [home, setup, box]
+        include:
+          - {proof: home, title: the proofs}
+          - {proof: setup, title: the setup proof}
+          - {proof: box, title: the box's screen}
+    steps: *desktop-proof-steps
 
   builder-image:
     name: Builder image (lock lifecycle, isolation, memory bound, headroom)
