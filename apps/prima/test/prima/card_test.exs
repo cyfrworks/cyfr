@@ -1,0 +1,554 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Prima.CardTest do
+  use ExUnit.Case, async: true
+
+  alias Prima.Card
+
+  @canvas "t:alice.board:1.2.0"
+
+  # Rows as a card's storage hands them over: plain maps, payload decoded.
+  defp at(minute), do: DateTime.add(~U[2026-12-04 09:00:00.000000Z], minute * 60)
+
+  defp first(id, set, opts \\ []) do
+    %{
+      id: id,
+      kind: "card",
+      card_id: nil,
+      card_rev: 1,
+      seq: Keyword.get(opts, :seq, 17),
+      thread_id: Keyword.get(opts, :thread, "thread-1"),
+      payload: %{"set" => set},
+      inserted_at: at(0)
+    }
+  end
+
+  defp put(id, card, rev, set),
+    do: %{
+      id: id,
+      kind: "card",
+      card_id: card,
+      card_rev: rev,
+      payload: %{"set" => set},
+      inserted_at: at(rev)
+    }
+
+  defp person(id, card, rev, act),
+    do: %{
+      id: id,
+      kind: "text",
+      card_id: card,
+      card_rev: rev,
+      payload: %{"card" => act},
+      inserted_at: at(rev)
+    }
+
+  defp canvas(id, card, rev, act),
+    do: %{
+      id: id,
+      kind: "card",
+      card_id: card,
+      card_rev: rev,
+      payload: %{"card" => Map.put(act, "canvas", @canvas)},
+      inserted_at: at(rev)
+    }
+
+  defp answer(question, picked, labels, words \\ nil) do
+    base = %{"act" => "answer", "question" => question, "picked" => picked, "labels" => labels}
+    if words, do: Map.put(base, "words", words), else: base
+  end
+
+  defp change(set), do: %{"act" => "change", "set" => set}
+
+  defp fold!(rows) do
+    {:ok, card} = Card.fold(rows)
+    card
+  end
+
+  defp fold_set!(rows) do
+    {:ok, cards} = Card.fold_set(rows)
+    cards
+  end
+
+  @question %{
+    "title" => "Which database?",
+    "kind" => "question",
+    "asks" => "one",
+    "choices" => ["PostgreSQL", "SQLite"]
+  }
+
+  describe "the fold" do
+    test "rows given out of order fold by revision, the newest value of each field winning" do
+      rows = [
+        put("r3", "c1", 3, %{"title" => "Third", "mark" => "done"}),
+        first("c1", %{"title" => "First", "text" => "one", "kind" => "task"}),
+        put("r2", "c1", 2, %{"title" => "Second", "text" => "two"})
+      ]
+
+      card = fold!(rows)
+
+      assert card.fields == %{
+               "title" => "Third",
+               "text" => "two",
+               "kind" => "task",
+               "mark" => "done"
+             }
+
+      assert card.set_by == %{"title" => "r3", "text" => "r2", "kind" => "c1", "mark" => "r3"}
+      assert card.revision == 3
+      assert card.stands == "done"
+      assert card.made_at == at(0)
+      assert card.changed_at == at(3)
+      assert card.closed_at == at(3)
+
+      assert fold!(Enum.reverse(rows)) == card
+    end
+
+    test "a field set to null is cleared, and asks cleared takes choices with it" do
+      rows = [
+        first(
+          "c1",
+          Map.merge(@question, %{"inside" => "g1", "params" => %{"a" => 1}, "text" => "why"})
+        ),
+        put("r2", "c1", 2, %{"asks" => nil, "inside" => nil, "params" => nil, "text" => ""})
+      ]
+
+      card = fold!(rows)
+      assert card.fields == %{"title" => "Which database?", "kind" => "question"}
+      assert card.set_by["choices"] == "r2"
+      refute card.waits
+    end
+
+    test "a question of choices becomes one asked in words only with its choices cleared beside it" do
+      card = fold!([first("c1", @question)])
+
+      assert {:error, {"choices", :disagrees_with_asks}} =
+               Card.check_put(%{"asks" => "words"}, card)
+
+      assert {:ok, _} = Card.check_put(%{"asks" => "words", "choices" => nil}, card)
+      assert {:error, {"choices", :not_clearable}} = Card.check_put(%{"choices" => nil}, card)
+
+      assert {:error, {"choices", :required}} =
+               Card.check_put(%{"title" => "Q", "asks" => "many"}, nil)
+
+      assert {:error, {"choices", :disagrees_with_asks}} =
+               Card.check_put(%{"title" => "Q", "choices" => ["a"]}, nil)
+
+      assert {:error, {"title", :required}} = Card.check_put(%{"text" => "no title"}, nil)
+      assert {:ok, _} = Card.check_put(%{"asks" => "many"}, card)
+    end
+
+    test "rows that make no valid card are refused" do
+      assert {:error, {:no_first_row, nil, :missing}} =
+               Card.fold([put("r2", "c1", 2, %{"title" => "x"})])
+
+      assert {:error, {:no_first_row, nil, :missing}} = Card.fold([])
+
+      assert {:error, {:invalid_row, "c1", {"title", :required}}} =
+               Card.fold([first("c1", %{"text" => "t"})])
+
+      assert {:error, {:invalid_row, "r2", :revision_repeated}} =
+               Card.fold([
+                 first("c1", %{"title" => "t"}),
+                 put("r2", "c1", 2, %{"text" => "a"}),
+                 put("r3", "c1", 2, %{"text" => "b"})
+               ])
+
+      assert {:error, {:invalid_row, "r2", :other_card}} =
+               Card.fold([first("c1", %{"title" => "t"}), put("r2", "c9", 2, %{"text" => "a"})])
+
+      assert {:error, {:invalid_row, "r2", :not_a_card_row}} =
+               Card.fold([
+                 first("c1", %{"title" => "t"}),
+                 %{put("r2", "c1", 2, %{"text" => "a"}) | kind: "text"}
+               ])
+
+      assert {:error, {:invalid_row, "r2", :unknown_act}} =
+               Card.fold([
+                 first("c1", %{"title" => "t"}),
+                 person("r2", "c1", 2, %{"act" => "move"})
+               ])
+    end
+  end
+
+  describe "the question's identity" do
+    test "removing the text's row moves the identity though the newest setter is unchanged" do
+      monday = first("c1", Map.put(@question, "text", "Monday's"))
+      tuesday = put("r2", "c1", 2, %{"text" => "Tuesday's"})
+      wednesday = put("r3", "c1", 3, %{"choices" => ["MySQL", "SQLite"]})
+
+      whole = fold!([monday, tuesday, wednesday])
+      assert whole.set_by["choices"] == "r3"
+      assert whole.fields["text"] == "Tuesday's"
+      assert Card.question(whole) == whole.question
+
+      answered =
+        fold!([
+          monday,
+          tuesday,
+          wednesday,
+          person("r4", "c1", 4, answer(whole.question, [1], ["SQLite"]))
+        ])
+
+      assert answered.answer.row == "r4"
+      assert answered.answer.labels == ["SQLite"]
+      refute answered.waits
+
+      without_tuesday = fold!([monday, wednesday])
+      assert without_tuesday.set_by["choices"] == "r3"
+      assert without_tuesday.fields["text"] == "Monday's"
+      refute without_tuesday.question == whole.question
+
+      # The answer prepared on the old identity no longer answers the card.
+      stale =
+        fold!([monday, wednesday, person("r4", "c1", 4, answer(whole.question, [1], ["SQLite"]))])
+
+      assert stale.answer == nil
+      assert stale.waits
+    end
+
+    test "an identity brought back by a deletion is answered by the answer given to it" do
+      monday = first("c1", @question)
+      before = fold!([monday])
+      first_answer = person("r2", "c1", 2, answer(before.question, [0], ["PostgreSQL"]))
+      reworded = put("r3", "c1", 3, %{"title" => "Which store?"})
+
+      moved = fold!([monday, first_answer, reworded])
+      assert moved.answer == nil
+      assert moved.waits
+
+      assert fold!([monday, first_answer]).answer.row == "r2"
+    end
+  end
+
+  describe "a person's change in the fold" do
+    test "a change of the text is the card's text and moves the question, so an earlier answer no longer answers" do
+      monday = first("c1", @question)
+      question = fold!([monday]).question
+      answered = person("r2", "c1", 2, answer(question, [0], ["PostgreSQL"]))
+      reworded = person("r3", "c1", 3, change(%{"text" => "Asked again"}))
+
+      card = fold!([monday, answered, reworded])
+      assert card.fields["text"] == "Asked again"
+      assert card.set_by["text"] == "r3"
+      refute card.question == question
+      assert card.answer == nil
+      assert card.waits
+    end
+
+    test "a change of params alone leaves the identity and the answer as they were" do
+      monday = first("c1", @question)
+      question = fold!([monday]).question
+      answered = person("r2", "c1", 2, answer(question, [0], ["PostgreSQL"]))
+      moved = person("r3", "c1", 3, change(%{"params" => %{"column" => "doing"}}))
+
+      card = fold!([monday, answered, moved])
+      assert card.fields["params"] == %{"column" => "doing"}
+      assert card.question == question
+      assert card.answer.row == "r2"
+      refute card.waits
+    end
+
+    test "a change row that carries one of Aqua's fields is no valid row" do
+      for field <- ~w(kind mark asks choices inside after) do
+        value =
+          case field do
+            "kind" -> "task"
+            "mark" -> "done"
+            "asks" -> "words"
+            "choices" -> ["a"]
+            "inside" -> "c2"
+            "after" -> ["c2"]
+          end
+
+        rows = [first("c1", %{"title" => "t"}), person("r2", "c1", 2, change(%{field => value}))]
+        assert {:error, {:invalid_row, "r2", {^field, :unknown}}} = Card.fold(rows)
+        assert {:error, {^field, :unknown}} = Card.check_set(%{field => value}, :person)
+      end
+
+      assert {:error, {nil, :nothing_set}} = Card.check_set(%{}, :person)
+      assert {:ok, _} = Card.check_set(%{"title" => "t", "text" => "", "params" => nil}, :person)
+    end
+  end
+
+  describe "a canvas's act in the fold" do
+    test "an answer and a change of kind card, in the server's voice and naming a canvas, fold as the person's do" do
+      monday = first("c1", @question)
+      question = fold!([monday]).question
+      reworded = change(%{"title" => "Which store?", "params" => [1, 2.5]})
+      asked_now = fold!([monday, person("r2", "c1", 2, reworded)]).question
+      answered = answer(asked_now, [1], ["SQLite"], "fine")
+
+      by_person = [monday, person("r2", "c1", 2, reworded), person("r3", "c1", 3, answered)]
+      by_canvas = [monday, canvas("r2", "c1", 2, reworded), canvas("r3", "c1", 3, answered)]
+
+      person_card = fold!(by_person)
+      canvas_card = fold!(by_canvas)
+
+      refute person_card.question == question
+      assert person_card.answer.row == "r3"
+      assert person_card.answer.canvas == nil
+      assert canvas_card.answer.canvas == @canvas
+
+      assert %{canvas_card | answer: %{canvas_card.answer | canvas: nil}} == person_card
+    end
+
+    test "a canvas's dismissal folds as the person's, and an act names its canvas only as a canvas's" do
+      rows = [first("c1", %{"title" => "t"}), canvas("r2", "c1", 2, %{"act" => "dismiss"})]
+      card = fold!(rows)
+      assert card.stands == "dismissed"
+      assert card.dismissal == %{row: "r2", at: at(2), canvas: @canvas}
+      assert card.closed_at == at(2)
+
+      unpinned = put_in(Enum.at(rows, 1), [:payload, "card", "canvas"], "t:alice.board")
+
+      assert {:error, {:invalid_row, "r2", {"canvas", :invalid}}} =
+               Card.fold([hd(rows), unpinned])
+
+      nameless = %{Enum.at(rows, 1) | payload: %{"card" => %{"act" => "dismiss"}}}
+
+      assert {:error, {:invalid_row, "r2", {"canvas", :invalid}}} =
+               Card.fold([hd(rows), nameless])
+
+      voiced = %{Enum.at(rows, 1) | kind: "text"}
+      assert {:error, {:invalid_row, "r2", {"canvas", :invalid}}} = Card.fold([hd(rows), voiced])
+    end
+  end
+
+  describe "params, whole" do
+    test "a row that sets params replaces it, and null clears it" do
+      rows = [
+        first("c1", %{"title" => "t", "params" => %{"a" => 1}}),
+        put("r2", "c1", 2, %{"params" => %{"b" => 2}})
+      ]
+
+      assert fold!(rows).fields["params"] == %{"b" => 2}
+
+      assert fold!(rows ++ [put("r3", "c1", 3, %{"params" => nil})]).fields
+             |> Map.has_key?("params") == false
+    end
+
+    test "a list, a number with a fraction and an object with a null inside are each taken as they are" do
+      for params <- [[1, "two", %{"three" => 3}], 2.5, %{"a" => nil, "b" => [nil]}] do
+        assert {:ok, _} = Card.check_set(%{"params" => params}, :aqua)
+
+        assert fold!([first("c1", %{"title" => "t", "params" => params})]).fields["params"] ==
+                 params
+      end
+    end
+
+    test "one a byte past 4,096 as JSON is refused" do
+      # {"p":"…"} is eight bytes around the string.
+      at_bound = %{"p" => String.duplicate("x", 4096 - 8)}
+      assert byte_size(Jason.encode!(at_bound)) == 4096
+      assert {:ok, _} = Card.check_set(%{"params" => at_bound}, :aqua)
+      assert {:ok, _} = Card.check_set(%{"params" => at_bound}, :person)
+
+      past = %{"p" => String.duplicate("x", 4096 - 7)}
+      assert {:error, {"params", :too_long}} = Card.check_set(%{"params" => past}, :aqua)
+      assert {:error, {"params", :too_long}} = Card.check_set(%{"params" => past}, :person)
+
+      assert {:error, {:invalid_row, "r2", {"params", :too_long}}} =
+               Card.fold([
+                 first("c1", %{"title" => "t"}),
+                 person("r2", "c1", 2, change(%{"params" => past}))
+               ])
+    end
+
+    test "with the middle row of three removed, the card holds the newest remaining row's value as it wrote it" do
+      monday = first("c1", %{"title" => "t", "params" => %{"column" => "todo", "n" => 1.5}})
+      tuesday = put("r2", "c1", 2, %{"params" => nil})
+      wednesday = person("r3", "c1", 3, change(%{"params" => [%{"column" => "done"}, nil]}))
+
+      assert fold!([monday, tuesday]).fields |> Map.has_key?("params") == false
+      assert fold!([monday, tuesday, wednesday]).fields["params"] == [%{"column" => "done"}, nil]
+      assert fold!([monday, wednesday]).fields["params"] == [%{"column" => "done"}, nil]
+
+      assert fold!([
+               monday,
+               put("r2", "c1", 2, %{"params" => %{"x" => 1}}),
+               put("r3", "c1", 3, %{"text" => "t"})
+             ]).fields["params"] == %{"x" => 1}
+
+      assert fold!([monday, put("r3", "c1", 3, %{"text" => "t"})]).fields["params"] == %{
+               "column" => "todo",
+               "n" => 1.5
+             }
+    end
+  end
+
+  describe "a set of cards" do
+    test "a relation to a card that is gone, and one on a loop, read both as absent" do
+      rows = [
+        first("a", %{"title" => "a", "inside" => "gone", "after" => ["gone", "b"]}),
+        first("b", %{"title" => "b", "inside" => "c"}),
+        first("c", %{"title" => "c", "inside" => "b", "after" => ["d"]}),
+        first("d", %{"title" => "d", "after" => ["c"]}),
+        first("e", %{"title" => "e", "inside" => "e", "after" => ["e", "a"]})
+      ]
+
+      cards = fold_set!(rows)
+      refute Map.has_key?(cards["a"].fields, "inside")
+      assert cards["a"].fields["after"] == ["b"]
+      refute Map.has_key?(cards["b"].fields, "inside")
+      refute Map.has_key?(cards["c"].fields, "inside")
+      refute Map.has_key?(cards["c"].fields, "after")
+      refute Map.has_key?(cards["d"].fields, "after")
+      refute Map.has_key?(cards["e"].fields, "inside")
+      assert cards["e"].fields["after"] == ["a"]
+
+      # fold/1 answers the relations as written.
+      assert fold!([hd(rows)]).fields["inside"] == "gone"
+    end
+
+    test "a card inside a dismissed group is hidden and keeps its own mark; shown again when the dismissal or the relation goes" do
+      group = first("g", %{"title" => "Group", "kind" => "group"})
+      question = first("q", Map.put(@question, "inside", "g"))
+      dismissal = person("g2", "g", 2, %{"act" => "dismiss"})
+
+      cards = fold_set!([group, question, dismissal])
+      assert cards["g"].stands == "dismissed"
+      assert cards["q"].hidden
+      assert cards["q"].stands == "open"
+      assert cards["q"].waits
+      refute Card.visible_and_waiting?(cards["q"])
+
+      # The dismissal removed, as a deletion takes its row.
+      cards = fold_set!([group, question])
+      refute cards["q"].hidden
+      assert Card.visible_and_waiting?(cards["q"])
+
+      # The card moved out of the group.
+      cards = fold_set!([group, question, dismissal, put("q2", "q", 2, %{"inside" => nil})])
+      refute cards["q"].hidden
+      assert Card.visible_and_waiting?(cards["q"])
+
+      # Hidden at a second level too.
+      inner = first("i", %{"title" => "inner", "kind" => "group", "inside" => "g"})
+      deep = first("d", Map.put(@question, "inside", "i"))
+      assert fold_set!([group, inner, deep, dismissal])["d"].hidden
+    end
+
+    test "a group counts tasks at two levels, leaving out a dropped, a dismissed and a hidden one" do
+      rows = [
+        first("g", %{"title" => "Release", "kind" => "group"}),
+        first("t1", %{"title" => "done", "kind" => "task", "inside" => "g", "mark" => "done"}),
+        first("t2", %{"title" => "open", "kind" => "task", "inside" => "g"}),
+        first("t3", %{
+          "title" => "dropped",
+          "kind" => "task",
+          "inside" => "g",
+          "mark" => "dropped"
+        }),
+        first("t4", %{"title" => "dismissed", "kind" => "task", "inside" => "g"}),
+        person("t4d", "t4", 2, %{"act" => "dismiss"}),
+        first("n", %{"title" => "a note", "kind" => "note", "inside" => "g"}),
+        first("s", %{"title" => "Subgroup", "kind" => "group", "inside" => "g"}),
+        first("s1", %{"title" => "deep done", "kind" => "task", "inside" => "s", "mark" => "done"}),
+        first("s2", %{"title" => "deep open", "kind" => "task", "inside" => "s"}),
+        first("h", %{"title" => "Hidden group", "kind" => "group", "inside" => "g"}),
+        person("hd", "h", 2, %{"act" => "dismiss"}),
+        first("h1", %{
+          "title" => "hidden task",
+          "kind" => "task",
+          "inside" => "h",
+          "mark" => "done"
+        })
+      ]
+
+      cards = fold_set!(rows)
+      assert {cards["g"].done, cards["g"].of} == {2, 4}
+      assert {cards["s"].done, cards["s"].of} == {1, 2}
+      assert cards["h1"].hidden
+      assert cards["h1"].stands == "done"
+      assert {cards["t1"].done, cards["t1"].of} == {0, 0}
+    end
+
+    test "a set refuses as the fold does, naming the row" do
+      rows = [first("a", %{"title" => "a"}), person("b2", "b", 2, %{"act" => "dismiss"})]
+      assert {:error, {:no_first_row, nil, :missing}} = Card.fold_set(rows)
+    end
+  end
+
+  describe "bounds" do
+    test "each bound takes its limit and refuses one past it" do
+      ok = [
+        %{"title" => String.duplicate("é", 120)},
+        %{"text" => String.duplicate("é", 4096)},
+        %{"kind" => String.duplicate("a", 32)},
+        %{"choices" => Enum.map(1..8, &"choice #{&1}"), "asks" => "many"},
+        %{"choices" => [String.duplicate("é", 100)], "asks" => "one"},
+        %{"after" => Enum.map(1..16, &"id-#{&1}")}
+      ]
+
+      for set <- ok, do: assert({:ok, _} = Card.check_set(set, :aqua))
+
+      refused = [
+        {%{"title" => String.duplicate("é", 121)}, {"title", :too_long}},
+        {%{"title" => ""}, {"title", :empty}},
+        {%{"title" => "two\nlines"}, {"title", :not_one_line}},
+        {%{"title" => nil}, {"title", :not_clearable}},
+        {%{"text" => String.duplicate("é", 4097)}, {"text", :too_long}},
+        {%{"text" => nil}, {"text", :not_clearable}},
+        {%{"kind" => String.duplicate("a", 33)}, {"kind", :too_long}},
+        {%{"kind" => "Task"}, {"kind", :invalid}},
+        {%{"kind" => ""}, {"kind", :empty}},
+        {%{"mark" => "closed"}, {"mark", :invalid}},
+        {%{"mark" => nil}, {"mark", :not_clearable}},
+        {%{"asks" => "two"}, {"asks", :invalid}},
+        {%{"choices" => Enum.map(1..9, &"choice #{&1}"), "asks" => "many"},
+         {"choices", :too_many}},
+        {%{"choices" => [String.duplicate("é", 101)], "asks" => "one"}, {"choices", :too_long}},
+        {%{"choices" => ["same", "same"], "asks" => "one"}, {"choices", :duplicate}},
+        {%{"choices" => [], "asks" => "one"}, {"choices", :empty}},
+        {%{"choices" => ["a"], "asks" => "words"}, {"choices", :disagrees_with_asks}},
+        {%{"after" => Enum.map(1..17, &"id-#{&1}")}, {"after", :too_many}},
+        {%{"after" => nil}, {"after", :not_clearable}},
+        {%{"inside" => ""}, {"inside", :invalid}},
+        {%{"params" => {:tuple}}, {"params", :invalid}},
+        {%{"colour" => "red"}, {"colour", :unknown}}
+      ]
+
+      for {set, refusal} <- refused, do: assert({:error, ^refusal} = Card.check_set(set, :aqua))
+    end
+
+    test "kinds are the one list the shipped pieces know" do
+      assert Card.kinds() == ~w(task question note group)
+    end
+  end
+
+  describe "a press and a key" do
+    test "a press's value round-trips" do
+      card = fold!([first("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", @question)])
+      value = Card.press(card.id, card.question, 1)
+      assert value == "#{card.id}:#{card.question}:1"
+      assert Card.parse_press(value) == {:ok, {card.id, card.question, 1}}
+
+      for bad <- [
+            "",
+            "a:b",
+            "#{card.id}:#{card.question}:8",
+            "#{card.id}:#{card.question}:01",
+            "#{card.id}:XYZ:1",
+            ":#{card.question}:1",
+            "#{card.id}:#{card.question}:1:2"
+          ] do
+        assert Card.parse_press(bad) == :error
+      end
+
+      assert_raise FunctionClauseError, fn -> Card.press(card.id, card.question, 8) end
+    end
+
+    test "a key round-trips, with and without its day" do
+      assert Card.key(17) == "C17"
+      assert Card.key(17, ~D[2026-11-29]) == "2026-11-29/C17"
+      assert Card.parse_key("C17") == {:ok, {nil, 17}}
+      assert Card.parse_key("2026-11-29/C17") == {:ok, {~D[2026-11-29], 17}}
+
+      for bad <- ["C0", "C017", "c17", "17", "2026-13-01/C1", "2026-11-29/C", "a/b/C1"] do
+        assert Card.parse_key(bad) == :error
+      end
+    end
+  end
+end
