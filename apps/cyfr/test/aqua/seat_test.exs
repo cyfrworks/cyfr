@@ -320,7 +320,8 @@ defmodule Aqua.SeatTest do
   # supervisor restarts it, and the restart takes the turn over.
   defp kill_and_await!(%{runner: runner} = pids) do
     refs = for {_name, pid} <- pids, into: %{}, do: {Process.monitor(pid), pid}
-    Process.exit(runner, :kill)
+    # The loop and the call die with it, at most waiting for the connection.
+    Cyfr.Test.Sandbox.kill_between_queries(runner)
     for {ref, _pid} <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 5_000)
     _ = :sys.get_state(Aqua.RunnerSupervisor)
     :ok
