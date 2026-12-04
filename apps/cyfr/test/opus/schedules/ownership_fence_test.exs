@@ -778,6 +778,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       released = System.monotonic_time(:millisecond)
       send(worker, :continue)
       assert_receive {:DOWN, ^ref, :process, ^task, reason}, 10_000
+      # The scheduler hears the run's end on a monitor of its own, a signal
+      # that can reach it after the test has heard its own and asked for
+      # its state: the state is read once the scheduler has heard it.
+      wait_until(fn -> MapSet.size(:sys.get_state(second).orphans) == 0 end)
       renewed!(slot)
       state = :sys.get_state(second)
       boot = activation()
