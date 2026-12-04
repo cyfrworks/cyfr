@@ -343,7 +343,9 @@ defmodule Cyfr.ReleaseTest do
 
     pairs =
       for line <- marks do
-        assert [instance, restore] = line |> String.replace_prefix(declared, "") |> String.split(":")
+        assert [instance, restore] =
+                 line |> String.replace_prefix(declared, "") |> String.split(":")
+
         assert String.starts_with?(line, declared)
         assert Regex.match?(id, instance) and Regex.match?(id, restore)
         {instance, restore}
