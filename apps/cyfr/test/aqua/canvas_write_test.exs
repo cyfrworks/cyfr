@@ -6,7 +6,9 @@ defmodule Aqua.CanvasWriteTest do
   Aqua writes a canvas itself, through `canvas.write`. A scripted turn's
   call runs as the model made it: the new version is laid whole,
   registered and allocated, while the turn opens no stream and the
-  request log holds each file as its size and digest.
+  request log holds each file as its size and digest. What the canvas
+  reads of a card's params is written in its block, and inspecting the
+  version answers a manifest that holds it.
   """
 
   use ExUnit.Case, async: false
@@ -30,6 +32,17 @@ defmodule Aqua.CanvasWriteTest do
   }
   @data ["runs.changes", "schedules.changes"]
   @feeds ["btc"]
+  @params %{
+    "type" => "object",
+    "fields" => %{
+      "reading" => %{"type" => "number"},
+      "unit" => %{
+        "type" => "enum",
+        "values" => ["c", "f"],
+        "labels" => %{"c" => "Degrees Celsius", "f" => "Degrees Fahrenheit"}
+      }
+    }
+  }
 
   setup do
     Arca.Cache.init()
@@ -68,8 +81,9 @@ defmodule Aqua.CanvasWriteTest do
     {:ok, ctx: ctx, thread: thread}
   end
 
-  test "the write runs as the model made it: the version laid whole, registered and " <>
-         "allocated, no stream opened and each file logged as its size and digest",
+  test "the write runs as the model made it: the version laid whole with the params it " <>
+         "reads, registered and allocated, no stream opened and each file logged as its " <>
+         "size and digest",
        %{ctx: ctx, thread: thread} do
     turn = asked!(ctx, thread)
     assert %{dispatch_state: "closed", outcome: "ok"} = canvas_step(ctx, turn)
@@ -82,11 +96,18 @@ defmodule Aqua.CanvasWriteTest do
     {manifest, files} = Map.pop!(written, "cyfr-manifest.json")
     assert files == @files
 
-    assert %{
-             "entry" => "index.html",
-             "canvas" => %{"data" => @data, "feeds" => @feeds}
-           } =
-             Jason.decode!(manifest)["tincture"]
+    assert %{"entry" => "index.html", "canvas" => block} = Jason.decode!(manifest)["tincture"]
+    assert block == %{"data" => @data, "feeds" => @feeds, "params" => @params}
+
+    # Inspected pinned to that version, its manifest holds the block's
+    # params, which whoever writes a card for it reads there.
+    assert {:ok, %{"manifest" => %{"tincture" => %{"canvas" => %{"params" => params}}}}} =
+             Compendium.Providers.Entry.handle(ctx, %{
+               "action" => "inspect",
+               "reference" => "t:local.#{@canvas}:0.1.0"
+             })
+
+    assert params == @params
 
     # Registered as a canvas, and allocated in its versions document; a
     # browser activates it, the turn does not.
@@ -134,7 +155,8 @@ defmodule Aqua.CanvasWriteTest do
       "template" => "vanilla",
       "files" => @files,
       "data" => @data,
-      "feeds" => @feeds
+      "feeds" => @feeds,
+      "params" => @params
     }
 
     start_supervised!(

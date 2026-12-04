@@ -39,9 +39,11 @@ defmodule Prima.Manifest.Tincture do
   consent shape carries it as `tincture_digest`
   (`Sanctum.Consent.ShapeDerivation`), and a stream grant binds to it, so
   a version that declares more asks again. Of a desktop it covers `data`
-  and `feeds`, through the streams derived from them, and `controls`;
-  `prefs` and `chrome` carry no authority and stay out, as `frame.size`
-  and `subjects` do.
+  and `feeds`, through the streams derived from them, `controls` and the
+  `acts` it sends on a card, sorted, and omitted when it declares none, so
+  a block without them keeps the digest it had before the key existed;
+  `params`, `prefs` and `chrome` carry no authority and stay out, as
+  `frame.size` and `subjects` do.
 
   A frame block declares something only when it names reach: a
   capability or `background` true. A block that names none, empty or
@@ -129,8 +131,12 @@ defmodule Prima.Manifest.Tincture do
     reads (`data`), the feeds it reads by name (`feeds`), the controls it
     offers (`controls`), the schema of its preferences document (`prefs`:
     `widgets`, each widget id to its fields, and `canvas`, the canvas's
-    own fields, each field name to its normalized type) and the path of its
-    chrome declaration (`chrome`, read by `Prima.Manifest.Chrome`).
+    own fields, each field name to its normalized type), the path of its
+    chrome declaration (`chrome`, read by `Prima.Manifest.Chrome`), what
+    it reads of a card's `params` (`params`, a normalized
+    `Prima.Canvas.Shape`, read by whoever writes a card for it and held
+    to nothing) and the acts on a card it sends (`acts`, among
+    `card_acts/0`, in the order declared).
     """
     @type field :: %{required(String.t()) => term()}
     @type prefs :: %{
@@ -142,9 +148,17 @@ defmodule Prima.Manifest.Tincture do
             feeds: [String.t()],
             controls: [Prima.Manifest.Tincture.Control.t()],
             prefs: prefs(),
-            chrome: String.t() | nil
+            chrome: String.t() | nil,
+            params: Prima.Canvas.Shape.t() | nil,
+            acts: [String.t()]
           }
-    defstruct data: [], feeds: [], controls: [], prefs: %{widgets: %{}, desktop: %{}}, chrome: nil
+    defstruct data: [],
+              feeds: [],
+              controls: [],
+              prefs: %{widgets: %{}, desktop: %{}},
+              chrome: nil,
+              params: nil,
+              acts: []
   end
 
   @type t :: %__MODULE__{
@@ -170,7 +184,8 @@ defmodule Prima.Manifest.Tincture do
   @aspect_parts 1..100
   @tiles ~w(left right)
   @stream_keys ~w(name subject)
-  @desktop_keys ~w(data feeds controls prefs chrome)
+  @desktop_keys ~w(data feeds controls prefs chrome params acts)
+  @card_acts ~w(answer dismiss change.words change.params)
   @control_keys ~w(id label operation args pick)
   @pick_keys ~w(stream subject field arg)
   @prefs_keys ~w(widgets canvas)
@@ -223,6 +238,14 @@ defmodule Prima.Manifest.Tincture do
   @doc "The keys of `tincture.canvas`, each optional."
   @spec desktop_keys() :: [String.t()]
   def desktop_keys, do: @desktop_keys
+
+  @doc """
+  The acts on a card a canvas may declare in `tincture.canvas.acts`: an
+  answer, a dismissal, a change of a card's `title` or `text`
+  (`change.words`) and a change of its `params` (`change.params`).
+  """
+  @spec card_acts() :: [String.t()]
+  def card_acts, do: @card_acts
 
   @doc "The stream a desktop reads a feed's results from: `#{@feed_results}`, by the feed's name."
   @spec feed_results() :: String.t()
@@ -385,8 +408,9 @@ defmodule Prima.Manifest.Tincture do
   The canonical JSON-shaped map `digest/1` hashes: string keys, sets
   sorted and deduplicated, absent optional fields omitted, and the frame's
   size hint and the subjects left out. A canvas's `data` and `feeds` are
-  in it as the streams derived from them, and its `controls`, by id, under
-  `canvas`; its `prefs` and `chrome` are not.
+  in it as the streams derived from them, and its `controls`, by id, and
+  the `acts` it declares, sorted and only when it declares any, under
+  `canvas`; its `params`, `prefs` and `chrome` are not.
   """
   @spec canonical(t()) :: map()
   def canonical(%__MODULE__{} = declaration) do
@@ -407,8 +431,15 @@ defmodule Prima.Manifest.Tincture do
 
   defp canonical_desktop(nil), do: nil
 
-  defp canonical_desktop(%Desktop{controls: controls}),
-    do: %{"controls" => controls |> Enum.map(&canonical_control/1) |> Enum.sort_by(& &1["id"])}
+  defp canonical_desktop(%Desktop{controls: controls, acts: acts}) do
+    %{"controls" => controls |> Enum.map(&canonical_control/1) |> Enum.sort_by(& &1["id"])}
+    |> put_present("acts", canonical_acts(acts))
+  end
+
+  # A block that declares no act canonicalises as one without the key, so
+  # its digest, and every grant bound to it, stays what it was.
+  defp canonical_acts([]), do: nil
+  defp canonical_acts(acts), do: Enum.sort(acts)
 
   defp canonical_control(%Control{} = control) do
     %{
@@ -616,8 +647,19 @@ defmodule Prima.Manifest.Tincture do
          {:ok, feeds} <- desktop_names(Map.get(desktop, "feeds"), "feeds", &Prima.Feed.name?/1),
          {:ok, controls} <- controls(Map.get(desktop, "controls")),
          {:ok, prefs} <- prefs(Map.get(desktop, "prefs")),
-         {:ok, chrome} <- chrome(Map.get(desktop, "chrome")) do
-      {:ok, %Desktop{data: data, feeds: feeds, controls: controls, prefs: prefs, chrome: chrome}}
+         {:ok, chrome} <- chrome(Map.get(desktop, "chrome")),
+         {:ok, params} <- params(Map.get(desktop, "params")),
+         {:ok, acts} <- acts(Map.get(desktop, "acts")) do
+      {:ok,
+       %Desktop{
+         data: data,
+         feeds: feeds,
+         controls: controls,
+         prefs: prefs,
+         chrome: chrome,
+         params: params,
+         acts: acts
+       }}
     end
   end
 
@@ -935,6 +977,47 @@ defmodule Prima.Manifest.Tincture do
 
   defp chrome(other),
     do: refuse("tincture.canvas.chrome must be a relative path, got #{show(other)}")
+
+  # ---- canvas.params ---------------------------------------------------------
+
+  defp params(nil), do: {:ok, nil}
+
+  defp params(shape) do
+    case Prima.Canvas.Shape.validate(shape) do
+      {:ok, normalized} ->
+        {:ok, normalized}
+
+      {:error, %{path: path, reason: reason}} ->
+        refuse(
+          "tincture.canvas.params: the shape at #{if path == "", do: "its root", else: path} " <>
+            "is refused for #{Map.fetch!(Prima.Canvas.Shape.reasons(), reason)}"
+        )
+    end
+  end
+
+  # ---- canvas.acts -----------------------------------------------------------
+
+  defp acts(nil), do: {:ok, []}
+
+  defp acts(list) when is_list(list) do
+    refused = first_refused(list, &(&1 in @card_acts))
+
+    cond do
+      match?({:refused, _}, refused) ->
+        refuse(
+          "tincture.canvas.acts names acts of #{Enum.join(@card_acts, ", ")}, " <>
+            "got #{show(elem(refused, 1))}"
+        )
+
+      Enum.uniq(list) != list ->
+        refuse("tincture.canvas.acts names each act once")
+
+      true ->
+        {:ok, list}
+    end
+  end
+
+  defp acts(_other), do: refuse("tincture.canvas.acts must be a list of acts")
 
   # ---- helpers ---------------------------------------------------------------
 
