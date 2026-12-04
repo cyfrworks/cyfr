@@ -439,12 +439,17 @@ describe("a canvas's send of acts on cards", () => {
     assert.equal(hook.dropped, 1)
   })
 
-  test("from a validation trial's frame and from an app's frame a card is dropped", async () => {
+  test("from a validation trial's frame a card is dropped and answered cancelled, and from an app's frame dropped", async () => {
     const validation = await frameOf({reply: VALIDATION.reply})
     input(validation.el)
     await send(validation, "card", card(1))
+    await eventually(() => validation.heard.some(({verb}) => verb === "card"))
     assert.deepEqual(forwarded(validation), [])
     assert.equal(validation.hook.dropped, 1)
+    assert.deepEqual(
+      validation.heard.filter(({verb}) => verb === "card"),
+      [{v: 1, verb: "card", frame: CANVAS, args: {call: 1, outcome: "cancelled"}}]
+    )
 
     const app = await frameOf({reply: {credential: LIVE.reply.credential}, app: true})
     noInput()

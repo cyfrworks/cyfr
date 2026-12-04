@@ -210,8 +210,13 @@ export const isCall = (call) => Number.isInteger(call) && call >= 1 && call <= M
 
 const isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null
 
-// The id of a card, or of a file on one, as its stream carries it.
+// The id of a card, or of the thread a frame is bound to, as its stream
+// carries it.
 export const isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id)
+
+// A file item's id, `<post id>/<stored name>`, keeps the name's spaces and
+// letters: text, as a press's value is.
+export const isFileId = (id) => isPressValue(id)
 
 // One act on one card: exactly `card` and `act`, with an answer's `press`, a
 // value the card's stream publishes, or a change's `set`, one or more of
@@ -236,8 +241,13 @@ const isAct = (entry) => {
 }
 
 // A send's acts: a list of one or more, no card named twice, with no count.
+// Spread first, so an empty slot, which `every` skips, is read as the
+// `undefined` it is sent as.
 export const isActs = (acts) =>
-  Array.isArray(acts) && acts.length > 0 && acts.every(isAct) && new Set(acts.map(({card}) => card)).size === acts.length
+  Array.isArray(acts) &&
+  acts.length > 0 &&
+  [...acts].every(isAct) &&
+  new Set(acts.map(({card}) => card)).size === acts.length
 
 // What a request may ask for by its form: `grant` with exactly an entry's
 // reference, or an operation's name with an object of arguments. Which the
@@ -525,7 +535,7 @@ function argsError(verb, args) {
     case "grant":
       return isGrantArgs(args) ? null : "grant names an entry's reference"
     case "show":
-      return sameKeys(args, ["file"]) && isItemId(args.file) ? null : "show names exactly a file by its id"
+      return sameKeys(args, ["file"]) && isFileId(args.file) ? null : "show names exactly a file by its id"
     case "card":
       return sameKeys(args, ["acts", "call"]) && isActs(args.acts) && isCall(args.call)
         ? null

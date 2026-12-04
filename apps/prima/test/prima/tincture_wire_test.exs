@@ -767,7 +767,7 @@ defmodule Prima.TinctureWireTest do
         for %{"message" => %{"verb" => "card", "args" => args}} <- rows["valid"], do: args
 
       assert answers |> Enum.map(& &1["outcome"]) |> Enum.uniq() |> Enum.sort() ==
-               Enum.sort(TinctureWire.card_outcomes())
+               ~w(accepted cancelled refused)
 
       for args <- answers do
         assert TinctureWire.card_answer(args["call"], args["outcome"], args["reason"], args["at"]) ==
@@ -801,6 +801,15 @@ defmodule Prima.TinctureWireTest do
       acts = for %{"args" => %{"acts" => acts}} <- sends, act <- acts, do: act["act"]
       assert acts |> Enum.uniq() |> Enum.sort() == ~w(answer change dismiss)
 
+      # A file's id is `<post id>/<stored name>`, and the stored name keeps
+      # its spaces and letters.
+      for %{"verb" => "show", "message" => message} <- vectors()["shell"] do
+        assert message["args"]["file"] =~ ~r{\A[a-z]+_[^/]+/.* .*}u
+        assert message["args"]["file"] =~ ~r/[^\x00-\x7F]/u
+        assert {:ok, %{verb: :show, args: args}} = TinctureWire.decode_shell_message(message)
+        assert args == message["args"]
+      end
+
       refused =
         for %{"why" => why, "message" => %{"verb" => verb}} <- vectors()["shell_invalid"],
             verb in ["show", "card"],
@@ -813,9 +822,18 @@ defmodule Prima.TinctureWireTest do
             "a send with an act outside the three",
             "a change that sets another field",
             "a change that sets nothing",
-            "an answer without its press"
+            "an answer without its press",
+            "show naming a file whose id breaks its line",
+            "show naming a file past 256 code points"
           ],
           do: assert(why in refused, why)
+
+      # A bad send answers the sentence every other bad argument answers.
+      for %{"message" => %{"verb" => verb} = message} <- vectors()["shell_invalid"],
+          verb in ["show", "card"] do
+        assert TinctureWire.decode_shell_message(message) ==
+                 {:error, Prima.Refusal.message(:invalid_params)}
+      end
 
       decode =
         &TinctureWire.decode_shell_message(
@@ -825,7 +843,14 @@ defmodule Prima.TinctureWireTest do
       dismissals = for i <- 1..200, do: %{"card" => "msg_#{i}", "act" => "dismiss"}
       assert {:ok, %{verb: :card}} = decode.(%{"acts" => dismissals, "call" => 1})
       assert {:error, _} = decode.(%{"acts" => [hd(dismissals) | dismissals], "call" => 1})
-      assert TinctureWire.card_set_fields() == ~w(title text params)
+
+      for field <- ~w(title text params) do
+        change = %{"card" => "msg_1", "act" => "change", "set" => %{field => "x"}}
+        assert {:ok, _} = decode.(%{"acts" => [change], "call" => 1})
+      end
+
+      body = %{"card" => "msg_1", "act" => "change", "set" => %{"body" => "x"}}
+      assert {:error, _} = decode.(%{"acts" => [body], "call" => 1})
     end
   end
 
@@ -859,8 +884,33 @@ defmodule Prima.TinctureWireTest do
               vectors()["canvas"]["handshake"]["valid"],
             do: thread
 
-      assert threads |> Enum.map(& &1["kind"]) |> Enum.sort() ==
-               Enum.sort(TinctureWire.thread_kinds())
+      assert threads |> Enum.map(& &1["kind"]) |> Enum.sort() == ~w(daily workspace)
+
+      # The shell posts a bound frame its canvas with the thread in it: each
+      # such message the fixture posts is the canvas the builder writes.
+      posted =
+        for %{
+              "message" => %{
+                "verb" => "canvas",
+                "frame" => frame,
+                "args" => %{"thread" => _} = canvas
+              }
+            } <-
+              vectors()["canvas"]["to_frame"]["valid"] do
+          reply =
+            TinctureWire.canvas_handshake(
+              frame,
+              "c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+              canvas["mode"],
+              canvas["streams"],
+              Map.take(canvas, ~w(prefs appearance person thread))
+            )
+
+          assert reply["canvas"] == canvas
+          canvas["thread"]["kind"]
+        end
+
+      assert Enum.sort(posted) == ~w(daily workspace)
 
       refused =
         for %{"why" => why, "reply" => %{"canvas" => %{"thread" => _}}} <-

@@ -154,8 +154,9 @@ defmodule Prima.TinctureWire do
     * `failed` — the page failed: `args.stage`, `load` or `runtime`
       (`stages/0`);
     * `show` — show a file of a card of the thread the canvas draws:
-      `args.file`, the file item's id (`subject_id?/1`), and nothing else.
-      It is answered nothing;
+      `args.file`, the file item's id, `<post id>/<stored name>`, text of
+      1 to #{@max_press_value} code points with no control character, and
+      nothing else. It is answered nothing;
     * `card` — act on cards of the thread the canvas draws: `args.acts`, a
       list of one or more entries, each one act on one card, no card named
       twice, and `args.call`, the number its answer, `card`
@@ -163,7 +164,7 @@ defmodule Prima.TinctureWire do
       card's id (`subject_id?/1`), and `act` with that act's fields:
       `answer` with `press`, a value the card's stream publishes
       (`press_value?/1`); `dismiss` with nothing more; or `change` with
-      `set`, one or more of `card_set_fields/0` and nothing else, each the
+      `set`, one or more of `title`, `text` and `params` and nothing else, each the
       field's new value whole. The list has no count: what bounds it is
       the shell's socket. What each value may hold, and whether the act
       stands, are the shell's;
@@ -220,7 +221,7 @@ defmodule Prima.TinctureWire do
   `bottom` and `left`, whole CSS pixels to `max_safe_area/0`), and
   `person`, exactly `name`, the person's display name of 1 to
   `max_person_name/0` code points or null, never an identifier; and, for a
-  frame bound to a thread, `thread`, exactly `kind` (`thread_kinds/0`),
+  frame bound to a thread, `thread`, exactly `kind` (`daily` or `workspace`),
   `id` (`subject_id?/1`) and `title`, 1 to 120 code points with no control
   character. Prism
   builds `streams` from the stored declaration of the version it serves,
@@ -234,8 +235,8 @@ defmodule Prima.TinctureWire do
   `prefs` answers a `prefs` write, exactly its `call`, `outcome`
   (`prefs_outcomes/0`), `document` and `revision` (the stored document as
   the shell now holds it), with `reason` exactly when refused; `card`
-  answers a `card` send, exactly its `call` and `outcome`
-  (`card_outcomes/0`), with `reason`, a refusal's class, and `at`, the
+  answers a `card` send, exactly its `call` and `outcome` (`accepted`,
+  `refused` or `cancelled`), with `reason`, a refusal's class, and `at`, the
   index of the entry refused, exactly when refused. A press or a write,
   `cancelled`, may name `too_soon` (`cancel_reasons/0`): the shell's end
   of the port forwards a canvas's verb for the person only while the
@@ -532,24 +533,6 @@ defmodule Prima.TinctureWire do
   """
   @spec prefs_outcomes() :: [String.t()]
   def prefs_outcomes, do: @prefs_outcomes
-
-  @doc """
-  What a canvas's `card` send comes to, as `card` tells the canvas: every
-  act written (`accepted`), refused with nothing written (`refused`, with
-  the refusal's class and the index of the entry refused), or not run,
-  since the canvas was not shown live or its socket was down
-  (`cancelled`, naming no reason).
-  """
-  @spec card_outcomes() :: [String.t()]
-  def card_outcomes, do: @card_outcomes
-
-  @doc "The fields a `card` change sets: one or more of them, each whole."
-  @spec card_set_fields() :: [String.t()]
-  def card_set_fields, do: @card_set_fields
-
-  @doc "The kinds of thread a canvas frame is bound to: the daily thread or a workspace thread."
-  @spec thread_kinds() :: [String.t()]
-  def thread_kinds, do: @thread_kinds
 
   @doc """
   Why a press or a write was cancelled, when its answer says: `too_soon`,
@@ -1213,9 +1196,11 @@ defmodule Prima.TinctureWire do
   end
 
   @doc """
-  The `card` answer's arguments: send `call` came to `outcome`, with the
-  refusal's class `reason` and the index `at` of the entry refused exactly
-  when refused. A value outside the wire raises.
+  The `card` answer's arguments: send `call` came to `outcome`: every act
+  written (`accepted`); refused with nothing written (`refused`), with the
+  refusal's class `reason` and the index `at` of the entry refused; or not
+  run, since the canvas was not shown live or its socket was down
+  (`cancelled`, naming no reason). A value outside the wire raises.
   """
   @spec card_answer(pos_integer(), String.t(), String.t() | nil, non_neg_integer() | nil) ::
           map()
@@ -1541,13 +1526,13 @@ defmodule Prima.TinctureWire do
   end
 
   defp shell_args(:show, args) do
-    if show_args?(args), do: {:ok, args}, else: {:error, "show names exactly a file by its id"}
+    if show_args?(args), do: {:ok, args}, else: {:error, Prima.Refusal.message(:invalid_params)}
   end
 
   defp shell_args(:card, args) do
     if card_args?(args),
       do: {:ok, args},
-      else: {:error, "card carries its acts, one or more on cards each named once, and its call"}
+      else: {:error, Prima.Refusal.message(:invalid_params)}
   end
 
   defp shell_args(:failed, %{"stage" => stage} = args)
@@ -1560,7 +1545,11 @@ defmodule Prima.TinctureWire do
   defp shell_args(_verb, args) when args == %{}, do: {:ok, args}
   defp shell_args(verb, _args), do: {:error, "#{verb} takes no arguments"}
 
-  defp show_args?(%{"file" => file} = args) when map_size(args) == 1, do: subject_id?(file)
+  # A file item's id, `<post id>/<stored name>`, keeps the name's spaces
+  # and letters: text, as a press's value is.
+  defp show_args?(%{"file" => file} = args) when map_size(args) == 1,
+    do: press_value?(file)
+
   defp show_args?(_args), do: false
 
   # Exactly `acts` and `call`: one or more acts, each on a card no other

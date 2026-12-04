@@ -2163,7 +2163,13 @@ describe("a canvas reads its thread, shows a file and sends acts on cards", () =
       assert.ok(whys.includes(why), why)
     }
 
-    for (const [why, acts] of [...refused, ["no list", undefined], ["one act, not a list", ONE.acts[0]]]) {
+    for (const [why, acts] of [
+      ...refused,
+      ["no list", undefined],
+      ["one act, not a list", ONE.acts[0]],
+      // An empty slot is sent as null, which no act is.
+      ["a list with an empty slot", Array(1)]
+    ]) {
       await assert.rejects(api.card(acts), {code: "invalid_argument"}, why)
     }
     // The positive control: a verb after them arrives, and no send did.

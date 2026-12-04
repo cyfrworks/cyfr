@@ -931,7 +931,7 @@
         "verb": "show",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "file": "att_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60"
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-Trip notes São Paulo.pdf"
         }
       }
     },
@@ -1602,13 +1602,13 @@
       }
     },
     {
-      "why": "show naming a file outside the id grammar",
+      "why": "show naming a file whose id breaks its line",
       "message": {
         "v": 1,
         "verb": "show",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "file": "<script>"
+          "file": "msg_1/0-Trip\nnotes.pdf"
         }
       }
     },
@@ -1619,7 +1619,7 @@
         "verb": "show",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "file": "att_1",
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-Trip notes São Paulo.pdf",
           "call": 10
         }
       }
@@ -1919,6 +1919,17 @@
           ],
           "call": 10,
           "canvas": "t:local.board"
+        }
+      }
+    },
+    {
+      "why": "show naming a file past 256 code points",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_1/ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
         }
       }
     }
