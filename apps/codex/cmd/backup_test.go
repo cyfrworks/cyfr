@@ -727,8 +727,9 @@ var hostingData = map[string]string{
 // hostingSecrets are hostingData's secrets folders.
 var hostingSecrets = []string{"cyfrs/aaaaaaaaaaaaaaaa/secrets", "cyfrs/bbbbbbbbbbbbbbbb/secrets"}
 
-// newHostingScenario is a scenario of a hosting machine: .env and the cyfr
-// service set CYFR_ENTERPRISE=on, the service is given no keyring and no
+// newHostingScenario is a scenario of a hosting machine: .env sets
+// CYFR_ENTERPRISE=on, the one source of the kind, which the cyfr service
+// is not given; the service is given no keyring and no
 // CYFR's id, and its storage root under data/ holds hostingData and no
 // database of its own, each secrets folder 0700 and its files 0600; env
 // is set on the service beside it.
@@ -739,7 +740,6 @@ func newHostingScenario(t *testing.T, env map[string]string) *updateScenario {
 		environment := cyfr["environment"].(map[string]any)
 		delete(environment, keyringVar)
 		delete(environment, instanceIDVar)
-		environment[release.EnterpriseVar] = "on"
 	})
 	s.edit(".env", scenarioEnv+release.EnterpriseVar+"=on\n")
 	s.edit("wit/cyfr/a.wit", "package cyfr:a;\n")
@@ -847,22 +847,6 @@ func TestBackupOfAHostingMachineHoldsEveryCYFRAndTheHostsState(t *testing.T) {
 
 // A hosting machine one of whose CYFRs' secrets do not read refuses its
 // backup before anything is snapshotted, in the release's own words.
-// The machine's kind is .env's alone: a hosting .env whose cyfr service
-// is not given the setting is backed up as a hosting machine, its CYFRs'
-// and host's parts taken and no database of its own looked for.
-func TestBackupReadsTheMachinesKindFromEnvAlone(t *testing.T) {
-	s := newHostingScenario(t, map[string]string{"CYFR_STORAGE": "s3"})
-	s.editCyfr(func(cyfr map[string]any) { delete(cyfr["environment"].(map[string]any), release.EnterpriseVar) })
-	out, err := s.backup()
-	if err != nil {
-		t.Fatalf("cyfr backup answered %v\n%s", err, out)
-	}
-	snap, err := readSnapshot(s.snapshotDir())
-	if err != nil || !snap.enterprise || !slices.Contains(snap.manifest.Parts, cyfrsPart) {
-		t.Errorf("the backup of a hosting .env is read as %+v (%v), want a hosting machine's with its %s part", snap.manifest.Parts, err, cyfrsPart)
-	}
-}
-
 func TestBackupOfAHostingMachineSaysTheReleasesRefusal(t *testing.T) {
 	s := newHostingScenario(t, nil)
 	said := "The hosted CYFR bbbbbbbbbbbbbbbb's secrets at /app/data/cyfrs/bbbbbbbbbbbbbbbb/secrets do not read (keyring: x), so this machine's CYFRs cannot be listed for a backup, an update or a restore; nothing was changed. Put that folder back from a backup, or remove the CYFR with Enterprise.Hosting.Operator.remove(\"bbbbbbbbbbbbbbbb\") while the stack runs, then run this again."
