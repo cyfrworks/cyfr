@@ -995,12 +995,25 @@ type server struct {
 	lostGuard atomic.Bool
 }
 
+// run serves (serve) and, where the guard's loss ended the keeper, waits
+// for the guard's successor (awaitGuard). Its reaper and its signals are
+// its own and end as it returns, so nothing of a run outlives it.
 func (s *server) run() int {
 	sigchld := make(chan os.Signal, 1)
 	signal.Notify(sigchld, unix.SIGCHLD)
 	stop := make(chan os.Signal, 4)
 	signal.Notify(stop, unix.SIGTERM, unix.SIGINT, unix.SIGHUP)
-	go s.reaper(sigchld)
+	ended, reaped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(reaped)
+		s.reaper(sigchld, ended)
+	}()
+	defer func() {
+		signal.Stop(sigchld)
+		signal.Stop(stop)
+		close(ended)
+		<-reaped
+	}()
 	return s.awaitGuard(s.serve(stop), stop)
 }
 
@@ -1157,14 +1170,16 @@ func (s *server) awaitRetired(spawns []*spawn) bool {
 }
 
 // reaper collects every exited child, including orphans reparented to this
-// subreaper, and wakes whoever waits on a known pid.
-func (s *server) reaper(sigchld <-chan os.Signal) {
+// subreaper, and wakes whoever waits on a known pid, until ended closes.
+func (s *server) reaper(sigchld <-chan os.Signal, ended <-chan struct{}) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-sigchld:
 		case <-tick.C:
+		case <-ended:
+			return
 		}
 		s.reap()
 	}
