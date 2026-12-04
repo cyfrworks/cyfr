@@ -219,6 +219,36 @@ defmodule Cyfr.Test.SandboxTest do
     end
   end
 
+  describe "a slot still held by a dead holder when the sweep's bound passes" do
+    test "fails the sweep, named, once the sweep has stopped everything it stops" do
+      instance = Arca.Test.SuiteBoot.instance()
+      budget = %Prima.Authority.Budget{id: "bgt_#{System.unique_integer([:positive])}", cap: 1}
+
+      # Taken on the table itself, so no guard watches the holder and none
+      # gives its slot back once it has gone.
+      holder = spawn(fn -> :ok end)
+      gone = Process.monitor(holder)
+      assert_receive {:DOWN, ^gone, :process, ^holder, _reason}
+      :ok = Sanctum.Authority.BudgetCounter.take(instance, budget, "orphan", holder, nil)
+      on_exit(fn -> Sanctum.Authority.BudgetCounter.release(instance, budget.id, "orphan") end)
+
+      # Work on a supervisor the sweep stops after the give-backs'.
+      {:ok, later} =
+        Task.Supervisor.start_child(Opus.TaskSupervisor, fn ->
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      watch = Process.monitor(later)
+      swept = spawn(fn -> :ok end)
+
+      error = assert_raise ExUnit.AssertionError, fn -> Sandbox.sweep!(swept, [], 100) end
+      assert error.message =~ budget.id
+      assert_received {:DOWN, ^watch, :process, ^later, _reason}
+    end
+  end
+
   # Once `holder` is gone, the guard's give-back of its slot: awaited to its
   # end, or 2 s, while the caller holds the connection it waits for.
   defp await_give_back(holder) do

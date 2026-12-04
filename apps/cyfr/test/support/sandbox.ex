@@ -221,7 +221,18 @@ defmodule Cyfr.Test.Sandbox do
   def stop_work_on_exit(spare \\ []) when is_list(spare) do
     test = self()
     spared = Process.get(@spared, []) ++ spare
-    ExUnit.Callbacks.on_exit(fn -> stop_work(test, spared) end)
+    ExUnit.Callbacks.on_exit(fn -> sweep!(test, spared) end)
+  end
+
+  @doc false
+  # The sweep `stop_work_on_exit/1` registers: every pass of it, then the
+  # failure naming a slot still held by a dead holder (`await_given_back/0`).
+  # The sandbox's own tests call it with a shorter bound on that wait.
+  @spec sweep!(pid(), [pid()], non_neg_integer()) :: :ok
+  def sweep!(test, spared, give_back_ms \\ give_back_ms()) do
+    bound_give_backs(give_back_ms)
+    stop_work(test, spared)
+    given_back!(give_back_ms)
   end
 
   @doc """
@@ -1036,18 +1047,37 @@ defmodule Cyfr.Test.Sandbox do
   # Stopped before that, the slot outlives the test in a table the whole
   # BEAM shares, held by no one and watched by nothing. So that
   # supervisor's children are stopped only once no slot is held by a dead
-  # holder, awaited `@give_back_ms` at most; one still held then fails the
-  # test, named.
+  # holder, awaited until `@give_back_by`, one bound for the whole sweep
+  # (`sweep!/3`), which every pass shares. A slot still held then fails the
+  # test, named, once the sweep has stopped everything else: a sweep cut
+  # short there would leave the rest of the test's work running into the
+  # next test.
   @give_back_ms 10_000
+  @give_back_by {__MODULE__, :give_back_by}
+
+  defp give_back_ms, do: @give_back_ms
+
+  defp bound_give_backs(give_back_ms),
+    do: Process.put(@give_back_by, System.monotonic_time(:millisecond) + give_back_ms)
 
   defp await_given_back do
-    Prima.Test.Wait.wait_until(fn -> held_by_the_dead() == [] end, @give_back_ms)
+    left = max(Process.get(@give_back_by, 0) - System.monotonic_time(:millisecond), 0)
+    Prima.Test.Wait.wait_until(fn -> held_by_the_dead() == [] end, left)
   rescue
-    ExUnit.AssertionError ->
-      ExUnit.Assertions.flunk(
-        "the sweep stopped its kills' give-backs after #{@give_back_ms} ms with these slots " <>
-          "still held by a dead holder: #{inspect(held_by_the_dead())}"
-      )
+    ExUnit.AssertionError -> :ok
+  end
+
+  defp given_back!(give_back_ms) do
+    case held_by_the_dead() do
+      [] ->
+        :ok
+
+      held ->
+        ExUnit.Assertions.flunk(
+          "the sweep stopped its kills' give-backs after #{give_back_ms} ms with these slots " <>
+            "still held by a dead holder: #{inspect(held)}"
+        )
+    end
   end
 
   defp held_by_the_dead do
