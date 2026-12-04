@@ -579,13 +579,24 @@ defmodule PrismWeb.ShellDesktopTest do
             ],
             kind: :write,
             planes: [:external]
+          ),
+          Operation.new(
+            "frame_probe",
+            "ask",
+            "Tell the case the approved call's frame",
+            [
+              Arg.new("note", :string)
+            ],
+            kind: :execute,
+            planes: [:external]
           )
         ])
       ]
     end
 
     @impl true
-    def handle("frame_probe", ctx, %{"action" => "touch"} = args) do
+    def handle("frame_probe", ctx, %{"action" => action} = args)
+        when action in ["touch", "ask"] do
       send(:shell_frame_probe, {:framed, ctx.frame_thread, ctx.frame_ref, args["note"]})
       {:ok, %{}}
     end
@@ -633,6 +644,12 @@ defmodule PrismWeb.ShellDesktopTest do
             "label" => "Touch",
             "operation" => "frame_probe.touch",
             "args" => %{"note" => "fixed"}
+          },
+          %{
+            "id" => "ask",
+            "label" => "Ask",
+            "operation" => "frame_probe.ask",
+            "args" => %{"note" => "approved"}
           },
           %{
             "id" => "pick",
@@ -683,6 +700,24 @@ defmodule PrismWeb.ShellDesktopTest do
                  })
 
         assert_receive {:framed, nil, nil, "own"}
+      end)
+    end
+
+    test "that asks first, once the person approves it, carries the thread and the tincture read at the press",
+         %{conn: conn} do
+      Sanctum.Catalog.with_providers([Framed], fn ->
+        view = shell!(conn)
+        main = canvas(view).id
+        reference = %{publisher: "local", name: "framed", version: "1.0.0"}
+        bind_thread!(view, "thread_x")
+
+        verb!(view, main, :press, %{"control" => "ask", "call" => 31})
+        assert %{"call" => 31, "request" => _} = answer!(view, main, "requested")
+        refute_received {:framed, _thread, _reference, _note}
+
+        click!(view, "request-approve")
+        assert answer!(view, main, "decided") == %{"call" => 31, "outcome" => "approved"}
+        assert_receive {:framed, "thread_x", ^reference, "approved"}
       end)
     end
 

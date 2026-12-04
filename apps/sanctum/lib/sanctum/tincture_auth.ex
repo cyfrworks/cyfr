@@ -42,6 +42,12 @@ defmodule Sanctum.TinctureAuth do
   whatever the row's, so a copy of an earlier bearer gains nothing from a
   renewal or a resume, and a frame no shell renews ends at its deadline.
 
+  A frame credential may name one thread, the thread its frame draws,
+  which its row keeps through every renewal and resume: the thread is read
+  from the row at every use and never taken from the frame, so a frame
+  reaches only the thread its row names (`Sanctum.Context`'s
+  `frame_thread`).
+
   A candidate version's hidden trial holds a **validation credential**: a
   frame credential of the same form whose row's purpose is `validation`
   (`mint_validation_credential/5`), with a deadline of 60 seconds capped

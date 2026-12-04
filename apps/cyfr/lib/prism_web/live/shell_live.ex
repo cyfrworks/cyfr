@@ -1282,10 +1282,10 @@ defmodule PrismWeb.ShellLive do
 
         answer(socket, frame, "pressed", outcome)
 
-      {:ok, _ctx, {:asks, ask}} ->
+      {:ok, ctx, {:asks, ask}} ->
         if waiting?(socket, frame),
           do: decided(socket, frame, call, "cancelled", "busy"),
-          else: ask_person(socket, frame, call, ask)
+          else: ask_person(socket, frame, call, ask, ctx)
 
       {:error, reason} ->
         answer(
@@ -1439,7 +1439,7 @@ defmodule PrismWeb.ShellLive do
     else
       case Compendium.desktop_request(socket.assigns.context, operation, args) do
         {:ok, {:grant, entry}} -> request_grant(socket, frame, call, entry)
-        {:ok, {:asks, ask}} -> ask_person(socket, frame, call, ask)
+        {:ok, {:asks, ask}} -> ask_person(socket, frame, call, ask, socket.assigns.context)
         {:error, reason} -> unasked(socket, frame, call, "refused", refusal_class(reason))
       end
     end
@@ -1482,8 +1482,11 @@ defmodule PrismWeb.ShellLive do
   end
 
   # One of the person's own acts, on the preview CYFR built of exactly the
-  # call that runs once they approve it, which the system layer runs.
-  defp ask_person(socket, frame, call, ask) do
+  # call that runs once they approve it, which the system layer runs. A
+  # control's call carries the frame's thread and tincture read from its
+  # credential's row at the press (`framed/2`), which the layer sets on
+  # the context it runs the call under; a frame's request carries neither.
+  defp ask_person(socket, frame, call, ask, %Sanctum.Context{} = ctx) do
     {prompt_id, socket} = next_prompt_id(socket, "request")
     id = Prima.UUID7.request_id()
 
@@ -1491,18 +1494,27 @@ defmodule PrismWeb.ShellLive do
       id: prompt_id,
       kind: :request,
       action: :approval,
-      subject: %{
-        operation: ask.operation,
-        tool: ask.tool,
-        args: ask.args,
-        preview: Prima.Confirmation.Preview.encode(ask.preview),
-        asker: asker(socket, frame),
-        request: id
-      }
+      subject:
+        framed_subject(
+          %{
+            operation: ask.operation,
+            tool: ask.tool,
+            args: ask.args,
+            preview: Prima.Confirmation.Preview.encode(ask.preview),
+            asker: asker(socket, frame),
+            request: id
+          },
+          ctx
+        )
     })
 
     open_request(socket, frame, call, prompt_id, id, :asks, ask.operation)
   end
+
+  defp framed_subject(subject, %Sanctum.Context{frame_thread: nil}), do: subject
+
+  defp framed_subject(subject, %Sanctum.Context{frame_thread: thread, frame_ref: ref}),
+    do: Map.merge(subject, %{frame_thread: thread, frame_ref: ref})
 
   # The frame that asked, as the person's listing names its tincture.
   defp asker(socket, frame) do

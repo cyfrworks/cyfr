@@ -74,9 +74,12 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `preview`, the JSON map of the `Prima.Confirmation.Preview` CYFR
       built of exactly that call, which is what the prompt shows,
       `asker`, the frame that asked: exactly its `name`, as the person's
-      listing names the tincture, and its `ref`, a tincture reference, and
+      listing names the tincture, and its `ref`, a tincture reference,
       `request`, the request's id, which the prompt decides
-      (`Cyfr.Requests.decide/3`) before it runs anything;
+      (`Cyfr.Requests.decide/3`) before it runs anything, and, for a
+      canvas control's call, `frame_thread` and `frame_ref` together: the
+      thread and tincture its frame's credential row named at the press,
+      which the call runs under (`Sanctum.Context`);
     * `:confirmation` — one pending confirmation as `confirmation.pending`
       lists it: its public `ref`, the `operation` and `action` it confirms,
       the `preview` and `asker` the CYFR stored, its `expires_at`, the
@@ -300,9 +303,10 @@ defmodule PrismWeb.SystemLayer.Prompt do
            request: request
          } = subject
        )
-       when map_size(subject) == 6 and is_binary(tool) and is_map(args) and not is_struct(args) do
+       when map_size(subject) in [6, 8] and is_binary(tool) and is_map(args) and
+              not is_struct(args) do
     if Prima.Manifest.Tincture.operation_name?(operation) and
-         Prima.TinctureWire.request_id?(request) and
+         Prima.TinctureWire.request_id?(request) and framed?(subject) and
          tool == String.replace(operation, ".", "/", global: false) and
          match?(
            {:ok, %Prima.Confirmation.Preview{operation: ^operation}},
@@ -369,6 +373,21 @@ defmodule PrismWeb.SystemLayer.Prompt do
   end
 
   defp subject(_kind, _subject), do: {:error, :invalid_prompt}
+
+  # A control's call carries its frame's thread and tincture together, a
+  # frame's request neither.
+  defp framed?(%{frame_thread: thread, frame_ref: ref}),
+    do: frame_thread?(thread) and frame_ref?(ref)
+
+  defp framed?(subject), do: map_size(subject) == 6
+
+  defp frame_thread?(:unbound), do: true
+  defp frame_thread?(thread), do: is_binary(thread) and thread != ""
+
+  defp frame_ref?(%{publisher: publisher, name: name, version: version} = ref),
+    do: map_size(ref) == 3 and is_binary(publisher) and is_binary(name) and is_binary(version)
+
+  defp frame_ref?(_ref), do: false
 
   # A text the card draws: a string, which a summary may leave empty.
   defp text?(text), do: is_binary(text) and String.valid?(text)
