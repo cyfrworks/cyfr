@@ -7,7 +7,7 @@
 # its digest to the merge: the arm64 build runs on an arm64 runner, so an
 # arm64 image nothing could start never reaches a version tag.
 #
-# Usage: scripts/ci/image-boots.sh cyfr|cyfr-locus LOADED
+# Usage: scripts/ci/image-boots.sh cyfr|cyfr-enterprise|cyfr-locus LOADED
 #
 #   cyfr        the app image with only what a boot needs (CYFR_BROWSER, a
 #               fresh tunnel key's public half, CYFR_LINK_PUBLIC, which names
@@ -20,6 +20,11 @@
 #               pinned version, and Compendium.Cosign verifies with it keyed
 #               and keyless and refuses another signer (scripts/cosign.sh
 #               check)
+#   cyfr-enterprise  the hosting application's image as a hosting machine
+#               starts it, naming no CYFR: CYFR_BROWSER and a fresh
+#               CYFR_SECRET_KEY_BASE alone, healthy by the image's own
+#               HEALTHCHECK (readiness: the host's index loaded, with no
+#               CYFR open); then its cosign, as cyfr's
 #   cyfr-locus  the Locus image as docker-compose.yml's locus service runs
 #               it (its capabilities, options, the keeper's seccomp profile
 #               and the AppArmor profile cyfr-locus, which
@@ -39,7 +44,7 @@
 set -euo pipefail
 
 if [ "$#" -ne 2 ] || [ -z "$2" ]; then
-  echo "usage: $0 cyfr|cyfr-locus LOADED" >&2
+  echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus LOADED" >&2
   exit 64
 fi
 kind=$1
@@ -58,6 +63,12 @@ case "$kind" in
       -e "CYFR_CRYPTO_KEYRING={\"primary\":\"k1\",\"keys\":{\"k1\":\"$(openssl rand -base64 32)\"}}" \
       -e "CYFR_INSTANCE_ID=$(openssl rand 10 | base32 | tr A-Z a-z)" \
       "$image" >/dev/null
+    ;;
+  cyfr-enterprise)
+    # The key base reaches docker through its environment, never its
+    # arguments.
+    CYFR_SECRET_KEY_BASE="$(openssl rand -hex 48)" docker run --detach --name "$name" \
+      -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE "$image" >/dev/null
     ;;
   cyfr-locus)
     # The guard, as compose starts locus-guard: each role process listens
@@ -103,7 +114,7 @@ case "$kind" in
       "$image" >/dev/null
     ;;
   *)
-    echo "usage: $0 cyfr|cyfr-locus LOADED" >&2
+    echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus LOADED" >&2
     exit 64
     ;;
 esac
@@ -126,6 +137,6 @@ done
 [ "$health" = healthy ] || failed "is ${health:-without health} after 180 s"
 echo "$image ($kind) started on $(uname -m) and is healthy"
 
-if [ "$kind" = cyfr ]; then
+if [ "$kind" = cyfr ] || [ "$kind" = cyfr-enterprise ]; then
   "$root/scripts/cosign.sh" check image "$image" || failed "does not verify with its cosign"
 fi

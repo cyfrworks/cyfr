@@ -8,7 +8,11 @@
 # scanned image is the pushed one; and scripts/ci/merge-image.sh, which
 # merges exactly the digests a run pushed and prints the manifest its
 # version tag names, and moves :latest to it only for a release that is
-# not a pre-release.
+# not a pre-release. The enterprise image's path beside them: the same
+# Dockerfile, whose empty stage `enterprise` a named build context
+# replaces, pushed by digest to a repository of its own and merged there,
+# the image holding the context's files and the same Dockerfile built
+# without the context holding none.
 #
 # Two runs, A and B, push between each other's steps, and B's merge lands
 # inside A's. Each run's manifest must list its own images only, and each
@@ -51,7 +55,7 @@ builder=
 # The images the builds load, listed here because the builds run in
 # command substitutions.
 scan_images=()
-for run in a b; do
+for run in a b ent; do
   for arch in amd64 arm64; do scan_images+=("cyfr-ci-publish-scan/$run:$arch-$$"); done
 done
 
@@ -536,6 +540,59 @@ done
 label="the refusals left the registry's tags as they were"
 tags=$(tags_of publish)
 if [ "$tags" = "1.0.0 1.0.1 1.0.2 1.0.3 1.0.4 1.0.5-rc.1 latest " ]; then pass "$label"; else fail "$label" "tags: $tags"; fi
+
+# --- the enterprise image: a named build context in place of an empty stage ---
+
+# As the app image's Dockerfile: an empty stage the ordinary build copies
+# from, which the enterprise build's context `enterprise` replaces. The
+# hosting application's files lie outside the main context, as
+# .dockerignore keeps apps/enterprise out of it.
+ent_context="$scratch/ctx-ent"
+hosting="$scratch/hosting"
+mkdir -p "$ent_context" "$hosting/lib"
+printf 'FROM scratch AS enterprise\nFROM scratch\nCOPY run.txt /run.txt\nCOPY --from=enterprise / /enterprise/\n' > "$ent_context/Dockerfile"
+printf 'ent\n' > "$ent_context/run.txt"
+printf 'hosting\n' > "$hosting/lib/hosting.txt"
+
+enterprise_build() {
+  build ent "$1" --attest=type=provenance,mode=max "--build-context=enterprise=$hosting" \
+    "type=docker,name=cyfr-ci-publish-scan/ent:$1-$$" \
+    "type=image,name=$reg/publish-enterprise,push-by-digest=true,name-canonical=true,push=true"
+}
+ent_amd64=$(enterprise_build amd64)
+ent_arm64=$(enterprise_build arm64)
+is_digest "$ent_amd64" "$ent_arm64" || die "an enterprise build reported no digest"
+
+label="each enterprise build's scanned image is its pushed one"
+ok=1
+for build in "amd64 $ent_amd64" "arm64 $ent_arm64"; do
+  read -r arch digest <<< "$build"
+  run_script "$same" "cyfr-ci-publish-scan/ent:$arch-$$" "$reg/publish-enterprise" "$digest"
+  [ "$code" = 0 ] || { ok=0; echo "  $arch: exit $code: $(cat "$scratch/err")"; }
+done
+if [ "$ok" = 1 ]; then pass "$label"; else fail "$label"; fi
+
+label="the enterprise image's merge publishes its version in its own repository, listing its own two images"
+run_script "$merge" "$reg/publish-enterprise" 1.0.0 "$ent_amd64" "$ent_arm64"
+ent_printed=$(cat "$scratch/out")
+ent_expected=$( (children "$reg/publish-enterprise" "$ent_amd64"; children "$reg/publish-enterprise" "$ent_arm64") | sort -u)
+if [ "$code" = 0 ] && is_digest "$ent_printed" && [ "$ent_printed" = "$(digest_of "$reg/publish-enterprise:1.0.0")" ] &&
+  [ "$(listed "$reg/publish-enterprise:1.0.0")" = "$ent_expected" ] && [ "$(wc -l <<< "$ent_expected")" = 4 ]; then
+  pass "$label"
+else
+  fail "$label" "exit $code" "printed '$ent_printed'" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+fi
+
+label="the enterprise build holds its context's files, and the same Dockerfile built without the context holds none"
+build ent amd64 "--build-context=enterprise=$hosting" "type=local,dest=$scratch/ent-with" > /dev/null
+build ent amd64 "type=local,dest=$scratch/ent-without" > /dev/null
+if [ "$(cat "$scratch/ent-with/enterprise/lib/hosting.txt" 2> /dev/null)" = hosting ] &&
+  [ -f "$scratch/ent-without/run.txt" ] && [ -z "$(ls -A "$scratch/ent-without/enterprise" 2> /dev/null)" ]; then
+  pass "$label"
+else
+  fail "$label" "with: $(cd "$scratch/ent-with" 2> /dev/null && find . -type f | sort | tr '\n' ' ')" \
+    "without: $(cd "$scratch/ent-without" 2> /dev/null && find . -type f | sort | tr '\n' ' ')"
+fi
 
 label="removing the registry removes its anonymous volume"
 remove_registry
