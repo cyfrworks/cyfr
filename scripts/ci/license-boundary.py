@@ -84,7 +84,7 @@ BOTH = f"{APACHE} AND {FSL}"
 SELECTOR = "FROM final-${CYFR_RELEASE}"
 SELECTED = {"final-cyfr": APACHE, "final-cyfr_enterprise": BOTH}
 SELECTOR_DEFAULT = "ARG CYFR_RELEASE=cyfr"
-# An ARG line's names, each with its default when it gives one.
+# An ARG instruction's names, each with its default when it gives one.
 ARG_LINE = re.compile(r"^\s*ARG\s+(.*)$", re.IGNORECASE)
 
 
@@ -188,6 +188,28 @@ def check_label(root, dockerfile):
     return errors
 
 
+def instructions(lines):
+    """The Dockerfile's instructions, each as (its first line's number, its
+    lines joined): a line ending in a backslash continues onto the next, and
+    a comment line inside an instruction is skipped, as BuildKit reads them."""
+    out, start, parts = [], 0, []
+    for n, line in enumerate(lines, 1):
+        if line.lstrip().startswith("#"):
+            if not parts:
+                out.append((n, line))
+            continue
+        if not parts:
+            start = n
+        if line.rstrip().endswith("\\"):
+            parts.append(line.rstrip()[:-1])
+            continue
+        out.append((start, " ".join(parts + [line])))
+        parts = []
+    if parts:
+        out.append((start, " ".join(parts)))
+    return out
+
+
 def selector_breaches(lines, last_set, last_from, finals):
     """What the release selector's shape lacks: no label after it, exactly
     the two final stages each labelled, and the argument's default."""
@@ -200,8 +222,10 @@ def selector_breaches(lines, last_set, last_from, finals):
         if not finals[name]:
             breaches.append(f"the stage {name} labels no licence; it must be {SELECTED[name]}")
     first_from = next(n for n, line in enumerate(lines, 1) if FROM_LINE.match(line))
-    defaults = [n for n, line in enumerate(lines, 1) if (m := ARG_LINE.match(line)) and any(word.startswith("CYFR_RELEASE=") for word in m.group(1).split())]
-    if [n for n in defaults if n < first_from and lines[n - 1].strip() == SELECTOR_DEFAULT] != defaults or len(defaults) != 1:
+    args = [(n, text) for n, text in instructions(lines) if (m := ARG_LINE.match(text))
+            and any(word.startswith("CYFR_RELEASE=") for word in m.group(1).split())]
+    defaults = [n for n, _text in args]
+    if len(args) != 1 or args[0][0] >= first_from or args[0][1].strip() != SELECTOR_DEFAULT:
         breaches.append(f"the lines giving CYFR_RELEASE a default are {defaults}, not one line before the first FROM reading {SELECTOR_DEFAULT}, the ordinary image's default")
     return breaches
 
