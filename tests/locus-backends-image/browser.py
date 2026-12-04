@@ -1717,6 +1717,8 @@ def main():
         # reader holds back: the output the host has read whole ends before it.
         del poured[len(poured) - len(scan.buf):]
         starts = [i for i in range(len(poured)) if poured[i:i + len(START)] == START]
+        expect(len(Reader(MAX_TO_HOST).feed(bytes(poured))) == len(starts),
+               "the host takes a whole frame at every frame start of the poured output", [len(starts)])
         kinds = {}
         for at in starts:
             body_at = at + HEADER_BYTES
@@ -1762,10 +1764,13 @@ def main():
             b.send({"t": "seen", "id": cast, "seq": first["seq"]})
             press = [{"k": "mouse", "type": t, "x": 0.25, "y": 0.5, "button": "left", "clicks": 1, "mods": 0}
                      for t in ("down", "up")]
+            # The driver answers a read beside the cast's input, so a read may come before the press lands and find
+            # the title an earlier press wrote: the press's own title is the first that differs from the one before it.
+            before = ok(b.ask(next(read_ids), "thr_input", "read"), "the input page is read")["title"]
             b.send({"t": "input", "id": cast, "evs": press})
-            title = ""
+            title = before
             deadline = time.monotonic() + 10
-            while not title.startswith("at ") and time.monotonic() < deadline:
+            while (not title.startswith("at ") or title == before) and time.monotonic() < deadline:
                 title = ok(b.ask(next(read_ids), "thr_input", "read"), "the input page is read")["title"]
                 b.drop_images()
                 time.sleep(0.2)
