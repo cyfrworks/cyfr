@@ -266,17 +266,22 @@ defmodule Arca.TurnStorage do
     under the thread's lock (`Arca.Cards.act!/4`). The row names the
     card with its next revision and holds the act in `payload["card"]`,
     and the card and the thread's state are settled in the same
-    transaction. A retry, a row of the card under the message's
-    `client_id` in any thread, answers that first acceptance with
-    `replayed: true` and writes nothing when it is the same act, and
-    `{:error, :client_id_reused}` otherwise; a refusal of the act is
-    `{:error, {:card, reason}}`. The change is announced after the
-    commit (`Arca.Cards.announce/3`).
+    transaction. A retry, the row of the athanor that holds the
+    message's `client_id` in any thread, answers that first acceptance
+    with `replayed: true` and writes nothing when it is the same act on
+    the same card, and `{:error, :client_id_reused}` otherwise; a
+    refusal of the act is `{:error, {:card, reason}}`. The change is
+    announced after the commit (`Arca.Cards.announce/3`). Without
+    `:card` a message names a card (`:card_id`) only as a post or a
+    request on it, never with a revision.
   - `:batch` — `%{rows, quiet, person_id, origin}`: the row tells a
     canvas's acts, the ids `rows`, of the thread's batch
-    (`Arca.Cards.batch/2`). It lands only while they are the batch's
-    oldest, under the thread's lock (`{:error, :batch_moved}`), and the
-    batch's newest row is `quiet` seconds old by the database's clock
+    (`Arca.Cards.batch/2`). It lands only with `:receipt`, the
+    delivery's receipt of the thread's pending `card_send` record
+    (`{:error, :receipt_required}`) under the delivery's claim on the
+    athanor (`{:error, :not_owner}`); only while they are the batch's
+    oldest, under the thread's lock (`{:error, :batch_moved}`); and once
+    the batch's newest row is `quiet` seconds old by the database's clock
     (`{:error, {:not_quiet, milliseconds_left}}`). Landing names the row
     as `carried_by` on the rows it tells and records the rest of the
     batch, if any, for the person and origin it names
@@ -341,7 +346,7 @@ defmodule Arca.TurnStorage do
             still_waits!(workspace, thread, Map.get(attrs, :wait))
             still_asked!(athanor_id, Map.get(attrs, :reply_address))
             batch = Map.get(attrs, :batch)
-            if batch, do: Arca.Cards.due!(actor, thread, batch)
+            if batch, do: Arca.Cards.due!(actor, thread, batch, Map.get(attrs, :receipt))
 
             {message, card} =
               case Map.get(attrs, :card) do
@@ -371,7 +376,8 @@ defmodule Arca.TurnStorage do
                     message
                     |> with_identity(Map.get(attrs, :request))
                     |> with_wait(Map.get(attrs, :wait))
-                    |> Map.put(:turn_id, steer_id)
+                    |> Map.put(:turn_id, steer_id),
+                    card && card.rev
                   )
 
                 opening_id ->
@@ -384,7 +390,7 @@ defmodule Arca.TurnStorage do
                 %{} = t -> open_turn!(actor, thread, row, t, Map.get(attrs, :reply_address))
               end
 
-            if card, do: Arca.Cards.settle!(actor, [card])
+            if card, do: Arca.Cards.settle!(actor, [card.id], card.deep)
             if batch, do: Arca.Cards.carried!(actor, thread, row, batch)
             answered!(athanor_id, thread, row, Map.get(attrs, :answers, []))
             requested!(actor, thread, row, Map.get(attrs, :request))
@@ -1231,7 +1237,7 @@ defmodule Arca.TurnStorage do
 
   # Whether a card of the thread waits on its person: a first row of it
   # kept `pending`, which a card visible and waiting is
-  # (`Arca.Cards.settle!/2`).
+  # (`Arca.Cards.settle!/3`).
   # arca:db-raise-ok inside the caller's transaction
   defp waiting_card?(athanor_id, thread_id) do
     from(m in Message,

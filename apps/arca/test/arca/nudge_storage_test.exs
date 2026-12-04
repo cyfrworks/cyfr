@@ -520,6 +520,17 @@ defmodule Arca.NudgeStorageTest do
 
       assert {:error, {:workspace_state, "needs_you"}} = nudge(actor, workspace, held)
 
+      # Its wait past the quiet period, the reminder lands.
+      %{waits_since: since} = thread(actor, workspace.id)
+
+      from(c in Thread, where: c.id == ^workspace.id)
+      |> Arca.Repo.update_all(set: [waits_since: DateTime.add(since, -(@quiet + 60), :second)])
+
+      assert {:ok, %{message: %{workspace_id: reminded}}} =
+               post(actor, daily, thread(actor, workspace.id), held)
+
+      assert reminded == workspace.id
+
       # A request still out to a crew member is work: a nudge opens a turn
       # for it, and that turn's line stands as it starts.
       {:ok, _} =

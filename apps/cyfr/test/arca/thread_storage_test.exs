@@ -389,6 +389,23 @@ defmodule Arca.ThreadStorageTest do
       assert length(rows) == 3
       assert unread(ctx, thread) == 0
 
+      # Told as the crew's delivery tells it: under its claim, with the
+      # receipt of the thread's record.
+      instance = Arca.Test.SuiteBoot.instance()
+
+      {:ok, claim} =
+        Arca.JobClaims.claim(instance, "crew_delivery", ctx.athanor_id, "boot_test", 60_000)
+
+      {:ok, slot} = Arca.ControlPlane.member_slot(instance)
+      {:ok, records} = Arca.Outbox.pending(ctx, "crew_delivery", "card_send")
+      [record] = Enum.filter(records, &(&1.source_id == thread.id))
+
+      receipt =
+        Map.merge(Prima.OutboxRecord.source(record), %{
+          consumer: "crew_delivery",
+          outcome: "applied"
+        })
+
       {:ok, _} =
         Arca.TurnStorage.accept_message(ctx, thread.id, %{
           message: %{
@@ -401,7 +418,8 @@ defmodule Arca.ThreadStorageTest do
             quiet: 0,
             person_id: ctx.user_id,
             origin: :interactive
-          }
+          },
+          receipt: %{receipt: receipt, claim: claim, slot: slot}
         })
 
       assert unread(ctx, thread) == 1

@@ -7,8 +7,10 @@ defmodule Arca.CardsTest do
   turn's fence, the person's act inside a message's acceptance, a
   canvas's send and its batch, the record that has Aqua told and the
   message that tells it, reading across days, and a thread's deletion
-  with its cards. Two writes "at once" are two processes started
-  together on the store's one writer: each must end, in some order.
+  with its cards. Two writes "at once" race on connections of their own,
+  outside the sandbox and in an athanor of the case's own, released
+  together once both are ready: the database's one write lock decides
+  their order, and each must end.
   """
 
   use ExUnit.Case, async: false
@@ -26,21 +28,23 @@ defmodule Arca.CardsTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    Arca.Test.Actor.athanor!()
-    actor = Arca.Test.Actor.local()
 
-    {:ok, claim} =
-      Arca.JobClaims.claim(
-        Arca.Test.SuiteBoot.instance(),
-        @consumer,
-        actor.athanor_id,
-        "boot_test",
-        60_000
-      )
-
-    {:ok, slot} = Arca.ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
-    {:ok, actor: actor, held: %{claim: claim, slot: slot}}
+    # A case racing on connections of its own writes nothing in the
+    # sandbox: a sandbox write holds the one write lock until the case
+    # ends, and every racer would wait behind it.
+    if tags[:own_connections] do
+      :ok
+    else
+      Arca.Test.Actor.athanor!()
+      actor = Arca.Test.Actor.local()
+      {:ok, claim} = claim(actor.athanor_id, @consumer)
+      {:ok, slot} = Arca.ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
+      {:ok, actor: actor, held: %{claim: claim, slot: slot}}
+    end
   end
+
+  defp claim(key, kind),
+    do: Arca.JobClaims.claim(Arca.Test.SuiteBoot.instance(), kind, key, "boot_test", 60_000)
 
   # ---- fixtures ------------------------------------------------------------
 
@@ -153,9 +157,10 @@ defmodule Arca.CardsTest do
     do:
       Arca.Repo.all(from(m in Message, where: m.thread_id == ^thread_id, order_by: [asc: m.seq]))
 
-  defp records(actor) do
+  # The `card_send` records of `thread` the delivery has not receipted.
+  defp records(actor, thread) do
     {:ok, records} = Arca.Outbox.pending(actor, @consumer, "card_send")
-    records
+    Enum.filter(records, &(&1.source_id == thread.id))
   end
 
   defp receipt(record, outcome),
@@ -193,37 +198,103 @@ defmodule Arca.CardsTest do
     )
   end
 
-  defp both(one, two) do
-    tasks = [Task.async(one), Task.async(two)]
+  # Two writes released together, each on a connection of its own from
+  # the pool: neither starts before both are ready.
+  defp race(one, two) do
+    parent = self()
+
+    tasks =
+      for fun <- [one, two] do
+        Task.async(fn ->
+          send(parent, {:ready, self()})
+
+          receive do
+            :go -> unboxed(fun)
+          end
+        end)
+      end
+
+    for %Task{pid: pid} <- tasks, do: assert_receive({:ready, ^pid}, 5_000)
+    Enum.each(tasks, &send(&1.pid, :go))
     List.to_tuple(Task.await_many(tasks, 30_000))
   end
+
+  # The suite's pool, bound for `fun`'s length, outside the sandbox.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+  end
+
+  # An athanor no other case names, committed, whose rows go with it when
+  # the case ends.
+  defp unboxed_athanor! do
+    athanor_id = "ath_cards_race_#{System.unique_integer([:positive])}"
+    actor = Arca.Test.Actor.local(athanor_id: athanor_id)
+
+    on_exit(fn ->
+      unboxed(fn ->
+        {:ok, _} = Arca.Test.TenantTables.delete_all_for(actor)
+        Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor_id))
+      end)
+    end)
+
+    unboxed(fn -> Arca.Test.Actor.ensure_athanor_row(athanor_id) end)
+    actor
+  end
+
+  @doc false
+  # Telemetry's hook of the snapshot case: once the reading process has
+  # read its first message rows, `between` runs before it reads on.
+  def between(_event, _measurements, %{source: "messages"}, %{reader: reader, between: between}) do
+    if self() == reader and is_nil(Process.get(:cards_between)) do
+      Process.put(:cards_between, true)
+      between.()
+    end
+
+    :ok
+  end
+
+  def between(_event, _measurements, _metadata, _config), do: :ok
 
   # ---- revisions and locks -------------------------------------------------
 
   describe "two writes at once" do
-    test "to one card get two revisions and fold in that order", %{actor: actor} do
-      day = day!(actor)
-      turn = turn!(actor, day)
-      {:ok, [%{id: id, key: key, revision: 1}]} = put(actor, turn, [%{"title" => "Plan"}])
+    @tag :own_connections
+    test "to one card get two revisions and fold in that order" do
+      actor = unboxed_athanor!()
+
+      {day, turn, id, key} =
+        unboxed(fn ->
+          day = day!(actor)
+          turn = turn!(actor, day)
+          {:ok, [%{id: id, key: key, revision: 1}]} = put(actor, turn, [%{"title" => "Plan"}])
+          {day, turn, id, key}
+        end)
 
       {{:ok, [one]}, {:ok, [two]}} =
-        both(
+        race(
           fn -> put(actor, turn, [%{"card" => key, "text" => "one"}]) end,
           fn -> put(actor, turn, [%{"card" => key, "text" => "two"}]) end
         )
 
       assert Enum.sort([one.revision, two.revision]) == [2, 3]
       later = if one.revision == 3, do: "one", else: "two"
-      assert %{revision: 3, fields: %{"text" => ^later}} = card(actor, day, id)
+      assert %{revision: 3, fields: %{"text" => ^later}} = unboxed(fn -> card(actor, day, id) end)
     end
 
-    test "a fenced put and a stop of the same thread both end: neither waits on the other",
-         %{actor: actor} do
-      workspace = workspace!(actor)
-      turn = turn!(actor, workspace)
+    @tag :own_connections
+    test "a fenced put and a stop of the same thread both end: neither waits on the other" do
+      actor = unboxed_athanor!()
+
+      {workspace, turn} =
+        unboxed(fn ->
+          workspace = workspace!(actor)
+          {workspace, turn!(actor, workspace)}
+        end)
 
       {put, stop} =
-        both(
+        race(
           fn -> put(actor, turn, [%{"title" => "Plan"}]) end,
           fn ->
             TurnStorage.stop_work(actor, workspace.id, Map.put(@grant, :error, "stopped"))
@@ -232,19 +303,23 @@ defmodule Arca.CardsTest do
 
       assert {:ok, _} = stop
       assert match?({:ok, [_]}, put) or put in [{:error, :not_open}, {:error, :superseded}]
-      assert state(actor, workspace) == "stopped"
+      assert unboxed(fn -> state(actor, workspace) end) == "stopped"
     end
 
-    test "two calls that would each write half of a loop: one lands and the other is refused",
-         %{actor: actor} do
-      day = day!(actor)
-      turn = turn!(actor, day)
+    @tag :own_connections
+    test "two calls that would each write half of a loop: one lands and the other is refused" do
+      actor = unboxed_athanor!()
 
-      {:ok, [%{key: a, id: a_id}, %{key: b, id: b_id}]} =
-        put(actor, turn, [%{"title" => "A"}, %{"title" => "B"}])
+      {day, turn, [%{key: a, id: a_id}, %{key: b, id: b_id}]} =
+        unboxed(fn ->
+          day = day!(actor)
+          turn = turn!(actor, day)
+          {:ok, made} = put(actor, turn, [%{"title" => "A"}, %{"title" => "B"}])
+          {day, turn, made}
+        end)
 
       answers =
-        both(
+        race(
           fn -> put(actor, turn, [%{"card" => a, "inside" => b}]) end,
           fn -> put(actor, turn, [%{"card" => b, "inside" => a}]) end
         )
@@ -252,8 +327,47 @@ defmodule Arca.CardsTest do
 
       assert [{:error, {:entry, 0, {"inside", :loop}}}, {:ok, [_]}] = Enum.sort(answers)
 
-      inside = [card(actor, day, a_id).fields["inside"], card(actor, day, b_id).fields["inside"]]
+      inside =
+        unboxed(fn ->
+          [card(actor, day, a_id).fields["inside"], card(actor, day, b_id).fields["inside"]]
+        end)
+
       assert Enum.sort(inside, :desc) |> tl() == [nil]
+    end
+
+    @tag :own_connections
+    test "the person's change and Aqua's put of params get two revisions, and the later value stands whole" do
+      actor = unboxed_athanor!()
+
+      {day, turn, id, key} =
+        unboxed(fn ->
+          day = day!(actor)
+          turn = turn!(actor, day)
+
+          {:ok, [%{id: id, key: key}]} =
+            put(actor, turn, [%{"title" => "Map", "params" => %{"zoom" => 1}}])
+
+          {day, turn, id, key}
+        end)
+
+      {mine, aquas} =
+        race(
+          fn ->
+            act(actor, day, %{
+              "card" => id,
+              "act" => "change",
+              "set" => %{"params" => %{"zoom" => 2, "pin" => "home"}}
+            })
+          end,
+          fn -> put(actor, turn, [%{"card" => key, "params" => %{"zoom" => 3}}]) end
+        )
+
+      assert {:ok, %{message: %{card_rev: mine_rev}}} = mine
+      assert {:ok, [%{revision: aqua_rev}]} = aquas
+      assert Enum.sort([mine_rev, aqua_rev]) == [2, 3]
+
+      later = if mine_rev == 3, do: %{"zoom" => 2, "pin" => "home"}, else: %{"zoom" => 3}
+      assert unboxed(fn -> card(actor, day, id) end).fields["params"] == later
     end
   end
 
@@ -321,15 +435,29 @@ defmodule Arca.CardsTest do
     test "no number refuses a card: a thread with 250 open cards takes another", %{actor: actor} do
       day = day!(actor)
       turn = turn!(actor, day)
-      many = for n <- 1..250, do: %{"title" => "Card #{n}"}
-      assert {:ok, results} = put(actor, turn, many)
-      assert length(results) == 250
+
+      for tens <- Enum.chunk_every(1..250, 20) do
+        assert {:ok, results} = put(actor, turn, for(n <- tens, do: %{"title" => "Card #{n}"}))
+        assert length(results) == length(tens)
+      end
 
       assert {:ok, [%{revision: 1, stands: "open"}]} =
                put(actor, turn, [%{"title" => "One more"}])
 
       assert {:ok, %{cards: cards}} = Cards.read(actor, day.id)
-      assert length(cards) == 251
+      assert Enum.count(cards, &(&1.card.thread_id == day.id and &1.card.stands == "open")) == 251
+    end
+
+    test "a put under a fence the turn no longer holds is refused and writes nothing",
+         %{actor: actor} do
+      day = day!(actor)
+      turn = turn!(actor, day)
+      before = length(rows(day.id))
+
+      assert {:error, :superseded} =
+               Cards.put(actor, turn.id, %{fence: turn.fence + 1, cards: [%{"title" => "Late"}]})
+
+      assert length(rows(day.id)) == before
     end
 
     test "a card row's text holds the title and text it sets, which search finds", %{actor: actor} do
@@ -351,7 +479,14 @@ defmodule Arca.CardsTest do
       wednesday = day!(actor)
 
       [%{id: id, key: key}] =
-        aqua!(actor, monday, [%{"title" => "Which?", "asks" => "one", "choices" => ["a", "b"]}])
+        aqua!(actor, monday, [
+          %{
+            "title" => "Which?",
+            "text" => "Monday's words",
+            "asks" => "one",
+            "choices" => ["a", "b"]
+          }
+        ])
 
       aqua!(actor, tuesday, [%{"card" => on_day(key, monday), "text" => "Tuesday's words"}])
       aqua!(actor, wednesday, [%{"card" => on_day(key, monday), "choices" => ["c", "d"]}])
@@ -361,8 +496,10 @@ defmodule Arca.CardsTest do
 
       {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
 
+      assert seen.fields["text"] == "Tuesday's words"
       after_it = card(actor, wednesday, id)
-      refute Map.has_key?(after_it.fields, "text")
+      assert after_it.fields["text"] == "Monday's words"
+      assert after_it.fields["choices"] == ["c", "d"]
       refute after_it.question == seen.question
 
       before = length(rows(wednesday.id))
@@ -405,6 +542,39 @@ defmodule Arca.CardsTest do
 
       assert {:error, :client_id_reused} =
                act(actor, wednesday, %{"card" => id, "act" => "dismiss"}, "c-1")
+
+      # The same id for another card, on another day, or with a field more,
+      # is no retry and no new act.
+      [%{id: other}] = aqua!(actor, wednesday, [%{"title" => "Other", "asks" => "words"}])
+      %{question: other_q} = card(actor, wednesday, other)
+      before = length(rows(wednesday.id))
+
+      assert {:error, :client_id_reused} =
+               act(
+                 actor,
+                 wednesday,
+                 %{answer | "card" => other, "question" => other_q},
+                 "c-1"
+               )
+
+      assert {:error, :client_id_reused} =
+               act(actor, wednesday, Map.put(answer, "colour", "red"), "c-1")
+
+      assert length(rows(wednesday.id)) == before
+      assert %{answer: nil} = card(actor, wednesday, other)
+    end
+
+    test "a dismissal's retry is the same act only with nothing more", %{actor: actor} do
+      day = day!(actor)
+      [%{id: id}] = aqua!(actor, day, [%{"title" => "Gone"}])
+      dismiss = %{"card" => id, "act" => "dismiss"}
+
+      assert {:ok, %{message: first_one}} = act(actor, day, dismiss, "d-1")
+      assert {:ok, %{message: again, replayed: true}} = act(actor, day, dismiss, "d-1")
+      assert again.id == first_one.id
+
+      assert {:error, :client_id_reused} =
+               act(actor, day, Map.put(dismiss, "words", "and more"), "d-1")
     end
 
     test "its shape is held to what the card asks", %{actor: actor} do
@@ -446,6 +616,39 @@ defmodule Arca.CardsTest do
       assert {:ok, _} = act(actor, day, answer.(one, %{"picked" => [1], "words" => "and why"}))
       assert %{answer: %{picked: [1], labels: ["b"], words: "and why"}} = card(actor, day, one)
     end
+
+    test "its checks run in §3.3's order: the card before an unknown key, the question before a pick",
+         %{actor: actor} do
+      day = day!(actor)
+
+      [%{id: closed}, %{id: open}] =
+        aqua!(actor, day, [
+          %{"title" => "Closed", "asks" => "one", "choices" => ["a", "b"], "mark" => "done"},
+          %{"title" => "Open", "asks" => "one", "choices" => ["a", "b"]}
+        ])
+
+      assert {:error, {:card, :not_open}} =
+               act(actor, day, %{"card" => closed, "act" => "dismiss", "colour" => "red"})
+
+      assert {:error, {:card, :not_open}} =
+               act(actor, day, %{"card" => closed, "act" => "wave"})
+
+      assert {:error, {:card, :changed}} =
+               act(actor, day, %{
+                 "card" => open,
+                 "act" => "answer",
+                 "question" => "q:not-this-one",
+                 "picked" => ["first"]
+               })
+
+      assert {:error, {:card, :invalid_pick}} =
+               act(actor, day, %{
+                 "card" => open,
+                 "act" => "answer",
+                 "question" => card(actor, day, open).question,
+                 "picked" => ["first"]
+               })
+    end
   end
 
   describe "a person's change" do
@@ -469,7 +672,7 @@ defmodule Arca.CardsTest do
 
       change = %{"card" => id, "act" => "change", "set" => %{"title" => "Which day?"}}
 
-      assert {:ok, %{message: %{card_rev: 3, kind: "text", content: "Which day?"}}} =
+      assert {:ok, %{message: %{card_rev: 3, kind: "text", content: "Which day?"} = changed}} =
                act(actor, workspace, change, "c-change")
 
       assert %{fields: %{"title" => "Which day?"}, answer: nil, waits: true} =
@@ -479,7 +682,11 @@ defmodule Arca.CardsTest do
       assert state(actor, workspace) == "needs_you"
 
       # A retry with the same fields answers the first; other fields are refused.
-      assert {:ok, %{replayed: true}} = act(actor, workspace, change, "c-change")
+      assert {:ok, %{message: replayed, replayed: true}} =
+               act(actor, workspace, change, "c-change")
+
+      receipt = &Map.take(&1, [:id, :thread_id, :seq, :card_id, :card_rev, :content, :client_id])
+      assert receipt.(replayed) == receipt.(changed)
 
       assert {:error, :client_id_reused} =
                act(actor, workspace, put_in(change, ["set", "title"], "Other"), "c-change")
@@ -516,34 +723,6 @@ defmodule Arca.CardsTest do
       assert length(rows(day.id)) == before
     end
 
-    test "two changes at once, the person's and Aqua's, get two revisions and the later value stands whole",
-         %{actor: actor} do
-      day = day!(actor)
-      turn = turn!(actor, day)
-
-      {:ok, [%{id: id, key: key}]} =
-        put(actor, turn, [%{"title" => "Map", "params" => %{"zoom" => 1}}])
-
-      {mine, aquas} =
-        both(
-          fn ->
-            act(actor, day, %{
-              "card" => id,
-              "act" => "change",
-              "set" => %{"params" => %{"zoom" => 2, "pin" => "home"}}
-            })
-          end,
-          fn -> put(actor, turn, [%{"card" => key, "params" => %{"zoom" => 3}}]) end
-        )
-
-      assert {:ok, %{message: %{card_rev: mine_rev}}} = mine
-      assert {:ok, [%{revision: aqua_rev}]} = aquas
-      assert Enum.sort([mine_rev, aqua_rev]) == [2, 3]
-
-      later = if mine_rev == 3, do: %{"zoom" => 2, "pin" => "home"}, else: %{"zoom" => 3}
-      assert %{fields: %{"params" => ^later}} = card(actor, day, id)
-    end
-
     test "a deletion keeps the bound: Wednesday's value stands alone once Tuesday goes",
          %{actor: actor} do
       monday = day!(actor)
@@ -558,7 +737,7 @@ defmodule Arca.CardsTest do
       aqua!(actor, wednesday, [%{"card" => on_day(key, monday), "params" => %{"b" => big}}])
 
       {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
-      assert %{fields: %{"params" => %{"b" => ^big}}} = card(actor, wednesday, id)
+      assert card(actor, wednesday, id).fields["params"] == %{"b" => big}
     end
   end
 
@@ -656,6 +835,11 @@ defmodule Arca.CardsTest do
       wednesday = day!(actor)
       aqua!(actor, wednesday, [%{"card" => on_day(q_key, monday), "text" => "more"}])
 
+      {:ok, %{message: changed}} =
+        act(actor, wednesday, %{"card" => q, "act" => "change", "set" => %{"text" => "mine"}})
+
+      assert %{card_id: ^q, card_rev: 3} = changed
+
       {:ok, %{message: request}} =
         TurnStorage.accept_message(actor, wednesday.id, %{
           message: %{
@@ -680,7 +864,10 @@ defmodule Arca.CardsTest do
       assert %{card_id: nil, card_rev: nil, content: "check it"} =
                Arca.Repo.get!(Message, request.id)
 
-      assert {:ok, %{cards: []}} = Cards.read(actor, wednesday.id)
+      assert %{card_id: nil, card_rev: nil, kind: "text"} = Arca.Repo.get!(Message, changed.id)
+
+      assert {:ok, %{cards: cards}} = Cards.read(actor, wednesday.id)
+      refute Enum.any?(cards, &(&1.card.id == q))
     end
   end
 
@@ -728,6 +915,13 @@ defmodule Arca.CardsTest do
       assert {:error, :frame_mismatch} = canvas(actor, workspace, [change.(a, "x")], day.id)
       assert {:error, :frame_mismatch} = canvas(actor, workspace, [change.(a, "x")], "daily")
       assert {:error, :unbound} = canvas(actor, workspace, [change.(a, "x")], :unbound)
+
+      # A list of no act, and an entry that carries a client's id.
+      assert {:error, :no_acts} = canvas(actor, workspace, [])
+
+      assert {:error, {:entry, 0, :invalid_act}} =
+               canvas(actor, workspace, [Map.put(change.(a, "x"), "client_id", "c-9")])
+
       assert length(rows(workspace.id)) == before
 
       # A pinned reference the grammar refuses writes nothing either.
@@ -791,20 +985,26 @@ defmodule Arca.CardsTest do
       [%{id: id}] = aqua!(actor, day, [%{"title" => "Note"}])
       change = fn t -> [%{"card" => id, "act" => "change", "set" => %{"text" => t}}] end
 
+      # A first send refused records nothing.
+      assert {:error, {:entry, 1, :named_twice}} =
+               canvas(actor, day, change.("0") ++ change.("0"))
+
+      assert records(actor, day) == []
+
       assert {:ok, %{recorded: true}} = canvas(actor, day, change.("1"))
-      assert [%{source_kind: "thread", source_id: source} = record] = records(actor)
+      assert [%{source_kind: "thread", source_id: source} = record] = records(actor, day)
       assert source == day.id
 
       assert %{"thread_id" => ^source, "person_id" => _, "origin" => "interactive"} =
                record.snapshot
 
       assert {:ok, %{recorded: false}} = canvas(actor, day, change.("2"))
-      assert [^record] = records(actor)
+      assert [^record] = records(actor, day)
 
       :ok = Arca.ConsumerReceipts.record(actor, held.claim, held.slot, receipt(record, "applied"))
-      assert records(actor) == []
+      assert records(actor, day) == []
       assert {:ok, %{recorded: true}} = canvas(actor, day, change.("3"))
-      assert [_] = records(actor)
+      assert [_] = records(actor, day)
     end
   end
 
@@ -825,7 +1025,7 @@ defmodule Arca.CardsTest do
           row.id
         end
 
-      [record] = records(actor)
+      [record] = records(actor, workspace)
       {:ok, workspace: workspace, ids: ids, record: record}
     end
 
@@ -838,10 +1038,21 @@ defmodule Arca.CardsTest do
     end
 
     test "a message lands when the rows are the oldest and the newest is quiet, names itself on them and writes its receipt",
-         %{actor: actor, workspace: workspace, ids: ids, record: record, held: held} do
+         %{
+           actor: actor,
+           workspace: workspace,
+           ids: [one, two, three] = ids,
+           record: record,
+           held: held
+         } do
       assert {:error, {:not_quiet, left}} = tell(actor, workspace, ids, record, held)
       assert left > 0 and left <= 5_000
-      quiet!(ids)
+
+      # The rows it names are old; the batch's newest is not.
+      quiet!([one, two])
+      assert {:error, {:not_quiet, left}} = tell(actor, workspace, [one, two], record, held)
+      assert left > 0 and left <= 5_000
+      quiet!([three])
 
       assert {:ok, %{message: message}} = tell(actor, workspace, ids, record, held)
 
@@ -849,8 +1060,32 @@ defmodule Arca.CardsTest do
                List.duplicate(message.id, 3)
 
       assert {:ok, "applied"} = outcome(actor, record)
-      assert records(actor) == []
+      assert records(actor, workspace) == []
       assert {:ok, []} = Cards.batch(actor, workspace.id)
+    end
+
+    test "it lands only with the receipt of its thread's record, under the delivery's claim on the athanor",
+         %{actor: actor, workspace: workspace, ids: ids, record: record, held: held} do
+      quiet!(ids)
+      before = length(rows(workspace.id))
+
+      assert {:error, :receipt_required} =
+               tell(actor, workspace, ids, record, held, %{receipt: nil})
+
+      # A receipt for a record that is not the thread's pending one.
+      other = %{record | source_revision: "2000-01-01T00:00:00Z"}
+      assert {:error, :receipt_required} = tell(actor, workspace, ids, other, held)
+
+      # A live claim for other work: another athanor's delivery, another job.
+      {:ok, theirs} = claim("ath_cards_other", @consumer)
+      assert {:error, :not_owner} = tell(actor, workspace, ids, record, %{held | claim: theirs})
+      {:ok, nudging} = claim(actor.athanor_id, "aqua_nudge")
+      assert {:error, :not_owner} = tell(actor, workspace, ids, record, %{held | claim: nudging})
+
+      assert length(rows(workspace.id)) == before
+      assert Enum.map(ids, &Arca.Repo.get!(Message, &1).carried_by) == [nil, nil, nil]
+      assert :none = outcome(actor, record)
+      assert [^record] = records(actor, workspace)
     end
 
     test "naming the oldest two of three lands with its receipt and records a second record for the third",
@@ -862,7 +1097,7 @@ defmodule Arca.CardsTest do
                [message.id, message.id, nil]
 
       assert {:ok, "applied"} = outcome(actor, record)
-      assert [%{source_id: source} = second] = records(actor)
+      assert [%{source_id: source} = second] = records(actor, workspace)
       assert source == workspace.id
       refute second.source_revision == record.source_revision
       assert {:ok, [%{row: %{id: ^three}}]} = Cards.batch(actor, workspace.id)
@@ -897,7 +1132,7 @@ defmodule Arca.CardsTest do
              ]
 
       assert :none = outcome(actor, record)
-      assert [^record] = records(actor)
+      assert [^record] = records(actor, workspace)
     end
   end
 
@@ -914,7 +1149,7 @@ defmodule Arca.CardsTest do
 
       {:ok, %{rows: [r1]}} = canvas(actor, tuesday, change.(c1), "daily")
       {:ok, %{rows: [r2]}} = canvas(actor, tuesday, change.(c2), "daily")
-      [record] = records(actor)
+      [record] = records(actor, tuesday)
       quiet!([r1.id, r2.id])
 
       {:ok, _} = Threads.delete(actor, monday.id, @grant)
@@ -940,7 +1175,7 @@ defmodule Arca.CardsTest do
           "daily"
         )
 
-      [record] = records(actor)
+      [record] = records(actor, tuesday)
       {:ok, _} = Threads.delete(actor, monday.id, @grant)
       before = length(rows(tuesday.id))
 
@@ -959,13 +1194,13 @@ defmodule Arca.CardsTest do
       change = fn id -> [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}}] end
 
       {:ok, %{recorded: true}} = canvas(actor, tuesday, change.(c1), "daily")
-      [record] = records(actor)
+      [record] = records(actor, tuesday)
       {:ok, _} = Threads.delete(actor, monday.id, @grant)
       {:ok, %{recorded: false}} = canvas(actor, tuesday, change.(c2), "daily")
 
       assert {:error, :batch_waiting} = Cards.close_record(actor, record, held.claim, held.slot)
       assert :none = outcome(actor, record)
-      assert [^record] = records(actor)
+      assert [^record] = records(actor, tuesday)
     end
   end
 
@@ -978,7 +1213,7 @@ defmodule Arca.CardsTest do
         canvas(actor, day, [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}}])
 
       quiet!([row.id])
-      [record] = records(actor)
+      [record] = records(actor, day)
       {:ok, day: day, row: row, record: record}
     end
 
@@ -1000,6 +1235,24 @@ defmodule Arca.CardsTest do
       assert {:error, :thread_not_found} = tell(actor, day, [row.id], record, held)
       assert Arca.Repo.aggregate(from(m in Message, where: m.thread_id == ^day.id), :count) == 0
       assert {:ok, "refused"} = Cards.close_record(actor, record, held.claim, held.slot)
+      assert {:ok, "refused"} = outcome(actor, record)
+    end
+
+    test "a close under a claim that lapsed, or a live claim for other work, writes nothing",
+         %{actor: actor, day: day, record: record, held: held} do
+      {:ok, _} = Threads.delete(actor, day.id, @grant)
+
+      {:ok, theirs} = claim("ath_cards_other", @consumer)
+      assert {:error, :not_owner} = Cards.close_record(actor, record, theirs, held.slot)
+      {:ok, nudging} = claim(actor.athanor_id, "aqua_nudge")
+      assert {:error, :not_owner} = Cards.close_record(actor, record, nudging, held.slot)
+
+      from(c in Arca.Schemas.JobClaim, where: c.kind == @consumer and c.key == ^actor.athanor_id)
+      |> Arca.Repo.update_all(set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)])
+
+      assert {:error, :lapsed} = Cards.close_record(actor, record, held.claim, held.slot)
+      assert :none = outcome(actor, record)
+      assert [^record] = records(actor, day)
     end
 
     test "opened again since: nothing is written and the record stays pending",
@@ -1010,7 +1263,7 @@ defmodule Arca.CardsTest do
 
       assert {:error, :batch_waiting} = Cards.close_record(actor, record, held.claim, held.slot)
       assert :none = outcome(actor, record)
-      assert [^record] = records(actor)
+      assert [^record] = records(actor, day)
     end
   end
 
@@ -1048,6 +1301,60 @@ defmodule Arca.CardsTest do
       assert %{key: ^key, files: [%{name: "f3.txt"}, %{name: "f2.txt"}], files_more: 1} = entry
       assert %{jobs: [], jobs_more: 0} = entry
       assert {:error, :not_found} = Cards.read(actor, day.id, card: "C999")
+
+      # Newest by time across a month's end: the 1st of February is newer
+      # than the 31st of January.
+      for {name, at} <- [
+            {"f1.txt", ~U[2026-01-15 12:00:00.000000Z]},
+            {"f2.txt", ~U[2026-01-31 23:59:59.000000Z]},
+            {"f3.txt", ~U[2026-02-01 00:00:01.000000Z]}
+          ] do
+        content = "file " <> String.at(name, 1)
+
+        from(m in Message, where: m.card_id == ^id and m.content == ^content)
+        |> Arca.Repo.update_all(set: [inserted_at: at])
+      end
+
+      assert {:ok, %{cards: [%{files: [%{name: "f3.txt"}], files_more: 2}]}} =
+               Cards.read(actor, day.id, card: key, per_card: 1)
+    end
+
+    @tag :own_connections
+    test "reads one snapshot: a day deleted between its reads is seen whole or not at all" do
+      actor = unboxed_athanor!()
+
+      {monday, tuesday, id} =
+        unboxed(fn ->
+          monday = day!(actor)
+          tuesday = day!(actor)
+          [%{id: id}] = aqua!(actor, monday, [%{"title" => "Monday's"}])
+          {monday, tuesday, id}
+        end)
+
+      # Once the read has read its first rows, Monday's deletion commits on
+      # a connection of its own before the read goes on.
+      delete = fn ->
+        {:ok, _} =
+          Task.async(fn -> unboxed(fn -> Threads.delete(actor, monday.id, @grant) end) end)
+          |> Task.await(15_000)
+      end
+
+      handler = "cards-snapshot-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.between/4, %{
+          reader: self(),
+          between: delete
+        })
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, %{cards: [%{card: %{id: ^id}, key: key}]}} =
+               unboxed(fn -> Cards.read(actor, tuesday.id) end)
+
+      :telemetry.detach(handler)
+      assert String.starts_with?(key, Date.to_iso8601(monday.day) <> "/")
+      assert {:ok, %{cards: []}} = unboxed(fn -> Cards.read(actor, tuesday.id) end)
     end
 
     test "a card of another athanor is not found", %{actor: actor} do
@@ -1072,6 +1379,32 @@ defmodule Arca.CardsTest do
 
       assert {:error, {:entry, 0, :not_found}} =
                canvas(other, theirs, [%{"card" => id, "act" => "dismiss"}])
+
+      # A post or a request of theirs names no card of this athanor.
+      post = %{author: "aqua", sent_by: "aqua", content: "on yours", card_id: id}
+      assert {:error, {:card, :not_found}} = Threads.append(other, theirs.id, post)
+
+      assert {:error, {:card, :not_found}} =
+               TurnStorage.accept_message(other, theirs.id, %{message: post})
+    end
+
+    test "a revision is never the caller's: a post on a card is written with none", %{
+      actor: actor
+    } do
+      day = day!(actor)
+      [%{id: id}] = aqua!(actor, day, [%{"title" => "Mine"}])
+      post = %{author: "aqua", sent_by: "aqua", content: "on it", card_id: id, card_rev: 2}
+
+      assert {:ok, appended} = Threads.append(actor, day.id, post)
+
+      assert {:ok, %{message: accepted}} =
+               TurnStorage.accept_message(actor, day.id, %{message: post})
+
+      for row <- [appended, accepted] do
+        assert %{card_id: ^id, card_rev: nil} = Arca.Repo.get!(Message, row.id)
+      end
+
+      assert %{revision: 1} = card(actor, day, id)
     end
   end
 
@@ -1105,7 +1438,8 @@ defmodule Arca.CardsTest do
       assert_receive {^ref, %{count: 1}, %{cards: [^id]}}
 
       {:error, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
-      refute_receive {^ref, _, _}
+      {:error, :no_acts} = canvas(actor, day, [])
+      refute_receive {^ref, _, %{thread_id: ^thread_id}}
     end
   end
 end

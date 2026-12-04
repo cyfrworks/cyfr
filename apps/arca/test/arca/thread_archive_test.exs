@@ -362,6 +362,12 @@ defmodule Arca.ThreadArchiveTest do
         cards: [%{"title" => "Which date?", "asks" => "words"}]
       })
 
+    # With its turn running and the card waiting.
+    assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(actor, workspace.id)
+    aged!([daily.id, workspace.id], 10)
+    assert {:ok, _} = Threads.archive_idle(actor, cutoff())
+    refute archived?(actor, workspace.id)
+
     {:ok, _} =
       TurnStorage.finish(actor, turn.id, "cancelled", %{
         grant: :stored,
@@ -369,11 +375,10 @@ defmodule Arca.ThreadArchiveTest do
         fence: turn.fence
       })
 
+    # Only waiting.
     assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(actor, workspace.id)
     aged!([daily.id, workspace.id], 10)
-
-    assert {:ok, 1} = Threads.count_idle(actor, cutoff())
-    assert {:ok, 1} = Threads.archive_idle(actor, cutoff())
+    assert {:ok, _} = Threads.archive_idle(actor, cutoff())
     assert archived?(actor, daily.id)
     refute archived?(actor, workspace.id)
 
