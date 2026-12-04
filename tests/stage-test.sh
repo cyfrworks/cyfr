@@ -1265,10 +1265,11 @@ begin 'the real table reads whole, the rows the pull request alone runs are name
 status=0; (cd "$ROOT" && scripts/stage.sh -n nightly) >"$S/real.out" 2>"$S/real.err" || status=$?
 [ "$status" = 0 ] || fail "the real table was refused: $(cat "$S/real.err")"
 grep -qxF 'would run janitor (1 quarter): scripts/janitor.sh' "$S/real.out" || fail "$(cat "$S/real.out")"
-# Dialyzer is the pull request's: no change selects it, and --reproduce
-# runs it.
+# Dialyzer, the Codex module's go test and the runtime role's tagged Go
+# tests are the pull request's: no change selects them, and --reproduce
+# runs them.
 named=$(awk -F'\t' '!/^#/ && $1 == "handoff" && $6 == "named" { print $2 }' "$ROOT/scripts/stages.tsv" | tr '\n' ' ')
-[ "$named" = 'dialyzer ' ] || fail "the named rows are: $named"
+[ "$named" = 'dialyzer go-codex runner-launch-go ' ] || fail "the named rows are: $named"
 # CYFR runs on SQLite alone: the database settings it no longer has are in
 # no stage row and no script, the harness's own CYFR_DATABASE among them.
 gone=$(cd "$ROOT" && grep -rnwE 'CYFR_DATABASE|CYFR_DATABASE_URL|CYFR_DB_SSL|CYFR_AUTO_MIGRATE' scripts) || :
@@ -1525,58 +1526,98 @@ planted 'python3 -I tests/stage-probe.py --self-check # no image'
 [ -z "$(guard "$S/stages-probe.tsv" "$S/workflows")" ] ||
   fail "a self-check with a comment after it was not counted: $(guard "$S/stages-probe.tsv" "$S/workflows")"
 
-begin "the Go rows' paths are their workflows' pull_request paths, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, and no change runs a named row"
-python3 -I - "$ROOT/scripts/stages.tsv" "$ROOT/.github/workflows" >"$S/go-paths.err" 2>&1 <<'PY' || fail "$(cat "$S/go-paths.err")"
-import sys, yaml
+begin "the keeper's Go row's paths are its workflow's pull_request paths, each named Go row is a step its workflow runs from its folder for a change there, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, no change runs a named row, and --reproduce runs the named Go rows"
+cat >"$S/go-guard.py" <<'PY'
+import fnmatch, sys, yaml
 table, workflows = sys.argv[1:3]
 rows = {f[1]: f[5] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
-for check, workflow in (("go-codex", "codex-ci.yml"), ("go-keeper", "keeper-ci.yml")):
+commands = {f[1]: f[6] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
+def load(workflow):
     spec = yaml.safe_load(open(f"{workflows}/{workflow}"))
-    paths = (spec.get("on") or spec.get(True))["pull_request"]["paths"]
-    if rows.get(check, "").split(",") != paths:
-        sys.exit(f"{check} runs for {rows.get(check)}, not {workflow}'s pull_request paths {','.join(paths)}")
+    return spec, spec.get("on") or spec.get(True)
+spec, on = load("keeper-ci.yml")
+if rows.get("go-keeper", "").split(",") != on["pull_request"]["paths"]:
+    sys.exit(f"go-keeper runs for {rows.get('go-keeper')}, not keeper-ci.yml's pull_request paths {','.join(on['pull_request']['paths'])}")
+# A named Go row reproduces a step of a pull-request workflow: the row is
+# `cd FOLDER && COMMAND`, the workflow's pull_request paths cover FOLDER,
+# and one of its steps runs from FOLDER a line that is the same test.
+def proven(check, workflow, same):
+    folder, _, command = commands.get(check, "").partition(" && ")
+    folder = folder.removeprefix("cd ")
+    spec, on = load(workflow)
+    if not any(fnmatch.fnmatch(f"{folder}/x", glob) for glob in on["pull_request"]["paths"]):
+        sys.exit(f"{workflow}'s pull_request paths do not cover {folder}, where {check} runs")
+    for job in spec["jobs"].values():
+        here = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", ".")
+        for step in job.get("steps", []):
+            if step.get("working-directory", here) == folder and any(same(line.strip(), command) for line in step.get("run", "").splitlines()):
+                return
+    sys.exit(f"no step of {workflow} runs {check}'s '{command}' from {folder}")
+# The runtime role's tagged Go tests are the Test workflow's command itself.
+proven("runner-launch-go", "test.yml", lambda line, command: line == command)
+# The Codex module's whole go test, which Codex CI runs with the race
+# detector and coverage besides.
+def whole_module(line, command):
+    return all(words[:2] == ["go", "test"] and "./..." in words for words in (line.split(), command.split()))
+proven("go-codex", "codex-ci.yml", whole_module)
 # The Test workflow, whose jobs prove the app against a real CYFR, runs
 # for a change to a proof, the composer or a frame's response headers
 # alone: every app and every test.
-spec = yaml.safe_load(open(f"{workflows}/test.yml"))
-on = spec.get("on") or spec.get(True)
+spec, on = load("test.yml")
 for event in ("push", "pull_request"):
     for path in ("apps/**", "tests/**"):
         if path not in on[event]["paths"]:
             sys.exit(f"the Test workflow's {event} paths leave out {path}")
 PY
+python3 -I "$S/go-guard.py" "$ROOT/scripts/stages.tsv" "$ROOT/.github/workflows" >"$S/go-paths.err" 2>&1 || fail "$(cat "$S/go-paths.err")"
+# Each named Go row's guard fails when its workflow stops proving it: its
+# trigger leaves the folder out, its test command becomes another, or the
+# step runs from another folder.
+for mutant in \
+  "codex-ci.yml|- 'apps/codex/**'|- 'apps/codexx/**'|codex-ci.yml's pull_request paths do not cover apps/codex" \
+  "codex-ci.yml|go test |go list |no step of codex-ci.yml runs go-codex" \
+  "test.yml|working-directory: apps/locus/keeper|working-directory: apps/locus|no step of test.yml runs runner-launch-go"; do
+  IFS='|' read -r workflow from to want <<<"$mutant"
+  rm -rf "$S/go-mutant" && cp -R "$ROOT/.github/workflows" "$S/go-mutant"
+  python3 -I -c 'import sys; p, a, b = sys.argv[1:]; t = open(p).read(); assert a in t; open(p, "w").write(t.replace(a, b))' "$S/go-mutant/$workflow" "$from" "$to"
+  if python3 -I "$S/go-guard.py" "$ROOT/scripts/stages.tsv" "$S/go-mutant" >"$S/go-mutant.err" 2>&1; then
+    fail "the guard passed with $workflow's '$from' made '$to'"
+  fi
+  grep -qF "$want" "$S/go-mutant.err" || fail "with $workflow's '$from' made '$to' the guard said: $(cat "$S/go-mutant.err")"
+done
 real="$S/real-repo"
 git init -q -b main "$real"
 mkdir -p "$real/scripts"
 cp "$ROOT/scripts/stage.sh" "$ROOT/scripts/stages.tsv" "$real/scripts/"
 git -C "$real" add -A
 git -C "$real" -c user.name=test -c user.email=test@invalid commit -q -m 'the real table'
-new_rows='go-codex go-keeper js desktop-js reagents test-wasm link-proof-build builds-launch'
+new_rows='go-keeper js desktop-js reagents test-wasm link-proof-build builds-launch runner-launch'
 for spec in \
-  'apps/codex/cmd/x.go|go-codex' \
-  'apps/codex/desktop/src/app.js|go-codex desktop-js' \
-  'apps/codex/internal/desktop/assets/chooser.js|go-codex desktop-js' \
-  'apps/codex/internal/desktop/bootstrap.go|go-codex' \
-  'tests/desktop-proof/native/smoke.sh|go-codex desktop-js' \
-  'tests/desktop-proof/connect/run.sh|go-codex desktop-js' \
+  'apps/codex/cmd/x.go|' \
+  'apps/codex/desktop/src/app.js|desktop-js' \
+  'apps/codex/internal/desktop/assets/chooser.js|desktop-js' \
+  'apps/codex/internal/desktop/bootstrap.go|' \
+  'tests/desktop-proof/native/smoke.sh|desktop-js' \
+  'tests/desktop-proof/connect/run.sh|desktop-js' \
   'apps/cyfr/assets/js/hooks/aqua_chat.js|js' \
   'apps/cyfr/lib/cyfr_web/plugs/browser_csp.ex|' \
   'apps/cyfr/lib/emissary/web/tincture_assets.ex|' \
   'apps/cyfr/lib/emissary/web/controllers/canvas_controller.ex|' \
-  'apps/cyfr/assets/account/sign_in.js|go-codex js desktop-js' \
-  'seed/aqua/aqua.md|go-codex js' \
+  'apps/cyfr/assets/account/sign_in.js|js desktop-js' \
+  'seed/aqua/aqua.md|js' \
   'apps/locus/keeper/internal/builds/scripts/tincture.sh|go-keeper js builds-launch' \
   'apps/locus/keeper/internal/builds/run.go|go-keeper builds-launch' \
-  'apps/locus/keeper/internal/directchild/child_linux.go|go-keeper builds-launch' \
+  'apps/locus/keeper/internal/directchild/child_linux.go|go-keeper builds-launch runner-launch' \
   'scripts/check-seed-canvas.sh|js' \
   'apps/locus/keeper/main.go|go-keeper' \
-  'tests/fixtures/residue-canary.go|go-codex go-keeper' \
+  'apps/locus/keeper/internal/runtime/run.go|go-keeper runner-launch' \
+  'tests/fixtures/residue-canary.go|go-keeper' \
   'tests/link-proof/hold.go|link-proof-build' \
   'stray.wasm|test-wasm' \
   'seed/entries/local/r/openai/2.0.0/src/src/chat.rs|js reagents' \
   'apps/cyfr/test/support/test_wasm/chat_fixture/chat_fixture.wasm|test-wasm' \
   'apps/prima/lib/prima/cargo_toml.ex|test-wasm builds-launch' \
-  'wit/host.wit|test-wasm builds-launch' \
+  'wit/host.wit|test-wasm builds-launch runner-launch' \
   'scripts/test-reagents.sh|reagents' \
   'mix.lock|' \
   'apps/prima/lib/prima/model.ex|' \
@@ -1592,9 +1633,17 @@ for spec in \
     if grep -q "^would run $check " "$S/real-rows.out"; then got+="$check "; fi
   done
   [ "$got" = "${want:+$want }" ] || fail "a change to $path runs '${got% }', not '$want'"
-  ! grep -q '^would run dialyzer ' "$S/real-rows.out" ||
+  ! grep -qE '^would run (dialyzer|go-codex|runner-launch-go) ' "$S/real-rows.out" ||
     fail "a change to $path runs a named row: $(grep '^would run' "$S/real-rows.out")"
 done
+git -C "$real" clean -qfdx
+mkdir -p "$real/apps/codex/cmd" "$real/apps/locus/keeper/internal/runtime"
+echo change >"$real/apps/codex/cmd/x.go"; echo change >"$real/apps/locus/keeper/internal/runtime/run.go"
+status=0; (cd "$real" && STAGE_BASE=HEAD scripts/stage.sh -n handoff --reproduce 1 go-codex,runner-launch-go) >"$S/real-rows.out" 2>"$S/real-rows.err" || status=$?
+[ "$status" = 0 ] && grep -qxF 'would run go-codex (1 quarter): cd apps/codex && go test -count=1 ./...' "$S/real-rows.out" &&
+  grep -q '^would run runner-launch-go (1 quarter): cd apps/locus/keeper && go test -tags directlaunch ' "$S/real-rows.out" &&
+  grep -q '^would run runner-launch (1 quarter): ' "$S/real-rows.out" ||
+  fail "--reproduce did not run the named Go rows: $status, $(cat "$S/real-rows.out" "$S/real-rows.err")"
 
 begin 'the reagents script tests every crate once per feature it declares and a crate of none once plain, stops at the first that fails with its status, naming the crate and its feature, and removes only the target folder it made'
 rgdir="$S/reagents"

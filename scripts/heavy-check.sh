@@ -13,7 +13,7 @@
 #
 # The host's checks queue here and nowhere else. The machine's cores are
 # cut into four equal quarters (scripts/lib/quarters.sh), and a check takes
-# one: named test paths in one partition, a compile, dialyzer, credo, a
+# one: named test paths in one or two partitions, a compile, dialyzer, credo, a
 # self-test, a proof, an image suite or build, a release boot, the
 # janitor. Four run side by side, each on a quarter of its own. The
 # command's own grammar decides what fits one quarter: it sees
