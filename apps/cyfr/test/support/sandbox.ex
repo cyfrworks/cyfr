@@ -1023,9 +1023,38 @@ defmodule Cyfr.Test.Sandbox do
   end
 
   defp stop_children(supervisor) do
+    if supervisor == Process.whereis(Sanctum.TaskSupervisor), do: await_given_back()
+
     for {_, child, _, _} <- DynamicSupervisor.which_children(supervisor),
         is_pid(child),
         do: DynamicSupervisor.terminate_child(supervisor, child)
+  end
+
+  # A waiting call's slot whose holder the sweep's kills ended is given
+  # back by a task on `Sanctum.TaskSupervisor` (`Sanctum.Authority.BudgetGuard`),
+  # which takes the slot out of the table only once its write has answered.
+  # Stopped before that, the slot outlives the test in a table the whole
+  # BEAM shares, held by no one and watched by nothing. So that
+  # supervisor's children are stopped only once no slot is held by a dead
+  # holder, awaited `@give_back_ms` at most; one still held then fails the
+  # test, named.
+  @give_back_ms 10_000
+
+  defp await_given_back do
+    Prima.Test.Wait.wait_until(fn -> held_by_the_dead() == [] end, @give_back_ms)
+  rescue
+    ExUnit.AssertionError ->
+      ExUnit.Assertions.flunk(
+        "the sweep stopped its kills' give-backs after #{@give_back_ms} ms with these slots " <>
+          "still held by a dead holder: #{inspect(held_by_the_dead())}"
+      )
+  end
+
+  defp held_by_the_dead do
+    for {_instance_id, _budget_id, _key, holder, _charge, _ref} = slot <-
+          Sanctum.Authority.BudgetCounter.held(),
+        not Process.alive?(holder),
+        do: slot
   end
 
   # The runtime role's busy runners are ended and awaited through its test
