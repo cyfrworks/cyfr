@@ -781,7 +781,12 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # The scheduler hears the run's end on a monitor of its own, a signal
       # that can reach it after the test has heard its own and asked for
       # its state: the state is read once the scheduler has heard it.
-      wait_until(fn -> MapSet.size(:sys.get_state(second).orphans) == 0 end)
+      wait_until(
+        fn -> MapSet.size(:sys.get_state(second).orphans) == 0 end,
+        2_000,
+        "the restarted scheduler to hear the orphaned run's end"
+      )
+
       renewed!(slot)
       state = :sys.get_state(second)
       boot = activation()
