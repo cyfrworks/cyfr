@@ -256,8 +256,9 @@ defmodule Compendium.Desktop do
   stream does not publish now, then whose `set` the card grammar refuses.
   """
   @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], %{
-          version_digest: String.t(),
-          grant_revision: non_neg_integer()
+          required(:version_digest) => String.t(),
+          required(:grant_revision) => non_neg_integer(),
+          optional(atom()) => term()
         }) ::
           {:ok, [map()]} | {:error, term()}
   def card(%Context{frame_thread: thread} = ctx, desktop, acts, standing)

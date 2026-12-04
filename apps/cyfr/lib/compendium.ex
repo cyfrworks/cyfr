@@ -338,8 +338,9 @@ defmodule Compendium do
   (`Compendium.Desktop.card/4`). Nothing is run.
   """
   @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()], %{
-          version_digest: String.t(),
-          grant_revision: non_neg_integer()
+          required(:version_digest) => String.t(),
+          required(:grant_revision) => non_neg_integer(),
+          optional(atom()) => term()
         }) ::
           {:ok, [map()]} | {:error, term()}
   defdelegate desktop_card(ctx, desktop, acts, standing), to: Compendium.Desktop, as: :card
