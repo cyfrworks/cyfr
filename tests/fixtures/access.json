@@ -952,6 +952,140 @@
       }
     },
     {
+      "name": "proxy on a hosting machine, no domain: no browser address of its own",
+      "target": {
+        "browser": "proxy"
+      },
+      "current": {
+        "port": 4000,
+        "trusted": true,
+        "enterprise": true
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": [],
+        "publish": "127.0.0.1:4001"
+      },
+      "canonical": "{\"browser\":\"proxy\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[],\"publish\":\"127.0.0.1:4001\"}",
+      "digest": "sha256:22847b6b925aeebfd5f885a2882e7077103e06d5c8714c5bdc7aed8ba8265be0",
+      "assignments": {
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
+        "CYFR_PUBLIC_URL",
+        "CYFR_TAILNET_NODE_ID"
+      ]
+    },
+    {
+      "name": "proxy on a hosting machine, no domain, the trust stated as hops",
+      "target": {
+        "browser": "proxy",
+        "hops": "1"
+      },
+      "current": {
+        "port": 4100,
+        "enterprise": true
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "localhost",
+        "port": 4100,
+        "profiles": [],
+        "publish": "127.0.0.1:4001"
+      },
+      "canonical": "{\"browser\":\"proxy\",\"host\":\"localhost\",\"port\":4100,\"profiles\":[],\"publish\":\"127.0.0.1:4001\"}",
+      "digest": "sha256:bf7578fa77f1b9e68b62df207eef37712d37eb44be4229ac2edadf6bdbb91a38",
+      "assignments": {
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4100",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
+        "CYFR_PUBLIC_URL",
+        "CYFR_TAILNET_NODE_ID",
+        "CYFR_TRUSTED_PROXY_CIDRS"
+      ]
+    },
+    {
+      "name": "proxy on a hosting machine, no domain and no stated trust",
+      "target": {
+        "browser": "proxy"
+      },
+      "current": {
+        "port": 4000,
+        "enterprise": true
+      },
+      "refusal": {
+        "code": "access_proxy_trust_missing",
+        "class": "setup_required",
+        "payload": {},
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
+      }
+    },
+    {
+      "name": "proxy on a hosting machine with a domain, as on any machine",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com"
+      },
+      "current": {
+        "port": 4500,
+        "trusted": true,
+        "enterprise": true
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com",
+        "port": 4500,
+        "public_url": "https://cyfr.example.com",
+        "publish": "127.0.0.1:4001",
+        "profiles": []
+      },
+      "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4500,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
+      "digest": "sha256:931505849d3f0747a89d122676583882da53d83b6edd93993791a9bf0d1bc94d",
+      "assignments": {
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PORT": "4500",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
+        "CYFR_TAILNET_NODE_ID"
+      ]
+    },
+    {
+      "name": "domain on a hosting machine, no domain: only a proxy goes without one",
+      "target": {
+        "browser": "domain"
+      },
+      "current": {
+        "port": 4000,
+        "enterprise": true
+      },
+      "refusal": {
+        "code": "access_domain_host_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "domain"
+        },
+        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST is not set to a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
+      }
+    },
+    {
       "name": "proxy, an email",
       "target": {
         "browser": "proxy",
@@ -3626,6 +3760,237 @@
       }
     },
     {
+      "name": "proxy with no browser address of the machine's own, as a hosting machine's .env holds it",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1"
+        },
+        "release?": true
+      },
+      "access": {
+        "assertion": "absent",
+        "browser": "proxy",
+        "browser_address": "none",
+        "canonical": "{\"browser\":\"proxy\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[],\"publish\":\"127.0.0.1:4001\"}",
+        "digest": "sha256:22847b6b925aeebfd5f885a2882e7077103e06d5c8714c5bdc7aed8ba8265be0",
+        "exposure": "public",
+        "head": {
+          "browser": "proxy",
+          "host": "localhost",
+          "port": 4000,
+          "profiles": [],
+          "publish": "127.0.0.1:4001"
+        },
+        "hsts": "endpoint_on_proxy",
+        "listeners": {
+          "loopback": [
+            "127.0.0.1",
+            4000
+          ],
+          "proxy": [
+            "127.0.0.1",
+            4001
+          ],
+          "published": [
+            "127.0.0.1",
+            4001
+          ],
+          "tunnel": "none"
+        },
+        "trust": {
+          "hops": 1
+        }
+      }
+    },
+    {
+      "name": "proxy with no browser address of the machine's own, as the stack starts it",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CYFR_BIND_ADDRESS": "172.16.230.2",
+          "CYFR_LOCAL_INGRESS_ASSERTED": "true",
+          "CYFR_PROXY_BIND_ADDRESS": "172.16.230.2",
+          "CYFR_TRUSTED_PROXY_CIDRS": ""
+        },
+        "release?": true
+      },
+      "access": {
+        "assertion": "process",
+        "browser": "proxy",
+        "browser_address": "none",
+        "canonical": "{\"browser\":\"proxy\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[],\"publish\":\"127.0.0.1:4001\"}",
+        "digest": "sha256:22847b6b925aeebfd5f885a2882e7077103e06d5c8714c5bdc7aed8ba8265be0",
+        "exposure": "public",
+        "head": {
+          "browser": "proxy",
+          "host": "localhost",
+          "port": 4000,
+          "profiles": [],
+          "publish": "127.0.0.1:4001"
+        },
+        "hsts": "endpoint_on_proxy",
+        "listeners": {
+          "loopback": [
+            "172.16.230.2",
+            4000
+          ],
+          "proxy": [
+            "172.16.230.2",
+            4001
+          ],
+          "published": [
+            "127.0.0.1",
+            4001
+          ],
+          "tunnel": "none"
+        },
+        "trust": {
+          "hops": 1
+        }
+      }
+    },
+    {
+      "name": "proxy at localhost with a public URL, which only a domain gives",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CYFR_PUBLIC_URL": "https://localhost"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CYFR_PUBLIC_URL": "https://localhost"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "code": "access_domain_host_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "host": "localhost"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `localhost` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
+      }
+    },
+    {
+      "name": "proxy with no browser address of the machine's own and no stated trust",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "setup_required",
+        "code": "access_proxy_trust_missing",
+        "payload": {},
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
+      }
+    },
+    {
+      "name": "proxy with no browser address of the machine's own and CADDY_ACME_EMAIL, which only domain uses",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CADDY_ACME_EMAIL": "ops@example.com"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CADDY_ACME_EMAIL": "ops@example.com"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "code": "access_key_outside_browser",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "key": "CADDY_ACME_EMAIL",
+          "needs": "domain"
+        },
+        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `proxy`). Remove it, or run `cyfr access browser domain`."
+      }
+    },
+    {
+      "name": "proxy with no browser address of the machine's own and CYFR_TAILNET_NODE_ID, which only tailnet uses",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "localhost",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1",
+          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "code": "access_key_outside_browser",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "key": "CYFR_TAILNET_NODE_ID",
+          "needs": "tailnet"
+        },
+        "sentence": "`CYFR_TAILNET_NODE_ID` is set, but only `tailnet` uses it (CYFR_BROWSER is `proxy`). Remove it, or run `cyfr access browser tailnet`."
+      }
+    },
+    {
       "name": "proxy without a host",
       "input": {
         "file": {
@@ -4777,6 +5142,166 @@
         "Certificate email: none",
         "Ports opened on this machine: 80 and 443"
       ]
+    },
+    {
+      "head": {
+        "browser": "proxy",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": [],
+        "publish": "127.0.0.1:4001"
+      },
+      "private": "",
+      "sentences": [
+        "Who can reach CYFR: whoever your own proxy lets through, who still has to sign in",
+        "Browser address: each CYFR's own address",
+        "Link for the CYFR app: off",
+        "Certificate email: none",
+        "Ports opened on this machine: none",
+        "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
+      ]
+    }
+  ],
+  "heads": [
+    {
+      "name": "an ordinary machine's .env, as cyfr init writes it",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_LINK": "on",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "none",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": [
+          "link"
+        ]
+      }
+    },
+    {
+      "name": "an ordinary machine's .env without the link key",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_LINK": "on"
+      },
+      "refusal": {
+        "code": "access_link_missing",
+        "class": "setup_required",
+        "payload": {},
+        "sentence": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr init` writes it with the tunnel key it mints for a new CYFR; a CYFR installed by an earlier build is not carried across."
+      }
+    },
+    {
+      "name": "an ordinary machine's .env, proxy with no browser address",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "code": "access_domain_host_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "host": "localhost"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `localhost` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
+      }
+    },
+    {
+      "name": "an ordinary machine's .env, proxy with no browser address and no link key: the browser address first",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
+      },
+      "refusal": {
+        "code": "access_domain_host_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "host": "localhost"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `localhost` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
+      }
+    },
+    {
+      "name": "a hosting machine's .env, as cyfr init writes it, without the link key",
+      "env": {
+        "CYFR_ENTERPRISE": "on",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": [],
+        "publish": "127.0.0.1:4001"
+      }
+    },
+    {
+      "name": "a hosting machine's .env holding a link key, which nothing reads there",
+      "env": {
+        "CYFR_ENTERPRISE": "on",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": [],
+        "publish": "127.0.0.1:4001"
+      }
+    },
+    {
+      "name": "a hosting machine's .env with no stated trust, which the boot refuses",
+      "env": {
+        "CYFR_ENTERPRISE": "on",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
+      },
+      "refusal": {
+        "code": "access_proxy_trust_missing",
+        "class": "setup_required",
+        "payload": {},
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
+      }
+    },
+    {
+      "name": "a hosting machine's .env, none, without the link key",
+      "env": {
+        "CYFR_ENTERPRISE": "on",
+        "CYFR_BROWSER": "none",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000"
+      },
+      "head": {
+        "browser": "none",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": []
+      }
     }
   ],
   "refusals": [

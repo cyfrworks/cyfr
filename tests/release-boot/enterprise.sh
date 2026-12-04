@@ -21,11 +21,10 @@
 #              started, the provider has set the hosting resolver and the data
 #              root, CYFR_DATA_PATH, the host's index is ready
 #              (`Enterprise.Hosting.Index.ready?/0`) on its file in the host's
-#              state, the boot log holds no refusal and the release still
-#              runs. Then it is stopped, and nothing of it runs.
-#
-# The release's listener for many CYFRs' requests is not built yet, so
-# nothing here asks one over HTTP.
+#              state, the machine is ready with no CYFR open (its loopback
+#              listener answers /api/health/ready 200, `{"status": "ready",
+#              "checks": {}}`), the boot log holds no refusal and the release
+#              still runs. Then it is stopped, and nothing of it runs.
 #
 # Usage:  tests/release-boot/enterprise.sh
 #
@@ -240,6 +239,16 @@ echo "started: $started; resolver: $(field "$answer" resolver); data root: $(fie
 step "the index is ready on its file in the host's state"
 [ -f "$DATA/host/index.db" ] || fail "the host's state holds no index.db under $DATA/host"
 echo "ready: $(field "$answer" ready), on $DATA/host/index.db"
+
+step "the machine is ready with no CYFR open: its loopback listener answers readiness"
+ready_status="$(curl -sS -m 10 -o "$HOST/ready.json" -w '%{http_code}' "http://127.0.0.1:$PORT/api/health/ready")" ||
+  fail "GET /api/health/ready on 127.0.0.1:$PORT did not answer"
+python3 -I -c '
+import json, sys
+sys.exit(0 if json.load(open(sys.argv[1])) == {"status": "ready", "checks": {}} else 1)' "$HOST/ready.json" 2>/dev/null &&
+  [ "$ready_status" = 200 ] ||
+  fail "GET /api/health/ready on 127.0.0.1:$PORT answered $ready_status $(head -c 300 "$HOST/ready.json"), not 200 {\"status\": \"ready\", \"checks\": {}}"
+echo "GET /api/health/ready -> $ready_status $(cat "$HOST/ready.json")"
 
 step "the boot refused nothing, and the release still runs"
 if grep -Eq "$REFUSALS" "$LOG"; then fail "the boot log holds a refusal: $(grep -Em1 "$REFUSALS" "$LOG")"; fi

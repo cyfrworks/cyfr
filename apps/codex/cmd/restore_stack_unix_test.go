@@ -37,7 +37,7 @@ func TestRestoreOfStorageTheAccountCannotRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "sudo") || !strings.Contains(out, "Declared restore "+testRestored+";") {
+	if strings.Contains(out, "sudo") || !strings.Contains(out, "Declared restore "+testDeclared+";") {
 		t.Errorf("the restore said:\n%s", out)
 	}
 	shut := standInAsRoot()

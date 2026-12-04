@@ -73,7 +73,8 @@ type restoreWrite struct {
 // each missing source of a bind the put-back writes made, as the person,
 // as the put-back made it before; and the SQLite database the restored
 // service opens, its links resolved through the stack as the server
-// resolves them (dbReal), and whether it is there.
+// resolves them (dbReal), and whether it is there; a hosting machine has
+// no database of its own to place.
 func (r *restorer) placeRestoredDatabase() error {
 	c := r.config
 	if err := r.haveImage(); err != nil {
@@ -90,6 +91,9 @@ func (r *restorer) placeRestoredDatabase() error {
 			return err
 		}
 		r.keptPresent = there
+	}
+	if c.enterprise {
+		return nil
 	}
 	real, there, entry, err := r.placeThroughStack(context.WithoutCancel(r.ctx), c.dbPath)
 	switch {
@@ -130,11 +134,12 @@ func (r *restorer) haveImage() error {
 }
 
 // writableMounts are the binds the put-back writes: storage, the one the
-// storage root lies on and each under it, for local storage, and the one
-// the host's state lies on, for S3 storage; database, those the SQLite
-// database, its write-ahead log and its shared-memory index lie on (the
-// database's unresolved path before it is placed). Each write through the
-// stack is given only its own as writable.
+// storage root lies on and each under it, for local storage, and the ones
+// the host's state and a hosting machine's CYFRs lie on, for S3 storage;
+// database, those the SQLite database, its write-ahead log and its
+// shared-memory index lie on (the database's unresolved path before it is
+// placed), none on a hosting machine. Each write through the stack is
+// given only its own as writable.
 func (c *stackConfig) writableMounts() (storage, database []composeMount) {
 	add := func(mounts []composeMount, m composeMount) []composeMount {
 		if slices.ContainsFunc(mounts, func(o composeMount) bool { return path.Clean(o.Target) == path.Clean(m.Target) }) {
@@ -152,10 +157,13 @@ func (c *stackConfig) writableMounts() (storage, database []composeMount) {
 			}
 		}
 	}
-	if c.hostState != "" {
-		if m, _, ok := holdingMount(c.mounts, c.hostState); ok {
+	for _, folder := range []string{c.hostState, c.cyfrs} {
+		if m, _, ok := holdingMount(c.mounts, folder); ok && folder != "" {
 			storage = add(storage, m)
 		}
+	}
+	if c.enterprise {
+		return storage, nil
 	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if m, _, ok := holdingMount(c.mounts, cmpString(c.dbReal, c.dbPath)+suffix); ok {
@@ -209,7 +217,7 @@ func (r *restorer) makeSources() error {
 	writable := append(storage, database...)
 	for _, m := range writable {
 		target := path.Clean(m.Target)
-		file := slices.ContainsFunc([]string{"", "-wal", "-shm"}, func(suffix string) bool { return target == path.Clean(c.dbPath)+suffix })
+		file := c.dbPath != "" && slices.ContainsFunc([]string{"", "-wal", "-shm"}, func(suffix string) bool { return target == path.Clean(c.dbPath)+suffix })
 		if rel, ok := strings.CutPrefix(target, strings.TrimSuffix(c.dataPath, "/")+"/"); ok && c.storage == "local" {
 			if info, err := os.Lstat(filepath.Join(r.snap.path("storage"), filepath.FromSlash(rel))); err == nil && info.Mode().IsRegular() {
 				file = true
@@ -299,13 +307,17 @@ func (r *restorer) planWrite() error {
 			w.targets[target] = kinds[target]
 			wall(target)
 		}
-		wall(c.dbReal)
-		w.kept = append(w.kept, c.dbReal, c.dbReal+"-wal", c.dbReal+"-shm")
+		// A hosting machine's CYFRs' files are the storage's own, put back
+		// with it; an ordinary machine's one database is no part of it.
 		staged := map[string]bool{}
-		w.staged = stagedNames(c.dbReal)
-		for _, p := range w.staged {
-			if e, there := trio[p]; there {
-				staged[e.id] = true
+		if !c.enterprise {
+			wall(c.dbReal)
+			w.kept = append(w.kept, c.dbReal, c.dbReal+"-wal", c.dbReal+"-shm")
+			w.staged = stagedNames(c.dbReal)
+			for _, p := range w.staged {
+				if e, there := trio[p]; there {
+					staged[e.id] = true
+				}
 			}
 		}
 		for _, e := range listing {
@@ -444,39 +456,42 @@ func (r *restorer) writeStorage() error {
 	return nil
 }
 
-// writeHostState puts the snapshot's host's state back in place of the
-// folder c.hostState, through the stack as the storage root is: the folder
-// removed whole and made again, empty, then the archive of the part
-// (storageArchive) extracted in it.
-func (r *restorer) writeHostState() error {
-	c, w := r.config, r.write
+// writeFolder puts the snapshot's part (the host's state, or a hosting
+// machine's CYFRs, on S3 storage) back in place of the folder dir, through
+// the stack as the storage root is: the folder removed whole and made
+// again, empty, then the archive of the part (storageArchive) extracted in
+// it, so a CYFR's database comes back with its -wal and -shm as the part
+// holds them and nothing of the folder before stays beside it.
+func (r *restorer) writeFolder(part, dir string) error {
+	w := r.write
 	free := context.WithoutCancel(r.ctx)
 	run := func(stdin io.Reader, program string, args ...string) error {
 		return r.runStack(free, stackCall{stdin: stdin, writable: w.storageWritable}, program, args...)
 	}
-	if err := run(nil, "rm", "-rf", "--", c.hostState); err != nil {
+	if err := run(nil, "rm", "-rf", "--", dir); err != nil {
 		return err
 	}
-	if err := run(nil, "mkdir", "-m", "0700", "--", c.hostState); err != nil {
+	if err := run(nil, "mkdir", "-m", "0700", "--", dir); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(r.snap.path(hostPart))
+	root, err := os.OpenRoot(r.snap.path(part))
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	pr, pw := io.Pipe()
 	go func() {
-		pw.CloseWithError(w.storageArchive(pw, root, c.hostState, r.out, new([]string)))
+		pw.CloseWithError(w.storageArchive(pw, root, dir, r.out, new([]string)))
 	}()
-	err = run(pr, "tar", "-x", "-f", "-", "-C", c.hostState, "--no-same-owner", "--no-overwrite-dir")
+	err = run(pr, "tar", "-x", "-f", "-", "-C", dir, "--no-same-owner", "--no-overwrite-dir")
 	pr.CloseWithError(errors.New("the write ended"))
 	return err
 }
 
 // storageArchive writes into out the archive a put-back extracts at the
 // folder dataPath, built by cyfr from the snapshot's part root (storage/,
-// or host/ for the host's state) through walkStorage, which the person may
+// host/ for the host's state, or cyfrs/ for a hosting machine's CYFRs)
+// through walkStorage, which the person may
 // have edited, so nothing it holds lands anywhere but in that folder: each
 // name relative and clean, under a directory the archive holds before it
 // (or one the root holds already, a wall), never under a link; directories

@@ -362,7 +362,7 @@ defmodule Cyfr.RuntimeConfig do
         ring: instance_keyring!(getenv),
         accept: getenv.("CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT")
       },
-      addresses: %{private: private_address!(getenv), browser: configured_browser()},
+      addresses: instance_addresses!(getenv),
       link:
         if(Application.get_env(:cyfr, :link, :off) == :on,
           do: {:on, link_public(getenv.("CYFR_LINK_PUBLIC"))},
@@ -411,25 +411,60 @@ defmodule Cyfr.RuntimeConfig do
         )
   end
 
-  defp private_address!(getenv) do
-    port = Application.fetch_env!(:cyfr, :loopback_port)
-
-    case resolve_link(getenv.("CYFR_LINK_PUBLIC"), port, release?()) do
-      {:ok, address} ->
-        address
+  defp instance_addresses!(getenv) do
+    case instance_addresses(
+           Application.get_env(:sanctum, :browser, :none),
+           Application.get_env(:sanctum, :browser_address),
+           getenv.("CYFR_LINK_PUBLIC"),
+           Application.fetch_env!(:cyfr, :loopback_port),
+           release?()
+         ) do
+      {:ok, addresses} ->
+        addresses
 
       {:error, %{code: code, payload: payload}} ->
         raise "[Cyfr] FATAL: " <> Prima.Refusal.message({code, payload})
     end
   end
 
-  defp configured_browser do
-    case Application.get_env(:sanctum, :browser) do
-      kind when kind in [:tailnet, :domain, :proxy] ->
-        {kind, Application.get_env(:sanctum, :browser_address)}
+  @doc """
+  The two addresses of the CYFR this environment configures, as its
+  description holds them: its private address, from its link's public
+  key as the boot read it (`resolve_link/3` on the loopback listener's
+  `port`), and its browser address, `{kind, address}`, or `nil` with
+  `none`, from the boot's resolved access (`resolve_access/1`'s browser
+  and browser address). `proxy` with no browser address of the machine's
+  own is a hosting machine's, whose release reads no CYFR from its
+  environment: a CYFR refuses it, before its link key, with the sentence
+  that names `cyfr access browser proxy --domain <your domain>`, as the
+  access engine refuses an ordinary machine's `.env` holding it
+  (`tests/fixtures/access.json`'s `heads`). A refusal is
+  `resolve_access/1`'s shape.
+  """
+  @spec instance_addresses(
+          :none | :tailnet | :domain | :proxy,
+          String.t() | nil,
+          String.t() | nil,
+          pos_integer(),
+          boolean()
+        ) ::
+          {:ok, %{private: String.t(), browser: {atom(), String.t()} | nil}}
+          | {:error, access_refusal()}
+  def instance_addresses(:proxy, nil, _link, _port, _release?) do
+    reason = {:access_domain_host_invalid, %{browser: "proxy", host: "localhost"}}
 
-      _none ->
-        nil
+    {:error,
+     %{
+       code: elem(reason, 0),
+       class: Prima.Refusal.classify(reason).class,
+       payload: elem(reason, 1)
+     }}
+  end
+
+  def instance_addresses(browser, address, link, port, release?)
+      when browser in [:none, :tailnet, :domain, :proxy] do
+    with {:ok, private} <- resolve_link(link, port, release?) do
+      {:ok, %{private: private, browser: if(browser == :none, do: nil, else: {browser, address})}}
     end
   end
 
@@ -962,6 +997,10 @@ defmodule Cyfr.RuntimeConfig do
   Exposure is `:public` for `domain` and `proxy`, `:private` for `none`
   and `tailnet`. The browser address is `CYFR_PUBLIC_URL`, and `nil` for
   `none`; the private address every server has is `resolve_link/3`'s.
+  `proxy` with `CYFR_HOST` `localhost` and no `CYFR_PUBLIC_URL` has no
+  browser address of the machine's own: a hosting machine's, where each
+  request's host chooses among its CYFRs. Both releases boot it; a CYFR's
+  description refuses it (`instance_addresses/5`).
   """
   @spec resolve_access(access_input()) :: {:ok, access()} | {:error, access_refusal()}
   def resolve_access(%{file: file, process: process, release?: release?})
@@ -1252,7 +1291,7 @@ defmodule Cyfr.RuntimeConfig do
     email = get.("CADDY_ACME_EMAIL")
     publish = get.("CYFR_PROXY_PUBLISH")
 
-    with :ok <- access_host(browser, host),
+    with :ok <- access_host(browser, host, url),
          :ok <- access_node_id(browser, node_id),
          :ok <- access_url(browser, host, url),
          :ok <- access_outside(browser, "CADDY_ACME_EMAIL", email, "domain"),
@@ -1283,6 +1322,11 @@ defmodule Cyfr.RuntimeConfig do
 
   defp access_link(other),
     do: {:error, {:access_setting_invalid, %{key: "CYFR_LINK", value: other}}}
+
+  # `proxy` with no browser address of the machine's own (a hosting
+  # machine's): `localhost` and no `CYFR_PUBLIC_URL`.
+  defp access_host("proxy", "localhost", nil), do: :ok
+  defp access_host(browser, host, _url), do: access_host(browser, host)
 
   defp access_host("none", host) when host in [nil, "localhost"], do: :ok
 
@@ -1321,6 +1365,7 @@ defmodule Cyfr.RuntimeConfig do
   defp access_node_id(_browser, _id), do: :ok
 
   defp access_url("none", _host, nil), do: :ok
+  defp access_url("proxy", "localhost", nil), do: :ok
 
   defp access_url("none", _host, url),
     do: {:error, {:access_none_mismatch, %{key: "CYFR_PUBLIC_URL", value: url}}}

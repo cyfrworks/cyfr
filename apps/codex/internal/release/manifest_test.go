@@ -59,6 +59,10 @@ type releaseFixture struct {
 	Refused         []refusedManifest `json:"refused"`
 	Versions        versionVectors    `json:"versions"`
 	Signature       signatureVectors  `json:"signature"`
+	// Selection is the release-selection rule's vectors, which this file
+	// does not read; it is kept so the signature section's regeneration
+	// writes it back.
+	Selection json.RawMessage `json:"selection"`
 }
 
 // versionVectors is the one rule for a release version: every accepted one
@@ -145,7 +149,7 @@ func TestValidManifestParses(t *testing.T) {
 	if m.Version != "1.2.3" {
 		t.Errorf("version = %q", m.Version)
 	}
-	for _, repo := range []string{RepoCyfr, RepoCyfrLocus, RepoCaddy, RepoTailscale} {
+	for _, repo := range []string{RepoCyfr, RepoCyfrEnterprise, RepoCyfrLocus, RepoCaddy, RepoTailscale} {
 		if d, ok := m.Digest(repo); !ok || !digestPattern.MatchString(d) {
 			t.Errorf("Digest(%s) = %q, %v", repo, d, ok)
 		}

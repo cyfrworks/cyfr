@@ -52,7 +52,9 @@ offline() { env HTTPS_PROXY="$closed" https_proxy="$closed" "$@"; }
 # followed by the fetch (on its line after `&&`, or alone on the next
 # line), and each `mix assets.deploy` and `mix tailwind` is preceded by the
 # tailwind fetch (on its line before `&&`, or alone on the line before, or
-# in a Dockerfile in an earlier RUN of the same stage). An invocation is the
+# in a Dockerfile in an earlier RUN of the same stage, or of the stage it is
+# built FROM when the file defines that stage earlier, and so on back). An
+# invocation is the
 # words at a command position (a line's start, or after RUN, run:, &&, ||,
 # ; or |) outside a quoted string and a comment, read a line at a time; the
 # same words in a message, a comment or the docs' prose (Markdown, which
@@ -110,11 +112,23 @@ def preceded(lines, n, start, dockerfile):
     if re.search(re.escape(TAILWIND) + r"\s*&&\s*$", before):
         return True
     if dockerfile:
-        for k in range(n - 1, -1, -1):
-            if re.match(r"\s*FROM\s", lines[k]):
-                return False
+        # Back through the stage's lines, then through the whole of the
+        # stage it is built FROM when this file defined that stage earlier,
+        # and so on; a FROM naming anything else ends the walk.
+        k = n - 1
+        while k >= 0:
+            base = re.match(r"\s*FROM\s+(?:--\S+\s+)*(\S+)", lines[k])
+            if base:
+                named = r"\s*FROM\s+(?:--\S+\s+)*\S+\s+AS\s+" + re.escape(base.group(1)) + r"\s*"
+                defined = [j for j in range(k) if re.fullmatch(named, lines[j], re.IGNORECASE)]
+                if not defined:
+                    return False
+                ends = [j for j in range(defined[-1] + 1, k + 1) if re.match(r"\s*FROM\s", lines[j])]
+                k = ends[0] - 1
+                continue
             if re.fullmatch(r"\s*RUN " + re.escape(TAILWIND) + r"\s*", lines[k]):
                 return True
+            k -= 1
         return False
     return before.strip() == "" and n > 0 and re.fullmatch(
         r"\s*" + re.escape(TAILWIND) + r"(?: &&| \\)?\s*", lines[n - 1]) is not None
@@ -170,6 +184,14 @@ HELD = [
     (["scripts/fetch-prebuilt-binaries.sh --tailwind && mix tailwind prism"], False, True),
     (["FROM x AS b", "RUN scripts/fetch-prebuilt-binaries.sh --tailwind", "COPY a b", "RUN mix compile && mix assets.deploy"], True, True),
     (["FROM x AS b", "RUN scripts/fetch-prebuilt-binaries.sh --tailwind", "FROM y AS c", "RUN mix assets.deploy"], True, False),
+    (["FROM x AS b", "RUN scripts/fetch-prebuilt-binaries.sh --tailwind", "COPY a b", "FROM b AS c", "RUN mix assets.deploy"], True, True),
+    (["FROM x AS b", "RUN scripts/fetch-prebuilt-binaries.sh --tailwind", "FROM b AS c", "COPY a b",
+      "FROM c AS d", "RUN mix assets.deploy"], True, True),
+    (["FROM x AS b", "FROM b AS c", "RUN scripts/fetch-prebuilt-binaries.sh --tailwind", "FROM b AS d",
+      "RUN mix assets.deploy"], True, False),
+    (["FROM x AS b", "FROM x AS e", "RUN scripts/fetch-prebuilt-binaries.sh --tailwind", "FROM b AS c",
+      "RUN mix assets.deploy"], True, False),
+    (["FROM b AS c", "RUN mix assets.deploy", "FROM x AS b", "RUN scripts/fetch-prebuilt-binaries.sh --tailwind"], True, False),
     (["RUN mix compile && mix assets.deploy"], True, False),
     (["        scripts/fetch-prebuilt-binaries.sh &&", "        mix assets.deploy &&"], False, False),
     (["scripts/fetch-prebuilt-binaries.sh --tailwind", "true", "mix assets.deploy"], False, False),

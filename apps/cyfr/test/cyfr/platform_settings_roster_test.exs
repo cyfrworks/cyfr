@@ -206,16 +206,18 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   end
 
   # The names a deployment's .env carries that nothing in the tree reads:
-  # every `${…}` name docker-compose.yml interpolates, and every name
+  # every `${…}` name docker-compose.yml interpolates, every name
   # `cyfr init` mints for the tunnel key as its owner declares them
-  # (`minted_link_names/0`), less those a release's reader spells.
+  # (`minted_link_names/0`), and every name the `cyfr` command reads as
+  # its own, as their owner declares them (`cyfr_names/0`), less those a
+  # release's reader spells.
   defp derived_compose_only do
     compose = File.read!(Path.join(@root, "docker-compose.yml"))
 
     interpolated =
       ~r/\$\{([A-Z][A-Z0-9_]*)/ |> Regex.scan(compose, capture: :all_but_first) |> List.flatten()
 
-    carried = interpolated ++ minted_link_names()
+    carried = interpolated ++ minted_link_names() ++ cyfr_names()
 
     read =
       MapSet.new(
@@ -235,6 +237,17 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   defp minted_link_names do
     ~r/^\s*(?:KeyVar|PublicVar)\s*=\s*"([A-Z][A-Z0-9_]*)"/m
     |> Regex.scan(File.read!(Path.join(@root, "apps/codex/internal/link/name.go")),
+      capture: :all_but_first
+    )
+    |> List.flatten()
+  end
+
+  # The .env names the `cyfr` command reads as its own, as their owner
+  # declares them (apps/codex/internal/release/enterprise.go's
+  # `EnterpriseVar`, the machine's kind, which chooses its image).
+  defp cyfr_names do
+    ~r/^\s*(?:const\s+)?EnterpriseVar\s*=\s*"([A-Z][A-Z0-9_]*)"/m
+    |> Regex.scan(File.read!(Path.join(@root, "apps/codex/internal/release/enterprise.go")),
       capture: :all_but_first
     )
     |> List.flatten()
@@ -672,8 +685,8 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   end
 
   describe "the inventory" do
-    test "the compose-only class is the names docker-compose.yml interpolates or cyfr init " <>
-           "mints for the tunnel key that no release reads" do
+    test "the compose-only class is the names docker-compose.yml interpolates, cyfr init " <>
+           "mints for the tunnel key or the cyfr command reads as its own that no release reads" do
       assert Roster.compose_only() |> Enum.sort() == derived_compose_only()
       assert "CYFR_CPU_LIMIT" in Roster.compose_only()
 
@@ -682,6 +695,12 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       assert minted_link_names() == ["CYFR_LINK_KEY", "CYFR_LINK_PUBLIC"]
       assert "CYFR_LINK_KEY" in Roster.compose_only()
       assert "CYFR_LINK_PUBLIC" in Roster.deployment()
+
+      # The cyfr command's own name is found, and is compose-only: a
+      # hosting machine's .env carries it, and its boot accepts it.
+      assert cyfr_names() == ["CYFR_ENTERPRISE"]
+      assert "CYFR_ENTERPRISE" in Roster.compose_only()
+      assert Roster.unknown(["CYFR_ENTERPRISE"], []) == []
 
       # Caddy's certificate email is interpolated for Caddy and read by the
       # release, which refuses it with any browser address but `domain`: a

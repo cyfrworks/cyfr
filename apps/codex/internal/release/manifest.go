@@ -34,15 +34,18 @@ const (
 	identityTemplate = "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/%s"
 )
 
-// The repositories the manifest's four digests are for, as a compose
+// The repositories the manifest's five digests are for, as a compose
 // image line names them once normalized (docker.io/library/ for an
-// official image). Caddy and Tailscale are third-party images the release
-// does not build: their digests are the ones docker-compose.yml pins.
+// official image). RepoCyfrEnterprise is the enterprise image, which a
+// hosting machine runs in RepoCyfr's place (EnterpriseVar). Caddy and
+// Tailscale are third-party images the release does not build: their
+// digests are the ones docker-compose.yml pins.
 const (
-	RepoCyfr      = "ghcr.io/cyfrworks/cyfr"
-	RepoCyfrLocus = "ghcr.io/cyfrworks/cyfr-locus"
-	RepoCaddy     = "docker.io/library/caddy"
-	RepoTailscale = "docker.io/tailscale/tailscale"
+	RepoCyfr           = "ghcr.io/cyfrworks/cyfr"
+	RepoCyfrEnterprise = "ghcr.io/cyfrworks/cyfr-enterprise"
+	RepoCyfrLocus      = "ghcr.io/cyfrworks/cyfr-locus"
+	RepoCaddy          = "docker.io/library/caddy"
+	RepoTailscale      = "docker.io/tailscale/tailscale"
 )
 
 // ErrUnverified marks every refusal of a release file's authenticity: an
@@ -53,10 +56,11 @@ var ErrUnverified = errors.New("release not verified")
 
 // Images holds each shipped image's digest, `sha256:` and 64 hex digits.
 type Images struct {
-	Cyfr      string `json:"cyfr"`
-	CyfrLocus string `json:"cyfr_locus"`
-	Caddy     string `json:"caddy"`
-	Tailscale string `json:"tailscale"`
+	Cyfr           string `json:"cyfr"`
+	CyfrEnterprise string `json:"cyfr_enterprise"`
+	CyfrLocus      string `json:"cyfr_locus"`
+	Caddy          string `json:"caddy"`
+	Tailscale      string `json:"tailscale"`
 }
 
 // Manifest is a release's `release.json`. `cyfr update` reads its images
@@ -86,6 +90,8 @@ func (m *Manifest) Digest(repo string) (string, bool) {
 	switch repo {
 	case RepoCyfr:
 		return m.Images.Cyfr, true
+	case RepoCyfrEnterprise:
+		return m.Images.CyfrEnterprise, true
 	case RepoCyfrLocus:
 		return m.Images.CyfrLocus, true
 	case RepoCaddy:
@@ -107,10 +113,10 @@ var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ParseManifest reads data as a release manifest of exactly its shape: the
 // keys version, images, scaffold and schema_fingerprint, images holding
-// exactly cyfr, cyfr_locus, caddy and tailscale, every value a string, the
-// version a release version (IsVersion), every digest `sha256:` and 64
-// lower-case hex digits and the schema fingerprint 64 lower-case hex
-// digits. Keys match exactly (encoding/json's case-folding does not
+// exactly cyfr, cyfr_enterprise, cyfr_locus, caddy and tailscale, every
+// value a string, the version a release version (IsVersion), every digest
+// `sha256:` and 64 lower-case hex digits and the schema fingerprint 64
+// lower-case hex digits. Keys match exactly (encoding/json's case-folding does not
 // apply), and a missing, unknown or repeated key, a null, another type or
 // anything after the object refuses.
 func ParseManifest(data []byte) (*Manifest, error) {
@@ -118,7 +124,7 @@ func ParseManifest(data []byte) (*Manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: release.json: %v", ErrUnverified, err)
 	}
-	images, err := strictObject(top["images"], "cyfr", "cyfr_locus", "caddy", "tailscale")
+	images, err := strictObject(top["images"], "cyfr", "cyfr_enterprise", "cyfr_locus", "caddy", "tailscale")
 	if err != nil {
 		return nil, fmt.Errorf("%w: release.json images: %v", ErrUnverified, err)
 	}
@@ -133,6 +139,7 @@ func ParseManifest(data []byte) (*Manifest, error) {
 		{"schema_fingerprint", top["schema_fingerprint"], &m.SchemaFingerprint},
 		{"scaffold", top["scaffold"], &m.Scaffold},
 		{"images.cyfr", images["cyfr"], &m.Images.Cyfr},
+		{"images.cyfr_enterprise", images["cyfr_enterprise"], &m.Images.CyfrEnterprise},
 		{"images.cyfr_locus", images["cyfr_locus"], &m.Images.CyfrLocus},
 		{"images.caddy", images["caddy"], &m.Images.Caddy},
 		{"images.tailscale", images["tailscale"], &m.Images.Tailscale},

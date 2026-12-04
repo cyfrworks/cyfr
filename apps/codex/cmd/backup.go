@@ -36,7 +36,7 @@ var backupCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take a snapshot of the CYFR in this directory into backups/<UTC timestamp>/, the one cyfr update takes before it changes anything, which 'cyfr restore backups/<timestamp>' puts back.
 
-The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files this directory holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
+The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files this directory holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
 
 It takes the stack's lock first, and refuses before anything stops a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
 	Example: "  cyfr backup",
@@ -246,11 +246,16 @@ type snapshotManifest struct {
 
 // takeSnapshot copies the stopped CYFR of release into
 // backups/<UTC timestamp>/: the database, the local storage root or, on
-// S3 storage, the host's state (readHostState), the folders programs keep
+// S3 storage, the host's state and a hosting machine's CYFRs (readFolder),
+// the folders programs keep
 // (readHomes), the link service's relay region when it keeps one
 // (readLinkRegion), the scaffold files managed names (scaffold.IsManaged)
 // as they stand, the keyring, .env and the compose file as the command
-// read it, then snapshot.json, which `cyfr restore` reads. Directories are
+// read it, then snapshot.json, which `cyfr restore` reads. A hosting
+// machine's (CYFR_ENTERPRISE=on) has no database or keyring part: each of
+// its CYFRs' database, with whatever -wal and -shm lie beside it, storage
+// and secrets lie in its folder under the storage root, and come with it.
+// Directories are
 // 0700 and files 0600. backups/ holds a .gitignore ignoring all of it,
 // since a snapshot holds the keyring. cyfr update and cyfr backup both
 // take it.
@@ -287,10 +292,16 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, read...)
 	if c.hostState != "" {
-		if err := u.readHostState(dir); err != nil {
+		if err := u.readFolder(dir, hostPart, c.hostState, "the host's state"); err != nil {
 			return err
 		}
 		parts = append(parts, hostPart)
+	}
+	if c.cyfrs != "" {
+		if err := u.readFolder(dir, cyfrsPart, c.cyfrs, "the CYFRs' folder"); err != nil {
+			return err
+		}
+		parts = append(parts, cyfrsPart)
 	}
 	if c.kept != nil {
 		if err := u.readHomes(dir); err != nil {
@@ -314,10 +325,14 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, "scaffold")
 
-	if err := writeNewFile(filepath.Join(dir, "keyring"), []byte(c.keyring)); err != nil {
-		return err
+	// A hosting machine's CYFRs each keep their keyring in their own
+	// secrets folder, which the storage, or the cyfrs part, holds.
+	if !c.enterprise {
+		if err := writeNewFile(filepath.Join(dir, "keyring"), []byte(c.keyring)); err != nil {
+			return err
+		}
+		parts = append(parts, "keyring")
 	}
-	parts = append(parts, "keyring")
 	if err := copyFile(".env", filepath.Join(dir, ".env")); err != nil {
 		return err
 	}

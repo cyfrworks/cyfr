@@ -401,10 +401,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # row, which the scan asks for.
   @vector_readers %{
     "access.json" => [
-      {"apps/codex/internal/access/head_test.go", ~w(derive boot profiles names words)},
+      {"apps/codex/internal/access/head_test.go", ~w(derive boot profiles names words heads)},
       {"apps/codex/internal/access/refusals_test.go", ~w(refusals)},
       {"apps/cyfr/test/cyfr/cross_language_drift_test.exs", ~w(refusals)},
-      {"apps/cyfr/test/cyfr/runtime_config_test.exs", ~w(derive boot profiles names)},
+      {"apps/cyfr/test/cyfr/runtime_config_test.exs", ~w(derive boot profiles names heads)},
       {"apps/cyfr/test/cyfr/runtime_config_wiring_test.exs", ~w(boot)},
       {"apps/cyfr/test/cyfr/stack_shape_test.exs", ~w(boot profiles)},
       {"tests/compose-proof/predicates.sh", ~w(derive profiles words)},
@@ -778,7 +778,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/release-boot-test.sh", ~w(versions)}
     ],
     "restore_barrier.json" => [
-      {"apps/codex/cmd/restore_test.go", ~w(barred_exit declare_expr declared_prefix name)},
+      {"apps/codex/cmd/restore_test.go",
+       ~w(barred_exit declare_expr declared_prefix count_prefix id_pattern outputs name)},
+      {"apps/cyfr/test/cyfr/release_test.exs",
+       ~w(declare_expr declared_prefix count_prefix id_pattern)},
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(name)},
       {"tests/compose-proof/run.sh", ~w()},
       {"tests/pairing-proof/run.sh", ~w()}

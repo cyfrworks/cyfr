@@ -410,3 +410,48 @@ func TestATunnelKeyIsRead(t *testing.T) {
 		}
 	}
 }
+
+// A hosting machine's .env (CYFR_ENTERPRISE=on) holds none of one CYFR's
+// keys, the tunnel key among them: the engine reads its head, its words
+// and the project alone without one, and proxy with no domain previews to
+// the head with no browser address of the machine's own. An ordinary
+// machine refuses that preview as before, and a setting neither on nor
+// unset holds no head, naming the setting.
+func TestAHostingMachineReadsNoTunnelKey(t *testing.T) {
+	h := newHome(t)
+	hosting := strings.Replace(h.env(), linkLine, "", 1) + "CYFR_ENTERPRISE=on\nCYFR_TRUSTED_PROXY_HOPS=1\n"
+	// Each change below names its line whole: .env.example's commented
+	// example of the setting holds the same text.
+	writeFile(t, filepath.Join(h.dir, ".env"), []byte(hosting))
+	if head, err := h.e.Head(); err != nil || head.Browser != BrowserNone {
+		t.Fatalf("the head answered %+v, %v", head, err)
+	}
+	if w, err := h.e.Words(); err != nil || w.Private != "" || slices.ContainsFunc(w.Sentences(), func(s string) bool { return strings.HasPrefix(s, "Address on this computer") }) {
+		t.Errorf("the words answered %+v, %v: a hosting machine has no address on this computer of its own", w, err)
+	}
+	if _, _, private, err := ReadProjectAlone(h.dir); err != nil || private != "" {
+		t.Errorf("the project alone answered %q, %v", private, err)
+	}
+	p, err := h.e.Preview(bg, Target{Browser: BrowserProxy}, "")
+	if err != nil || p.New.Host != "localhost" || p.New.PublicURL != "" || p.New.Publish != DefaultPublish {
+		t.Errorf("the preview answered %+v, %v", p.New, err)
+	}
+
+	for _, c := range []struct{ name, env string }{
+		{"ordinary", strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\n", 1) + linkLine},
+		{"ordinary, the setting blank", strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\nCYFR_ENTERPRISE=\n", 1) + linkLine},
+	} {
+		writeFile(t, filepath.Join(h.dir, ".env"), []byte(c.env))
+		if _, err := h.e.Preview(bg, Target{Browser: BrowserProxy}, ""); refusalCode(err) != "access_domain_host_invalid" {
+			t.Errorf("%s: the preview answered %v", c.name, err)
+		}
+	}
+
+	writeFile(t, filepath.Join(h.dir, ".env"), []byte(strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\nCYFR_ENTERPRISE=yes\n", 1)))
+	if _, err := h.e.Head(); err == nil || !strings.Contains(err.Error(), "CYFR_ENTERPRISE") {
+		t.Errorf("an unknown setting's head answered %v", err)
+	}
+	if _, err := h.e.Preview(bg, Target{Browser: BrowserProxy}, ""); err == nil || !strings.Contains(err.Error(), "CYFR_ENTERPRISE") {
+		t.Errorf("an unknown setting's preview answered %v", err)
+	}
+}

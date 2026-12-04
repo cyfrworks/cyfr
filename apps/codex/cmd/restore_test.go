@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/release"
 	"gopkg.in/yaml.v3"
 )
 
@@ -164,8 +165,13 @@ const (
 	// testOffline is an offline eval the restore runs, its own bar lifted
 	// in the one-off container.
 	testOffline  = "run --rm --no-deps -T -e CYFR_RESTORE_INCOMPLETE= cyfr bin/cyfr eval "
-	testMark     = `IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())`
+	testMark     = `Cyfr.Release.mark_restore()`
 	testRestored = "rst_0192f0a1-7c4e-7d2a-9b1e-3f5a6b7c8d9e"
+	// testMarked is the declaration in the scenario's one CYFR, as
+	// Cyfr.Release.mark_restore/0 prints it, and testDeclared the
+	// restore's words for it.
+	testMarked   = "CYFR_RESTORE_ID=scenarioscenario:" + testRestored + "\nCYFR_RESTORE_DECLARED=1\n"
+	testDeclared = testRestored + " in CYFR scenarioscenario"
 	sqliteBytes  = "SQLite format 3\x00main"
 	// migratedDatabase is the database as the home holds it after the
 	// snapshot.
@@ -231,7 +237,7 @@ func newRestoreScenario(t *testing.T, compose []byte, env map[string]string, pre
 			t.Fatal(err)
 		}
 	}
-	s.answer("mark.out", "starting the repo\nCYFR_RESTORE_ID="+testRestored+"\n")
+	s.answer("mark.out", "starting the repo\n"+testMarked)
 	return r
 }
 
@@ -429,7 +435,7 @@ func TestRestorePutsEveryPartBackAndDeclaresBeforeTheStart(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(r.project, "docker-compose.yml")); err != nil || info.Mode().Perm() != 0640 {
 		t.Errorf("docker-compose.yml's mode is %v (error %v), want 0640 kept", info.Mode().Perm(), err)
 	}
-	if !strings.Contains(out, "Declared restore "+testRestored+";") {
+	if !strings.Contains(out, "Declared restore "+testDeclared+";") {
 		t.Errorf("the output does not name the restore id:\n%s", out)
 	}
 	for _, secret := range []string{keyBase, "keyring-secret-value"} {
@@ -461,7 +467,7 @@ func failedSwitchSnapshot(t *testing.T) *restoreScenario {
 			t.Fatal(err)
 		}
 	}
-	s.answer("mark.out", "CYFR_RESTORE_ID="+testRestored+"\n")
+	s.answer("mark.out", testMarked)
 	return &restoreScenario{updateScenario: s, dir: s.snapshotDir()}
 }
 
@@ -617,7 +623,7 @@ func TestRestoreRefusesALiveMemberOfAnyRelease(t *testing.T) {
 			r := newRestoreScenario(t, compose, nil, nil)
 			r.edit(".env", editedEnv)
 			r.edit("data/blobs/x", "rewritten")
-			r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other-host","owner":"o2","release":`+release+`,"lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+			r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":`+release+`,"lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
 			before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 			out, err := r.restore(true)
 			if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every server of the database stopped") || !strings.Contains(err.Error(), "left stopped") {
@@ -694,7 +700,7 @@ func TestARestorePutsTheSnapshotsProfilesInPlaceWithItsComposeFile(t *testing.T)
 			}
 			r.answer("compose.profiles", "")
 			if c.refused {
-				r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+				r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
 			}
 			out, err := r.restore(false)
 			got := read(t, own)
@@ -874,18 +880,18 @@ func (r *restoreScenario) refusedAtTheStart(dir string) {
 	r.configAsBefore(before, string(r.live))
 }
 
-// A declaration that fails, prints no id or prints one that does not read
-// leaves the stack stopped and never starts it, the parts being back; the
-// bar stays in .env, so a later 'cyfr up' refuses too.
+// A declaration that fails, or prints what does not read as one in every
+// CYFR (each of the shared fixture's refused outputs, a run that failed
+// after it declared some CYFRs among them), leaves the stack stopped and
+// never starts it, the parts being back; the bar stays in .env, so a
+// later 'cyfr up' refuses too.
 func TestRestoreNeverStartsAnUndeclaredRestore(t *testing.T) {
 	compose := shippedCompose(t)
-	for name, answer := range map[string]struct{ out, exit string }{
-		"error":    {"CYFR_RESTORE_ID=" + testRestored + "\n", "1"},
-		"no line":  {"** (UndefinedFunctionError) function Cyfr.Release.mark_restore/0 is undefined\n", "1"},
-		"two ids":  {"CYFR_RESTORE_ID=rst_a\nCYFR_RESTORE_ID=rst_b\n", "0"},
-		"empty id": {"CYFR_RESTORE_ID=\n", "0"},
-		"bad id":   {"CYFR_RESTORE_ID=rst a\n", "0"},
-	} {
+	answers := map[string]struct{ out, exit string }{"error": {testMarked, "1"}}
+	for _, v := range readRestoreBarrierFixture(t).Outputs.Refused {
+		answers[v.Why] = struct{ out, exit string }{v.Output, "0"}
+	}
+	for name, answer := range answers {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, compose, nil, nil)
 			r.edit("data/blobs/x", "rewritten")
@@ -952,7 +958,7 @@ func TestRestoreStopsAStackThatDoesNotStart(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.answer("up.exit", "1")
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), testRestored+" is declared") {
+	if err == nil || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), testDeclared+" is declared") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if log := r.log(); log[len(log)-1] != profiles+"stop" {
@@ -988,7 +994,7 @@ func TestRestoreClosesServeBeforeTheStopAfterAFailedStart(t *testing.T) {
 		return failedStartOpensServe{e, serve, docker}, nil
 	}
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "; it is left stopped.\nThe restore "+testRestored+" is declared") {
+	if err == nil || !strings.Contains(err.Error(), "; it is left stopped.\nThe restore "+testDeclared+" is declared") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if log := r.log(); !slices.Equal(log[len(log)-2:], []string{"ENGINE close-serve", profiles + "stop"}) {
@@ -1013,7 +1019,7 @@ func TestRestoreStopsNothingAfterAFailedStartWhileServeDoesNotClose(t *testing.T
 	}
 	out, err := r.restore(true)
 	log := r.log()
-	want := "The restored stack did not start (cyfr did not become healthy (docker compose up: exit status 1)), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped and the stack may still be running with Serve open; stop it with 'cyfr down'.\nThe restore " + testRestored + " is declared and the next start takes it; read its log with 'docker compose logs cyfr', fix the cause and run 'cyfr up'"
+	want := "The restored stack did not start (cyfr did not become healthy (docker compose up: exit status 1)), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped and the stack may still be running with Serve open; stop it with 'cyfr down'.\nThe restore " + testDeclared + " is declared and the next start takes it; read its log with 'docker compose logs cyfr', fix the cause and run 'cyfr up'"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restore answered %v, want %q\n%s\n%s", err, want, out, strings.Join(log, "\n"))
 	}
@@ -1661,13 +1667,27 @@ func TestRestoreBarReadsEveryAssignment(t *testing.T) {
 }
 
 // restoreBarrierFixture is tests/fixtures/restore_barrier.json, the one
-// definition of the restore's bar the CLI, the server's settings roster
-// and the image's entrypoint each hold their side to.
+// definition of the restore's bar and its declaration the CLI, the
+// release, the server's settings roster and the image's entrypoint each
+// hold their side to.
 type restoreBarrierFixture struct {
 	Name           string `json:"name"`
 	BarredExit     int    `json:"barred_exit"`
 	DeclareExpr    string `json:"declare_expr"`
 	DeclaredPrefix string `json:"declared_prefix"`
+	CountPrefix    string `json:"count_prefix"`
+	IDPattern      string `json:"id_pattern"`
+	Outputs        struct {
+		Accepted []struct {
+			Why      string     `json:"why"`
+			Output   string     `json:"output"`
+			Declared [][]string `json:"declared"`
+		} `json:"accepted"`
+		Refused []struct {
+			Why    string `json:"why"`
+			Output string `json:"output"`
+		} `json:"refused"`
+	} `json:"outputs"`
 }
 
 func readRestoreBarrierFixture(t *testing.T) restoreBarrierFixture {
@@ -1680,31 +1700,60 @@ func readRestoreBarrierFixture(t *testing.T) restoreBarrierFixture {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if f.Name == "" || f.BarredExit == 0 || f.DeclareExpr == "" || f.DeclaredPrefix == "" {
+	if f.Name == "" || f.BarredExit == 0 || f.DeclareExpr == "" || f.DeclaredPrefix == "" || f.CountPrefix == "" || f.IDPattern == "" || len(f.Outputs.Accepted) == 0 || len(f.Outputs.Refused) == 0 {
 		t.Fatalf("the fixture lacks what this test reads: %+v", f)
 	}
 	return f
 }
 
-// The bar's name, the declaration the restore runs, the line it reads
+// The bar's name, the declaration the restore runs, the lines it reads
 // back and the offline eval's form are the shared fixture's: the
 // scenario tests hold every offline eval to testOffline and the
-// declaration to testMark, and this holds both to the fixture.
+// declaration to testMark and testMarked, and this holds them to the
+// fixture.
 func TestRestoreBarrierIsTheSharedFixture(t *testing.T) {
 	f := readRestoreBarrierFixture(t)
 	for _, c := range []struct{ what, got, want string }{
 		{"restoreBarrier", restoreBarrier, f.Name},
 		{"markRestoreExpr", markRestoreExpr, f.DeclareExpr},
 		{"restoreDeclared", restoreDeclared, f.DeclaredPrefix},
+		{"restoreCount", restoreCount, f.CountPrefix},
+		{"restoreIDPattern", restoreIDPattern.String(), f.IDPattern},
 		{"testMark", testMark, f.DeclareExpr},
+		{"testMarked", testMarked, f.DeclaredPrefix + "scenarioscenario:" + testRestored + "\n" + f.CountPrefix + "1\n"},
 		{"testOffline", testOffline, "run --rm --no-deps -T -e " + f.Name + "= cyfr bin/cyfr eval "},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s is %q; the fixture gives %q", c.what, c.got, c.want)
 		}
 	}
-	if !strings.Contains(f.DeclareExpr, `"`+f.DeclaredPrefix+`"`) {
-		t.Errorf("the fixture's declaration %q does not print %q", f.DeclareExpr, f.DeclaredPrefix)
+}
+
+// The restore reads each of the shared fixture's accepted outputs as the
+// CYFRs it declares, in order, and refuses each refused one: a count
+// that is not the number of lines before it, a run that declared some
+// CYFRs and printed no count, one id alone or ids joined by commas (the
+// form before every CYFR was named), and a CYFR declared twice.
+func TestReadDeclarationReadsTheSharedVectors(t *testing.T) {
+	f := readRestoreBarrierFixture(t)
+	for _, v := range f.Outputs.Accepted {
+		got, err := readDeclaration(v.Output)
+		if err != nil {
+			t.Errorf("%s: %q refused (%v)", v.Why, v.Output, err)
+			continue
+		}
+		want := []declaredRestore{}
+		for _, pair := range v.Declared {
+			want = append(want, declaredRestore{pair[0], pair[1]})
+		}
+		if !slices.Equal(append([]declaredRestore{}, got...), want) {
+			t.Errorf("%s: %q read as %v, want %v", v.Why, v.Output, got, want)
+		}
+	}
+	for _, v := range f.Outputs.Refused {
+		if got, err := readDeclaration(v.Output); err == nil {
+			t.Errorf("%s: %q read as %v, want it refused", v.Why, v.Output, got)
+		}
 	}
 }
 
@@ -1999,7 +2048,7 @@ func ownerFailedSwitchSnapshot(t *testing.T) *restoreScenario {
 			t.Fatal(err)
 		}
 	}
-	s.answer("mark.out", "CYFR_RESTORE_ID="+testRestored+"\n")
+	s.answer("mark.out", testMarked)
 	return &restoreScenario{updateScenario: s, dir: s.snapshotDir()}
 }
 
@@ -2066,5 +2115,293 @@ func TestARestoreLeftStoppedSaysTheBuildsAreNotStarted(t *testing.T) {
 	said := "The stack is left stopped (--no-start); start it with 'cyfr up'.\nThese services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them.\n"
 	if !strings.HasSuffix(out, said) || strings.Count(out, said) != 1 {
 		t.Errorf("the restore did not end saying once %q:\n%s", said, out)
+	}
+}
+
+// hostingMarked is the declaration in hostingData's two CYFRs, as
+// Cyfr.Release.mark_restore/0 prints it, each line right after its mark.
+const hostingMarked = "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_a\nCYFR_RESTORE_ID=bbbbbbbbbbbbbbbb:rst_b\nCYFR_RESTORE_DECLARED=2\n"
+
+// newHostingRestore takes a hosting machine's backup (newHostingScenario,
+// env set on the service) and answers it as a restore scenario, its fake
+// docker restoreFakeDocker with its log cleared, the declaration answering
+// hostingMarked.
+func newHostingRestore(t *testing.T, env map[string]string) *restoreScenario {
+	t.Helper()
+	s := newHostingScenario(t, env)
+	if out, err := s.backup(); err != nil {
+		t.Fatalf("backup: %v\n%s", err, out)
+	}
+	r := &restoreScenario{updateScenario: s, dir: s.snapshotDir()}
+	var err error
+	if r.env, err = os.ReadFile(filepath.Join(r.dir, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if r.live, err = os.ReadFile(filepath.Join(s.project, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.fake, "docker"), []byte(restoreFakeDocker), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"log", "state"} {
+		if err := os.Remove(filepath.Join(s.fake, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	s.answer("mark.out", hostingMarked)
+	return r
+}
+
+// hostingMovedOn changes the machine's storage after the snapshot: A's
+// database and its secrets rewritten and its -shm gone, a log beside B's
+// database it did not have, a CYFR made since, the index moved on, and
+// the secrets folders opened to every reader.
+func (r *restoreScenario) hostingMovedOn() {
+	r.t.Helper()
+	data := filepath.Join(r.project, "data")
+	r.edit("data/cyfrs/aaaaaaaaaaaaaaaa/cyfr.db", sqliteDatabase+" of A, moved on")
+	r.edit("data/cyfrs/aaaaaaaaaaaaaaaa/secrets/keyring.json", `{"primary":"k","keys":{"k":"since"}}`)
+	r.edit("data/cyfrs/bbbbbbbbbbbbbbbb/cyfr.db-wal", "a log of B's written since")
+	r.edit("data/cyfrs/cccccccccccccccc/cyfr.db", sqliteDatabase+" of a CYFR made since")
+	r.edit("data/host/index.db", sqliteDatabase+" the index, moved on")
+	if err := os.Remove(filepath.Join(data, "cyfrs", "aaaaaaaaaaaaaaaa", "cyfr.db-shm")); err != nil {
+		r.t.Fatal(err)
+	}
+	hostingModes(r.t, data, 0755, 0644)
+}
+
+// hostingAsTaken fails unless data/ holds the hosting machine as the
+// snapshot took it: every CYFR's database with its -wal and -shm as they
+// were, nothing of a CYFR made since, and each secrets folder 0700 with
+// its files 0600.
+func (r *restoreScenario) hostingAsTaken() {
+	r.t.Helper()
+	data := filepath.Join(r.project, "data")
+	got := folderOf(r.t, data)
+	for rel, content := range hostingData {
+		if got[rel] != content {
+			r.t.Errorf("data/%s holds %q after the restore, want %q", rel, got[rel], content)
+		}
+	}
+	for _, rel := range []string{"cyfrs/bbbbbbbbbbbbbbbb/cyfr.db-wal", "cyfrs/bbbbbbbbbbbbbbbb/cyfr.db-shm", "cyfrs/cccccccccccccccc"} {
+		if _, there := got[rel]; there {
+			r.t.Errorf("data/%s is still there after the restore", rel)
+		}
+	}
+	for _, secrets := range hostingSecrets {
+		info, err := os.Stat(filepath.Join(data, secrets))
+		if err != nil || info.Mode().Perm() != 0700 {
+			r.t.Errorf("data/%s is %v (%v) after the restore, want 0700", secrets, info.Mode().Perm(), err)
+		}
+		entries, _ := os.ReadDir(filepath.Join(data, secrets))
+		for _, e := range entries {
+			if info, err := e.Info(); err != nil || info.Mode().Perm() != 0600 {
+				r.t.Errorf("data/%s/%s is %v (%v) after the restore, want 0600", secrets, e.Name(), info.Mode().Perm(), err)
+			}
+		}
+	}
+}
+
+// A hosting machine's restore puts every CYFR and the host's state back
+// as the snapshot took them, each CYFR's database with its -wal and -shm
+// together and its secrets 0700 with their files 0600, on local storage
+// with the storage root and on S3 storage as the parts host and cyfrs;
+// reads the live holders of every CYFR's file, never skipped for want of
+// one database; places, moves and writes no CYFR's database alone; and
+// declares the restore in each CYFR, naming each, before the start.
+func TestRestoreOfAHostingMachinePutsEveryCYFRBackAndDeclaresEach(t *testing.T) {
+	for _, storage := range []string{"local", "s3"} {
+		t.Run(storage, func(t *testing.T) {
+			r := newHostingRestore(t, map[string]string{"CYFR_STORAGE": storage})
+			r.hostingMovedOn()
+			out, err := r.restore(true)
+			if err != nil {
+				t.Fatalf("restore: %v\n%s", err, out)
+			}
+			r.hostingAsTaken()
+			if !strings.Contains(out, "Declared restore rst_a in CYFR aaaaaaaaaaaaaaaa, rst_b in CYFR bbbbbbbbbbbbbbbb; the first start of each") {
+				t.Errorf("the output does not name each CYFR's restore:\n%s", out)
+			}
+			log := r.shortLog()
+			live, mark, up := slices.Index(log, profiles+testOffline+testLive), slices.Index(log, profiles+testOffline+testMark), slices.Index(log, profiles+"up -d")
+			if live < 0 || mark < live || up < mark {
+				t.Errorf("the live read, the declaration and the start did not run in that order:\n%s", strings.Join(log, "\n"))
+			}
+			for _, line := range log {
+				if strings.Contains(line, "cyfr.db") {
+					t.Errorf("a CYFR's database was placed or written on its own: %s", line)
+				}
+			}
+			if read(t, filepath.Join(r.project, ".env")) != string(r.env) {
+				t.Errorf(".env is not the snapshot's after the restore")
+			}
+		})
+	}
+}
+
+// With no CYFR held, the declaration declares none, and that is a declared
+// restore: the bar is lowered and the stack starts.
+func TestRestoreOfAHostingMachineHoldingNoCYFRDeclaresNone(t *testing.T) {
+	r := newHostingRestore(t, nil)
+	r.answer("mark.out", "CYFR_RESTORE_DECLARED=0\n")
+	out, err := r.restore(true)
+	if err != nil {
+		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Declared restore of no CYFR: this machine holds none.\n") {
+		t.Errorf("the output does not say the restore was declared in no CYFR:\n%s", out)
+	}
+	if _, barred := restoreBarred(filepath.Join(r.project, ".env")); barred {
+		t.Errorf(".env still bars the restore")
+	}
+	if !slices.Contains(r.log(), profiles+"up -d") {
+		t.Errorf("the stack was not started:\n%s", strings.Join(r.log(), "\n"))
+	}
+}
+
+// A declaration killed after it declared A, B undeclared, leaves the bar,
+// so no CYFR starts; the same restore run again puts every part back and
+// declares both.
+func TestRestoreOfAHostingMachineKilledAfterAsMarkStaysBarredAndDeclaresBothWhenRunAgain(t *testing.T) {
+	r := newHostingRestore(t, nil)
+	r.answer("mark.out", "CYFR_RESTORE_ID=aaaaaaaaaaaaaaaa:rst_a\n")
+	r.answer("mark.exit", "137")
+	out, err := r.restore(true)
+	if err == nil || !strings.Contains(err.Error(), "could not be declared") || !strings.Contains(err.Error(), "barred from starting undeclared") {
+		t.Fatalf("restore answered %v\n%s", err, out)
+	}
+	r.barred()
+	if slices.ContainsFunc(r.log(), func(line string) bool { return strings.Contains(line, " up ") }) {
+		t.Fatalf("the undeclared restore started the stack")
+	}
+
+	r.hostingMovedOn()
+	r.answer("mark.out", hostingMarked)
+	r.answer("mark.exit", "0")
+	out, err = r.restore(true)
+	if err != nil {
+		t.Fatalf("the restore run again: %v\n%s", err, out)
+	}
+	r.hostingAsTaken()
+	if !strings.Contains(out, "Declared restore rst_a in CYFR aaaaaaaaaaaaaaaa, rst_b in CYFR bbbbbbbbbbbbbbbb;") {
+		t.Errorf("the restore run again does not declare both:\n%s", out)
+	}
+	if _, barred := restoreBarred(filepath.Join(r.project, ".env")); barred {
+		t.Errorf(".env still bars the restore run again")
+	}
+}
+
+// A hosting machine's restore refuses while a server holds any CYFR's
+// file, naming that CYFR, before any part is put back.
+func TestRestoreOfAHostingMachineRefusesALiveHolderNamingItsCYFR(t *testing.T) {
+	r := newHostingRestore(t, nil)
+	r.hostingMovedOn()
+	r.answer("eval.live", "1000")
+	r.answer("eval-live.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"bbbbbbbbbbbbbbbb","node":"cyfr@elsewhere","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	out, err := r.restore(true)
+	if err == nil || !strings.Contains(err.Error(), "A server is still live on a CYFR's database") || !strings.Contains(err.Error(), "CYFR bbbbbbbbbbbbbbbb (held by cyfr@elsewhere, release 0.8.0)") {
+		t.Fatalf("restore answered %v\n%s", err, out)
+	}
+	r.stoppedUndeclared()
+	if got := read(t, filepath.Join(r.project, "data", "cyfrs", "aaaaaaaaaaaaaaaa", "cyfr.db")); got != sqliteDatabase+" of A, moved on" {
+		t.Errorf("a part was put back before the refusal: A's database reads %q", got)
+	}
+}
+
+// A declaration the release refuses, as Cyfr.Release.mark_restore/0
+// refuses a machine one of whose CYFRs' secrets do not read, is said in
+// the restore's refusal in the release's own words, redacted, not only as
+// a failed exit; the restore stays barred.
+func TestRestoreSaysTheReleasesRefusalOfTheDeclaration(t *testing.T) {
+	r := newHostingRestore(t, nil)
+	said := "The hosted CYFR bbbbbbbbbbbbbbbb's secrets at /app/data/cyfrs/bbbbbbbbbbbbbbbb/secrets do not read (keyring: The CYFR's secrets/keyring.json cannot be read (eacces).), so this machine's CYFRs cannot be listed for a backup, an update or a restore; nothing was changed. Put that folder back from a backup, or remove the CYFR with Enterprise.Hosting.Operator.remove(\"bbbbbbbbbbbbbbbb\") while the stack runs, then run this again."
+	r.answer("mark.out", "")
+	r.answer("mark.err", "** (RuntimeError) "+said+"\n    (cyfr 0.8.0) lib/cyfr/release.ex:170: Cyfr.Release.mark_restore/0\n")
+	r.answer("mark.exit", "1")
+	out, err := r.restore(true)
+	if err == nil || !strings.Contains(err.Error(), "could not be declared") || !strings.Contains(err.Error(), said) {
+		t.Fatalf("restore answered %v, want the release's sentence in it\n%s", err, out)
+	}
+	r.barred()
+}
+
+// What a hosting machine's snapshot holds is its .env's to say: one whose
+// .env sets CYFR_ENTERPRISE=on holds no database or keyring of its own
+// and, on S3 storage, the part cyfrs; an ordinary one holds no cyfrs
+// part.
+func TestRestoreRefusesAHostingSnapshotItCannotInvert(t *testing.T) {
+	manifest := func(r *restoreScenario, edit func(m map[string]any)) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(read(t, filepath.Join(r.dir, "snapshot.json"))), &m); err != nil {
+			t.Fatal(err)
+		}
+		edit(m)
+		data, _ := json.Marshal(m)
+		if err := os.WriteFile(filepath.Join(r.dir, "snapshot.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(r *restoreScenario, part, content string) {
+		if err := os.WriteFile(filepath.Join(r.dir, part), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		manifest(r, func(m map[string]any) { m["parts"] = append(m["parts"].([]any), part) })
+	}
+	for _, c := range []struct {
+		name    string
+		storage string
+		breakIt func(r *restoreScenario)
+		want    string
+	}{
+		{"a database of its own", "local", func(r *restoreScenario) { add(r, "database", sqliteBytes) }, "it is a hosting machine's (its .env sets CYFR_ENTERPRISE=on), whose CYFRs each keep their own database and keyring under the storage root, but snapshot.json lists database"},
+		{"a keyring of its own", "local", func(r *restoreScenario) { add(r, "keyring", "CYFR_CRYPTO_KEYRING='x'\n") }, "but snapshot.json lists keyring"},
+		{"no cyfrs part on s3", "s3", func(r *restoreScenario) {
+			if err := os.RemoveAll(filepath.Join(r.dir, cyfrsPart)); err != nil {
+				t.Fatal(err)
+			}
+			manifest(r, func(m map[string]any) {
+				m["parts"] = slices.DeleteFunc(m["parts"].([]any), func(p any) bool { return p == cyfrsPart })
+			})
+		}, "its storage adapter is s3, but snapshot.json lists cyfrs false"},
+		{"an ordinary .env", "s3", func(r *restoreScenario) {
+			if err := os.WriteFile(filepath.Join(r.dir, ".env"), []byte(scenarioEnv), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, "it is no hosting machine's (its .env does not set CYFR_ENTERPRISE=on), but snapshot.json lists cyfrs"},
+		{"a setting it refuses", "local", func(r *restoreScenario) {
+			if err := os.WriteFile(filepath.Join(r.dir, ".env"), []byte(scenarioEnv+"CYFR_ENTERPRISE=yes\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, "CYFR_ENTERPRISE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newHostingRestore(t, map[string]string{"CYFR_STORAGE": c.storage})
+			c.breakIt(r)
+			out, err := r.restore(true)
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Fatalf("restore answered %v, want a refusal naming %q\n%s", err, c.want, out)
+			}
+			if log := r.log(); log != nil {
+				t.Errorf("docker or the engine ran before the refusal:\n%s", strings.Join(log, "\n"))
+			}
+		})
+	}
+}
+
+// The snapshot's .env alone says a machine is a hosting one: a cyfr
+// service whose configuration gives it no CYFR_ENTERPRISE still has every
+// CYFR and the host's state put back.
+func TestRestoreOfAHostingMachineTakesItsKindFromTheSnapshotAlone(t *testing.T) {
+	for _, storage := range []string{"local", "s3"} {
+		t.Run(storage, func(t *testing.T) {
+			r := newHostingRestore(t, map[string]string{"CYFR_STORAGE": storage})
+			r.editCyfr(func(cyfr map[string]any) { delete(cyfr["environment"].(map[string]any), release.EnterpriseVar) })
+			r.hostingMovedOn()
+			out, err := r.restore(true)
+			if err != nil {
+				t.Fatalf("restore: %v\n%s", err, out)
+			}
+			r.hostingAsTaken()
+		})
 	}
 }
