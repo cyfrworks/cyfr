@@ -1324,6 +1324,24 @@ defmodule Aqua.Providers.CardTest do
       assert named(ctx, turn) == "t:local.board:1.0.0"
     end
 
+    test "a working version whose manifest is gone is named with no version, and no other",
+         %{ctx: ctx, room: room} do
+      board = canvas!(ctx, "local", "board", ["1.0.0", "1.1.0"])
+      versions!(ctx, "board", %{allocated: "1.0.0", working: "1.0.0"})
+      layout!(ctx, %{"daily" => board})
+      turn = running!(ctx, room)
+
+      assert named(ctx, turn) == "t:local.board:1.0.0"
+
+      assert {:ok, %{status: "deleted"}} =
+               Compendium.Providers.Entry.handle(ctx, %{
+                 "action" => "delete",
+                 "reference" => "t:local.board:1.0.0"
+               })
+
+      assert named(ctx, turn) == board
+    end
+
     test "a canvas of another publisher keeps no versions document and is pinned to its newest " <>
            "installed version",
          %{ctx: ctx, room: room} do

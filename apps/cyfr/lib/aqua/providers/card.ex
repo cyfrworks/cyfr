@@ -305,13 +305,13 @@ defmodule Aqua.Providers.Card do
   end
 
   # The thread's canvas, pinned to the version a screen opens for it: its
-  # working version, else the newest installed; a canvas not installed
-  # stays versionless.
+  # working version, else the newest installed; a canvas not installed,
+  # or whose working version's manifest is gone, stays versionless.
   defp canvas(ctx, thread_id) do
     with {:ok, ref} <- Aqua.ThreadList.canvas(ctx, thread_id),
          {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <- Prima.EntryRef.parse(ref) do
       case working(ctx, publisher, name) do
-        {:ok, version} -> {:ok, Prima.EntryRef.build("t", publisher, name, version)}
+        {:ok, version} -> inspected(ctx, Prima.EntryRef.build("t", publisher, name, version), ref)
         :none -> newest(ctx, ref)
         {:error, _} = unread -> unread
       end
@@ -331,6 +331,15 @@ defmodule Aqua.Providers.Card do
       end
     else
       :none
+    end
+  end
+
+  # A pin `entry.inspect` reads, else the reference with no version.
+  defp inspected(ctx, pinned, ref) do
+    case Compendium.inspect_entry(ctx, pinned) do
+      {:ok, _entry} -> {:ok, pinned}
+      {:error, {:not_found, _entry}} -> {:ok, ref}
+      {:error, _} = unread -> unread
     end
   end
 
