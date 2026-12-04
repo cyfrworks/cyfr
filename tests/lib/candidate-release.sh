@@ -33,13 +33,20 @@
 #   release_schema REF
 #       The schema fingerprint the app image REF answers, read as
 #       release.yml reads it from the image it publishes.
-#   release_manifest FOLDER VERSION CYFR LOCUS CADDY TAILSCALE SCHEMA
+#   release_manifest FOLDER VERSION CYFR ENTERPRISE LOCUS CADDY TAILSCALE SCHEMA
 #       FOLDER/release.json for VERSION, the images' digests, the scaffold
-#       FOLDER/cyfr-scaffold.tar.gz holds and the schema fingerprint.
+#       FOLDER/cyfr-scaffold.tar.gz holds and the schema fingerprint. A
+#       caller that builds no enterprise image passes NO_ENTERPRISE_IMAGE.
 #   release_cli CODEX VERSION RELEASES OUT
 #       The command line of the tree whose apps/codex is CODEX, built with
 #       the releaseproof tag at VERSION into OUT, reading its releases from
 #       the folder RELEASES alone.
+
+# A digest of the manifest's form that names no image, for the enterprise
+# image of a candidate whose run builds none: an ordinary machine's update
+# never reads that entry, and a hosting machine's update against such a
+# candidate fails at the pull, which is the truth about it.
+NO_ENTERPRISE_IMAGE="sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 candidate_versions() {
   python3 -I -c '
@@ -99,9 +106,10 @@ release_schema() {
 release_manifest() {
   python3 -I - "$@" <<'PY' || fail "release.json of $2 was not written"
 import hashlib, json, os, sys
-folder, version, cyfr, locus, caddy, tailscale, schema = sys.argv[1:]
+folder, version, cyfr, enterprise, locus, caddy, tailscale, schema = sys.argv[1:]
 scaffold = hashlib.sha256(open(os.path.join(folder, "cyfr-scaffold.tar.gz"), "rb").read()).hexdigest()
-manifest = {"version": version, "images": {"cyfr": cyfr, "cyfr_locus": locus, "caddy": caddy, "tailscale": tailscale},
+manifest = {"version": version,
+            "images": {"cyfr": cyfr, "cyfr_enterprise": enterprise, "cyfr_locus": locus, "caddy": caddy, "tailscale": tailscale},
             "scaffold": "sha256:" + scaffold, "schema_fingerprint": schema}
 json.dump(manifest, open(os.path.join(folder, "release.json"), "w"), indent=2)
 PY
