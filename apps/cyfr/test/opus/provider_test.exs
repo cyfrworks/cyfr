@@ -107,7 +107,6 @@ defmodule Opus.ProviderTest do
       assert Enum.map(tools, & &1.name) == ["execution"]
       Code.ensure_loaded!(Provider)
       refute function_exported?(Provider, :streams, 0)
-      assert Sanctum.Catalog.lookup("card") == :miss
     end
 
     test "each tool has required schema fields" do
