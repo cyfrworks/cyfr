@@ -30,6 +30,15 @@ defmodule Aqua.Providers.Workspace do
       current when it is delivered. The host makes the other moves, and
       alone says a thread is `stopped` or in `error`
       (`Arca.TurnStorage`'s "Workspace threads").
+    * `canvas` names a workspace thread's canvas, its title or both, in
+      one write under the calling turn's fence
+      (`Arca.ThreadStorage.name_workspace/4`): the canvas an installed
+      tincture whose manifest carries the canvas block, named without a
+      version, whose grant the person is asked for when the thread is
+      shown; the title held to the open's rule (`Aqua.Crew.parse_title/2`),
+      a title left out or null left as it is and a blank one refused. A
+      thread whose row names no canvas draws the person's default for
+      workspace threads. It answers the thread, its title and its canvas.
     * `list` answers the records a view reads (`records/1`).
 
   ## Who calls
@@ -44,7 +53,11 @@ defmodule Aqua.Providers.Workspace do
   is the person's own interactive session (`consent: :interactive`),
   naming a daily thread of their athanor and posts of it, the newest of
   which asked. `report` is a chain's only, from a turn of the workspace
-  thread it reports; `list` is the person's or any turn's.
+  thread it reports. `canvas` is a chain's only, the soul's own turn
+  under its person (`Arca.TurnStorage.own_turn/3`): from a daily thread
+  for a workspace thread it names, or from a workspace thread for itself;
+  a crew member's turn, a page's call through a turn and a reagent's call
+  are refused. `list` is the person's or any turn's.
 
   Every row read or written is the caller's athanor's: a thread, a post or
   a file of another athanor is not found.
@@ -154,6 +167,28 @@ defmodule Aqua.Providers.Workspace do
           kind: :write,
           planes: [:in_chain]
         ),
+        Operation.new(
+          "workspace",
+          "canvas",
+          "Name workspace thread's canvas",
+          [
+            Arg.new("workspace", :string,
+              description:
+                "canvas: the workspace thread to change, from a daily thread; a workspace thread's turn changes its own and names none"
+            ),
+            Arg.new("canvas", :string,
+              description:
+                "canvas: the canvas the thread is shown on, an installed tincture whose manifest carries the canvas block, named without a version like 't:local.canvas'"
+            ),
+            Arg.new("title", :string,
+              description:
+                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters",
+              max: Aqua.Crew.title_max()
+            )
+          ],
+          kind: :write,
+          planes: [:in_chain]
+        ),
         Operation.new("workspace", "list", "List workspace threads", [],
           kind: :read,
           planes: [:external, :in_chain],
@@ -162,7 +197,7 @@ defmodule Aqua.Providers.Workspace do
         )
       ],
       description:
-        "Workspace threads: open one for a piece of real work from the daily thread, which shows a post pointing at it, or send a further ask to one already open; the work goes on there and its report comes back to the daily thread when it is done or needs the person. report, from a turn of a workspace thread, says it is done, with what worked and what did not, or that it needs something from the person. list names the workspace threads not archived, each with its state and how many of its posts the person has not seen.",
+        "Workspace threads: open one for a piece of real work from the daily thread, which shows a post pointing at it, or send a further ask to one already open; the work goes on there and its report comes back to the daily thread when it is done or needs the person. report, from a turn of a workspace thread, says it is done, with what worked and what did not, or that it needs something from the person. canvas names the canvas a workspace thread is shown on, its title or both: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its state and how many of its posts the person has not seen.",
       title: "Workspace threads"
     )
   end
@@ -170,6 +205,7 @@ defmodule Aqua.Providers.Workspace do
   @impl true
   def handle("workspace", %Context{} = ctx, %{"action" => "open"} = args), do: open(ctx, args)
   def handle("workspace", %Context{} = ctx, %{"action" => "report"} = args), do: report(ctx, args)
+  def handle("workspace", %Context{} = ctx, %{"action" => "canvas"} = args), do: name(ctx, args)
 
   def handle("workspace", %Context{} = ctx, %{"action" => "list"} = args) do
     with :ok <- lister(ctx, args), {:ok, records} <- records(ctx) do
@@ -178,7 +214,7 @@ defmodule Aqua.Providers.Workspace do
   end
 
   def handle("workspace", _ctx, _args),
-    do: {:error, {:invalid_argument, "workspace takes the action open, report or list"}}
+    do: {:error, {:invalid_argument, "workspace takes the action open, report, canvas or list"}}
 
   # ---------------------------------------------------------------------------
   # Opening
@@ -469,6 +505,173 @@ defmodule Aqua.Providers.Workspace do
     do: {:error, {:invalid_argument, "workspace.report carries at most 10 files"}}
 
   # ---------------------------------------------------------------------------
+  # Naming a thread's canvas and title
+  # ---------------------------------------------------------------------------
+
+  # A chain's only: the soul's own turn, a page's call through it and a
+  # reagent's call refused before any argument is read, in a daily thread
+  # for a workspace thread it names or in a workspace thread for itself,
+  # which the store holds under the turn's fence
+  # (`Arca.ThreadStorage.name_workspace/4`).
+  defp name(%Context{plane: :guest} = ctx, args) do
+    with {:ok, turn} <- namer(ctx, args),
+         {:ok, named} <- naming(ctx, args),
+         {:ok, workspace_id} <- named_thread(turn, args["workspace"]),
+         {:ok, thread} <-
+           Arca.ThreadStorage.name_workspace(
+             Context.actor(ctx),
+             turn.id,
+             workspace_id,
+             Map.put(named, :fence, turn.fence)
+           ) do
+      {:ok, %{workspace: thread.id, title: thread.title, canvas: thread.canvas}}
+    else
+      {:error, :not_found} ->
+        {:error, {:not_found, "thread", to_string(args["workspace"])}}
+
+      {:error, :not_addressable} ->
+        {:error,
+         {:invalid_argument,
+          "workspace.canvas is the assistant's own call, from a daily thread for a workspace thread it names, or from a workspace thread for itself"}}
+
+      {:error, reason} ->
+        {:error, refusal(reason)}
+    end
+  end
+
+  defp name(%Context{}, _args), do: {:error, :not_in_a_turn}
+
+  # What the call writes: a title only when its key holds one, since the
+  # parser answers nil for a blank title as for none, and a canvas only
+  # when named. A title supplied blank is refused, never read as left out.
+  defp naming(ctx, args) do
+    with {:ok, title} <- named_title(args),
+         {:ok, canvas} <- named_canvas(ctx, args["canvas"]) do
+      case Map.merge(title, canvas) do
+        named when map_size(named) == 0 ->
+          {:error, {:invalid_argument, "workspace.canvas takes a 'canvas', a 'title' or both"}}
+
+        named ->
+          {:ok, named}
+      end
+    end
+  end
+
+  defp named_title(%{"title" => title}) when not is_nil(title) do
+    case Aqua.Crew.parse_title(title, "workspace.canvas") do
+      {:ok, nil} ->
+        {:error, {:invalid_argument, "workspace.canvas takes a 'title' that is not blank"}}
+
+      {:ok, title} ->
+        {:ok, %{title: title}}
+
+      {:error, _} = refused ->
+        refused
+    end
+  end
+
+  defp named_title(_args), do: {:ok, %{}}
+
+  # A versionless tincture reference in its one spelling, installed in
+  # the athanor, whose manifest carries the canvas block. Whether the
+  # person granted it is asked on the sheet when the thread is shown.
+  defp named_canvas(_ctx, nil), do: {:ok, %{}}
+
+  defp named_canvas(ctx, ref) when is_binary(ref) do
+    with :ok <- versionless(ref),
+         {:ok, %{"manifest" => manifest}} <- installed(ctx, ref),
+         {:ok, declaration} <- Compendium.tincture_declaration(manifest(manifest)),
+         true <- Prima.Manifest.Tincture.canvas?(declaration) or :no_canvas do
+      {:ok, %{canvas: ref}}
+    else
+      {:error, {:invalid_argument, _}} = refused ->
+        refused
+
+      {:error, {:unavailable, _}} = refused ->
+        refused
+
+      _no_canvas ->
+        {:error,
+         {:invalid_argument,
+          "workspace.canvas names a canvas: #{ref} carries no canvas block in its manifest"}}
+    end
+  end
+
+  defp named_canvas(_ctx, _ref), do: {:error, {:invalid_argument, canvas_words(nil)}}
+
+  defp versionless(ref) do
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{kind: "t", version: nil} = parsed} ->
+        if Prima.EntryRef.to_string(parsed) == ref,
+          do: :ok,
+          else: {:error, {:invalid_argument, canvas_words(Prima.EntryRef.to_string(parsed))}}
+
+      _other ->
+        {:error, {:invalid_argument, canvas_words(nil)}}
+    end
+  end
+
+  defp canvas_words(nil),
+    do:
+      "workspace.canvas takes a 'canvas' that names a tincture without a version, like 't:local.canvas'"
+
+  defp canvas_words(spelt), do: "workspace.canvas takes the 'canvas' spelt #{spelt}"
+
+  defp installed(ctx, ref) do
+    case Compendium.inspect_entry(ctx, ref) do
+      {:ok, entry} ->
+        {:ok, entry}
+
+      {:error, {:not_found, _}} ->
+        {:error,
+         {:invalid_argument,
+          "workspace.canvas names an installed canvas: #{ref} is not installed"}}
+
+      {:error, _unread} ->
+        {:error, {:unavailable, "Compendium"}}
+    end
+  end
+
+  defp manifest(manifest) when is_map(manifest), do: manifest
+
+  defp manifest(manifest) when is_binary(manifest) do
+    case Jason.decode(manifest) do
+      {:ok, decoded} when is_map(decoded) -> decoded
+      _ -> %{}
+    end
+  end
+
+  defp manifest(_manifest), do: %{}
+
+  # The soul's own turn under the person: a page's call through it and a
+  # reagent's call are refused by the gate's marks, a crew member's turn
+  # by its agent, and a holder a takeover replaced by its attempt.
+  defp namer(%Context{user_id: user_id} = ctx, args) when is_binary(user_id) do
+    with {:ok, _own} <- Arca.TurnStorage.own_turn(Context.actor(ctx), user_id, args),
+         {:ok, turn} <- Tape.held_turn(ctx, args),
+         true <- Prima.AgentRef.soul?(turn.agent) or {:error, :not_addressable} do
+      {:ok, turn}
+    else
+      {:error, reason} when reason in [:by_page, :by_reagent, :not_open] ->
+        {:error, :not_addressable}
+
+      {:error, _} = refused ->
+        refused
+    end
+  end
+
+  defp namer(%Context{}, _args), do: {:error, :not_addressable}
+
+  # The thread named: the one the argument names, which from a workspace
+  # thread's turn is its own, and with none the turn's own thread, which
+  # the store holds to a workspace thread.
+  defp named_thread(_turn, workspace) when is_binary(workspace), do: {:ok, workspace}
+  defp named_thread(turn, nil), do: {:ok, turn.thread_id}
+
+  defp named_thread(_turn, _workspace),
+    do: {:error, {:invalid_argument, "workspace.canvas takes 'workspace' as a thread's id"}}
+
+  # ---------------------------------------------------------------------------
   # The records a view reads
   # ---------------------------------------------------------------------------
 
@@ -583,7 +786,7 @@ defmodule Aqua.Providers.Workspace do
   defp refusal(:not_a_workspace),
     do:
       {:invalid_argument,
-       "workspace.report reports the workspace thread its turn runs in, and workspace.open sends to a workspace thread"}
+       "workspace.report reports the workspace thread its turn runs in, and workspace.open and workspace.canvas name a workspace thread"}
 
   defp refusal(:not_a_daily_thread),
     do: {:invalid_argument, "a workspace thread is opened from a daily thread's posts"}

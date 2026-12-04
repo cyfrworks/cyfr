@@ -350,6 +350,111 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a workspace thread its Aqua retitled: its pointer draws its post as written and names the " <>
+         "present title, its report reads the present title, and a further ask points by it",
+       %{conn: conn, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "Moon report",
+          payload: %{"title" => "Moon report"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    {:ok, %{message: report}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "report",
+          workspace_id: workspace.id,
+          content: "The moon report is written.",
+          payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "done"}
+        }
+      })
+
+    [pointer] = Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
+    {_panel, pane} = panel_pane(conn, thread)
+    card = fn msg -> ~s([id$="-m-#{msg.id}"]) end
+
+    assert has_element?(pane, card.(report), "Report · Moon report")
+    refute has_element?(pane, ~s(#{card.(pointer)} [id$="-title"]))
+
+    # Aqua's turn in the daily thread names the thread anew, and the
+    # person's list announces it.
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: here.user_id, sent_by: "person", content: "call it the moon board"},
+        turn: %{agent: "aqua", requested_by: here.user_id, origin: :interactive}
+      })
+
+    {:ok, _} =
+      Threads.name_workspace(actor, turn.id, workspace.id, %{
+        fence: turn.fence,
+        title: "Moon board"
+      })
+
+    Prima.Test.Wait.wait_until(fn ->
+      has_element?(pane, card.(report), "Report · Moon board") and
+        has_element?(pane, ~s(#{card.(pointer)} [id$="-title"]), "Moon board")
+    end)
+
+    # The posts read as they were written.
+    assert has_element?(pane, ~s(#{card.(pointer)} [data-raw-content="Moon report"]))
+
+    assert has_element?(
+             pane,
+             ~s(#{card.(report)} [data-raw-content="The moon report is written."])
+           )
+
+    # A further ask points at the thread by the title it has now.
+    {:ok, asked} =
+      Threads.append(actor, thread.id, %{
+        author: here.user_id,
+        sent_by: "person",
+        content: "add the tides"
+      })
+
+    {:ok, _} =
+      Aqua.Providers.Workspace.handle("workspace", here, %{
+        "action" => "open",
+        "thread" => thread.id,
+        "refs" => [asked.id],
+        "workspace" => workspace.id,
+        "ask" => "add the tides"
+      })
+
+    assert [_first, %{content: "Moon board"} = again] =
+             Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
+
+    assert Threads.payload(again)["title"] == "Moon board"
+
+    # Opened again, the new pointer, the person's post, reads the present
+    # title and names no other; the first still names the present title.
+    {_panel, pane} = panel_pane(conn, thread)
+    assert has_element?(pane, card.(again), "Moon board")
+    refute has_element?(pane, ~s(#{card.(again)} [id$="-title"]))
+    assert has_element?(pane, ~s(#{card.(pointer)} [id$="-title"]), "Moon board")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a workspace thread's card opened again behind 500 of a turn's own rows says its state as it is now and keeps Open",
        %{conn: conn, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
