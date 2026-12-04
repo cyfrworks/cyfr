@@ -1195,15 +1195,15 @@ defmodule Arca.Cards do
   # The cards named and every card inside them, at every level.
   defp reached(ids, cards) do
     children = Enum.group_by(Map.values(cards), & &1.fields["inside"], & &1.id)
-    walk(Enum.filter(ids, &Map.has_key?(cards, &1)), children, MapSet.new())
+    walk(Enum.filter(ids, &Map.has_key?(cards, &1)), children, %{})
   end
 
-  defp walk([], _children, seen), do: MapSet.to_list(seen)
+  defp walk([], _children, seen), do: Map.keys(seen)
 
   defp walk([id | rest], children, seen) do
-    if MapSet.member?(seen, id),
+    if Map.has_key?(seen, id),
       do: walk(rest, children, seen),
-      else: walk(Map.get(children, id, []) ++ rest, children, MapSet.put(seen, id))
+      else: walk(Map.get(children, id, []) ++ rest, children, Map.put(seen, id, true))
   end
 
   defp kept!(athanor_id, %Message{} = first, %Prima.Card{} = card) do
