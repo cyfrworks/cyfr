@@ -92,12 +92,12 @@ defmodule Aqua.Crew do
   And it tells Aqua what a thread's canvas sent (`card_send`, written by
   `Arca.Cards.send/3`): once the thread's batch (`Arca.Cards.batch/2`) is
   quiet, five seconds after its newest act by the database's clock (the
-  start option `:quiet`, in seconds),
-  one message in the server's voice, sent as the person and under the
-  origin of the session that sent, lists the acts it tells oldest first
-  (`payload["card_send"]["acts"]`, each with its card's first row's id,
-  key and title, the act, its values and the canvas that sent it) and is
-  read by Aqua in `Aqua.Reader.canvas_sent/1`'s words. It is a post of
+  start option `:quiet`, in seconds), one message in the server's voice,
+  sent as the person and under the origin of the session that sent,
+  lists the acts it tells oldest first (`payload["card_send"]["acts"]`,
+  each with its card's first row's id, key and title, the act, its
+  values and the canvas that sent it) and is read by Aqua in
+  `Aqua.Reader.canvas_sent/1`'s words. It is a post of
   the person's in all a turn may do (`Aqua.Runner`'s `:batch`): it opens
   Aqua's turn, steers theirs, or waits behind another. Its acceptance
   judges the batch again under the thread's lock: a batch not yet quiet
