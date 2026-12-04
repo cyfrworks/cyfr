@@ -389,15 +389,22 @@ defmodule Cyfr.QuestionTest do
   test "a paced ask is admitted once there is room, and a retry of an admitted ask spends nothing",
        %{ctx: ctx, ref: ref} do
     id = Prima.UUID7.execution_id()
-    fill_allowance!(ctx, id, 1_000)
     input = run_call(["DROP TABLE users"])
     callers = [self() | Process.get(:"$callers", [])]
+    # The run's first ask waits on the wire until the allowance is full,
+    # so the window it meets closes 1 s after the ask, however long the
+    # run took to reach it.
+    TwoServices.hold!(:question_ask, id, once: true)
 
     task =
       Task.async(fn ->
         Process.put(:"$callers", callers)
         Opus.run_root(ctx, :default, ref <> ":1.0.0", input, execution_id: id)
       end)
+
+    assert_receive {:held, ^id, conn}, 60_000
+    fill_allowance!(ctx, id, 1_000)
+    TwoServices.release!(conn)
 
     question = opened!()
     assert [paced, admitted] = recorded!(:question_ask, id, 2)
