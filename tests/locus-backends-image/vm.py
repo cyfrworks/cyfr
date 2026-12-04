@@ -165,7 +165,8 @@ Prerequisites: harness.py's, /dev/kvm and /dev/net/tun on the host, and
 the public network for the routes case's reaching steps, which are
 skipped, each with its reason, under CYFR_TEST_OFFLINE=1. Usage:
 tests/locus-backends-image/vm.py IMAGE [CASE]...: with no CASE every case
-but replay, the guest checks first; with CASEs those alone, in order.
+but replay and measurements, which a job of its own names, the guest checks
+first; with CASEs those alone, in order.
 """
 
 import hashlib
@@ -1837,11 +1838,14 @@ def measurements(image):
         stack.down()
 
 
-# A person's sessions in their VM, every run's, in order; then the cases a run names alone, no default run's.
+# A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
          cache_given_back, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
          measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}
+# The cases of CASES a job of their own runs by name, beside the default run, which leaves them out: test.yml's
+# locus-machine-image runs each case of CASES in one of its jobs (tests/ci-guards-test.sh holds it).
+APART = (measurements,)
 
 
 def main():
@@ -1946,7 +1950,7 @@ def main():
             run("docker", "volume", "rm", "--force", volume, check=False)
     print("ok: a person's machine boots from the image's programs, as the keeper makes them", flush=True)
 
-    for case in CASES:
+    for case in (case for case in CASES if case not in APART):
         print(f"== {case.__name__}: {case.__doc__.split(chr(10))[0]}", flush=True)
         case(image)
     print("PASS: a person's machine boots from the image's programs, and a person's sessions run in their own VM")

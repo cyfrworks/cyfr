@@ -1849,14 +1849,24 @@ jobs:
   # Each Compose proof case makes its own project, command line and
   # stand-in, so a group holds whole cases: a mode switch, an interrupted
   # operation and its recovery stay inside the case that makes them.
-  # A person's machine, the backends role's longest suite, in a job of its
+  # A person's machine, the backends role's longest suite, in jobs of its
   # own beside the Backends image's others, on the same image and the same
-  # preparation, run whole.
+  # preparation: the default run, which leaves out the cases vm.py's APART
+  # names, and a job running those by name, so every case of its CASES runs
+  # in one job (tests/ci-guards-test.sh holds it).
   locus-machine-image:
-    name: Backends image (a person's machine)
+    name: Backends image (a person's machine, ${{ matrix.title }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: locus-image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - title: its sessions
+            names: ''
+          - title: its measurements
+            names: measurements
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *backends-apparmor
@@ -1876,7 +1886,7 @@ jobs:
       # makes and one waits; and a session's churn prints the processor time
       # with and without free-page reporting from order 0.
       - name: A person's machine
-        run: python3 tests/locus-backends-image/vm.py cyfr-locus:backends
+        run: python3 tests/locus-backends-image/vm.py cyfr-locus:backends ${{ matrix.names }}
 
   app-image-suites:
     name: App image (${{ matrix.title }})
