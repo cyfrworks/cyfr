@@ -299,8 +299,13 @@ defmodule Enterprise.Hosting.CrashTest do
       assert %{state: :closed, wake_at: %DateTime{} = due} = row(a)
       assert DateTime.compare(due, DateTime.utc_now()) != :gt
 
+      # Recovery is a task the tree starts before the Waker, so recovery
+      # can be held before the new Waker is registered.
       wait_until(
-        fn -> Map.has_key?(:sys.get_state(Waker).retry, a) end,
+        fn ->
+          waker = Process.whereis(Waker)
+          is_pid(waker) and Map.has_key?(:sys.get_state(waker).retry, a)
+        end,
         10_000,
         "the waker's opening of A refused"
       )
