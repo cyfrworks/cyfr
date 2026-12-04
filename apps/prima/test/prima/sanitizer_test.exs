@@ -607,11 +607,28 @@ defmodule Prima.SanitizerTest do
     defp signed(payload, signature),
       do: CredentialShape.signed_token_header() <> "." <> run(payload) <> "." <> run(signature)
 
+    # A collection is charged to the collecting process's reductions by
+    # the size of its heap, not of the text: the call runs in a fresh
+    # process whose heap holds the whole call, so none is charged to it.
+    # The two are linked: a test that ends takes the call with it, and a
+    # call that crashes ends the test with its own reason.
     defp reductions(fun) do
-      {:reductions, before} = :erlang.process_info(self(), :reductions)
-      fun.()
-      {:reductions, now} = :erlang.process_info(self(), :reductions)
-      now - before
+      test = self()
+      ref = make_ref()
+
+      :erlang.spawn_opt(
+        fn ->
+          {:reductions, before} = :erlang.process_info(self(), :reductions)
+          fun.()
+          {:reductions, now} = :erlang.process_info(self(), :reductions)
+          send(test, {ref, now - before})
+        end,
+        [:link, min_heap_size: 4_194_304]
+      )
+
+      receive do
+        {^ref, count} -> count
+      end
     end
 
     # `length` base64url characters.
