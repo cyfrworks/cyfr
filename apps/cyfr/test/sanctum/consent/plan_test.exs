@@ -2812,7 +2812,7 @@ defmodule Sanctum.Consent.PlanTest do
          %{ctx: ctx} do
       ref =
         tincture!(ctx, "plan-desk", "1.0.0", %{
-          "desktop" => %{
+          "canvas" => %{
             "data" => ["runs.changes"],
             "feeds" => ["vpn"],
             "controls" => [
@@ -2835,7 +2835,7 @@ defmodule Sanctum.Consent.PlanTest do
                 }
               }
             ],
-            "prefs" => %{"desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
+            "prefs" => %{"canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
           }
         })
 
@@ -2872,9 +2872,33 @@ defmodule Sanctum.Consent.PlanTest do
              ]
 
       # A desktop that offers no control has no controls row.
-      bare = tincture!(ctx, "plan-bare-desk", "1.0.0", %{"desktop" => %{}})
+      bare = tincture!(ctx, "plan-bare-desk", "1.0.0", %{"canvas" => %{}})
       {:ok, plan} = Plan.plan(ctx, %{ref: bare})
       refute Map.has_key?(by_kind(decode!(plan.rows)), {:controls, bare})
+    end
+
+    test "the shipped canvas's grant keeps its reach: placement canvas and one row of every control",
+         %{ctx: ctx} do
+      [folder] =
+        Path.wildcard(Path.expand("../../../../../seed/entries/local/t/canvas/*", __DIR__))
+
+      manifest = folder |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
+      %{"canvas" => block} = manifest["tincture"]
+
+      ref = tincture!(ctx, "shipped-canvas", manifest["version"], %{"canvas" => block})
+      {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+      grouped = by_kind(decode!(plan.rows))
+
+      assert grouped[{:frame, ref}] == [
+               %{"capabilities" => [], "background" => false, "placement" => "canvas"}
+             ]
+
+      assert [%{"controls" => controls}] = grouped[{:controls, ref}]
+
+      assert Enum.map(controls, &{&1["label"], &1["operation"]}) ==
+               block["controls"]
+               |> Enum.sort_by(& &1["id"])
+               |> Enum.map(&{&1["label"], &1["operation"]})
     end
 
     test "a version adding background permission and widening a stream's subject changes " <>

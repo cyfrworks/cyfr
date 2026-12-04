@@ -38,7 +38,7 @@ frame-facts experiment's and the containment proof's to decide:
 - **Measured.** Frame-open (the open asked for in the shell to the game's
   ready: first rendered frame after physics stepped and the sound decoded)
   and asset-fetch (each `/_s/` resource's Resource Timing duration) over
-  OPENS warm opens (one signed-in context, opened first by the desktop's
+  OPENS warm opens (one signed-in context, opened first by the shell's
   address and then closed and launched again from the picker; the first
   open is not counted) and OPENS cold opens (a new context each, opened by
   the address). An open by the address is timed from the shell's

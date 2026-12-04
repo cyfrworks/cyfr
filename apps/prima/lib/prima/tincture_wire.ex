@@ -126,11 +126,11 @@ defmodule Prima.TinctureWire do
     * `press` — press a feed's action: `args.binding`, a binding id
       (`Prima.Feed.binding_id?/1`), and `args.action`, the action's name
       (`Prima.Feed.name?/1`), exactly those two; or press a control the
-      desktop declares: `args.control`, its id (`control?/1`), `args.call`,
+      canvas declares: `args.control`, its id (`control?/1`), `args.call`,
       the number the frame gives this press (`call?/1`), which its answer
       carries back, and, for a control with a pick, `args.value`, the
       picked string (`press_value?/1`);
-    * `prefs` — write the desktop's preferences: `args.document`, an
+    * `prefs` — write the canvas's preferences: `args.document`, an
       object (what it may hold is `Prima.CanvasPrefs`'), and `args.call`,
       the number its answer carries back;
     * `ask` — ask Aqua about a widget: `args.widget`, a widget id
@@ -186,7 +186,7 @@ defmodule Prima.TinctureWire do
 
   ## A canvas
 
-  A canvas (a tincture that declares the `tincture.desktop` block) is opened at its page,
+  A canvas (a tincture that declares the `tincture.canvas` block) is opened at its page,
   `page_path/2` (`/_c/v1/<asset credential>/<frame id>`, under
   `page_prefix/0`), and reads its streams at its open's data path alone:
   `data_path/1` (`/_f/v1/o/<frame id>/`) and its one route under it,
@@ -305,7 +305,7 @@ defmodule Prima.TinctureWire do
                  )
   # CYFR's own ceiling on a canonical name, not WIT's.
   @max_function_name_bytes 512
-  # A control's or a widget's id, as the desktop block spells them.
+  # A control's or a widget's id, as the canvas block spells them.
   @desktop_id ~r/\A[a-z][a-z0-9_-]{0,62}\z/
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
   @subject_id ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@\/-]{0,255}\z/
@@ -403,11 +403,11 @@ defmodule Prima.TinctureWire do
   @spec stages() :: [String.t()]
   def stages, do: @stages
 
-  @doc "Whether `id` is a desktop control's id, as the desktop block spells one."
+  @doc "Whether `id` is a canvas control's id, as the canvas block spells one."
   @spec control?(term()) :: boolean()
   def control?(id), do: is_binary(id) and Regex.match?(@desktop_id, id)
 
-  @doc "Whether `id` is a widget's id, as the desktop block's `prefs` spells one."
+  @doc "Whether `id` is a widget's id, as the canvas block's `prefs` spells one."
   @spec widget?(term()) :: boolean()
   def widget?(id), do: control?(id)
 
@@ -455,7 +455,7 @@ defmodule Prima.TinctureWire do
   @spec time_zone?(term()) :: boolean()
   def time_zone?(zone), do: is_binary(zone) and Regex.match?(@time_zone, zone)
 
-  @doc "The modes a desktop's appearance names."
+  @doc "The modes a canvas's appearance names."
   @spec appearance_modes() :: [String.t()]
   def appearance_modes, do: @appearance_modes
 
@@ -488,7 +488,7 @@ defmodule Prima.TinctureWire do
   ran it (`accepted`), it was refused (`refused`, with the refusal's
   class), or it did not run because no input of the person's carried it,
   it came too soon after the last spend of the activation (`cancelled`
-  naming `too_soon`) or the desktop was not shown live (`cancelled`).
+  naming `too_soon`) or the canvas was not shown live (`cancelled`).
   """
   @spec press_outcomes() :: [String.t()]
   def press_outcomes, do: @press_outcomes
@@ -1034,7 +1034,7 @@ defmodule Prima.TinctureWire do
   The shell's answer to canvas frame `frame_id`'s handshake: exactly
   `credential` and `canvas`, which holds exactly `mode`, the frame's own
   `data_path`, `streams`, each stream exactly `name` and `subject`, and
-  the desktop's `prefs`, `appearance` and `person` from `desktop`
+  the canvas's `prefs`, `appearance` and `person` from `desktop`
   (string-keyed, as the module doc spells them).
 
   Every argument is CYFR's own, so one outside the wire raises an

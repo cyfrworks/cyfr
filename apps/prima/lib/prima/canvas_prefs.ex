@@ -3,7 +3,7 @@
 
 defmodule Prima.CanvasPrefs do
   @moduledoc """
-  The preferences document of a desktop: what one person keeps for one
+  The preferences document of a canvas: what one person keeps for one
   canvas, held to the schema its active version declares
   (`Prima.Manifest.Tincture.Desktop`'s `prefs`). Arca keeps it
   (`Arca.CanvasPrefs`).
@@ -12,14 +12,14 @@ defmodule Prima.CanvasPrefs do
         "widgets" => %{
           widget_id => %{"on" => boolean, "rect" => %{"x", "y", "w", "h"}, field => value}
         },
-        "desktop" => %{field => value}
+        "canvas" => %{field => value}
       }
 
     * Both keys are present in a document, either possibly empty
       (`empty/0`).
     * A widget's entry may name `on` (true or false), `rect` (a window's
       geometry, `Prima.Layout.geometry?/1`) and the fields its schema
-      declares, each optional; `desktop` names the desktop's declared
+      declares, each optional; `canvas` names the canvas's declared
       fields, each optional.
     * A field's value is of its declared type: `boolean` true or false;
       `integer` a JSON integer of magnitude at most
@@ -27,10 +27,10 @@ defmodule Prima.CanvasPrefs do
       `max` code points with no control character; `enum` one of its
       `values`.
 
-  `validate/2` holds what a desktop sends, `widgets`, `desktop` or both,
+  `validate/2` holds what a canvas sends, `widgets`, `canvas` or both,
   to the schema. `merge/2` lays it over the stored document: each widget
   entry it names replaces the stored entry whole, widgets it does not
-  name are kept, and a `desktop` it names replaces the stored one whole.
+  name are kept, and a `canvas` it names replaces the stored one whole.
   `project/2` reduces a document to what a schema admits now, for a
   version whose schema differs from the one the document was written
   under.
@@ -42,7 +42,7 @@ defmodule Prima.CanvasPrefs do
 
   alias Prima.Manifest.Tincture
 
-  @top_keys ~w(widgets desktop)
+  @top_keys ~w(widgets canvas)
   @max_bytes 16_384
 
   # The types of the fields every widget carries, by the names
@@ -58,56 +58,56 @@ defmodule Prima.CanvasPrefs do
   @typedoc "A field's value."
   @type value :: boolean() | integer() | String.t() | %{String.t() => non_neg_integer()}
 
-  @typedoc "A preferences document: `widgets` and `desktop`, both present."
+  @typedoc "A preferences document: `widgets` and `canvas`, both present."
   @type t :: %{
           required(String.t()) => %{String.t() => %{String.t() => value()} | value()}
         }
 
-  @typedoc "What a desktop sends: `widgets`, `desktop` or both, validated by `validate/2`."
+  @typedoc "What a canvas sends: `widgets`, `canvas` or both, validated by `validate/2`."
   @type incoming :: %{optional(String.t()) => %{String.t() => %{String.t() => value()} | value()}}
 
   @typedoc "The schema: `Prima.Manifest.Tincture.Desktop`'s `prefs`."
   @type schema :: Tincture.Desktop.prefs()
 
-  @doc "The document of a person who kept nothing: no widget, no desktop field."
+  @doc "The document of a person who kept nothing: no widget, no canvas field."
   @spec empty() :: t()
-  def empty, do: %{"widgets" => %{}, "desktop" => %{}}
+  def empty, do: %{"widgets" => %{}, "canvas" => %{}}
 
   @doc "The cap on a document's encoded bytes."
   @spec max_bytes() :: pos_integer()
   def max_bytes, do: @max_bytes
 
   @doc """
-  What a desktop sends, held to `schema`: an object naming `widgets`,
-  `desktop` or both and nothing else; each widget one the schema
-  declares, each field one its widget or the desktop declares (`on` and
+  What a canvas sends, held to `schema`: an object naming `widgets`,
+  `canvas` or both and nothing else; each widget one the schema
+  declares, each field one its widget or the canvas declares (`on` and
   `rect` on every widget), each value of its type (the module doc).
   Answers the incoming document as validated, with the keys it named, or
   `{:error, sentence}` naming the first path refused, in sorted order:
-  the top keys, then each widget, then the desktop. A sentence shows a
+  the top keys, then each widget, then the canvas's fields. A sentence shows a
   value only by its shape or as short text.
   """
   @spec validate(term(), schema()) :: {:ok, incoming()} | {:error, String.t()}
-  def validate(%{} = incoming, %{widgets: widgets, desktop: desktop})
+  def validate(%{} = incoming, %{widgets: widgets, desktop: canvas})
       when not is_struct(incoming) do
     with :ok <- top_keys(incoming),
          :ok <- validate_widgets(Map.get(incoming, "widgets", %{}), widgets),
-         :ok <- validate_section(Map.get(incoming, "desktop", %{}), desktop, "desktop") do
+         :ok <- validate_section(Map.get(incoming, "canvas", %{}), canvas, "canvas") do
       {:ok, incoming}
     end
   end
 
   def validate(_incoming, %{widgets: _, desktop: _}),
-    do: {:error, "the preferences must be an object of widgets, desktop or both"}
+    do: {:error, "the preferences must be an object of widgets, canvas or both"}
 
   @doc """
   `document` reduced to what `schema` admits: widgets it does not
-  declare, fields their widget or the desktop does not declare, and
+  declare, fields their widget or the canvas does not declare, and
   values their type no longer admits are dropped. A declared widget whose
   every field is dropped keeps an empty entry.
   """
   @spec project(t(), schema()) :: t()
-  def project(%{"widgets" => widgets, "desktop" => desktop}, %{
+  def project(%{"widgets" => widgets, "canvas" => canvas}, %{
         widgets: declared,
         desktop: fields
       }) do
@@ -116,21 +116,21 @@ defmodule Prima.CanvasPrefs do
         for {id, entry} <- widgets, Map.has_key?(declared, id), into: %{} do
           {id, admitted(entry, widget_fields(declared, id))}
         end,
-      "desktop" => admitted(desktop, fields)
+      "canvas" => admitted(canvas, fields)
     }
   end
 
   @doc """
   `incoming` (`validate/2`) laid over `stored`: each widget entry
   `incoming` names replaces `stored`'s entry for that id whole, the
-  widgets it does not name are kept, and its `desktop`, when it names
+  widgets it does not name are kept, and its `canvas`, when it names
   one, replaces `stored`'s whole.
   """
   @spec merge(t(), incoming()) :: t()
-  def merge(%{"widgets" => widgets, "desktop" => desktop}, incoming) do
+  def merge(%{"widgets" => widgets, "canvas" => canvas}, incoming) do
     %{
       "widgets" => Map.merge(widgets, Map.get(incoming, "widgets", %{})),
-      "desktop" => Map.get(incoming, "desktop", desktop)
+      "canvas" => Map.get(incoming, "canvas", canvas)
     }
   end
 
@@ -177,7 +177,7 @@ defmodule Prima.CanvasPrefs do
         :ok
 
       [] ->
-        {:error, "the preferences must name widgets, desktop or both"}
+        {:error, "the preferences must name widgets, canvas or both"}
 
       extra ->
         {:error, "the preferences name unknown key(s): #{shown(extra)}"}
@@ -190,7 +190,7 @@ defmodule Prima.CanvasPrefs do
     |> first_refusal(fn {id, entry} ->
       if is_binary(id) and Map.has_key?(declared, id),
         do: validate_section(entry, widget_fields(declared, id), "widgets.#{id}"),
-        else: {:error, "widgets: #{show(id)} is no widget this desktop declares"}
+        else: {:error, "widgets: #{show(id)} is no widget this canvas declares"}
     end)
   end
 
@@ -265,9 +265,9 @@ defmodule Prima.CanvasPrefs do
   # What a document holds whatever its schema: the two sections, a
   # widget's fixed fields of their types, and every other value one a
   # field type admits.
-  defp document?(%{"widgets" => widgets, "desktop" => desktop} = document)
+  defp document?(%{"widgets" => widgets, "canvas" => canvas} = document)
        when map_size(document) == 2,
-       do: object?(widgets, fn {_id, entry} -> entry?(entry) end) and section?(desktop)
+       do: object?(widgets, fn {_id, entry} -> entry?(entry) end) and section?(canvas)
 
   defp document?(_term), do: false
 

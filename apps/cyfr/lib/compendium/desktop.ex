@@ -3,7 +3,7 @@
 
 defmodule Compendium.Desktop do
   @moduledoc """
-  What a desktop (a tincture with the `tincture.desktop` block) asks of
+  What a canvas (a tincture with the `tincture.canvas` block) asks of
   the Compendium while the shell runs it: the call a declared
   control makes when the person presses it, what a frame's request asks
   the person for, and the person's preferences document for one of their
@@ -79,7 +79,7 @@ defmodule Compendium.Desktop do
   The call control `id` of `desktop` makes when pressed with `value`
   (nil for none): `{:direct, call}`, run on the press, or `{:asks, ask}`,
   run once the person approves it on `ask`'s preview; or the refusal:
-  `{:invalid_argument, sentence}` for a control the desktop does not
+  `{:invalid_argument, sentence}` for a control the canvas does not
   declare or that the control rule refuses, a value a control without a
   pick was handed, a picked control pressed with none, a value the
   stream does not publish now, or an asking call its preview cannot
@@ -106,7 +106,7 @@ defmodule Compendium.Desktop do
   defp declared(desktop, id) do
     case Enum.find(desktop.controls, &(&1.id == id)) do
       %Tincture.Control{} = control -> {:ok, control}
-      nil -> {:error, {:invalid_argument, "This desktop declares no control #{id}."}}
+      nil -> {:error, {:invalid_argument, "This canvas declares no control #{id}."}}
     end
   end
 

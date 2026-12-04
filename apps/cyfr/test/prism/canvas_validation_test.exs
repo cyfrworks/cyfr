@@ -57,7 +57,7 @@ defmodule Prism.CanvasValidationTest do
       "publisher" => "local",
       "tincture" => %{
         "entry" => "index.html",
-        "desktop" => %{"data" => ["runs.changes"]}
+        "canvas" => %{"data" => ["runs.changes"]}
       }
     }
 

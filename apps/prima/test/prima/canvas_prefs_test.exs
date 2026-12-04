@@ -35,7 +35,7 @@ defmodule Prima.CanvasPrefsTest do
       },
       "notes" => %{}
     },
-    "desktop" => %{
+    "canvas" => %{
       "fields" => %{"compact" => %{"type" => "boolean"}, "title" => %{"type" => "string"}}
     }
   }
@@ -44,7 +44,7 @@ defmodule Prima.CanvasPrefsTest do
 
   defp schema(prefs \\ @prefs) do
     {:ok, declaration} =
-      Tincture.from_manifest(%{"tincture" => %{"desktop" => %{"prefs" => prefs}}})
+      Tincture.from_manifest(%{"tincture" => %{"canvas" => %{"prefs" => prefs}}})
 
     declaration.desktop.prefs
   end
@@ -65,15 +65,15 @@ defmodule Prima.CanvasPrefsTest do
           "clock" => %{"on" => false, "seconds" => true, "offset" => -@max, "scale" => @max},
           "notes" => %{"rect" => @rect}
         },
-        "desktop" => %{"compact" => true, "title" => ""}
+        "canvas" => %{"compact" => true, "title" => ""}
       }
 
       for incoming <- [
             full,
-            Map.delete(full, "desktop"),
+            Map.delete(full, "canvas"),
             Map.delete(full, "widgets"),
             %{"widgets" => %{}},
-            %{"desktop" => %{}},
+            %{"canvas" => %{}},
             widget("weather", %{}),
             # Text is bounded by code points, never graphemes or bytes: eight
             # two-byte letters fit a max of 8.
@@ -83,18 +83,18 @@ defmodule Prima.CanvasPrefsTest do
       end
     end
 
-    test "the top level names widgets, desktop or both and nothing else" do
-      assert refusal(%{}) =~ "name widgets, desktop or both"
+    test "the top level names widgets, canvas or both and nothing else" do
+      assert refusal(%{}) =~ "name widgets, canvas or both"
       assert refusal(%{"widgets" => %{}, "layout" => 1}) =~ ~s[unknown key(s): "layout"]
       assert refusal([]) =~ "must be an object"
       assert refusal("prefs") =~ "must be an object"
       assert refusal(%{"widgets" => []}) == "widgets must be an object"
-      assert refusal(%{"desktop" => "compact"}) == "desktop must be an object"
+      assert refusal(%{"canvas" => "compact"}) == "canvas must be an object"
     end
 
     test "a widget or a field the schema does not declare is refused by its path" do
       assert refusal(widget("radar", %{})) ==
-               ~s(widgets: "radar" is no widget this desktop declares)
+               ~s(widgets: "radar" is no widget this canvas declares)
 
       assert refusal(widget("weather", %{"colour" => "red"})) ==
                ~s(widgets.weather: "colour" is no field it declares)
@@ -105,11 +105,11 @@ defmodule Prima.CanvasPrefsTest do
 
       assert refusal(widget("weather", "on")) == "widgets.weather must be an object"
 
-      assert refusal(%{"desktop" => %{"dense" => true}}) ==
-               ~s(desktop: "dense" is no field it declares)
+      assert refusal(%{"canvas" => %{"dense" => true}}) ==
+               ~s(canvas: "dense" is no field it declares)
 
       # on and rect are a widget's, not the desktop's.
-      assert refusal(%{"desktop" => %{"on" => true}}) == ~s(desktop: "on" is no field it declares)
+      assert refusal(%{"canvas" => %{"on" => true}}) == ~s(canvas: "on" is no field it declares)
     end
 
     test "each value outside its type is refused naming its path" do
@@ -133,9 +133,9 @@ defmodule Prima.CanvasPrefsTest do
         {widget("weather", %{"units" => "k"}),
          ~s(widgets.weather.units must be one of its declared values, got "k")},
         {widget("weather", %{"units" => 1}), "widgets.weather.units must be one of"},
-        {%{"desktop" => %{"compact" => nil}}, "desktop.compact must be true or false"},
-        {%{"desktop" => %{"title" => String.duplicate("t", 257)}},
-         "desktop.title must be text of at most 256 code points"}
+        {%{"canvas" => %{"compact" => nil}}, "canvas.compact must be true or false"},
+        {%{"canvas" => %{"title" => String.duplicate("t", 257)}},
+         "canvas.title must be text of at most 256 code points"}
       ]
 
       for {incoming, expected} <- cases do
@@ -187,7 +187,7 @@ defmodule Prima.CanvasPrefsTest do
           "clock" => %{"offset" => 3, "gone" => true},
           "radar" => %{"on" => true}
         },
-        "desktop" => %{"compact" => true, "dense" => true}
+        "canvas" => %{"compact" => true, "dense" => true}
       }
 
       assert CanvasPrefs.project(stored, schema()) == %{
@@ -195,7 +195,7 @@ defmodule Prima.CanvasPrefsTest do
                  "weather" => %{"on" => true, "rect" => @rect, "units" => "f", "city" => "Oslo"},
                  "clock" => %{"offset" => 3}
                },
-               "desktop" => %{"compact" => true}
+               "canvas" => %{"compact" => true}
              }
 
       # A later version narrows units and city and turns offset into text:
@@ -205,11 +205,11 @@ defmodule Prima.CanvasPrefsTest do
         |> put_in(["widgets", "weather", "fields", "units", "values"], ["c"])
         |> put_in(["widgets", "weather", "fields", "city", "max"], 2)
         |> put_in(["widgets", "clock", "fields", "offset"], %{"type" => "string"})
-        |> put_in(["desktop"], %{})
+        |> put_in(["canvas"], %{})
 
       assert CanvasPrefs.project(stored, schema(narrowed)) == %{
                "widgets" => %{"weather" => %{"on" => true, "rect" => @rect}, "clock" => %{}},
-               "desktop" => %{}
+               "canvas" => %{}
              }
 
       assert CanvasPrefs.project(stored, schema(%{})) == CanvasPrefs.empty()
@@ -218,7 +218,7 @@ defmodule Prima.CanvasPrefsTest do
     test "a document the schema admits whole projects to itself" do
       document = %{
         "widgets" => %{"notes" => %{"on" => false}, "clock" => %{"scale" => -2}},
-        "desktop" => %{"title" => "Desk"}
+        "canvas" => %{"title" => "Desk"}
       }
 
       assert CanvasPrefs.project(document, schema()) == document
@@ -231,7 +231,7 @@ defmodule Prima.CanvasPrefsTest do
         "weather" => %{"on" => true, "units" => "c"},
         "clock" => %{"on" => true, "seconds" => true}
       },
-      "desktop" => %{"compact" => true}
+      "canvas" => %{"compact" => true}
     }
 
     test "each widget entry incoming names replaces the stored one whole, and the rest stay" do
@@ -240,7 +240,7 @@ defmodule Prima.CanvasPrefsTest do
                  "weather" => %{"units" => "f"},
                  "clock" => %{"on" => true, "seconds" => true}
                },
-               "desktop" => %{"compact" => true}
+               "canvas" => %{"compact" => true}
              }
 
       assert CanvasPrefs.merge(@stored, widget("notes", %{"on" => false}))["widgets"] ==
@@ -248,24 +248,24 @@ defmodule Prima.CanvasPrefsTest do
     end
 
     test "the desktop section is replaced whole when named and kept when not" do
-      assert CanvasPrefs.merge(@stored, %{"desktop" => %{}}) == %{@stored | "desktop" => %{}}
+      assert CanvasPrefs.merge(@stored, %{"canvas" => %{}}) == %{@stored | "canvas" => %{}}
       assert CanvasPrefs.merge(@stored, %{"widgets" => %{}}) == @stored
 
-      assert CanvasPrefs.merge(CanvasPrefs.empty(), %{"desktop" => %{"title" => "Desk"}}) ==
-               %{"widgets" => %{}, "desktop" => %{"title" => "Desk"}}
+      assert CanvasPrefs.merge(CanvasPrefs.empty(), %{"canvas" => %{"title" => "Desk"}}) ==
+               %{"widgets" => %{}, "canvas" => %{"title" => "Desk"}}
     end
   end
 
   describe "the codec" do
     test "a document encodes canonically, decodes to itself and hashes its bytes" do
-      assert CanvasPrefs.encode(CanvasPrefs.empty()) == ~s({"desktop":{},"widgets":{}})
+      assert CanvasPrefs.encode(CanvasPrefs.empty()) == ~s({"canvas":{},"widgets":{}})
 
       document = %{
         "widgets" => %{
           "weather" => %{"on" => true, "rect" => @rect, "units" => "f", "city" => "Zürich"},
           "clock" => %{"offset" => -@max}
         },
-        "desktop" => %{"compact" => false}
+        "canvas" => %{"compact" => false}
       }
 
       bytes = CanvasPrefs.encode(document)
@@ -277,19 +277,19 @@ defmodule Prima.CanvasPrefsTest do
 
     test "decode reads only what encode writes" do
       for bytes <- [
-            ~s({"desktop": {},"widgets":{}}),
-            ~s({"widgets":{},"desktop":{}}),
+            ~s({"canvas": {},"widgets":{}}),
+            ~s({"widgets":{},"canvas":{}}),
             ~s({"widgets":{}}),
-            ~s({"desktop":{},"layout":{},"widgets":{}}),
-            ~s({"desktop":{},"widgets":[]}),
-            ~s({"desktop":{},"widgets":{"w":{"on":1}}}),
-            ~s({"desktop":{},"widgets":{"w":{"rect":{"h":1,"w":0,"x":0,"y":0}}}}),
-            ~s({"desktop":{"n":1.5},"widgets":{}}),
-            ~s({"desktop":{"n":9007199254740992},"widgets":{}}),
-            ~s({"desktop":{"n":null},"widgets":{}}),
-            ~s({"desktop":{"n":{"deep":true}},"widgets":{}}),
-            ~s({"desktop":{"n":[1]},"widgets":{}}),
-            ~s({"desktop":{"n":1,"n":2},"widgets":{}}),
+            ~s({"canvas":{},"layout":{},"widgets":{}}),
+            ~s({"canvas":{},"widgets":[]}),
+            ~s({"canvas":{},"widgets":{"w":{"on":1}}}),
+            ~s({"canvas":{},"widgets":{"w":{"rect":{"h":1,"w":0,"x":0,"y":0}}}}),
+            ~s({"canvas":{"n":1.5},"widgets":{}}),
+            ~s({"canvas":{"n":9007199254740992},"widgets":{}}),
+            ~s({"canvas":{"n":null},"widgets":{}}),
+            ~s({"canvas":{"n":{"deep":true}},"widgets":{}}),
+            ~s({"canvas":{"n":[1]},"widgets":{}}),
+            ~s({"canvas":{"n":1,"n":2},"widgets":{}}),
             ~s([]),
             "not json",
             7
@@ -301,7 +301,7 @@ defmodule Prima.CanvasPrefsTest do
     test "encode takes a document and nothing else" do
       for bad <- [
             %{"widgets" => %{}},
-            %{"widgets" => %{"w" => %{"on" => "yes"}}, "desktop" => %{}}
+            %{"widgets" => %{"w" => %{"on" => "yes"}}, "canvas" => %{}}
           ] do
         assert_raise ArgumentError, fn -> CanvasPrefs.encode(bad) end
       end

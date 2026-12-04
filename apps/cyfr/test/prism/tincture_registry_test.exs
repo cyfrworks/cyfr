@@ -647,7 +647,7 @@ defmodule Prism.TinctureRegistryTest do
         "publisher" => "local",
         "tincture" => %{
           "entry" => "index.html",
-          "desktop" => %{"data" => ["runs.changes"]}
+          "canvas" => %{"data" => ["runs.changes"]}
         }
       }
 
@@ -667,7 +667,7 @@ defmodule Prism.TinctureRegistryTest do
           "name" => "dressed",
           "version" => version,
           "publisher" => "local",
-          "tincture" => %{"entry" => "index.html", "desktop" => %{"chrome" => "chrome.css"}}
+          "tincture" => %{"entry" => "index.html", "canvas" => %{"chrome" => "chrome.css"}}
         }
       end
 
@@ -685,7 +685,7 @@ defmodule Prism.TinctureRegistryTest do
         "name" => "undressed",
         "version" => "1.0.0",
         "publisher" => "local",
-        "tincture" => %{"entry" => "index.html", "desktop" => %{"chrome" => "chrome.css"}}
+        "tincture" => %{"entry" => "index.html", "canvas" => %{"chrome" => "chrome.css"}}
       }
 
       lay!("ath_test", "local", "undressed", "1.0.0", manifest, [

@@ -151,23 +151,23 @@ defmodule Compendium do
   @doc """
   Whether every stream a declaration opens is one a provider declares, with
   a subject it takes (`Compendium.Tincture.Rules.check_streams/2`). A
-  stream with a shape is a desktop's alone: a declaration without the
-  desktop block naming one is refused.
+  stream with a shape is a canvas's alone: a declaration without the
+  canvas block naming one is refused.
   """
   @spec tincture_check_streams(Prima.Manifest.Tincture.t(), [Prima.Provider.Stream.t()]) ::
           :ok | {:error, Rules.refusal()}
   defdelegate tincture_check_streams(declaration, streams), to: Rules, as: :check_streams
 
   @doc """
-  Whether a desktop's controls run only what it may offer and each pick
-  reads what the desktop reads (`Compendium.Tincture.Rules.check_desktop/2`).
+  Whether a canvas's controls run only what it may offer and each pick
+  reads what the canvas reads (`Compendium.Tincture.Rules.check_desktop/2`).
   """
   @spec tincture_check_desktop(Prima.Manifest.Tincture.t(), [Prima.Provider.Stream.t()]) ::
           :ok | {:error, Rules.refusal()}
   defdelegate tincture_check_desktop(declaration, streams), to: Rules, as: :check_desktop
 
   @doc """
-  A desktop's chrome declaration held to its grammar and the files it
+  A canvas's chrome declaration held to its grammar and the files it
   names, answered as its tokens (`Compendium.Tincture.Rules.check_chrome/2`).
   """
   @spec tincture_check_chrome(
@@ -246,7 +246,7 @@ defmodule Compendium do
   defdelegate canvas_versions(ctx, name), to: Compendium.Canvas, as: :versions
 
   @doc """
-  The call a desktop's control `id` makes when the person presses it with
+  The call a canvas's control `id` makes when the person presses it with
   `value`, run directly or once the person approves it, or its refusal
   (`Compendium.Desktop.control/4`): checked against the served version's
   declaration, the control rule and, for a pick, the stream's current
@@ -272,7 +272,7 @@ defmodule Compendium do
   defdelegate desktop_request(ctx, operation, args), to: Compendium.Desktop, as: :request
 
   @doc """
-  How a desktop's control of `operation` runs: directly on the person's
+  How a canvas's control of `operation` runs: directly on the person's
   tap, or once the person approves it, or its refusal
   (`Compendium.Tincture.Rules.control_runs/1`).
   """

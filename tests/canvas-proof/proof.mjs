@@ -123,7 +123,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.7.0";
+const SHIPPED_CANVAS = "0.8.0";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -925,7 +925,7 @@ async function swipe(page, viewport, direction) {
 // on ready), then activated, then opened live at its working version.
 async function stepWrittenCanvas(page, name) {
   const canvas = "written";
-  const written = await ask({ op: "write", canvas, kind: "written", desktop: {} });
+  const written = await ask({ op: "write", canvas, kind: "written", block: {} });
   if (!OK(written)) throw new Error(`canvas.write refused the canvas: ${JSON.stringify(written)}`);
   const before = await versions(canvas);
   await publish(page, layout([{ id: canvas, tincture: `t:local.${canvas}` }]));
@@ -1494,7 +1494,7 @@ async function stepValidationFailures(page, name) {
 
   const outcomes = {};
   for (const [id, kind, feed, outcome] of [["brk1", "broken-quiet", "broken-quiet", "not_ready"], ["brk2", "broken-die", "broken-die", "died"]]) {
-    const written = await ask({ op: "write", canvas: "canvas-broken", kind, desktop: { feeds: [feed] } });
+    const written = await ask({ op: "write", canvas: "canvas-broken", kind, block: { feeds: [feed] } });
     if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
     await publish(page, layout([{ id, tincture: "t:local.canvas-broken" }], { without: ["broken"] }));
     const from = (await instrument(page)).receipts.length;
@@ -1540,7 +1540,7 @@ async function stepValidationFailures(page, name) {
 // once it is confirmed the kept version is restored, the line goes, and the
 // kept version opens.
 async function stepCrashFallback(page, name, viewport) {
-  const written = await ask({ op: "write", canvas: "canvas-broken", kind: "broken-crash", desktop: { feeds: ["broken-crash"] } });
+  const written = await ask({ op: "write", canvas: "canvas-broken", kind: "broken-crash", block: { feeds: ["broken-crash"] } });
   if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
   const before = await versions("canvas-broken");
   const desk = viewport.posture === "desk";
@@ -2399,7 +2399,7 @@ async function measurement(page) {
     await showCanvas(page, "start");
   }
   for (let i = 1; i <= SAMPLES; i++) {
-    const written = await ask({ op: "write", canvas: "measure", kind: "measure", desktop: {} });
+    const written = await ask({ op: "write", canvas: "measure", kind: "measure", block: {} });
     if (!OK(written)) throw new Error(`canvas.write refused measure: ${JSON.stringify(written)}`);
     await publish(page, measureLayout(`val${i}`));
     const s = await sampleValidation(page, `val${i}`);

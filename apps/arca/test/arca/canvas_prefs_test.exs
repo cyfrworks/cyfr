@@ -37,7 +37,7 @@ defmodule Arca.CanvasPrefsTest do
       },
       "clock" => %{"fields" => %{"seconds" => %{"type" => "boolean"}}}
     },
-    "desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}
+    "canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}
   }
 
   setup tags do
@@ -60,7 +60,7 @@ defmodule Arca.CanvasPrefsTest do
 
   defp schema(prefs \\ @prefs) do
     {:ok, declaration} =
-      Prima.Manifest.Tincture.from_manifest(%{"tincture" => %{"desktop" => %{"prefs" => prefs}}})
+      Prima.Manifest.Tincture.from_manifest(%{"tincture" => %{"canvas" => %{"prefs" => prefs}}})
 
     declaration.desktop.prefs
   end
@@ -102,7 +102,7 @@ defmodule Arca.CanvasPrefsTest do
     incoming = widget("weather", %{"on" => true, "units" => "f"})
 
     assert {:ok, %{document: merged, revision: 1}} = write(actor, user, incoming, 0)
-    assert merged == %{"widgets" => incoming["widgets"], "desktop" => %{}}
+    assert merged == %{"widgets" => incoming["widgets"], "canvas" => %{}}
 
     assert {:ok, %{document: ^merged, revision: 1, digest: digest}} =
              CanvasPrefs.get(actor, user, @canvas)
@@ -119,7 +119,7 @@ defmodule Arca.CanvasPrefsTest do
         "weather" => %{"on" => true, "units" => "c"},
         "clock" => %{"on" => true, "seconds" => true}
       },
-      "desktop" => %{"compact" => true}
+      "canvas" => %{"compact" => true}
     }
 
     {:ok, %{revision: 1}} = write(actor, user, first, 0)
@@ -132,11 +132,11 @@ defmodule Arca.CanvasPrefsTest do
                "weather" => %{"city" => "Oslo"},
                "clock" => %{"on" => true, "seconds" => true}
              },
-             "desktop" => %{"compact" => true}
+             "canvas" => %{"compact" => true}
            }
 
-    {:ok, %{revision: 3, document: cleared}} = write(actor, user, %{"desktop" => %{}}, 2)
-    assert cleared == %{document | "desktop" => %{}}
+    {:ok, %{revision: 3, document: cleared}} = write(actor, user, %{"canvas" => %{}}, 2)
+    assert cleared == %{document | "canvas" => %{}}
   end
 
   test "a write at an older revision is answered the current document and merges nothing", %{
@@ -159,7 +159,7 @@ defmodule Arca.CanvasPrefsTest do
     assert {:error, {:stale, %{document: projected, revision: 1}}} =
              write(actor, user, widget("clock", %{}), 0, schema(narrowed))
 
-    assert projected == %{"widgets" => %{"weather" => %{}}, "desktop" => %{}}
+    assert projected == %{"widgets" => %{"weather" => %{}}, "canvas" => %{}}
   end
 
   test "a writer that loses to a racing one merges nothing and is answered the racer's document",
@@ -276,7 +276,7 @@ defmodule Arca.CanvasPrefsTest do
 
     assert merged == %{
              "widgets" => %{"weather" => %{"units" => "c"}, "clock" => %{"on" => false}},
-             "desktop" => %{}
+             "canvas" => %{}
            }
   end
 

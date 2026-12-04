@@ -84,7 +84,7 @@ defmodule Aqua.CanvasWriteTest do
 
     assert %{
              "entry" => "index.html",
-             "desktop" => %{"data" => @data, "feeds" => @feeds}
+             "canvas" => %{"data" => @data, "feeds" => @feeds}
            } =
              Jason.decode!(manifest)["tincture"]
 

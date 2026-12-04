@@ -436,7 +436,7 @@ defmodule PrismWeb.CommandPaletteTest do
       "name" => "palette-desk",
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => %{"entry" => "index.html", "desktop" => %{}}
+      "tincture" => %{"entry" => "index.html", "canvas" => %{}}
     }
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "palette-desk", "1.0.0",
@@ -453,10 +453,10 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert {:error, {:live_redirect, %{to: to}}} =
              view
-             |> element(~s(#command-palette button[phx-value-to="/?shell=desktops"]), "desktop")
+             |> element(~s(#command-palette button[phx-value-to="/?shell=canvases"]), "canvas")
              |> render_click()
 
-    assert to == "/a/#{route}/?shell=desktops"
+    assert to == "/a/#{route}/?shell=canvases"
   end
 
   # A workspace thread of `athanor_id` titled `title`, as the store writes one.

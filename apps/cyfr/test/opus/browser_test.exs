@@ -1511,7 +1511,7 @@ defmodule Opus.BrowserTest do
 
     test "a canvas is refused, as it is not served, and nothing is put",
          %{ctx: ctx, lineage: lineage} do
-      tincture!(ctx, "home", %{"desktop" => %{}, "entry" => "index.html"}, [
+      tincture!(ctx, "home", %{"canvas" => %{}, "entry" => "index.html"}, [
         {"index.html", "<html><head></head></html>"}
       ])
 

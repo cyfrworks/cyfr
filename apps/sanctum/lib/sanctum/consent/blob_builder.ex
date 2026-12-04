@@ -1191,7 +1191,7 @@ defmodule Sanctum.Consent.BlobBuilder do
 
   # A tincture's frame, streams and system actions, from the
   # declaration the shape digest binds (`Prima.Manifest.Tincture`); none
-  # for a manifest that declares none. Never narrowed. A desktop's frame
+  # for a manifest that declares none. Never narrowed. A canvas's frame
   # row says `placement` `canvas`, the preview's word for a frame that is
   # the person's page, its streams rows are its data and feeds, and its
   # controls are one row.
@@ -1208,7 +1208,7 @@ defmodule Sanctum.Consent.BlobBuilder do
 
   defp declaration_rows(node_key, canonical) do
     frame =
-      if canonical["desktop"],
+      if canonical["canvas"],
         do: Map.put(canonical["frame"], "placement", "canvas"),
         else: canonical["frame"]
 
@@ -1220,12 +1220,12 @@ defmodule Sanctum.Consent.BlobBuilder do
 
     [row("frame", node_key, frame, false)] ++
       Enum.map(canonical["streams"], &row("streams", node_key, &1, false)) ++
-      actions ++ controls_rows(node_key, canonical["desktop"])
+      actions ++ controls_rows(node_key, canonical["canvas"])
   end
 
-  # A desktop's controls, in the order of their ids, each as the person
+  # A canvas's controls, in the order of their ids, each as the person
   # reads it: its label, the operation it runs and the pick's stream and
-  # field; none for a desktop that offers none, or an app.
+  # field; none for a canvas that offers none, or an app.
   defp controls_rows(node_key, %{"controls" => [_ | _] = controls}) do
     shown =
       Enum.map(controls, fn control ->

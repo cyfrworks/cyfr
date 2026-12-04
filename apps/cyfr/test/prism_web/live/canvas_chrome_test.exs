@@ -83,7 +83,7 @@ defmodule PrismWeb.CanvasChromeTest do
   defp installed!(ctx) do
     lay!(ctx, "markets", %{
       "entry" => "index.html",
-      "desktop" => %{}
+      "canvas" => %{}
     })
 
     {:ok, _} =

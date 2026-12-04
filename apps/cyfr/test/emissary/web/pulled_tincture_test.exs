@@ -125,7 +125,7 @@ defmodule Emissary.Web.PulledTinctureTest do
 
     canvas =
       manifest("pulled-swap", %{
-        "desktop" => %{},
+        "canvas" => %{},
         "entry" => "index.html",
         "connect" => ["api.example.com"]
       })
@@ -148,7 +148,7 @@ defmodule Emissary.Web.PulledTinctureTest do
            "installed the supplied manifest unchecked; its page is served as #{inspect(served)}"
 
     {:error, message} = result
-    assert message =~ "a desktop declares no tincture.connect origin"
+    assert message =~ "a canvas declares no tincture.connect origin"
 
     assert {:error, :not_found} =
              Compendium.Registry.get(ctx, "pulled-swap", "1.0.0", "acme", "t")

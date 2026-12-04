@@ -885,15 +885,15 @@ type CanvasWriteArgs struct {
 	Template string `json:"template"`
 	// write: the page's files, each relative path to its UTF-8 text, index.html among them (at most 64 files and 524288 bytes together); a react page's files are index.html and files under src/ and public/, which may also be .ts, .tsx, .jsx, .json, .css sources
 	Files map[string]string `json:"files"`
-	// write: the desktop block's data, the canvas-readable streams the page opens, by name from catalog's streams; omit when it opens none
+	// write: the canvas block's data, the canvas-readable streams the page opens, by name from catalog's streams; omit when it opens none
 	Data Field[any] `json:"data,omitzero"`
-	// write: the desktop block's feeds, the names of the bound feeds the page reads; omit when it reads none
+	// write: the canvas block's feeds, the names of the bound feeds the page reads; omit when it reads none
 	Feeds Field[any] `json:"feeds,omitzero"`
-	// write: the desktop block's controls, [{id, label, operation, args, pick}], each run by the shell on the person's tap; omit when it offers none
+	// write: the canvas block's controls, [{id, label, operation, args, pick}], each run by the shell on the person's tap; omit when it offers none
 	Controls Field[any] `json:"controls,omitzero"`
-	// write: the desktop block's prefs, the schema of its preferences {widgets, desktop}; omit when it keeps none
+	// write: the canvas block's prefs, the schema of its preferences {widgets, canvas}; omit when it keeps none
 	Prefs Field[any] `json:"prefs,omitzero"`
-	// write: the desktop block's chrome, the path among files of its chrome.css; omit for the default chrome
+	// write: the canvas block's chrome, the path among files of its chrome.css; omit for the default chrome
 	Chrome Field[string] `json:"chrome,omitzero"`
 }
 
@@ -1734,7 +1734,7 @@ type FeedPressArgs struct {
 	Binding string `json:"binding"`
 	// press: the name of one of the feed's actions
 	ActionName string `json:"action_name"`
-	// press: the value a desktop's control picked, which fills the argument the action's pick names; given exactly when the action names a pick
+	// press: the value a canvas's control picked, which fills the argument the action's pick names; given exactly when the action names a pick
 	Pick Field[string] `json:"pick,omitzero"`
 }
 

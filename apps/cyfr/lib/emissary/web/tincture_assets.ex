@@ -83,12 +83,12 @@ defmodule Emissary.Web.TinctureAssets do
   `dist/index.html` resolves its relative assets from `dist/`.
 
   A version holds pages only when the frame's rules read its declaration
-  and it is no desktop (it declares no `tincture.desktop` block). Any
-  other version — a desktop, or one whose declaration today's rules
+  and it is no canvas (it declares no `tincture.canvas` block). Any
+  other version — a canvas, or one whose declaration today's rules
   refuse — serves no document: its `.html` file answers the not-found
   refusal below, as an `.htm` file of any version does, and every other
-  file is served as its type. A desktop's chrome declaration
-  (`tincture.desktop.chrome`) is never served: Prism reads it as tokens,
+  file is served as its type. A canvas's chrome declaration
+  (`tincture.canvas.chrome`) is never served: Prism reads it as tokens,
   never as a stylesheet, and it answers the not-found refusal too.
 
   A reserved file, a dotfile, an unsafe path, a type the rules do not
@@ -213,15 +213,15 @@ defmodule Emissary.Web.TinctureAssets do
   # ---------------------------------------------------------------------------
 
   # Whether `path` is the tincture's entry page. Only a version that holds
-  # pages has one: a desktop's entry is served at its own route, and a
-  # version whose declaration cannot be read is held as a desktop.
+  # pages has one: a canvas's entry is served at its own route, and a
+  # version whose declaration cannot be read is held as a canvas.
   defp entry_document?(tincture, path),
     do: Compendium.tincture_entry(tincture) == {:ok, path} and holds_pages?(tincture)
 
   # Whether the version holds pages: only when its manifest is a decoded
   # object, the frame's rules read its declaration
-  # (`Compendium.tincture_declaration/1`) and it is no desktop. A
-  # declaration today's rules refuse fails closed, held as a desktop,
+  # (`Compendium.tincture_declaration/1`) and it is no canvas. A
+  # declaration today's rules refuse fails closed, held as a canvas,
   # whatever its raw manifest says, and so does a manifest that is not a
   # map, which the declaration's parse would read as an empty one.
   defp holds_pages?(%{manifest: manifest}) when is_map(manifest) do
@@ -233,7 +233,7 @@ defmodule Emissary.Web.TinctureAssets do
 
   defp holds_pages?(_no_manifest), do: false
 
-  # Whether `path` is the chrome declaration a desktop's block names.
+  # Whether `path` is the chrome declaration a canvas's block names.
   defp chrome?(%{manifest: manifest}, path) when is_map(manifest) do
     match?({:ok, %{desktop: %{chrome: ^path}}}, Compendium.tincture_declaration(manifest))
   end

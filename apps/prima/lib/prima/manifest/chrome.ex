@@ -3,7 +3,7 @@
 
 defmodule Prima.Manifest.Chrome do
   @moduledoc """
-  A desktop's chrome declaration (`tincture.desktop.chrome`), read as a
+  A canvas's chrome declaration (`tincture.canvas.chrome`), read as a
   strict grammar into tokens, never as a stylesheet: the file is at most
   #{16 * 1024} bytes of ASCII text, and holds at most one `:root` rule and
   any number of `@font-face` rules, and nothing else.

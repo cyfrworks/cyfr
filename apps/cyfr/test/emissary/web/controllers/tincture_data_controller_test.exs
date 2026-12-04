@@ -181,7 +181,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       "publisher" => "local",
       "tincture" => %{
         "entry" => "index.html",
-        "desktop" => desktop
+        "canvas" => desktop
       }
     })
   end

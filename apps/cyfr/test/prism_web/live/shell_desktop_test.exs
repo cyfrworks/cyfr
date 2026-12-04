@@ -98,7 +98,7 @@ defmodule PrismWeb.ShellDesktopTest do
       ctx,
       name,
       "1.0.0",
-      %{"entry" => "index.html", "desktop" => desktop},
+      %{"entry" => "index.html", "canvas" => desktop},
       [{"index.html", "<html><head></head><body>#{name}</body></html>"} | files]
     )
 
@@ -285,7 +285,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert block["prefs"] == %{
                "document" => %{
                  "widgets" => %{"runs" => %{"on" => false, "compact" => true}},
-                 "desktop" => %{}
+                 "canvas" => %{}
                },
                "revision" => 1
              }

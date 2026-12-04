@@ -286,7 +286,7 @@ defmodule Compendium.Providers.CanvasTest do
       assert %Prima.Refusal{class: :invalid_argument, message: ^sentence} =
                Prima.Refusal.classify(unreadable)
 
-      assert sentence =~ "mcp_servers.changes, which a desktop cannot read"
+      assert sentence =~ "mcp_servers.changes, which a canvas cannot read"
     end
   end
 end

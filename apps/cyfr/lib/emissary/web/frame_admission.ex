@@ -198,7 +198,7 @@ defmodule Emissary.Web.FrameAdmission do
 
   defp decode_manifest(_manifest), do: %{}
 
-  @doc "Whether `declaration` is a canvas's: a tincture that declares the `tincture.desktop` block."
+  @doc "Whether `declaration` is a canvas's: a tincture that declares the `tincture.canvas` block."
   @spec canvas?(term()) :: boolean()
   def canvas?(%Prima.Manifest.Tincture{} = declaration),
     do: Prima.Manifest.Tincture.canvas?(declaration)

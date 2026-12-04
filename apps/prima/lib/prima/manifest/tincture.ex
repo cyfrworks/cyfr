@@ -18,18 +18,18 @@ defmodule Prima.Manifest.Tincture do
       stream that takes none or binds its subject to its holder.
     * `actions` — the system actions an app may invoke, by operation name
       (`tool.action`).
-    * `desktop` — present, it makes the tincture a desktop, what the code
-      calls a canvas (`canvas?/1`); every key of it is optional (`Desktop`).
-      A desktop's `data` and `feeds` are its streams: the
+    * `canvas` — present, it makes the tincture a canvas (`canvas?/1`);
+      every key of it is optional (`Desktop`).
+      A canvas's `data` and `feeds` are its streams: the
       declaration's `streams` are derived from them, each `data` name with
       no subject and each feed as `feed_results/0` with the feed's name,
-      and a desktop that also lists `streams` is refused.
+      and a canvas that also lists `streams` is refused.
     * `subjects` — the kinds of subject an app accepts when it is opened
       (`subject_kinds/0`), presentation that declares nothing.
 
   `from_manifest/1` reads the blocks' shapes, the part every manifest
   write holds them to (`Prima.Manifest.validate/2`). The rules over them —
-  which capability names exist, which streams a desktop reads and which
+  which capability names exist, which streams a canvas reads and which
   operations its controls run — are the Compendium's
   (`Compendium.Tincture.Rules.validate_declaration/1`), which answers this
   struct.
@@ -38,7 +38,7 @@ defmodule Prima.Manifest.Tincture do
   (`Prima.JCS`): sets sorted and deduplicated, absent fields omitted. The
   consent shape carries it as `tincture_digest`
   (`Sanctum.Consent.ShapeDerivation`), and a stream grant binds to it, so
-  a version that declares more asks again. Of a desktop it covers `data`
+  a version that declares more asks again. Of a canvas it covers `data`
   and `feeds`, through the streams derived from them, and `controls`;
   `prefs` and `chrome` carry no authority and stay out, as `frame.size`
   and `subjects` do.
@@ -108,7 +108,7 @@ defmodule Prima.Manifest.Tincture do
 
   defmodule Control do
     @moduledoc """
-    A control a desktop offers, which the shell runs on the person's tap:
+    A control a canvas offers, which the shell runs on the person's tap:
     its `id`, the `label` it shows, the `operation` (`tool.action`) it
     runs, its fixed `args` and at most one `pick`.
     """
@@ -125,10 +125,10 @@ defmodule Prima.Manifest.Tincture do
 
   defmodule Desktop do
     @moduledoc """
-    The desktop block, every key optional: the canvas-readable streams it
+    The canvas block, every key optional: the canvas-readable streams it
     reads (`data`), the feeds it reads by name (`feeds`), the controls it
     offers (`controls`), the schema of its preferences document (`prefs`:
-    `widgets`, each widget id to its fields, and `desktop`, the desktop's
+    `widgets`, each widget id to its fields, and `canvas`, the canvas's
     own fields, each field name to its normalized type) and the path of its
     chrome declaration (`chrome`, read by `Prima.Manifest.Chrome`).
     """
@@ -162,7 +162,7 @@ defmodule Prima.Manifest.Tincture do
   @typedoc "A refusal in `Prima.Manifest`'s block vocabulary: the tag and a sentence."
   @type error :: {:invalid_tincture, String.t()}
 
-  @blocks ~w(frame streams actions desktop)
+  @blocks ~w(frame streams actions canvas)
   @frame_keys ~w(capabilities background size)
   @size_keys ~w(min preferred aspect tile)
   @extent_keys ~w(w h)
@@ -173,7 +173,7 @@ defmodule Prima.Manifest.Tincture do
   @desktop_keys ~w(data feeds controls prefs chrome)
   @control_keys ~w(id label operation args pick)
   @pick_keys ~w(stream subject field arg)
-  @prefs_keys ~w(widgets desktop)
+  @prefs_keys ~w(widgets canvas)
   @widget_keys ~w(fields)
   @subject_kinds ~w(run thread schedule entry file)
 
@@ -191,7 +191,7 @@ defmodule Prima.Manifest.Tincture do
   @enum_values 1..64
   @enum_value_points 1..256
 
-  # The stream a desktop reads a feed's results from, by the feed's name.
+  # The stream a canvas reads a feed's results from, by the feed's name.
   @feed_results "feed.results"
 
   # Bounds on what one manifest may declare, so a declaration a digest,
@@ -220,11 +220,11 @@ defmodule Prima.Manifest.Tincture do
   @spec blocks() :: [String.t()]
   def blocks, do: @blocks
 
-  @doc "The keys of `tincture.desktop`, each optional."
+  @doc "The keys of `tincture.canvas`, each optional."
   @spec desktop_keys() :: [String.t()]
   def desktop_keys, do: @desktop_keys
 
-  @doc "The stream a desktop reads a feed's results from: `#{@feed_results}`, by the feed's name."
+  @doc "The stream a canvas reads a feed's results from: `#{@feed_results}`, by the feed's name."
   @spec feed_results() :: String.t()
   def feed_results, do: @feed_results
 
@@ -241,7 +241,7 @@ defmodule Prima.Manifest.Tincture do
   def widget_fixed_fields, do: @widget_fixed_fields
 
   @doc """
-  The bounds of the desktop block: names in `data` and in `feeds`,
+  The bounds of the canvas block: names in `data` and in `feeds`,
   controls, a label's code points, widgets, fields per widget or section,
   a string field's `max`, and an enum field's values and their code points.
   """
@@ -259,8 +259,7 @@ defmodule Prima.Manifest.Tincture do
     }
 
   @doc """
-  Whether the declaration is a desktop, what the code calls a canvas: it
-  carries the `desktop` block.
+  Whether the declaration is a canvas: it carries the `canvas` block.
   """
   @spec canvas?(t()) :: boolean()
   def canvas?(%__MODULE__{desktop: %Desktop{}}), do: true
@@ -336,7 +335,7 @@ defmodule Prima.Manifest.Tincture do
 
   @doc """
   Whether the manifest's `tincture` object declares any of the blocks: a
-  `streams`, `actions` or `desktop` block present, or a frame block that
+  `streams`, `actions` or `canvas` block present, or a frame block that
   names reach (see the module's documentation). A tincture that declares
   none has no digest in its consent shape.
   """
@@ -357,7 +356,7 @@ defmodule Prima.Manifest.Tincture do
   @doc """
   The blocks of a decoded manifest, held to their shapes. A manifest with
   no `tincture` object, or one declaring none of them, answers the empty
-  declaration. The first shape that is wrong is the refusal. A desktop's
+  declaration. The first shape that is wrong is the refusal. A canvas's
   streams are derived from its `data` and `feeds`, and one that also
   lists `streams` is refused.
   """
@@ -366,7 +365,7 @@ defmodule Prima.Manifest.Tincture do
     with {:ok, frame} <- frame(Map.get(tincture, "frame")),
          {:ok, actions} <- actions(Map.get(tincture, "actions")),
          {:ok, streams} <- streams(Map.get(tincture, "streams")),
-         {:ok, desktop} <- desktop(Map.get(tincture, "desktop")),
+         {:ok, desktop} <- desktop(Map.get(tincture, "canvas")),
          {:ok, subjects} <- subjects(Map.get(tincture, "subjects")),
          {:ok, streams} <- desktop_streams(desktop, streams, Map.has_key?(tincture, "streams")) do
       {:ok,
@@ -385,9 +384,9 @@ defmodule Prima.Manifest.Tincture do
   @doc """
   The canonical JSON-shaped map `digest/1` hashes: string keys, sets
   sorted and deduplicated, absent optional fields omitted, and the frame's
-  size hint and the subjects left out. A desktop's `data` and `feeds` are
+  size hint and the subjects left out. A canvas's `data` and `feeds` are
   in it as the streams derived from them, and its `controls`, by id, under
-  `desktop`; its `prefs` and `chrome` are not.
+  `canvas`; its `prefs` and `chrome` are not.
   """
   @spec canonical(t()) :: map()
   def canonical(%__MODULE__{} = declaration) do
@@ -403,7 +402,7 @@ defmodule Prima.Manifest.Tincture do
         |> Enum.sort_by(&{&1["name"], &1["subject"] || ""}),
       "actions" => declaration.actions |> Enum.uniq() |> Enum.sort()
     }
-    |> put_present("desktop", canonical_desktop(declaration.desktop))
+    |> put_present("canvas", canonical_desktop(declaration.desktop))
   end
 
   defp canonical_desktop(nil), do: nil
@@ -607,12 +606,12 @@ defmodule Prima.Manifest.Tincture do
 
   defp subjects(_other), do: refuse("tincture.subjects must be a list of kinds")
 
-  # ---- desktop ---------------------------------------------------------------
+  # ---- canvas ----------------------------------------------------------------
 
   defp desktop(nil), do: {:ok, nil}
 
   defp desktop(%{} = desktop) do
-    with :ok <- no_extra_keys(desktop, @desktop_keys, "tincture.desktop"),
+    with :ok <- no_extra_keys(desktop, @desktop_keys, "tincture.canvas"),
          {:ok, data} <- desktop_names(Map.get(desktop, "data"), "data", &stream_name?/1),
          {:ok, feeds} <- desktop_names(Map.get(desktop, "feeds"), "feeds", &Prima.Feed.name?/1),
          {:ok, controls} <- controls(Map.get(desktop, "controls")),
@@ -622,16 +621,16 @@ defmodule Prima.Manifest.Tincture do
     end
   end
 
-  defp desktop(_other), do: refuse("tincture.desktop must be an object")
+  defp desktop(_other), do: refuse("tincture.canvas must be an object")
 
-  # A desktop's streams are its data and its feeds' results; it lists no
+  # A canvas's streams are its data and its feeds' results; it lists no
   # streams of its own.
   defp desktop_streams(nil, streams, _listed?), do: {:ok, streams}
 
   defp desktop_streams(%Desktop{}, _streams, true),
     do:
       refuse(
-        "a tincture.desktop lists no tincture.streams: its data and feeds are the streams it reads"
+        "a tincture.canvas lists no tincture.streams: its data and feeds are the streams it reads"
       )
 
   defp desktop_streams(%Desktop{data: data, feeds: feeds}, [], false),
@@ -648,13 +647,13 @@ defmodule Prima.Manifest.Tincture do
 
     cond do
       length(list) > @max_desktop_names ->
-        refuse("tincture.desktop.#{key} names at most #{@max_desktop_names}")
+        refuse("tincture.canvas.#{key} names at most #{@max_desktop_names}")
 
       match?({:refused, _}, refused) ->
-        refuse("tincture.desktop.#{key} entries are each #{noun}, got #{show(elem(refused, 1))}")
+        refuse("tincture.canvas.#{key} entries are each #{noun}, got #{show(elem(refused, 1))}")
 
       Enum.uniq(list) != list ->
-        refuse("tincture.desktop.#{key} names each once")
+        refuse("tincture.canvas.#{key} names each once")
 
       true ->
         {:ok, list}
@@ -662,27 +661,27 @@ defmodule Prima.Manifest.Tincture do
   end
 
   defp desktop_names(_other, key, _grammar),
-    do: refuse("tincture.desktop.#{key} must be a list of names")
+    do: refuse("tincture.canvas.#{key} must be a list of names")
 
-  # ---- desktop.controls ------------------------------------------------------
+  # ---- canvas.controls -------------------------------------------------------
 
   defp controls(nil), do: {:ok, []}
 
   defp controls(list) when is_list(list) do
     if length(list) > @max_controls do
-      refuse("tincture.desktop.controls declares at most #{@max_controls} controls")
+      refuse("tincture.canvas.controls declares at most #{@max_controls} controls")
     else
       with {:ok, controls} <- collect(list, &control/1) do
         ids = Enum.map(controls, & &1.id)
 
         if Enum.uniq(ids) == ids,
           do: {:ok, controls},
-          else: refuse("tincture.desktop.controls declares each id once")
+          else: refuse("tincture.canvas.controls declares each id once")
       end
     end
   end
 
-  defp controls(_other), do: refuse("tincture.desktop.controls must be a list of objects")
+  defp controls(_other), do: refuse("tincture.canvas.controls must be a list of objects")
 
   defp control(%{} = control) do
     id = Map.get(control, "id")
@@ -693,29 +692,29 @@ defmodule Prima.Manifest.Tincture do
     cond do
       not (is_binary(id) and Regex.match?(@control_id, id)) ->
         refuse(
-          "a tincture.desktop.controls entry's id must be an identifier " <>
+          "a tincture.canvas.controls entry's id must be an identifier " <>
             "(lowercase letters, digits, _ and -), got #{show(id)}"
         )
 
       (extra = extra_keys(control, @control_keys)) != [] ->
         refuse(
-          "tincture.desktop.controls #{id} declares unknown key(s): #{Enum.join(extra, ", ")}"
+          "tincture.canvas.controls #{id} declares unknown key(s): #{Enum.join(extra, ", ")}"
         )
 
       not label?(label) ->
         refuse(
-          "tincture.desktop.controls #{id}: the label is text of 1 to #{@max_label_points} " <>
+          "tincture.canvas.controls #{id}: the label is text of 1 to #{@max_label_points} " <>
             "code points with no control character"
         )
 
       not operation_name?(operation) ->
         refuse(
-          "tincture.desktop.controls #{id}: the operation must be an operation name " <>
+          "tincture.canvas.controls #{id}: the operation must be an operation name " <>
             "(tool.action), got #{show(operation)}"
         )
 
       not (is_map(args) and not is_struct(args)) ->
-        refuse("tincture.desktop.controls #{id}: args must be an object")
+        refuse("tincture.canvas.controls #{id}: args must be an object")
 
       true ->
         with {:ok, pick} <- pick(Map.get(control, "pick"), id) do
@@ -724,7 +723,7 @@ defmodule Prima.Manifest.Tincture do
     end
   end
 
-  defp control(_other), do: refuse("a tincture.desktop.controls entry must be an object")
+  defp control(_other), do: refuse("a tincture.canvas.controls entry must be an object")
 
   defp label?(label) do
     is_binary(label) and String.valid?(label) and code_points(label) in 1..@max_label_points and
@@ -738,7 +737,7 @@ defmodule Prima.Manifest.Tincture do
     subject = Map.get(pick, "subject")
     field = Map.get(pick, "field")
     arg = Map.get(pick, "arg")
-    where = "tincture.desktop.controls #{id}: the pick"
+    where = "tincture.canvas.controls #{id}: the pick"
 
     cond do
       (extra = extra_keys(pick, @pick_keys)) != [] ->
@@ -765,32 +764,32 @@ defmodule Prima.Manifest.Tincture do
   end
 
   defp pick(_other, id),
-    do: refuse("tincture.desktop.controls #{id}: the pick must be an object")
+    do: refuse("tincture.canvas.controls #{id}: the pick must be an object")
 
-  # ---- desktop.prefs ---------------------------------------------------------
+  # ---- canvas.prefs ----------------------------------------------------------
 
   defp prefs(nil), do: {:ok, %{widgets: %{}, desktop: %{}}}
 
   defp prefs(%{} = prefs) do
-    with :ok <- no_extra_keys(prefs, @prefs_keys, "tincture.desktop.prefs"),
+    with :ok <- no_extra_keys(prefs, @prefs_keys, "tincture.canvas.prefs"),
          {:ok, widgets} <- widgets(Map.get(prefs, "widgets")),
-         {:ok, desktop} <- section(Map.get(prefs, "desktop"), "tincture.desktop.prefs.desktop") do
+         {:ok, desktop} <- section(Map.get(prefs, "canvas"), "tincture.canvas.prefs.canvas") do
       {:ok, %{widgets: widgets, desktop: desktop}}
     end
   end
 
-  defp prefs(_other), do: refuse("tincture.desktop.prefs must be an object")
+  defp prefs(_other), do: refuse("tincture.canvas.prefs must be an object")
 
   defp widgets(nil), do: {:ok, %{}}
 
   defp widgets(%{} = widgets) when not is_struct(widgets) do
     cond do
       map_size(widgets) > @max_widgets ->
-        refuse("tincture.desktop.prefs.widgets names at most #{@max_widgets} widgets")
+        refuse("tincture.canvas.prefs.widgets names at most #{@max_widgets} widgets")
 
       bad = widgets |> Map.keys() |> Enum.sort() |> Enum.find(&(not widget_id?(&1))) ->
         refuse(
-          "tincture.desktop.prefs.widgets: a widget id is an identifier " <>
+          "tincture.canvas.prefs.widgets: a widget id is an identifier " <>
             "(lowercase letters, digits, _ and -), got #{show(bad)}"
         )
 
@@ -805,10 +804,10 @@ defmodule Prima.Manifest.Tincture do
     end
   end
 
-  defp widgets(_other), do: refuse("tincture.desktop.prefs.widgets must be an object")
+  defp widgets(_other), do: refuse("tincture.canvas.prefs.widgets must be an object")
 
   defp widget(id, %{} = widget) when not is_struct(widget) do
-    where = "tincture.desktop.prefs.widgets.#{id}"
+    where = "tincture.canvas.prefs.widgets.#{id}"
 
     with :ok <- no_extra_keys(widget, @widget_keys, where),
          {:ok, fields} <- section(widget, where),
@@ -818,7 +817,7 @@ defmodule Prima.Manifest.Tincture do
   end
 
   defp widget(id, _other),
-    do: refuse("tincture.desktop.prefs.widgets.#{id} must be an object")
+    do: refuse("tincture.canvas.prefs.widgets.#{id} must be an object")
 
   defp no_fixed_fields(fields, where) do
     case Enum.filter(@widget_fixed_fields, &Map.has_key?(fields, &1)) do
@@ -919,7 +918,7 @@ defmodule Prima.Manifest.Tincture do
 
   defp widget_id?(value), do: is_binary(value) and Regex.match?(@control_id, value)
 
-  # ---- desktop.chrome --------------------------------------------------------
+  # ---- canvas.chrome ---------------------------------------------------------
 
   defp chrome(nil), do: {:ok, nil}
 
@@ -929,13 +928,13 @@ defmodule Prima.Manifest.Tincture do
        do: {:ok, path},
        else:
          refuse(
-           "tincture.desktop.chrome must be the relative path of a #{@chrome_extension} " <>
+           "tincture.canvas.chrome must be the relative path of a #{@chrome_extension} " <>
              "file in the version, got #{show(path)}"
          )
   end
 
   defp chrome(other),
-    do: refuse("tincture.desktop.chrome must be a relative path, got #{show(other)}")
+    do: refuse("tincture.canvas.chrome must be a relative path, got #{show(other)}")
 
   # ---- helpers ---------------------------------------------------------------
 

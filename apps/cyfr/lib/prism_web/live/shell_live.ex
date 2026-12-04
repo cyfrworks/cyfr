@@ -113,9 +113,9 @@ defmodule PrismWeb.ShellLive do
 
   ## The chooser of desktops
 
-  The shell's key `desktops` opens the chooser over the canvas: from the
-  shelf's Desktops button, from a desktop's `settings`, and from a desktop
-  address with `?shell=desktops` (the palette's desktops), which the
+  The shell's key `canvases` opens the chooser over the canvas: from the
+  shelf's Desktops button, from a canvas's `settings`, and from the shell's
+  address with `?shell=canvases` (the palette's canvases), which the
   shell's hook hands here as `shell_key`. It lists every installed desktop
   as the registry lists it when it opens, with its tagline and its first
   preview. A desktop chosen that another canvas of the layout runs is
@@ -762,12 +762,12 @@ defmodule PrismWeb.ShellLive do
   def handle_event("switch_canvas", params, socket) when is_map(params),
     do: {:noreply, switch_canvas(socket, switch_target(socket.assigns, params))}
 
-  # The chooser of desktops, opened by its key from the shelf or from a
-  # desktop address (`?shell=desktops`, the palette's), as a desktop's
+  # The chooser of desktops, opened by its key from the shelf or from the
+  # shell's address (`?shell=canvases`, the palette's), as a canvas's
   # `settings` opens it; and the person's threads, by the key `threads`
   # from a desktop address (`?shell=threads&ref=<id>`, the palette's), as
   # the `settings` of `threads` opens them.
-  def handle_event("shell_key", %{"key" => "desktops"}, socket),
+  def handle_event("shell_key", %{"key" => "canvases"}, socket),
     do: {:noreply, open_chooser(socket)}
 
   def handle_event("shell_key", %{"key" => "threads"} = params, socket),
@@ -1642,7 +1642,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   # The shell's chooser of desktops, over the canvas.
-  defp settings(socket, "desktops", _ref), do: open_chooser(socket)
+  defp settings(socket, "canvases", _ref), do: open_chooser(socket)
 
   # The person's threads: without a `ref` Aqua's panel on All threads;
   # with one, a shared thread the person sits in opens in the chat, read
@@ -3756,7 +3756,7 @@ defmodule PrismWeb.ShellLive do
           id="shelf-desktops"
           type="button"
           phx-click="shell_key"
-          phx-value-key="desktops"
+          phx-value-key="canvases"
           class="shelf-end-button"
           aria-label="Desktops"
           title="Desktops"

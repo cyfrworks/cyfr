@@ -295,7 +295,7 @@ defmodule Emissary.Web.FrameSocketTest do
       "name" => name,
       "version" => @version,
       "publisher" => "local",
-      "tincture" => %{"entry" => "index.html", "desktop" => desktop}
+      "tincture" => %{"entry" => "index.html", "canvas" => desktop}
     })
   end
 

@@ -99,7 +99,7 @@ defmodule PrismWeb.CanvasLiveTest do
       name,
       %{
         "entry" => "index.html",
-        "desktop" => %{}
+        "canvas" => %{}
       },
       [{"index.html", "<html><head></head><body>canvas</body></html>"}]
     )

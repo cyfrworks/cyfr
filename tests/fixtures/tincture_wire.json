@@ -1578,7 +1578,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -1870,7 +1870,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -1903,7 +1903,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -1962,7 +1962,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -2000,7 +2000,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2034,7 +2034,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2068,7 +2068,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2102,7 +2102,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2136,7 +2136,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2169,7 +2169,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2209,7 +2209,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2247,7 +2247,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2286,7 +2286,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2325,7 +2325,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2372,7 +2372,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2667,7 +2667,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2704,7 +2704,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2739,7 +2739,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2773,7 +2773,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -2833,7 +2833,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 }
@@ -2894,7 +2894,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -2956,7 +2956,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3062,7 +3062,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3125,7 +3125,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3187,7 +3187,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3249,7 +3249,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3311,7 +3311,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3373,7 +3373,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3435,7 +3435,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3497,7 +3497,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3559,7 +3559,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3620,7 +3620,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3681,7 +3681,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3744,7 +3744,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3806,7 +3806,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3868,7 +3868,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -3930,7 +3930,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -4034,7 +4034,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -4327,7 +4327,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -4361,7 +4361,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -4421,7 +4421,7 @@
                       "on": false
                     }
                   },
-                  "desktop": {
+                  "canvas": {
                     "compact": false
                   }
                 },
@@ -4617,7 +4617,7 @@
                     "on": false
                   }
                 },
-                "desktop": {
+                "canvas": {
                   "compact": false
                 }
               },
@@ -4635,7 +4635,7 @@
               "outcome": "stale",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": 7
             }
@@ -4652,7 +4652,7 @@
               "reason": "invalid_argument",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": 0
             }
@@ -4668,7 +4668,7 @@
               "outcome": "cancelled",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": 0
             }
@@ -4698,7 +4698,7 @@
               "reason": "too_soon",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": 0
             }
@@ -4988,7 +4988,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5023,7 +5023,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5058,7 +5058,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5093,7 +5093,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5127,7 +5127,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5168,7 +5168,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5207,7 +5207,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5247,7 +5247,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5287,7 +5287,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5335,7 +5335,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5631,7 +5631,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -5669,7 +5669,7 @@
               "prefs": {
                 "document": {
                   "widgets": {},
-                  "desktop": {}
+                  "canvas": {}
                 },
                 "revision": 0
               },
@@ -6445,7 +6445,7 @@
               "outcome": "saved",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": -1,
               "call": 9
@@ -6476,7 +6476,7 @@
               "outcome": "refused",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": 1,
               "call": 9
@@ -6543,7 +6543,7 @@
               "outcome": "saved",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": 1
             }
@@ -6575,7 +6575,7 @@
               "reason": "too_soon",
               "document": {
                 "widgets": {},
-                "desktop": {}
+                "canvas": {}
               },
               "revision": 1
             }

@@ -38,7 +38,7 @@ defmodule Emissary.Web.TinctureDataController do
   call document (`Prima.Call`); an action through the gate under the
   frame's context.
 
-  A canvas (a tincture that declares the `tincture.desktop` block) invokes
+  A canvas (a tincture that declares the `tincture.canvas` block) invokes
   no reagent and runs no operation, whatever its declaration names:
   these routes refuse its frame's credential `forbidden`
   (`canvas_path_required`). It reads its streams over its own stream

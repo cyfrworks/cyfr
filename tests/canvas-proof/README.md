@@ -87,7 +87,7 @@ token, answers `answer-N.json`.
 
 ## The tinctures and the canvases
 
-- **The shipped canvas** `t:local.canvas` (0.7.0, `SHIPPED_CANVAS` in
+- **The shipped canvas** `t:local.canvas` (0.8.0, `SHIPPED_CANVAS` in
   `proof.mjs`), the layout's first canvas, placed under the id `start`:
   its React page draws the day in one sentence, what needs attention
   grouped by cause, the recent runs, a launcher for each installed
@@ -148,7 +148,7 @@ received is read once it has handled the verbs the click sent.
 
 | step | what holds, and how it is seen |
 |---|---|
-| `two_canvases` | the switcher lists the shipped canvas (`start`) and a written one (`markets`); the shipped canvas's working version (0.7.0) is shown live drawing its launchers, and the written one is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
+| `two_canvases` | the switcher lists the shipped canvas (`start`) and a written one (`markets`); the shipped canvas's working version (0.8.0) is shown live drawing its launchers, and the written one is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
 | `attention_moves` | the shipped canvas, its runs stream answered with three failures a grant fixes and one unrelated failure, moves Needs attention to the other column when a window is reported over it, and Recent runs, Tinctures and Schedules stand exactly where they stood; in the hand every section stands in one column |
 | `switch` | the shelf's switcher, `Ctrl+Alt+1` (from markets, whose window on the desk is the active tincture, which the arrows would tile), `Ctrl+Alt+ArrowLeft` and `Ctrl+Alt+ArrowRight` (at `start`, which has no active tincture), and a swipe each way along the shelf (a touch swipe in the hand, a pointer drag on the desk) each move the shown canvas, resuming the frame a canvas held; the canvas left is frozen and inert; leftward at the first canvas does nothing, so nothing wraps |
 | `written_canvas` | a canvas written with `canvas.write` at 0.1.0 is validated in its own frame (ending on `ready`), activated (working 0.1.0, nothing failed) and opened live at that version, drawing its version |

@@ -96,7 +96,7 @@ defmodule Compendium.CanvasTest do
             "args" => %{"schedule_id" => "sch_1"}
           }
         ],
-        "prefs" => %{"desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}},
+        "prefs" => %{"canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}},
         "chrome" => "chrome.css"
       }
 
@@ -107,7 +107,7 @@ defmodule Compendium.CanvasTest do
 
       {manifest, written} = Map.pop!(version_files!(ctx, "0.1.0"), "cyfr-manifest.json")
       assert written == files
-      assert Jason.decode!(manifest)["tincture"]["desktop"] == block
+      assert Jason.decode!(manifest)["tincture"]["canvas"] == block
     end
 
     test "writes a vanilla version whole in one commit and registers it, and activates nothing",
@@ -129,7 +129,7 @@ defmodule Compendium.CanvasTest do
                "version" => "0.1.0",
                "tincture" => %{
                  "entry" => "index.html",
-                 "desktop" => %{"data" => data}
+                 "canvas" => %{"data" => data}
                }
              }
 
@@ -209,21 +209,21 @@ defmodule Compendium.CanvasTest do
         {write_args(files: Map.put(@files, "LICENSE", "x")), "LICENSE"},
         {write_args(files: Map.put(@files, "cyfr-manifest.json", "{}")), "manifest"},
         {write_args(files: Map.put(@files, "data/cyfr-manifest.json", "{}")), "manifest"},
-        {write_args(data: "runs.changes"), "tincture.desktop.data"},
-        {write_args(data: [7]), "tincture.desktop.data"},
+        {write_args(data: "runs.changes"), "tincture.canvas.data"},
+        {write_args(data: [7]), "tincture.canvas.data"},
         {write_args(data: ["vault.entries"]), "vault.entries"},
         {write_args(data: ["mcp_servers.changes"]), "mcp_servers.changes"},
-        {write_args(feeds: ["BTC"]), "tincture.desktop.feeds"},
+        {write_args(feeds: ["BTC"]), "tincture.canvas.feeds"},
         {write_args(controls: [%{"id" => "c1", "label" => "Go", "operation" => "settings.set"}]),
-         "tincture.desktop.controls c1 runs settings.set, which is an administrator's"},
+         "tincture.canvas.controls c1 runs settings.set, which is an administrator's"},
         {write_args(
            prefs: %{"widgets" => %{"w" => %{"fields" => %{"on" => %{"type" => "boolean"}}}}}
          ), "every widget carries already"},
-        {write_args(chrome: "chrome.css"), "tincture.desktop.chrome chrome.css is not among"},
+        {write_args(chrome: "chrome.css"), "tincture.canvas.chrome chrome.css is not among"},
         {write_args(
            files: Map.put(@files, "chrome.css", ":root { color: red; }"),
            chrome: "chrome.css"
-         ), "tincture.desktop.chrome chrome.css line 1"}
+         ), "tincture.canvas.chrome chrome.css line 1"}
       ]
 
       unsafe =
@@ -243,7 +243,7 @@ defmodule Compendium.CanvasTest do
       assert {:error, {:invalid_argument, sentence}} =
                Canvas.write(ctx, write_args(data: ["mcp_servers.changes"]))
 
-      assert sentence =~ "mcp_servers.changes, which a desktop cannot read"
+      assert sentence =~ "mcp_servers.changes, which a canvas cannot read"
 
       assert {:error, {:invalid_argument, _}} =
                Canvas.write(ctx, Map.delete(write_args(), "files"))
@@ -408,7 +408,7 @@ defmodule Compendium.CanvasTest do
       assert Jason.decode!(manifest)["tincture"] == %{
                "entry" => "dist/index.html",
                "build" => %{"tool" => "vite"},
-               "desktop" => %{"data" => data}
+               "canvas" => %{"data" => data}
              }
 
       assert commits!(ctx, "0.1.0") == [nil]
@@ -974,7 +974,7 @@ defmodule Compendium.CanvasTest do
     test "answers the document and its revision, the empty one for a canvas installed without " <>
            "one, and not_found for a name with no installed canvas",
          %{ctx: ctx} do
-      install!(ctx, "weather", "1.0.0", %{"desktop" => %{}, "entry" => "index.html"})
+      install!(ctx, "weather", "1.0.0", %{"canvas" => %{}, "entry" => "index.html"})
 
       assert {:ok, %{canvas: "weather", document: document, revision: 0}} =
                Canvas.versions(ctx, "weather")
@@ -1232,7 +1232,7 @@ defmodule Compendium.CanvasTest do
       "version" => version,
       "tincture" => %{
         "entry" => "index.html",
-        "desktop" => %{}
+        "canvas" => %{}
       }
     }
   end
@@ -1241,7 +1241,7 @@ defmodule Compendium.CanvasTest do
   # `tincture` as its manifest's block.
   defp install!(ctx, name, version, tincture) do
     files =
-      if Map.has_key?(tincture, "desktop"),
+      if Map.has_key?(tincture, "canvas"),
         do: [{"index.html", "<html><head></head><body>installed</body></html>"}],
         else: [{"index.html", "<html></html>"}]
 

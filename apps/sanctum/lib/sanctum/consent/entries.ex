@@ -11,7 +11,7 @@ defmodule Sanctum.Consent.Entries do
   resolves to, the verified graph and its digest, the registry row a ref
   names, the athanor's enabled agents, what the install media ships at
   a row's path, the newer version it ships of a row's entry, and
-  whether a tincture's declaration reads as a desktop or an app under the
+  whether a tincture's declaration reads as a canvas or an app under the
   frame's rules. None of that is identity's to know, and all of it
   lives in the Compendium — so the contract is written here, in the
   domain that depends on it, and the Compendium implements it
@@ -141,7 +141,7 @@ defmodule Sanctum.Consent.Entries do
 
   @doc """
   What a tincture row's declaration is under the frame's rules:
-  `{:ok, :desktop}` for one that declares the desktop block, `{:ok, :app}`
+  `{:ok, :desktop}` for one that declares the canvas block, `{:ok, :app}`
   for any other, or `{:error, :refused}` when those rules refuse the
   declaration. The rules are the Compendium's, so consent asks for
   this verdict rather than reading the raw manifest.

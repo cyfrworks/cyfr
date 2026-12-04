@@ -104,7 +104,7 @@ const FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/
 // tincture. The rest is the server's to read (`Prima.EntryRef`).
 const ENTRY_REF = /^(r|t):\S+$/
 const MAX_TITLE = 120
-// A desktop control's or widget's id (`Prima.TinctureWire.control?/1`).
+// A canvas control's or widget's id (`Prima.TinctureWire.control?/1`).
 const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
 // A page's key, as Prism names its pages (`Prima.TinctureWire.page?/1`).
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
@@ -553,9 +553,9 @@ export const ANSWER_VERBS = Object.freeze([...new Set(Object.values(ANSWER_OF).f
 export const APP_ANSWERS = Object.freeze([...new Set([...ANSWER_OF.open, ...ANSWER_OF.request])])
 
 // What a page hears through `cyfr.on`: on a canvas what the shell tells
-// it and `desktop`, its preferences, appearance and person; on another
+// it and `canvas`, its preferences, appearance and person; on another
 // tincture, `subject`, what it was opened on again.
-export const CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "desktop", "subject"])
+export const CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "canvas", "subject"])
 
 const POSTURES = ["desk", "hand"]
 const SHELL_STATES = ["live", "frozen"]
@@ -639,7 +639,7 @@ const CANVAS_KEYS = ["mode", "data_path", "streams", "prefs", "appearance", "per
 
 // A canvas block, as the handshake reply carries it and the `canvas`
 // message's args are: the open's mode, its frame's data path, the
-// version's declared streams, and the desktop's preferences, appearance
+// version's declared streams, and the canvas's preferences, appearance
 // and person.
 function canvasError(block, frame) {
   if (!isObject(block) || !sameKeys(block, CANVAS_KEYS)) {
