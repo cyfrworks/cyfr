@@ -618,8 +618,9 @@ defmodule Sanctum.ProvisioningTest do
            [fn -> %{walks: 0, fail_at: nil, away: false} end, [name: ListingFails]]}
       })
 
+      real = Sanctum.Consent.Entries.impl!()
+      on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
       Sanctum.Consent.Entries.install!(ListingFails)
-      on_exit(fn -> Sanctum.Consent.Entries.install!(Compendium.ConsentFacts) end)
       :ok
     end
 
@@ -674,6 +675,32 @@ defmodule Sanctum.ProvisioningTest do
     test "in the fill's second walk fails the fill at bootstrap, not settling it ready",
          %{bundle_dir: bundle_dir} do
       fill_failed!(2, bundle_dir, true)
+    end
+
+    # A boot's sync is a heal: the athanor stays as it was and the boot goes
+    # on, and the log names the athanor whose walk could not list its
+    # entries.
+    test "in a boot's seed sync leaves the boot whole and names the athanor in the log",
+         %{bundle_dir: bundle_dir} do
+      write_bundle!(bundle_dir)
+      n = System.unique_integer([:positive])
+      ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|sync-#{n}"}
+      athanor = unfilled!(ctx.user_id, "Sync #{n}")
+      in_athanor = %{ctx | athanor_id: athanor.id}
+      {:ok, filled} = Provisioning.provision(instance(), athanor, in_athanor)
+      ListingFails.fail_at(ListingFails.walks() + 1)
+
+      {synced, log} = with_log(fn -> Filler.sync_seeds(instance()) end)
+
+      ListingFails.back!()
+      assert synced == :ok
+
+      assert log =~
+               "[Provisioning] #{athanor.id}: baseline consents not walked: " <>
+                 "{:entry_facts, :database_error}; the next sync tries again"
+
+      assert {:ok, %{provisioned_at: provisioned_at}} = Athanors.get(instance(), athanor.id)
+      assert provisioned_at == filled.provisioned_at
     end
 
     test "in an install refuses it, and an install once the listing answers mints its consent",
@@ -2166,7 +2193,7 @@ defmodule Sanctum.ProvisioningTest.ListingFails do
 
   @impl true
   def agent_rows(ctx) do
-    if walk?() and Process.whereis(__MODULE__) do
+    if Process.whereis(__MODULE__) do
       away? =
         Agent.get_and_update(__MODULE__, fn %{walks: walks, fail_at: fail_at} = state ->
           {walks + 1 == fail_at, %{state | walks: walks + 1, away: walks + 1 == fail_at}}
@@ -2197,9 +2224,4 @@ defmodule Sanctum.ProvisioningTest.ListingFails do
   # in a process of its own.
   defp ddl!(sql),
     do: Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn -> Arca.Repo.query!(sql) end)
-
-  defp walk? do
-    {:current_stacktrace, frames} = Process.info(self(), :current_stacktrace)
-    Enum.any?(frames, &match?({Sanctum.Consent.Bootstrap, _, _, _}, &1))
-  end
 end

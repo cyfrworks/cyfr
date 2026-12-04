@@ -609,13 +609,20 @@ defmodule Compendium.Provisioning do
             "[#{Enum.join(minted, ", ")}], re-minted for [#{Enum.join(revised, ", ")}]"
         )
 
-      # A sync is a heal, not an attempt: a source the walk could not mint
-      # leaves the athanor as it found it and is said out loud, where the
-      # fill would record it on the row and stop.
+      # A sync is a heal, not an attempt: a source the walk could not mint,
+      # or a walk that could not read what the athanor holds, leaves the
+      # athanor as it found it and is said out loud, where the fill would
+      # record it on the row and stop.
       {:unminted, unminted} ->
         Logger.warning(
           "[Provisioning] #{athanor_id}: baseline consents not minted for " <>
             "#{inspect(Enum.map(unminted, &elem(&1, 0)))}; the next sync tries again"
+        )
+
+      {:error, {:entry_facts, _} = reason} ->
+        Logger.warning(
+          "[Provisioning] #{athanor_id}: baseline consents not walked: " <>
+            "#{inspect(reason)}; the next sync tries again"
         )
 
       _nothing_new ->
