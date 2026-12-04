@@ -420,6 +420,8 @@ func TestATunnelKeyIsRead(t *testing.T) {
 func TestAHostingMachineReadsNoTunnelKey(t *testing.T) {
 	h := newHome(t)
 	hosting := strings.Replace(h.env(), linkLine, "", 1) + "CYFR_ENTERPRISE=on\nCYFR_TRUSTED_PROXY_HOPS=1\n"
+	// Each change below names its line whole: .env.example's commented
+	// example of the setting holds the same text.
 	writeFile(t, filepath.Join(h.dir, ".env"), []byte(hosting))
 	if head, err := h.e.Head(); err != nil || head.Browser != BrowserNone {
 		t.Fatalf("the head answered %+v, %v", head, err)
@@ -436,8 +438,8 @@ func TestAHostingMachineReadsNoTunnelKey(t *testing.T) {
 	}
 
 	for _, c := range []struct{ name, env string }{
-		{"ordinary", strings.Replace(hosting, "CYFR_ENTERPRISE=on\n", "", 1) + linkLine},
-		{"ordinary, the setting blank", strings.Replace(hosting, "CYFR_ENTERPRISE=on\n", "CYFR_ENTERPRISE=\n", 1) + linkLine},
+		{"ordinary", strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\n", 1) + linkLine},
+		{"ordinary, the setting blank", strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\nCYFR_ENTERPRISE=\n", 1) + linkLine},
 	} {
 		writeFile(t, filepath.Join(h.dir, ".env"), []byte(c.env))
 		if _, err := h.e.Preview(bg, Target{Browser: BrowserProxy}, ""); refusalCode(err) != "access_domain_host_invalid" {
@@ -445,7 +447,7 @@ func TestAHostingMachineReadsNoTunnelKey(t *testing.T) {
 		}
 	}
 
-	writeFile(t, filepath.Join(h.dir, ".env"), []byte(strings.Replace(hosting, "CYFR_ENTERPRISE=on", "CYFR_ENTERPRISE=yes", 1)))
+	writeFile(t, filepath.Join(h.dir, ".env"), []byte(strings.Replace(hosting, "\nCYFR_ENTERPRISE=on\n", "\nCYFR_ENTERPRISE=yes\n", 1)))
 	if _, err := h.e.Head(); err == nil || !strings.Contains(err.Error(), "CYFR_ENTERPRISE") {
 		t.Errorf("an unknown setting's head answered %v", err)
 	}
