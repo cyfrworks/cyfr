@@ -43,6 +43,7 @@ defmodule CyfrWeb.IngressInstanceTest do
     @impl true
     def acquire(%Cyfr.Instances.Route{}), do: {:error, :unknown}
   end
+
   @browser "cyfr.example.com"
 
   defmodule Socket do

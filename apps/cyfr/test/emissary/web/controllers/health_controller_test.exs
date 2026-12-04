@@ -20,7 +20,9 @@ defmodule Emissary.Web.HealthControllerTest do
     def ready?, do: false
 
     @impl true
-    def acquire(%Cyfr.Instances.Route{entry: :loopback}), do: {:ok, Arca.Test.SuiteBoot.instance()}
+    def acquire(%Cyfr.Instances.Route{entry: :loopback}),
+      do: {:ok, Arca.Test.SuiteBoot.instance()}
+
     def acquire(%Cyfr.Instances.Route{}), do: {:error, :unknown}
   end
 
