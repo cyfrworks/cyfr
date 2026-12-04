@@ -3976,11 +3976,173 @@ defmodule Aqua.CrewTest do
       assert Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["card"]) == [menu, plan]
     end
 
+    test "two CYFRs: a wake delivers its own CYFR's batch alone; one set before its CYFR closed " <>
+           "and opened again delivers nothing, and the batch lands once by the wake the " <>
+           "reopening's drain sets",
+         %{ctx: ctx} do
+      a = Instances.a()
+      {description, folder} = Instances.description(:c)
+      on_exit(fn -> Instances.close!(description.id, folder) end)
+      {:ok, c} = Cyfr.Instances.open(description)
+      :ok = Arca.Test.SuiteBoot.seed!(c)
+      cctx = person!(c, ctx)
+
+      # One person, athanor and thread under the same ids in both CYFRs.
+      today = today!(ctx)
+      :ok = daily!(cctx, today)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+
+      [%{id: plan}, %{id: list}] =
+        cards!(cctx, today, [%{"title" => "Plan"}, %{"title" => "List"}])
+
+      # Its wakes an hour off, so the test fires each, in the order it
+      # chooses, as its timer would.
+      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
+
+      crew =
+        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 3600},
+          id: :canvas_crew
+        )
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      sent!(cctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
+      woken!(crew, {a, ctx.athanor_id})
+      woken!(crew, {c, cctx.athanor_id})
+
+      # Both batches quiet, C's wake fires: C's is delivered there, and
+      # A's thread of the same id holds no message and its batch waits.
+      :ok = aged!(ctx, today, 7200)
+      :ok = Arca.Instance.bind(c, fn -> aged!(cctx, today, 7200) end)
+      send(crew, {:batch_due, c, cctx.athanor_id})
+      wait_until(fn -> told(cctx, today) != [] end, 30_000, "C's canvas message")
+      assert [first] = told(cctx, today)
+      assert Enum.map(Tape.payload(first)["card_send"]["acts"], & &1["card"]) == [plan]
+      assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
+
+      # A send in C not yet quiet, its wake set under C's opening; C closed
+      # and opened again under a new activation, whose drain sets its own.
+      sent!(cctx, "daily", [%{"card" => list, "act" => "dismiss"}])
+      woken!(crew, {c, cctx.athanor_id})
+      :ok = Instances.close!(c.id)
+      {:ok, again} = Cyfr.Instances.open(description)
+      woken!(crew, {again, cctx.athanor_id})
+      actx = %{cctx | instance: again}
+      :ok = Arca.Instance.bind(again, fn -> aged!(actx, today, 7200) end)
+
+      # The wake of the closed opening fires, the batch quiet: nothing.
+      send(crew, {:batch_due, c, cctx.athanor_id})
+      :sys.get_state(crew)
+      assert {length(told(actx, today)), length(waiting(actx, today))} == {1, 1}
+
+      # The reopening's wake: the batch, once.
+      send(crew, {:batch_due, again, cctx.athanor_id})
+      wait_until(fn -> length(told(actx, today)) == 2 end, 30_000, "the reopening's message")
+      first_id = first.id
+      assert [%{id: ^first_id}, second] = told(actx, today)
+      assert Enum.map(Tape.payload(second)["card_send"]["acts"], & &1["card"]) == [list]
+
+      assert waiting(actx, today) == []
+      assert Arca.Instance.bind(again, fn -> receipts(actx, today) end) == ["applied", "applied"]
+
+      # A's batch, by its own wake.
+      send(crew, {:batch_due, a, ctx.athanor_id})
+      wait_until(fn -> told(ctx, today) != [] end, 30_000, "A's canvas message")
+      assert [mine] = told(ctx, today)
+      assert Enum.map(Tape.payload(mine)["card_send"]["acts"], & &1["card"]) == [menu]
+    end
+
+    test "a canvas's act is carried to no model: Aqua's request holds its message once and " <>
+           "no act row",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+
+      sent!(ctx, "daily", [
+        %{"card" => menu, "act" => "change", "set" => %{"title" => "Soup at noon"}}
+      ])
+
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+      await_status(ctx, message.turn_id, "completed")
+
+      [chat] = ScriptedWorker.calls() |> Enum.filter(&(&1.input["function"] == @chat))
+      holding = Enum.filter(texts(request_of(chat)["messages"]), &(&1 =~ "Soup at noon"))
+      assert [text] = holding
+      assert text =~ message.content
+    end
+
     # Today's daily thread, where a send through the daily binding lands.
     defp today!(ctx) do
       {:ok, today} = Aqua.Day.current(ctx)
       today
     end
+
+    # The person and athanor of `ctx` in `instance`, under the same ids,
+    # the person signed in there.
+    defp person!(instance, ctx) do
+      now = DateTime.utc_now()
+
+      {:ok, _person} =
+        Arca.Instance.bind(instance, fn ->
+          Arca.Test.People.mint(Prima.Actor.system(instance), %{
+            id: ctx.user_id,
+            prefs: "{}",
+            first_seen_at: now,
+            last_seen_at: now,
+            created_at: now,
+            updated_at: now
+          })
+        end)
+
+      Arca.Test.Actor.ensure_athanor_row(ctx.athanor_id,
+        instance: instance,
+        owner_user_id: ctx.user_id
+      )
+
+      :ok =
+        Arca.Athanors.set(Prima.Actor.in_athanor(instance, ctx.athanor_id),
+          provisioned_at: now,
+          updated_at: now
+        )
+
+      %{ctx | instance: instance}
+    end
+
+    # The daily thread of `like`'s day under its id, in the CYFR of `ctx`.
+    defp daily!(ctx, like) do
+      {:ok, _thread} =
+        Arca.Instance.bind(ctx.instance, fn ->
+          Arca.Repo.locking_transaction(fn ->
+            Threads.insert_thread!(actor(ctx), %{
+              id: like.id,
+              kind: "daily",
+              day: like.day,
+              title: like.title
+            })
+          end)
+        end)
+
+      {:ok, %{id: id}} = Aqua.Day.current(ctx)
+      ^id = like.id
+      :ok
+    end
+
+    # Every text part of a chat request's messages.
+    defp texts(%{"text" => text}) when is_binary(text), do: [text]
+    defp texts(map) when is_map(map), do: Enum.flat_map(Map.values(map), &texts/1)
+    defp texts(list) when is_list(list), do: Enum.flat_map(list, &texts/1)
+    defp texts(_other), do: []
+
+    # The consumer holds a wake under `key`, its CYFR's opening and athanor.
+    defp woken!(crew, key),
+      do:
+        wait_until(
+          fn -> Map.has_key?(:sys.get_state(crew).wakes, key) end,
+          30_000,
+          "the wake of #{inspect(elem(key, 0).id)}"
+        )
 
     # Aqua's cards in `thread`, put under a turn of its own that then ends.
     defp cards!(ctx, thread, entries) do

@@ -1689,6 +1689,71 @@ defmodule Aqua.ProgramTest do
       refute Enum.any?(said, &(&1 =~ "only on the card"))
     end
 
+    test "a canvas's acts reach a program as their one message in the reader's words, once, " <>
+           "in a fresh session's context and in what a resumed one missed, and never as rows",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      card = card!(ctx, thread)
+      acts = [canvas_act!(ctx, thread, card, "only on the row")]
+      canvas_message!(ctx, thread, acts)
+      turn = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+      history = untaken(ctx, "plan the weekend") <> "\n\n" <> Aqua.Reader.canvas_sent(acts)
+
+      assert post ==
+               with_facts(
+                 Map.put(posted(input, turn, "and now?"), "context", [
+                   %{"type" => "text", "text" => @opening <> history}
+                 ])
+               )
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      later = [canvas_act!(ctx, thread, card, "only on the later row")]
+      canvas_message!(ctx, thread, later)
+      asked = accept!(ctx, thread, row, "what happened?")
+      loop = run(ctx, asked)
+      post = resumed_to_post!(fake, row, "boot-two")
+      [handed] = inputs(ctx, asked)
+
+      assert post ==
+               posted(handed, asked, "what happened?")
+               |> Map.put("context", [
+                 %{"type" => "text", "text" => @missed <> Aqua.Reader.canvas_sent(later)}
+               ])
+               |> with_facts()
+
+      say(fake, row, accepted(handed))
+      say(fake, row, idle(asked, [handed.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "a canvas's act whose message is not yet written reaches a fresh program session as " <>
+           "nothing",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _act = canvas_act!(ctx, thread, card!(ctx, thread), "only on the row")
+      turn = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+
+      assert post ==
+               with_facts(
+                 Map.put(posted(input, turn, "and now?"), "context", [
+                   %{"type" => "text", "text" => @opening <> untaken(ctx, "plan the weekend")}
+                 ])
+               )
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
     test "a post the driver refused reads untaken to the next turn, on an API brain",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "book the table")
@@ -9491,6 +9556,76 @@ defmodule Aqua.ProgramTest do
     for %{"role" => "user", "content" => blocks} <- on_api!(ctx, thread),
         %{"text" => text} <- blocks,
         do: text
+  end
+
+  # A person's post whose turn ended before any model read it, as a
+  # context reads it.
+  defp untaken(ctx, text),
+    do:
+      "[#{Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)} posted this and it " <>
+        "was not taken: its turn ended before any model read it. Act on it only if they ask " <>
+        "again]\n" <> text
+
+  # A card on the thread, put by a turn of Aqua's own that was stopped
+  # before any model read its post, "plan the weekend": the card's first
+  # row's id and its key.
+  defp card!(ctx, thread) do
+    {:ok, %{turn: putting}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "plan the weekend"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id}
+      })
+
+    {:ok, [%{id: card, key: key}]} =
+      Arca.Cards.put(Sanctum.Context.actor(ctx), putting.id, %{
+        fence: putting.fence,
+        cards: [%{"title" => "Groceries"}]
+      })
+
+    stopped!(ctx, putting)
+    {card, key}
+  end
+
+  # A canvas's send of one change of `card`, its text set to `text`, which
+  # its act row holds (`Arca.Cards.send/3`): the act as the crew's message
+  # lists it (`Aqua.Crew`).
+  defp canvas_act!(ctx, thread, {card, key}, text) do
+    canvas = "t:alice.board:1.2.0"
+    act = %{"card" => card, "act" => "change", "set" => %{"text" => text}}
+
+    {:ok, %{rows: [_row]}} =
+      Arca.Cards.send(Sanctum.Context.actor(ctx), thread.id, %{
+        frame: thread.id,
+        canvas: canvas,
+        acts: [act],
+        person_id: ctx.user_id,
+        origin: :interactive
+      })
+
+    Map.merge(act, %{"key" => key, "title" => "Groceries", "canvas" => canvas})
+  end
+
+  # The crew's message of a canvas's `acts`, written as its delivery writes
+  # it (`Aqua.Crew`), whose turn was stopped before it ran.
+  defp canvas_message!(ctx, thread, acts) do
+    {:ok, %{turn: telling}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{
+          author: Prima.Author.system(),
+          sent_by: "person",
+          content: Aqua.Reader.canvas_sent(acts),
+          payload: %{"card_send" => %{"acts" => acts}}
+        },
+        turn: %{agent: "aqua", requested_by: ctx.user_id}
+      })
+
+    stopped!(ctx, telling)
+  end
+
+  # A turn stopped before it ran.
+  defp stopped!(ctx, turn) do
+    {:ok, current} = Tape.turn(ctx, turn.id)
+    {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
   end
 
   # A workspace thread opened from the daily thread `daily`, whose reports
