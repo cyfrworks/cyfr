@@ -145,59 +145,50 @@ defmodule Aqua.TwoCyfrsTest do
       assert_receive %SystemStatus{instance: %{id: ^a_id}, athanor_id: @athanor}, 5_000
     end
 
-    test "made after its close is gone at the next tick with no read started", %{
-      c: c,
-      opened: opened
-    } do
+    test "made after its close is never taken", %{c: c, opened: opened} do
       watch = start_supervised!(Aqua.Status)
       cctx = person!(opened)
       :ok = Instances.close!(c.id)
 
       # A refresh that read before the close and is heard after it.
       :ok = Aqua.Status.watch(cctx, told(cctx))
-      c_key = {c.id, @athanor}
-      assert Map.has_key?(:sys.get_state(watch).watched, c_key)
+      assert :sys.get_state(watch).watched == %{}
+      refute Bus.vault_entries(Context.actor(cctx)) in subscribed(watch)
+      refute Bus.entries(Context.actor(cctx)) in subscribed(watch)
+    end
 
+    test "closed with a read under way is gone at the next tick, its read with it", %{
+      c: c,
+      opened: opened
+    } do
+      watch = start_supervised!(Aqua.Status)
+      cctx = person!(opened)
+      :ok = Aqua.Status.watch(cctx, told(cctx))
+      :sys.get_state(watch)
+      held = hold_read!(watch, {c.id, @athanor})
+      held_ref = Process.monitor(held)
+
+      :ok = Instances.close!(c.id)
       send(watch, :tick)
       state = :sys.get_state(watch)
       assert state.watched == %{}
       assert state.reading == %{}
-      refute Bus.vault_entries(Context.actor(cctx)) in subscribed(watch)
+      assert_receive {:DOWN, ^held_ref, :process, ^held, _ended}, 5_000
     end
 
-    test "is replaced by a refresh from its next opening, and its read under way reaches no watch",
+    test "is replaced by a refresh from its next opening, and its read under way is ended",
          %{c: c, opened: opened} do
       watch = start_supervised!(Aqua.Status)
       old = person!(opened)
       :ok = Aqua.Status.watch(old, told(old))
       :sys.get_state(watch)
       c_key = {c.id, @athanor}
-
-      # A read of the old opening held under way, started as the watch
-      # starts one: its answer, a status of its own, waits for the test.
-      test = self()
-
-      stale =
-        SystemStatus.new(Context.actor(old), :changed, %{health: "stale", at: DateTime.utc_now()})
-
-      :sys.replace_state(watch, fn state ->
-        task =
-          Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn ->
-            send(test, {:held, self()})
-            receive do: (:release -> {:read, stale})
-          end)
-
-        timer = Process.send_after(self(), {:abandon, task.ref}, 60_000)
-        put_in(state.reading[c_key], %{task: {task.pid, task.ref}, timer: timer})
-      end)
-
-      assert_receive {:held, held}, 5_000
+      held = hold_read!(watch, c_key)
       held_ref = Process.monitor(held)
 
       :ok = Instances.close!(c.id)
       {:ok, again} = Cyfr.Instances.open(c)
       new = signed_in(again)
-      :ok = Bus.subscribe(Context.actor(new), Bus.system(Context.actor(new)))
       :ok = Aqua.Status.watch(new, told(new))
       state = :sys.get_state(watch)
 
@@ -205,13 +196,62 @@ defmodule Aqua.TwoCyfrsTest do
       refute Map.has_key?(state.reading, c_key)
       assert Enum.count(subscribed(watch), &(&1 == Bus.vault_entries(Context.actor(new)))) == 1
       assert Enum.count(subscribed(watch), &(&1 == Bus.entries(Context.actor(new)))) == 1
-
-      # The old read ended unheard: released, it tells nothing.
-      send(held, :release)
       assert_receive {:DOWN, ^held_ref, :process, ^held, _ended}, 5_000
-      :sys.get_state(watch)
-      refute_received %SystemStatus{health: "stale"}
     end
+
+    test "of its next opening is kept when a refresh of the closed one is heard after it", %{
+      c: c,
+      opened: opened
+    } do
+      watch = start_supervised!(Aqua.Status)
+      old = person!(opened)
+      :ok = Instances.close!(c.id)
+      {:ok, again} = Cyfr.Instances.open(c)
+      new = signed_in(again)
+      :ok = Aqua.Status.watch(new, told(new))
+      :sys.get_state(watch)
+
+      # The closed opening's refresh, heard late.
+      :ok = Aqua.Status.watch(old, told(old))
+      state = :sys.get_state(watch)
+
+      c_key = {c.id, @athanor}
+      assert [{^c_key, %{ctx: %Context{instance: ^again}}}] = Map.to_list(state.watched)
+      assert Enum.count(subscribed(watch), &(&1 == Bus.vault_entries(Context.actor(new)))) == 1
+      assert Enum.count(subscribed(watch), &(&1 == Bus.entries(Context.actor(new)))) == 1
+    end
+  end
+
+  # A read of `key`'s athanor held under way in the status watch, started
+  # as the watch starts one, answering only once released; answers the
+  # task. Its end is registered before it starts, so a failed assertion
+  # leaves no task behind.
+  defp hold_read!(watch, key) do
+    name = {__MODULE__, :held_read, make_ref()}
+
+    on_exit(fn ->
+      case :global.whereis_name(name) do
+        :undefined -> :ok
+        pid -> _ = Task.Supervisor.terminate_child(Aqua.TaskSupervisor, pid)
+      end
+    end)
+
+    test = self()
+
+    :sys.replace_state(watch, fn state ->
+      task =
+        Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn ->
+          :yes = :global.register_name(name, self())
+          send(test, {:held, self()})
+          receive do: (:release -> :unread)
+        end)
+
+      timer = Process.send_after(self(), {:abandon, task.ref}, 60_000)
+      put_in(state.reading[key], %{task: {task.pid, task.ref}, timer: timer})
+    end)
+
+    assert_receive {:held, held}, 5_000
+    held
   end
 
   describe "a thread's runner" do

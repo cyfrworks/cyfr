@@ -33,11 +33,13 @@ defmodule Aqua.Status do
   minute's tick, after the kept context is established again
   (`Sanctum.Tenancy.revalidate/1`): a context that no longer stands, or
   an expired opening, drops the athanor. A watch belongs to one opening
-  of its CYFR: it ends where a read would start (a tick, a settled burst)
-  once that opening is no longer live (`Cyfr.Instances.live?/1`), so a
-  closed or removed CYFR is read no more, and a refresh from the CYFR's
-  next opening replaces it with a watch of that opening. A watch that
-  ends takes the read under way for it along. A status that differs from the
+  of its CYFR, and a watch is taken only of a live opening
+  (`Cyfr.Instances.live?/1`): a refresh of a closed opening installs
+  nothing and evicts nothing, and a refresh from the CYFR's next opening
+  replaces the watch of the one before. A watch ends where a read would
+  start (a tick, a settled burst) once its opening is no longer live, so
+  a closed or removed CYFR is read no more, and a watch that ends takes
+  the read under way for it along. A status that differs from the
   one last told is published, and only then. A read runs on
   `Aqua.TaskSupervisor` and is abandoned after a few seconds, and a read
   that fails publishes nothing, so the watch outlives every read.
@@ -136,34 +138,9 @@ defmodule Aqua.Status do
 
   @impl true
   def handle_cast({:watch, %Context{} = ctx, status}, state) do
-    id = watched(ctx.instance, ctx.athanor_id)
-    expires = now() + state.bound_ms
-
-    # A watch belongs to one opening: one kept from another opening of the
-    # CYFR ends, and this one starts anew.
-    state =
-      case state.watched do
-        %{^id => %{ctx: kept}} ->
-          if Prima.Instance.same?(kept.instance, ctx.instance), do: state, else: drop(state, id)
-
-        _none ->
-          state
-      end
-
-    watched =
-      case state.watched do
-        %{^id => entry} ->
-          told = if same?(status, entry.told), do: entry.told, else: publish(ctx, status)
-          %{entry | ctx: ctx, expires: expires, told: told}
-
-        _new ->
-          actor = Context.actor(ctx)
-          :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_entries(actor))
-          :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
-          %{ctx: ctx, expires: expires, told: status}
-      end
-
-    {:noreply, put_in(state.watched[id], watched)}
+    if Cyfr.Instances.live?(ctx.instance),
+      do: {:noreply, take(state, ctx, status)},
+      else: {:noreply, state}
   end
 
   @impl true
@@ -242,6 +219,37 @@ defmodule Aqua.Status do
   # What the watch keeps an athanor by: its CYFR's id beside its own.
   defp watched(%Prima.Instance{id: cyfr}, athanor_id), do: {cyfr, athanor_id}
 
+  # The watch of a live opening's athanor taken: a watch kept from another
+  # opening of the CYFR, which is no longer live, ends, and this one starts.
+  defp take(state, ctx, status) do
+    id = watched(ctx.instance, ctx.athanor_id)
+    expires = now() + state.bound_ms
+
+    state =
+      case state.watched do
+        %{^id => %{ctx: kept}} ->
+          if Prima.Instance.same?(kept.instance, ctx.instance), do: state, else: drop(state, id)
+
+        _none ->
+          state
+      end
+
+    watched =
+      case state.watched do
+        %{^id => entry} ->
+          told = if same?(status, entry.told), do: entry.told, else: publish(ctx, status)
+          %{entry | ctx: ctx, expires: expires, told: told}
+
+        _new ->
+          actor = Context.actor(ctx)
+          :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_entries(actor))
+          :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+          %{ctx: ctx, expires: expires, told: status}
+      end
+
+    put_in(state.watched[id], watched)
+  end
+
   # A burst of changes is read once, a second after its first message.
   defp settle(state, id) do
     if Map.has_key?(state.watched, id) and not MapSet.member?(state.settling, id) do
@@ -254,16 +262,16 @@ defmodule Aqua.Status do
 
   # One read at a time per athanor: a tick that finds one running leaves
   # it be, and a settled burst waits for it. An opening no longer live is
-  # read no more: its watch ends here.
+  # read no more: its watch ends here, with any read under way for it.
   defp start_read(state, id) do
     ctx = state.watched[id].ctx
 
     cond do
-      Map.has_key?(state.reading, id) ->
-        state
-
       not Cyfr.Instances.live?(ctx.instance) ->
         drop(state, id)
+
+      Map.has_key?(state.reading, id) ->
+        state
 
       true ->
         task = Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn -> reread(ctx) end)
