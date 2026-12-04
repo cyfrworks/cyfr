@@ -1526,9 +1526,9 @@ planted 'python3 -I tests/stage-probe.py --self-check # no image'
 [ -z "$(guard "$S/stages-probe.tsv" "$S/workflows")" ] ||
   fail "a self-check with a comment after it was not counted: $(guard "$S/stages-probe.tsv" "$S/workflows")"
 
-begin "the keeper's Go row's paths are its workflow's pull_request paths, each named Go row is a step its workflow runs from its folder for a change there, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, no change runs a named row, and --reproduce runs the named Go rows"
+begin "the keeper's Go row's paths are its workflow's pull_request paths, each named Go row is a step its workflow always runs from its folder for a change there, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, no change runs a named row, and --reproduce runs the named Go rows"
 cat >"$S/go-guard.py" <<'PY'
-import fnmatch, sys, yaml
+import fnmatch, re, sys, yaml
 table, workflows = sys.argv[1:3]
 rows = {f[1]: f[5] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
 commands = {f[1]: f[6] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
@@ -1540,17 +1540,30 @@ if rows.get("go-keeper", "").split(",") != on["pull_request"]["paths"]:
     sys.exit(f"go-keeper runs for {rows.get('go-keeper')}, not keeper-ci.yml's pull_request paths {','.join(on['pull_request']['paths'])}")
 # A named Go row reproduces a step of a pull-request workflow: the row is
 # `cd FOLDER && COMMAND`, the workflow's pull_request paths cover FOLDER,
-# and one of its steps runs from FOLDER a line that is the same test.
+# and one of its steps runs from FOLDER a line that is the same test. The
+# step runs always: neither it, its job nor a job its job needs carries an
+# if, and no line of its script before the test leaves FOLDER.
+def unconditional(jobs, name):
+    job = jobs[name]
+    needs = job.get("needs", [])
+    return "if" not in job and all(unconditional(jobs, n) for n in ([needs] if isinstance(needs, str) else needs))
+def runs(script, command, same):
+    for line in script.splitlines():
+        if same(line.strip(), command):
+            return True
+        if re.search(r"(^|[;&|(])\s*(cd|pushd)\b", line):
+            return False
+    return False
 def proven(check, workflow, same):
     folder, _, command = commands.get(check, "").partition(" && ")
     folder = folder.removeprefix("cd ")
     spec, on = load(workflow)
     if not any(fnmatch.fnmatch(f"{folder}/x", glob) for glob in on["pull_request"]["paths"]):
         sys.exit(f"{workflow}'s pull_request paths do not cover {folder}, where {check} runs")
-    for job in spec["jobs"].values():
+    for name, job in spec["jobs"].items():
         here = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", ".")
         for step in job.get("steps", []):
-            if step.get("working-directory", here) == folder and any(same(line.strip(), command) for line in step.get("run", "").splitlines()):
+            if step.get("working-directory", here) == folder and "if" not in step and unconditional(spec["jobs"], name) and runs(step.get("run", ""), command, same):
                 return
     sys.exit(f"no step of {workflow} runs {check}'s '{command}' from {folder}")
 # The runtime role's tagged Go tests are the Test workflow's command itself.
@@ -1571,20 +1584,37 @@ for event in ("push", "pull_request"):
 PY
 python3 -I "$S/go-guard.py" "$ROOT/scripts/stages.tsv" "$ROOT/.github/workflows" >"$S/go-paths.err" 2>&1 || fail "$(cat "$S/go-paths.err")"
 # Each named Go row's guard fails when its workflow stops proving it: its
-# trigger leaves the folder out, its test command becomes another, or the
-# step runs from another folder.
-for mutant in \
-  "codex-ci.yml|- 'apps/codex/**'|- 'apps/codexx/**'|codex-ci.yml's pull_request paths do not cover apps/codex" \
-  "codex-ci.yml|go test |go list |no step of codex-ci.yml runs go-codex" \
-  "test.yml|working-directory: apps/locus/keeper|working-directory: apps/locus|no step of test.yml runs runner-launch-go"; do
-  IFS='|' read -r workflow from to want <<<"$mutant"
+# trigger leaves the folder out, its test command becomes another, the step
+# runs from another folder, the step, its job or a job its job needs carries
+# an if, or the step's script leaves the folder before the test.
+go_mutant() { # WORKFLOW WANT FROM TO [FROM TO]...: the guard refuses the workflows with each FROM in WORKFLOW made its TO, saying WANT
+  local workflow=$1 want=$2; shift 2
   rm -rf "$S/go-mutant" && cp -R "$ROOT/.github/workflows" "$S/go-mutant"
-  python3 -I -c 'import sys; p, a, b = sys.argv[1:]; t = open(p).read(); assert a in t; open(p, "w").write(t.replace(a, b))' "$S/go-mutant/$workflow" "$from" "$to"
+  python3 -I -c 'import sys
+p, *edits = sys.argv[1:]
+t = open(p).read()
+for a, b in zip(edits[::2], edits[1::2]):
+    assert a in t, a
+    t = t.replace(a, b)
+open(p, "w").write(t)' "$S/go-mutant/$workflow" "$@"
   if python3 -I "$S/go-guard.py" "$ROOT/scripts/stages.tsv" "$S/go-mutant" >"$S/go-mutant.err" 2>&1; then
-    fail "the guard passed with $workflow's '$from' made '$to'"
+    fail "the guard passed with $workflow's edits: $*"
   fi
-  grep -qF "$want" "$S/go-mutant.err" || fail "with $workflow's '$from' made '$to' the guard said: $(cat "$S/go-mutant.err")"
-done
+  grep -qF "$want" "$S/go-mutant.err" || fail "with $workflow's edits ($*) the guard said: $(cat "$S/go-mutant.err")"
+}
+go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'" "- 'apps/codexx/**'"
+go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' 'go test ' 'go list '
+go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' $'      - name: go test\n' $'      - name: go test\n        if: false\n'
+go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' \
+  '          go test ./... -race' $'          cd internal\n          go test ./... -race' \
+  'run: go test -race -count=1 -timeout 20m ./...' $'run: |\n          cd internal\n          go test -race -count=1 -timeout 20m ./...'
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' 'working-directory: apps/locus/keeper' 'working-directory: apps/locus'
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
+  $'        working-directory: apps/locus/keeper\n        run: go test -tags directlaunch' $'        working-directory: apps/locus/keeper\n        if: false\n        run: go test -tags directlaunch'
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
+  $'  runtime-service:\n' $'  runtime-service:\n    if: false\n' $'  runtime-service-arm64:\n' $'  runtime-service-arm64:\n    if: false\n'
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
+  $'  locus-bins:\n' $'  locus-bins:\n    if: false\n' $'  locus-bins-arm64:\n' $'  locus-bins-arm64:\n    if: false\n'
 real="$S/real-repo"
 git init -q -b main "$real"
 mkdir -p "$real/scripts"
