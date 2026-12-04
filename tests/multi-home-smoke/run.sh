@@ -129,9 +129,19 @@ async function attempt(context, browser, check, subject, body) {
   console.log(`${held ? "held  " : "FAILED"} ${browser} ${check} ${subject}: ${JSON.stringify(detail)}`);
 }
 
-// A wait that runs out says where the page stood, its query and fragment left out.
+// A wait that runs out names where the page stood among the pages the
+// checks walk, each home's sign-in page and its fixture page, or "another
+// page": no part of the address itself.
+const walked = (url) => {
+  const at = url.replace(/[?#].*$/, "");
+  for (const site of homes) {
+    if (at === `${site.origin}/login`) return `${site.name}'s sign-in page`;
+    if (at === `${site.origin}${HARNESS}/page`) return `${site.name}'s fixture page`;
+  }
+  return "another page";
+};
 const settle = (page, url) => page.waitForURL(url, { timeout: 30_000 }).catch((error) => {
-  throw new Error(`${firstLine(error)} The page was at ${page.url().replace(/[?#].*$/, "")}.`);
+  throw new Error(`${firstLine(error)} The page showed ${walked(page.url())}.`);
 });
 // A top-level navigation the page makes itself, after the evaluation returns.
 const navigate = (page, url) => page.evaluate((to) => setTimeout(() => location.assign(to), 0), url);
