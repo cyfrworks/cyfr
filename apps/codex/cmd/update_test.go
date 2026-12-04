@@ -347,9 +347,9 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	}}})
 	s.answer("config.out", string(config))
 	s.answer("ps.out", "locus-guard\ncyfr\ncaddy\ntailscale\nlocus\nsidecar\n")
-	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("eval.out", "booting\nCYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[]}`+"\n")
-	s.answer("eval-live.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("eval-live.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("cyfrps.out", "c0ffee\n")
 	s.answer("services.out", strings.Join(stackServices, "\n")+"\n")
 	s.stackAnswer(nil)
@@ -365,7 +365,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 		liveSlotsWindow, liveSlotsPoll = savedWindow, savedPoll
 	})
 	version.Version = testVersion
-	fetchManifest = func(ctx context.Context, v string) (*release.Manifest, error) {
+	fetchManifest = func(ctx context.Context, v string, _ release.Source) (*release.Manifest, error) {
 		return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaRelease}, nil
 	}
 	fetchScaffold = func(v string) (scaffoldRelease, error) {
@@ -862,9 +862,9 @@ func TestUpdateSnapshotsWithoutTheS3Store(t *testing.T) {
 // A live slot of a node outside this stack refuses before anything stops.
 func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},{"node":"cyfr@other-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr@other-host (release 0.7.9)") || !strings.Contains(err.Error(), "stop it first") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@other-host, release 0.7.9)") || !strings.Contains(err.Error(), "stop it first") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	if !s.hasCall(profiles + "exec -T cyfr bin/cyfr rpc ") {
@@ -885,9 +885,9 @@ func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 // and refuses before anything stops.
 func TestUpdateRefusesASuccessorUnderTheSameNodeName(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr@abc (release 0.8.0)") || !strings.Contains(err.Error(), "stop it first") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@abc, release 0.8.0)") || !strings.Contains(err.Error(), "stop it first") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	s.nothingStopped()
@@ -904,7 +904,7 @@ func TestUpdateTakesTheOpenActivationsSlotAsItsOwn(t *testing.T) {
 		t.Fatalf("the online roster read does not name the open CYFR's activation: %s", rosterExpr)
 	}
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"b-beam","owners":["a1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"a1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"b-beam","owners":["a1"],"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"a1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.run(context.Background())
 	if err != nil {
 		t.Fatalf("update: %v\n%s", err, out)
@@ -918,11 +918,11 @@ func TestUpdateTakesTheOpenActivationsSlotAsItsOwn(t *testing.T) {
 func TestUpdateRefusesALiveServerOnTheTargetRelease(t *testing.T) {
 	// Read once: each scenario moves the test into its own project.
 	compose := shippedCompose(t)
-	target := `{"node":"cyfr@first-host","owner":"o2","release":"` + testVersion + `","lease_until":"2026-10-16T12:00:12Z"}`
+	target := `{"instance":"c1","node":"cyfr@first-host","owner":"o2","release":"` + testVersion + `","lease_until":"2026-10-16T12:00:12Z"}`
 	s := newUpdateScenario(t, compose, nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},`+target+`]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},`+target+`]}`+"\n")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release "+testVersion+")") || !strings.Contains(err.Error(), "stop it first") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@first-host, release "+testVersion+")") || !strings.Contains(err.Error(), "stop it first") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	s.nothingStopped()
@@ -934,7 +934,7 @@ func TestUpdateRefusesALiveServerOnTheTargetRelease(t *testing.T) {
 	s = newUpdateScenario(t, compose, nil)
 	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[`+target+`]}`+"\n")
 	out, err = s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release "+testVersion+")") || !strings.Contains(err.Error(), "stop that server first") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@first-host, release "+testVersion+")") || !strings.Contains(err.Error(), "stop that server first") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	if !s.hasCall("ENGINE start update") {
@@ -960,7 +960,7 @@ func TestUpdateRestartsTheOldStackWhileASlotStaysLive(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("eval.live", "100000")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr@abc (release 0.8.0)") || !strings.Contains(err.Error(), "old stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@abc, release 0.8.0)") || !strings.Contains(err.Error(), "old stack was started again") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	log := s.log()
@@ -2089,7 +2089,7 @@ func TestUpdateRefusesAnUnverifiedManifest(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			version.Version = c.build
 			if c.err != nil {
-				fetchManifest = func(context.Context, string) (*release.Manifest, error) { return nil, c.err }
+				fetchManifest = func(context.Context, string, release.Source) (*release.Manifest, error) { return nil, c.err }
 			}
 			out, err := s.run(context.Background())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -3178,7 +3178,7 @@ func TestUpdateGoesOnToTheHome(t *testing.T) {
 func TestUpdateRefusesAHomeOnANewerReleaseWhateverItsTags(t *testing.T) {
 	askWith(t, true, strings.NewReader("yes\n"))
 	shipped := string(shippedCompose(t))
-	roster := "CYFR_ROSTER=" + `{"owners":["o1"],"release":"1.0.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"1.0.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
+	roster := "CYFR_ROSTER=" + `{"owners":["o1"],"release":"1.0.0","slots":[{"instance":"c1","node":"cyfr@abc","owner":"o1","release":"1.0.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
 	plain := strings.ReplaceAll(shipped, "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
 	mixed := strings.Replace(plain, "\nservices:\n", "\nservices:\n  extra:\n    image: ghcr.io/cyfrworks/cyfr:0.8.0\n", 1)
 	if plain == shipped || mixed == plain {
@@ -3395,7 +3395,7 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 	savedVersion, savedFetch, savedRead := version.Version, fetchManifest, schemaDocker
 	t.Cleanup(func() { version.Version, fetchManifest, schemaDocker = savedVersion, savedFetch, savedRead })
 	version.Version = testVersion
-	fetchManifest = func(context.Context, string) (*release.Manifest, error) {
+	fetchManifest = func(context.Context, string, release.Source) (*release.Manifest, error) {
 		return &release.Manifest{Version: testVersion, Images: testImages, SchemaFingerprint: schemaRelease}, nil
 	}
 	var reads [][]string
@@ -3519,7 +3519,7 @@ func TestUpdateHoldsTheStackUntilItsSwitch(t *testing.T) {
 	t.Run("a compose file edited during the stop", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.answer("stop-cyfr.edit", "# edited while the update ran\n")
-		s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+		s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 		_, err := s.run(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "The old stack is left stopped: docker-compose.yml changed while cyfr update ran") {
 			t.Fatalf("update answered %v", err)
@@ -3554,10 +3554,10 @@ func TestUpdateHoldsTheStackUntilItsSwitch(t *testing.T) {
 	t.Run("an edited compose file whose release fails", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.answer("stop-cyfr.edit", "# edited while the update ran\n")
-		s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+		s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 		s.engine.releaseErr = errors.New("access: remove journal.json: input/output error")
 		_, err := s.run(context.Background())
-		want := "A slot is still live 400ms after the stop: cyfr@other (release 0.8.0). A server outside this stack holds it; stop that server first.\nThe old stack is stopped: docker-compose.yml changed while cyfr update ran and is kept as it is. " + unreleased
+		want := "A slot is still live 400ms after the stop: CYFR c1 (held by cyfr@other, release 0.8.0). A server outside this stack holds it; stop that server first.\nThe old stack is stopped: docker-compose.yml changed while cyfr update ran and is kept as it is. " + unreleased
 		if err == nil || err.Error() != want {
 			t.Fatalf("update answered %v, want %q", err, want)
 		}

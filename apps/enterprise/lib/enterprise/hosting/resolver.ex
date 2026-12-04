@@ -23,6 +23,8 @@ defmodule Enterprise.Hosting.Resolver do
   `boot/0` opens nothing: a hosted CYFR opens on its first request, at its
   due time (`Enterprise.Hosting.Waker`) or by its start's recovery.
   `held/0` reads the index's file cold, for the machine's offline commands.
+  `ready?/0` is the index's readiness (`Enterprise.Hosting.Index.ready?/0`):
+  the machine serves once its index has loaded, with no CYFR open.
   """
 
   @behaviour Cyfr.Instances.Resolver
@@ -32,6 +34,9 @@ defmodule Enterprise.Hosting.Resolver do
 
   @impl true
   def boot, do: []
+
+  @impl true
+  def ready?, do: Index.ready?()
 
   @impl true
   def acquire(%Route{entry: :proxy, host: host}) do

@@ -20,6 +20,9 @@ defmodule Cyfr.ReleaseTest do
     def held, do: Application.fetch_env!(:cyfr, :release_test_held)
 
     @impl true
+    def ready?, do: true
+
+    @impl true
     def acquire(_route), do: {:error, :unknown}
   end
 

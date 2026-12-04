@@ -902,6 +902,9 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     def held, do: [shared()]
 
     @impl true
+    def ready?, do: true
+
+    @impl true
     def acquire(_route), do: {:error, :unknown}
 
     defp shared do

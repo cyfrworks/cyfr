@@ -325,6 +325,9 @@ defmodule Cyfr.Test.Instances.Resolver do
   def held, do: []
 
   @impl Cyfr.Instances.Resolver
+  def ready?, do: true
+
+  @impl Cyfr.Instances.Resolver
   def acquire(%Cyfr.Instances.Route{entry: :proxy, host: "a.cyfr.test"}),
     do: {:ok, Cyfr.Test.Instances.a()}
 

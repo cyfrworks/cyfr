@@ -160,9 +160,9 @@ func TestBackupThatFailsStartsTheStackAgain(t *testing.T) {
 // write the database, refuses the snapshot and starts the stack again.
 func TestBackupRefusesWhileAnotherServerHoldsASlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "cyfr@other (release 0.8.0)") || !strings.HasSuffix(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "The stack was started again") {
 		t.Fatalf("cyfr backup with another server's slot answered %v\n%s", err, out)
 	}
 	if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {

@@ -597,7 +597,7 @@ func (u *updater) run() error {
 // refuses before a docker call.
 func (u *updater) fetchManifest() error {
 	fmt.Fprintf(u.out, "Verifying the manifest of release %s...\n", u.version)
-	m, err := fetchManifest(u.ctx, u.version)
+	m, err := fetchManifest(u.ctx, u.version, release.Public())
 	switch {
 	case u.ctx.Err() != nil:
 		return errUpdateInterrupted
@@ -1559,7 +1559,19 @@ type stackConfig struct {
 	// <data path>/host, a part of the snapshot of its own (readHostState);
 	// empty on local storage, whose storage root holds it.
 	hostState string
-	// keyring is the snapshot's keyring file, dotenv lines.
+	// enterprise is an enterprise machine's configuration: the cyfr
+	// service names release.EnterpriseImageVar. Its CYFRs lie under the
+	// storage root, each its own file, keyring and storage (cyfrs/<id>/),
+	// so it has no single database (dbPath and dbReal are empty) and no
+	// keyring of its own (keyring is empty).
+	enterprise bool
+	// cyfrs is an enterprise machine's CYFRs' container path on S3
+	// storage, <data path>/cyfrs, each CYFR's file and secrets, a part of
+	// the snapshot of its own; empty elsewhere, where the storage root
+	// holds it or there is none.
+	cyfrs string
+	// keyring is the snapshot's keyring file, dotenv lines; empty on an
+	// enterprise machine.
 	keyring string
 	// kept is the Locus service's kept-homes mount, nil where the
 	// configuration runs no Locus service (snapshot_homes.go).
@@ -1762,14 +1774,17 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return err
 	}
-	dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-	if err != nil {
-		return err
+	c.enterprise = env(release.EnterpriseImageVar) != ""
+	if !c.enterprise {
+		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
+		if err != nil {
+			return err
+		}
+		if _, ok := containerToHost(dbPath); !ok {
+			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
+		}
+		c.dbPath = dbPath
 	}
-	if _, ok := containerToHost(dbPath); !ok {
-		return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
-	}
-	c.dbPath = dbPath
 	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
 	case "", "local":
 		c.storage = "local"
@@ -1791,6 +1806,12 @@ func (u *updater) readConfig() error {
 		if _, ok := containerToHost(c.hostState); !ok {
 			return fmt.Errorf("The host's state %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", c.hostState, u.command)
 		}
+		if c.enterprise {
+			c.cyfrs = path.Join(dataPath, cyfrsPart)
+			if _, ok := containerToHost(c.cyfrs); !ok {
+				return fmt.Errorf("The CYFRs' folder %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", c.cyfrs, u.command)
+			}
+		}
 	default:
 		return fmt.Errorf("CYFR_STORAGE=%s is neither local nor s3; nothing was changed", storage)
 	}
@@ -1799,19 +1820,23 @@ func (u *updater) readConfig() error {
 	// access.ReadEnvValues reads the value back exactly. The keyring is
 	// the one key to a CYFR's data: nothing derives it, and no other
 	// setting stands in for it.
-	ring := cyfr.Environment[keyringVar]
-	if ring == nil || strings.TrimSpace(*ring) == "" {
-		return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, keyringVar, u.command)
+	// An enterprise machine's CYFRs each keep their keyring in their own
+	// secrets folder, under the storage root, and have their own ids.
+	if !c.enterprise {
+		ring := cyfr.Environment[keyringVar]
+		if ring == nil || strings.TrimSpace(*ring) == "" {
+			return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, keyringVar, u.command)
+		}
+		keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
+		if err != nil {
+			return engineFailure(err)
+		}
+		c.keyring = string(keyringText)
 	}
-	keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
-	if err != nil {
-		return engineFailure(err)
-	}
-	c.keyring = string(keyringText)
 	// The CYFR's id, which init mints into a new .env alone: the release
 	// an update starts refuses its boot without it, so the update refuses
 	// before anything stops. A backup starts no other release.
-	if u.command == "update" && env(instanceIDVar) == "" {
+	if u.command == "update" && !c.enterprise && env(instanceIDVar) == "" {
 		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; nothing was changed. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, instanceIDVar)
 	}
 	if f, err := os.Open(".env"); err != nil {
@@ -1832,6 +1857,11 @@ func (u *updater) readConfig() error {
 // keyringVar is the setting holding the keys to a CYFR's data, which the
 // snapshot's keyring file carries.
 const keyringVar = "CYFR_CRYPTO_KEYRING"
+
+// cyfrsPart is an enterprise machine's CYFRs' folder under the storage
+// root, cyfrs/<id>/ each, and on S3 storage the snapshot's part that
+// copies it (stackConfig.cyfrs).
+const cyfrsPart = "cyfrs"
 
 // s3OutsideSnapshot is the stated limit of a snapshot of a cell whose store
 // is S3.
@@ -2619,8 +2649,10 @@ func shortFingerprint(fingerprint string) string {
 	return fingerprint
 }
 
-// rosterSlot is one live slot as the roster and the offline read answer it.
+// rosterSlot is one live slot as the roster and the offline read answer it:
+// Instance is the CYFR whose file it holds (Cyfr.Release.holders/0).
 type rosterSlot struct {
+	Instance   string  `json:"instance"`
 	Node       string  `json:"node"`
 	Owner      *string `json:"owner"`
 	Release    string  `json:"release"`
@@ -2921,11 +2953,12 @@ func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 	}
 }
 
-// slotNames names live slots, each by its node and release.
+// slotNames names live slots, each by its CYFR, its holder's node and
+// its release.
 func slotNames(slots []rosterSlot) string {
 	var nodes []string
 	for _, slot := range slots {
-		nodes = append(nodes, fmt.Sprintf("%s (release %s)", slot.Node, slot.Release))
+		nodes = append(nodes, fmt.Sprintf("CYFR %s (held by %s, release %s)", slot.Instance, slot.Node, slot.Release))
 	}
 	return strings.Join(nodes, ", ")
 }

@@ -145,7 +145,7 @@ func newAppScenario(t *testing.T, current, latest, app string) *appScenario {
 		return savedBinary(ctx, v, goos, goarch)
 	}
 	reached := errors.New("the stack's update began")
-	fetchManifest = func(_ context.Context, v string) (*release.Manifest, error) {
+	fetchManifest = func(_ context.Context, v string, _ release.Source) (*release.Manifest, error) {
 		a.manifests = append(a.manifests, v)
 		return nil, reached
 	}

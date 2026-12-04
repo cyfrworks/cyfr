@@ -22,9 +22,6 @@ import (
 )
 
 const (
-	// ManifestURLTemplate is the release's manifest, by version tag; its
-	// sigstore bundle is the same URL with BundleSuffix appended.
-	ManifestURLTemplate = "https://github.com/cyfrworks/cyfr/releases/download/%s/release.json"
 	// BundleSuffix names a signed file's sigstore bundle beside it.
 	BundleSuffix = ".sigstore.json"
 	// Issuer is the OIDC issuer of the release workflow's keyless identity.
@@ -34,7 +31,7 @@ const (
 	identityTemplate = "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/%s"
 )
 
-// The repositories the manifest's four digests are for, as a compose
+// The repositories the public manifest's four digests are for, as a compose
 // image line names them once normalized (docker.io/library/ for an
 // official image). Caddy and Tailscale are third-party images the release
 // does not build: their digests are the ones docker-compose.yml pins.
@@ -59,8 +56,9 @@ type Images struct {
 	Tailscale string `json:"tailscale"`
 }
 
-// Manifest is a release's `release.json`. `cyfr update` reads its images
-// and its schema fingerprint;
+// Manifest is a release's manifest, `release.json` or an enterprise
+// machine's `release-enterprise.json` (Source). `cyfr update` reads its
+// images and its schema fingerprint;
 // its Scaffold digest is not compared when the scaffold downloads, because
 // the scaffold is verified against the release's checksums.txt, signed on
 // its own by the same workflow identity and verified before a byte of the
@@ -75,16 +73,25 @@ type Manifest struct {
 	// image when the manifest is written: the release runs only on a
 	// database built from that schema.
 	SchemaFingerprint string `json:"schema_fingerprint"`
+	// cyfrRepository is the repository Images.Cyfr is the digest of, the
+	// source's; empty is the public one, so a Manifest written as a value
+	// is the public release's.
+	cyfrRepository string
 }
 
 // Identity is the certificate identity the release workflow signs under for
 // the tag version.
 func Identity(version string) string { return fmt.Sprintf(identityTemplate, version) }
 
-// Digest answers the manifest's digest for repo (one of the Repo constants).
+// Digest answers the manifest's digest for repo: its source's cyfr
+// repository, or RepoCyfrLocus, RepoCaddy or RepoTailscale.
 func (m *Manifest) Digest(repo string) (string, bool) {
+	cyfr := m.cyfrRepository
+	if cyfr == "" {
+		cyfr = RepoCyfr
+	}
 	switch repo {
-	case RepoCyfr:
+	case cyfr:
 		return m.Images.Cyfr, true
 	case RepoCyfrLocus:
 		return m.Images.CyfrLocus, true
@@ -105,25 +112,27 @@ var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // lower-case hex digits.
 var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// ParseManifest reads data as a release manifest of exactly its shape: the
+// ParseManifest reads data as src's manifest of exactly its shape: the
 // keys version, images, scaffold and schema_fingerprint, images holding
-// exactly cyfr, cyfr_locus, caddy and tailscale, every value a string, the
+// exactly src.ImagesKey (cyfr, or cyfr_enterprise in an enterprise
+// manifest), cyfr_locus, caddy and tailscale, every value a string, the
 // version a release version (IsVersion), every digest `sha256:` and 64
 // lower-case hex digits and the schema fingerprint 64 lower-case hex
 // digits. Keys match exactly (encoding/json's case-folding does not
 // apply), and a missing, unknown or repeated key, a null, another type or
 // anything after the object refuses.
-func ParseManifest(data []byte) (*Manifest, error) {
+func ParseManifest(data []byte, src Source) (*Manifest, error) {
+	file := src.File
 	top, err := strictObject(data, "version", "images", "scaffold", "schema_fingerprint")
 	if err != nil {
-		return nil, fmt.Errorf("%w: release.json: %v", ErrUnverified, err)
+		return nil, fmt.Errorf("%w: %s: %v", ErrUnverified, file, err)
 	}
-	images, err := strictObject(top["images"], "cyfr", "cyfr_locus", "caddy", "tailscale")
+	images, err := strictObject(top["images"], src.ImagesKey, "cyfr_locus", "caddy", "tailscale")
 	if err != nil {
-		return nil, fmt.Errorf("%w: release.json images: %v", ErrUnverified, err)
+		return nil, fmt.Errorf("%w: %s images: %v", ErrUnverified, file, err)
 	}
 
-	var m Manifest
+	m := Manifest{cyfrRepository: src.Repository}
 	fields := []struct {
 		name string
 		raw  json.RawMessage
@@ -132,29 +141,29 @@ func ParseManifest(data []byte) (*Manifest, error) {
 		{"version", top["version"], &m.Version},
 		{"schema_fingerprint", top["schema_fingerprint"], &m.SchemaFingerprint},
 		{"scaffold", top["scaffold"], &m.Scaffold},
-		{"images.cyfr", images["cyfr"], &m.Images.Cyfr},
+		{"images." + src.ImagesKey, images[src.ImagesKey], &m.Images.Cyfr},
 		{"images.cyfr_locus", images["cyfr_locus"], &m.Images.CyfrLocus},
 		{"images.caddy", images["caddy"], &m.Images.Caddy},
 		{"images.tailscale", images["tailscale"], &m.Images.Tailscale},
 	}
 	for _, f := range fields {
 		if !bytes.HasPrefix(f.raw, []byte(`"`)) {
-			return nil, fmt.Errorf("%w: release.json %s is not a string", ErrUnverified, f.name)
+			return nil, fmt.Errorf("%w: %s %s is not a string", ErrUnverified, file, f.name)
 		}
 		if err := json.Unmarshal(f.raw, f.into); err != nil {
-			return nil, fmt.Errorf("%w: release.json %s: %v", ErrUnverified, f.name, err)
+			return nil, fmt.Errorf("%w: %s %s: %v", ErrUnverified, file, f.name, err)
 		}
 	}
 
 	if !IsVersion(m.Version) {
-		return nil, fmt.Errorf("%w: release.json version %q is not a release version (MAJOR.MINOR.PATCH, or with a pre-release)", ErrUnverified, m.Version)
+		return nil, fmt.Errorf("%w: %s version %q is not a release version (MAJOR.MINOR.PATCH, or with a pre-release)", ErrUnverified, file, m.Version)
 	}
 	if !fingerprintPattern.MatchString(m.SchemaFingerprint) {
-		return nil, fmt.Errorf("%w: release.json schema_fingerprint %q is not 64 lower-case hex digits", ErrUnverified, m.SchemaFingerprint)
+		return nil, fmt.Errorf("%w: %s schema_fingerprint %q is not 64 lower-case hex digits", ErrUnverified, file, m.SchemaFingerprint)
 	}
 	for _, f := range fields[2:] {
 		if !digestPattern.MatchString(*f.into) {
-			return nil, fmt.Errorf("%w: release.json %s %q is not sha256: and 64 lower-case hex digits", ErrUnverified, f.name, *f.into)
+			return nil, fmt.Errorf("%w: %s %s %q is not sha256: and 64 lower-case hex digits", ErrUnverified, file, f.name, *f.into)
 		}
 	}
 	return &m, nil
@@ -281,13 +290,13 @@ func VerifyBlob(artifact, bundleJSON []byte, version string, trusted root.Truste
 	return nil
 }
 
-// VerifyManifest verifies data's bundle, parses it and refuses a manifest
-// of another version than version.
-func VerifyManifest(data, bundleJSON []byte, version string, trusted root.TrustedMaterial) (*Manifest, error) {
+// VerifyManifest verifies data's bundle, parses it as src's manifest and
+// refuses a manifest of another version than version.
+func VerifyManifest(data, bundleJSON []byte, version string, src Source, trusted root.TrustedMaterial) (*Manifest, error) {
 	if err := VerifyBlob(data, bundleJSON, version, trusted); err != nil {
 		return nil, err
 	}
-	m, err := ParseManifest(data)
+	m, err := ParseManifest(data, src)
 	if err != nil {
 		return nil, err
 	}
@@ -304,20 +313,22 @@ const (
 	fetchTimeout    = 60 * time.Second
 )
 
-// manifestURLTemplate is ManifestURLTemplate, a variable so tests can point
-// it at an httptest server.
-var manifestURLTemplate = ManifestURLTemplate
+// manifestURLTemplate is a release file's URL by version tag and file
+// name (assetURLTemplate), a variable so tests can point it at an
+// httptest server. A manifest's sigstore bundle is its URL with
+// BundleSuffix appended.
+var manifestURLTemplate = assetURLTemplate
 
-// FetchManifest downloads release.json and its bundle for version and
+// FetchManifest downloads src's manifest and its bundle for version and
 // answers it verified. A dev build has no release to fetch. A download
 // that fails is a transport error naming its URL; everything about the
 // bytes themselves refuses with ErrUnverified.
-func FetchManifest(ctx context.Context, version string) (*Manifest, error) {
+func FetchManifest(ctx context.Context, version string, src Source) (*Manifest, error) {
 	if !IsVersion(version) {
 		return nil, fmt.Errorf("this CLI is version %q, not a release build, so it has no signed release manifest to update from", version)
 	}
 	client := &http.Client{Timeout: fetchTimeout}
-	url := fmt.Sprintf(manifestURLTemplate, version)
+	url := fmt.Sprintf(manifestURLTemplate, version, src.File)
 	data, err := FetchBounded(ctx, client, url, maxManifestSize)
 	if err != nil {
 		return nil, err
@@ -330,7 +341,7 @@ func FetchManifest(ctx context.Context, version string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return VerifyManifest(data, bundleJSON, version, trusted)
+	return VerifyManifest(data, bundleJSON, version, src, trusted)
 }
 
 // FetchBounded GETs url and answers its body, refusing a status other

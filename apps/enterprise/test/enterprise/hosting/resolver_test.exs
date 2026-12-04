@@ -144,9 +144,11 @@ defmodule Enterprise.Hosting.ResolverTest do
       send(recovery, :go)
       Prima.Test.Wait.wait_until(fn -> Index.recovered?(a.id) end, 5_000, "A recovered")
       assert {:ok, ^a} = Resolver.acquire(Hosting.route("alpha"))
+      assert Resolver.ready?()
 
       :ok = stop_supervised!(Enterprise.Hosting.Supervisor)
       refute Index.ready?()
+      refute Resolver.ready?()
       assert Resolver.acquire(Hosting.route("alpha")) == {:error, :unavailable}
     end
   end
