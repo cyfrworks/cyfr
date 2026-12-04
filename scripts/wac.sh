@@ -54,7 +54,9 @@ name="wac-cli-$target"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$work/$name" \
+# A download refused or cut off is asked for again (scripts/ci/retry.sh,
+# three tries); the digest is checked once, on what the last try wrote.
+"$(dirname "$0")/ci/retry.sh" curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$work/$name" \
   "https://github.com/bytecodealliance/wac/releases/download/v$VERSION/$name"
 # macOS has shasum where Linux has sha256sum.
 if command -v sha256sum >/dev/null; then

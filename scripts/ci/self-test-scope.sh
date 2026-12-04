@@ -59,7 +59,7 @@ partitions=(
   .github/actions/setup-elixir
   scripts/lib
   scripts/test-partitioned.sh scripts/test-partition-env.exs scripts/test-partition-weights.tsv
-  scripts/wasm-tools.sh
+  scripts/wasm-tools.sh scripts/ci/retry.sh
   tests/test-partitioned-test.sh tests/test-partition-env-test.exs
   config/test.exs
 )

@@ -52,7 +52,9 @@ name="wasm-tools-$VERSION-$arch-linux"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$work/$name.tar.gz" \
+# A download refused or cut off is asked for again (scripts/ci/retry.sh,
+# three tries); the digest is checked once, on what the last try wrote.
+"$(dirname "$0")/ci/retry.sh" curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$work/$name.tar.gz" \
   "https://github.com/bytecodealliance/wasm-tools/releases/download/v$VERSION/$name.tar.gz"
 echo "$sha  $work/$name.tar.gz" | sha256sum -c --quiet -
 tar -xzf "$work/$name.tar.gz" -C "$work"

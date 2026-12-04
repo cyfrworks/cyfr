@@ -125,6 +125,7 @@ RUN ARCH=$(dpkg --print-architecture) \
     && rm /tmp/rustup-init \
     && [ "$(rustc --version | cut -d' ' -f2)" = "$RUST_TOOLCHAIN" ]
 COPY scripts/wac.sh /tmp/wac.sh
+COPY scripts/ci/retry.sh /tmp/ci/retry.sh
 RUN bash /tmp/wac.sh install /out/wac
 COPY wit/ wit/
 COPY apps/locus/runner/ apps/locus/runner/

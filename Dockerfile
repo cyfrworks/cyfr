@@ -42,6 +42,7 @@ RUN mix local.hex --force && mix local.rebar --force
 # (`Prima.ReagentFeatures`), its archive checked against the pinned
 # sha256 by the one installer (scripts/wasm-tools.sh).
 COPY scripts/wasm-tools.sh scripts/wasm-tools.sh
+COPY scripts/ci/retry.sh scripts/ci/retry.sh
 RUN scripts/wasm-tools.sh install /opt/wasm-tools
 # The pinned cosign a pull's signature is verified with
 # (`Compendium.Cosign`, run from PATH), checked against the pinned sha256
