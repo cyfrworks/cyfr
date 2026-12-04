@@ -711,17 +711,17 @@ func TestBackupOnS3RefusesAHostsStateOnNoBind(t *testing.T) {
 // its database, with whatever -wal and -shm lie beside it, its storage and
 // its secrets, the keyring among them.
 var hostingData = map[string]string{
-	"host/index.db":                                   sqliteDatabase + " the index",
-	"host/controller.generation":                      "7\n",
-	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db":                  sqliteDatabase + " of A",
-	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db-wal":              "the log of A",
-	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db-shm":              "the index of A's log",
-	"cyfrs/aaaaaaaaaaaaaaaa/storage/blobs/x":          "a blob of A",
-	"cyfrs/aaaaaaaaaaaaaaaa/secrets/keyring.json":     `{"primary":"k","keys":{"k":"keyring-of-A"}}`,
-	"cyfrs/aaaaaaaaaaaaaaaa/secrets/setup_token":      "setup-token-of-A",
-	"cyfrs/bbbbbbbbbbbbbbbb/cyfr.db":                  sqliteDatabase + " of B",
-	"cyfrs/bbbbbbbbbbbbbbbb/storage/blobs/y":          "a blob of B",
-	"cyfrs/bbbbbbbbbbbbbbbb/secrets/keyring.json":     `{"primary":"k","keys":{"k":"keyring-of-B"}}`,
+	"host/index.db":                               sqliteDatabase + " the index",
+	"host/controller.generation":                  "7\n",
+	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db":              sqliteDatabase + " of A",
+	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db-wal":          "the log of A",
+	"cyfrs/aaaaaaaaaaaaaaaa/cyfr.db-shm":          "the index of A's log",
+	"cyfrs/aaaaaaaaaaaaaaaa/storage/blobs/x":      "a blob of A",
+	"cyfrs/aaaaaaaaaaaaaaaa/secrets/keyring.json": `{"primary":"k","keys":{"k":"keyring-of-A"}}`,
+	"cyfrs/aaaaaaaaaaaaaaaa/secrets/setup_token":  "setup-token-of-A",
+	"cyfrs/bbbbbbbbbbbbbbbb/cyfr.db":              sqliteDatabase + " of B",
+	"cyfrs/bbbbbbbbbbbbbbbb/storage/blobs/y":      "a blob of B",
+	"cyfrs/bbbbbbbbbbbbbbbb/secrets/keyring.json": `{"primary":"k","keys":{"k":"keyring-of-B"}}`,
 }
 
 // hostingSecrets are hostingData's secrets folders.
