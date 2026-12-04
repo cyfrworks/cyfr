@@ -428,7 +428,10 @@ defmodule Sanctum.Directory.ClientTest do
     test "a caller passing no options reaches a directory only through the suite's seam", ctx do
       %{dir: dir, account: alice} = serving(ctx)
 
-      # With no seam, the system's resolver knows no test directory.
+      # With no seam, the system's resolver knows no test directory. It reads
+      # only the hosts file here, so it answers at once, not when the machine's
+      # nameservers do.
+      hosts_file_only!()
       assert {:error, :unreachable} = Client.log(alice.identifier, dir.url)
 
       DirectoryServer.seam!(ctx.tls)
@@ -573,5 +576,12 @@ defmodule Sanctum.Directory.ClientTest do
       assert {:error, :invalid_response} = append.()
       assert {:error, :invalid_response} = append.()
     end
+  end
+
+  # The VM's lookups read the hosts file alone until the test ends.
+  defp hosts_file_only! do
+    lookup = :inet_db.res_option(:lookup)
+    on_exit(fn -> :inet_db.set_lookup(lookup) end)
+    :ok = :inet_db.set_lookup([:file])
   end
 end
