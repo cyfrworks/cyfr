@@ -70,7 +70,7 @@ defmodule Enterprise.Hosting.Waker do
 
     state =
       case reason do
-        {:opened, {:ok, _instance}} -> state
+        :normal -> state
         _refused_or_crashed -> failed(%{state | made: Map.delete(state.made, id)}, id)
       end
 
@@ -110,7 +110,7 @@ defmodule Enterprise.Hosting.Waker do
     {due, _later} = Enum.split_with(waiting(state), fn {_id, in_ms} -> in_ms == 0 end)
 
     Enum.reduce(due, state, fn {id, 0}, state ->
-      {_pid, monitor} = spawn_monitor(fn -> exit({:opened, Opener.open(id)}) end)
+      {_pid, monitor} = spawn_monitor(fn -> opened(id) end)
 
       %{
         state
@@ -118,6 +118,15 @@ defmodule Enterprise.Hosting.Waker do
           made: Map.put(state.made, id, now_ms())
       }
     end)
+  end
+
+  # An opening's process: it ends normally once its CYFR is open, and
+  # exits with the refusal otherwise, so its end is its answer.
+  defp opened(id) do
+    case Opener.open(id) do
+      {:ok, _instance} -> :ok
+      refused -> exit({:refused, refused})
+    end
   end
 
   # One timer, for the earliest of the rows waiting.
