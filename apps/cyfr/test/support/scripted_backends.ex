@@ -11,7 +11,10 @@ defmodule Cyfr.Test.ScriptedBackends do
   Everything but the programs is the wire's (`Prima.LocusBackends`). It is
   served by an HTTP listener of its own on a loopback port (`url`), at the
   wire's `control`, `session` and `close` routes; `down/1` and `up/1` stop
-  and start it on the same port. A control message's `x-cyfr-auth` header is verified
+  and start it on the same port. A stop, `down/1`'s or the test's end,
+  ends at once every request the listener still serves, one `hold/2`
+  holds or a recv waiting out its `max_wait_ms`, as a service that goes
+  down ends its connections. A control message's `x-cyfr-auth` header is verified
   under the control key, its lifetime and its `(generation, seq)` against the
   high-water mark, and its body read strictly (`read_control/1`); a session
   message's header is verified under the key of the owner it names, its
@@ -177,7 +180,9 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   # A plain listener, not `Cyfr.Test.HTTPStub`: a request whose client goes away mid-way
   # (a reader the server kills while its recv waits, as it may) ends with
-  # its connection, and no end-of-test check counts it as a failure.
+  # its connection, and no end-of-test check counts it as a failure. Its
+  # handlers trap exits, so a stop would wait up to 15 s on each request
+  # still served; `shutdown_timeout: 0` ends them at once.
   @listener :scripted_backends_listener
 
   defp listen(agent, port) do
@@ -189,7 +194,8 @@ defmodule Cyfr.Test.ScriptedBackends do
            scheme: :http,
            ip: {127, 0, 0, 1},
            port: port,
-           startup_log: false},
+           startup_log: false,
+           thousand_island_options: [shutdown_timeout: 0]},
           id: @listener
         )
       )

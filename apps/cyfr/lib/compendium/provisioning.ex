@@ -42,7 +42,9 @@ defmodule Compendium.Provisioning do
   index, and a first consent walk that mints the baseline consent of every
   source the installed bundle can already run. The registry half pulls the
   bundle's published closure, walks the consents again, now with every
-  vouched source required to hold one, and marks the athanor ready.
+  vouched source required to hold one, and marks the athanor ready. A
+  first walk that minted every vouched source, followed by pulls that
+  landed nothing, stands as the second: nothing it read has changed.
 
   A sign-in runs the local half in its own request, before the person's
   session exists, so the athanor a person first reaches already holds the
@@ -300,7 +302,7 @@ defmodule Compendium.Provisioning do
     ctx = acting_ctx || Athanor.seed_ctx(instance, athanor_id)
 
     case local_half(instance, claim, athanor_id, ctx) do
-      :ok -> :local_done
+      {:ok, _walk} -> :local_done
       failure -> failed(instance, claim, athanor, failure)
     end
   end
@@ -308,10 +310,10 @@ defmodule Compendium.Provisioning do
   defp do_fill(instance, claim, %{id: athanor_id} = athanor, acting_ctx) do
     ctx = acting_ctx || Athanor.seed_ctx(instance, athanor_id)
 
-    with :ok <- local_half(instance, claim, athanor_id, ctx),
+    with {:ok, walk} <- local_half(instance, claim, athanor_id, ctx),
          {:ok, closure} <- pull_required_deps(ctx, claim),
          optional <- pull_optional_deps(ctx, claim),
-         {:ok, bootstrap} <- Athanor.bootstrap_consents(ctx, claim),
+         {:ok, bootstrap} <- registry_consents(ctx, claim, walk, closure.pulled, optional),
          :ok <- Athanor.settle(instance, athanor_id, claim, "ready", nil) do
       Logger.info(
         "[Provisioning] #{athanor_id} provisioned " <>
@@ -344,16 +346,32 @@ defmodule Compendium.Provisioning do
   # walk, which requires every vouched source to hold a consent, mints it
   # and decides on anything else skipped here. Nothing is walked while an
   # optional dependency is missing (the moduledoc's last paragraph).
+  # Answers `{:minted, bootstrap}` when the walk minted every vouched
+  # source, and `:pending` otherwise.
   defp local_consents(ctx, claim) do
     with {:ok, []} <- missing_bundle_deps(ctx, :optional),
-         {:ok, _bootstrap} <- Athanor.bootstrap_consents(ctx, claim) do
-      :ok
+         {:ok, bootstrap} <- Athanor.bootstrap_consents(ctx, claim) do
+      {:ok, {:minted, bootstrap}}
     else
-      {:ok, [_ | _]} -> :ok
-      {:unminted, _skipped} -> :ok
+      {:ok, [_ | _]} -> {:ok, :pending}
+      {:unminted, _skipped} -> {:ok, :pending}
       {:error, _} = error -> error
     end
   end
+
+  # The registry half's walk. The pulls are the only writes a fill makes
+  # between its two walks, so when the first walk minted every vouched
+  # source and the pulls landed nothing, the athanor holds what that walk
+  # read and its answer stands. The optional pull's count is 0 also when
+  # it was cut short, but none runs here: the first walk minted only with
+  # no optional dependency missing, and the required pull added no entry
+  # that could name one. A first walk left pending, or a pull that landed
+  # anything, walks again. A write from outside the fill may land between
+  # the walks as it may after the second one, which no walk here is for.
+  defp registry_consents(_ctx, _claim, {:minted, bootstrap}, [], 0), do: {:ok, bootstrap}
+
+  defp registry_consents(ctx, claim, _walk, _pulled, _optional),
+    do: Athanor.bootstrap_consents(ctx, claim)
 
   # Where an attempt stopped, recorded on the row under the claim it
   # holds; a claim a successor took records nothing.

@@ -305,6 +305,103 @@ defmodule Prima.ReagentFeaturesTest do
     end
   end
 
+  describe "passes remembered" do
+    # A stand-in that answers `status` to every run, an empty WIT on a
+    # pass, and counts its runs.
+    defp counting!(status) do
+      {dir, path} = fake!(&counting_body(&1, status))
+      install!(path)
+      {dir, path}
+    end
+
+    defp counting_body(dir, status) do
+      ~s"""
+      /usr/bin/cat > /dev/null
+      echo run >> #{dir}/runs
+      [ "$1" = component ] && [ #{status} = 0 ] && echo '{"worlds": []}'
+      exit #{status}
+      """
+    end
+
+    defp runs(dir) do
+      case File.read(Path.join(dir, "runs")) do
+        {:ok, runs} -> runs |> String.split("\n", trim: true) |> length()
+        {:error, :enoent} -> 0
+      end
+    end
+
+    test "the same question of the same bytes runs the validator once" do
+      {dir, _path} = counting!(0)
+      bytes = File.read!(@reagent)
+      folder = {:folder, [{["greet.wit"], @api_wit}]}
+
+      assert ReagentFeatures.check(bytes) == :ok
+      assert ReagentFeatures.check(bytes) == :ok
+      assert runs(dir) == 1
+
+      assert ReagentFeatures.wit(bytes) == {:ok, %{"worlds" => []}}
+      assert ReagentFeatures.wit(bytes) == {:ok, %{"worlds" => []}}
+      assert ReagentFeatures.wit(folder) == {:ok, %{"worlds" => []}}
+      assert ReagentFeatures.wit(folder) == {:ok, %{"worlds" => []}}
+      assert runs(dir) == 3
+    end
+
+    test "other bytes, a validator replaced, rewritten or installed again, run again" do
+      {dir, path} = counting!(0)
+      bytes = File.read!(@reagent)
+
+      assert ReagentFeatures.check(bytes) == :ok
+      assert ReagentFeatures.check(bytes <> <<0>>) == :ok
+
+      assert ReagentFeatures.wit({:folder, [{["other.wit"], @api_wit}]}) ==
+               {:ok, %{"worlds" => []}}
+
+      assert runs(dir) == 3
+
+      # Replaced as the pinned installer replaces it: a new file renamed
+      # into place.
+      fresh = Path.join(dir, "fresh")
+      File.write!(fresh, "#!/bin/sh\n" <> counting_body(dir, 0) <> "\n")
+      File.chmod!(fresh, 0o755)
+      File.rename!(fresh, path)
+      assert ReagentFeatures.check(bytes) == :ok
+      assert runs(dir) == 4
+
+      # Rewritten in place.
+      File.write!(path, "#!/bin/sh\n" <> counting_body(dir, 0) <> "\n# rewritten\n")
+      assert ReagentFeatures.check(bytes) == :ok
+      assert runs(dir) == 5
+
+      install!(path)
+      assert ReagentFeatures.check(bytes) == :ok
+      assert runs(dir) == 6
+      assert ReagentFeatures.check(bytes) == :ok
+      assert runs(dir) == 6
+    end
+
+    test "a refusal and a missing answer are asked again" do
+      bytes = File.read!(@reagent)
+
+      for {status, answer} <- [
+            {1, {:error, {:reagent_invalid, Prima.Digest.sha256(bytes)}}},
+            {3, {:error, :reagent_validator_unavailable}}
+          ] do
+        {dir, _path} = counting!(status)
+
+        capture_log(fn ->
+          assert ReagentFeatures.check(bytes) == answer
+          once = runs(dir)
+          assert ReagentFeatures.check(bytes) == answer
+          assert runs(dir) == 2 * once
+
+          assert {:error, _} = ReagentFeatures.wit(bytes)
+          assert {:error, _} = ReagentFeatures.wit(bytes)
+          assert runs(dir) == 2 * once + 2
+        end)
+      end
+    end
+  end
+
   describe "the shared vectors" do
     defp case_bytes(%{"path" => path}), do: File.read!(Path.join(@root, path))
     defp case_bytes(%{"hex" => hex}), do: Base.decode16!(hex, case: :lower)
