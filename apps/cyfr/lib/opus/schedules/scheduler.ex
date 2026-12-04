@@ -444,13 +444,13 @@ defmodule Opus.Schedules.Scheduler do
   # opening changes no timer of the CYFR (`arm/5`, `cancel_timer/3`).
   @impl true
   def handle_cast({:add, instance, schedule_id}, state),
-    do: {:noreply, schedule_timer(instance, schedule_id, state)}
+    do: {:noreply, timer_of(instance, schedule_id, state)}
 
   def handle_cast({:update, instance, schedule_id}, state),
-    do: {:noreply, schedule_timer(instance, schedule_id, state)}
+    do: {:noreply, timer_of(instance, schedule_id, state)}
 
   def handle_cast({:resume, instance, schedule_id}, state),
-    do: {:noreply, schedule_timer(instance, schedule_id, state)}
+    do: {:noreply, timer_of(instance, schedule_id, state)}
 
   def handle_cast({:remove, instance, schedule_id}, state),
     do: {:noreply, cancel_timer(instance, schedule_id, state)}
@@ -470,8 +470,13 @@ defmodule Opus.Schedules.Scheduler do
     {:reply, runs, state}
   end
 
-  def handle_call({:flush, instance}, _from, state),
-    do: {:reply, store_cursors(instance, derived_cursors(state, instance)), state}
+  def handle_call({:flush, instance}, _from, state) do
+    cursors = derived_cursors(state, instance)
+
+    {:reply,
+     for_opening(instance, {:error, :instance_closed}, fn -> store_cursors(instance, cursors) end),
+     state}
+  end
 
   def handle_call({:close, instance}, _from, state), do: {:reply, :ok, closed(state, instance)}
 
@@ -498,11 +503,14 @@ defmodule Opus.Schedules.Scheduler do
 
     state = cancel_timer(instance, schedule_id, state)
 
-    cond do
-      not Cyfr.Instances.live?(instance) -> {:noreply, state}
-      acting?(instance) -> {:noreply, fire_schedule(instance, schedule_id, armed_for, state)}
-      true -> {:noreply, recheck_later(instance, schedule_id, state)}
-    end
+    {:noreply,
+     for_opening(instance, state, fn ->
+       cond do
+         not Cyfr.Instances.live?(instance) -> state
+         acting?(instance) -> fire_schedule(instance, schedule_id, armed_for, state)
+         true -> recheck_later(instance, schedule_id, state)
+       end
+     end)}
   end
 
   # A pass runs over the CYFRs the requests named, and the one timer is
@@ -520,25 +528,36 @@ defmodule Opus.Schedules.Scheduler do
   # next.
   def handle_info(:standing_pass, state) do
     state = arm_standing(state)
-    {:noreply, Enum.reduce(Cyfr.Instances.open_instances(), state, &standing_pass/2)}
+
+    {:noreply,
+     Enum.reduce(Cyfr.Instances.open_instances(), state, fn instance, acc ->
+       for_opening(instance, acc, fn -> standing_pass(instance, acc) end)
+     end)}
   end
 
   # A new opening: the schedules are armed from its rows, which a declared
   # restore may have changed, and what an ended opening left is
   # recovered under the new one, as at the start.
-  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state),
-    do: {:noreply, state |> arm_from_rows(instance) |> recover_if_held(instance)}
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    {:noreply,
+     for_opening(instance, state, fn ->
+       state |> arm_from_rows(instance) |> recover_if_held(instance)
+     end)}
+  end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info({:recheck, instance, schedule_id}, state) do
     state = cancel_timer(instance, schedule_id, state)
 
-    cond do
-      not Cyfr.Instances.live?(instance) -> {:noreply, state}
-      acting?(instance) -> {:noreply, schedule_timer(instance, schedule_id, state)}
-      true -> {:noreply, recheck_later(instance, schedule_id, state)}
-    end
+    {:noreply,
+     for_opening(instance, state, fn ->
+       cond do
+         not Cyfr.Instances.live?(instance) -> state
+         acting?(instance) -> schedule_timer(instance, schedule_id, state)
+         true -> recheck_later(instance, schedule_id, state)
+       end
+     end)}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, state),
@@ -609,28 +628,9 @@ defmodule Opus.Schedules.Scheduler do
   # task of this process), so the pass they ask for is every CYFR's.
   defp run_ended(ref, reason, state) do
     case Map.pop(state.tasks, ref) do
-      {%{schedule_id: schedule_id, ctx: %{instance: instance}} = task, tasks} ->
+      {%{ctx: %{instance: instance}} = task, tasks} ->
         state = %{state | tasks: tasks}
-
-        if still_ours?(task.generation) do
-          # A dead runner whose occurrence its settlement did not end
-          # leaves it open.
-          state =
-            if failed_run?(reason),
-              do: left_open_unless_ended(state, instance, runner_died(schedule_id, task, reason)),
-              else: state
-
-          unless task.feed?, do: Changes.changed(Sanctum.Context.actor(task.ctx), schedule_id)
-
-          # A run left to recovery asks for the pass that reaches it.
-          state = if left_to_recovery?(reason), do: left_open(state, instance), else: state
-
-          schedule_timer(instance, schedule_id, state)
-        else
-          # The generation was lost under the run: whatever it left is
-          # reached by the same pass.
-          defer_occurrence(instance, schedule_id, left_open(state, instance))
-        end
+        for_opening(instance, state, fn -> task_ended(task, reason, state) end)
 
       {nil, _tasks} ->
         cond do
@@ -643,6 +643,30 @@ defmodule Opus.Schedules.Scheduler do
           true ->
             state
         end
+    end
+  end
+
+  # A run of this process that ended, its opening's: its occurrence ended,
+  # left to recovery or deferred, and its schedule armed again.
+  defp task_ended(%{schedule_id: schedule_id, ctx: %{instance: instance}} = task, reason, state) do
+    if still_ours?(task.generation) do
+      # A dead runner whose occurrence its settlement did not end
+      # leaves it open.
+      state =
+        if failed_run?(reason),
+          do: left_open_unless_ended(state, instance, runner_died(schedule_id, task, reason)),
+          else: state
+
+      unless task.feed?, do: Changes.changed(Sanctum.Context.actor(task.ctx), schedule_id)
+
+      # A run left to recovery asks for the pass that reaches it.
+      state = if left_to_recovery?(reason), do: left_open(state, instance), else: state
+
+      schedule_timer(instance, schedule_id, state)
+    else
+      # The generation was lost under the run: whatever it left is
+      # reached by the same pass.
+      defer_occurrence(instance, schedule_id, left_open(state, instance))
     end
   end
 
@@ -701,7 +725,7 @@ defmodule Opus.Schedules.Scheduler do
   defp load_schedules_of(instances, state) do
     {state, failed, why} =
       Enum.reduce(instances, {state, [], nil}, fn instance, {acc, failed, why} ->
-        case load_schedules(instance, acc) do
+        case for_opening(instance, {:ok, acc}, fn -> load_schedules(instance, acc) end) do
           {:ok, acc} -> {acc, failed, why}
           {:error, reason, level} -> {acc, [instance | failed], why || {reason, level}}
         end
@@ -785,6 +809,36 @@ defmodule Opus.Schedules.Scheduler do
       state
   end
 
+  # Work of this process for one opening of one CYFR, its reads of that
+  # opening's file among them: every entry that reads a file of one opening
+  # comes through here (a fire, a timer armed, a load, a pass, a recovery,
+  # a run's end, a flush), so no opening's end can end this process.
+  defp for_opening(instance, closed, fun) do
+    fun.()
+  rescue
+    e -> ended_under(instance, e, __STACKTRACE__, closed)
+  catch
+    :exit, reason -> ended_under(instance, {:exit, reason}, __STACKTRACE__, closed)
+  end
+
+  # A raise or exit from a read of an opening that ended under it (its
+  # pool, and the tables the read needs, gone part-way) is that opening
+  # closed, as `{:error, :instance_closed}` is before any checkout:
+  # `closed` is answered, the state as the work found it, and its next
+  # opening loads and recovers it. One while the opening is still open is
+  # the scheduler's own, raised again.
+  defp ended_under(instance, raised, stacktrace, closed) do
+    cond do
+      not Arca.Instance.open?(instance) -> closed
+      match?({:exit, _reason}, raised) -> :erlang.raise(:exit, elem(raised, 1), stacktrace)
+      true -> reraise(raised, stacktrace)
+    end
+  end
+
+  # A writer's cast arms the schedule's timer from its row.
+  defp timer_of(instance, schedule_id, state),
+    do: for_opening(instance, state, fn -> schedule_timer(instance, schedule_id, state) end)
+
   # A timer holds its row only when this opening armed it: one an ended
   # opening of the CYFR armed fires nothing, and is armed again.
   defp held_to_row?({_ref, armed_for, armed_by}, instance, row) do
@@ -854,7 +908,7 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   defp recover_all(state),
-    do: Enum.reduce(Cyfr.Instances.open_instances(), state, &recover_if_held(&2, &1))
+    do: Enum.reduce(Cyfr.Instances.open_instances(), state, &recover_opening(&2, &1))
 
   # The requested pass reads only the files of the CYFRs that asked for it:
   # another CYFR's activity costs none of its reads.
@@ -863,8 +917,11 @@ defmodule Opus.Schedules.Scheduler do
   defp recover_requested(state, requested) do
     Cyfr.Instances.open_instances()
     |> Enum.filter(&MapSet.member?(requested, &1.id))
-    |> Enum.reduce(state, &recover_if_held(&2, &1))
+    |> Enum.reduce(state, &recover_opening(&2, &1))
   end
+
+  defp recover_opening(state, instance),
+    do: for_opening(instance, state, fn -> recover_if_held(state, instance) end)
 
   defp recover_if_held(state, instance) do
     generation = generation(instance)

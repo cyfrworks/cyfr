@@ -163,7 +163,9 @@ defmodule Cyfr.Instances.Owner do
   @doc """
   What of `description` no other CYFR may share: the places it writes, its
   database and its storage (the root, or the bucket and prefix), and its
-  browser address's routing host. No secret is in it, since it is kept in
+  browser address's routing host. A local place is its path with every
+  link on its longest existing prefix resolved, so a path through a link
+  into another CYFR's folder is that folder's place. No secret is in it, since it is kept in
   the registry's table; a description names no secret's path, its keyring
   being the parsed ring.
   """
@@ -178,7 +180,7 @@ defmodule Cyfr.Instances.Owner do
     }
   end
 
-  defp place({:local, path}), do: {:local, Path.split(Path.expand(path))}
+  defp place({:local, path}), do: {:local, resolved(path)}
 
   # The prefix as the S3 adapter puts it before every key, without its
   # outer slashes and then a slash: none, or slashes alone, is the whole
@@ -189,6 +191,62 @@ defmodule Cyfr.Instances.Owner do
       prefix -> {{:s3, options[:bucket]}, String.split(prefix, "/")}
     end
   end
+
+  # How many links one path's resolution follows before it keeps the
+  # rest as spelled, as the kernel's own limit on a lookup does.
+  @links 40
+
+  # `path`'s segments, absolute, with each link resolved segment by
+  # segment while the prefix exists; from the first segment that does not
+  # exist (a file or folder not made yet) the rest is kept as spelled, its
+  # `.` and `..` taken lexically.
+  defp resolved(path) do
+    # Not `Path.expand/1`, whose lexical `..` would climb out of a link's
+    # spelling rather than its target.
+    [root | rest] = Path.split(Path.absname(path))
+    resolve(rest, [root], @links)
+  end
+
+  defp resolve([], real, _links), do: real
+  defp resolve(["." | rest], real, links), do: resolve(rest, real, links)
+  defp resolve([".." | rest], real, links), do: resolve(rest, parent(real), links)
+
+  defp resolve([segment | rest], real, links) do
+    here = real ++ [segment]
+
+    # arca:bypass-ok=B — a place's own folder, read before the CYFR opens.
+    case :file.read_link(Path.join(here)) do
+      {:ok, target} when links > 0 ->
+        case Path.split(IO.chardata_to_string(target)) do
+          [root | inside] = segments ->
+            if Path.type(root) == :absolute,
+              do: resolve(inside ++ rest, [root], links - 1),
+              else: resolve(segments ++ rest, real, links - 1)
+
+          [] ->
+            spelled(rest, here)
+        end
+
+      # A place that exists and is no link.
+      {:error, :einval} ->
+        resolve(rest, here, links)
+
+      # Absent, unreadable, or past the link limit: the rest as spelled.
+      _absent ->
+        spelled(rest, here)
+    end
+  end
+
+  defp spelled(rest, real) do
+    Enum.reduce(rest, real, fn
+      ".", acc -> acc
+      "..", acc -> parent(acc)
+      segment, acc -> acc ++ [segment]
+    end)
+  end
+
+  defp parent([root]), do: [root]
+  defp parent(segments), do: Enum.drop(segments, -1)
 
   # Exclusive by its places and its browser host against every CYFR this
   # BEAM holds a live owner for, read from the registry's table: an owner

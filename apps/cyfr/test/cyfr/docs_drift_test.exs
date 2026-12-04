@@ -315,7 +315,11 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   test "the glossary's directories, compose services and images are the tree's" do
-    for dir <- glossary_column("Directory") do
+    # The source-available zone is absent from the ordinary release's tree,
+    # and its row stays.
+    zone = Path.dirname(Cyfr.Boundaries.fsl_zone().lib)
+
+    for dir <- glossary_column("Directory"), dir != zone do
       assert File.dir?(Path.join(@repo_root, dir)),
              "the glossary names #{dir}, which is not a directory"
     end

@@ -712,8 +712,15 @@ defmodule Arca.Instance do
   # A fresh file's migration compiles the baseline's source, and a BEAM
   # that already compiled it once (an earlier fresh file, the release's
   # own migrate) would otherwise warn that it redefines the module: the
-  # same source, by the fingerprint the next step checks.
+  # same source, by the fingerprint the next step checks. One migration
+  # at a time in the BEAM: two fresh files made at once would compile the
+  # one module together, and the second compile is refused while the
+  # first defines it; the compiler option is the BEAM's too.
   defp migrate do
+    :global.trans({{__MODULE__, :migrate}, self()}, &migrate_alone/0, [node()])
+  end
+
+  defp migrate_alone do
     conflicts = Code.get_compiler_option(:ignore_module_conflict)
     Code.put_compiler_option(:ignore_module_conflict, true)
 

@@ -100,6 +100,22 @@ defmodule Arca.Instance.OfflineTest do
       assert refusal in [:exists, :unbuilt] or match?({:half_made, _sentence}, refusal)
       assert recorded_id(target) == {:ok, made}
     end
+
+    test "many fresh files made at once are each built", %{dir: dir} do
+      made =
+        1..16
+        |> Enum.map(fn n ->
+          id = Prima.Instance.new_id()
+          target = %Target{database: Path.join([dir, "#{n}", "cyfr.db"]), storage: {:local, dir}}
+          Task.async(fn -> {target, id, Offline.create(target, id)} end)
+        end)
+        |> Task.await_many(60_000)
+
+      for {target, id, answer} <- made do
+        assert answer == :ok
+        assert recorded_id(target) == {:ok, id}
+      end
+    end
   end
 
   describe "with_file/3" do
@@ -122,6 +138,31 @@ defmodule Arca.Instance.OfflineTest do
       assert is_binary(activation) and activation != "elsewhere"
       assert {:ok, [%{owner: ^activation}]} = holders
       assert meta(target, "offline-test") == {:ok, "written"}
+    end
+
+    # The suite's seed, the athanor rows a test's fixtures name, writes
+    # through the file's own plain pool as through the suite's sandboxed
+    # one, and once.
+    test "the suite's seed writes its athanor rows into a held file, and a second seed adds none",
+         %{target: target, id: id} do
+      :ok = Offline.create(target, id)
+      assert athanors(target) == []
+
+      assert {:ok, :ok} =
+               Offline.with_file(target, id, fn instance, _slot ->
+                 Arca.Test.Actor.seed_athanors!(instance)
+               end)
+
+      seeded = athanors(target)
+      assert {"ath_test", "test", "Test test"} in seeded
+      assert Enum.all?(seeded, fn {_id, slug, name} -> name == "Test " <> slug end)
+
+      assert {:ok, :ok} =
+               Offline.with_file(target, id, fn instance, _slot ->
+                 Arca.Test.Actor.seed_athanors!(instance)
+               end)
+
+      assert athanors(target) == seeded
     end
 
     # The renewer finds the row taken at its next renewal, 5 s on; the
@@ -282,12 +323,187 @@ defmodule Arca.Instance.OfflineTest do
 
   # ---- the file, read and written apart from the call under test ----------
 
+  describe "delete_storage/2" do
+    test "deletes one CYFR's local root, none of another's, and answers :ok again",
+         %{dir: dir} do
+      [{a, a_target, a_root}, {_b, _b_target, b_root}] = side_by_side!(dir)
+      b_before = tree(b_root)
+
+      assert Offline.delete_storage(a_target, a) == :ok
+      refute File.exists?(a_root)
+      assert tree(b_root) == b_before
+      assert File.exists?(a_target.database)
+
+      assert Offline.delete_storage(a_target, a) == :ok
+      File.rm!(a_target.database)
+      assert Offline.delete_storage(a_target, a) == :ok
+    end
+
+    test "refuses a place that does not end in the CYFR's id, deleting nothing",
+         %{dir: dir} do
+      [{a, a_target, a_root}, {b, _b_target, b_root}] = side_by_side!(dir)
+      before = tree(dir)
+
+      for storage <- [
+            {:local, dir},
+            {:local, Path.join([dir, "cyfrs", a])},
+            {:local, Path.join([dir, "cyfrs", b, "storage"])},
+            {:local, Path.join([dir, "cyfrs", a, "storage", "..", "..", b, "storage"])},
+            {:local, "storage"},
+            {:s3, s3_options(nil)},
+            {:s3, s3_options("")},
+            {:s3, s3_options("/")},
+            {:s3, s3_options("hosted")},
+            {:s3, s3_options("hosted/#{b}")},
+            {:s3, s3_options("hosted/#{a}x")}
+          ] do
+        assert Offline.delete_storage(%{a_target | storage: storage}, a) ==
+                 {:error, :not_its_place},
+               inspect(storage)
+      end
+
+      assert Offline.delete_storage(%{a_target | storage: {:local, b_root}}, "") ==
+               {:error, :not_its_place}
+
+      assert tree(dir) == before
+      assert File.exists?(a_root)
+    end
+
+    test "refuses while the file's lease is held, deleting nothing", %{dir: dir} do
+      [{a, a_target, a_root}, _b] = side_by_side!(dir)
+      before = tree(a_root)
+      {:ok, _slot} = take(a_target, "a-live-holder")
+
+      assert Offline.delete_storage(a_target, a) == {:error, :held_elsewhere}
+      assert tree(a_root) == before
+
+      {:ok, _past} = lapse(a_target)
+      assert Offline.delete_storage(a_target, a) == :ok
+      refute File.exists?(a_root)
+    end
+
+    test "deletes every object under one CYFR's prefix, none under another's, and answers :ok again",
+         %{dir: dir} do
+      [{a, a_target, _a_root}, {b, _b_target, _b_root}] = side_by_side!(dir)
+      bucket = bucket!()
+
+      # More than one batch of DeleteObjects under A, the same keys under B.
+      relative = for n <- 1..1_005, do: "athanors/ath_one/data/#{n}.json"
+      put_objects!(bucket, for(id <- [a, b], key <- relative, do: "hosted/#{id}/#{key}"))
+      put_objects!(bucket, ["hosted/#{a}x/beside", "hosted/top", "elsewhere/#{a}/kept"])
+      b_before = objects(bucket, "hosted/#{b}/")
+
+      s3 = %{a_target | storage: {:s3, s3_options("/hosted/#{a}/")}}
+      assert Offline.delete_storage(s3, a) == :ok
+
+      assert objects(bucket, "hosted/#{a}/") == []
+      assert objects(bucket, "hosted/#{b}/") == b_before
+      assert length(b_before) == 1_005
+
+      assert objects(bucket, "") |> Enum.reject(&String.starts_with?(&1, "hosted/#{b}/")) ==
+               Enum.sort(["elsewhere/#{a}/kept", "hosted/#{a}x/beside", "hosted/top"])
+
+      assert Offline.delete_storage(s3, a) == :ok
+    end
+  end
+
+  # A and B lie side by side, each holding the same relative files.
+  defp side_by_side!(dir) do
+    for id <- [Prima.Instance.new_id(), Prima.Instance.new_id()] do
+      root = Path.join([dir, "cyfrs", id, "storage"])
+
+      target = %Target{
+        database: Path.join([dir, "cyfrs", id, "cyfr.db"]),
+        storage: {:local, root}
+      }
+
+      :ok = Offline.create(target, id)
+
+      for file <- ["athanors/ath_one/data/notes.json", "cache/blob"] do
+        File.mkdir_p!(Path.dirname(Path.join(root, file)))
+        File.write!(Path.join(root, file), "same bytes")
+      end
+
+      {id, target, root}
+    end
+  end
+
+  defp tree(root) do
+    for path <- Path.wildcard(Path.join(root, "**"), match_dot: true), File.regular?(path) do
+      {Path.relative_to(path, root), File.read!(path)}
+    end
+    |> Enum.sort()
+  end
+
+  defp s3_options(prefix) do
+    [
+      bucket: "offline-bucket",
+      region: "us-east-1",
+      endpoint: "http://localhost:9000",
+      access_key_id: "AKIATEST",
+      secret_access_key: "secret/test+key",
+      prefix: prefix,
+      path_style: true
+    ]
+  end
+
+  # An object store of the test's own, its keys in an Agent: ListObjectsV2
+  # in one page and DeleteObjects, as the adapter speaks them.
+  defp bucket! do
+    {:ok, bucket} = Agent.start_link(fn -> MapSet.new() end)
+
+    Req.Test.stub(:offline_s3, fn conn ->
+      conn = Plug.Conn.fetch_query_params(conn)
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+      case {conn.method, String.trim_trailing(conn.request_path, "/"), conn.query_params} do
+        {"GET", "/offline-bucket", %{"list-type" => "2", "prefix" => prefix}} ->
+          keys = bucket |> Agent.get(& &1) |> Enum.filter(&String.starts_with?(&1, prefix))
+
+          xml =
+            "<ListBucketResult><IsTruncated>false</IsTruncated>" <>
+              Enum.map_join(
+                Enum.sort(keys),
+                "",
+                &"<Contents><Key>#{&1}</Key><Size>1</Size></Contents>"
+              ) <>
+              "</ListBucketResult>"
+
+          Plug.Conn.send_resp(conn, 200, xml)
+
+        {"POST", "/offline-bucket", %{"delete" => _}} ->
+          keys = for [_, key] <- Regex.scan(~r{<Key>([^<]+)</Key>}, body), do: key
+          Agent.update(bucket, &MapSet.difference(&1, MapSet.new(keys)))
+          Plug.Conn.send_resp(conn, 200, "<DeleteResult></DeleteResult>")
+      end
+    end)
+
+    Req.default_options(plug: {Req.Test, :offline_s3})
+    on_exit(fn -> Req.default_options([]) end)
+    bucket
+  end
+
+  defp put_objects!(bucket, keys), do: Agent.update(bucket, &MapSet.union(&1, MapSet.new(keys)))
+
+  defp objects(bucket, prefix),
+    do: bucket |> Agent.get(& &1) |> Enum.filter(&String.starts_with?(&1, prefix)) |> Enum.sort()
+
   defp leases(target),
     do: on_file(target, fn -> Arca.Repo.all(Lease) end)
 
   defp recorded_id(target), do: meta(target, Arca.Instance.instance_key())
 
   defp meta(target, key), do: on_file(target, fn -> Arca.ServerMetaStorage.get(key) end)
+
+  # Every athanor row of the file, `{id, slug, name}`, by id.
+  defp athanors(target) do
+    on_file(target, fn ->
+      Arca.Schemas.Athanor
+      |> Arca.Repo.all()
+      |> Enum.map(&{&1.id, &1.slug, &1.name})
+      |> Enum.sort()
+    end)
+  end
 
   defp take(target, owner),
     do: on_file(target, fn -> Arca.ControlPlane.take_row("elsewhere@host", owner, 60_000) end)

@@ -95,6 +95,16 @@ defmodule Emissary.External.Server do
   `{Opus.Programs, :stand_down, _}` stops this process. Stopping the
   process releases its hold within 3 s.
 
+  The owner is held, and with it a ticket of the CYFR's opening
+  (`Opus.Programs.hold/2`), while the program's session may be live:
+  from a use until the owner's idle period (the grant's `idle_ms`) has
+  passed with no call in flight, by when the service has ended the
+  session for idleness. The process then closes its lifetime and lets
+  the owner go, its ticket with it, so the session that ended holds off
+  no idle close of the CYFR. The next call holds the owner again, which
+  an opening that closes refuses (`:closing`), and starts the program
+  afresh.
+
   ## Vault revisions
 
   Before a connect resolves anything, the process reads the revision token
@@ -406,7 +416,10 @@ defmodule Emissary.External.Server do
       # %{session: id, reader: pid | nil, after: seq}, nil while none is open.
       session: nil,
       # The JSON-RPC ids a call's task awaits: %{id => task_pid}.
-      pending: %{}
+      pending: %{},
+      # A held program owner's idle clock, {timer, token}: armed at each
+      # use while no call is in flight, cancelled by the next.
+      idle: nil
     ]
   end
 
@@ -450,7 +463,7 @@ defmodule Emissary.External.Server do
 
   @impl true
   def handle_call({:call, asked}, from, state) do
-    dispatch_call(state, from, {asked, 0})
+    state |> dispatch_call(from, {asked, 0}) |> rearmed()
   end
 
   @impl true
@@ -703,7 +716,7 @@ defmodule Emissary.External.Server do
 
         if code == :stale_boot and is_binary(boot), do: Opus.Programs.boot_seen(boot)
 
-        after_refusal(forget_call(state, task_pid), from, call, code)
+        state |> forget_call(task_pid) |> after_refusal(from, call, code) |> rearmed()
 
       nil ->
         {:noreply, state}
@@ -725,7 +738,7 @@ defmodule Emissary.External.Server do
     {:noreply, state}
   end
 
-  def handle_info(:relist, state), do: {:noreply, relist_tools(state)}
+  def handle_info(:relist, state), do: {:noreply, state |> relist_tools() |> idle()}
 
   def handle_info({:session_lost, session, reason}, %State{session: %{session: session}} = state),
     do: {:noreply, session_ended(state, reason)}
@@ -748,18 +761,53 @@ defmodule Emissary.External.Server do
   # row changed or the service forgot it.
   def handle_info({Opus.Programs, :stand_down, _key}, state), do: {:stop, :normal, state}
 
+  # The owner's idle period passed with no call: the program's session
+  # has ended for idleness, and the owner goes with it.
+  def handle_info({:idle, token}, %State{idle: {_timer, token}} = state),
+    do: {:noreply, let_go(%{state | idle: nil})}
+
+  def handle_info({:idle, _stale}, state), do: {:noreply, state}
+
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
   end
 
   defp forget_call(state, task_pid) do
-    %{
+    idle(%{
       state
       | in_flight: Map.delete(state.in_flight, task_pid),
         calls: Map.delete(state.calls, task_pid),
         pending: Map.reject(state.pending, fn {_id, pid} -> pid == task_pid end)
-    }
+    })
+  end
+
+  # The idle clock of a held program owner (moduledoc, "A program"),
+  # started again at each use: armed while no call is in flight, its
+  # token carried by its message so a timer cancelled after it fired ends
+  # nothing.
+  defp idle(%State{idle: {timer, _token}} = state) do
+    Process.cancel_timer(timer)
+    idle(%{state | idle: nil})
+  end
+
+  defp idle(%State{transport: :program, grant: %{idle_ms: idle_ms}, in_flight: none} = state)
+       when map_size(none) == 0 do
+    token = make_ref()
+    %{state | idle: {Process.send_after(self(), {:idle, token}, idle_ms), token}}
+  end
+
+  defp idle(state), do: state
+
+  defp rearmed({:reply, reply, state}), do: {:reply, reply, idle(state)}
+  defp rearmed({:noreply, state}), do: {:noreply, idle(state)}
+
+  # The program's lifetime closed and its owner released, the ticket of
+  # the opening with it; the next call holds it again.
+  defp let_go(state) do
+    state = close_program(state, program_deadline())
+    Opus.Programs.release(owner(state))
+    %{state | grant: nil}
   end
 
   # A lifetime, generation or lease the grant no longer matches: sync again
@@ -1065,8 +1113,14 @@ defmodule Emissary.External.Server do
     deadline = program_deadline()
 
     case record_revisions(state) do
-      {:ok, state} -> program_connect(state, deadline, 0)
-      {:error, reason, state} -> fail_initialize(state, reason)
+      {:ok, state} ->
+        case program_connect(state, deadline, 0) do
+          {:ok, state} -> {:ok, idle(state)}
+          {:error, reason, state} -> {:error, reason, idle(state)}
+        end
+
+      {:error, reason, state} ->
+        fail_initialize(state, reason)
     end
   end
 

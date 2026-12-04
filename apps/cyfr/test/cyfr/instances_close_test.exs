@@ -937,10 +937,13 @@ defmodule Cyfr.InstancesCloseTest do
 
   # The scripted backends service and the local box over it, which A's and
   # B's programs share; the box's teardown stops every holder left.
-  defp backends! do
+  defp backends!(opts \\ []) do
     root = :crypto.strong_rand_bytes(32)
     fake = Scripted.start(self(), root)
-    _box = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
+
+    _box =
+      Scripted.supervise_controller([url: fake.url, root: root, tick_ms: 3_600_000] ++ opts)
+
     assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
     fake
   end
@@ -953,17 +956,7 @@ defmodule Cyfr.InstancesCloseTest do
   defp program_holders!(instance, person) do
     person = %{person | origin: :interactive}
     actor = Sanctum.Context.actor(person)
-    command = fn command -> Jason.encode!(%{"command" => command, "env" => %{}}) end
-
-    {:ok, served} =
-      Arca.McpServerStorage.insert(actor, %{
-        cap: 0,
-        name: "close-served",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: command.("npx -y @modelcontextprotocol/server-github")
-      })
+    {server, _row} = program_server!(instance, person)
 
     {:ok, driven} =
       Arca.McpServerStorage.insert(actor, %{
@@ -974,12 +967,8 @@ defmodule Cyfr.InstancesCloseTest do
         url: nil,
         home: "kept",
         home_max_bytes: 2_147_483_648,
-        config_json: command.("npx -y @anthropic-ai/claude-code")
+        config_json: command("npx -y @anthropic-ai/claude-code")
       })
-
-    assert {:ok, _tools} = Emissary.External.Servers.ensure_started(served, person)
-    server = Emissary.External.Server.key(instance, served.name, person.athanor_id)
-    [{server, _registration}] = Registry.lookup(Emissary.External.ServerRegistry, server)
 
     assert {:ok, session} =
              Opus.Programs.start(person, driven.id, %{args: [], rows: 24, cols: 80})
@@ -1011,6 +1000,30 @@ defmodule Cyfr.InstancesCloseTest do
     on_exit(fn -> Process.exit(brain, :kill) end)
     %{server: server, terminal: terminal, browser: browser, brain: brain}
   end
+
+  # `person`'s program server in `instance`, connected through the box:
+  # its owner held, its session open and its tools listed. Answers the
+  # server's process and its row's id.
+  defp program_server!(instance, person) do
+    person = %{person | origin: :interactive}
+
+    {:ok, served} =
+      Arca.McpServerStorage.insert(Sanctum.Context.actor(person), %{
+        cap: 0,
+        name: "close-served",
+        transport: "program",
+        mark: "mcp",
+        url: nil,
+        config_json: command("npx -y @modelcontextprotocol/server-github")
+      })
+
+    assert {:ok, _tools} = Emissary.External.Servers.ensure_started(served, person)
+    server = Emissary.External.Server.key(instance, served.name, person.athanor_id)
+    [{server, _registration}] = Registry.lookup(Emissary.External.ServerRegistry, server)
+    {server, served.id}
+  end
+
+  defp command(command), do: Jason.encode!(%{"command" => command, "env" => %{}})
 
   # ── idle and operator's closes ───────────────────────────────────────
 
@@ -1677,6 +1690,181 @@ defmodule Cyfr.InstancesCloseTest do
       refute next.activation == a.activation
       assert Arca.Cache.get(key.(next)) == :miss
       assert Arca.Cache.get(key.(b)) == {:ok, :paused}
+      b_serves!(ctx)
+    end
+  end
+
+  describe "an opening ended while the scheduler loads it" do
+    # The scheduler every CYFR shares reads an opening's rows when it
+    # opens; an opening that ends part-way through that read is that
+    # opening closed, and the scheduler goes on.
+    test "leaves the scheduler the same process and B's timers as they were, and A's next " <>
+           "opening loads its schedules",
+         %{a: a, b: b, a_description: a_description, scheduler: scheduler} = ctx do
+      :ok = close!(a.id)
+      b_timers = timers_of(scheduler, b)
+
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_during_read/4, %{
+          handler: handler,
+          read: :occurrences,
+          scheduler: scheduler,
+          id: a.id,
+          test: self()
+        })
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, opened} = Instances.open(a_description, restart: :temporary)
+      assert_receive {:ended_during_read, ^opened}, 10_000
+
+      # The scheduler has handled the opening past its ended read.
+      _ = :sys.get_state(scheduler)
+      assert Process.whereis(Scheduler) == scheduler
+      assert timers_of(scheduler, b) == b_timers
+
+      assert {:ok, next} = Instances.open(a_description, restart: :temporary)
+
+      Wait.wait_until(
+        fn -> match?({_timer, _armed_for, ^next}, timer(ctx, next)) end,
+        5_000,
+        "A's schedule armed for its next opening"
+      )
+
+      assert Process.whereis(Scheduler) == scheduler
+      assert timers_of(scheduler, b) == b_timers
+      b_serves!(ctx)
+    end
+
+    test "or fires its schedule leaves the scheduler the same process and B's timers as they were",
+         %{a: a, b: b, a_description: a_description, scheduler: scheduler, schedule: schedule} =
+           ctx do
+      :ok = close!(a.id)
+      assert {:ok, opened} = Instances.open(a_description, restart: :temporary)
+
+      Wait.wait_until(
+        fn -> match?({_timer, _armed_for, ^opened}, timer(ctx, opened)) end,
+        5_000,
+        "A's schedule armed for its opening"
+      )
+
+      b_timers = timers_of(scheduler, b)
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_during_read/4, %{
+          handler: handler,
+          read: :claim,
+          scheduler: scheduler,
+          id: a.id,
+          test: self()
+        })
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      # A's timer, come due: the fire claims the schedule's occurrence.
+      send(scheduler, {:fire, opened, schedule})
+      assert_receive {:ended_during_read, ^opened}, 10_000
+
+      _ = :sys.get_state(scheduler)
+      assert Process.whereis(Scheduler) == scheduler
+      assert timers_of(scheduler, b) == b_timers
+      b_serves!(ctx)
+    end
+  end
+
+  # Every timer the scheduler holds for `instance`'s CYFR, whole.
+  defp timers_of(scheduler, %Instance{id: id}),
+    do: Map.filter(:sys.get_state(scheduler).timers, fn {{cyfr, _id}, _timer} -> cyfr == id end)
+
+  @doc false
+  # In the scheduler, at its first read of A's file under an opening of A
+  # that is `config.read`'s (`:occurrences`, a recovery's read of the
+  # occurrences; `:claim`, a fire's claim of one): that opening's owner is
+  # killed and its pools are gone before the read returns, so the same
+  # work's next read meets an ended opening's pool.
+  def end_during_read(_event, _measurements, metadata, config) do
+    with true <- self() == config.scheduler,
+         true <- reading?(config.read, metadata),
+         {:ok, %Instance{id: id} = instance, _role} when id == config.id <-
+           Arca.Instance.binding() do
+      :telemetry.detach(config.handler)
+      {:ok, owner, _footprint} = Openings.lookup({:owner, id})
+      ref = Process.monitor(owner)
+      Process.exit(owner, :kill)
+
+      receive do
+        {:DOWN, ^ref, :process, ^owner, _reason} -> :ok
+      end
+
+      Wait.wait_until(
+        fn -> not Arca.Instance.open?(instance) end,
+        5_000,
+        "A's pools gone"
+      )
+
+      send(config.test, {:ended_during_read, instance})
+    end
+
+    :ok
+  end
+
+  defp reading?(:occurrences, metadata), do: metadata[:source] == "schedule_occurrences"
+
+  defp reading?(:claim, _metadata) do
+    {:current_stacktrace, frames} = Process.info(self(), :current_stacktrace)
+
+    Enum.any?(frames, fn {module, function, _arity, _location} ->
+      module == Arca.ScheduleOccurrences and String.contains?(Atom.to_string(function), "claim")
+    end)
+  end
+
+  describe "an opening with restart: :temporary" do
+    # A hosting application's opening: the owners' supervisor never opens
+    # it again, so a CYFR whose opening keeps ending spends none of the
+    # restart limit every owner shares (its fourth restart within five
+    # seconds would stop B's opening with it).
+    test "that ends is not opened again: A's ended four times within five seconds leaves the " <>
+           "owners' supervisor and B's opening as they were",
+         %{a: a, b: b, a_description: a_description} = ctx do
+      owners = Process.whereis(Instances.Supervisor)
+      :ok = close!(a.id)
+
+      for _round <- 1..4 do
+        assert {:ok, opened} = Instances.open(a_description, restart: :temporary)
+        refute opened.activation == a.activation
+        # A caller with the default joins that opening and gets its answer.
+        assert Instances.open(a_description) == {:ok, opened}
+
+        {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
+        ref = Process.monitor(owner)
+        Process.exit(owner, :kill)
+        assert_receive {:DOWN, ^ref, :process, ^owner, :killed}, 5_000
+
+        # Its gate goes with the rest of its opening, a moment after.
+        Wait.wait_until(
+          fn -> Openings.lookup({:owner, a.id}) == :error and Instances.fetch(a.id) == :error end,
+          5_000,
+          "A's ended opening gone"
+        )
+      end
+
+      # Nothing opens A again by itself.
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      id = a.id
+      refute_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: %Instance{id: ^id}}, 1_000
+      assert Openings.lookup({:owner, a.id}) == :error
+
+      assert DynamicSupervisor.which_children(owners)
+             |> Enum.map(fn {_id, pid, _type, _modules} -> pid end)
+             |> Enum.reject(&(&1 == :restarting))
+             |> length() == 1
+
+      assert Process.whereis(Instances.Supervisor) == owners
+      assert restarts_counted() == 0
+      assert Instances.fetch(b.id) == {:ok, b}
       b_serves!(ctx)
     end
   end
@@ -2380,6 +2568,172 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "a turn of A waiting on its sender's line alone" do
+    test "lets A close idle once its runner's idle clock ran out, asks no wake, and gets no " <>
+           "runner at A's next opening until a line reaches it",
+         %{a: a, a_person: person} = ctx do
+      person = %{person | origin: :interactive}
+      turn = paused_turn!(person)
+      {:ok, runner} = Aqua.Runner.ensure(a, turn.thread_id, person.athanor_id)
+
+      assert %{running: false, paused: true, paused_reason: :uncertain} =
+               Aqua.Runner.state(a, turn.thread_id, person.athanor_id)
+
+      assert Gate.tickets(a) == 1
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+
+      # The runner's idle clock runs out: it stops, its ticket back.
+      runner_ref = Process.monitor(runner)
+      send(runner, :idle)
+      assert_receive {:DOWN, ^runner_ref, :process, ^runner, :normal}, 5_000
+      assert Gate.tickets(a) == 0
+
+      # Its turn asks no wake: A's wake is its schedule's, an hour away.
+      soon = DateTime.add(DateTime.utc_now(), 600, :second)
+      assert {:ok, wake_at} = Instances.close(a.id, :idle, persist())
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      assert DateTime.compare(wake_at, soon) == :gt
+      b_serves!(ctx)
+
+      next = request!(:a)
+      assert Aqua.Runner.recover_all(next) == :ok
+      assert Aqua.Runner.whereis(next, turn.thread_id) == nil
+
+      person = %{person!(next) | origin: :interactive}
+
+      assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
+               Aqua.Tape.turn(person, turn.id)
+
+      # A call reaching the thread starts its runner, which finds the turn.
+      assert %{running: false, paused: true, paused_reason: :uncertain} =
+               Aqua.Runner.state(next, turn.thread_id, person.athanor_id)
+
+      :ok = Aqua.Runner.quiesce(next)
+      b_serves!(ctx)
+    end
+  end
+
+  describe "a turn of A paused around a dispatched launch" do
+    test "still wakes A at its close, and A's next opening starts its runner, which stops it " <>
+           "on the launch",
+         %{a: a, a_person: person} = ctx do
+      person = %{person | origin: :interactive}
+      turn = paused_turn!(person)
+
+      before = DateTime.utc_now()
+      assert {:ok, wake_at} = Instances.close(a.id, :idle, persist())
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      assert DateTime.compare(wake_at, before) != :lt
+      assert DateTime.compare(wake_at, DateTime.utc_now()) != :gt
+      b_serves!(ctx)
+
+      next = request!(:a)
+      assert Aqua.Runner.recover_all(next) == :ok
+      assert is_pid(Aqua.Runner.whereis(next, turn.thread_id))
+
+      assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
+               Aqua.Tape.turn(%{person!(next) | origin: :interactive}, turn.id)
+
+      :ok = Aqua.Runner.quiesce(next)
+      b_serves!(ctx)
+    end
+  end
+
+  # The grant of `ctx`'s athanor as a root's admission in its CYFR reads it.
+  defp grant(ctx) do
+    {:ok, grant} =
+      Sanctum.ExecutionStanding.capture(
+        Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+      )
+
+    grant
+  end
+
+  # A turn of `ctx`'s person in its CYFR's file, paused around a launch
+  # already dispatched, as a server stopped mid-launch leaves it: the
+  # runner that recovers it stops it on the launch, an unknown outcome
+  # (`Aqua.Runner.RecoveryTable`), and it then waits for its sender.
+  defp paused_turn!(ctx) do
+    {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+
+    {:ok, %{turn: turn}} =
+      Aqua.Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "@aqua go"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id}
+      })
+
+    {:ok, %{execution: execution, attempt: attempt}} =
+      Arca.Execution.admit(
+        ctx.instance,
+        %{
+          id: "exec_close_#{System.unique_integer([:positive])}",
+          reference: "agent:local.aqua",
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          kind: "turn",
+          turn_id: turn.id,
+          origin: :interactive
+        },
+        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
+        grant: grant(ctx),
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+      )
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        root_execution_id: execution.id,
+        attempt: attempt.attempt,
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    {:ok, model} = Aqua.Tape.record_model_intent(ctx, turn, %{})
+
+    {:ok, %{asks: [%{step: proposed}]}} =
+      Aqua.Tape.commit_events(
+        ctx,
+        %{thread: turn.thread_id, agent: turn.agent, turn: %{id: turn.id, fence: turn.fence}},
+        %{
+          events: [
+            {:ask,
+             %{
+               kind: "launch",
+               tool: "execution",
+               action: "run",
+               idempotency_key: "call:#{turn.id}:#{model.id}:l1",
+               call: %{
+                 kind: "tool_call",
+                 content: "execution.run",
+                 payload: %{
+                   "tool_call_id" => "l1",
+                   "name" => "execution.run",
+                   "tool" => "execution",
+                   "action" => "run",
+                   "arguments" => %{
+                     "reference" => "r:local.nowhere:1.0.0",
+                     "function" => "api#run",
+                     "args" => %{}
+                   },
+                   "kind" => "execute",
+                   "step_id" => model.id
+                 }
+               }
+             }}
+          ],
+          position: {:step, model.id}
+        }
+      )
+
+    {:ok, %{status: "paused", paused_reason: "launch"}} =
+      Arca.TurnStorage.pause(Sanctum.Context.actor(ctx), turn.id, %{
+        fence: turn.fence,
+        reason: "launch",
+        launch_step_id: proposed.id
+      })
+
+    turn
+  end
+
   describe "an idle close with a program of A held" do
     test "answers :busy, and A serves as before", %{a: a, a_person: person} = ctx do
       root = :crypto.strong_rand_bytes(32)
@@ -2469,6 +2823,66 @@ defmodule Cyfr.InstancesCloseTest do
       assert Enum.all?(in_a, fn {_kind, pid} -> Process.alive?(pid) end)
       assert Gate.tickets(a) == 4
       a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
+  describe "A's program server" do
+    # The owner's idle period, the box's and the service's alike: no call
+    # within it ends the program's session.
+    @idle_ms 2_000
+
+    test "holds a ticket while its session is live and gives it back once the session ended " <>
+           "idle: an idle close of A answers :busy, then passes; a call takes the ticket again",
+         %{a: a, a_person: a_person} = ctx do
+      fake = backends!(idle_ms: @idle_ms)
+      Scripted.set(fake, :idle_ms, @idle_ms)
+      {server, row} = program_server!(a, a_person)
+
+      # Connected: its session live, its ticket held.
+      assert Gate.tickets(a) == 1
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+
+      Wait.wait_until(
+        fn -> Gate.tickets(a) == 0 end,
+        10 * @idle_ms,
+        "the server's ticket back once its session ended idle"
+      )
+
+      assert [%{running: false}] = Map.values(Scripted.sessions(fake, row))
+      assert Process.alive?(server)
+
+      # The next call takes a ticket again, and holds it while the session
+      # it opened is live.
+      assert {:ok, %{"content" => [%{"text" => "found"}]}} =
+               Emissary.External.Server.call_tool(server, "search", %{})
+
+      assert [true, false] =
+               fake
+               |> Scripted.sessions(row)
+               |> Map.values()
+               |> Enum.map(& &1.running)
+               |> Enum.sort(:desc)
+
+      assert Gate.tickets(a) == 1
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+      a_serves_as_before!(ctx)
+
+      Wait.wait_until(
+        fn -> Gate.tickets(a) == 0 end,
+        10 * @idle_ms,
+        "the server's ticket back once its second session ended idle"
+      )
+
+      assert [false, false] =
+               for(%{running: r} <- Map.values(Scripted.sessions(fake, row)), do: r)
+
+      server_ref = Process.monitor(server)
+      assert {:ok, %DateTime{} = wake_at} = Instances.close(a.id, :idle, persist())
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      assert_receive {:DOWN, ^server_ref, :process, ^server, _stopped}, 5_000
       b_serves!(ctx)
     end
   end

@@ -32,6 +32,9 @@ defmodule Cyfr.BoundariesTest do
 
   defp root, do: Path.expand("../../../..", __DIR__)
 
+  # A `mix.exs`'s code lines, its comments left out.
+  defp mix_source(path), do: path |> SourceTree.read() |> CodeLines.lines() |> Enum.join("\n")
+
   # Every file under `globs`, read through the one line filter. The
   # catalog's own file is skipped: it names each namespace it rosters and
   # would report itself as a reach into all of them.
@@ -243,23 +246,8 @@ defmodule Cyfr.BoundariesTest do
   describe "the dependency graph" do
     test "each mix.exs declares the umbrella dependencies the catalog names" do
       for row <- Boundaries.applications() do
-        declared =
-          root()
-          |> Path.join("apps/#{row.app}/mix.exs")
-          |> SourceTree.read()
-          |> CodeLines.lines()
-          |> Enum.join("\n")
-          |> then(
-            &Regex.scan(~r/\{:([a-z_0-9]+), in_umbrella: true/, &1, capture: :all_but_first)
-          )
-          |> List.flatten()
-          |> Enum.map(&String.to_existing_atom/1)
-          |> Enum.sort()
-          |> Enum.uniq()
-
-        assert declared == Enum.sort(row.umbrella_deps),
-               "apps/#{row.app}/mix.exs declares #{inspect(declared)} in the umbrella; " <>
-                 "the catalog says #{inspect(Enum.sort(row.umbrella_deps))}"
+        source = root() |> Path.join("apps/#{row.app}/mix.exs") |> mix_source()
+        assert Boundaries.declaration_violations(row.app, source) == []
       end
     end
 
@@ -1389,6 +1377,73 @@ defmodule Cyfr.BoundariesTest do
 
       # The same file under the host, which may name both, is no violation.
       assert Boundaries.dependency_violations(:cyfr, planted, contracts_modules()) == []
+    end
+
+    test "a core module that names the FSL zone is reported, and the zone names the core freely" do
+      planted = [
+        {"apps/cyfr/lib/cyfr/planted.ex",
+         CodeLines.aliases(~S'''
+         defmodule Cyfr.Planted do
+           alias Enterprise.Hosting.Index
+
+           def reach(id), do: {Index.fetch(id), Enterprise.Hosting.Resolver.boot()}
+         end
+         ''')}
+      ]
+
+      for app <- [:prima, :arca, :sanctum, :cyfr] do
+        found = Boundaries.dependency_violations(app, planted, contracts_modules())
+
+        assert Enum.any?(found, &(&1 =~ "names Enterprise.Hosting.Index (enterprise)")),
+               "#{app} may name the FSL zone: #{inspect(found)}"
+
+        assert Enum.any?(found, &(&1 =~ "names Enterprise.Hosting.Resolver (enterprise)"))
+      end
+
+      # The zone itself names every layer below it: no core layer holds it.
+      for row <- Boundaries.applications(),
+          do: refute(:enterprise in Boundaries.reachable_layers(row.app))
+    end
+
+    test "a core mix.exs that declares the FSL zone is reported" do
+      zone = Boundaries.fsl_zone()
+
+      for row <- Boundaries.applications() do
+        source = root() |> Path.join("apps/#{row.app}/mix.exs") |> mix_source()
+
+        planted =
+          Regex.replace(~r/defp deps do\s*\[/, source, "\\0{:#{zone.app}, in_umbrella: true},",
+            global: false
+          )
+
+        refute planted == source, "the plant found no deps list in apps/#{row.app}/mix.exs"
+
+        assert Boundaries.declaration_violations(row.app, planted) == [
+                 "apps/#{row.app}/mix.exs declares :enterprise, which the catalog's row does not"
+               ]
+      end
+    end
+
+    test "a core mix.exs that declares the FSL zone in any other form is reported" do
+      zone = Boundaries.fsl_zone()
+
+      for row <- Boundaries.applications(),
+          form <- [
+            ~s({:#{zone.app}, path: "../#{zone.app}"}),
+            ~s({ :#{zone.app}, path: "../#{zone.app}", only: :prod }),
+            ~s({:#{zone.app}, git: "https://example.test/#{zone.app}.git"}),
+            ~s({:#{zone.app}, "~> 1.0"})
+          ] do
+        source = root() |> Path.join("apps/#{row.app}/mix.exs") |> mix_source()
+        planted = Regex.replace(~r/defp deps do\s*\[/, source, "\\0#{form},", global: false)
+
+        refute planted == source, "the plant found no deps list in apps/#{row.app}/mix.exs"
+
+        assert Boundaries.declaration_violations(row.app, planted) == [
+                 "apps/#{row.app}/mix.exs declares :enterprise, which the catalog's row does not"
+               ],
+               "#{form} in apps/#{row.app}/mix.exs passed"
+      end
     end
 
     test "a surface that widens is reported against its row" do

@@ -91,6 +91,28 @@ defmodule Cyfr.RuntimeConfigWiringTest do
     )
   end
 
+  # The description the read configuration gives its CYFR
+  # (`Cyfr.RuntimeConfig.instance_description/0`): the CYFR's settings,
+  # the loopback port, the link and the browser address as the boot keeps
+  # them, put in place for the call alone, over the suite's id, database
+  # and storage. A refusal raises, as at an opening.
+  defp described!(config) do
+    [
+      {:cyfr, :instance_settings},
+      {:cyfr, :loopback_port},
+      {:cyfr, :link},
+      {:sanctum, :browser},
+      {:sanctum, :browser_address}
+    ]
+    |> Enum.reduce(&Cyfr.RuntimeConfig.instance_description/0, fn {app, key}, inner ->
+      fn -> Prima.Test.Env.with_app_env(app, key, Keyword.get(config[app], key), inner) end
+    end)
+    |> then(& &1.())
+  end
+
+  defp description_refusal!(config),
+    do: Exception.message(assert_raise(RuntimeError, fn -> described!(config) end))
+
   # A configured port is the one a listener binds. Configured 0 asks the OS for
   # a port, so any positive port is right; a listener bound to 0 is never right.
   defp assert_bound_port(configured, bound) do
@@ -512,7 +534,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           expected_url =
             case access["browser"] do
               "none" ->
-                [scheme: "http", host: "#{@link["name"]}.localhost", port: port]
+                [scheme: "http", host: "localhost", port: port]
 
               # The browser address's host and port: 443, or the port a
               # person's own proxy serves on.
@@ -530,15 +552,24 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           assert config[:cyfr][:hsts] == String.to_existing_atom(access["hsts"]), name
           assert config[:sanctum][:browser] == String.to_existing_atom(access["browser"]), name
 
-          # The two addresses: the private address always, the browser
-          # address where the kind gives one.
-          assert config[:sanctum][:private_address] == private, name
-
           assert config[:sanctum][:browser_address] ==
                    if(access["browser_address"] == "none",
                      do: nil,
                      else: access["browser_address"]
                    ),
+                 name
+
+          # The CYFR's two addresses, its description's: the private
+          # address always, the browser address where the kind gives one.
+          assert described!(config).addresses == %{
+                   private: private,
+                   browser:
+                     if(access["browser_address"] == "none",
+                       do: nil,
+                       else:
+                         {String.to_existing_atom(access["browser"]), access["browser_address"]}
+                     )
+                 },
                  name
 
           # The session cookie is a secure one in a release, whatever the
@@ -558,15 +589,14 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           assert endpoint[:http][:ip] == {127, 0, 0, 1}
           assert endpoint[:http][:port] == 4000
           refute Keyword.has_key?(endpoint, :proxy)
-          # With no tunnel key a development or test boot takes the
+          assert endpoint[:url] == [scheme: "http", host: "localhost", port: 4000]
+          # With no tunnel key a development or test boot's CYFR takes the
           # development key's private address: link.json's first.
-          assert endpoint[:url] == [
-                   scheme: "http",
-                   host: "#{@link["name"]}.localhost",
-                   port: 4000
-                 ]
+          assert described!(config).addresses == %{
+                   private: "http://#{@link["name"]}.localhost:4000",
+                   browser: nil
+                 }
 
-          assert config[:sanctum][:private_address] == "http://#{@link["name"]}.localhost:4000"
           assert config[:sanctum][:browser_address] == nil
           assert config[:sanctum][:proxy_trust] == :none
           assert config[:sanctum][:browser] == :none
@@ -574,8 +604,8 @@ defmodule Cyfr.RuntimeConfigWiringTest do
       end
     end
 
-    test "a release names its tunnel key's public half in its one form, after its access " <>
-           "settings",
+    test "a release's CYFR names its tunnel key's public half in its one form, which the " <>
+           "host's boot leaves to the CYFR's description",
          %{tmp_dir: dir} do
       none = %{"CYFR_BROWSER" => "none", "RELEASE_ROOT" => dir}
 
@@ -586,7 +616,8 @@ defmodule Cyfr.RuntimeConfigWiringTest do
             {"nodekey:" <> @link["public"], :access_link_invalid}
           ] do
         with_env(Map.put(none, "CYFR_LINK_PUBLIC", key), fn ->
-          message = Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
+          config = read_prod_config!()
+          message = Exception.message(assert_raise(RuntimeError, fn -> described!(config) end))
           assert message == "[Cyfr] FATAL: " <> Prima.Refusal.message({code, %{}}), inspect(key)
         end)
       end
@@ -604,6 +635,33 @@ defmodule Cyfr.RuntimeConfigWiringTest do
       with_env(%{"CYFR_BROWSER" => nil, "CYFR_LINK_PUBLIC" => nil, "RELEASE_ROOT" => dir}, fn ->
         message = Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
         assert message == "[Cyfr] FATAL: " <> Prima.Refusal.message({:access_missing, %{}})
+      end)
+    end
+
+    test "a release whose environment names no CYFR boots the host: it keeps no CYFR setting, " <>
+           "its endpoint is the loopback's, and only a CYFR's description refuses",
+         %{tmp_dir: dir} do
+      bare =
+        Map.new(
+          ~w(CYFR_CRYPTO_KEYRING CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT CYFR_LINK_KEY
+             CYFR_LINK_PUBLIC CYFR_SETUP_TOKEN CYFR_STORAGE CYFR_INSTANCE_ID),
+          &{&1, nil}
+        )
+
+      with_env(Map.merge(bare, %{"CYFR_BROWSER" => "none", "RELEASE_ROOT" => dir}), fn ->
+        config = read_prod_config!()
+
+        assert Keyword.get(config[:cyfr], :instance_settings) == %{}
+
+        assert Keyword.get(config[:cyfr][CyfrWeb.Endpoint], :url) ==
+                 [scheme: "http", host: "localhost", port: 4000]
+
+        refute Keyword.has_key?(config[:sanctum], :crypto_keyring)
+        refute Keyword.has_key?(config[:sanctum], :private_address)
+        refute Keyword.has_key?(config[:sanctum], :setup_token)
+        refute Keyword.has_key?(config[:cyfr], :storage)
+
+        assert description_refusal!(config) =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
       end)
     end
 

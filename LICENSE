@@ -8,12 +8,11 @@ fonts, keep the licenses they carry.
 
 The repository has one zone reserved for the **Functional Source License,
 Version 1.1, Apache 2.0 Future License** (FSL-1.1-Apache-2.0):
-`apps/enterprise/`, which will hold the hosting application, the software
-that runs many CYFRs for others. That directory does not exist yet, so all
-of CYFR's own code and documentation is Apache-2.0 today.
+`apps/enterprise/`, which holds the hosting application, the software
+that runs many CYFRs for others.
 
 The boundary is the application directory: CYFR's own code and
-documentation under `apps/enterprise/` will be FSL-1.1-Apache-2.0, and
+documentation under `apps/enterprise/` is FSL-1.1-Apache-2.0, and
 everywhere else they are Apache-2.0. The source files
 `.github/workflows/license-lint.yml` checks carry an in-band
 `SPDX-License-Identifier` header (there is no `REUSE.toml`), and that

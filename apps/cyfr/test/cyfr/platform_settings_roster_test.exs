@@ -889,6 +889,22 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
   defp refusal!, do: Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
 
+  # The description the read configuration gives its CYFR
+  # (`Cyfr.RuntimeConfig.instance_description/0`): the CYFR's settings,
+  # the loopback port and the link as the boot keeps them, put in place for
+  # the call alone, over the suite's id, database and storage. A refusal
+  # raises, as at an opening.
+  defp described!(config) do
+    [{:cyfr, :instance_settings}, {:cyfr, :loopback_port}, {:cyfr, :link}]
+    |> Enum.reduce(&Cyfr.RuntimeConfig.instance_description/0, fn {app, key}, inner ->
+      fn -> Prima.Test.Env.with_app_env(app, key, Keyword.get(config[app], key), inner) end
+    end)
+    |> then(& &1.())
+  end
+
+  defp description_refusal!(config),
+    do: Exception.message(assert_raise(RuntimeError, fn -> described!(config) end))
+
   # An https directory URL exactly `bytes` long.
   defp directory_url_of(bytes) do
     origin = "https://directory.example.com/"
@@ -1005,23 +1021,24 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     end
 
     # A CYFR's keyring is its own: nothing derives one from the key base,
-    # so a boot without it is refused naming it, whether the key base is
-    # in the environment or in the .env file, and the refusal shows no
-    # secret.
-    test "a boot without CYFR_CRYPTO_KEYRING is refused naming it, the key base set or not" do
+    # so a release's CYFR without it is refused naming it, whether the key
+    # base is in the environment or in the .env file, and the refusal shows
+    # no secret. The host's boot reads no keyring.
+    test "a release's CYFR without CYFR_CRYPTO_KEYRING is refused naming it, the key base set or not" do
       key_base = Base.encode64(:crypto.strong_rand_bytes(48))
+      link = Jason.decode!(File.read!(Path.join(@root, "tests/fixtures/link.json")))["names"]
+      [%{"key" => link_key, "public" => public} | _] = link
 
-      with_env(%{"CYFR_CRYPTO_KEYRING" => nil, "CYFR_SECRET_KEY_BASE" => key_base}, fn ->
-        message = refusal!()
-        assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
-        refute message =~ key_base
+      with_env_file(["CYFR_LINK_PUBLIC=" <> public], fn ->
+        with_env(%{"CYFR_CRYPTO_KEYRING" => nil, "CYFR_SECRET_KEY_BASE" => key_base}, fn ->
+          message = description_refusal!(read_prod_config!())
+          assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
+          refute message =~ key_base
+        end)
       end)
 
       # A release's .env as an earlier build wrote it: everything but the
       # keyring.
-      link = Jason.decode!(File.read!(Path.join(@root, "tests/fixtures/link.json")))["names"]
-      [%{"key" => link_key, "public" => public} | _] = link
-
       with_env_file(
         [
           "CYFR_SECRET_KEY_BASE=#{key_base}",
@@ -1030,7 +1047,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         ],
         fn ->
           with_env(%{"CYFR_CRYPTO_KEYRING" => nil, "CYFR_SECRET_KEY_BASE" => nil}, fn ->
-            message = refusal!()
+            message = description_refusal!(read_prod_config!())
             assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
             refute message =~ key_base
           end)
@@ -1038,19 +1055,19 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       )
     end
 
-    test "the keyring CYFR_CRYPTO_KEYRING names is the one the boot seals with, and a malformed one is refused unshown" do
+    test "the keyring CYFR_CRYPTO_KEYRING names is the one the CYFR seals with, and a malformed one is refused unshown" do
       key = :crypto.strong_rand_bytes(32)
       ring = ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(key)}"}})
 
       with_env(%{"CYFR_CRYPTO_KEYRING" => ring}, fn ->
-        assert read_prod_config!()[:sanctum][:crypto_keyring] ==
+        assert described!(read_prod_config!()).keyring.ring ==
                  %{primary: "k1", keys: %{"k1" => key}}
       end)
 
       short = ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(binary_part(key, 0, 31))}"}})
 
       with_env(%{"CYFR_CRYPTO_KEYRING" => short}, fn ->
-        message = refusal!()
+        message = description_refusal!(read_prod_config!())
 
         assert message =~
                  "[Cyfr] FATAL: every key in CYFR_CRYPTO_KEYRING's keys must be base64 of at least 32 bytes"
@@ -1126,7 +1143,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         fn ->
           config = read_prod_config!()
           assert config[:cyfr][:mcp_rate_limit_max] == 240
-          assert config[:sanctum][:private_address] == address
+          assert described!(config).addresses.private == address
         end
       )
 
@@ -1212,16 +1229,16 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       end
     end
 
-    test "the setup token is read into Sanctum, and a malformed one stops the boot naming the variable, never the value" do
+    test "the setup token is the CYFR's description's, and a malformed one stops its opening naming the variable, never the value" do
       with_env(%{"CYFR_SETUP_TOKEN" => nil}, fn ->
-        assert read_prod_config!()[:sanctum][:setup_token] == nil
+        assert described!(read_prod_config!()).setup_token == nil
       end)
 
       token = String.duplicate("5e", 32)
 
       with_env(%{"CYFR_SETUP_TOKEN" => token}, fn ->
         config = read_prod_config!()
-        assert config[:sanctum][:setup_token] == token
+        assert described!(config).setup_token == token
         assert config[:cyfr][:deployment_pinned] == []
       end)
 
@@ -1232,7 +1249,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
             String.duplicate("zz", 32)
           ] do
         with_env(%{"CYFR_SETUP_TOKEN" => bad}, fn ->
-          message = refusal!()
+          message = description_refusal!(read_prod_config!())
 
           assert message =~
                    "[Cyfr] FATAL: CYFR_SETUP_TOKEN must be exactly 64 lowercase hexadecimal"

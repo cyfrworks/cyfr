@@ -5,6 +5,10 @@ deps/
 **/*.db-shm
 **/*.db-wal
 data/
+# The hosting application, source available (FSL-1.1-Apache-2.0): the
+# public images are built from the core alone, and Mix skips the absent
+# umbrella app.
+apps/enterprise/
 apps/codex/cyfr
 apps/codex/dist/
 **/cover/

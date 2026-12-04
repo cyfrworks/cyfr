@@ -6,7 +6,7 @@ defmodule Cyfr.Instances do
   The open CYFRs of this BEAM: opening one from its description, and
   which openings are live.
 
-  `open/1` starts the CYFR's owner (`Cyfr.Instances.Owner`) under
+  `open/2` starts the CYFR's owner (`Cyfr.Instances.Owner`) under
   `Cyfr.Instances.Supervisor`, through the one decider of openings
   (`Cyfr.Instances.Opener`); a caller in this BEAM asking for the same id
   while its opening is decided, or while it opens, gets that opening's
@@ -31,29 +31,43 @@ defmodule Cyfr.Instances do
   answer its instance or the refusal that ended the opening.
 
   A description whose database or storage equals, holds or lies inside
-  an open CYFR's database or storage, or whose browser address has an
-  open CYFR's routing host, is refused `{:error, {:shared, field}}`,
-  naming its own field, before anything starts: a removal of one must
-  never reach another.
+  an open CYFR's database or storage, its links resolved, or whose
+  browser address has an open CYFR's routing host, is refused
+  `{:error, {:shared, field}}`, naming its own field, before anything
+  starts: a removal of one must never reach another.
+
+  `restart:` says what follows an opening that ends on its own (its lease
+  lost, a piece gone): `:transient`, the default and the ordinary boot's,
+  opens it again at once under the owners' supervisor, whose restart
+  limit all its owners share; `:temporary` opens nothing, and the caller
+  opens it again from a description of its own (a hosting application's
+  waker). A caller that joins an opening under way gets that opening's
+  answer, whatever its own option.
   """
-  @spec open(Description.t()) :: {:ok, Instance.t()} | {:error, term()}
-  def open(%Description{id: id} = description) do
+  @spec open(Description.t(), restart: :transient | :temporary) ::
+          {:ok, Instance.t()} | {:error, term()}
+  def open(%Description{id: id} = description, opts \\ []) do
+    [restart: restart] = Keyword.validate!(opts, restart: :transient)
+
+    unless restart in [:transient, :temporary],
+      do: raise(ArgumentError, "restart: must be :transient or :temporary")
+
     # An owner registers its name before its opening runs, so a caller
     # that finds one waits for that opening's own answer, refusal included.
     # One that finds none asks the opener, which answers it with the
     # decision of that id under way, if one is.
     case Openings.lookup({:owner, id}) do
-      {:ok, owner, _footprint} -> joined(owner, description)
-      :error -> Opener.open(description)
+      {:ok, owner, _footprint} -> joined(owner, description, restart)
+      :error -> Opener.open(description, restart)
     end
   end
 
   # An owner that ends while its caller waits (it closed, or its opening
   # ended) answers that caller nothing: the caller asks again and meets
   # the next opening, which a close's second phase never lets it join.
-  defp joined(owner, description) do
+  defp joined(owner, description, restart) do
     case Owner.instance(owner) do
-      :ended -> open(description)
+      :ended -> open(description, restart: restart)
       answer -> answer
     end
   end

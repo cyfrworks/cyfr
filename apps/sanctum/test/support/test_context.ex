@@ -36,10 +36,12 @@ defmodule Sanctum.TestContext do
 
   @doc """
   Hand Sanctum `instance`'s values (`Sanctum.open/2`) from the suite's
-  configuration, as an owner hands them at opening: the private address,
-  the browser address (`{kind, origin}` from `:browser` and
-  `:browser_address`, `nil` when either names none), the private
-  exposure, the keyring and the setup token.
+  configuration, as an owner hands them at opening: the private address
+  the umbrella's suite gives its CYFR (the development tunnel key's, on
+  port 4002, `Cyfr.RuntimeConfig.resolve_link/3`), the browser
+  address (`{kind, origin}` from `:browser` and `:browser_address`, `nil`
+  when either names none), the private exposure, the keyring and the
+  setup token.
   """
   @spec open_values!(Prima.Instance.t()) :: :ok
   def open_values!(%Prima.Instance{} = instance) do
@@ -54,7 +56,7 @@ defmodule Sanctum.TestContext do
     :ok =
       Sanctum.open(instance, %{
         addresses: %{
-          private: Application.fetch_env!(:sanctum, :private_address),
+          private: "http://h-xeypbemm44chehc5.localhost:4002",
           browser: browser
         },
         exposure: :private,

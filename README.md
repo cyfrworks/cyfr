@@ -20,7 +20,7 @@ CYFR is a self-hosted runtime and control plane for agents that call APIs, use d
 
 When a task comes, search the registry or create your own reusable program for super fast execution instead of asking and waiting for a model to figure it out, especially when tasks become routine. **Pay for intelligence, not repetition.**
 
-> **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. See [License](#license).
+> **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. The hosting application is Fair Source. See [License](#license).
 
 ## How CYFR works
 
@@ -1130,6 +1130,76 @@ with the accounts they have, with new athanors there; their athanors and
 thread seats at every other CYFR stand. [identity-guide.md](identity-guide.md)
 says what each loss costs.
 
+### Hosting many CYFRs
+
+The hosting application runs many CYFRs in one server, each with a database
+file, a storage root and secrets of its own. It is Fair Source
+(FSL-1.1-Apache-2.0, `apps/enterprise/`) and ships only in the
+`cyfr_enterprise` release, which an operator builds from the full source
+tree (`MIX_ENV=prod mix release cyfr_enterprise`); the ordinary release and
+the public images carry none of it.
+
+Under the release's `CYFR_DATA_PATH`, each CYFR lies in `cyfrs/<id>/`:
+`cyfr.db`, `storage/` (or, with `CYFR_STORAGE=s3`, the bucket's prefix
+`<prefix>/<id>`) and `secrets/` (mode 0700: `keyring.json` and
+`setup_token`, each mode 0600). The list of the CYFRs this server holds,
+their addresses and states, is the index, `host/index.db`. A CYFR opens at
+its first request or its next due time and is closed once nobody has used
+it for 15 minutes; an opening that fails is asked again 5 seconds later,
+the wait doubling up to 5 minutes.
+
+The operator's commands run in the running release, each acting on one
+CYFR and leaving the others serving:
+
+```bash
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.setup_link("<id>"))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.open("<id>"))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.close("<id>"))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
+```
+
+- `create` answers the new CYFR's id and its setup link
+  (`https://<address>/setup#<token>`), opening it unless given
+  `open: false` as a second argument. Two CYFRs cannot share a host name:
+  a `create` asked again is refused `{:address_taken, host}`, and the
+  operator finds the id in the index's rows (below) and asks
+  `setup_link(id)` for a link.
+- **The setup link is a credential.** It is shown once, as the command's
+  answer, and nowhere else: never in a log line or an error. `setup_link`
+  issues a new one; from then on every older link admits no one.
+- `close` closes a CYFR as an operator's close, waiting up to 30 seconds
+  for its work; `{:error, :busy}` leaves it serving. A closed CYFR opens
+  again at its next request.
+- `remove` deletes a CYFR for good: its program disks, its folder (or its
+  S3 prefix) and its row. It is refused with `{:error, :pending_work}`
+  while the CYFR has work due now: the due opening finishes it, and the
+  removal is asked again.
+- One command runs on a CYFR at a time: a second command on a CYFR whose
+  command, or whose recovery at a start, is still under way is refused
+  with `{:error, :command_under_way}`, and is asked again once the first
+  has answered. A command answers `{:error, :ended}` and no link when a
+  restart of the release, or of its hosting tree inside a running release,
+  ended it, or when it crashed. After a restart, the start finishes or
+  undoes what it left; after a crash nothing does until the release's
+  next start (a create's address stays taken until then), so the
+  operator asks again.
+
+**Seeing and clearing a CYFR that failed.**
+`bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`
+lists every CYFR with its state and, while one is being made or removed,
+its `operation`. A CYFR whose database or description a start's
+recovery found broken is `failed` and answers no request; the log line
+`[Enterprise.Hosting.Recovery] CYFR <id> failed its recovery` names its
+id and the kind of fault, never a key or a path. Once the fault is
+mended, `open` turns it `closed` and opens it, running its checks again. A creation or a removal that a crash
+stopped is finished at the release's next start; one whose finishing
+fails keeps its state and its `operation`, is logged with its id, and is
+tried again at each start, so the operator mends the cause (a folder's
+permissions, the bucket's reach) and restarts the release, or asks
+`remove` again for a removal. A failed CYFR whose keyring cannot be
+read refuses the machine's restore until that CYFR is mended or removed.
+
 ## CLI Reference
 
 Commands marked with `[i]` support interactive selection when run without arguments.
@@ -1258,6 +1328,7 @@ Each part of CYFR has one name, and the name is its directory, its binary or ima
 | Prism | the screen: the console | `apps/cyfr/lib/prism`, `apps/cyfr/lib/prism_web` | the `cyfr` release | — | — | — | — | `[Prism…]` |
 | Codex | the CLI | `apps/codex` | the `cyfr` binary | — | — | — | — | — |
 | Locus | where untrusted things run: the roles runtime (WASM), builds and programs, under the keeper `cyfr-locus` | `apps/locus` | the keeper binary `cyfr-locus`, which runs every role, image `cyfr-locus` | `locus`, `locus-guard` | `LOCUS_RUNTIME_`, `LOCUS_BUILDS_`, `LOCUS_BACKENDS_`, `LOCUS_LOG_`, `KEEPER_`, `RUNTIME_`, `CYFR_LOCUS_RUNTIME_`, `CYFR_LOCUS_BUILDS_`, `CYFR_LOCUS_BACKENDS_` | `cyfr-locus/v1`, with its `runtime`, `builds` and `backends` services, each under a key of its own | — | `[Locus…]`, `[cyfr-locus]` |
+| Enterprise | the hosting application, source available (Fair Source, FSL-1.1-Apache-2.0): many CYFRs in one BEAM, each in a file and folders of its own, listed in the host's index, opened on a request or a due time and closed when idle | `apps/enterprise` | the `cyfr_enterprise` release | — | — | — | — | `[Enterprise…]` |
 | provider | the implementation of a tool's operations, `<Name>.Provider` or `<Name>.Providers.<Tool>`; its service label is its part's name | — | — | — | — | — | — | — |
 | facade | a part's own module, the one entry the parts above it call | — | — | — | — | — | — | — |
 | port | one of four behaviours a lower part declares and a higher one implements, installed at boot | — | — | — | — | — | — | — |
@@ -1347,14 +1418,14 @@ third parties' code and media in the tree keep the licenses they carry. See
 [`LICENSE`](LICENSE) for the top-level pointer and
 [`FAIR_SOURCE.md`](FAIR_SOURCE.md) for the practical Q&A.
 
-The hosting application, which runs many CYFRs for others, will live in
-`apps/enterprise/` under the **Functional Source License 1.1** with
-**Apache 2.0** as the Future License
+The hosting application, which runs many CYFRs for others, lives in
+`apps/enterprise/` and is Fair Source: the **Functional Source License 1.1**
+with **Apache 2.0** as the Future License
 ([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)), which permits
 "any purpose other than a Competing Use", as that text defines it, and
 grants each version an additional Apache 2.0 license two years after it is
-made available. It is not in the repository yet, and the ordinary release
-and the public images carry none of it.
+made available. The ordinary release and the public images carry none of
+it; the `cyfr_enterprise` release carries it with both licences' notices.
 
 Versions published while Sanctum (`apps/sanctum/`) was FSL-1.1-Apache-2.0
 stay licensed as they were issued, each also available under Apache 2.0

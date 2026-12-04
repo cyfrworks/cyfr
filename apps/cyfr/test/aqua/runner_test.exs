@@ -759,6 +759,44 @@ defmodule Aqua.RunnerTest do
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
   end
 
+  test "a runner whose turn waits on its sender stops on its idle clock; the sender's line " <>
+         "starts another, which continues the turn",
+       %{ctx: ctx, thread: thread} do
+    start_supervised!(
+      {ScriptedWorker,
+       ref: [@model, "r:local.http"],
+       script: [
+         call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
+         {:crash, :before_response},
+         reply("carrying on")
+       ]}
+    )
+
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+
+    assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^first, reason: :uncertain}},
+                   60_000
+
+    runner = Runner.whereis(Instances.a(), thread.id)
+    ref = Process.monitor(runner)
+    send(runner, :idle)
+    assert_receive {:DOWN, ^ref, :process, ^runner, :normal}, 5_000
+    # The registry drops the name after the exit, on its own process.
+    wait_until(
+      fn -> Runner.whereis(Instances.a(), thread.id) == nil end,
+      5_000,
+      "the runner's name gone"
+    )
+
+    assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, first)
+
+    assert {:ok, %{admitted: :steer, turn_id: ^first}} =
+             Runner.send_message(ctx, thread.id, "@aqua go on")
+
+    assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
+    assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
+  end
+
   test "a runner that starts over a stopped turn continues it only on the sender's line past the stop",
        %{ctx: ctx, thread: thread} do
     start_supervised!(

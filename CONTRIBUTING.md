@@ -15,7 +15,7 @@ CYFR Works Inc. distributes the repository per directory (see
 - Files under `apps/enterprise/**`, the hosting application, ship as
   **FSL-1.1-Apache-2.0**. A contribution merged into one of them is
   distributed as part of that file under FSL-1.1-Apache-2.0, as section 4
-  of Apache-2.0 permits. The directory does not exist yet.
+  of Apache-2.0 permits.
 - CYFR's own files everywhere else ship as **Apache-2.0**. Third parties'
   code and media in the tree keep the licenses they carry.
 
@@ -587,6 +587,5 @@ same worktree refuses, naming the run that holds it.
 - Say what is open source and what is not, as
   [`FAIR_SOURCE.md`](FAIR_SOURCE.md) does: "The CYFR core, including
   authentication, policy and the vault, is open source under Apache-2.0.
-  The hosting application is Fair Source." (it "will be" until
-  `apps/enterprise/` exists). Never "every file in the repository" or
+  The hosting application is Fair Source." Never "every file in the repository" or
   "everything in the images".

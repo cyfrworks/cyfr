@@ -110,8 +110,11 @@ defmodule Cyfr.Boundaries do
   # 1. The applications
   # ---------------------------------------------------------------------------
 
-  @typedoc "A layer of the dependency graph, or `:outside` for everything else."
-  @type layer :: :prima | :arca | :sanctum | :host | :outside
+  @typedoc """
+  A layer of the dependency graph, `:enterprise` for the one FSL zone
+  above every layer, or `:outside` for everything else.
+  """
+  @type layer :: :prima | :arca | :sanctum | :host | :enterprise | :outside
 
   @applications [
     %{
@@ -161,6 +164,17 @@ defmodule Cyfr.Boundaries do
   @spec applications() :: [map()]
   def applications, do: @applications
 
+  @doc """
+  The one FSL zone (`LICENSE`): the hosting application, `apps/enterprise`,
+  above every layer and named by none. It is no row of `applications/0`:
+  no row's reachable layers hold `:enterprise`, so a core module that
+  names an `Enterprise` module is a dependency violation, and a core
+  `mix.exs` that declares `:enterprise` is a declaration violation. The
+  root release definition and this catalogue may name it.
+  """
+  @spec fsl_zone() :: %{app: atom(), root: String.t(), lib: Path.t()}
+  def fsl_zone, do: %{app: :enterprise, root: "Enterprise", lib: "apps/enterprise/lib"}
+
   @doc "The application row for `app`."
   @spec application!(atom()) :: map()
   def application!(app) do
@@ -189,7 +203,7 @@ defmodule Cyfr.Boundaries do
   # boundary's modules, not which names are this repository's.
   @product_roots ~w(
     Arca Sanctum Aqua Compendium Opus Emissary
-    Prism PrismWeb Cyfr CyfrWeb Locus Codex Prima
+    Prism PrismWeb Cyfr CyfrWeb Locus Codex Prima Enterprise
   )
 
   @doc "The namespace roots this repository owns."
@@ -210,6 +224,7 @@ defmodule Cyfr.Boundaries do
       MapSet.member?(prima, module) -> :prima
       root?(module, "Sanctum") -> :sanctum
       root?(module, "Arca") -> :arca
+      root?(module, "Enterprise") -> :enterprise
       (module |> String.split(".") |> hd()) in @product_roots -> :host
       true -> :outside
     end
@@ -252,6 +267,41 @@ defmodule Cyfr.Boundaries do
         found = layer(module, contracts),
         found not in allowed,
         do: "#{path}:#{line} names #{module} (#{found}); #{app} may name #{inspect(allowed)}"
+  end
+
+  @doc """
+  The umbrella dependencies `source`, the text of `app`'s `mix.exs`,
+  declares against the catalog's row, each one more or one less rendered
+  as a violation naming `app`. The FSL zone's application counts as
+  declared whatever its options say (`in_umbrella:`, `path:` or any
+  other), so no form of the dependency reaches the core.
+  """
+  @spec declaration_violations(atom(), String.t()) :: [String.t()]
+  def declaration_violations(app, source) when is_binary(source) do
+    zone = Atom.to_string(fsl_zone().app)
+
+    umbrella =
+      ~r/\{:([a-z_0-9]+), in_umbrella: true/
+      |> Regex.scan(source, capture: :all_but_first)
+      |> List.flatten()
+
+    declared =
+      if Regex.match?(~r/\{\s*:#{zone}\s*,/, source),
+        do: Enum.uniq([zone | umbrella]),
+        else: Enum.uniq(umbrella)
+
+    expected = Enum.map(application!(app).umbrella_deps, &Atom.to_string/1)
+
+    Enum.sort(
+      for(
+        dep <- declared -- expected,
+        do: "apps/#{app}/mix.exs declares :#{dep}, which the catalog's row does not"
+      ) ++
+        for(
+          dep <- expected -- declared,
+          do: "apps/#{app}/mix.exs does not declare :#{dep}, which the catalog's row names"
+        )
+    )
   end
 
   # The database adapter is Arca's to name: its repository and its rows

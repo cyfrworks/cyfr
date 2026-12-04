@@ -309,10 +309,12 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ steps.rust-pin.outputs.rustc }}
         run: scripts/check-test-wasm.sh
       # The release proofs' shared plumbing against stand-ins: the reuse of
-      # a built release, the readiness bounds, a cell's deployment file from
+      # a built release, the inspection that it holds nothing of the hosting
+      # application, the readiness bounds, a cell's deployment file from
       # the command line, the one redaction, and the release-boot access
       # case staging each boot vector as the vector says. The proofs
-      # themselves run in the browser and release-boot jobs.
+      # themselves run in the browser, release-boot and release-enterprise
+      # jobs.
       - name: The release proofs' shared plumbing
         run: |
           set -euo pipefail
@@ -2047,8 +2049,11 @@ jobs:
         run: tests/link-proof/run.sh
 
   # A release boots. The `cyfr` release, built as Dockerfile builds it
-  # (MIX_ENV=prod), started on a fresh database file, from the deployment
-  # file the `cyfr init` built from apps/codex writes: it migrates the
+  # (MIX_ENV=prod) from a tree without apps/enterprise, as the public
+  # image's build context is, holds nothing of the hosting application
+  # (tests/release-boot/release.sh `release_zone_free`). Started on a
+  # fresh database file, from the deployment file the `cyfr init` built
+  # from apps/codex writes, it migrates the
   # schema itself and answers the readiness check the image's
   # HEALTHCHECK runs, a server at a domain answers at the address its name implies,
   # and a boot that raises exits non-zero naming why: every boot refusal of
@@ -2065,6 +2070,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The public image's build context holds no apps/enterprise
+      # (.dockerignore), and Mix skips the umbrella app that is absent, so
+      # every step after this one sees the tree that image is built from.
+      # The checkout is this job's alone.
+      - name: Take the hosting application out of the tree
+        run: rm -rf apps/enterprise
       - name: Cache deps and the prod build
         uses: ./.github/actions/setup-elixir
         with:
@@ -2085,6 +2096,31 @@ jobs:
           scripts/fetch-prebuilt-binaries.sh
       - name: Boot the release on a fresh database
         run: tests/release-boot/boot.sh
+
+  # The hosting application's release, `cyfr_enterprise` (root mix.exs),
+  # assembled from the full tree: its .rel carries the core's four
+  # applications and the hosting application, its config providers are
+  # config/runtime.exs's reader and the hosting application's, and both
+  # licences' notices sit in its root. Booted bare, naming no CYFR, with a
+  # data path of its own, it starts its applications and its index is
+  # ready, refusing nothing (tests/release-boot/enterprise.sh). It ships in
+  # no public image.
+  release-enterprise:
+    name: The cyfr_enterprise release boots bare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache deps and the prod build
+        uses: ./.github/actions/setup-elixir
+        with:
+          cache-key-prefix: mix-release-enterprise
+      - name: Install dependencies
+        run: |
+          scripts/ci/retry.sh mix deps.get
+          scripts/fetch-prebuilt-binaries.sh
+      - name: Assemble the release and boot it bare
+        run: tests/release-boot/enterprise.sh
 
   # The browser harness (tests/browser/README.md): `cyfr` releases started as
   # release-boot starts one, each proof on cells of its own

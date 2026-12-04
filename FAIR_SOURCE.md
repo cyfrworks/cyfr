@@ -2,7 +2,7 @@
 
 The CYFR core, including authentication, policy and the vault, is open
 source under Apache-2.0. The hosting application, which runs many CYFRs
-for others, will be Fair Source.
+for others, is Fair Source.
 
 This document answers common questions about that split. The authoritative
 texts are [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) and
@@ -15,15 +15,14 @@ differs from the license texts, the license texts control.
 
 | Where | License | What it holds |
 |-------|---------|---------------|
-| `apps/enterprise/**` (not in the repository yet) | FSL-1.1-Apache-2.0 | The hosting application: the index of the CYFRs one machine serves, opening one on its first request or its next due time, closing it when idle, and the operator's functions for creating and removing a CYFR. |
+| `apps/enterprise/**` | FSL-1.1-Apache-2.0 | The hosting application: the index of the CYFRs one machine serves, opening one on its first request or its next due time, closing it when idle, and the operator's functions for creating and removing a CYFR. |
 | CYFR's own code and documentation everywhere else | Apache-2.0 | The CYFR core and everything around it: `apps/prima`, `apps/arca`, `apps/sanctum` (authentication, tenancy, policy, the vault, audit and the gate), `apps/cyfr`, `apps/locus`, `apps/codex`, the web UIs, the seed entries, scripts and docs. |
 
 The rule is the application directory: CYFR's own code and documentation
-under `apps/enterprise/` will be FSL-1.1-Apache-2.0, and everywhere else
-they are Apache-2.0. Until `apps/enterprise/` exists, all of CYFR's own
-code and documentation is Apache-2.0. The ordinary CYFR release and the
-public images are built from the core and carry none of the hosting
-application. The source files the
+under `apps/enterprise/` is FSL-1.1-Apache-2.0, and everywhere else
+it is Apache-2.0. The ordinary CYFR release (`cyfr`) and the public images
+are built from the core and carry none of the hosting application; the
+`cyfr_enterprise` release carries both, with both licences' notices. The source files the
 [license-lint CI](.github/workflows/license-lint.yml) checks carry an
 in-band `SPDX-License-Identifier` header (there is no `REUSE.toml`), and
 that workflow enforces the boundary mechanically.
@@ -43,7 +42,7 @@ software that hosts many CYFRs on the core's interfaces.
 
 ## The hosting application: Fair Source
 
-Once it exists, the hosting application is licensed under the FSL. What it
+The hosting application is licensed under the FSL. What it
 permits is defined in
 [`LICENSES/FSL-1.1-Apache-2.0.txt`](LICENSES/FSL-1.1-Apache-2.0.txt),
 whose "Permitted Purpose" section reads:
@@ -92,7 +91,7 @@ throughout their core.
 ## Common questions
 
 **Can I deploy CYFR for my team or my company?** The core, yes, under
-Apache-2.0. The hosting application, once it exists, for a Permitted
+Apache-2.0. The hosting application, for a Permitted
 Purpose, which includes "your internal use and access".
 
 **Can I run CYFR for my paying customers?** The core, yes: Apache-2.0

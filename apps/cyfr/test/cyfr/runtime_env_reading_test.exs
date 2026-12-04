@@ -137,10 +137,10 @@ defmodule Cyfr.RuntimeEnvReadingTest do
       assert read_prod_config!()[:cyfr][:require_signed_pulls] == false
     end)
 
-    # A blank keyring is no keyring, which a production boot refuses.
+    # A blank keyring is no keyring: the CYFR's settings hold none, which
+    # a release's description refuses.
     with_env(%{"CYFR_CRYPTO_KEYRING" => ""}, fn ->
-      message = Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
-      assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
+      refute Map.has_key?(read_prod_config!()[:cyfr][:instance_settings], "CYFR_CRYPTO_KEYRING")
     end)
 
     with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => "on"}, fn ->
@@ -179,7 +179,7 @@ defmodule Cyfr.RuntimeEnvReadingTest do
     end)
 
     with_env(%{"CYFR_BROWSER" => "none"}, fn ->
-      assert is_binary(read_prod_config!()[:sanctum][:private_address])
+      assert Keyword.get(read_prod_config!()[:sanctum], :browser) == :none
     end)
   end
 
