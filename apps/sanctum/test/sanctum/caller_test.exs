@@ -390,7 +390,7 @@ defmodule Sanctum.CallerTest do
       assert :ok = Caller.drop_memo(instance(), hash)
 
       assert Arca.Cache.match(Arca.Cache.Keys.match_established(instance(), hash)) == []
-      refute_receive {:caller_invalidated, _}, 100
+      refute_received {:caller_invalidated, _}
     end
 
     test "a memo no announcement reached is served for its TTL and no longer" do

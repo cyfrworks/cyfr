@@ -166,7 +166,7 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
   end
 
   test "a hold in a closing CYFR is refused :closing and never reaches the box, while A's holds",
-       %{a: a, b: b} do
+       %{a: a, b: b, controller: controller} do
     {:ok, row} = program_row(b, "refused")
     flush_control()
 
@@ -174,7 +174,8 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
     assert {:ok, out} = Cyfr.Instances.Gate.begin_close(b.instance)
 
     assert Programs.hold(owner(b, row)) == {:error, :closing}
-    refute_receive {:control, "sync", _message, _fields}, 200
+    await_idle(controller)
+    refute_received {:control, "sync", _message, _fields}
     assert Cyfr.Instances.Gate.tickets(b.instance) == out
 
     assert %{grant: _grant} = held(a, "holds", nil)

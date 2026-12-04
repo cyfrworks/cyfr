@@ -104,6 +104,8 @@ defmodule Emissary.MCP.SubscriptionsTest do
     defp decisions(request_id),
       do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
 
+    # A local publish reaches every subscriber, this process among them,
+    # before it returns.
     defp changed(actor) do
       :ok =
         Cyfr.Bus.broadcast(
@@ -143,7 +145,7 @@ defmodule Emissary.MCP.SubscriptionsTest do
       assert [%{admission: "refused"}] = decisions(ctx.request_id)
 
       changed(Context.actor(ctx))
-      refute_receive %Cyfr.Bus.McpServers{}, 200
+      refute_received %Cyfr.Bus.McpServers{}
     end
 
     test "a guest-planed context is refused", %{ctx: ctx} do
@@ -163,7 +165,7 @@ defmodule Emissary.MCP.SubscriptionsTest do
       :ok = Subscriptions.close(ctx, grants)
 
       changed(Context.actor(ctx))
-      refute_receive %Cyfr.Bus.McpServers{}, 200
+      refute_received %Cyfr.Bus.McpServers{}
     end
 
     test "a reconnect is a new admission with a new grant", %{ctx: ctx} do
@@ -227,7 +229,8 @@ defmodule Emissary.MCP.SubscriptionsTest do
           Cyfr.Bus.McpServers.new(other, :changed)
         )
 
-      refute_receive %Cyfr.Bus.McpServers{}, 200
+      # A local publish reaches every subscriber before it returns.
+      refute_received %Cyfr.Bus.McpServers{}
     end
 
     test "a listener cannot subscribe to another tenant's topic", %{ctx: ctx} do

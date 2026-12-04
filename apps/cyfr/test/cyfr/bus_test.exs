@@ -181,8 +181,9 @@ defmodule Cyfr.BusTest do
       :ok = Bus.unsubscribe_standing(instance)
       assert Registry.keys(Cyfr.PubSub, self()) == []
 
+      # A publish sends to this node's subscribers before it returns.
       :ok = Bus.broadcast_global(instance, Bus.sessions(), told)
-      refute_receive %Session{}, 100
+      refute_received %Session{}
     end
 
     # One CYFR's global topic is its own: a fact told for B reaches no
@@ -198,7 +199,7 @@ defmodule Cyfr.BusTest do
       :ok = Bus.subscribe_global(a, Bus.sessions())
 
       :ok = Bus.broadcast_global(b, Bus.sessions(), Session.new(:created))
-      refute_receive %Session{}, 100
+      refute_received %Session{}
 
       :ok = Bus.subscribe_global(b, Bus.sessions())
       :ok = Bus.unsubscribe_global(b, Bus.sessions())
@@ -257,7 +258,7 @@ defmodule Cyfr.BusTest do
       assert_receive {:refused, %{count: 1},
                       %{athanor_id: "ath_a", payload: Execution, topic_key: :executions}}
 
-      refute_receive %Execution{}, 100
+      refute_received %Execution{}
     end
 
     test "is refused when the payload names another tenant" do
@@ -269,7 +270,7 @@ defmodule Cyfr.BusTest do
                Bus.broadcast(a, Bus.executions(a), Execution.new(b, :started))
 
       assert_receive {:refused, %{count: 1}, %{payload: Execution}}
-      refute_receive %Execution{}, 100
+      refute_received %Execution{}
     end
 
     test "is refused when the payload is not the topic's struct" do

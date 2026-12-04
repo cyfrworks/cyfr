@@ -17,7 +17,9 @@ defmodule Aqua.StreamsTest do
 
   # The telemetry bridge, which announces a shared thread's change, is
   # attached for the whole node; the cases subscribe to topics of the
-  # athanors they made and assert on what those carry.
+  # athanors they made and assert on what those carry. Every announcement,
+  # the bridge's included, is published by the process that made the
+  # change, so a refute after that call returns needs no wait.
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.Instances
@@ -144,7 +146,7 @@ defmodule Aqua.StreamsTest do
 
       # A later announcement reads the thread gone and says nothing.
       assert :ok = ThreadList.changed(ada.ctx, id)
-      refute_receive %ThreadListed{}, 200
+      refute_received %ThreadListed{}
     end
 
     test "what the person did not send is unread until their mark moves past it, told to them alone",
@@ -175,11 +177,11 @@ defmodule Aqua.StreamsTest do
       for secret <- [@said, ada.user.id, ada.user.email], do: refute(text =~ secret)
 
       bobs_athanor = bob.athanor.id
-      refute_receive %ThreadListed{athanor_id: ^bobs_athanor}, 200
+      refute_received %ThreadListed{athanor_id: ^bobs_athanor}
 
       # Another person's mark moves nothing of hers.
       assert {:error, :not_found} = Aqua.mark_read(bob.ctx, id, line.seq)
-      refute_receive %ThreadListed{}, 200
+      refute_received %ThreadListed{}
     end
 
     test "a workspace thread waits on its person once its work is reported to need them, and " <>
@@ -212,7 +214,7 @@ defmodule Aqua.StreamsTest do
       assert :ok = ThreadList.changed(ada.ctx, child.id)
 
       child_id = child.id
-      refute_receive %ThreadListed{id: ^child_id}, 200
+      refute_received %ThreadListed{id: ^child_id}
     end
   end
 
@@ -233,7 +235,7 @@ defmodule Aqua.StreamsTest do
                heard(ada, thread.id)
 
       bobs_athanor = bob.athanor.id
-      refute_receive %ThreadListed{athanor_id: ^bobs_athanor}, 200
+      refute_received %ThreadListed{athanor_id: ^bobs_athanor}
 
       {:ok, :added} =
         SharedThreads.add(Instances.a(), ada.user.id, thread.id, user_id: bob.user.id)
@@ -254,7 +256,7 @@ defmodule Aqua.StreamsTest do
 
       {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, thread.id)
       assert %{"kind" => "removed"} = heard(ada, thread.id)
-      refute_receive %ThreadListed{}, 200
+      refute_received %ThreadListed{}
     end
 
     test "another's post is unread to a person until their own read mark moves, told to them alone",
@@ -294,13 +296,13 @@ defmodule Aqua.StreamsTest do
           do: refute(text =~ secret)
 
       bobs_athanor = bob.athanor.id
-      refute_receive %ThreadListed{athanor_id: ^bobs_athanor}, 200
-      refute_receive %SharedThreadChanged{}, 100
+      refute_received %ThreadListed{athanor_id: ^bobs_athanor}
+      refute_received %SharedThreadChanged{}
 
       # A mark that stood announces nothing.
       assert :ok = SharedThreads.mark_read(Instances.a(), ada.user.id, thread_id)
-      refute_receive %ThreadListed{}, 200
-      refute_receive %SharedThreadChanged{}, 100
+      refute_received %ThreadListed{}
+      refute_received %SharedThreadChanged{}
     end
   end
 
@@ -354,7 +356,7 @@ defmodule Aqua.StreamsTest do
       {:ok, _} = SharedThreads.post(Instances.a(), ada.user.id, alone.id, "hi")
       {:ok, %{deleted: true}} = call(ada.ctx, %{"action" => "delete", "thread" => own})
 
-      refute_receive %ThreadListed{}, 300
+      refute_received %ThreadListed{}
 
       assert {:ok, []} = ThreadList.listed(bob.ctx, bob.user.id)
     end
@@ -541,7 +543,7 @@ defmodule Aqua.StreamsTest do
           turn: %{agent: "aqua", requested_by: ada.user.id}
         })
 
-      refute_receive %CrewActivity{}, 200
+      refute_received %CrewActivity{}
 
       {:ok, _} = job!(ada, scout, "scout", "aqua")
       assert_receive %CrewActivity{member: "scout"} = by_soul
@@ -570,7 +572,7 @@ defmodule Aqua.StreamsTest do
       {:ok, %{deleted: true}} = call(ada.ctx, %{"action" => "delete", "thread" => room.id})
       assert_receive %CrewActivity{kind: :ended, member: "scout"} = deleted
       assert %{"status" => "cancelled"} = read_as(deleted)
-      refute_receive %CrewActivity{}, 200
+      refute_received %CrewActivity{}
     end
 
     test "a job a request opened carries the request's title as it moves, and a job no request opened carries none",

@@ -145,7 +145,9 @@ defmodule Aqua.StatusTest do
   test "a later refresh that read a newer status tells the earlier subscribers", %{ctx: ctx} do
     start_supervised!(Aqua.Status)
     {:ok, [_opened]} = Provider.status(ctx, nil)
-    refute_receive %SystemStatus{}, 100
+    # The watch has handled the opening's cast, which publishes as it is taken.
+    :sys.get_state(Aqua.Status)
+    refute_received %SystemStatus{}
 
     Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
     {:ok, [newer]} = Provider.status(ctx, nil)

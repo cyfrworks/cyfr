@@ -1378,7 +1378,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         shows!(view, id)
         Q.end!(setup.ctx, run, stage)
         wait_until(fn -> open_prompt(view) == nil end, 2_000, "#{stage}")
-        refute_receive {:host, {:system_layer, ^id, _outcome}}, 200
+        # The view has handled the fact that took the card, and answers
+        # again only once a report it sent itself on it has reached here.
+        _ = render(view)
+        refute_received {:host, {:system_layer, ^id, _outcome}}
       end
 
       end_views()

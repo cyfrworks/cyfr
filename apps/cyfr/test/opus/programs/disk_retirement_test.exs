@@ -31,11 +31,22 @@ defmodule Opus.Programs.DiskRetirementTest do
     a = Prima.Instance.new_id()
     b = Prima.Instance.new_id()
     host_state = :sys.get_state(controller).host_state
-    %{fake: fake, host_state: host_state, a: a, b: b}
+    %{fake: fake, controller: controller, host_state: host_state, a: a, b: b}
+  end
+
+  # Until the controller has nothing in flight, beside it or queued: a
+  # removal it sent, the service told the test before answering it.
+  defp await_idle(controller) do
+    Prima.Test.Wait.wait_until(fn ->
+      state = :sys.get_state(controller)
+
+      state.inflight == nil and state.beside == %{} and :queue.is_empty(state.urgent) and
+        :queue.is_empty(state.queue)
+    end)
   end
 
   test "retires every disk the ledger names for a CYFR no opening holds, and none of another's",
-       %{host_state: host_state, a: a, b: b} do
+       %{controller: controller, host_state: host_state, a: a, b: b} do
     # The second names a person whose row no file holds any more: the
     # ledger needs none.
     mine = for local <- ~w(ath_kept ath_person_gone), do: Wire.encode(a, local)
@@ -53,7 +64,8 @@ defmodule Opus.Programs.DiskRetirementTest do
     assert Enum.sort(listed) == Enum.sort(mine)
     assert HostState.athanors(host_state, a) == {:ok, []}
     assert HostState.athanors(host_state, b) == {:ok, [theirs]}
-    refute_receive {:control, "remove_disk", %{"athanor" => ^theirs}, _fields}, 200
+    await_idle(controller)
+    refute_received {:control, "remove_disk", %{"athanor" => ^theirs}, _fields}
   end
 
   test "keeps the entry of a disk still being removed, and forgets it once it is removed",
@@ -96,8 +108,9 @@ defmodule Opus.Programs.DiskRetirementTest do
     assert HostState.athanors(host_state, a) == {:ok, [athanor]}
   end
 
-  test "is refused for an id that names no CYFR's athanor" do
+  test "is refused for an id that names no CYFR's athanor", %{controller: controller} do
     assert Opus.Programs.retire_disk("ath_bare") == {:error, :not_an_athanor}
-    refute_receive {:control, "remove_disk", _sent, _fields}, 200
+    await_idle(controller)
+    refute_received {:control, "remove_disk", _sent, _fields}
   end
 end

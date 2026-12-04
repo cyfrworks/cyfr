@@ -22,6 +22,8 @@ defmodule Aqua.TapeTest do
     Sanctum.TestContext.athanor!()
     ctx = Sanctum.TestContext.local(:prism)
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+    # The tape broadcasts from the writer's process: a write that returned
+    # has spoken.
     :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread}
   end
@@ -93,7 +95,7 @@ defmodule Aqua.TapeTest do
              Tape.accept(ctx, thread.id, send_attrs)
 
     assert tid == turn.id
-    refute_receive %ThreadEvent{kind: :message, data: _}, 100
+    refute_received %ThreadEvent{kind: :message, data: _}
 
     changed = put_in(send_attrs, [:message, :content], "@aqua something else")
     assert {:error, :client_id_reused} = Tape.accept(ctx, thread.id, changed)
@@ -287,7 +289,7 @@ defmodule Aqua.TapeTest do
     {:ok, superseded} = Tape.supersede(ctx, turn)
     assert superseded.fence != turn.fence
     assert {:error, :superseded} = Tape.record_model_intent(guest, turn, %{})
-    refute_receive %ThreadEvent{}, 50
+    refute_received %ThreadEvent{}
 
     # The rows a turn owns but no step produced change what the next request
     # reads, so a superseded runner must not be able to add one either.
@@ -299,7 +301,7 @@ defmodule Aqua.TapeTest do
              })
 
     assert {:error, :superseded} = Tape.append_aborted(guest, turn, "stopped")
-    refute_receive %ThreadEvent{}, 50
+    refute_received %ThreadEvent{}
 
     assert {:ok, finished} = Tape.finish(ctx, superseded, "cancelled", %{error: "stopped"})
     assert finished.status == "cancelled"

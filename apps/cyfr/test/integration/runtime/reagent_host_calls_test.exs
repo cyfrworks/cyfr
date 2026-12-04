@@ -1052,7 +1052,7 @@ defmodule Cyfr.ReagentHostCallsTest do
       assert event.execution_id == root_id
       assert event.data["kind"] == "turn_start"
 
-      refute_receive %Cyfr.Bus.ExecutionEvent{}, 100
+      refute_received %Cyfr.Bus.ExecutionEvent{}
 
       Opus.Events.unsubscribe(root_id, ctx)
       Opus.Events.unsubscribe(host.execution_id, ctx)

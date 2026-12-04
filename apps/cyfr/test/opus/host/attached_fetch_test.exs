@@ -1092,7 +1092,8 @@ defmodule Opus.Host.AttachedFetchTest do
       # The one request carried the credential: there was one to send again.
       assert_receive {^ref, :request, head}, 5_000
       assert head =~ ~r/\r\nx-api-key: #{Regex.escape(@secret)}\r\n/i
-      refute_receive {^ref, :request, _head}, 500
+      # The upstream tells each request before it closes it, and the fetch ended after that close.
+      refute_received {^ref, :request, _head}
 
       assert [%{kind: :error, type: "http_error", message: message}] =
                frames(fixture, request.call_id)
@@ -1109,7 +1110,8 @@ defmodule Opus.Host.AttachedFetchTest do
       upstream = received_upstream()
       assert upstream.path == "/unavailable"
       assert header(upstream, "x-api-key") == [@secret]
-      refute_receive {:upstream, _pid, _request}, 500
+      # The upstream tells each request before it answers, and the fetch ended after that answer.
+      refute_received {:upstream, _pid, _request}
 
       read = frames(fixture, request.call_id)
       assert [%{kind: :head, status: 503, headers: headers} | _] = read

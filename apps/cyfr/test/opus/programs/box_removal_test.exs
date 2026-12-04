@@ -186,7 +186,8 @@ defmodule Opus.Programs.BoxRemovalTest do
 
     assert_receive {:control, "home", %{"home_id" => ^home}, %{seq: first}}, 2_000
     assert_receive {:control, "home", %{"home_id" => ^home}, %{seq: again}}, 2_000
-    refute_receive {:control, "home", _message, _fields}, 300
+    await_idle(controller)
+    refute_received {:control, "home", _message, _fields}
 
     assert %{answer: answer, again_later: again > first, homes: await_idle(controller).homes} ==
              %{answer: :ok, again_later: true, homes: %{}}

@@ -64,7 +64,8 @@ defmodule Emissary.MCP.ProgressTest do
     listen!("req_a", "tok-a")
 
     :ok = Cyfr.Bus.broadcast_progress(actor(), step("req_b", :not_for_us))
-    refute_receive %Progress{}, 100
+    # A local publish reaches every subscriber before it returns.
+    refute_received %Progress{}
     assert Emissary.MCP.Progress.notification(step("req_b", :not_for_us)) == :ignore
 
     stop!("req_a")
@@ -75,7 +76,8 @@ defmodule Emissary.MCP.ProgressTest do
     stop!("req_done")
 
     :ok = Cyfr.Bus.broadcast_progress(actor(), step("req_done", :late))
-    refute_receive %Progress{}, 100
+    # A local publish reaches every subscriber before it returns.
+    refute_received %Progress{}
     assert Emissary.MCP.Progress.notification(step("req_done", :late)) == :ignore
   end
 

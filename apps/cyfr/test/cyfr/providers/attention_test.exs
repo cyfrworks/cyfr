@@ -378,6 +378,8 @@ defmodule Cyfr.Providers.AttentionTest do
   # Live, from the bridge
   # ---------------------------------------------------------------------------
 
+  # The bridge tells from the process that emits the event, this test's:
+  # once the call that emits it returns, what it told is in this mailbox.
   describe "live" do
     test "a confirmation enters on its opening and leaves on each end, never on its proof", %{
       ctx: ctx,
@@ -404,7 +406,7 @@ defmodule Cyfr.Providers.AttentionTest do
           fields
         )
 
-      refute_receive %Attention{}, 200
+      refute_received %Attention{}
 
       for {stage, outcome} <- [
             consumed: "resolved",
@@ -492,7 +494,7 @@ defmodule Cyfr.Providers.AttentionTest do
       execute(:stop, actor, ctx.user_id, "exec_child2", reference, parent_execution_id: "e0")
       execute(:exception, actor, ctx.user_id, "exec_c", reference, status: :cancelled)
 
-      refute_receive %Attention{}, 200
+      refute_received %Attention{}
     end
 
     test "a schedule's failure enters, its completed run settles it, and so does its deletion", %{
@@ -546,7 +548,7 @@ defmodule Cyfr.Providers.AttentionTest do
         })
       end
 
-      refute_receive %Attention{}, 200
+      refute_received %Attention{}
     end
 
     test "an offer enters its recipient's own attention once per offer and leaves on each end", %{
@@ -566,7 +568,7 @@ defmodule Cyfr.Providers.AttentionTest do
       assert first.athanor_id == ctx.athanor_id
 
       for kind <- [:landed, :failed], do: offered(kind, offer, other_ctx, ctx, "a.csv")
-      refute_receive %Attention{}, 200
+      refute_received %Attention{}
 
       for {kind, outcome} <- [
             accepted: "resolved",
@@ -589,6 +591,7 @@ defmodule Cyfr.Providers.AttentionTest do
   # Who hears it
   # ---------------------------------------------------------------------------
 
+  # As live: what an event tells is told before the call that emits it returns.
   describe "who hears it" do
     test "another person hears none of the person's items", %{
       ctx: ctx,
@@ -605,7 +608,7 @@ defmodule Cyfr.Providers.AttentionTest do
       failed = run!(actor, ctx.user_id, "r:local.x:1.0.0", "failed", DateTime.utc_now())
       execute(:exception, actor, ctx.user_id, failed.id, "r:local.x:1.0.0")
 
-      refute_receive %Attention{}, 300
+      refute_received %Attention{}
     end
 
     test "an operator's announcement is never an item", %{actor: actor} do
@@ -626,7 +629,7 @@ defmodule Cyfr.Providers.AttentionTest do
           execution_id: "e1"
         })
 
-      refute_receive %Attention{}, 200
+      refute_received %Attention{}
     end
 
     test "no item names a person", %{ctx: ctx, actor: actor, other_ctx: other_ctx} do

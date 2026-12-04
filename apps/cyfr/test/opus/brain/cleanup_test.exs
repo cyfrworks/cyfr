@@ -150,7 +150,8 @@ defmodule Opus.Brain.CleanupTest do
     assert Cleanup.drain(instance, actor.athanor_id) == {:error, :closing}
     assert Cleanup.drain_all(instance) == %{}
 
-    refute_receive {:control, "sync", _message, _fields}, 200
+    # A drain does its work inside its own call: a hold's sync would be here.
+    refute_received {:control, "sync", _message, _fields}
     refute_received {:session, "open", _open, _fields}
     assert Cyfr.Instances.Gate.tickets(instance) == out
     assert pending(actor) == [record]

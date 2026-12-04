@@ -170,7 +170,7 @@ defmodule Opus.ProgramsMountsTest do
       tick(controller)
       assert_receive {:control, "renew", %{"owners" => [%{"server" => server}]}, _fields}, 3_000
       assert server == row.id
-      refute_receive {:control, "release", _message, _fields}, 300
+      refute_received {:control, "release", _message, _fields}
     end
   end
 

@@ -223,6 +223,8 @@ defmodule Sanctum.Tenancy.UsersTest do
     share = Arca.Test.Shares.share!(terry.actor, Arca.Test.Shares.entry!(terry.actor).id)
     {:ok, u} = Users.get(instance(), terry.user.id)
 
+    # The handler runs in the denying process: a denial that returned has
+    # announced.
     Sanctum.Test.ShareAnnouncements.listen()
     assert {:ok, %{status: "denied"}} = Users.deny(instance(), u)
 
@@ -231,11 +233,11 @@ defmodule Sanctum.Tenancy.UsersTest do
     assert_receive {:share_announced, :revoked,
                     %{share_id: ^share_id, kind: :revoked, user_id: nil}}
 
-    refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 100
+    refute_received {:share_announced, _kind, %{share_id: ^share_id}}
 
     # A denial again finds no active share, and announces none.
     assert {:ok, _} = Users.deny(instance(), u)
-    refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 100
+    refute_received {:share_announced, _kind, %{share_id: ^share_id}}
   end
 
   test "revalidate drops a denied person's session context to unauthenticated" do

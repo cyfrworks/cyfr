@@ -793,7 +793,9 @@ defmodule Sanctum.ProvisioningTest do
     # One failure, the local half's: a local half that failed starts no
     # whole fill after it.
     assert_receive {:failed, %{step: :seed, athanor_id: ^athanor_id}}
-    refute_receive {:failed, _}, 100
+    # A whole fill the sign-in started has ended, its failure told here.
+    Fill.ended!(self())
+    refute_received {:failed, _}
 
     # The bundle shipped, the next sign-in runs the local half again at
     # once, with no backoff, and the shipped canvas opens under its grant.

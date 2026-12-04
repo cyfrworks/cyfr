@@ -59,6 +59,8 @@ defmodule Opus.Schedules.StreamsTest do
 
     Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.test", profile_id: "prof-cron")
 
+    # An announcement is made by the write's own call, in its process,
+    # before the call returns: the scheduler runs in no case here.
     actor = Context.actor(ctx)
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
     {:ok, ctx: ctx, actor: actor}
@@ -133,7 +135,7 @@ defmodule Opus.Schedules.StreamsTest do
 
       {:ok, _} = call(ctx, %{"action" => "re_resolve", "schedule_id" => id})
       assert %{"name" => "nightlier", "reference" => "r:local.test:1.0.0"} = heard(id)
-      refute_receive %Schedules{}, 200
+      refute_received %Schedules{}
     end
 
     test "a delete announces removed once, with the row as it was, and nothing after it",
@@ -151,7 +153,7 @@ defmodule Opus.Schedules.StreamsTest do
       # A later announcement of the row, a run's end for one, reads it
       # deleted and says nothing.
       assert :ok = Changes.changed(actor, id)
-      refute_receive %Schedules{}, 200
+      refute_received %Schedules{}
     end
 
     test "a write the store or the tool refuses announces nothing", %{ctx: ctx} do
@@ -169,13 +171,13 @@ defmodule Opus.Schedules.StreamsTest do
       Cyfr.Test.Settings.put("max_schedules_per_athanor", 1)
       assert {:error, "Schedule limit reached (1 per athanor)"} = call(ctx, create_args("over"))
 
-      refute_receive %Schedules{}, 200
+      refute_received %Schedules{}
     end
 
     test "a feed's row is never announced", %{ctx: ctx, actor: actor} do
       {:ok, feed} = feed!(ctx, "btc")
       assert :ok = Changes.changed(actor, feed.id)
-      refute_receive %Schedules{}, 200
+      refute_received %Schedules{}
     end
 
     test "no payload carries the row's input, metadata, profile, pinned reference or maker",
@@ -316,7 +318,7 @@ defmodule Opus.Schedules.StreamsTest do
 
       send(worker, :continue)
       assert {:error, {:not_found, "Schedule", _}} = Task.await(late, 10_000)
-      refute_receive %Schedules{}, 500
+      refute_received %Schedules{}
     end
 
     test "a pause that found the live row before a delete changes nothing and announces nothing after removed",
@@ -334,7 +336,7 @@ defmodule Opus.Schedules.StreamsTest do
       send(worker, :continue)
       assert {:error, {:not_found, "Schedule", _}} = Task.await(late, 10_000)
       assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
-      refute_receive %Schedules{}, 500
+      refute_received %Schedules{}
     end
 
     test "a cascade that listed the live row before a delete announces no second removal",
@@ -356,7 +358,7 @@ defmodule Opus.Schedules.StreamsTest do
       send(worker, :continue)
       assert :ok = Task.await(late, 10_000)
       assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
-      refute_receive %Schedules{}, 500
+      refute_received %Schedules{}
     end
 
     for via <- [:tool, :cascade] do
@@ -435,7 +437,7 @@ defmodule Opus.Schedules.StreamsTest do
       end
 
       assert {:error, :not_owner} = call(ctx, create_args("fenced-again"))
-      refute_receive %Schedules{}, 200
+      refute_received %Schedules{}
     end
 
     test "a write that committed before the slot was taken over is not announced after it",
@@ -479,7 +481,7 @@ defmodule Opus.Schedules.StreamsTest do
       send(holder.pid, :release)
       Task.await(holder, 10_000)
       assert {:ok, %{status: "paused"}} = Task.await(paused, 10_000)
-      refute_receive %Schedules{}, 500
+      refute_received %Schedules{}
     end
   end
 

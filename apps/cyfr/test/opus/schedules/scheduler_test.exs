@@ -529,7 +529,9 @@ defmodule Opus.Schedules.SchedulerTest do
       assert {:ok, %{run_count: 1, last_execution_id: ^execution_id}} =
                CronSchedule.get_for_daemon(instance(), schedule.id)
 
-      refute_receive %ScheduleCompleted{}, 300
+      # The run's task has ended and the scheduler heard it: all it said is here.
+      wait_until(fn -> :sys.get_state(Scheduler).tasks == %{} end)
+      refute_received %ScheduleCompleted{}
     end
 
     test "is not published when recovery closed the occurrence first", %{ctx: ctx} do
@@ -597,7 +599,9 @@ defmodule Opus.Schedules.SchedulerTest do
         match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
-      refute_receive %ScheduleCompleted{}, 300
+      # The run's task has ended and the scheduler heard it: all it said is here.
+      wait_until(fn -> :sys.get_state(Scheduler).tasks == %{} end)
+      refute_received %ScheduleCompleted{}
     end
   end
 
@@ -816,7 +820,9 @@ defmodule Opus.Schedules.SchedulerTest do
 
       send(runner, :continue)
       wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
-      refute_receive %Cyfr.Bus.Schedules{schedule_id: ^id}, 500
+      # The run's task has ended and the scheduler heard it: all it said is here.
+      wait_until(fn -> :sys.get_state(Scheduler).tasks == %{} end)
+      refute_received %Cyfr.Bus.Schedules{schedule_id: ^id}
     end
   end
 

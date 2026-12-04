@@ -252,6 +252,21 @@ defmodule Cyfr.TelemetryBridgeTest do
 
     on_exit(fn -> Process.exit(pid, :kill) end)
     assert_receive {:relaying, ^topic}
+    {topic, pid}
+  end
+
+  # A relay hands on what it hears in order, and what this process
+  # broadcast reached each relay before the probe this process sent after
+  # it: once every relay has handed its probe back, whatever an event put
+  # on its topic is already in this mailbox.
+  defp relayed(relays) do
+    for {topic, pid} <- relays do
+      probe = make_ref()
+      send(pid, probe)
+      assert_receive {:heard, ^topic, ^probe}
+    end
+
+    :ok
   end
 
   defp relay_loop(test, topic) do
@@ -358,7 +373,7 @@ defmodule Cyfr.TelemetryBridgeTest do
         thread_id: "thread_gone"
       })
 
-      refute_receive %Cyfr.Bus.ThreadListed{id: "thread_gone"}, 200
+      refute_received %Cyfr.Bus.ThreadListed{id: "thread_gone"}
     end
 
     test "a root's completion and failure reach the notify topic; a child's do not" do
@@ -380,7 +395,7 @@ defmodule Cyfr.TelemetryBridgeTest do
         parent_execution_id: "root"
       })
 
-      refute_receive %Notify{}, 100
+      refute_received %Notify{}
     end
 
     test "a vault change reaches the athanor's topic and the global one" do
@@ -427,7 +442,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       refute inspect(heard) =~ "vlt_market"
 
       # Published once, on the one global topic.
-      refute_receive %ShareChanged{}, 100
+      refute_received %ShareChanged{}
     end
 
     test "a share event naming no share, or another kind, is dropped and counted" do
@@ -444,13 +459,13 @@ defmodule Cyfr.TelemetryBridgeTest do
         assert_receive {:dropped, %{count: 1}, %{event: ^event}}
       end
 
-      refute_receive %ShareChanged{}, 100
+      refute_received %ShareChanged{}
     end
 
     test "an offer's transition reaches both its people, and a receipt that failed or landed " <>
            "its recipient alone" do
       people = ["usr_sender", "usr_recipient", "usr_other"]
-      for person <- people, do: relay(Bus.file_offers(person))
+      relays = for person <- people, do: relay(Bus.file_offers(person))
 
       metadata = %{
         instance: instance(),
@@ -485,7 +500,8 @@ defmodule Cyfr.TelemetryBridgeTest do
           assert Map.from_struct(heard) == expected.(kind), "#{kind} on #{person}'s topic"
         end
 
-        refute_receive {:heard, _topic, _message}, 50
+        relayed(relays)
+        refute_received {:heard, _topic, _message}
       end
 
       # The sender's offer is already accepted; the receipt is the recipient's.
@@ -500,13 +516,14 @@ defmodule Cyfr.TelemetryBridgeTest do
 
         assert_receive {:heard, ^recipient, heard}
         assert Map.from_struct(heard) == expected.(kind)
-        refute_receive {:heard, _topic, _message}, 100
+        relayed(relays)
+        refute_received {:heard, _topic, _message}
       end
     end
 
     test "a file offer event naming no person, or another kind, is dropped and counted" do
       count_drops(self())
-      relay(Bus.file_offers("usr_recipient"))
+      recipient = relay(Bus.file_offers("usr_recipient"))
       event = [:cyfr, :arca, :file_offer, :offered]
 
       complete = %{
@@ -527,7 +544,8 @@ defmodule Cyfr.TelemetryBridgeTest do
         assert_receive {:dropped, %{count: 1}, %{event: ^event}}
       end
 
-      refute_receive {:heard, _topic, _message}, 100
+      relayed([recipient])
+      refute_received {:heard, _topic, _message}
     end
 
     test "a notify naming no athanor is the operators'" do
@@ -572,7 +590,7 @@ defmodule Cyfr.TelemetryBridgeTest do
         error: %{class: :cancelled, cause: :cancelled}
       }
 
-      refute_receive %Notify{}, 100
+      refute_received %Notify{}
     end
 
     test "a failure carries the class its record keeps, its sentence never, and its times" do
@@ -639,7 +657,7 @@ defmodule Cyfr.TelemetryBridgeTest do
                reason: nil
              }
 
-      refute_receive %FeedRun{}, 100
+      refute_received %FeedRun{}
     end
 
     test "a feed's fire and failure ride the feeds' runs, never the schedules', and its failure keeps its notify notice" do
@@ -668,7 +686,7 @@ defmodule Cyfr.TelemetryBridgeTest do
 
       assert_receive %FeedRun{kind: :failed, binding: "feed_btc", reason: %{class: :forbidden}}
       assert_receive %Notify{kind: :schedule_failed, payload: %{schedule_id: "feed_btc"}}
-      refute_receive %ScheduleRun{}, 100
+      refute_received %ScheduleRun{}
     end
 
     test "a run whose row kind is not named reaches neither topic, and is counted as dropped" do
@@ -683,7 +701,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       })
 
       assert_receive {:dropped, %{count: 1}, %{event: [:cyfr, :schedules, :fired]}}
-      refute_receive %ScheduleRun{}, 100
+      refute_received %ScheduleRun{}
       refute_received %FeedRun{}
     end
   end
@@ -699,7 +717,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       })
 
       assert_receive {:dropped, %{count: 1}, %{event: [:cyfr, :opus, :execute, :start]}}
-      refute_receive %Execution{}, 100
+      refute_received %Execution{}
     end
 
     test "an arbitrary error term reaches no payload, only its class and the fixed sentence" do
@@ -785,7 +803,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       refute Map.has_key?(heard, :operation)
 
       # Published once, on the person's own topic: another person hears nothing.
-      refute_receive %Prompt{}, 100
+      refute_received %Prompt{}
     end
 
     test "Sanctum's announcement of a confirmation is what the bridge carries, fact by fact" do
@@ -836,7 +854,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       refute inspect(heard) =~ "DROP TABLE"
       refute inspect(heard) =~ "Drop the table"
       refute inspect(heard) =~ "delete a table"
-      refute_receive %Prompt{}, 100
+      refute_received %Prompt{}
     end
 
     test "Sanctum's announcement of a question is what the bridge carries, fact by fact" do
@@ -955,8 +973,9 @@ defmodule Cyfr.TelemetryBridgeTest do
       Opus.Close.complete(close, [], %{"ok" => true})
       Opus.Close.fail(close, [], "it failed")
 
+      # Each close announces from this process, before it returns.
       id = record.id
-      refute_receive %Execution{execution_id: ^id}, 200
+      refute_received %Execution{execution_id: ^id}
     end
   end
 
@@ -981,7 +1000,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       }
 
       # The recipient is a process of its own, as Alice's page is.
-      relay(Bus.shares())
+      alice = relay(Bus.shares())
 
       assert {:ok, %{affected: []}} = Sanctum.Shares.revoke(owner, share.id)
 
@@ -989,7 +1008,8 @@ defmodule Cyfr.TelemetryBridgeTest do
       share_id = share.id
       assert_receive {:heard, ^topic, %ShareChanged{share_id: ^share_id} = heard}, 1_000
       assert Map.from_struct(heard) == %{instance: instance(), kind: :revoked, share_id: share_id}
-      refute_receive {:heard, ^topic, %ShareChanged{share_id: ^share_id}}, 100
+      relayed([alice])
+      refute_received {:heard, ^topic, %ShareChanged{share_id: ^share_id}}
     end
   end
 
@@ -1008,7 +1028,9 @@ defmodule Cyfr.TelemetryBridgeTest do
   describe "a shared thread's change" do
     test "reaches the own topic of each person it names" do
       people = ["usr_thread_a", "usr_thread_b"]
-      for person <- people ++ ["usr_thread_other"], do: relay(Bus.shared_threads(person))
+
+      relays =
+        for person <- people ++ ["usr_thread_other"], do: relay(Bus.shared_threads(person))
 
       :telemetry.execute([:cyfr, :sanctum, :shared_thread, :changed], %{count: 1}, %{
         instance: instance(),
@@ -1028,7 +1050,8 @@ defmodule Cyfr.TelemetryBridgeTest do
                }
       end
 
-      refute_receive {:heard, _topic, _message}, 100
+      relayed(relays)
+      refute_received {:heard, _topic, _message}
     end
   end
 

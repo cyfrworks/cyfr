@@ -57,7 +57,10 @@ defmodule Aqua.SupervisorTest do
 
     # The opening already recovered, announced again: nothing more.
     announce!(:opened, open)
-    refute_receive {:recovered, _instance, _again}, 200
+    # The announcement reached the recovery from this process, and a scan it
+    # started reports here before the recovery hears it end.
+    settled!(recovery)
+    refute_received {:recovered, _instance, _again}
 
     # An opening announced while it does not act (still waiting for its
     # lease, or ended at once): its scan does not run, and nothing is

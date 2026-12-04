@@ -4150,7 +4150,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{placement: :window, geometry: ^moved} = stored_app(user, athanor, "app-dash")
       assert %{placement: :tile, share: 3500} = stored_app(user, athanor, "side-dash")
       assert_receive %Cyfr.Bus.LayoutPublished{revision: 2}
-      refute_receive %Cyfr.Bus.LayoutPublished{}, 100
+      refute_received %Cyfr.Bus.LayoutPublished{}
       assert assigns(view).pending == []
       assert assigns(view).layout_base.revision == 2
 
