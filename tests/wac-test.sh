@@ -116,8 +116,8 @@ tamper "$scratch/same" "$scratch/tampered"
 refused_digest "$scratch/tampered-dir" SERVE="$scratch/tampered"
 
 # macOS on Apple silicon: upstream's binary for it, fetched as the script
-# names it.
-curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$scratch/darwin" \
+# names it, through the same retry.
+"$root/scripts/ci/retry.sh" curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$scratch/darwin" \
   "https://github.com/bytecodealliance/wac/releases/download/v$version/wac-cli-aarch64-apple-darwin"
 status=0
 served env SERVE="$scratch/darwin" UNAME_S=Darwin UNAME_M=arm64 "$wac" install "$scratch/darwin-dir" \

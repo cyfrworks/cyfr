@@ -11,8 +11,8 @@
 #   - an archive with a byte changed is refused for its digest, asked for
 #     once, with nothing laid down.
 # The served downloads come from a curl on PATH that copies the file named
-# by SERVE to curl's output; the archive itself downloads from GitHub. The
-# retry's pause is a sleep on PATH that returns at once.
+# by SERVE to curl's output; the archive itself downloads from GitHub,
+# retried. The retry's pause is a sleep on PATH that returns at once.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 installer="$root/scripts/wasm-tools.sh"
@@ -27,7 +27,9 @@ case "$(uname -m)" in
   *) echo "wasm-tools-test: no pinned release for $(uname -m)" >&2; exit 1 ;;
 esac
 name="wasm-tools-$version-$arch-linux"
-curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$scratch/release.tar.gz" \
+# The archive itself, fetched through the same retry, apart from the
+# installer under test.
+"$root/scripts/ci/retry.sh" curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$scratch/release.tar.gz" \
   "https://github.com/bytecodealliance/wasm-tools/releases/download/v$version/$name.tar.gz"
 
 # curl as the script calls it: it counts its calls in CALLS, refuses the
