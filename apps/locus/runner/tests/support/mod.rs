@@ -1423,11 +1423,22 @@ pub fn resident_kib(pid: u32) -> u64 {
 
 /// How many times each needle is in the writable memory of process `pid`
 /// (its heap, stacks and anonymous maps, its own binary's data included).
+///
+/// A page the kernel refuses to read is stepped over and the rest of its
+/// region read: a thread's stack may hold its guard page inside its own
+/// writable mapping (glibc 2.42 and later), and adjacent stacks share one
+/// mapping, so a region read only up to its first refusal would leave whole
+/// stacks unread. Only a single page may be refused, a guard; a longer run
+/// fails the scan, naming its region. The count of pages stepped over goes
+/// to standard error uncaptured, with glibc's version.
 pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
-    use std::io::{Seek as _, SeekFrom};
+    use std::os::unix::fs::FileExt as _;
+    // SAFETY: sysconf reads a constant of the system.
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("the page size");
     let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).expect("the maps");
-    let mut memory = std::fs::File::open(format!("/proc/{pid}/mem")).expect("the memory");
+    let memory = std::fs::File::open(format!("/proc/{pid}/mem")).expect("the memory");
     let mut found = vec![0; needles.len()];
+    let (mut regions, mut guards) = (0, 0);
     for line in maps.lines() {
         let mut parts = line.split_whitespace();
         let (Some(range), Some(perms)) = (parts.next(), parts.next()) else {
@@ -1440,17 +1451,27 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
         let start = u64::from_str_radix(start, 16).expect("hex");
         let end = u64::from_str_radix(end, 16).expect("hex");
         let mut region = vec![0u8; usize::try_from(end - start).expect("a size")];
-        if memory.seek(SeekFrom::Start(start)).is_err() {
-            continue;
-        }
-        let mut read = 0;
+        let (mut read, mut refused) = (0, 0);
         while read < region.len() {
-            match memory.read(&mut region[read..]) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => read += n,
+            let at = start + u64::try_from(read).expect("an offset");
+            match memory.read_at(&mut region[read..], at) {
+                Ok(n) if n > 0 => {
+                    read += n;
+                    refused = 0;
+                }
+                // The page at `read` cannot be read: it stays zeroes.
+                _ => {
+                    refused += 1;
+                    assert!(
+                        refused == 1,
+                        "the scan could not read {refused} pages at {at:#x} of {line}"
+                    );
+                    guards += 1;
+                    read = (read + page).min(region.len());
+                }
             }
         }
-        region.truncate(read);
+        regions += 1;
         for (count, needle) in found.iter_mut().zip(needles) {
             *count += region
                 .windows(needle.len())
@@ -1458,5 +1479,12 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
                 .count();
         }
     }
+    // SAFETY: glibc's version, a static string it owns.
+    let glibc = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+    let _ = writeln!(
+        std::io::stderr(),
+        "scan of {pid}: {regions} regions read, {guards} guard pages stepped over (glibc {})",
+        glibc.to_string_lossy()
+    );
     found
 }
