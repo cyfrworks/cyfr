@@ -17,8 +17,8 @@ defmodule Enterprise.Hosting.Supervisor do
   use Supervisor
 
   # The children after the index, in order: each reads the rows it loaded.
-  # The operator's commands run under the first, so a restart of the
-  # index ends every command in flight. Commands and recovery exclude each
+  # The operator's commands and the Waker's openings run under the first,
+  # so the tree's stop, or a restart of the index, ends every one in flight. Commands and recovery exclude each
   # other by the CYFR's command claim, a row at a time (Recovery).
   @acting [
     Enterprise.Hosting.Commands,

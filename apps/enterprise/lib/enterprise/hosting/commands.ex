@@ -3,11 +3,15 @@
 
 defmodule Enterprise.Hosting.Commands do
   @moduledoc """
-  Where the operator's commands run (`Enterprise.Hosting.Operator`): a
-  task supervisor in the hosting tree, after the index and before the
-  start's recovery (`Enterprise.Hosting.Supervisor`). A command is the
-  tree's: it runs in a task this supervisor owns and ends with it, so a
-  restart of the tree ends every command in flight. Commands and the
+  The hosting tree's work in flight: a task supervisor in the tree, after
+  the index and before the start's recovery
+  (`Enterprise.Hosting.Supervisor`), holding the operator's commands
+  (`Enterprise.Hosting.Operator`, through `run/2`) and the Waker's
+  openings (`Enterprise.Hosting.Waker`). Each is the tree's: it runs in a
+  task this supervisor owns and ends with it, so a stop or restart of the
+  tree ends every command and every opening of the Waker in flight. Only
+  `run/2` takes a command claim; a Waker's opening takes the CYFR's open
+  claim (`Enterprise.Hosting.Opener`). Commands and the
   start's recovery (`Enterprise.Hosting.Recovery`) exclude each other by
   the CYFR's command claim, a row at a time: recovery takes a row's claim
   before it finishes or undoes what an ended command left, and leaves a

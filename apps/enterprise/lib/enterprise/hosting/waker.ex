@@ -7,9 +7,15 @@ defmodule Enterprise.Hosting.Waker do
   for the earliest `wake_at` of the index's `closed` rows, kept current
   from the index's changes (`Enterprise.Hosting.Index.subscribe/0`). At
   it, each due row is opened (`Enterprise.Hosting.Opener.open/1`) in a
-  process of its own, so one slow opening holds no other back. A row in
+  task of its own, so one slow opening holds no other back. A row in
   `creating`, `removing` or `failed` is never opened here: only `closed`
   rows are read, and the index's claim refuses the rest.
+
+  Each opening is the tree's: a task of `Enterprise.Hosting.Commands`,
+  which the tree stops after this process and before the index, so the
+  tree's stop ends every opening of the Waker still in flight. One whose
+  ask had reached the core's opener goes on there, and the index brings
+  its row to that opening at its next start.
 
   ## The retry, hosting's restart limit
 
@@ -24,7 +30,7 @@ defmodule Enterprise.Hosting.Waker do
 
   use GenServer
 
-  alias Enterprise.Hosting.{Index, Opener, Row}
+  alias Enterprise.Hosting.{Commands, Index, Opener, Row}
 
   @first_retry_ms 5_000
   @last_retry_ms 5 * 60_000
@@ -105,12 +111,16 @@ defmodule Enterprise.Hosting.Waker do
     %{state | retry: Map.put(state.retry, id, {delay, now_ms() + delay})}
   end
 
-  # Each due row not already opening, opened in a process of its own.
+  # Each due row not already opening, opened in a task of its own under
+  # the tree's task supervisor, which stops after this process and before
+  # the index: the tree's stop ends every opening still in flight. That
+  # supervisor is up while this process runs (`rest_for_one`).
   defp wake(state) do
     {due, _later} = Enum.split_with(waiting(state), fn {_id, in_ms} -> in_ms == 0 end)
 
     Enum.reduce(due, state, fn {id, 0}, state ->
-      {_pid, monitor} = spawn_monitor(fn -> opened(id) end)
+      {:ok, pid} = Task.Supervisor.start_child(Commands, fn -> opened(id) end)
+      monitor = Process.monitor(pid)
 
       %{
         state

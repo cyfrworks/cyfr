@@ -6,7 +6,8 @@ defmodule Enterprise.Hosting.WakerTest do
   The waker (`Enterprise.Hosting.Waker`): a closed hosted CYFR opens at its
   due time with no request; a row an operator or a failure holds is never
   opened; an opening that keeps ending is opened again by the waker alone,
-  each time later, and takes no neighbour down.
+  each time later, and takes no neighbour down; the tree's stop ends every
+  opening of the waker still in flight.
   """
 
   use ExUnit.Case, async: false
@@ -140,6 +141,37 @@ defmodule Enterprise.Hosting.WakerTest do
       assert {^delay, not_before} = :sys.get_state(Waker).retry[id]
       assert not_before > System.monotonic_time(:millisecond) + delay - 1_000
     end
+  end
+
+  test "the tree's stop ends every opening of the waker still in flight" do
+    row = Hosted.closed!("alpha")
+    id = row.id
+    opener = Process.whereis(Cyfr.Instances.Opener)
+    # Registered before the suspend, and run before the test's exit reads
+    # the core's opener.
+    on_exit(fn -> :sys.resume(opener) end)
+    :ok = :sys.suspend(opener)
+
+    {:ok, _row} = Index.transition(id, :failed)
+    {:ok, _row} = Index.transition(id, :closed, wake_at: DateTime.utc_now())
+
+    # The waker's opening has its claim and waits inside its ask of the
+    # core's opener.
+    Wait.wait_until(fn -> asking() != [] end, 10_000, "the waker's opening asked the core")
+    asking = asking()
+
+    :ok = stop_supervised!(Enterprise.Hosting.Supervisor)
+
+    assert Enum.reject(asking, &Process.alive?/1) == asking
+    assert asking() == []
+  end
+
+  # The processes inside `Enterprise.Hosting.Opener`, by their stacks.
+  defp asking do
+    for pid <- Process.list(),
+        {:current_stacktrace, stack} <- [Process.info(pid, :current_stacktrace)],
+        Enum.any?(stack, &(elem(&1, 0) == Enterprise.Hosting.Opener)),
+        do: pid
   end
 
   # The opening of the CYFR `id` ended, as a piece of it gone ends it: its
