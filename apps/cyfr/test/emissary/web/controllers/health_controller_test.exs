@@ -4,6 +4,26 @@
 defmodule Emissary.Web.HealthControllerTest do
   use CyfrWeb.ConnCase, async: false
 
+  # A machine that is not ready to serve, though the suite's CYFR is open:
+  # the loopback listener still reaches the suite's CYFR, as the seam asks.
+  defmodule UnreadyMachine do
+    @moduledoc false
+    @behaviour Cyfr.Instances.Resolver
+
+    @impl true
+    def boot, do: []
+
+    @impl true
+    def held, do: []
+
+    @impl true
+    def ready?, do: false
+
+    @impl true
+    def acquire(%Cyfr.Instances.Route{entry: :loopback}), do: {:ok, Arca.Test.SuiteBoot.instance()}
+    def acquire(%Cyfr.Instances.Route{}), do: {:error, :unknown}
+  end
+
   # A probe's result is cached under its CYFR's id.
   defp bust_ready_cache,
     do:
@@ -48,6 +68,24 @@ defmodule Emissary.Web.HealthControllerTest do
       over = get(conn, "/api/health")
       assert over.status == 429
       assert [_seconds] = get_resp_header(over, "retry-after")
+    end
+  end
+
+  describe "the machine's readiness on the loopback listener" do
+    # The machine is asked before any CYFR: while it is not ready the probe
+    # answers so, naming no opening and reading no CYFR's checks, even with
+    # a CYFR open whose checks pass.
+    test "a machine not ready is 503 not_ready, with a CYFR open", %{conn: conn} do
+      bust_ready_cache()
+      on_exit(&bust_ready_cache/0)
+      assert [_open] = Cyfr.Instances.open_instances()
+      Prima.Test.Env.put_persistent_term({Cyfr.Instances.Resolver, :impl}, UnreadyMachine)
+
+      {response, log} =
+        ExUnit.CaptureLog.with_log(fn -> json_response(get(conn, "/api/health/ready"), 503) end)
+
+      assert response == %{"status" => "not_ready"}
+      assert log =~ "[HealthController] not_ready: this machine is not ready to serve"
     end
   end
 

@@ -24,6 +24,25 @@ defmodule CyfrWeb.IngressInstanceTest do
   alias CyfrWeb.ServedInstance
 
   @observer __MODULE__.Observer
+
+  # A machine ready to serve that holds no CYFR it would open by a route of
+  # these tests.
+  defmodule ReadyMachine do
+    @moduledoc false
+    @behaviour Cyfr.Instances.Resolver
+
+    @impl true
+    def boot, do: []
+
+    @impl true
+    def held, do: []
+
+    @impl true
+    def ready?, do: true
+
+    @impl true
+    def acquire(%Cyfr.Instances.Route{}), do: {:error, :unknown}
+  end
   @browser "cyfr.example.com"
 
   defmodule Socket do
@@ -570,7 +589,7 @@ defmodule CyfrWeb.IngressInstanceTest do
       {status, Jason.decode!(body)}
     end
 
-    test "readiness on the loopback listener is 503 and says no opening is live, straight after a green probe and cold" do
+    test "readiness on the loopback listener is 503 not_ready, straight after a green probe and cold" do
       Cyfr.Test.Settings.put("health_ready_cache_ms", 60_000)
       Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
       on_exit(fn -> Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache}) end)
@@ -594,12 +613,21 @@ defmodule CyfrWeb.IngressInstanceTest do
 
       for answer <- answers do
         assert answer ==
-                 {"HTTP/1.1 503 Service Unavailable",
-                  %{"status" => "not_ready", "opening" => "none"}}
+                 {"HTTP/1.1 503 Service Unavailable", %{"status" => "not_ready"}}
       end
 
-      assert log =~ "[HealthController] not_ready: no opening of this CYFR is live"
+      assert log =~ "[HealthController] not_ready: this machine is not ready to serve"
       refute log =~ "RuntimeError"
+    end
+
+    # A machine of many CYFRs is ready before it opens any: its probe with
+    # none open is ready, with no CYFR's checks to report.
+    test "readiness on the loopback listener of a machine ready with no opening live is 200 ready" do
+      port = product_loopback()
+      close_the_suites_opening()
+      Prima.Test.Env.put_persistent_term({Cyfr.Instances.Resolver, :impl}, ReadyMachine)
+
+      assert ready(port) == {"HTTP/1.1 200 OK", %{"status" => "ready", "checks" => %{}}}
     end
 
     test "a refusal no opening admits is counted as lost and logged, writing no row" do
