@@ -125,7 +125,7 @@ cyfr new tincture stock-dashboard                    # vanilla HTML/JS/CSS
 cyfr new tincture stock-dashboard --template react   # React + Vite (requires build step)
 ```
 
-This creates everything under `data/athanors/{athanor}/entries/local/{kind}/{name}/0.1.0/` (the `entry` tool's `create`, with `kind` `r` or `t`). Use `--version` to override the default version. A vanilla tincture gets `index.html`, `app.js`, `style.css`; a React tincture gets `package.json`, `tsconfig.json`, `vite.config.ts`, `src/App.tsx`, and a manifest with a `build` field. A reagent gets `cyfr-manifest.json` and its crate: `src/Cargo.toml`, `src/src/lib.rs`, CYFR's WIT under `src/wit/deps/cyfr-host/`, and `src/wit/world.wit`, whose world exports one plain-named interface with one example function, `api#greet`:
+This creates everything under `data/athanors/{athanor}/entries/local/{kind}/{name}/0.1.0/` (the `entry` tool's `create`, with `kind` `r` or `t`). Use `--version` to override the default version. A vanilla tincture gets `index.html`, `app.js`, `style.css` and the card pieces, `cards.js`; a React tincture gets `package.json`, `tsconfig.json`, `vite.config.ts`, `src/App.tsx`, the card pieces, `src/cards.js`, and a manifest with a `build` field. A reagent gets `cyfr-manifest.json` and its crate: `src/Cargo.toml`, `src/src/lib.rs`, CYFR's WIT under `src/wit/deps/cyfr-host/`, and `src/wit/world.wit`, whose world exports one plain-named interface with one example function, `api#greet`:
 
 ```wit
 package local:reagent;
