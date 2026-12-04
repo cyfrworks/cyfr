@@ -365,7 +365,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 		liveSlotsWindow, liveSlotsPoll = savedWindow, savedPoll
 	})
 	version.Version = testVersion
-	fetchManifest = func(ctx context.Context, v string, _ release.Source) (*release.Manifest, error) {
+	fetchManifest = func(ctx context.Context, v string) (*release.Manifest, error) {
 		return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaRelease}, nil
 	}
 	fetchScaffold = func(v string) (scaffoldRelease, error) {
@@ -2089,7 +2089,7 @@ func TestUpdateRefusesAnUnverifiedManifest(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			version.Version = c.build
 			if c.err != nil {
-				fetchManifest = func(context.Context, string, release.Source) (*release.Manifest, error) { return nil, c.err }
+				fetchManifest = func(context.Context, string) (*release.Manifest, error) { return nil, c.err }
 			}
 			out, err := s.run(context.Background())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -3395,7 +3395,7 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 	savedVersion, savedFetch, savedRead := version.Version, fetchManifest, schemaDocker
 	t.Cleanup(func() { version.Version, fetchManifest, schemaDocker = savedVersion, savedFetch, savedRead })
 	version.Version = testVersion
-	fetchManifest = func(context.Context, string, release.Source) (*release.Manifest, error) {
+	fetchManifest = func(context.Context, string) (*release.Manifest, error) {
 		return &release.Manifest{Version: testVersion, Images: testImages, SchemaFingerprint: schemaRelease}, nil
 	}
 	var reads [][]string

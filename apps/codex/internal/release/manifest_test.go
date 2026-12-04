@@ -57,12 +57,12 @@ type releaseFixture struct {
 	Valid           json.RawMessage   `json:"valid"`
 	ValidPrerelease json.RawMessage   `json:"valid_prerelease"`
 	Refused         []refusedManifest `json:"refused"`
-	// ValidEnterprise and RefusedEnterprise are the same for an enterprise
-	// machine's manifest (EnterpriseSource).
-	ValidEnterprise   json.RawMessage   `json:"valid_enterprise"`
-	RefusedEnterprise []refusedManifest `json:"refused_enterprise"`
-	Versions          versionVectors    `json:"versions"`
-	Signature         signatureVectors  `json:"signature"`
+	Versions        versionVectors    `json:"versions"`
+	Signature       signatureVectors  `json:"signature"`
+	// Selection is the release-selection rule's vectors, which this file
+	// does not read; it is kept so the signature section's regeneration
+	// writes it back.
+	Selection json.RawMessage `json:"selection"`
 }
 
 // versionVectors is the one rule for a release version: every accepted one
@@ -123,7 +123,6 @@ func readFixture(t *testing.T) releaseFixture {
 		t.Fatalf("parse the vector file: %v", err)
 	}
 	if len(f.Valid) == 0 || len(f.ValidPrerelease) == 0 || len(f.Refused) == 0 ||
-		len(f.ValidEnterprise) == 0 || len(f.RefusedEnterprise) == 0 ||
 		len(f.Versions.Accepted) == 0 || len(f.Versions.Refused) == 0 || len(f.Versions.Ascending) == 0 ||
 		f.Signature.Version == "" || len(f.Signature.TrustedRoot) == 0 || f.Signature.Valid.Manifest == "" ||
 		f.Signature.ValidPrerelease.Manifest == "" || len(f.Signature.Refused) == 0 || f.Signature.Checksums.Checksums == "" {
@@ -143,14 +142,14 @@ func fixtureRoot(t *testing.T, f releaseFixture) root.TrustedMaterial {
 
 func TestValidManifestParses(t *testing.T) {
 	f := readFixture(t)
-	m, err := ParseManifest(f.Valid, Public())
+	m, err := ParseManifest(f.Valid)
 	if err != nil {
 		t.Fatalf("the valid manifest: %v", err)
 	}
 	if m.Version != "1.2.3" {
 		t.Errorf("version = %q", m.Version)
 	}
-	for _, repo := range []string{RepoCyfr, RepoCyfrLocus, RepoCaddy, RepoTailscale} {
+	for _, repo := range []string{RepoCyfr, RepoCyfrEnterprise, RepoCyfrLocus, RepoCaddy, RepoTailscale} {
 		if d, ok := m.Digest(repo); !ok || !digestPattern.MatchString(d) {
 			t.Errorf("Digest(%s) = %q, %v", repo, d, ok)
 		}
@@ -165,7 +164,7 @@ func TestValidManifestParses(t *testing.T) {
 		t.Errorf("schema_fingerprint = %q", m.SchemaFingerprint)
 	}
 
-	pre, err := ParseManifest(f.ValidPrerelease, Public())
+	pre, err := ParseManifest(f.ValidPrerelease)
 	if err != nil {
 		t.Fatalf("the valid pre-release manifest: %v", err)
 	}
@@ -215,7 +214,7 @@ func TestVersionVectors(t *testing.T) {
 func TestRefusedManifestsRefuse(t *testing.T) {
 	f := readFixture(t)
 	for _, v := range f.Refused {
-		if _, err := ParseManifest(v.Manifest, Public()); !errors.Is(err, ErrUnverified) {
+		if _, err := ParseManifest(v.Manifest); !errors.Is(err, ErrUnverified) {
 			t.Errorf("%s: ParseManifest(%s) = %v, want ErrUnverified", v.Name, v.Manifest, err)
 		}
 	}
@@ -240,11 +239,11 @@ func TestManifestTextOutsideOneObjectRefuses(t *testing.T) {
 		if text == valid {
 			t.Fatalf("%s: the case did not change the manifest", name)
 		}
-		if _, err := ParseManifest([]byte(text), Public()); !errors.Is(err, ErrUnverified) {
+		if _, err := ParseManifest([]byte(text)); !errors.Is(err, ErrUnverified) {
 			t.Errorf("%s: ParseManifest = %v, want ErrUnverified", name, err)
 		}
 	}
-	if _, err := ParseManifest([]byte(valid+"\n"), Public()); err != nil {
+	if _, err := ParseManifest([]byte(valid + "\n")); err != nil {
 		t.Errorf("a trailing newline: %v", err)
 	}
 }
@@ -253,11 +252,11 @@ func TestSignedManifestVerifies(t *testing.T) {
 	f := readFixture(t)
 	trusted := fixtureRoot(t, f)
 	sig := f.Signature
-	m, err := VerifyManifest([]byte(sig.Valid.Manifest), sig.Valid.Bundle, sig.Version, Public(), trusted)
+	m, err := VerifyManifest([]byte(sig.Valid.Manifest), sig.Valid.Bundle, sig.Version, trusted)
 	if err != nil {
 		t.Fatalf("the signed manifest: %v", err)
 	}
-	want, err := ParseManifest(f.Valid, Public())
+	want, err := ParseManifest(f.Valid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,18 +274,18 @@ func TestSignedPrereleaseManifestVerifies(t *testing.T) {
 	if sig.Version != "1.2.3-rc.1" {
 		t.Fatalf("the signed pre-release vector is for %q", sig.Version)
 	}
-	m, err := VerifyManifest([]byte(sig.Manifest), sig.Bundle, sig.Version, Public(), trusted)
+	m, err := VerifyManifest([]byte(sig.Manifest), sig.Bundle, sig.Version, trusted)
 	if err != nil {
 		t.Fatalf("the signed pre-release manifest: %v", err)
 	}
-	want, err := ParseManifest(f.ValidPrerelease, Public())
+	want, err := ParseManifest(f.ValidPrerelease)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if *m != *want {
 		t.Errorf("the signed pre-release manifest is %+v, the valid one %+v", *m, *want)
 	}
-	if _, err := VerifyManifest([]byte(sig.Manifest), sig.Bundle, "1.2.3", Public(), trusted); !errors.Is(err, ErrUnverified) {
+	if _, err := VerifyManifest([]byte(sig.Manifest), sig.Bundle, "1.2.3", trusted); !errors.Is(err, ErrUnverified) {
 		t.Errorf("the pre-release vector read as 1.2.3: %v, want ErrUnverified", err)
 	}
 }
@@ -296,7 +295,7 @@ func TestRefusedSignaturesRefuse(t *testing.T) {
 	trusted := fixtureRoot(t, f)
 	for _, v := range f.Signature.Refused {
 		data := []byte(v.Manifest)
-		_, err := VerifyManifest(data, v.Bundle, v.Version, Public(), trusted)
+		_, err := VerifyManifest(data, v.Bundle, v.Version, trusted)
 		if !errors.Is(err, ErrUnverified) {
 			t.Errorf("%s: VerifyManifest = %v, want ErrUnverified", v.Name, err)
 			continue
@@ -315,14 +314,14 @@ func TestRefusedSignaturesRefuse(t *testing.T) {
 			if blobErr != nil {
 				t.Errorf("%s: the signature does not verify: %v", v.Name, blobErr)
 			}
-			if _, err := ParseManifest(data, Public()); err == nil {
+			if _, err := ParseManifest(data); err == nil {
 				t.Errorf("%s: the manifest parses", v.Name)
 			}
 		case "version":
 			if blobErr != nil {
 				t.Errorf("%s: the signature does not verify: %v", v.Name, blobErr)
 			}
-			if m, err := ParseManifest(data, Public()); err != nil || m.Version == v.Version {
+			if m, err := ParseManifest(data); err != nil || m.Version == v.Version {
 				t.Errorf("%s: the manifest is %+v, %v; want a valid manifest of another version", v.Name, m, err)
 			}
 		default:
@@ -352,13 +351,13 @@ func TestVerificationTrustsOnlyItsArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := f.Signature
-	if _, err := VerifyManifest([]byte(sig.Valid.Manifest), sig.Valid.Bundle, sig.Version, Public(), otherRoot); !errors.Is(err, ErrUnverified) {
+	if _, err := VerifyManifest([]byte(sig.Valid.Manifest), sig.Valid.Bundle, sig.Version, otherRoot); !errors.Is(err, ErrUnverified) {
 		t.Errorf("the valid vector under another instance's root: %v, want ErrUnverified", err)
 	}
 	if err := VerifyBlob([]byte(sig.Valid.Manifest), sig.Valid.Bundle, sig.Version, nil); !errors.Is(err, ErrUnverified) {
 		t.Errorf("the valid vector under no root: %v, want ErrUnverified", err)
 	}
-	if _, err := VerifyManifest([]byte(sig.Valid.Manifest), sig.Valid.Bundle, sig.Version, Public(), fixtureRoot(t, f)); err != nil {
+	if _, err := VerifyManifest([]byte(sig.Valid.Manifest), sig.Valid.Bundle, sig.Version, fixtureRoot(t, f)); err != nil {
 		t.Errorf("the valid vector under its own root: %v", err)
 	}
 }
@@ -471,7 +470,7 @@ func useFixtureRelease(t *testing.T, srv *httptest.Server, trusted root.TrustedM
 	t.Helper()
 	savedURL, savedTrust := manifestURLTemplate, TrustMaterial
 	t.Cleanup(func() { manifestURLTemplate, TrustMaterial = savedURL, savedTrust })
-	manifestURLTemplate = srv.URL + "/%s/%s"
+	manifestURLTemplate = srv.URL + "/%s/release.json"
 	TrustMaterial = func(context.Context) (root.TrustedMaterial, error) { return trusted, nil }
 }
 
@@ -485,32 +484,12 @@ func TestFetchManifest(t *testing.T) {
 	t.Run("the signed pair", func(t *testing.T) {
 		srv, _ := serveRelease(t, valid)
 		useFixtureRelease(t, srv, trusted)
-		m, err := FetchManifest(context.Background(), sig.Version, Public())
+		m, err := FetchManifest(context.Background(), sig.Version)
 		if err != nil {
 			t.Fatalf("FetchManifest: %v", err)
 		}
 		if m.Version != sig.Version {
 			t.Errorf("version = %q", m.Version)
-		}
-	})
-
-	// An enterprise machine reads its own file beside release.json; the
-	// public manifest, signed by the same workflow, is refused there.
-	t.Run("an enterprise machine's file", func(t *testing.T) {
-		src, ok, err := EnterpriseSource(map[string]string{EnterpriseImageVar: "registry.example.com/acme/cyfr-enterprise"})
-		if err != nil || !ok {
-			t.Fatalf("EnterpriseSource = %v, %v", ok, err)
-		}
-		srv, _ := serveRelease(t, valid)
-		useFixtureRelease(t, srv, trusted)
-		if _, err := FetchManifest(context.Background(), sig.Version, src); err == nil || !strings.Contains(err.Error(), "/"+sig.Version+"/release-enterprise.json: HTTP 404") {
-			t.Errorf("FetchManifest = %v, want a 404 for release-enterprise.json", err)
-		}
-		at := "/" + sig.Version + "/release-enterprise.json"
-		srv, _ = serveRelease(t, map[string][]byte{at: []byte(sig.Valid.Manifest), at + BundleSuffix: sig.Valid.Bundle})
-		useFixtureRelease(t, srv, trusted)
-		if _, err := FetchManifest(context.Background(), sig.Version, src); !errors.Is(err, ErrUnverified) {
-			t.Errorf("the public manifest served as release-enterprise.json: %v, want ErrUnverified", err)
 		}
 	})
 
@@ -524,7 +503,7 @@ func TestFetchManifest(t *testing.T) {
 			}
 			srv, _ := serveRelease(t, files)
 			useFixtureRelease(t, srv, trusted)
-			_, err := FetchManifest(context.Background(), sig.Version, Public())
+			_, err := FetchManifest(context.Background(), sig.Version)
 			if err == nil || !strings.Contains(err.Error(), srv.URL+missing) || !strings.Contains(err.Error(), "404") {
 				t.Errorf("FetchManifest = %v, want a 404 naming %s", err, srv.URL+missing)
 			}
@@ -543,7 +522,7 @@ func TestFetchManifest(t *testing.T) {
 			files[big] = bytes.Repeat([]byte(" "), maxManifestSize+1)
 			srv, _ := serveRelease(t, files)
 			useFixtureRelease(t, srv, trusted)
-			_, err := FetchManifest(context.Background(), sig.Version, Public())
+			_, err := FetchManifest(context.Background(), sig.Version)
 			if err == nil || !strings.Contains(err.Error(), "limit") || !strings.Contains(err.Error(), srv.URL+big) {
 				t.Errorf("FetchManifest = %v, want the size limit refused for %s", err, srv.URL+big)
 			}
@@ -559,7 +538,7 @@ func TestFetchManifest(t *testing.T) {
 		files[path][bytes.IndexByte(files[path], '"')] = ' '
 		srv, _ := serveRelease(t, files)
 		useFixtureRelease(t, srv, trusted)
-		if _, err := FetchManifest(context.Background(), sig.Version, Public()); !errors.Is(err, ErrUnverified) {
+		if _, err := FetchManifest(context.Background(), sig.Version); !errors.Is(err, ErrUnverified) {
 			t.Errorf("FetchManifest = %v, want ErrUnverified", err)
 		}
 	})
@@ -568,7 +547,7 @@ func TestFetchManifest(t *testing.T) {
 		srv, _ := serveRelease(t, valid)
 		useFixtureRelease(t, srv, trusted)
 		TrustMaterial = func(context.Context) (root.TrustedMaterial, error) { return nil, errors.New("no TUF") }
-		if _, err := FetchManifest(context.Background(), sig.Version, Public()); err == nil || !strings.Contains(err.Error(), "no TUF") {
+		if _, err := FetchManifest(context.Background(), sig.Version); err == nil || !strings.Contains(err.Error(), "no TUF") {
 			t.Errorf("FetchManifest = %v, want the trust root's error", err)
 		}
 	})
@@ -578,7 +557,7 @@ func TestFetchManifest(t *testing.T) {
 		at := "/" + pre.Version + "/release.json"
 		srv, _ := serveRelease(t, map[string][]byte{at: []byte(pre.Manifest), at + BundleSuffix: pre.Bundle})
 		useFixtureRelease(t, srv, trusted)
-		m, err := FetchManifest(context.Background(), pre.Version, Public())
+		m, err := FetchManifest(context.Background(), pre.Version)
 		if err != nil {
 			t.Fatalf("FetchManifest(%q): %v", pre.Version, err)
 		}
@@ -591,7 +570,7 @@ func TestFetchManifest(t *testing.T) {
 		t.Run("version "+version, func(t *testing.T) {
 			srv, requests := serveRelease(t, valid)
 			useFixtureRelease(t, srv, trusted)
-			if _, err := FetchManifest(context.Background(), version, Public()); err == nil || !strings.Contains(err.Error(), "not a release build") {
+			if _, err := FetchManifest(context.Background(), version); err == nil || !strings.Contains(err.Error(), "not a release build") {
 				t.Errorf("FetchManifest(%q) = %v, want a refusal naming the build", version, err)
 			}
 			if n := requests.Load(); n != 0 {

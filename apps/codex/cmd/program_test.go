@@ -357,7 +357,7 @@ func TestUpdateGoesOnInADirectoryThatHoldsAComposeFile(t *testing.T) {
 	savedFetch := fetchManifest
 	t.Cleanup(func() { fetchManifest = savedFetch })
 	offline := errors.New("the manifest fetch is offline")
-	fetchManifest = func(context.Context, string, release.Source) (*release.Manifest, error) { return nil, offline }
+	fetchManifest = func(context.Context, string) (*release.Manifest, error) { return nil, offline }
 
 	out, err := s.run(updateOptions{})
 	if err != nil || !strings.Contains(out, "There is no CYFR in this directory") || !strings.Contains(out, "it holds no compose file (") || !strings.Contains(out, "docker-compose.yml") {

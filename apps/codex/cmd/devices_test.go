@@ -491,7 +491,7 @@ func TestAnUpdateEmptiesNoDeviceWhileAnotherCommandHoldsTheLock(t *testing.T) {
 func TestAnUpdateRefusedBeforeItsQuestionStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) {
 	for name, refuse := range map[string]func(t *testing.T) error{
 		"the manifest": func(t *testing.T) error {
-			fetchManifest = func(context.Context, string, release.Source) (*release.Manifest, error) {
+			fetchManifest = func(context.Context, string) (*release.Manifest, error) {
 				return nil, errors.New("dial tcp: lookup github.com: no such host")
 			}
 			var out bytes.Buffer

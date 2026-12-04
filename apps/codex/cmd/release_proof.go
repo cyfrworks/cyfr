@@ -37,8 +37,7 @@ import (
 const releaseProofMarker = "cyfr release proof build: it reads releases from a local folder, unsigned"
 
 // proofReleases is the folder of the releases this build updates between,
-// set at the build (-ldflags -X): VERSION/release.json (an enterprise
-// machine's VERSION/release-enterprise.json),
+// set at the build (-ldflags -X): VERSION/release.json,
 // VERSION/cyfr-scaffold.tar.gz, and the app's installers by their release
 // names with VERSION/checksums.txt naming their sums, for each, unsigned;
 // and the file latest, naming the newest release, which none is without.
@@ -58,12 +57,12 @@ func init() {
 		}
 		return strings.TrimSpace(string(data)), nil
 	}
-	fetchManifest = func(_ context.Context, version string, src release.Source) (*release.Manifest, error) {
-		data, err := os.ReadFile(filepath.Join(proofReleases, version, src.File))
+	fetchManifest = func(_ context.Context, version string) (*release.Manifest, error) {
+		data, err := os.ReadFile(filepath.Join(proofReleases, version, "release.json"))
 		if err != nil {
 			return nil, fmt.Errorf("the proof's release %s: %w", version, err)
 		}
-		return release.ParseManifest(data, src)
+		return release.ParseManifest(data)
 	}
 	appPackageSum = func(_ context.Context, version, goos, goarch string) (string, error) {
 		name := release.PackageName(version, goos, goarch)

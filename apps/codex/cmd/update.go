@@ -597,7 +597,7 @@ func (u *updater) run() error {
 // refuses before a docker call.
 func (u *updater) fetchManifest() error {
 	fmt.Fprintf(u.out, "Verifying the manifest of release %s...\n", u.version)
-	m, err := fetchManifest(u.ctx, u.version, release.Public())
+	m, err := fetchManifest(u.ctx, u.version)
 	switch {
 	case u.ctx.Err() != nil:
 		return errUpdateInterrupted
@@ -1559,8 +1559,8 @@ type stackConfig struct {
 	// <data path>/host, a part of the snapshot of its own (readHostState);
 	// empty on local storage, whose storage root holds it.
 	hostState string
-	// enterprise is an enterprise machine's configuration: the cyfr
-	// service names release.EnterpriseImageVar. Its CYFRs lie under the
+	// enterprise is a hosting machine's configuration: the cyfr service's
+	// release.EnterpriseVar is `on` (release.Enterprise). Its CYFRs lie under the
 	// storage root, each its own file, keyring and storage (cyfrs/<id>/),
 	// so it has no single database (dbPath and dbReal are empty) and no
 	// keyring of its own (keyring is empty).
@@ -1774,7 +1774,9 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return err
 	}
-	c.enterprise = env(release.EnterpriseImageVar) != ""
+	if c.enterprise, err = release.Enterprise(map[string]string{release.EnterpriseVar: env(release.EnterpriseVar)}); err != nil {
+		return err
+	}
 	if !c.enterprise {
 		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
 		if err != nil {
