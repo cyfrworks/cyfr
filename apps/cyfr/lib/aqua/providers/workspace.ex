@@ -182,8 +182,9 @@ defmodule Aqua.Providers.Workspace do
             ),
             Arg.new("title", :string,
               description:
-                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters",
-              max: Aqua.Crew.title_max()
+                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters; left out or null, the title stays",
+              max: Aqua.Crew.title_max(),
+              nullable: true
             )
           ],
           kind: :write,
@@ -580,7 +581,8 @@ defmodule Aqua.Providers.Workspace do
   defp named_canvas(ctx, ref) when is_binary(ref) do
     with :ok <- versionless(ref),
          {:ok, %{"manifest" => manifest}} <- installed(ctx, ref),
-         {:ok, declaration} <- Compendium.tincture_declaration(manifest(manifest)),
+         {:ok, manifest} <- Prima.Manifest.decode_strict(manifest),
+         {:ok, declaration} <- Compendium.tincture_declaration(manifest),
          true <- Prima.Manifest.Tincture.canvas?(declaration) or :no_canvas do
       {:ok, %{canvas: ref}}
     else
@@ -600,7 +602,7 @@ defmodule Aqua.Providers.Workspace do
   defp named_canvas(_ctx, _ref), do: {:error, {:invalid_argument, canvas_words(nil)}}
 
   defp versionless(ref) do
-    case Prima.EntryRef.parse(ref) do
+    case Prima.EntryRef.normalize_flexible(ref) do
       {:ok, %Prima.EntryRef{kind: "t", version: nil} = parsed} ->
         if Prima.EntryRef.to_string(parsed) == ref,
           do: :ok,
@@ -631,17 +633,6 @@ defmodule Aqua.Providers.Workspace do
         {:error, {:unavailable, "Compendium"}}
     end
   end
-
-  defp manifest(manifest) when is_map(manifest), do: manifest
-
-  defp manifest(manifest) when is_binary(manifest) do
-    case Jason.decode(manifest) do
-      {:ok, decoded} when is_map(decoded) -> decoded
-      _ -> %{}
-    end
-  end
-
-  defp manifest(_manifest), do: %{}
 
   # The soul's own turn under the person: a page's call through it and a
   # reagent's call are refused by the gate's marks, a crew member's turn

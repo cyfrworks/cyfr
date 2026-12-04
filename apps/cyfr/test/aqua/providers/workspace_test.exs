@@ -1357,29 +1357,42 @@ defmodule Aqua.Providers.WorkspaceTest do
     %{"thread_id" => turn.thread_id, "root_execution_id" => root, "parent_execution_id" => root}
   end
 
-  defp name(ctx, lineage, args),
-    do:
-      Workspace.handle(
-        "workspace",
-        Sanctum.Context.enter_guest(ctx),
-        args |> Map.put("action", "canvas") |> Map.merge(lineage)
-      )
+  # The call as the gate passes it on: its arguments cast against the
+  # operation's declaration (`Sanctum.Catalog.validate_arguments/2`), a
+  # refusal there answered as the gate answers it, then the lineage the
+  # host stamps.
+  defp name(ctx, lineage, args) do
+    with {:ok, cast} <-
+           Sanctum.Catalog.validate_arguments("workspace", Map.put(args, "action", "canvas")) do
+      Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), Map.merge(cast, lineage))
+    end
+  end
 
   # The thread's row as the call may change it.
   defp named(ctx, id), do: Map.take(thread(ctx, id), [:title, :canvas])
 
-  # Each announcement of a named thread, as it is told, with the thread's
-  # row as a reader then finds it.
-  defp hear_named(ctx) do
+  # Each announcement of the workspace thread `thread_id` of the person's
+  # own CYFR and athanor, as it is told: whether its writer is still inside
+  # a transaction then, and the thread's row as a reader then finds it.
+  # Another thread's, athanor's or CYFR's announcement is not heard.
+  defp hear_named(ctx, thread_id) do
     test = self()
     id = {__MODULE__, make_ref()}
+    %{instance: instance, athanor_id: athanor_id} = ctx
 
     :ok =
       :telemetry.attach(
         id,
         [:cyfr, :arca, :thread, :named],
-        fn _event, _measurements, %{thread_id: thread_id}, _config ->
-          send(test, {:named, thread_id, named(ctx, thread_id)})
+        fn
+          _event,
+          _measurements,
+          %{instance: ^instance, athanor_id: ^athanor_id, thread_id: ^thread_id},
+          _config ->
+            send(test, {:named, Arca.Repo.in_transaction?(), named(ctx, thread_id)})
+
+          _event, _measurements, _another, _config ->
+            :ok
         end,
         nil
       )
@@ -1434,13 +1447,15 @@ defmodule Aqua.Providers.WorkspaceTest do
       page = tincture!(ctx, "page", %{"entry" => "index.html"})
       workspace = open!(ctx, daily)
       lineage = lineage!(turn!(ctx, daily.id))
-      hear_named(ctx)
+      hear_named(ctx, workspace.id)
 
       answers =
         for canvas <- [
               board <> ":1.0.0",
               "r:local.board",
               "board",
+              "t:LOCAL.board",
+              "t:local.Board",
               42,
               "t:local.absent",
               page
@@ -1568,13 +1583,19 @@ defmodule Aqua.Providers.WorkspaceTest do
       workspace = open!(ctx, daily)
       lineage = lineage!(turn!(ctx, daily.id))
       args = %{"workspace" => workspace.id}
-      hear_named(ctx)
-      id = workspace.id
+      hear_named(ctx, workspace.id)
+
+      # Another workspace thread named meanwhile is not this one's.
+      other = open!(ctx, daily, %{"title" => "Sun report"})
+      assert {:ok, _} = name(ctx, lineage, %{"workspace" => other.id, "title" => "Sun"})
+      refute_received {:named, _, _}
 
       assert {:ok, _} =
                name(ctx, lineage, Map.merge(args, %{"canvas" => board, "title" => "Moon"}))
 
-      assert_received {:named, ^id, %{title: "Moon", canvas: ^board}}
+      # Told once, by a writer no longer in its transaction, so what a
+      # reader then finds is what committed.
+      assert_received {:named, false, %{title: "Moon", canvas: ^board}}
       refute_received {:named, _, _}
 
       assert {:error, _} = name(ctx, lineage, Map.put(args, "title", ""))
