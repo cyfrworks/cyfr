@@ -18,41 +18,27 @@
 
 use std::io::Write as _;
 use std::os::unix::process::ExitStatusExt as _;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::process::{Command, ExitStatus, Stdio};
 
 const CASE: &str = "CYFR_FILTER_CASE";
 const SIGSYS: i32 = 31;
 
-/// Held by every spawn of this binary's tests, and by the closed log's pipe
-/// from its making to its reader's drop: a spawn's child holds a copy of
-/// every descriptor the tests hold until its exec closes them, and a copy of
-/// that reader would keep the closed log open for the case's write.
-static SPAWN: Mutex<()> = Mutex::new(());
-
-fn spawn(command: &mut Command) -> Child {
-    let _spawning = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
-    command.spawn().expect("the child runs")
-}
-
 /// Runs `case` in a child of this binary, under the filter, its standard
 /// error as `stderr` gives it.
 fn child(case: &str, stderr: Stdio) -> ExitStatus {
-    spawn(
-        Command::new(std::env::current_exe().expect("this test binary"))
-            .args([
-                "--exact",
-                "a_childs_case",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(CASE, case)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(stderr),
-    )
-    .wait()
-    .expect("the child ends")
+    Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "--exact",
+            "a_childs_case",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CASE, case)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .status()
+        .expect("the child runs")
 }
 
 fn signal(status: ExitStatus) -> Option<i32> {
@@ -67,6 +53,15 @@ fn a_childs_case() {
     let Ok(case) = std::env::var(CASE) else {
         return;
     };
+    // A closed log: this child's standard error becomes a pipe whose reader
+    // it drops itself, so no other process holds a copy of the reader.
+    if case == "write-closed" {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        // SAFETY: duplicates a descriptor this child owns onto its standard error.
+        let fd = unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&writer), 2) };
+        assert_eq!(fd, 2, "the closed log is standard error");
+    }
     cyfr_runner::filter::install().expect("the filter installs");
     let ok = match case.as_str() {
         // Outside the list.
@@ -307,20 +302,18 @@ fn an_abort_under_the_filter_is_an_abort() {
 
 #[test]
 fn glibcs_own_abort_under_the_filter_is_an_abort_with_its_message() {
-    let output = spawn(
-        Command::new(std::env::current_exe().expect("this test binary"))
-            .args([
-                "--exact",
-                "a_childs_case",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(CASE, "glibc-fatal")
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped()),
-    )
-    .wait_with_output()
-    .expect("the child ends");
+    let output = Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "--exact",
+            "a_childs_case",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CASE, "glibc-fatal")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("the child runs");
     let said = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         signal(output.status),
@@ -351,13 +344,7 @@ fn a_bounded_argument_is_compared_as_the_32_bits_the_kernel_reads() {
 
 #[test]
 fn a_write_to_a_closed_log_under_the_filter_is_its_error() {
-    let writer = {
-        let _spawning = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
-        let (reader, writer) = std::io::pipe().expect("a pipe");
-        drop(reader);
-        writer
-    };
-    let status = child("write-closed", Stdio::from(writer));
+    let status = child("write-closed", Stdio::null());
     assert_eq!(status.code(), Some(0), "{status:?}");
 }
 
