@@ -101,6 +101,10 @@ defmodule Aqua.Runner.Admission do
     end
   end
 
+  @doc "One message's text, in bytes, at most: the bound every sender passes through."
+  @spec max_message_bytes() :: pos_integer()
+  def max_message_bytes, do: @max_message_bytes
+
   @doc "The athanor is open and the caller's own."
   @spec standing(Context.t(), String.t()) ::
           :ok | {:error, :archived | :not_member | :unavailable}
