@@ -33,10 +33,13 @@ defmodule Aqua.Prompt do
       is good at and what to avoid; none for a crew member's own turn.
     * `requests` — the thread's requests still waiting on a reply, which
       are listed with their age.
+    * `cards` — how many of the thread's cards are open and how many of
+      them wait on the person (`Aqua.Providers.Card.counts/2`), for the
+      soul's turn when it is offered `card.put`; nil otherwise.
     * `where` — where the turn is (`where/2`): on the person's daily
-      thread, or in a workspace thread, with its title, what the person
-      asked, read from its first opening, and its notes
-      (`Aqua.Notes.thread_notes/1`); none for a crew member's thread.
+      thread, or in a workspace thread, with its title and what the
+      person asked, read from its first opening; none for a crew
+      member's thread.
     * `turn_id` — the turn's own id, which its facts name.
 
   The context's origin (`Prima.Origin`), the one its turn stores, says
@@ -54,10 +57,12 @@ defmodule Aqua.Prompt do
   The instructions are what stays the same from turn to turn until
   someone changes it: the soul's prompt or a crew member's opening, CYFR's
   part, granted capabilities, tool prelude, scroll index, the athanor's
-  rules file, athanor notes, the crew index and where the turn is. The
-  turn's facts move by themselves: the open requests, whose ages move,
-  the turn's own id with whether anyone is there to answer, then the
-  time. The whole
+  rules file, athanor notes, the crew index, where the turn is and, for
+  the soul offered `card.put`, how it writes cards. Nothing of a canvas
+  is in either: no name, description or layout. The turn's facts move
+  by themselves: the open requests, whose ages move, the counts of the
+  thread's cards, the turn's own id with whether anyone is there to
+  answer, then the time. The whole
   prompt is the two in that order, which keeps its prefix reusable. A
   program is handed the instructions alone at its start, and the facts
   with the first post of its process (`Aqua.Harness.Program`): a program handed
@@ -67,11 +72,10 @@ defmodule Aqua.Prompt do
 
   ## The pinned page's revision
 
-  The pinned page, the filed notes' index and a workspace thread's notes
-  are injected without a tool call. The pinned page shows the revision it
-  stands at, which a turn's `notes.pin` names to write it again, so a
-  turn never writes over a page the person changed after the turn read
-  it.
+  The pinned page and the filed notes' index are injected without a tool
+  call. The pinned page shows the revision it stands at, which a turn's
+  `notes.pin` names to write it again, so a turn never writes over a page
+  the person changed after the turn read it.
   """
 
   require Logger
@@ -90,6 +94,7 @@ defmodule Aqua.Prompt do
           authority: term() | nil,
           crew: [map()],
           requests: [map()],
+          cards: cards() | nil,
           where: where() | nil,
           turn_id: String.t() | nil
         ]
@@ -97,7 +102,10 @@ defmodule Aqua.Prompt do
   @typedoc "Where a turn is, for its prompt's \"Where you are\"."
   @type where ::
           %{kind: :daily}
-          | %{kind: :workspace, title: String.t(), ask: String.t(), notes: map() | nil}
+          | %{kind: :workspace, title: String.t(), ask: String.t()}
+
+  @typedoc "How many of a thread's cards are open, and how many of them wait on the person."
+  @type cards :: %{open: non_neg_integer(), waiting: non_neg_integer()}
 
   @typedoc "A composed prompt: the instructions, the turn's facts, and the two joined as `text`."
   @type composed :: %{instructions: String.t(), facts: String.t(), text: String.t()}
@@ -113,6 +121,27 @@ defmodule Aqua.Prompt do
              "different and at most 100 characters; optionally a line `file: ` and the path " <>
              "of a file in Files the person should open first; and a line of three " <>
              "backticks. Neither the question nor a choice holds « or »."
+
+  # Said to the soul alone, when it is offered `card.put`: how the work is
+  # written as cards, the two rules a canvas's `params` keep, and what a
+  # canvas's message is. It names no canvas: the manifest that governs is
+  # read with a tool, so no instruction changes when a canvas does.
+  @cards "\n\n---\n\n## Cards\n\n" <>
+           "Write the work as cards as the talk goes, with `card.put`: a task, a question, a " <>
+           "note, or a group with cards inside it, made by one call. Ask the person with a " <>
+           "card that asks: its choices or their words, and your recommendation in its text. " <>
+           "Hand a card to a crew member with `crew.ask` naming it in `card`, post a result " <>
+           "to its card with `thread.post` naming it in `card`, and close a card with its " <>
+           "`mark` when its work is accepted. When a member's reply asks the person, answer " <>
+           "it yourself when you know the answer, or else ask the person with a card, your " <>
+           "recommendation in its words.\n\n" <>
+           "- Before writing cards for a thread whose canvas you have not read, read the " <>
+           "manifest of the canvas `card.read` names, with `entry.inspect` and that " <>
+           "reference as it comes.\n" <>
+           "- Write `params` only as that manifest lays them out, whole, and none while " <>
+           "`card.read` names no version.\n\n" <>
+           "A message from a canvas says what a canvas did to cards on the person's screen: " <>
+           "the person did not type it."
 
   @doc """
   Compose the system prompt for a turn.
@@ -153,6 +182,8 @@ defmodule Aqua.Prompt do
       end
 
     where = Keyword.get(opts, :where)
+    soul? = is_binary(agent["prompt"])
+    cards? = soul? and Aqua.Offered.offered?(offered, "card.put")
 
     instructions =
       IO.iodata_to_binary([
@@ -165,12 +196,13 @@ defmodule Aqua.Prompt do
         notes(ctx),
         crew(Keyword.get(opts, :crew, [])),
         where(where),
-        plans(writes?)
+        if(cards?, do: @cards, else: [])
       ])
 
     facts =
       [
         requests(Keyword.get(opts, :requests, [])),
+        if(cards?, do: cards(Keyword.get(opts, :cards)), else: []),
         this_turn(Keyword.get(opts, :turn_id), ctx.origin),
         clock()
       ]
@@ -380,10 +412,10 @@ defmodule Aqua.Prompt do
   @spec where(Context.t(), map()) :: where() | nil
   def where(%Context{}, %{kind: "daily"}), do: %{kind: :daily}
 
-  def where(%Context{} = ctx, %{kind: "workspace", id: thread_id, title: title} = thread) do
+  def where(%Context{} = ctx, %{kind: "workspace", id: thread_id, title: title}) do
     case Arca.ThreadStorage.messages(Context.actor(ctx), thread_id, limit: 1) do
       [%{kind: "opening", content: ask}] ->
-        %{kind: :workspace, title: title, ask: ask || "", notes: Aqua.Notes.thread_notes(thread)}
+        %{kind: :workspace, title: title, ask: ask || ""}
 
       _ ->
         nil
@@ -394,7 +426,8 @@ defmodule Aqua.Prompt do
 
   # The host section that says where the turn is: the daily thread, where
   # the person talks and real work is opened elsewhere, or a workspace
-  # thread, whose work this is and how it ends.
+  # thread, whose work this is, how it ends, and when its Aqua names its
+  # title and its canvas. The thread's own canvas is never named here.
   defp where(nil), do: []
 
   defp where(%{kind: :daily}) do
@@ -405,7 +438,7 @@ defmodule Aqua.Prompt do
     ]
   end
 
-  defp where(%{kind: :workspace, title: title, ask: ask} = where) do
+  defp where(%{kind: :workspace, title: title, ask: ask}) do
     [
       "\n\n---\n\n## Where you are\n\nYou are working the workspace thread \"",
       title,
@@ -415,18 +448,13 @@ defmodule Aqua.Prompt do
         "report it with `workspace.report` as `done`, saying what worked and what did not; " <>
         "when it cannot go on without the person, report `needs_you` and say what you need " <>
         "from them. The report lands on the daily thread. While you wait on something " <>
-        "outside, such as a build or a run elsewhere, say so in a post here. " <>
-        "Keep this thread's notes current with `notes.workspace`: what you have learned, " <>
-        "decided and still have to do, written whole and short, so a later turn here " <>
-        "picks the work up from them.",
-      thread_notes(Map.get(where, :notes))
+        "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
+        "On your first turn here, read what was asked: if a better title, or a canvas " <>
+        "that fits the work, would serve, set them with `workspace.canvas` (`entry.list` " <>
+        "with `kind` `t` lists the canvases installed), and leave the person's default " <>
+        "when none fits better. After that, change either on the person's word."
     ]
   end
-
-  defp thread_notes(nil), do: []
-
-  defp thread_notes(%{content: content}),
-    do: ["\n\n### This thread's notes\n\n", content]
 
   # Who the soul may hand a job to, and what it does with a member's reply
   # that asks the person: the crew index, one line a member.
@@ -480,6 +508,19 @@ defmodule Aqua.Prompt do
     ]
   end
 
+  # How many of the thread's cards are open and how many of them wait on
+  # the person: the one cue that a card waits when Aqua's session is
+  # new. No line while none is open, or when they could not be counted.
+  defp cards(%{open: open, waiting: waiting}) when open > 0 do
+    [
+      @section,
+      "## Open cards\n\nThis thread has #{open} open, #{waiting} of them waiting on the " <>
+        "person; `card.read` lists them."
+    ]
+  end
+
+  defp cards(_counts), do: []
+
   # The turn's own id, and, for a turn a schedule or a webhook started, that
   # nobody is there to answer a question it asks (`Prima.Origin`).
   defp this_turn(turn_id, origin) do
@@ -507,26 +548,6 @@ defmodule Aqua.Prompt do
       Enum.any?(offered, fn {key, state} ->
         state == "offered" and String.starts_with?(key, "files.")
       end)
-
-  # How a brain plans: asked for a plan, or judging the work large enough to
-  # owe one, it writes the plan to a file of its own under the turn's id,
-  # or, where it cannot write one, gives it in its reply, and asks whether
-  # to proceed.
-  defp plans(true = _writes?) do
-    "\n\n---\n\n## Plans\n\nWhen you are asked for a plan, or the work is large enough to " <>
-      "owe one, write the plan with `files.write` to " <>
-      "`data/aqua/plans/<turn id>-<n>-<short-name>.md`: `<turn id>` is this turn's id, `<n>` " <>
-      "counts the plans you write in this turn from 1, and `<short-name>` is a few words of " <>
-      "your own in lower case, joined by hyphens. Then ask whether to proceed, naming the " <>
-      "file, and change nothing else before the answer. When the answer asks for changes, " <>
-      "write the revision as a new plan of this turn, keeping its short name, and ask again."
-  end
-
-  defp plans(false = _writes?) do
-    "\n\n---\n\n## Plans\n\nWhen you are asked for a plan, or the work is large enough to " <>
-      "owe one, give the plan in your reply and ask whether to proceed, and change nothing " <>
-      "before the answer. When the answer asks for changes, give the revision and ask again."
-  end
 
   # Describe only granted scopes, using the names from
   # Arca.Storage.guest_scopes/0. An unresolved authority grants none. With

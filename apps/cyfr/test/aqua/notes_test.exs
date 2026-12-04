@@ -17,12 +17,6 @@ defmodule Aqua.NotesTest do
     assert Notes.describe(%{pinned: "about-you", athanor_id: "ath_1"}) == "📝 Pinned about-you"
     assert Notes.describe(%{cleared: "about-you", athanor_id: "ath_1"}) == "📝 Cleared about-you"
     assert Notes.describe(%{forgot: "flight", athanor_id: "ath_1"}) == "📝 Forgot the note: flight"
-
-    assert Notes.describe(%{workspace_notes: "thr_1"}) ==
-             "📝 Wrote this workspace thread's notes"
-
-    assert Notes.describe(%{cleared_workspace_notes: "thr_1"}) ==
-             "📝 Cleared this workspace thread's notes"
   end
 
   test "describe/1 is nil for anything that is not a write's answer" do

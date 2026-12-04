@@ -43,11 +43,6 @@ defmodule Arca.Schemas.Thread do
   in the thread or in a crew thread under it, and new work there clears
   it (`Arca.ThreadStorage`'s "Archive").
 
-  A workspace thread keeps its `notes`, which its own turns write and its
-  prompt reads (`Arca.TurnStorage.write_notes/4`): the note's bytes as
-  `Aqua.Notes` encodes one, with the provenance it was written with. They
-  are the thread's own and go with its row.
-
   A workspace thread may name its `canvas`: a tincture's versionless
   reference in its canonical spelling, which its Aqua writes; with none
   it draws the person's default for workspace threads. Its `arrangement`
@@ -132,7 +127,6 @@ defmodule Arca.Schemas.Thread do
     field :workspace_state, :string
     field :workspace_outcome, :string
     field :waits_since, :utc_datetime_usec
-    field :notes, :string
     field :arrangement, :string
     field :canvas, :string
     field :read_seq, :integer, default: 0
@@ -201,11 +195,6 @@ defmodule Arca.Schemas.Thread do
     |> then(fn cs ->
       if kind != "workspace" and get_field(cs, :waits_since) != nil,
         do: add_error(cs, :waits_since, "only a workspace thread waits on its person"),
-        else: cs
-    end)
-    |> then(fn cs ->
-      if kind != "workspace" and get_field(cs, :notes) != nil,
-        do: add_error(cs, :notes, "only a workspace thread keeps notes"),
         else: cs
     end)
     |> then(fn cs ->
