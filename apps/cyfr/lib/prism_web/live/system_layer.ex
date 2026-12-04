@@ -2277,12 +2277,13 @@ defmodule PrismWeb.SystemLayer do
   # holds for that change when it holds one: `{:asked, socket}` while the
   # change waits for a proof, `{:done, result, socket}` with any other
   # answer. `repeat` says how the change is made again once confirmed:
-  # `:resubmit`, by the browser; anything else, by the layer.
-  defp layer_call(socket, prompt, repeat, tool, args) do
+  # `:resubmit`, by the browser; anything else, by the layer. It runs
+  # under the view's context, or `ctx` where the change names one.
+  defp layer_call(socket, prompt, repeat, tool, args, ctx \\ nil) do
     held = held_of(socket, prompt.id, repeat)
     opts = if held, do: [confirmation_id: held.id], else: []
 
-    case Ops.call_tool(socket, tool, args, opts) do
+    case Ops.call_tool(ctx || socket, tool, args, opts) do
       {:error, {:confirmation_required, %{id: id}}} when is_map(held) and id == held.id ->
         {:asked, set_status(socket, held.ref, :waiting)}
 
@@ -2497,10 +2498,19 @@ defmodule PrismWeb.SystemLayer do
   defp settle_request(_instance, _subject, _outcome), do: :decided
 
   # The call the request names, as the person approved it, which ends the
-  # request once it answers. A refusal is reported and said, and marks the
-  # prompt decided: it offers nothing to approve again.
+  # request once it answers. It runs under the person's context carrying
+  # the frame's thread and tincture a control's call was read with at its
+  # press, from the frame's credential row (`PrismWeb.ShellLive`), and
+  # neither for a frame's request. A refusal is reported and said, and
+  # marks the prompt decided: it offers nothing to approve again.
   defp request_run(socket, %{subject: subject} = prompt) do
-    case layer_call(socket, prompt, :request, subject.tool, subject.args) do
+    ctx = %{
+      socket.assigns.context
+      | frame_thread: Map.get(subject, :frame_thread),
+        frame_ref: Map.get(subject, :frame_ref)
+    }
+
+    case layer_call(socket, prompt, :request, subject.tool, subject.args, ctx) do
       {:asked, socket} ->
         socket
 

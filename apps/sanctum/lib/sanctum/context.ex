@@ -146,6 +146,20 @@ defmodule Sanctum.Context do
           mode: :live | :validation
         }
 
+  @typedoc """
+  The thread a call's frame opening is bound to: nil for a call that came
+  from no frame, `:unbound` for a call from a frame bound to no thread, or
+  the thread, a thread's id or `daily`. It is read from the frame
+  credential's row (`Arca.FrameCredentials`), never from the frame.
+  """
+  @type frame_thread :: String.t() | :unbound | nil
+
+  @typedoc """
+  The pinned reference of the tincture whose frame a call came from, or
+  nil for a call that came from no frame.
+  """
+  @type frame_ref :: %{publisher: String.t(), name: String.t(), version: String.t()} | nil
+
   @type t :: %__MODULE__{
           instance: Prima.Instance.t(),
           user_id: String.t() | nil,
@@ -167,6 +181,8 @@ defmodule Sanctum.Context do
           credential_deadline: DateTime.t() | nil,
           validated_at: DateTime.t() | nil,
           frame: frame() | nil,
+          frame_thread: frame_thread(),
+          frame_ref: frame_ref(),
           entry: Sanctum.entry() | nil,
           client_id: String.t() | nil,
           confirmation_id: String.t() | nil,
@@ -234,6 +250,14 @@ defmodule Sanctum.Context do
     # `Sanctum.Caller`'s frame-credential clause sets it: it names the one
     # tincture version whose declaration bounds what the context may reach.
     :frame,
+    # The thread of the frame opening a call came from
+    # (`t:frame_thread/0`) and the pinned reference of the tincture whose
+    # frame it is (`t:frame_ref/0`), each nil for a call that came from no
+    # frame. Only CYFR's own code sets them, from the frame credential's
+    # row: `Sanctum.Caller`'s frame-credential clause, and the shell for a
+    # call it makes for a frame. No argument a caller sends carries either.
+    :frame_thread,
+    :frame_ref,
     # The caller's resolved address, where the ingress knew one
     # (`Sanctum.ClientIp`). It is not identity and authorizes nothing — it
     # is what an anonymous, per-action budget can be charged to.
@@ -499,6 +523,8 @@ defmodule Sanctum.Context do
       credential_deadline: deadline!(Map.get(attrs, :credential_deadline)),
       validated_at: validated_at!(Map.get(attrs, :validated_at)),
       frame: frame!(Map.get(attrs, :frame)),
+      frame_thread: frame_thread!(Map.get(attrs, :frame_thread)),
+      frame_ref: frame_ref!(Map.get(attrs, :frame_ref)),
       client_ip: Map.get(attrs, :client_ip),
       entry: entry!(Map.get(attrs, :entry)),
       peer: Map.get(attrs, :peer),
@@ -609,6 +635,21 @@ defmodule Sanctum.Context do
 
   defp frame!(other),
     do: raise(ArgumentError, "frame is malformed: #{Prima.LoggerContext.shape(other)}")
+
+  defp frame_thread!(thread) when is_nil(thread) or thread == :unbound, do: thread
+  defp frame_thread!(thread) when is_binary(thread) and thread != "", do: thread
+
+  defp frame_thread!(other),
+    do: raise(ArgumentError, "frame_thread is malformed: #{Prima.LoggerContext.shape(other)}")
+
+  defp frame_ref!(nil), do: nil
+
+  defp frame_ref!(%{publisher: publisher, name: name, version: version} = ref)
+       when is_binary(publisher) and is_binary(name) and is_binary(version) and map_size(ref) == 3,
+       do: ref
+
+  defp frame_ref!(other),
+    do: raise(ArgumentError, "frame_ref is malformed: #{Prima.LoggerContext.shape(other)}")
 
   defp entry!(entry) when entry in [nil, :loopback, :proxy, :tunnel], do: entry
 

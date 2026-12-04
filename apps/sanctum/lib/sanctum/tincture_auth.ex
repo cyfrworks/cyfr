@@ -30,7 +30,7 @@ defmodule Sanctum.TinctureAuth do
   (`frame_credential_deadline_s`, capped the same way). The shell
   suspends, resumes, renews and revokes it here; a standing transition
   revokes it in its own transaction (`Arca.SecurityTransitions`); every use
-  reads the row and the standing again (`mint_frame_credential/5`,
+  reads the row and the standing again (`mint_frame_credential/6`,
   `verify_frame_credential/3`, `suspend_frame/2`, `resume_frame/2`,
   `renew_frame/2`, `revoke_frame/2`).
 
@@ -41,6 +41,12 @@ defmodule Sanctum.TinctureAuth do
   bearer carries the deadline it was signed with and is refused past it
   whatever the row's, so a copy of an earlier bearer gains nothing from a
   renewal or a resume, and a frame no shell renews ends at its deadline.
+
+  A frame credential may name one thread, the thread its frame draws,
+  which its row keeps through every renewal and resume: the thread is read
+  from the row at every use and never taken from the frame, so a frame
+  reaches only the thread its row names (`Sanctum.Context`'s
+  `frame_thread`).
 
   A candidate version's hidden trial holds a **validation credential**: a
   frame credential of the same form whose row's purpose is `validation`
@@ -97,6 +103,7 @@ defmodule Sanctum.TinctureAuth do
           version_digest: String.t(),
           grant_revision: non_neg_integer(),
           mode: frame_mode(),
+          thread: String.t() | nil,
           deadline: DateTime.t(),
           credential_binding: Context.credential_binding()
         }
@@ -437,7 +444,10 @@ defmodule Sanctum.TinctureAuth do
   (`Prima.TinctureWire`), whose row (`Arca.FrameCredentials`) is its
   standing at every use. It binds the person, the tincture version the
   frame opened — `reference`, its `publisher`, `name` and `version` — and
-  that version's release digest, the grant revision and the frame id.
+  that version's release digest, the grant revision and the frame id, and
+  `thread`, the thread the frame draws (a thread's id or `daily`), or nil
+  for a frame of no thread. The row keeps the thread, and every renewal
+  and resume of it reads the thread back from the row.
 
   Its deadline is the platform setting `frame_credential_deadline_s` from
   now, capped by the source's own expiry. A frame id that is not one is
@@ -456,7 +466,8 @@ defmodule Sanctum.TinctureAuth do
           tincture_version(),
           String.t(),
           non_neg_integer(),
-          String.t()
+          String.t(),
+          String.t() | nil
         ) ::
           {:ok, %{credential: String.t(), id: String.t(), deadline: DateTime.t()}}
           | {:error,
@@ -472,14 +483,17 @@ defmodule Sanctum.TinctureAuth do
         reference,
         version_digest,
         grant_revision,
-        frame_id
-      ),
-      do: mint_frame(ctx, reference, version_digest, grant_revision, frame_id, :live)
+        frame_id,
+        thread \\ nil
+      )
+      when is_nil(thread) or (is_binary(thread) and thread != ""),
+      do: mint_frame(ctx, reference, version_digest, grant_revision, frame_id, :live, thread)
 
   @doc """
   Mint the validation credential of one hidden frame a candidate tincture
-  version is trialled in: `mint_frame_credential/5`'s arguments, checks
-  and refusals, and a bearer of the same form, whose row's purpose is
+  version is trialled in: `mint_frame_credential/6`'s arguments but the
+  thread, since a trial draws no thread, its checks and refusals, and a
+  bearer of the same form, whose row's purpose is
   `validation` — the established frame's mode says so (`Sanctum.Context`'s
   `frame.mode`). Its deadline is 60 seconds from now, never past the
   source's own expiry, and not the `frame_credential_deadline_s` setting.
@@ -510,9 +524,9 @@ defmodule Sanctum.TinctureAuth do
         grant_revision,
         frame_id
       ),
-      do: mint_frame(ctx, reference, version_digest, grant_revision, frame_id, :validation)
+      do: mint_frame(ctx, reference, version_digest, grant_revision, frame_id, :validation, nil)
 
-  defp mint_frame(ctx, reference, version_digest, grant_revision, frame_id, mode) do
+  defp mint_frame(ctx, reference, version_digest, grant_revision, frame_id, mode, thread) do
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
          :ok <- frame_id(frame_id),
@@ -540,6 +554,7 @@ defmodule Sanctum.TinctureAuth do
                source_kind: Atom.to_string(claims.source_kind),
                source_id: claims.source_id,
                purpose: Atom.to_string(mode),
+               thread: thread,
                deadline: deadline
              })
            ) do
@@ -592,7 +607,8 @@ defmodule Sanctum.TinctureAuth do
 
   Answers the frame's authority — the person, the athanor, the tincture
   version (`reference`) and its digest, the grant revision, the frame id,
-  the row's id, its mode (`:live` or `:validation`), its deadline (the
+  the row's id, its mode (`:live` or `:validation`), the thread its row
+  is bound to (nil for none), its deadline (the
   row's, or the bearer's own when that is earlier: a bearer a renewal
   replaced keeps the deadline it was signed with) and the source binding
   — or `:invalid_credential` for a bearer this server did not sign as one
@@ -642,6 +658,7 @@ defmodule Sanctum.TinctureAuth do
            version_digest: row.version_digest,
            grant_revision: row.grant_revision,
            mode: frame_mode(row.purpose),
+           thread: row.thread,
            deadline: deadline,
            credential_binding: claims_binding(claims)
          }}
@@ -685,7 +702,7 @@ defmodule Sanctum.TinctureAuth do
   revoked, `:validation` for a validation credential, which is never
   resumed, `:not_found` for a row not the person's or not minted under
   the context's own source, `:not_owner` at an opening that lost its slot,
-  and the standing's refusals as `mint_frame_credential/5` answers them;
+  and the standing's refusals as `mint_frame_credential/6` answers them;
   none of them writes anything.
   """
   @spec resume_frame(Context.t(), String.t()) ::
@@ -714,7 +731,7 @@ defmodule Sanctum.TinctureAuth do
   `:validation` for a validation credential, `:expired` for one past its
   deadline, `:not_found` for a row not the person's or not minted under
   the context's own source, `:not_owner` at an opening that lost its slot,
-  and the standing's refusals as `mint_frame_credential/5` answers them;
+  and the standing's refusals as `mint_frame_credential/6` answers them;
   none of them writes anything.
   """
   @spec renew_frame(Context.t(), String.t()) ::
@@ -738,18 +755,26 @@ defmodule Sanctum.TinctureAuth do
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
          {:ok, lifetime} <- frame_lifetime(ctx.instance, :live),
-         {:ok, claims} <- claims(ctx),
-         {:ok, %{now: now, source_expires_at: source}} <-
+         {:ok, _row, claims, %{now: now, source_expires_at: source}} <- standing_frame(ctx, id),
+         {:ok, deadline} <- frame_deadline(now, lifetime, source),
+         {:ok, row} <- stored(write.(Context.actor(ctx), id, deadline)) do
+      {:ok, signed(ctx.instance, row, claims, now)}
+    end
+  end
+
+  # The person's own row `id`, minted under the context's own source, while
+  # that source stands as a mint derives it: what a renewal signs for and a
+  # frame's binding is read from.
+  defp standing_frame(ctx, id) do
+    with {:ok, claims} <- claims(ctx),
+         {:ok, standing} <-
            Sanctum.Caller.derived_standing(ctx.instance, claims,
              client_ip: ctx.client_ip,
              entry: ctx.entry
            ),
          {:ok, row} <- own_frame(ctx, id),
          :ok <- same_source(row, claims),
-         {:ok, deadline} <- frame_deadline(now, lifetime, source),
-         {:ok, row} <- stored(write.(Context.actor(ctx), id, deadline)) do
-      {:ok, signed(ctx.instance, row, claims, now)}
-    end
+         do: {:ok, row, claims, standing}
   end
 
   # A bearer is signed only with the standing of the source its row was
@@ -772,6 +797,47 @@ defmodule Sanctum.TinctureAuth do
     with {:ok, _row} <- own_frame(ctx, id),
          {:ok, row} <- stored(Arca.FrameCredentials.revoke(Context.actor(ctx), id)) do
       announced(ctx.instance, row, :revoked)
+    end
+  end
+
+  @doc """
+  The binding of the context's person's live frame credential `id`: the
+  thread its row names (nil for none) and the pinned reference of its
+  tincture, read from the row in the context's athanor at every call, so
+  a call made for the frame never takes either from the frame. The row is
+  held as a renewal holds it: minted under the context's own source, which
+  still stands. `:not_found` for a row that is not the person's there or
+  not minted under the context's source, `:suspended`, `:revoked`,
+  `:expired_credential` past the row's deadline, `:validation` for a
+  validation credential, which makes no call for a person, and the
+  standing's refusals as `mint_frame_credential/6` answers them.
+  """
+  @spec frame_binding(Context.t(), String.t()) ::
+          {:ok, %{thread: String.t() | nil, reference: Context.frame_ref()}}
+          | {:error,
+             mint_refusal()
+             | :not_found
+             | :suspended
+             | :revoked
+             | :expired_credential
+             | :validation
+             | :no_athanor
+             | :unavailable}
+  def frame_binding(%Context{} = ctx, id) when is_binary(id) do
+    with {:ok, row, _claims, %{now: now}} <- standing_frame(ctx, id),
+         :ok <- frame_state(row),
+         :live <- frame_mode(row.purpose) do
+      if DateTime.compare(row.deadline, now) == :gt,
+        do:
+          {:ok,
+           %{
+             thread: row.thread,
+             reference: %{publisher: row.publisher, name: row.name, version: row.version}
+           }},
+        else: {:error, :expired_credential}
+    else
+      :validation -> {:error, :validation}
+      {:error, _} = refusal -> refusal
     end
   end
 

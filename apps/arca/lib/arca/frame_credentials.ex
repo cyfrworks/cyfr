@@ -48,7 +48,7 @@ defmodule Arca.FrameCredentials do
   alias Arca.Schemas.FrameCredential
 
   @required ~w(user_id publisher name version version_digest grant_revision frame_id source_kind source_id deadline)a
-  @optional ~w(purpose)a
+  @optional ~w(purpose thread)a
 
   @typedoc "A frame credential row, as a plain map."
   @type row :: %{
@@ -65,6 +65,7 @@ defmodule Arca.FrameCredentials do
           source_id: String.t(),
           state: String.t(),
           purpose: String.t(),
+          thread: String.t() | nil,
           deadline: DateTime.t(),
           inserted_at: DateTime.t(),
           updated_at: DateTime.t()
@@ -75,9 +76,10 @@ defmodule Arca.FrameCredentials do
   actor's athanor: `user_id`, the tincture version it opened (`publisher`,
   `name`, `version`) and its `version_digest`, `grant_revision`,
   `frame_id`, `source_kind` (`"session"` or `"api_key"`), `source_id` and
-  `deadline`, each required, and `purpose`, one of
-  `Arca.Schemas.FrameCredential.purposes/0`, `"live"` when absent. The
-  row starts `active`.
+  `deadline`, each required; `purpose`, one of
+  `Arca.Schemas.FrameCredential.purposes/0`, `"live"` when absent; and
+  `thread`, the thread the frame draws, absent for a frame of no thread.
+  No later write moves the thread. The row starts `active`.
 
   Refused with `:no_athanor` for an actor that names none, `{:invalid,
   errors}` for a missing or malformed field, `:conflict` for a frame id
@@ -357,11 +359,12 @@ defmodule Arca.FrameCredentials do
   defp changeset(attrs) do
     %FrameCredential{id: Prima.UUID7.generate_id("frc")}
     |> Ecto.Changeset.cast(attrs, [:athanor_id | @required] ++ @optional)
-    |> Ecto.Changeset.validate_required([:athanor_id | @required] ++ @optional)
+    |> Ecto.Changeset.validate_required([:athanor_id, :purpose | @required])
     |> Ecto.Changeset.validate_inclusion(:source_kind, FrameCredential.source_kinds())
     |> Ecto.Changeset.validate_inclusion(:purpose, FrameCredential.purposes())
     |> Ecto.Changeset.validate_number(:grant_revision, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_length(:frame_id, min: 1, max: 64)
+    |> Ecto.Changeset.validate_length(:thread, min: 1, max: 64)
     |> Ecto.Changeset.unique_constraint([:athanor_id, :frame_id])
   end
 

@@ -569,7 +569,8 @@ defmodule Compendium.Tincture.Rules do
   Whether every stream the declaration opens is one a provider declares
   (`streams`, every provider's `Prima.Provider.streams/1`), with a subject
   that stream takes: none for a stream without a subject grammar or one
-  bound to its holder (`bind: :holder`), whose subject the gate supplies;
+  bound to its holder or to the frame's thread (`bind: :holder` or
+  `:thread`), whose subject the gate supplies;
   `"*"` or a literal its grammar admits for any other.
 
   A stream whose entry carries a `shape` is what a canvas reads
@@ -607,7 +608,10 @@ defmodule Compendium.Tincture.Rules do
     end)
   end
 
-  defp subject_taken?(%Prima.Provider.Stream{bind: :holder}, subject), do: is_nil(subject)
+  defp subject_taken?(%Prima.Provider.Stream{bind: bind}, subject)
+       when bind in [:holder, :thread],
+       do: is_nil(subject)
+
   defp subject_taken?(%Prima.Provider.Stream{subject: nil}, subject), do: is_nil(subject)
   defp subject_taken?(%Prima.Provider.Stream{}, nil), do: false
 
