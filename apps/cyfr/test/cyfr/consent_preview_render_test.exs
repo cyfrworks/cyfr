@@ -298,7 +298,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
     sentences = %{
       "answer" => "Answers a card's question with one of the choices it offers",
       "dismiss" => "Dismisses a card: it leaves the canvas with the cards inside it",
-      "change.words" => "Changes a card's title and text",
+      "change.words" => "Changes a card's title, its text or both",
       "change.params" => "Changes what a card holds for this canvas"
     }
 

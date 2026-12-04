@@ -2131,9 +2131,6 @@ defmodule PrismWeb.ConsentSheetComponentTest do
              "#{ref} runs.changes — its own #{reads_of("runs.changes")}",
              "#{ref} vault.changes — its own #{reads_of("vault.changes")}"
            ]
-
-    for name <- ~w(feed.results runs.changes vault.changes),
-        do: assert(reads_of(name) =~ ~r/\Areads /, name)
   end
 
   test "a canvas that declares answer and change.params draws those two sentences and no " <>

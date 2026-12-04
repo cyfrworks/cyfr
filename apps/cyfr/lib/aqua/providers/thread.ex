@@ -158,8 +158,8 @@ defmodule Aqua.Providers.Thread do
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(threads_shape()),
         reads:
-          "reads your threads: each one's title, who is in it, when it last moved, " <>
-            "whether it waits on you and what you have not read",
+          "reads your threads: each one's title, who is in it, when it last moved, whether it " <>
+            "waits on you or is archived, and how many messages you have not read",
         refresh: {Aqua.ThreadList, :listed},
         key: "id",
         removal: "removed",
@@ -174,7 +174,8 @@ defmodule Aqua.Providers.Thread do
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(activity_shape()),
         reads:
-          "reads the jobs your crew has open: each one's title, who is on it, who asked and how it stands",
+          "reads the jobs your crew has open: each one's title, who is on it, who asked, when " <>
+            "it was taken on and how it stands",
         refresh: {Aqua.Crew.Activity, :open},
         key: "id",
         removal: "ended",

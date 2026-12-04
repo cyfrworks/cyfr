@@ -140,9 +140,10 @@ defmodule Prima.Provider do
     compiles and is anchored at both ends (or none), a binding of `nil`,
     `:holder` or `:thread` (a bound stream with a grammar), a positive bound,
     a `shape`, `refresh` and `filter` each `nil` or as `t:t/0` describes,
-    `reads` one non-blank line on a stream with a shape and `nil` or such a
-    line on any other, and the delivery contract's `key`, `removal`, `reread` and
-    `stale_after` as the moduledoc gives them: on a stream with a shape, a
+    `reads` one non-blank line, holding none of `Prima.Card.line_breaks/0`,
+    on a stream with a shape and `nil` or such a line on any other, and the
+    delivery contract's `key`, `removal`, `reread` and `stale_after` as the
+    moduledoc gives them: on a stream with a shape, a
     `revision` and an `at` in it and a `stale_after`, and on any other
     none of them.
     A struct missing any field is not one.
@@ -282,7 +283,7 @@ defmodule Prima.Provider do
     defp reads?(reads, _shape) when is_binary(reads),
       do:
         String.valid?(reads) and String.trim(reads) != "" and
-          not String.contains?(reads, ["\n", "\r"])
+          not String.contains?(reads, Prima.Card.line_breaks())
 
     defp reads?(_reads, _shape), do: false
 

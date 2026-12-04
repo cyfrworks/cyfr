@@ -2951,9 +2951,9 @@ defmodule PrismWeb.ConsentSheetComponent do
   # What a stream reads, as its declaration says it; nothing for a stream
   # the catalogue does not hold or that says nothing, which no canvas reads.
   defp stream_reads(name) when is_binary(name) do
-    case Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name) do
-      {:ok, %Prima.Provider.Stream{reads: reads}} -> reads
-      {:error, :undeclared_stream} -> nil
+    case Sanctum.Catalog.lookup_stream(name) do
+      {:ok, {_provider, %Prima.Provider.Stream{reads: reads}}} -> reads
+      :miss -> nil
     end
   end
 
@@ -2962,7 +2962,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp act_sentence("dismiss"),
     do: "Dismisses a card: it leaves the canvas with the cards inside it"
 
-  defp act_sentence("change.words"), do: "Changes a card's title and text"
+  defp act_sentence("change.words"), do: "Changes a card's title, its text or both"
   defp act_sentence("change.params"), do: "Changes what a card holds for this canvas"
 
   defp subject_label("*"), do: "— any subject"

@@ -2881,6 +2881,11 @@ defmodule Sanctum.Consent.PlanTest do
       refute Map.has_key?(by_kind(decode!(plan.rows)), {:controls, bare})
     end
 
+    # The SHA-256 of the canonical rows of a canvas reading runs.changes
+    # with one control and no act, as the builder made them before a
+    # canvas could declare acts.
+    @no_acts_rows "90756a16f5a89c8d38e24059008c673e22e5cbc0d776e8f2cbaa894dde27ee5d"
+
     test "a canvas's acts on a card are one row, exactly the acts it declares, sorted; one that " <>
            "declares none has the rows it had",
          %{ctx: ctx} do
@@ -2910,17 +2915,22 @@ defmodule Sanctum.Consent.PlanTest do
                %{"acts" => ["answer", "change.params", "dismiss"]}
              ]
 
-      # Beside it, every row is the one a canvas that declares no act has,
-      # byte for byte; an empty list is the same declaration as no key.
-      {silent, none} = canvas.("plan-silent", %{})
+      # A canvas that declares no act, by no key or by an empty list, has
+      # the rows it had before a canvas could declare any: their canonical
+      # bytes are the ones the builder made then, pinned by their digest.
+      # Beside the declared act's row, the acting canvas's rows are those.
+      node = fn rows -> Enum.map(rows, &Map.put(&1, "node", "t:local.plan-silent")) end
+
+      digest = fn rows ->
+        {:ok, bytes} = Prima.JCS.encode(node.(rows))
+        Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+      end
+
+      {_silent, none} = canvas.("plan-silent", %{})
       {_empty, empty} = canvas.("plan-silent-empty", %{"acts" => []})
-      node = fn rows, ref -> Enum.map(rows, &Map.put(&1, "node", ref)) end
 
-      refute Enum.any?(none, &(&1["kind"] == "card_acts"))
-      assert Jason.encode!(node.(empty, silent)) == Jason.encode!(none)
-
-      assert Jason.encode!(node.(Enum.reject(rows, &(&1["kind"] == "card_acts")), silent)) ==
-               Jason.encode!(none)
+      for rows <- [none, empty, Enum.reject(rows, &(&1["kind"] == "card_acts"))],
+          do: assert(digest.(rows) == @no_acts_rows)
     end
 
     test "the shipped canvas's grant keeps its reach: placement canvas and one row of every control",

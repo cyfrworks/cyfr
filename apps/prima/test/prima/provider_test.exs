@@ -129,7 +129,8 @@ defmodule Prima.ProviderTest do
           topic: :x,
           projection: ["f"],
           deadline_bound: 1,
-          shape: %{"type" => "object", "fields" => %{"f" => %{"type" => "json"}}}
+          shape: %{"type" => "object", "fields" => %{"f" => %{"type" => "json"}}},
+          reads: "reads f"
         }
       ]
   end
@@ -337,6 +338,11 @@ defmodule Prima.ProviderTest do
             {"a blank one", "  "},
             {"two lines", "reads a run's output\nas it is written"},
             {"a carriage return", "reads a run's output\ras it is written"},
+            {"a vertical tab", "reads a run's output\vas it is written"},
+            {"a form feed", "reads a run's output\fas it is written"},
+            {"a next line", "reads a run's output\u0085as it is written"},
+            {"a line separator", "reads one\u2028reads two"},
+            {"a paragraph separator", "reads one\u2029reads two"},
             {"no text", :output},
             {"invalid UTF-8", <<0xFF>>}
           ] do

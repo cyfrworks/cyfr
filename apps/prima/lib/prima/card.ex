@@ -164,6 +164,13 @@ defmodule Prima.Card do
     of: 0
   ]
 
+  @doc """
+  The characters that end a line: a card's title holds none, and neither
+  does a stream's line of what it reads (`Prima.Provider.Stream`).
+  """
+  @spec line_breaks() :: [String.t()]
+  def line_breaks, do: @line_breaks
+
   @doc "The kinds the shipped card pieces draw; any other kind is drawn plain."
   @spec kinds() :: [String.t()]
   def kinds, do: @kinds

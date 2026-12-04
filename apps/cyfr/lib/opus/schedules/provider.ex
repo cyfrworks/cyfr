@@ -632,7 +632,8 @@ defmodule Opus.Schedules.Provider do
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(schedules_shape()),
         reads:
-          "reads your schedules: each one's name, what it runs and when, and how its runs went",
+          "reads your schedules: each one's name, what it runs and when, how it stands, and " <>
+            "how many times it ran and failed",
         refresh: {__MODULE__, :live_schedules},
         key: "schedule_id",
         removal: "removed",
@@ -651,7 +652,9 @@ defmodule Opus.Schedules.Provider do
         ],
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(schedule_runs_shape()),
-        reads: "reads when each of your schedules ran, or why it did not",
+        reads:
+          "reads your schedules' recent occurrences: when each was due, whether it ran or " <>
+            "failed, and why when a reason is known",
         refresh: {__MODULE__, :recent_runs},
         key: "occurrence_id",
         stale_after: @stale_after
