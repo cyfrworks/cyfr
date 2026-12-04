@@ -413,19 +413,23 @@ func (s *server) killGroup(sp *spawn) bool {
 // restarts over and over is still awaited until its next life has started;
 // past the bound the keeper ends as it would have, and a guard that never
 // comes back holds the container no longer. A termination signal on stop,
-// one that came during the end included, ends the wait at once. Nothing
+// one that came during the end included, ends the wait at once, and the
+// keeper asked to stop before the guard was lost (stopping) does not wait
+// at all: Docker does not restart a container it was told to stop. Nothing
 // starts during it: the keeper's end has begun (closing), and no request
 // reaches the guard's client, so it dials no guard and no second loss
 // comes. The kill paths in guardLost that find a process outliving its
 // group's kill exit at once and never wait: the container's end is what
 // takes the survivor, which must not run beside a successor.
 func (s *server) awaitGuard(code int, stop <-chan os.Signal) int {
-	if !s.lostGuard.Load() {
+	if !s.lostGuard.Load() || s.stopping.Load() {
 		return code
 	}
 	s.log.Warn("egress: the keeper waits up to %v for the guard's successor before it ends, so its container starts again behind it", guardSuccessorTimeout)
 	ctx, cancel := context.WithTimeout(context.Background(), guardSuccessorTimeout)
 	defer cancel()
+	// successor is set before greeted closes, and read only after.
+	successor := false
 	greeted := make(chan struct{})
 	go func() {
 		defer close(greeted)
@@ -433,6 +437,7 @@ func (s *server) awaitGuard(code int, stop <-chan os.Signal) int {
 		defer tick.Stop()
 		for {
 			if _, err := guard.Greets(ctx, s.cfg.Guard); err == nil {
+				successor = true
 				return
 			}
 			select {
@@ -453,10 +458,10 @@ func (s *server) awaitGuard(code int, stop <-chan os.Signal) int {
 			s.log.Warn("egress: a stop came while the keeper waited for the guard's successor; it ends")
 			return code
 		case <-greeted:
-			if ctx.Err() != nil {
-				s.log.Error("egress: no guard greeted within %v; the keeper ends", guardSuccessorTimeout)
-			} else {
+			if successor {
 				s.log.Info("egress: the guard's successor greets; the keeper ends, and its container starts again behind it")
+			} else {
+				s.log.Error("egress: no guard greeted within %v; the keeper ends", guardSuccessorTimeout)
 			}
 			return code
 		}

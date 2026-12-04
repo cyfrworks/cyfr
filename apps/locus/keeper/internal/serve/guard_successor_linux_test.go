@@ -7,9 +7,12 @@ package serve
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -104,39 +107,44 @@ func waiting(t *testing.T, code <-chan int, d time.Duration, why string) {
 }
 
 // The guard's loss under a role's route ends every role, and the keeper's
-// exit then waits for the guard's successor: it ends only once a guard
-// greets on the control socket, and with the loss's code. Served as run
-// serves.
+// exit then waits for the guard's successor: run ends only once a guard
+// greets on the control socket, every role's process gone by then, and
+// with the loss's code.
 func TestTheKeeperEndsOnceItsLostGuardsSuccessorGreets(t *testing.T) {
 	rk := newRolesKeeper(t, nil)
 	rk.s.cfg.Guard = deadGuard(t)
-	stop := make(chan os.Signal, 1)
-	served := make(chan struct{})
+	var log syncBuffer
+	rk.s.log = logx.NewWriter(io.MultiWriter(&log, testLog()), "cyfr-locus", false)
 	code := make(chan int, 1)
 	go func() {
-		c := rk.s.serve(stop)
+		c := rk.s.run()
 		close(rk.running)
-		close(served)
-		code <- rk.s.awaitGuard(c, stop)
+		code <- c
 	}()
 	for _, ru := range rk.roles {
 		ru.accept(t)
 	}
 	rk.s.guardLost(1)
-	select {
-	case <-served:
-	case <-time.After(60 * time.Second):
-		t.Fatal("the keeper's end did not finish")
-	}
-	// Every role's process is gone before the wait, not after it.
-	for _, ru := range rk.roles {
-		if procs, err := ru.r.leaf.Procs(); err != nil || len(procs) != 0 {
-			t.Errorf("role %s's leaf as the keeper waits: %v, %v", ru.r.spec.Name, procs, err)
+	// serve's last line on the keeper's end: run has only the wait left.
+	for deadline := time.Now().Add(60 * time.Second); !strings.Contains(log.String(), "every role and spawn ended"); runtime.Gosched() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the keeper's end did not finish: %s", log.String())
 		}
 	}
 	waiting(t, code, time.Second, "before its guard's successor greeted")
-	greeted := make(chan struct{}, 8)
-	successorAt(t, rk.s.cfg.Guard, true, func() { greeted <- struct{}{} })
+	// Every role's process is gone when the successor is first dialled.
+	leftover := make(chan string, 8)
+	var dialled sync.Once
+	successorAt(t, rk.s.cfg.Guard, true, func() {
+		dialled.Do(func() {
+			for _, ru := range rk.roles {
+				if procs, err := ru.r.leaf.Procs(); err != nil || len(procs) != 0 {
+					leftover <- fmt.Sprintf("role %s's leaf as its guard's successor is dialled: %v, %v", ru.r.spec.Name, procs, err)
+				}
+			}
+			close(leftover)
+		})
+	})
 	select {
 	case c := <-code:
 		if c != ExitLost {
@@ -146,9 +154,12 @@ func TestTheKeeperEndsOnceItsLostGuardsSuccessorGreets(t *testing.T) {
 		t.Fatal("the keeper did not end once its guard's successor greeted")
 	}
 	select {
-	case <-greeted:
+	case why, open := <-leftover:
+		if open {
+			t.Fatal(why)
+		}
 	default:
-		t.Fatal("the keeper ended without its guard's successor greeting it")
+		t.Fatal("the keeper ended without dialling its guard's successor")
 	}
 	// Nothing was started while it waited: no role is admitted again.
 	for _, ru := range rk.roles {
@@ -157,6 +168,51 @@ func TestTheKeeperEndsOnceItsLostGuardsSuccessorGreets(t *testing.T) {
 			conn.Close()
 			t.Fatalf("role %s started again after the guard's loss", ru.r.spec.Name)
 		}
+	}
+}
+
+// A stop that serve's loop took before the guard's loss (stopping) ends the
+// keeper without the wait for a successor, as one still unread does:
+// Docker does not restart a container it was told to stop.
+func TestAStopTakenBeforeTheGuardsLossEndsTheKeeperWithoutTheWait(t *testing.T) {
+	withSuccessorTimeout(t, 10*time.Second)
+	rk := newRolesKeeper(t, nil)
+	rk.s.cfg.Guard = deadGuard(t)
+	stop := make(chan os.Signal, 1)
+	type end struct {
+		code int
+		at   time.Time
+	}
+	ended := make(chan end, 1)
+	go func() {
+		c := rk.s.awaitGuard(rk.s.serve(stop), stop)
+		close(rk.running)
+		ended <- end{c, time.Now()}
+	}()
+	for _, ru := range rk.roles {
+		ru.accept(t)
+	}
+	stop <- unix.SIGTERM
+	for deadline := time.Now().Add(10 * time.Second); !rk.s.stopping.Load(); runtime.Gosched() {
+		if time.Now().After(deadline) {
+			t.Fatal("serve did not take the stop")
+		}
+	}
+	rk.s.guardLost(1)
+	lost := time.Now()
+	if !rk.s.lostGuard.Load() {
+		t.Fatal("the roles had ended before the guard's loss, which then began no end")
+	}
+	select {
+	case e := <-ended:
+		if e.code != ExitLost {
+			t.Fatalf("the keeper ended %d, want %d", e.code, ExitLost)
+		}
+		if took := e.at.Sub(lost); took > 5*time.Second {
+			t.Fatalf("a stop taken before the guard's loss left the keeper waiting %v for a successor", took)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the keeper did not end")
 	}
 }
 
@@ -230,7 +286,9 @@ func TestAStopEndsTheWaitForTheGuardsSuccessorAtOnce(t *testing.T) {
 	t.Run("during the wait", func(t *testing.T) {
 		var log syncBuffer
 		s := lostGuardKeeper(deadGuard(t), &log)
-		stop := make(chan os.Signal, 1)
+		// Room for both signals: a stop never read fails by name below,
+		// not by the package's timeout.
+		stop := make(chan os.Signal, 2)
 		code := make(chan int, 1)
 		go func() { code <- s.awaitGuard(ExitLost, stop) }()
 		waiting(t, code, time.Second, "before a guard greeted or a stop came")
