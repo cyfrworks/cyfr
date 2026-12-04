@@ -23,13 +23,22 @@ holds each rule to a case, and runs this on the checkout itself.
 5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
    least one line, every such line to Apache-2.0, and one of them after the
    last line beginning with FROM. A line sets it when it is no comment
-   line (it does not begin with #) and names the key whole.
+   line (it does not begin with #) and names the key whole. One exception,
+   the image that carries the hosting application: in `Dockerfile` alone,
+   when its last FROM line is exactly the release selector
+   `FROM final-${CYFR_RELEASE}`, no line after it sets the key; the
+   stages named final-* are exactly final-cyfr and final-cyfr_enterprise,
+   each setting it, final-cyfr to Apache-2.0 alone and
+   final-cyfr_enterprise to `Apache-2.0 AND FSL-1.1-Apache-2.0` alone;
+   and the argument's default, before the first FROM, is
+   `ARG CYFR_RELEASE=cyfr`. The two-licence value anywhere else fails.
 
 What it deliberately does not do: it reads no comment or string, so a
-header below line five, or after code, is missing; it reads no Dockerfile
-stage, so an inherited label does not count and a FROM line inside a
-heredoc makes it refuse; and the label on a built image is proved where
-images are built (hosting S4b and S5's walk), not here.
+header below line five, or after code, is missing; it reads a Dockerfile
+stage only by its FROM line's name, so an inherited label does not count
+and a FROM line inside a heredoc makes it refuse; and the label on a built
+image is proved where images are built (tests/release-boot/
+enterprise-image.sh), not here.
 """
 
 import os
@@ -67,6 +76,14 @@ LABEL_KEY = "org.opencontainers.image.licenses"
 LABEL_NAMED = re.compile(r"(?<![\w.-])" + re.escape(LABEL_KEY) + r"(?![\w.-])")
 LABEL_SET = re.compile(LABEL_NAMED.pattern + r"""(?:\s*=\s*|\s+)("[^"]*"|'[^']*'|[^\s\\]+)""")
 FROM_LINE = re.compile(r"^\s*FROM\s", re.IGNORECASE)
+# A FROM line's stage name, when it gives one.
+STAGE_NAME = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*\S+\s+AS\s+(\S+)\s*$", re.IGNORECASE)
+# The image that carries the hosting application: `Dockerfile`'s last stage
+# chosen by the build argument, each choice a stage of its own label.
+BOTH = f"{APACHE} AND {FSL}"
+SELECTOR = "FROM final-${CYFR_RELEASE}"
+SELECTED = {"final-cyfr": APACHE, "final-cyfr_enterprise": BOTH}
+SELECTOR_DEFAULT = "ARG CYFR_RELEASE=cyfr"
 
 
 def header_id(line):
@@ -138,22 +155,52 @@ def check_label(root, dockerfile):
     lines = lines_of(root, dockerfile)
     if lines is None:
         return [(dockerfile, "a shipping Dockerfile is missing")]
-    errors, last_from, last_set = [], 0, 0
+    froms = [n for n, line in enumerate(lines, 1) if FROM_LINE.match(line)]
+    last_from = froms[-1] if froms else 0
+    selector = dockerfile == "Dockerfile" and last_from and lines[last_from - 1].strip() == SELECTOR
+    errors, last_set, stage, finals = [], 0, None, {}
     for n, line in enumerate(lines, 1):
         if FROM_LINE.match(line):
-            last_from = n
+            m = STAGE_NAME.match(line)
+            stage = m.group(1) if m else None
+            if stage and stage.lower().startswith("final-"):
+                finals.setdefault(stage, [])
         named = len(LABEL_NAMED.findall(line))
         if not named or line.lstrip().startswith("#"):
             continue
         values = [v.strip("\"'") for v in LABEL_SET.findall(line)]
-        if len(values) != named or any(v != APACHE for v in values):
+        want = SELECTED.get(stage, APACHE) if selector else APACHE
+        if stage == "final-cyfr_enterprise" and selector and len(values) == named and any(v != BOTH for v in values):
+            errors.append((dockerfile, f"line {n} labels final-cyfr_enterprise, the Fair Source image's stage, other than {BOTH}: {line.strip()}"))
+        elif len(values) != named or any(v != want for v in values):
             errors.append((dockerfile, f"line {n} sets {LABEL_KEY} to other than {APACHE}: {line.strip()}"))
+        if stage in finals:
+            finals[stage] += values
         last_set = n
-    if not last_set:
+    if selector:
+        errors += [(dockerfile, f"the last FROM line is the release selector {SELECTOR}, but {why}") for why in selector_breaches(lines, last_set, last_from, finals)]
+    elif not last_set:
         errors.append((dockerfile, f"no line sets {LABEL_KEY}; it must be {APACHE}"))
     elif last_set < last_from:
         errors.append((dockerfile, f"no line sets {LABEL_KEY} after the last FROM line ({last_from})"))
     return errors
+
+
+def selector_breaches(lines, last_set, last_from, finals):
+    """What the release selector's shape lacks: no label after it, exactly
+    the two final stages each labelled, and the argument's default."""
+    breaches = []
+    if last_set > last_from:
+        breaches.append(f"line {last_set} after it sets {LABEL_KEY} for both images")
+    if set(finals) != set(SELECTED):
+        breaches.append(f"the final-* stages are {sorted(finals)}, not {sorted(SELECTED)}")
+    for name in sorted(set(SELECTED) & set(finals)):
+        if not finals[name]:
+            breaches.append(f"the stage {name} labels no licence; it must be {SELECTED[name]}")
+    first_from = next(n for n, line in enumerate(lines, 1) if FROM_LINE.match(line))
+    if SELECTOR_DEFAULT not in (line.strip() for line in lines[: first_from - 1]):
+        breaches.append(f"no line before the first FROM is {SELECTOR_DEFAULT}, the ordinary image's default")
+    return breaches
 
 
 def check(root, not_checked=None, examples=None):
