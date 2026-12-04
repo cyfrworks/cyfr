@@ -248,7 +248,7 @@ defmodule Prima.ManifestCapsTest do
 
     test "joins the agent-only tools as exact names, and nothing else does" do
       assert Caps.agent_only_tools() ==
-               ~w(feed.bind feed.remove layout.edit schedule.create schedule.update)
+               ~w(feed.bind feed.remove layout.arrange layout.edit schedule.create schedule.update)
     end
   end
 
