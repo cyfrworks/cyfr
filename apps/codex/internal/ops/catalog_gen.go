@@ -895,6 +895,10 @@ type CanvasWriteArgs struct {
 	Prefs Field[any] `json:"prefs,omitzero"`
 	// write: the canvas block's chrome, the path among files of its chrome.css; omit for the default chrome
 	Chrome Field[string] `json:"chrome,omitzero"`
+	// write: the canvas block's params, the shape of what the page reads of a card's params, as a stream's shape is written; omit when it reads none
+	Params Field[any] `json:"params,omitzero"`
+	// write: the canvas block's acts, the acts on a card the page sends, each once, of answer, dismiss, change.words, change.params; omit when it sends none
+	Acts Field[any] `json:"acts,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

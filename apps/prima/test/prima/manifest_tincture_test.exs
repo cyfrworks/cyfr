@@ -9,7 +9,9 @@ defmodule Prima.ManifestTinctureTest do
   thing, and moved by a declaration that asks for more; the frame's size
   hint, held to its bounds, left out of the digest and declaring nothing
   on its own; the canvas block's bounds, and its prefs and chrome left
-  out of the digest; and an app's subjects.
+  out of the digest; what a canvas reads of a card's params, kept with
+  the block and out of the digest, and the acts on a card it sends, in
+  it; and an app's subjects.
   """
 
   use ExUnit.Case, async: true
@@ -240,7 +242,7 @@ defmodule Prima.ManifestTinctureTest do
   describe "the blocks" do
     test "the blocks are frame, streams, actions and canvas" do
       assert Tincture.blocks() == ~w(frame streams actions canvas)
-      assert Tincture.desktop_keys() == ~w(data feeds controls prefs chrome)
+      assert Tincture.desktop_keys() == ~w(data feeds controls prefs chrome params acts)
     end
 
     # An app's canonical form is exactly its frame, streams and actions, as
@@ -433,6 +435,139 @@ defmodule Prima.ManifestTinctureTest do
       # Becoming a desktop asks again, whatever the block holds.
       {:ok, app} = Tincture.from_manifest(manifest(%{"actions" => []}))
       refute desktop_digest(%{}) == Tincture.digest(app)
+    end
+
+    # The plan's tracker: what a canvas reads of a card's params.
+    @tracker %{
+      "type" => "object",
+      "fields" => %{
+        "reading" => %{"type" => "number"},
+        "unit" => %{
+          "type" => "enum",
+          "values" => ["c", "f"],
+          "labels" => %{"c" => "Degrees Celsius", "f" => "Degrees Fahrenheit"}
+        }
+      }
+    }
+
+    test "params is a shape of any type, kept normalized with the block; one that is no shape " <>
+           "is refused with the shape's own path and reason; a block without it reads none" do
+      for shape <- [
+            @tracker,
+            %{"type" => "list", "of" => %{"type" => "string"}},
+            %{"type" => "number"}
+          ] do
+        block = Map.put(@desktop, "params", shape)
+        assert Manifest.validate(manifest(desktop(block)), fn _ -> true end) == :ok
+        assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(block)))
+        assert {:ok, normalized} = Prima.Canvas.Shape.validate(shape)
+        assert decl.desktop.params == normalized, inspect(shape)
+      end
+
+      assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
+      assert decl.desktop.params == nil
+
+      for {shape, sentence} <- [
+            {%{"type" => "colour"},
+             "tincture.canvas.params: the shape at /type is refused for a shape whose type " <>
+               "is none of the types"},
+            {"number",
+             "tincture.canvas.params: the shape at its root is refused for a value of " <>
+               "another JSON type than its position takes"},
+            {put_in(@tracker, ["fields", "reading", "max"], 3),
+             "tincture.canvas.params: the shape at /fields/reading/max is refused for a key its " <>
+               "object does not take"},
+            {put_in(@tracker, ["fields", "unit", "labels"], %{"c" => "Degrees Celsius"}),
+             "tincture.canvas.params: the shape at /fields/unit/labels/f is refused for a " <>
+               "required field or key absent"}
+          ] do
+        assert refused(desktop(Map.put(@desktop, "params", shape))) == sentence, inspect(shape)
+      end
+    end
+
+    test "params stays out of the digest: the same with it, without it and with another layout" do
+      base = desktop_digest(@desktop)
+
+      for same <- [
+            Map.put(@desktop, "params", @tracker),
+            Map.put(@desktop, "params", %{"type" => "number"}),
+            Map.put(
+              @desktop,
+              "params",
+              put_in(@tracker, ["fields", "note"], %{"type" => "string"})
+            )
+          ] do
+        assert desktop_digest(same) == base, inspect(same["params"])
+      end
+    end
+
+    test "acts are the four acts on a card, each once, kept in the order declared" do
+      for acts <- [
+            ["answer", "dismiss", "change.words", "change.params"],
+            ["change.params", "answer"],
+            ["dismiss"],
+            []
+          ] do
+        block = Map.put(@desktop, "acts", acts)
+        assert Manifest.validate(manifest(desktop(block)), fn _ -> true end) == :ok
+        assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(block)))
+        assert decl.desktop.acts == acts
+      end
+
+      assert Tincture.card_acts() == ["answer", "dismiss", "change.words", "change.params"]
+      assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
+      assert decl.desktop.acts == []
+
+      for {acts, sentence} <- [
+            {["answer", "change"],
+             "tincture.canvas.acts names acts of answer, dismiss, change.words, " <>
+               "change.params, got \"change\""},
+            {["answer", nil],
+             "tincture.canvas.acts names acts of answer, dismiss, change.words, " <>
+               "change.params, got nothing"},
+            {["dismiss", "answer", "dismiss"], "tincture.canvas.acts names each act once"},
+            {"answer", "tincture.canvas.acts must be a list of acts"},
+            {%{"answer" => true}, "tincture.canvas.acts must be a list of acts"}
+          ] do
+        assert refused(desktop(Map.put(@desktop, "acts", acts))) == sentence, inspect(acts)
+      end
+    end
+
+    # The digest a grant to this block is bound to, as the declaration's
+    # module took it before a block could declare acts: a canvas that
+    # declares none keeps every grant it holds.
+    test "acts are in the digest: a block without them keeps its digest, and each set of acts " <>
+           "declared moves it" do
+      base = desktop_digest(@desktop)
+      assert base == "sha256:ccc28b1099de7f5d52558926a354b4c195ca6a167c77c2f00edb131db993d2fd"
+      assert desktop_digest(Map.put(@desktop, "acts", [])) == base
+
+      {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
+      refute Map.has_key?(Tincture.canonical(decl)["canvas"], "acts")
+
+      sets = [
+        ["answer"],
+        ["dismiss"],
+        ["change.words"],
+        ["change.params"],
+        ["answer", "dismiss"],
+        ["answer", "dismiss", "change.words", "change.params"]
+      ]
+
+      digests = for acts <- sets, do: desktop_digest(Map.put(@desktop, "acts", acts))
+      assert base not in digests
+      assert Enum.uniq(digests) == digests
+
+      # A set is a set: its order is no part of what it declares.
+      assert desktop_digest(Map.put(@desktop, "acts", ["dismiss", "answer"])) ==
+               desktop_digest(Map.put(@desktop, "acts", ["answer", "dismiss"]))
+
+      {:ok, decl} =
+        Tincture.from_manifest(
+          manifest(desktop(Map.put(@desktop, "acts", ["dismiss", "answer"])))
+        )
+
+      assert Tincture.canonical(decl)["canvas"]["acts"] == ["answer", "dismiss"]
     end
 
     # Review of A1, finding 1: a refused entry that is itself falsy was

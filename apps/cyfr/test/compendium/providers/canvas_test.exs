@@ -108,7 +108,9 @@ defmodule Compendium.Providers.CanvasTest do
         assert arg.required == name not in desktop, "#{action}.#{arg.name}"
       end
 
-      for key <- ~w(data feeds controls prefs), do: assert(args.("write")[key].type == :json)
+      for key <- ~w(data feeds controls prefs params acts),
+          do: assert(args.("write")[key].type == :json)
+
       assert args.("write")["chrome"].type == :string
       assert args.("write")["template"].enum == ~w(vanilla react)
 
