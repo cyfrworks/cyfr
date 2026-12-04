@@ -1051,7 +1051,9 @@ defmodule Opus.FeedsTest do
         "reference" => @reference,
         "function" => "api#quote",
         "args" => %{"symbol" => String.upcase(name)},
-        "interval_minutes" => 5,
+        # The longest interval a feed takes: its mark comes once an hour
+        # (`clear_of_mark!/0`).
+        "interval_minutes" => 60,
         "result_shape" => result_shape,
         "actions" => [%{"name" => "refresh", "label" => "Refresh", "kind" => "refresh"}]
       })
@@ -1079,6 +1081,8 @@ defmodule Opus.FeedsTest do
   end
 
   defp bind(actor, binding, cap \\ 1_000) do
+    clear_of_mark!()
+
     CronSchedule.create_feed(actor, %{
       binding: binding,
       resolved_reference: @pinned,
@@ -1093,7 +1097,7 @@ defmodule Opus.FeedsTest do
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         name: name,
-        cron_expression: "0 * * * *",
+        cron_expression: Cyfr.Test.Cron.hourly_away(),
         reference: @pinned,
         resolved_reference: @pinned,
         profile_id: @profile_id,
@@ -1104,6 +1108,24 @@ defmodule Opus.FeedsTest do
       })
 
     schedule
+  end
+
+  # A feed's times are on the clock's grid, an hour apart for the test
+  # feed, and the scheduler runs on the real clock: a feed bound just
+  # before the hour is due again at the hour, and a case reading its one
+  # occurrence meets two. A bind within `@mark_clear_ms` of the hour waits
+  # it out. That is the longest span from a bind to a case's last
+  # assertion, read from the case's own bounds: "runs through the
+  # scheduler at once", two `wait_until` of 2 s, two `assert_receive` of
+  # 10 s, one of 100 ms and one more `wait_until`, 26.1 s.
+  @mark_ms 3_600_000
+  @mark_clear_ms 26_200
+
+  defp clear_of_mark! do
+    left = @mark_ms - rem(System.os_time(:millisecond), @mark_ms)
+    # sleep-ok: the scheduler's clock is the real one; the mark is waited out, not polled.
+    if left < @mark_clear_ms, do: Process.sleep(left + 100)
+    :ok
   end
 
   defp schedule_args(name) do
