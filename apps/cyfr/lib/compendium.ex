@@ -263,6 +263,16 @@ defmodule Compendium do
   defdelegate desktop_control(ctx, desktop, id, value), to: Compendium.Desktop, as: :control
 
   @doc """
+  A canvas's send of acts on cards held to what its frame may send: its
+  thread, its declared acts, the cards and choices its thread's stream
+  publishes now and each act's fields, or the refusal
+  (`Compendium.Desktop.card/3`). Nothing is run.
+  """
+  @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()]) ::
+          {:ok, [map()]} | {:error, term()}
+  defdelegate desktop_card(ctx, desktop, acts), to: Compendium.Desktop, as: :card
+
+  @doc """
   What a frame's request asks the person for, a grant of an installed
   reagent or one of their own acts with the preview they approve it
   on, or its refusal (`Compendium.Desktop.request/3`). Nothing is run.

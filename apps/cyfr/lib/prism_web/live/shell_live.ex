@@ -157,7 +157,12 @@ defmodule PrismWeb.ShellLive do
   the revision this view handed the frame or last answered it
   (`Compendium.put_desktop_prefs/5`); `ask` opens Aqua's panel beside the
   page with Prism's own sentence naming a widget the version declares
-  (`Cyfr.Bus.AquaAsk`); and `settings` opens one of the Dashboard's pages
+  (`Cyfr.Bus.AquaAsk`); `card` runs the canvas's acts on cards as
+  `card.act` through the gate as the person, once the Compendium has held
+  them to the frame's thread, the version's declared acts, the cards and
+  choices the thread's stream publishes now and each act's fields
+  (`Compendium.desktop_card/3`), and is answered `card` with its outcome
+  and the index of an entry refused; and `settings` opens one of the Dashboard's pages
   for the person's UI mode (`PrismWeb.Nav`) as the overlay over the
   desktop: the view pushes `navigate` to its own hook (`ShellPage`, on
   `#shell-page`), which moves the page's LiveView there, so the canvas
@@ -165,16 +170,18 @@ defmodule PrismWeb.ShellLive do
   `aqua` Aqua's panel in place, each at the thread a `ref` names when
   the person's own seat reads it there (a shared thread they sit in, a
   thread of their own), and a Dashboard page ignores a `ref` but
-  Executions, which opens at the run it names in either UI mode. An open, a control's press
-  and a write are answered over the frame's port (`canvas_answer`) with
-  their typed outcome, `cancelled` when this view did not act on them
-  (an app's open too, `opened`). Its bridge (`iframe_bridge.js`) forwards
-  those verbs only while the page holds activation that no input in the
-  shell's chrome and no earlier verb has spent, and drops one sent within
-  the activation's lifespan of the last spend at once, an open, a press
-  or a write told `cancelled` naming `too_soon`.
-  Each carries the ordinal of the person's input its bridge forwarded it
-  with, and one input is honoured once.
+  Executions, which opens at the run it names in either UI mode. An open, a control's press,
+  a write and a send of acts on cards are answered over the frame's port
+  (`canvas_answer`) with their typed outcome, `cancelled` when this view
+  did not act on them (an app's open too, `opened`, and a `card` from any
+  frame but the canvas shown live). Its bridge (`iframe_bridge.js`)
+  forwards every verb of those but `card` only while the page holds
+  activation that no input in the shell's chrome and no earlier verb has
+  spent, and drops one sent within the activation's lifespan of the last
+  spend at once, an open, a press or a write told `cancelled` naming
+  `too_soon`. Each but `card` carries the ordinal of the person's input
+  its bridge forwarded it with, and one input is honoured once: `card`
+  is the canvas's own, and no input of the person's is asked of it.
 
   A canvas frame's handshake carries the person's preferences for that
   canvas, reduced to the version's schema, with their revision; the
@@ -992,11 +999,14 @@ defmodule PrismWeb.ShellLive do
   # Shell verbs
   # ============================================================================
 
-  # A press and a failure are a canvas's alone (`Prima.TinctureWire.canvas_verbs/0`).
+  # A press and a failure are a canvas's alone (`Prima.TinctureWire.canvas_verbs/0`);
+  # a send of acts on cards from any other frame is told it did not run.
   defp shell_verb(socket, frame, %{verb: verb} = decoded) do
-    if verb in Prima.TinctureWire.canvas_verbs(),
-      do: drop_message(socket),
-      else: tincture_verb(socket, frame, decoded)
+    cond do
+      verb == :card -> socket |> drop_message() |> not_run(frame, decoded)
+      verb in Prima.TinctureWire.canvas_verbs() -> drop_message(socket)
+      true -> tincture_verb(socket, frame, decoded)
+    end
   end
 
   # An app that closes itself is closed as the person's close is, on the
@@ -1097,13 +1107,14 @@ defmodule PrismWeb.ShellLive do
   # The frame a verb is attributed to: the live frame `frame_id` names; or,
   # for a canvas's `ready` or `failed`, which report how its page loaded
   # and runs rather than act, a canvas frame held frozen too, since a
-  # hidden canvas's page still loads and can fail.
+  # hidden canvas's page still loads and can fail; and for its `card`,
+  # which a frozen canvas is told did not run.
   defp reporting(frames, frame_id, verb) do
     case Frames.attribute(frames, frame_id) do
       {:ok, frame} ->
         {:ok, frame}
 
-      :error when verb in [:ready, :failed] ->
+      :error when verb in [:ready, :failed, :card] ->
         case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
           %{key: {:canvas, _}, state: :frozen} = frame -> {:ok, frame}
           _another -> :error
@@ -1119,7 +1130,8 @@ defmodule PrismWeb.ShellLive do
   # (the moduledoc), each carrying the ordinal of the input it came with:
   # one input carries one verb, so a verb whose input this view has
   # already honoured, or that names none, is dropped (and a press or a
-  # write told it did not run).
+  # write told it did not run). A send of acts on cards is the canvas's
+  # own, no verb of the person's: no input is asked of it.
   @person_verbs [:open, :press, :grant, :prefs, :ask, :settings, :request]
 
   defp canvas_input(socket, frame, %{verb: verb} = decoded, input) when verb in @person_verbs do
@@ -1142,6 +1154,9 @@ defmodule PrismWeb.ShellLive do
 
   defp canvas_verb(socket, %{key: {:validation, canvas_id}}, %{verb: :failed}),
     do: validation_ended(socket, canvas_id, :failed)
+
+  defp canvas_verb(socket, %{key: {:validation, _}} = frame, %{verb: :card} = decoded),
+    do: socket |> drop_message() |> not_run(frame, decoded)
 
   defp canvas_verb(socket, %{key: {:validation, _}}, _verb), do: drop_message(socket)
 
@@ -1181,6 +1196,9 @@ defmodule PrismWeb.ShellLive do
   defp live_canvas_verb(socket, frame, %{verb: :press, args: args}),
     do: press(socket, frame, args)
 
+  defp live_canvas_verb(socket, frame, %{verb: :card, args: args}),
+    do: send_acts(socket, frame, args)
+
   # `grant` is a request for a grant that asks for no answer.
   defp live_canvas_verb(socket, frame, %{verb: :grant, args: args}),
     do: request(socket, frame, %{"operation" => "grant", "args" => args, "call" => nil})
@@ -1199,8 +1217,9 @@ defmodule PrismWeb.ShellLive do
 
   defp live_canvas_verb(socket, _frame, _another_verb), do: drop_message(socket)
 
-  # An open, a press of a control or a write of the preferences the shell
-  # did not act on is answered so, never left waiting: it did not run.
+  # An open, a press of a control, a write of the preferences or a send of
+  # acts on cards the shell did not act on is answered so, never left
+  # waiting: it did not run.
   defp not_run(socket, frame, %{verb: :open, args: %{"call" => call}}),
     do: opened(socket, frame, call, "cancelled")
 
@@ -1212,6 +1231,9 @@ defmodule PrismWeb.ShellLive do
 
   defp not_run(socket, frame, %{verb: :request, args: %{"call" => call}}),
     do: decided(socket, frame, call, "cancelled")
+
+  defp not_run(socket, frame, %{verb: :card, args: %{"call" => call}}),
+    do: answer(socket, frame, "card", Prima.TinctureWire.card_answer(call, "cancelled"))
 
   defp not_run(socket, _frame, _decoded), do: socket
 
@@ -1297,7 +1319,35 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The person's context for a call a frame's control makes: it carries
+  # ---- a canvas's acts on cards -------------------------------------------------
+
+  # A send of acts on cards from the canvas shown live, with no input of
+  # the person's: the Compendium holds the list to the frame's thread,
+  # the acts the served version declares, the cards and choices the
+  # thread's stream publishes now and each act's fields, the same for
+  # every canvas. Then it runs as `card.act` through the gate as the
+  # person, under the context that carries the frame's thread and the
+  # reference of its tincture, which makes it that canvas's send; its
+  # outcome is told to the canvas as it came, with the index of the entry
+  # refused. Nothing is tried again.
+  defp send_acts(socket, frame, %{"acts" => acts, "call" => call}) do
+    outcome =
+      with {:ok, ctx} <- framed(socket.assigns.context, frame),
+           {:ok, acts} <- Compendium.desktop_card(ctx, frame.desktop, acts),
+           {:ok, _sent} <- call_tool(ctx, "card/act", %{"acts" => acts}) do
+        Prima.TinctureWire.card_answer(call, "accepted")
+      else
+        {:error, {:entry, at, reason}} when is_integer(at) and at >= 0 ->
+          Prima.TinctureWire.card_answer(call, "refused", refusal_class(reason), at)
+
+        {:error, reason} ->
+          Prima.TinctureWire.card_answer(call, "refused", refusal_class(reason), 0)
+      end
+
+    answer(socket, frame, "card", outcome)
+  end
+
+  # The person's context for a call a frame's control or send makes: it carries
   # the thread the frame's credential row is bound to (`:unbound` for a
   # row of none) and the pinned reference of the frame's tincture, read
   # from that row by the id this server holds for the frame, never from

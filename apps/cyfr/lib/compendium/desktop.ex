@@ -32,6 +32,24 @@ defmodule Compendium.Desktop do
   is the gate's to decide when the caller runs the call; nothing is run
   here.
 
+  ## A canvas's acts on cards
+
+  `card/3` reads a canvas's send of acts on cards (`Prima.TinctureWire`'s
+  `card`) before the shell runs it as `card.act`, with no input of the
+  person's asked. The frame must be bound to a thread (the context's
+  `frame_thread`). Then, each check over every entry in the list's order
+  before the next check: the act is one the served version's declaration
+  lists (`acts`: a `set` of `title` or `text` wants `change.words`, one of
+  `params` wants `change.params`); the card is one the stream of its
+  thread's cards (`Prima.Manifest.Tincture.cards_stream/0`) publishes
+  now, read as a pick is read, as the frame's binding sees it, and an
+  answer's `press` one value that stream publishes for that card; and a
+  change's `set` is the person's fields within their bounds
+  (`Prima.Card.check_set/2`). The first entry refused refuses the whole
+  send, naming its index. The same holds for every canvas, whoever
+  published it; each card's state and question are the operation's to
+  check when it runs.
+
   ## Requests
 
   `request/3` reads a frame's request (`Prima.TinctureWire`'s `request`):
@@ -142,22 +160,33 @@ defmodule Compendium.Desktop do
     end
   end
 
-  # The strings the pick's field holds across the stream's current state,
-  # read as the stream's refresh reads it for a subscriber: each item
-  # projected to the stream's fields and, for a filtering stream, only
-  # those its subject selects.
+  # The strings the pick's field holds across the stream's current state.
   defp published(ctx, %Tincture.Pick{stream: name, subject: subject, field: field}) do
+    with {:ok, items} <- state(ctx, name, subject) do
+      case Tincture.pointer_segments(field) do
+        {:ok, segments} ->
+          {:ok, items |> Enum.flat_map(&strings_at(&1, segments)) |> Enum.uniq()}
+
+        :error ->
+          {:error, {:unavailable, "The stream's current state"}}
+      end
+    end
+  end
+
+  # A stream's current state, read as its refresh reads it for a
+  # subscriber, under the caller's context and only once the gate admits
+  # the caller to open it, for the subject the frame's binding admits:
+  # each item projected to the stream's fields and, for a filtering
+  # stream, only those its subject selects.
+  defp state(ctx, name, subject) do
     with :ok <- authorized(name, ctx),
          {:ok, stream} <- refreshing(name),
          {:ok, subject} <- Sanctum.Streams.admitted_subject(stream, ctx, subject),
-         {:ok, items} <- current(stream, ctx, subject),
-         {:ok, segments} <- Tincture.pointer_segments(field) do
+         {:ok, items} <- current(stream, ctx, subject) do
       {:ok,
        items
        |> Enum.map(&project(stream, &1))
-       |> Enum.filter(&selected?(stream, subject, &1))
-       |> Enum.flat_map(&strings_at(&1, segments))
-       |> Enum.uniq()}
+       |> Enum.filter(&selected?(stream, subject, &1))}
     else
       :error -> {:error, {:unavailable, "The stream's current state"}}
       {:error, _} = refused -> refused
@@ -211,6 +240,90 @@ defmodule Compendium.Desktop do
   defp strings_at(values, []) when is_list(values), do: Enum.filter(values, &is_binary/1)
   defp strings_at(%{} = value, [segment | rest]), do: strings_at(Map.get(value, segment), rest)
   defp strings_at(_value, _segments), do: []
+
+  # ---- acts on cards ----------------------------------------------------------
+
+  @doc """
+  `acts`, a canvas's send, held to what the frame of `ctx` may send:
+  `{:ok, acts}` to run as `card.act` under `ctx`, or the refusal, nothing
+  run. `{:invalid_argument, sentence}` for a frame bound to no thread; a
+  refusal of the cards' stream as its open or its read answers it;
+  `{:entry, index, {:invalid_argument, sentence}}` for the first entry
+  whose act `desktop` does not declare, then whose card or press the
+  stream does not publish now, then whose `set` the card grammar refuses.
+  """
+  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()]) ::
+          {:ok, [map()]} | {:error, term()}
+  def card(%Context{frame_thread: thread} = ctx, desktop, acts)
+      when is_binary(thread) and is_list(acts) do
+    declared = if desktop, do: desktop.acts, else: []
+
+    with :ok <- each_entry(acts, &act_declared(declared, &1)),
+         {:ok, items} <- state(ctx, Tincture.cards_stream(), nil),
+         cards = for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item}),
+         :ok <- each_entry(acts, &card_published(cards, &1)),
+         :ok <- each_entry(acts, &act_fields/1) do
+      {:ok, acts}
+    end
+  end
+
+  def card(%Context{}, _desktop, _acts),
+    do: {:error, {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
+
+  defp each_entry(acts, check) do
+    acts
+    |> Enum.with_index()
+    |> Enum.reduce_while(:ok, fn {entry, index}, :ok ->
+      case check.(entry) do
+        :ok -> {:cont, :ok}
+        {:error, sentence} -> {:halt, {:error, {:entry, index, {:invalid_argument, sentence}}}}
+      end
+    end)
+  end
+
+  defp act_declared(declared, entry) do
+    case Enum.reject(acts_wanted(entry), &(&1 in declared)) do
+      [] -> :ok
+      [act | _] -> {:error, "This canvas does not declare the act #{act}."}
+    end
+  end
+
+  defp acts_wanted(%{"act" => "change", "set" => set}) do
+    words = if Map.has_key?(set, "title") or Map.has_key?(set, "text"), do: ["change.words"]
+    params = if Map.has_key?(set, "params"), do: ["change.params"]
+    List.wrap(words) ++ List.wrap(params)
+  end
+
+  defp acts_wanted(%{"act" => act}), do: [act]
+
+  defp card_published(cards, %{"card" => id} = entry) do
+    case {Map.fetch(cards, id), entry} do
+      {:error, _entry} ->
+        {:error, "The canvas's thread publishes no card #{id} now."}
+
+      {{:ok, card}, %{"act" => "answer", "press" => press}} ->
+        if press in List.wrap(card["press"]),
+          do: :ok,
+          else: {:error, "Card #{id} publishes no such choice now."}
+
+      {{:ok, _card}, _entry} ->
+        :ok
+    end
+  end
+
+  defp act_fields(%{"act" => "change", "set" => set}) do
+    case Prima.Card.check_set(set, :person) do
+      {:ok, _set} ->
+        :ok
+
+      {:error, {field, reason}} ->
+        {:error,
+         "The change's #{field || "set"} is refused: " <>
+           "#{reason |> Atom.to_string() |> String.replace("_", " ")}."}
+    end
+  end
+
+  defp act_fields(_entry), do: :ok
 
   # ---- requests --------------------------------------------------------------
 

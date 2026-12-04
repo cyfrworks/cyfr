@@ -272,14 +272,14 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ## 7. The screen and tinctures
 
-Prism is one screen in two layers: tinctures in frames, and CYFR's own code over them, the system layer.
+Prism is one screen in two layers: tinctures in frames, and over them CYFR's own system layer.
 
-- **The system layer** is the one place the screen presents a consent, on Sanctum's preview, and draws every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks runs as the person, on the preview of exactly that call, once they approve. A canvas's frame reaches only the thread its credential's row names; no frame supplies it.
+- **The system layer** alone presents consent, on Sanctum's preview, drawing every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
+- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, each reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks runs as the person once they approve its exact preview. A canvas's thread is its credential row's, never the frame's; there its card acts run unasked as the person, held to its granted acts and published cards, never through a control or request.
 - **A public tincture** runs under its own profile, never a viewer's session.
-- **The layout** is the person's, stored by Arca, and changes only through the gate's `layout` operation, whoever arranges the screen.
+- **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation, whoever arranges the screen.
 
-**Why.** Consent is given on the screen, so what confirms, consents and asks for secrets is CYFR's own code, and the rest can fail without it.
+**Why.** Consent is given on screen, so CYFR's own code confirms, consents and asks for secrets, and the rest can fail without it.
 
 ## 8. Homes, glasses and hubs
 

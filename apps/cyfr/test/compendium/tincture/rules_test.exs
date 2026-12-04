@@ -684,6 +684,22 @@ defmodule Compendium.Tincture.RulesTest do
       declaration
     end
 
+    test "that declares acts names the stream of its thread's cards in its data" do
+      for data <- [[], ["runs.changes"]] do
+        canvas_refused(
+          canvas(%{"canvas" => %{"data" => data, "acts" => ["answer"]}}),
+          "a canvas that declares acts names cards.changes in tincture.canvas.data: " <>
+            "it acts on the cards that stream hands it"
+        )
+      end
+
+      assert %Tincture{desktop: %{acts: ["answer", "change.params"]}} =
+               desktop_of(%{"data" => ["cards.changes"], "acts" => ["answer", "change.params"]})
+
+      # A canvas that declares no acts names the stream or not, as it chooses.
+      assert %Tincture{desktop: %{acts: []}} = desktop_of(%{"data" => ["runs.changes"]})
+    end
+
     test "a vanilla canvas and a react canvas that keep the rules are answered as the struct" do
       for template <- [@vanilla, @react] do
         assert {:ok, %Tincture{} = decl} =
@@ -1059,6 +1075,38 @@ defmodule Compendium.Tincture.RulesTest do
                  Rules.control_runs(operation),
                operation
       end
+    end
+
+    test "never run card.act, at publish or at the press of a canvas installed with one, while thread.send still asks" do
+      sentence =
+        "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
+
+      assert control_check([control("schedule.pause", %{"id" => "ok"}), control("card.act")]) ==
+               {:error,
+                {:invalid_tincture, "tincture.canvas.controls c1 runs card.act, #{sentence}"}}
+
+      assert Rules.control_runs("card.act") ==
+               {:error, {:invalid_tincture, "a control runs card.act, #{sentence}"}}
+
+      # The press of a canvas installed with one reads the control again
+      # against the rule, and is refused before anything runs.
+      desktop = controls_of([control("card.act")]).desktop
+
+      assert Compendium.desktop_control(Sanctum.TestContext.local(), desktop, "c1", nil) ==
+               {:error,
+                {:invalid_argument, "tincture.canvas.controls c1 runs card.act, #{sentence}"}}
+
+      assert Rules.control_runs("thread.send") == {:ok, :asks}
+    end
+
+    test "a request never names card.act, while thread.send is still asked for" do
+      assert Rules.request_operation("card.act") ==
+               {:error,
+                {:invalid_tincture,
+                 "a request for card.act, which no frame reaches but a canvas: a canvas sends " <>
+                   "a card's act with cyfr.card"}}
+
+      assert Rules.request_operation("thread.send") == :ok
     end
 
     test "a request names a person-only act: an agent-only tool or one that asks for confirmation" do
