@@ -218,14 +218,22 @@ defmodule Aqua.RunnerTest do
     %{runner: runner, loop: loop, call: call}
   end
 
+  # The runner dies, and its loop's tree with it, while the test holds its
+  # one shared connection, until every process of that tree is confirmed
+  # dead (`Aqua.Loop.Worker.stop/1`): one killed in a database call would
+  # take the connection with it, and the restart's first read with it. The
+  # loop's own waits say nothing of its harness, which reads the turn's
+  # rows whenever it is told they moved, nor of a harness ask the loop
+  # takes only once a running call has answered.
   defp kill_and_await!(%{runner: runner, loop: loop} = pids) do
     refs = for {_name, pid} <- pids, into: %{}, do: {Process.monitor(pid), pid}
-    # The runner has told the loop all it will of what it had, and the loop
-    # has read what it was told.
-    _ = :sys.get_state(runner)
-    idle!(loop)
-    Process.exit(runner, :kill)
-    for {ref, _pid} <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 5_000)
+
+    Arca.Repo.checkout(fn ->
+      Process.exit(runner, :kill)
+      for {ref, _pid} <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 5_000)
+      :ok = Aqua.Loop.Worker.stop(loop)
+    end)
+
     # The supervisor has answered the runner's exit: restarted it or not.
     _ = :sys.get_state(Aqua.RunnerSupervisor)
     :ok
