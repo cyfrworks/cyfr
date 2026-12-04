@@ -437,14 +437,17 @@ defmodule PrismWeb.ShellCardActsTest do
         )
     end
 
-    test "is refused at the first entry before its cards' stream is read, and nothing is written",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      made = cards!(user, athanor)
-      before = cards(made)
-      acts = [answer(made, hd(made.ids))]
+    for {name, change, reason} <- @changes do
+      @name name
+      @change change
+      @reason reason
 
-      for {name, change, reason} <- @changes do
-        canvas!(ctx, user, athanor, name, %{"data" => ["cards.changes"], "acts" => @all_acts})
+      test "is answered #{reason} at the first entry, across a #{change} change, before its cards' stream is read, and nothing is written",
+           %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+        made = cards!(user, athanor)
+        before = cards(made)
+        acts = [answer(made, hd(made.ids))]
+        canvas!(ctx, user, athanor, @name, %{"data" => ["cards.changes"], "acts" => @all_acts})
         view = shell!(conn)
         main = canvas(view)
         handshake!(view, main.id)
@@ -452,17 +455,16 @@ defmodule PrismWeb.ShellCardActsTest do
 
         # Standing, the send reaches the stream, which is not declared yet.
         assert send!(view, main.id, acts) ==
-                 %{"outcome" => "refused", "reason" => "unavailable", "at" => 0},
-               name
+                 %{"outcome" => "refused", "reason" => "unavailable", "at" => 0}
 
-        change!(person(user, athanor), name, change)
+        change!(person(user, athanor), @name, @change)
         assert %{state: :live} = canvas(view)
 
-        assert {name, send!(view, main.id, acts)} ==
-                 {name, %{"outcome" => "refused", "reason" => reason, "at" => 0}}
-      end
+        assert send!(view, main.id, acts) ==
+                 %{"outcome" => "refused", "reason" => @reason, "at" => 0}
 
-      assert cards(made) == before
+        assert cards(made) == before
+      end
     end
   end
 
