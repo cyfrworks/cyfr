@@ -613,6 +613,7 @@ defmodule Cyfr.Test.SandboxTest do
         end)
 
       assert_receive :starting, 5_000
+      starter_ref = Process.monitor(starter)
 
       error =
         assert_raise ExUnit.AssertionError, fn ->
@@ -623,7 +624,9 @@ defmodule Cyfr.Test.SandboxTest do
       assert error.message =~ "it was replaced"
       assert_received :swept
       refute Process.alive?(supervisor)
-      refute Process.alive?(starter)
+      # The start ends on the supervisor's death once its caller is
+      # scheduled to read it, which a busy machine can put after this line.
+      assert_receive {:DOWN, ^starter_ref, :process, ^starter, _reason}, 5_000
       assert_runners_given_back(Process.whereis(Aqua.RunnerSupervisor))
     end
   end
