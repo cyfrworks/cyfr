@@ -618,7 +618,7 @@ defmodule Prima.Card do
   Refuses as `fold/1` does, naming the first card whose rows fail.
   """
   @spec fold_set([map()]) ::
-          {:ok, %{optional(String.t()) => t()}} | {:error, {atom(), String.t() | nil, term()}}
+          {:ok, %{optional(String.t()) => t()}} | {:error, {atom(), term(), term()}}
   def fold_set(rows) when is_list(rows) do
     rows
     |> Enum.group_by(&(Map.get(&1, :card_id) || Map.get(&1, :id)))
