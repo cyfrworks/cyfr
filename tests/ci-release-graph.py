@@ -1567,7 +1567,7 @@ def strict_json(data):
 def validate_manifest(obj, rule=SEMVER):
     """None when obj is a release manifest, else the reason it is not:
     exactly version, images, scaffold and schema_fingerprint; images exactly
-    cyfr, cyfr_locus, caddy and tailscale; every digest sha256:<64 lowercase
+    cyfr, cyfr_enterprise, cyfr_locus, caddy and tailscale; every digest sha256:<64 lowercase
     hex>; the schema fingerprint 64 lowercase hex; the version a release
     version by rule."""
     if not isinstance(obj, dict):
@@ -1581,8 +1581,8 @@ def validate_manifest(obj, rule=SEMVER):
     if not isinstance(version, str) or not rule.fullmatch(version):
         return f"the version {version!r} is not a {RELEASE_VERSION}"
     images = obj["images"]
-    if not isinstance(images, dict) or set(images) != {"cyfr", "cyfr_locus", *PINNED_REPOS}:
-        return f"the images are {images!r}, not exactly caddy, cyfr, cyfr_locus and tailscale"
+    if not isinstance(images, dict) or set(images) != {"cyfr", "cyfr_enterprise", "cyfr_locus", *PINNED_REPOS}:
+        return f"the images are {images!r}, not exactly caddy, cyfr, cyfr_enterprise, cyfr_locus and tailscale"
     for name, digest in [*sorted(images.items()), ("scaffold", obj["scaffold"])]:
         if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
             return f"{name}'s digest {digest!r} is not sha256:<64 lowercase hex>"
@@ -2097,6 +2097,7 @@ def installers_mode(argv):
 
 FAKE_CYFR = "sha256:" + hashlib.sha256(b"cyfr").hexdigest()
 FAKE_LOCUS = "sha256:" + hashlib.sha256(b"cyfr-locus").hexdigest()
+FAKE_ENTERPRISE = "sha256:" + hashlib.sha256(b"cyfr-enterprise").hexdigest()
 
 
 def run_scaffold(root, args):
@@ -2954,7 +2955,7 @@ def manifest_mode_failures(pinned, version):
             scaffold = "sha256:" + hashlib.sha256(f.read()).hexdigest()
         return {
             "version": at,
-            "images": {"cyfr": FAKE_CYFR, "cyfr_locus": FAKE_LOCUS, "caddy": caddy, "tailscale": tailscale},
+            "images": {"cyfr": FAKE_CYFR, "cyfr_enterprise": FAKE_ENTERPRISE, "cyfr_locus": FAKE_LOCUS, "caddy": caddy, "tailscale": tailscale},
             "scaffold": scaffold,
             "schema_fingerprint": "5e" * 32,
         }
