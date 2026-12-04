@@ -1528,7 +1528,7 @@ planted 'python3 -I tests/stage-probe.py --self-check # no image'
 
 begin "the keeper's Go row's paths are its workflow's pull_request paths, each named Go row is a step its workflow always runs from its folder for a change there, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, no change runs a named row, and --reproduce runs the named Go rows"
 cat >"$S/go-guard.py" <<'PY'
-import fnmatch, re, sys, yaml
+import sys, yaml
 table, workflows = sys.argv[1:3]
 rows = {f[1]: f[5] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
 commands = {f[1]: f[6] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
@@ -1539,31 +1539,27 @@ spec, on = load("keeper-ci.yml")
 if rows.get("go-keeper", "").split(",") != on["pull_request"]["paths"]:
     sys.exit(f"go-keeper runs for {rows.get('go-keeper')}, not keeper-ci.yml's pull_request paths {','.join(on['pull_request']['paths'])}")
 # A named Go row reproduces a step of a pull-request workflow: the row is
-# `cd FOLDER && COMMAND`, the workflow's pull_request paths cover FOLDER,
-# and one of its steps runs from FOLDER a line that is the same test. The
-# step runs always: neither it, its job nor a job its job needs carries an
-# if, and no line of its script before the test leaves FOLDER.
+# `cd FOLDER && COMMAND`, the workflow's pull_request paths name FOLDER or
+# a folder above it as `FOLDER/**` and negate nothing, and one of its steps
+# runs from FOLDER a script whose first line is the same test. The step
+# runs always and its failure fails the run: neither it nor its job carries
+# an if or continue-on-error, nor does a job its job needs carry an if.
 def unconditional(jobs, name):
     job = jobs[name]
     needs = job.get("needs", [])
     return "if" not in job and all(unconditional(jobs, n) for n in ([needs] if isinstance(needs, str) else needs))
-def runs(script, command, same):
-    for line in script.splitlines():
-        if same(line.strip(), command):
-            return True
-        if re.search(r"(^|[;&|(])\s*(cd|pushd)\b", line):
-            return False
-    return False
 def proven(check, workflow, same):
     folder, _, command = commands.get(check, "").partition(" && ")
     folder = folder.removeprefix("cd ")
     spec, on = load(workflow)
-    if not any(fnmatch.fnmatch(f"{folder}/x", glob) for glob in on["pull_request"]["paths"]):
+    paths = on["pull_request"]["paths"]
+    if any(glob.startswith("!") for glob in paths) or not any(glob.endswith("/**") and f"{folder}/".startswith(glob[:-2]) for glob in paths):
         sys.exit(f"{workflow}'s pull_request paths do not cover {folder}, where {check} runs")
     for name, job in spec["jobs"].items():
         here = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", ".")
         for step in job.get("steps", []):
-            if step.get("working-directory", here) == folder and "if" not in step and unconditional(spec["jobs"], name) and runs(step.get("run", ""), command, same):
+            first = step.get("run", "").splitlines()[:1]
+            if step.get("working-directory", here) == folder and not {"if", "continue-on-error"} & (step.keys() | job.keys()) and unconditional(spec["jobs"], name) and first and same(first[0].strip(), command):
                 return
     sys.exit(f"no step of {workflow} runs {check}'s '{command}' from {folder}")
 # The runtime role's tagged Go tests are the Test workflow's command itself.
@@ -1586,7 +1582,9 @@ python3 -I "$S/go-guard.py" "$ROOT/scripts/stages.tsv" "$ROOT/.github/workflows"
 # Each named Go row's guard fails when its workflow stops proving it: its
 # trigger leaves the folder out, its test command becomes another, the step
 # runs from another folder, the step, its job or a job its job needs carries
-# an if, or the step's script leaves the folder before the test.
+# an if, the step or its job carries continue-on-error, a line comes before
+# the test or the test is not a line of its own, or the paths narrow the
+# folder's entry or negate one.
 go_mutant() { # WORKFLOW WANT FROM TO [FROM TO]...: the guard refuses the workflows with each FROM in WORKFLOW made its TO, saying WANT
   local workflow=$1 want=$2; shift 2
   rm -rf "$S/go-mutant" && cp -R "$ROOT/.github/workflows" "$S/go-mutant"
@@ -1605,9 +1603,15 @@ open(p, "w").write(t)' "$S/go-mutant/$workflow" "$@"
 go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'" "- 'apps/codexx/**'"
 go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' 'go test ' 'go list '
 go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' $'      - name: go test\n' $'      - name: go test\n        if: false\n'
+go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'" "- 'apps/codex/x'"
+go_mutant codex-ci.yml "codex-ci.yml's pull_request paths do not cover apps/codex" "- 'apps/codex/**'"$'\n' "- 'apps/codex/**'"$'\n'"      - '!apps/codex/**'"$'\n'
 go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' \
-  '          go test ./... -race' $'          cd internal\n          go test ./... -race' \
-  'run: go test -race -count=1 -timeout 20m ./...' $'run: |\n          cd internal\n          go test -race -count=1 -timeout 20m ./...'
+  '          go test ./... -race' $'          exit 0\n          go test ./... -race' \
+  'run: go test -race -count=1 -timeout 20m ./...' $'run: |\n          exit 0\n          go test -race -count=1 -timeout 20m ./...'
+go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' \
+  '          go test ./... -race -coverprofile="$RUNNER_TEMP/cover.out"' $'          echo \'\n          go test ./... -race -coverprofile="$RUNNER_TEMP/cover.out"\'' \
+  'run: go test -race -count=1 -timeout 20m ./...' $'run: |\n          echo \'\n          go test -race -count=1 -timeout 20m ./...\''
+go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' $'      - name: go test\n' $'      - name: go test\n        continue-on-error: true\n'
 go_mutant test.yml 'no step of test.yml runs runner-launch-go' 'working-directory: apps/locus/keeper' 'working-directory: apps/locus'
 go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
   $'        working-directory: apps/locus/keeper\n        run: go test -tags directlaunch' $'        working-directory: apps/locus/keeper\n        if: false\n        run: go test -tags directlaunch'
