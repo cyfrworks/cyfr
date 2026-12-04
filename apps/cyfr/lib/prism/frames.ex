@@ -13,17 +13,40 @@ defmodule Prism.Frames do
   Each frame is held under one key, one frame per key:
 
     * `{:canvas, id}` — the frame of the layout's canvas `id`, live, at the
-      version the shell opened (`open_canvas/4`);
+      version the shell opened (`open_canvas/4`), or of a thread's canvas,
+      `id` being its subject: `daily` for the daily thread, or a workspace
+      thread's id (`open_thread/4`);
     * `{:validation, id}` — the hidden, inert frame a candidate version of
       canvas `id` is trialled in (`open_validation/5`);
     * `{:app, canvas_id, ref}` — the tincture `ref` (versionless) opened over
-      canvas `canvas_id` where the layout places it (`open_app/5`,
-      `arrange/5`);
+      canvas `canvas_id` where the layout or the thread's arrangement places
+      it (`open_app/5`, `arrange/5`, `show_thread/6`);
     * `{:full, tincture_id}` — a tincture launched from the picker
       (`launch/3`).
 
   A tincture belongs to the canvas it was opened on. Only this module's own
   open path makes a frame under a canvas or a validation key.
+
+  ## A thread's frame
+
+  A thread's canvas frame is opened for the thread it is handed and runs
+  the canvas it is handed: which canvas a thread runs is its caller's
+  decision, and nothing here reads a layout. Its credential is minted with
+  the subject (`Sanctum.TinctureAuth.mint_frame_credential/6`), so its row
+  names the thread through every renewal and resume, and its handshake
+  carries the thread's kind, id and title, the shell's and never anything
+  a frame or a page sends. Its apps stand under its subject, placed from
+  the thread's arrangement, so two threads' apps are apart. Every frame of
+  a shell lives in the view's process and holds a credential row of the
+  view's own CYFR, so a thread id two CYFRs share names two frames, each
+  with its own row.
+
+  A thread's canvas shows a file only of a card of the thread its row is
+  bound to (`show_file/3`): the binding is read from the credential's row
+  at the call, never from the frame or what it sent, and the file from
+  the post under the person's context. A daily thread's canvas reaches
+  the cards of every daily thread of the athanor, as its stream does
+  (`Arca.Cards`).
 
   ## Opening
 
@@ -85,7 +108,8 @@ defmodule Prism.Frames do
 
   The visible canvas is the value's (`visible_canvas/1`): the layout's first
   canvas at the first arrangement, kept across postures and switches, and
-  the first again when the layout drops it (`arrange/5`). The active frame
+  the first again when the layout drops it (`arrange/5`), or the subject
+  of the thread shown (`show_thread/6`). The active frame
   is a launch, or else the visible canvas's topmost app that is not
   minimised, when that app is `full` (`active/1`): it alone is visible.
   A window or a tile raised above a full app ends its cover: the full app
@@ -153,6 +177,17 @@ defmodule Prism.Frames do
           | {:window, Prima.Layout.geometry()}
           | {:tile, Prima.Layout.side(), pos_integer()}
 
+  @typedoc """
+  The apps placed over one canvas: its `id`, a layout canvas's id or a
+  thread's subject, and its `apps` in one posture. A layout's arranged
+  canvas (`Prima.Layout.arranged/0`) is one; its other keys are not read.
+  """
+  @type apps_over :: %{
+          required(:id) => String.t(),
+          required(:apps) => [Prima.Layout.app()],
+          optional(atom()) => term()
+        }
+
   @typedoc "Where a frame sits."
   @type placement :: :canvas | :validation | app_placement()
 
@@ -194,6 +229,20 @@ defmodule Prism.Frames do
   """
   @type canvas :: %{String.t() => term()}
 
+  @typedoc """
+  The thread a canvas frame is opened for: its `kind`, `daily` or
+  `workspace`, its `id`, `daily` or the workspace thread's id, which is
+  the frame's subject, and its `title`, as the handshake carries them
+  (`Prima.TinctureWire.canvas_handshake/5`).
+  """
+  @type thread :: %{kind: String.t(), id: String.t(), title: String.t()}
+
+  @typedoc """
+  What the shell does with a file a thread's canvas asks it to show: a
+  picture opens in its large view, any other file downloads.
+  """
+  @type showing :: {:picture | :download, Arca.Cards.file()}
+
   @typedoc "One frame."
   @type frame :: %{
           key: key(),
@@ -218,7 +267,8 @@ defmodule Prism.Frames do
           desktop: Prima.Manifest.Tincture.Desktop.t() | nil,
           chrome: map() | nil,
           asset: String.t() | nil,
-          subject: %{String.t() => String.t()} | nil
+          subject: %{String.t() => String.t()} | nil,
+          thread: %{String.t() => String.t()} | nil
         }
 
   @typedoc "What the view signals a frame: its id and `frozen` or `live`."
@@ -259,6 +309,9 @@ defmodule Prism.Frames do
           posture: Prima.Layout.posture_name(),
           replacements: [replacement()]
         }
+
+  # The picture types (`picture?/1`).
+  @picture_types ~w(image/png image/jpeg image/gif image/webp)
 
   defstruct frames: %{},
             order: [],
@@ -439,13 +492,14 @@ defmodule Prism.Frames do
   def resolve(_ref, _cards), do: nil
 
   @doc """
-  The frames the layout places over the canvas `arranged` (one canvas of
-  `Compendium.layout/2`'s arrangement) in `posture`, each with its key,
-  its placement, its stack, whether it is minimised and the card it
-  opens: every app whose tincture is installed, in the layout's order. In
-  the hand every app is `:full`.
+  The frames placed over the canvas `arranged` in `posture` (one canvas of
+  `Compendium.layout/2`'s arrangement, or a thread's subject with the apps
+  of its arrangement), each with its key, its placement, its stack,
+  whether it is minimised and the card it opens: every app whose tincture
+  is installed, in the arrangement's order. In the hand every app is
+  `:full`.
   """
-  @spec placements(Prima.Layout.arranged(), [card()], Prima.Layout.posture_name()) :: [
+  @spec placements(apps_over(), [card()], Prima.Layout.posture_name()) :: [
           {key(), app_placement(), non_neg_integer(), boolean(), card()}
         ]
   def placements(%{id: canvas_id, apps: apps}, cards, posture) do
@@ -507,8 +561,9 @@ defmodule Prism.Frames do
   What frame `frame_id`'s bridge is handed, once (`hand_over/2`): a
   canvas or validation frame's bearer and its `canvas` block, the canvas
   handshake (`Prima.TinctureWire.canvas_handshake/5`) with `desktop`, the
-  preferences, appearance and person the shell read for it; any other
-  frame's bearer and the subject it was opened on, if any
+  preferences, appearance and person the shell read for it, and the
+  thread a thread's canvas was opened for; any other frame's bearer and
+  the subject it was opened on, if any
   (`Prima.TinctureWire.frame_handshake/2`). Only a frame held under a
   canvas or validation key is answered a `canvas` block.
   """
@@ -516,7 +571,7 @@ defmodule Prism.Frames do
   def handshake(%__MODULE__{} = t, frame_id, desktop) do
     case hand_over(t, frame_id) do
       {:ok, bearer, t} ->
-        %{key: key, id: id, canvas: canvas} = frame = find(t, frame_id)
+        %{key: key, id: id, canvas: canvas, thread: thread} = frame = find(t, frame_id)
 
         if canvas_key?(key) and is_map(canvas),
           do:
@@ -526,7 +581,7 @@ defmodule Prism.Frames do
                bearer,
                canvas["mode"],
                canvas["streams"],
-               desktop
+               with_thread(desktop, thread)
              ), frame, t},
           else: {:ok, Prima.TinctureWire.frame_handshake(bearer, frame.subject), frame, t}
 
@@ -534,6 +589,11 @@ defmodule Prism.Frames do
         :error
     end
   end
+
+  # The thread is the frame's own, set when it was opened: whatever the
+  # block was handed under that name gives way to it.
+  defp with_thread(desktop, nil), do: desktop
+  defp with_thread(%{} = desktop, thread), do: Map.put(desktop, "thread", thread)
 
   @doc """
   The frame `frame_id` this value holds, live or not, or nil.
@@ -762,6 +822,33 @@ defmodule Prism.Frames do
   end
 
   @doc """
+  Open the live frame of `thread`'s canvas for `card`, the version the
+  shell chose of the canvas it decided for that thread, under
+  `{:canvas, subject}`, unless one is held under it, and settle
+  visibility. Its credential is minted with the subject, and its
+  handshake carries the thread.
+  """
+  @spec open_thread(Context.t(), t(), thread(), card()) :: t()
+  def open_thread(%Context{} = ctx, %__MODULE__{} = t, %{kind: kind, id: id, title: title}, card)
+      when (kind == "daily" and id == "daily") or
+             (kind == "workspace" and is_binary(id) and id not in ["", "daily"]) do
+    key = {:canvas, id}
+
+    if Map.has_key?(t.frames, key) do
+      t
+    else
+      mint = &TinctureAuth.mint_frame_credential(&1, &2, &3, &4, &5, id)
+
+      frame = %{
+        canvas_frame(ctx, key, card, "live", mint)
+        | thread: %{"kind" => kind, "id" => id, "title" => title}
+      }
+
+      settle(ctx, t |> hold(frame) |> remember_mint(frame))
+    end
+  end
+
+  @doc """
   Open the hidden, inert validation frame of canvas `canvas_id` for
   `card`, the candidate version, under the credential `mint` makes,
   unless one is held under its key. It is never visible, and visibility
@@ -872,6 +959,51 @@ defmodule Prism.Frames do
     if Enum.any?(arrangement, &(&1.id == canvas_id)),
       do: arrange(ctx, %{t | canvas: canvas_id}, arrangement, cards, t.posture),
       else: t
+  end
+
+  @doc """
+  Show the canvas of the thread `subject` (`daily` or a workspace
+  thread's id) in `posture`: it becomes the visible canvas, the apps its
+  `arrangement` (`Prima.Layout.thread_arrangement/0`) places in that
+  posture are held under the subject (`arrange/5`'s rules for one
+  canvas's apps), and every other thread's canvas and its apps are hidden
+  — frozen, apps with a background grant excepted. The canvas frame
+  itself is opened by `open_thread/4`. Showing a subject again with a
+  changed arrangement places its apps anew, keeping each held one's
+  frame.
+  """
+  @spec show_thread(
+          Context.t(),
+          t(),
+          String.t(),
+          Prima.Layout.thread_arrangement(),
+          [card()],
+          Prima.Layout.posture_name()
+        ) :: t()
+  def show_thread(%Context{} = ctx, %__MODULE__{} = t, subject, arrangement, cards, posture)
+      when is_binary(subject) and posture in ["desk", "hand"] do
+    apps =
+      case arrangement do
+        %{postures: %{^posture => %{apps: apps}}} -> apps
+        %{postures: %{}} -> []
+      end
+
+    t = %{t | canvas: subject, posture: posture}
+    settle(ctx, arrange_canvas(ctx, t, %{id: subject, apps: apps}, cards))
+  end
+
+  @doc """
+  Discard every frame of the thread `subject`: its canvas, a validation
+  trial of it and its apps, each credential revoked, then settle
+  visibility. Another thread's frames are left as they are.
+  """
+  @spec discard_thread(Context.t(), t(), String.t()) :: t()
+  def discard_thread(%Context{} = ctx, %__MODULE__{} = t, subject) when is_binary(subject) do
+    t
+    |> list()
+    |> Enum.filter(&(canvas_of(&1.key) == subject))
+    |> Enum.reduce(t, &drop(ctx, &2, &1.key))
+    |> then(&settle(ctx, &1))
   end
 
   defp keep_canvas(canvas, arrangement) do
@@ -1055,6 +1187,76 @@ defmodule Prism.Frames do
   end
 
   @doc """
+  The shell's decision on a `show` from `frame`, a live frame this value
+  attributed a message to, for `file_id`, a file item's id, `<post
+  id>/<stored name>`: `{:picture, file}` for a picture of a type the chat
+  shows in place, which opens in the shell's large view, `{:download,
+  file}` for any other file. The frame's binding is read from its
+  credential's row under the person's context
+  (`Sanctum.TinctureAuth.frame_binding/2`), and the file must be one of a
+  post naming a card that thread reaches: a workspace thread's own card,
+  or for the daily thread a card of any daily thread of the athanor
+  (`Arca.Cards`). Refused `:unbound` from a frame bound to no thread,
+  `:not_found` for a file of no such post or of a card of another thread,
+  and as the binding refuses a credential that no longer stands.
+  """
+  @spec show_file(Context.t(), frame(), String.t()) :: {:ok, showing()} | {:error, term()}
+  def show_file(%Context{} = ctx, %{credential_id: credential_id}, file_id)
+      when is_binary(credential_id) and is_binary(file_id) do
+    actor = Context.actor(ctx)
+
+    with {:ok, %{thread: thread}} <- TinctureAuth.frame_binding(ctx, credential_id),
+         :ok <- if(is_nil(thread), do: {:error, :unbound}, else: :ok),
+         [post_id, stored_name] <- String.split(file_id, "/", parts: 2),
+         {:ok, %{card_id: card_id} = post} when is_binary(card_id) <-
+           Arca.ThreadStorage.get_message(actor, post_id),
+         {:ok, file} <- card_file(post, stored_name),
+         {:ok, card} <- Arca.ThreadStorage.get_message(actor, card_id),
+         {:ok, card_thread} <- Arca.ThreadStorage.get(actor, card.thread_id),
+         true <- reaches?(thread, card_thread) do
+      {:ok, {if(picture?(file.media_type), do: :picture, else: :download), file}}
+    else
+      {:error, reason} when reason != :not_found -> {:error, reason}
+      _no_such_file -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Whether `media_type` is a picture the chat shows in place and a
+  thread's canvas opens in the shell's large view: a type the attachment
+  address serves as itself (`PrismWeb.AttachmentController`). An SVG is
+  never one, since it runs script.
+  """
+  @spec picture?(term()) :: boolean()
+  def picture?(media_type), do: media_type in @picture_types
+
+  # A file on a card, as `Arca.Cards` reads one: a post naming the card,
+  # one of whose files is stored under `stored_name`.
+  defp card_file(%{addressee: nil, card_rev: nil} = post, stored_name) do
+    case Enum.find(Aqua.attachment_refs(post), &match?(%{"stored_name" => ^stored_name}, &1)) do
+      nil ->
+        {:error, :not_found}
+
+      ref ->
+        {:ok,
+         %{
+           post: post.id,
+           stored_name: stored_name,
+           name: ref["filename"],
+           media_type: ref["media_type"],
+           size: ref["size"],
+           at: post.inserted_at
+         }}
+    end
+  end
+
+  defp card_file(_request_or_card_row, _stored_name), do: {:error, :not_found}
+
+  defp reaches?("daily", %{kind: kind}), do: kind == "daily"
+  defp reaches?(thread_id, %{kind: "workspace", id: id}), do: id == thread_id
+  defp reaches?(_thread, _card_thread), do: false
+
+  @doc """
   The release digest of the exact version the card lists: what the frame
   and asset credentials bind as the version's digest.
   """
@@ -1178,7 +1380,8 @@ defmodule Prism.Frames do
       desktop: nil,
       chrome: nil,
       asset: nil,
-      subject: nil
+      subject: nil,
+      thread: nil
     }
   end
 

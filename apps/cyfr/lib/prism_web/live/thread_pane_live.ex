@@ -2895,11 +2895,6 @@ defmodule PrismWeb.ThreadPaneLive do
     """
   end
 
-  # The picture types the attachment address serves as themselves
-  # (`PrismWeb.AttachmentController`); an SVG is never one, since it runs
-  # script. A file that is not stored, or another type, is a chip.
-  @picture_types ~w(image/png image/jpeg image/gif image/webp)
-
   # The large view opens over the page with the focus on its Close, and
   # gives the focus back to the picture when it closes.
   defp open_large(large) do
@@ -2910,8 +2905,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp close_large(large), do: JS.add_class("hidden", to: "##{large}") |> JS.pop_focus()
 
+  # A file that is not stored, or of a type that is no picture, is a chip.
   defp picture?(a, href),
-    do: href != nil and is_binary(a["stored_name"]) and a["media_type"] in @picture_types
+    do: href != nil and is_binary(a["stored_name"]) and Prism.Frames.picture?(a["media_type"])
 
   # A link is drawn only as an http or https address with a host: anything
   # else (`javascript:`, `data:`) is not a link a post may carry. Its title
