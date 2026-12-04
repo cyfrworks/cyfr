@@ -177,6 +177,17 @@ defmodule Prism.Frames do
           | {:window, Prima.Layout.geometry()}
           | {:tile, Prima.Layout.side(), pos_integer()}
 
+  @typedoc """
+  The apps placed over one canvas: its `id`, a layout canvas's id or a
+  thread's subject, and its `apps` in one posture. A layout's arranged
+  canvas (`Prima.Layout.arranged/0`) is one; its other keys are not read.
+  """
+  @type apps_over :: %{
+          required(:id) => String.t(),
+          required(:apps) => [Prima.Layout.app()],
+          optional(atom()) => term()
+        }
+
   @typedoc "Where a frame sits."
   @type placement :: :canvas | :validation | app_placement()
 
@@ -481,13 +492,14 @@ defmodule Prism.Frames do
   def resolve(_ref, _cards), do: nil
 
   @doc """
-  The frames the layout places over the canvas `arranged` (one canvas of
-  `Compendium.layout/2`'s arrangement) in `posture`, each with its key,
-  its placement, its stack, whether it is minimised and the card it
-  opens: every app whose tincture is installed, in the layout's order. In
-  the hand every app is `:full`.
+  The frames placed over the canvas `arranged` in `posture` (one canvas of
+  `Compendium.layout/2`'s arrangement, or a thread's subject with the apps
+  of its arrangement), each with its key, its placement, its stack,
+  whether it is minimised and the card it opens: every app whose tincture
+  is installed, in the arrangement's order. In the hand every app is
+  `:full`.
   """
-  @spec placements(Prima.Layout.arranged(), [card()], Prima.Layout.posture_name()) :: [
+  @spec placements(apps_over(), [card()], Prima.Layout.posture_name()) :: [
           {key(), app_placement(), non_neg_integer(), boolean(), card()}
         ]
   def placements(%{id: canvas_id, apps: apps}, cards, posture) do

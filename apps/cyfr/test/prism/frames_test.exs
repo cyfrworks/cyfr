@@ -580,13 +580,7 @@ defmodule Prism.FramesTest do
     setup tags do
       Cyfr.Test.Sandbox.setup!(tags)
 
-      {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
-      own = Sanctum.Test.People.athanor!(user)
-      issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
-      {:ok, session} = Sanctum.TestContext.create_session(issuer)
-
-      {:ok, source} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      source = person!(Sanctum.TestContext.local())
 
       cards = [
         installed!(source, "board", %{"entry" => "index.html", "canvas" => @board}),
@@ -742,6 +736,67 @@ defmodule Prism.FramesTest do
       assert %{state: :live} = main = Frames.get(t, {:canvas, "main"})
       assert Frames.show_file(source, main, "#{moon_post}/s-moon.png") == {:error, :unbound}
     end
+
+    test "a show refuses a file of a post that names no card, and finds no file of another athanor's card, a daily one included",
+         %{source: source, actor: actor, board: board, moon: moon} do
+      loose = posted!(actor, moon, nil, [{"loose.png", "image/png"}])
+
+      other =
+        Sanctum.Context.actor(
+          person!(%{
+            Sanctum.TestContext.local()
+            | user_id: "local|local|d1other",
+              namespace: "d1other"
+          })
+        )
+
+      theirs = filed!(other, workspace!(other, "Their report"), [{"theirs.png", "image/png"}])
+      {:ok, their_day} = Arca.ThreadStorage.daily(other, Date.utc_today())
+      their_daily = filed!(other, their_day, [{"their-day.png", "image/png"}])
+
+      t = shown(source, Frames.new(), thread(moon), board)
+      frame = Frames.get(t, {:canvas, moon.id})
+
+      assert Frames.show_file(source, frame, "#{loose}/s-loose.png") == {:error, :not_found}
+      assert Frames.show_file(source, frame, "#{theirs}/s-theirs.png") == {:error, :not_found}
+
+      # The daily canvas reaches a card of any daily thread, of its own
+      # athanor alone.
+      t = shown(source, t, @daily, board)
+      daily = Frames.get(t, {:canvas, "daily"})
+
+      assert Frames.show_file(source, daily, "#{their_daily}/s-their-day.png") ==
+               {:error, :not_found}
+    end
+
+    test "discarding a thread revokes its validation trial's credential with its canvas's and its apps'",
+         %{source: source, actor: actor, cards: cards, board: board, moon: moon} do
+      t =
+        Frames.new()
+        |> then(&Frames.show_thread(source, &1, moon.id, arranged(["notes"]), cards, "desk"))
+        |> then(&Frames.open_thread(source, &1, thread(moon), board))
+        |> then(
+          &Frames.open_validation(
+            source,
+            &1,
+            moon.id,
+            board,
+            fn ctx, ref, digest, revision, frame_id ->
+              TinctureAuth.mint_validation_credential(ctx, ref, digest, revision, frame_id)
+            end
+          )
+        )
+
+      keys = [{:canvas, moon.id}, {:validation, moon.id}, {:app, moon.id, "t:local.notes"}]
+      ids = for key <- keys, do: Frames.get(t, key).credential_id
+
+      for id <- ids, do: assert({:ok, %{state: "active"}} = Arca.FrameCredentials.get(actor, id))
+
+      t = Frames.discard_thread(source, t, moon.id)
+
+      for key <- keys, do: assert(Frames.get(t, key) == nil)
+      for id <- ids, do: assert({:ok, %{state: "revoked"}} = Arca.FrameCredentials.get(actor, id))
+    end
   end
 
   # ---- the store's fixtures -----------------------------------------------------
@@ -857,6 +912,20 @@ defmodule Prism.FramesTest do
     workspace
   end
 
+  # A person's session in an athanor of their own, established as the
+  # shell's is.
+  defp person!(ctx) do
+    {person, user} = Sanctum.TestContext.person!(ctx)
+    own = Sanctum.Test.People.athanor!(user)
+    issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
+    {:ok, session} = Sanctum.TestContext.create_session(issuer)
+
+    {:ok, source} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
+    source
+  end
+
   # A card Aqua writes in `thread`, under a turn that then ends, and a
   # post of Aqua's naming it with `files`, each `{name, type}` stored as
   # `s-<name>`. Answers the post's id.
@@ -877,6 +946,12 @@ defmodule Prism.FramesTest do
         fence: turn.fence
       })
 
+    posted!(actor, thread, card, files)
+  end
+
+  # A post of Aqua's in `thread` naming the card `card` (none for nil) with
+  # `files`, each `{name, type}` stored as `s-<name>`. Answers its id.
+  defp posted!(actor, thread, card, files) do
     attachments =
       for {name, type} <- files do
         %{"filename" => name, "stored_name" => "s-" <> name, "media_type" => type, "size" => 1}
