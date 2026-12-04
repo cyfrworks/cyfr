@@ -6,7 +6,7 @@ This document outlines CYFR's architecture in the present tense of its end state
 
 ### 1.1 What CYFR is for
 
-CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation, admitted by one gate under a consent for that action and those resources, carries an action out. No model sees a credential.
+CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation, admitted by one gate under a consent for exactly that action and those resources, carries an action out. No model sees a credential.
 
 ### 1.2 Principles
 
@@ -261,7 +261,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ### 6.9 Backup, runtime and budgets
 
-- A machine is ordinary, one CYFR on image `cyfr`, or hosting, many on `cyfr-enterprise`, as `.env`'s `CYFR_ENTERPRISE` says from set-up.
+- A machine is ordinary, one CYFR on image `cyfr`, or hosting, many on `cyfr-enterprise`, as `.env`'s `CYFR_ENTERPRISE` says.
 - Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. Each refuses while a lease outside the stack stands, whatever its release.
 - A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A CYFR closes apart from its neighbours (`Cyfr.Instances.close/3`): failing before storing its wake time, it serves on unless the machine stops; after, its opening ends.
@@ -275,7 +275,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 Prism is one screen in two layers: the canvas and the other tinctures, in frames, and CYFR's own code drawn over them, the system layer.
 
 - **The system layer** is the one place the screen presents a consent, on Sanctum's preview, and draws every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks for the person runs as the person, on the preview of that call, once they approve.
+- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks for the person runs as the person, on the preview of exactly that call, once they approve.
 - **A public tincture** runs under its own profile, never a viewer's session.
 - **The layout** is the person's, stored by Arca, and changes only through the gate's `layout` operation, whoever arranges the screen.
 
