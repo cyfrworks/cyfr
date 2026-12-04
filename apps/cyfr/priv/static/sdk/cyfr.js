@@ -41,14 +41,19 @@
     "prefs",
     "ask",
     "settings",
-    "request"
+    "request",
+    "show",
+    "card"
   ]);
-  var CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings"]);
-  var PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request"]);
+  var CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings", "show", "card"]);
+  var PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show"]);
   var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
   var PRESS_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
   var PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cancelled"]);
+  var CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
+  var CARD_SET_FIELDS = Object.freeze(["title", "text", "params"]);
+  var THREAD_KINDS = Object.freeze(["daily", "workspace"]);
   var CANCEL_REASONS = Object.freeze(["too_soon"]);
   var REQUEST_OUTCOMES = Object.freeze(["approved", "refused", "cancelled"]);
   var REQUEST_CANCEL_REASONS = Object.freeze(["too_soon", "busy", "expired", "dismissed"]);
@@ -64,6 +69,7 @@
   }
   var FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/;
   var ENTRY_REF = /^(r|t):\S+$/;
+  var MAX_TITLE = 120;
   var DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/;
   var SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
   var OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/;
@@ -111,6 +117,21 @@
   var isPressValue = (value) => isBoundedText(value, MAX_PRESS_VALUE);
   var isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL;
   var isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null;
+  var isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id);
+  var isAct = (entry) => {
+    if (!isObject(entry) || !isItemId(entry.card)) return false;
+    switch (entry.act) {
+      case "answer":
+        return sameKeys(entry, ["card", "act", "press"]) && isPressValue(entry.press);
+      case "dismiss":
+        return sameKeys(entry, ["card", "act"]);
+      case "change":
+        return sameKeys(entry, ["card", "act", "set"]) && isObject(entry.set) && Object.keys(entry.set).length > 0 && only(entry.set, CARD_SET_FIELDS);
+      default:
+        return false;
+    }
+  };
+  var isActs = (acts) => Array.isArray(acts) && acts.length > 0 && acts.every(isAct) && new Set(acts.map(({ card }) => card)).size === acts.length;
   var isRequest = (operation, args) => operation === GRANT_OPERATION ? isGrantArgs(args) : typeof operation === "string" && OPERATION.test(operation) && isObject(args);
   var isSubject = (subject) => isObject(subject) && sameKeys(subject, ["kind", "id"]) && SUBJECT_KINDS.includes(subject.kind) && typeof subject.id === "string" && SUBJECT_ID.test(subject.id);
   function isFrameId(id) {
@@ -239,14 +260,16 @@
     "prefs",
     "requested",
     "decided",
-    "subject"
+    "subject",
+    "card"
   ]);
   var TOLD_VERBS = Object.freeze(["posture", "covered", "installed", "state"]);
   var ANSWER_OF = Object.freeze({
     open: Object.freeze(["opened"]),
     press: Object.freeze(["pressed", "requested", "decided"]),
     prefs: Object.freeze(["prefs"]),
-    request: Object.freeze(["requested", "decided"])
+    request: Object.freeze(["requested", "decided"]),
+    card: Object.freeze(["card"])
   });
   var ANSWER_VERBS = Object.freeze([...new Set(Object.values(ANSWER_OF).flat())]);
   var APP_ANSWERS = Object.freeze([.../* @__PURE__ */ new Set([...ANSWER_OF.open, ...ANSWER_OF.request])]);
@@ -274,10 +297,13 @@
   var isAppearance = (appearance) => isObject(appearance) && sameKeys(appearance, ["mode", "accent", "locale", "time_zone", "safe_areas"]) && APPEARANCE_MODES.includes(appearance.mode) && typeof appearance.accent === "string" && ACCENT.test(appearance.accent) && typeof appearance.locale === "string" && appearance.locale.length <= 64 && LOCALE.test(appearance.locale) && typeof appearance.time_zone === "string" && TIME_ZONE.test(appearance.time_zone) && isSafeAreas(appearance.safe_areas);
   var isPerson = (person) => isObject(person) && sameKeys(person, ["name"]) && (person.name === null || isBoundedText(person.name, MAX_PERSON_NAME));
   var CANVAS_KEYS = ["mode", "data_path", "streams", "prefs", "appearance", "person"];
+  var isThread = (thread) => isObject(thread) && sameKeys(thread, ["kind", "id", "title"]) && THREAD_KINDS.includes(thread.kind) && isItemId(thread.id) && isBoundedText(thread.title, MAX_TITLE);
   function canvasError(block, frame) {
-    if (!isObject(block) || !sameKeys(block, CANVAS_KEYS)) {
-      return "a canvas is exactly mode, data_path, streams, prefs, appearance and person";
+    const keys = isObject(block) && "thread" in block ? [...CANVAS_KEYS, "thread"] : CANVAS_KEYS;
+    if (!isObject(block) || !sameKeys(block, keys)) {
+      return "a canvas is exactly mode, data_path, streams, prefs, appearance and person, and perhaps a thread";
     }
+    if ("thread" in block && !isThread(block.thread)) return "a canvas's thread is exactly a kind, an id and a title";
     if (!MODES.includes(block.mode)) return "a canvas's mode is live or validation";
     if (block.data_path !== dataPath(frame)) return "a canvas's data path is its frame's";
     if (!isStreams(block.streams)) {
@@ -304,6 +330,11 @@
   function prefsAnswerError(args) {
     const keys = withReason(args, ["call", "outcome", "document", "revision"]);
     return sameKeys(args, keys) && isCall(args.call) && isObject(args.document) && isRevision(args.revision) && isOutcome(args, PREFS_OUTCOMES) ? null : "prefs is exactly a call, an outcome, a document and its revision, with a reason when refused or cancelled too soon";
+  }
+  function cardAnswerError(args) {
+    const refused = args.outcome === "refused";
+    const keys = refused ? ["call", "outcome", "reason", "at"] : ["call", "outcome"];
+    return sameKeys(args, keys) && isCall(args.call) && CARD_OUTCOMES.includes(args.outcome) && (!refused || typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason) && Number.isInteger(args.at) && args.at >= 0) ? null : "card is exactly a call and its outcome, with a reason and the entry refused exactly when refused";
   }
   function decidedError(args) {
     return sameKeys(args, withReason(args, ["call", "outcome"])) && isCall(args.call) && isOutcome(args, REQUEST_OUTCOMES, REQUEST_CANCEL_REASONS) ? null : "decided is exactly a call and its outcome, with a reason when refused and perhaps when cancelled";
@@ -332,6 +363,8 @@
         return decidedError(args);
       case "subject":
         return isSubject(args) ? null : "subject is exactly a kind and an id";
+      case "card":
+        return cardAnswerError(args);
       default:
         return "unknown verb";
     }
@@ -406,6 +439,7 @@
     let nextSubscription = 1;
     let desktop = null;
     let subject = null;
+    let thread = null;
     let nextCall = 1;
     const calls = /* @__PURE__ */ new Map();
     let settle;
@@ -456,13 +490,14 @@
         if (kind !== null) return;
         canvas = { streams: new Set(args.streams.map(pairKey)) };
         desktop = { prefs: args.prefs, appearance: args.appearance, person: args.person };
+        if (args.thread) thread = Object.freeze({ kind: args.thread.kind, id: args.thread.id, title: args.thread.title });
         known("canvas");
         return tellDesktop();
       }
       if (told2 === "requested") return asked(args.call, args.request);
       if (told2 === "decided" || told2 === "opened") return answered(told2, args.call, answerOf(args));
       if (kind !== "canvas") return;
-      if (told2 === "pressed") return answered(told2, args.call, answerOf(args));
+      if (told2 === "pressed" || told2 === "card") return answered(told2, args.call, answerOf(args));
       if (told2 === "prefs") {
         const settle2 = take(told2, args.call);
         if (!settle2) return;
@@ -489,6 +524,7 @@
     function answerOf(args) {
       const answer = { outcome: args.outcome };
       if ("reason" in args) answer.reason = args.reason;
+      if ("at" in args) answer.at = args.at;
       if ("document" in args) Object.assign(answer, { document: args.document, revision: args.revision });
       return Object.freeze(answer);
     }
@@ -561,6 +597,7 @@
       if (kind === "canvas" ? name === "ready" && failure === "load" : CANVAS_VERBS.includes(name)) {
         if (name === "press" && "control" in args) answered("pressed", args.call, CANCELLED);
         if (name === "prefs") answered("prefs", args.call, CANCELLED);
+        if (name === "card") answered("card", args.call, CANCELLED);
         return;
       }
       post(name, args);
@@ -875,6 +912,15 @@
         return desktopValue();
       },
       /**
+       * On a canvas, the thread it draws: `{kind, id, title}`, `kind` being
+       * `daily` or `workspace` and `id` the workspace thread's, or `daily`.
+       * Null until the canvas's open arrives, and on a frame bound to no
+       * thread.
+       */
+      get thread() {
+        return thread;
+      },
+      /**
        * On a tincture opened on a subject, that subject, `{kind, id}`, or null;
        * a tincture opened again on another hears it through `cyfr.on("subject")`.
        */
@@ -1061,6 +1107,40 @@
         let heard2;
         const requested = new Promise((resolve) => heard2 = resolve);
         return requestHandle(awaitAnswer("request", { operation, args }, heard2), requested);
+      },
+      /**
+       * On a canvas, show a file of a card of the thread it draws, by the
+       * file item's id: CYFR opens it in its own large view, or downloads it.
+       * Only for an input of the person's; it answers nothing.
+       */
+      show(file) {
+        verb("show", { file });
+      },
+      /**
+       * On a canvas, act on cards of the thread it draws: `acts`, a list of
+       * one or more entries, each one act on one card, no card named twice:
+       * `{card, act: "answer", press}`, `press` a choice's value the card's
+       * stream publishes; `{card, act: "dismiss"}`; or `{card, act: "change",
+       * set}`, `set` holding one or more of `title`, `text` and `params`, each
+       * the field's new value whole. The list has no count. It needs no input
+       * of the person's: the canvas sends when it decides, while it is shown.
+       * Every act is written, or none is. Answers `{outcome: "accepted"}`,
+       * every act standing on its card; `{outcome: "refused", reason, at}`,
+       * the refusal's class and the index of the entry refused, nothing
+       * written; `{outcome: "cancelled"}`, not run since the canvas was not
+       * shown live; or, when no answer came within half a minute,
+       * `{outcome: "refused", reason: "uncertain"}`, with no `at`: the acts
+       * may have been written, and the canvas's stream says what stands.
+       * Nothing is tried again. A list outside these shapes rejects
+       * `invalid_argument` and sends nothing.
+       * @returns {Promise<{outcome: string, reason?: string, at?: number}>}
+       */
+      card(acts) {
+        if (!isActs(acts)) {
+          return invalid("acts are one or more answers with a press, dismissals or changes with a set, each card named once");
+        }
+        if (!framed) return Promise.resolve(CANCELLED);
+        return awaitAnswer("card", { acts });
       },
       /**
        * On a canvas, ask the person to grant an entry: its reference, e.g.

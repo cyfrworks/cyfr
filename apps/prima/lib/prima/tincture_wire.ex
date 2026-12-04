@@ -153,13 +153,27 @@ defmodule Prima.TinctureWire do
       what runs are the shell's: the frame performs nothing;
     * `failed` — the page failed: `args.stage`, `load` or `runtime`
       (`stages/0`);
+    * `show` — show a file of a card of the thread the canvas draws:
+      `args.file`, the file item's id (`subject_id?/1`), and nothing else.
+      It is answered nothing;
+    * `card` — act on cards of the thread the canvas draws: `args.acts`, a
+      list of one or more entries, each one act on one card, no card named
+      twice, and `args.call`, the number its answer, `card`
+      (`card_answer/4`), carries back. An entry is exactly `card`, the
+      card's id (`subject_id?/1`), and `act` with that act's fields:
+      `answer` with `press`, a value the card's stream publishes
+      (`press_value?/1`); `dismiss` with nothing more; or `change` with
+      `set`, one or more of `card_set_fields/0` and nothing else, each the
+      field's new value whole. The list has no count: what bounds it is
+      the shell's socket. What each value may hold, and whether the act
+      stands, are the shell's;
     * `ready`, `close` — no arguments.
 
   No verb places, sizes or raises a frame: which frame is shown is the
   shell's and the person's. Which verbs the shell acts on is the shell's,
-  by the frame's kind: `press`, `failed`, `grant`, `prefs`, `ask` and
-  `settings` only from a canvas (`canvas_verbs/0`), and `request` from
-  any frame.
+  by the frame's kind: `press`, `failed`, `grant`, `prefs`, `ask`,
+  `settings`, `show` and `card` only from a canvas (`canvas_verbs/0`), and
+  `request` from any frame.
 
   The shell answers a frame's `request`, and a canvas's press of a
   control whose operation the person approves first, over the frame's
@@ -205,26 +219,36 @@ defmodule Prima.TinctureWire do
   `time_zone` (`time_zone?/1`) and `safe_areas` (exactly `top`, `right`,
   `bottom` and `left`, whole CSS pixels to `max_safe_area/0`), and
   `person`, exactly `name`, the person's display name of 1 to
-  `max_person_name/0` code points or null, never an identifier. Prism
+  `max_person_name/0` code points or null, never an identifier; and, for a
+  frame bound to a thread, `thread`, exactly `kind` (`thread_kinds/0`),
+  `id` (`subject_id?/1`) and `title`, 1 to 120 code points with no control
+  character. Prism
   builds `streams` from the stored declaration of the version it serves,
-  never from anything a frame or a page sends. The
+  and `thread` from the frame's credential, never from anything a frame or
+  a page sends. The
   shell's later messages to a canvas over its port (`canvas`, `posture`,
-  `covered`, `installed`, `state`, `pressed` and `prefs`) are JavaScript
+  `covered`, `installed`, `state`, `pressed`, `prefs` and `card`) are JavaScript
   on both ends; `pressed` answers a control's press, exactly `control`,
   the press's `call` and `outcome` (`press_outcomes/0`), with `reason`, a
   refusal's class (`Prima.Refusal.classes/0`), exactly when refused;
   `prefs` answers a `prefs` write, exactly its `call`, `outcome`
   (`prefs_outcomes/0`), `document` and `revision` (the stored document as
-  the shell now holds it), with `reason` exactly when refused. Either,
+  the shell now holds it), with `reason` exactly when refused; `card`
+  answers a `card` send, exactly its `call` and `outcome`
+  (`card_outcomes/0`), with `reason`, a refusal's class, and `at`, the
+  index of the entry refused, exactly when refused. A press or a write,
   `cancelled`, may name `too_soon` (`cancel_reasons/0`): the shell's end
   of the port forwards a canvas's verb for the person only while the
   shell's page holds activation that no input in its chrome and no
   earlier verb has spent, and drops one sent within the activation's
-  lifespan of the last spend at once, never holding it. A frame
-  numbers its presses of a control and its writes upward, one count for
-  both, and the shell's end of its port drops one numbered no higher than
-  the last, unanswered; the frame matches each answer to the call it is
-  still waiting on by `call` and the answer's verb, never by order, and an
+  lifespan of the last spend at once, never holding it. A `card` needs no
+  input of the person's and spends none: the shell's end of the port
+  forwards it from the shown, live canvas, and answers one it drops
+  `cancelled`, never naming a reason. A frame numbers its presses of a
+  control, its writes and its sends upward, one count for all, and the
+  shell's end of its port drops one numbered no higher than the last,
+  unanswered; the frame matches each answer to the call it is still
+  waiting on by `call` and the answer's verb, never by order, and an
   answer to no such call moves nothing;
   `installed` names at most `max_installed/0` tinctures, each exactly the
   keys `installed_keys/0`: its `ref`, a tincture reference; its `name`, 1
@@ -259,8 +283,8 @@ defmodule Prima.TinctureWire do
   @idle_ms 60_000
   @close_codes %{unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000, closing: 1001}
 
-  @verbs ~w(open close title ready credential press failed grant prefs ask settings request)a
-  @canvas_verbs ~w(press failed grant prefs ask settings)a
+  @verbs ~w(open close title ready credential press failed grant prefs ask settings request show card)a
+  @canvas_verbs ~w(press failed grant prefs ask settings show card)a
   @stages ~w(load runtime)
 
   @refusal_event "refusal"
@@ -283,6 +307,9 @@ defmodule Prima.TinctureWire do
   @open_outcomes ~w(opened refused cancelled)
   @press_outcomes ~w(accepted refused cancelled)
   @prefs_outcomes ~w(saved stale refused cancelled)
+  @card_outcomes ~w(accepted refused cancelled)
+  @card_set_fields ~w(title text params)
+  @thread_kinds ~w(daily workspace)
   @cancel_reasons ~w(too_soon)
   @request_outcomes ~w(approved refused cancelled)
   @request_cancel_reasons ~w(too_soon busy expired dismissed)
@@ -335,6 +362,8 @@ defmodule Prima.TinctureWire do
           | :ask
           | :settings
           | :request
+          | :show
+          | :card
 
   @typedoc "The public tincture a request names in place of a bearer."
   @type public_identity :: %{athanor: String.t(), publisher: String.t(), name: String.t()}
@@ -393,8 +422,8 @@ defmodule Prima.TinctureWire do
 
   @doc """
   The shell verbs the shell takes from a canvas alone, `press`, `failed`,
-  `grant`, `prefs`, `ask` and `settings`: from any other frame it drops
-  them.
+  `grant`, `prefs`, `ask`, `settings`, `show` and `card`: from any other
+  frame it drops them.
   """
   @spec canvas_verbs() :: [verb()]
   def canvas_verbs, do: @canvas_verbs
@@ -503,6 +532,24 @@ defmodule Prima.TinctureWire do
   """
   @spec prefs_outcomes() :: [String.t()]
   def prefs_outcomes, do: @prefs_outcomes
+
+  @doc """
+  What a canvas's `card` send comes to, as `card` tells the canvas: every
+  act written (`accepted`), refused with nothing written (`refused`, with
+  the refusal's class and the index of the entry refused), or not run,
+  since the canvas was not shown live or its socket was down
+  (`cancelled`, naming no reason).
+  """
+  @spec card_outcomes() :: [String.t()]
+  def card_outcomes, do: @card_outcomes
+
+  @doc "The fields a `card` change sets: one or more of them, each whole."
+  @spec card_set_fields() :: [String.t()]
+  def card_set_fields, do: @card_set_fields
+
+  @doc "The kinds of thread a canvas frame is bound to: the daily thread or a workspace thread."
+  @spec thread_kinds() :: [String.t()]
+  def thread_kinds, do: @thread_kinds
 
   @doc """
   Why a press or a write was cancelled, when its answer says: `too_soon`,
@@ -1035,7 +1082,8 @@ defmodule Prima.TinctureWire do
   `credential` and `canvas`, which holds exactly `mode`, the frame's own
   `data_path`, `streams`, each stream exactly `name` and `subject`, and
   the desktop's `prefs`, `appearance` and `person` from `desktop`
-  (string-keyed, as the module doc spells them).
+  (string-keyed, as the module doc spells them), with its `thread` when
+  `desktop` carries one.
 
   Every argument is CYFR's own, so one outside the wire raises an
   `ArgumentError` whose sentence names no value, since the credential is
@@ -1043,8 +1091,8 @@ defmodule Prima.TinctureWire do
   one of `canvas_modes/0`, a frame id outside `frame_id?/1`, streams
   that are not a list of at most `max_canvas_streams/0` distinct
   `%{"name", "subject"}` objects, each a stream name and a string or nil,
-  or a `desktop` whose `prefs`, `appearance` or `person` is not the
-  wire's.
+  or a `desktop` whose `prefs`, `appearance`, `person` or `thread` is not
+  the wire's.
   """
   @spec canvas_handshake(String.t(), String.t(), String.t(), [map()], map()) :: map()
   def canvas_handshake(frame_id, credential, mode, streams, desktop) do
@@ -1062,6 +1110,8 @@ defmodule Prima.TinctureWire do
             "each exactly a stream name and a subject"
         )
 
+    {thread, desktop} = if is_map(desktop), do: Map.pop(desktop, "thread"), else: {nil, desktop}
+
     case desktop do
       %{"prefs" => prefs, "appearance" => appearance, "person" => person}
       when map_size(desktop) == 3 ->
@@ -1078,20 +1128,26 @@ defmodule Prima.TinctureWire do
         unless person?(person),
           do: raise(ArgumentError, "a canvas's person is exactly a name, or none")
 
+        unless is_nil(thread) or thread?(thread),
+          do: raise(ArgumentError, "a canvas's thread is exactly a kind, an id and a title")
+
+        canvas = %{
+          "mode" => mode,
+          "data_path" => data_path(frame_id),
+          "streams" => streams,
+          "prefs" => prefs,
+          "appearance" => appearance,
+          "person" => person
+        }
+
         %{
           "credential" => credential,
-          "canvas" => %{
-            "mode" => mode,
-            "data_path" => data_path(frame_id),
-            "streams" => streams,
-            "prefs" => prefs,
-            "appearance" => appearance,
-            "person" => person
-          }
+          "canvas" => if(thread, do: Map.put(canvas, "thread", thread), else: canvas)
         }
 
       _other ->
-        raise ArgumentError, "a canvas's handshake carries exactly prefs, appearance and person"
+        raise ArgumentError,
+              "a canvas's handshake carries exactly prefs, appearance and person, and perhaps a thread"
     end
   end
 
@@ -1154,6 +1210,36 @@ defmodule Prima.TinctureWire do
 
     %{"call" => call, "outcome" => outcome, "document" => document, "revision" => revision}
     |> answered(outcome, reason, @prefs_outcomes)
+  end
+
+  @doc """
+  The `card` answer's arguments: send `call` came to `outcome`, with the
+  refusal's class `reason` and the index `at` of the entry refused exactly
+  when refused. A value outside the wire raises.
+  """
+  @spec card_answer(pos_integer(), String.t(), String.t() | nil, non_neg_integer() | nil) ::
+          map()
+  def card_answer(call, outcome, reason \\ nil, at \\ nil) do
+    unless call?(call), do: raise(ArgumentError, "a card answer names the send's call")
+    args = %{"call" => call, "outcome" => outcome}
+    classes = Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
+
+    cond do
+      outcome not in @card_outcomes ->
+        raise ArgumentError, "an outcome is one of #{Enum.join(@card_outcomes, ", ")}"
+
+      outcome == "refused" and reason in classes and is_integer(at) and at >= 0 ->
+        Map.merge(args, %{"reason" => reason, "at" => at})
+
+      outcome == "refused" ->
+        raise ArgumentError, "a refused send names its refusal's class and the entry refused"
+
+      is_nil(reason) and is_nil(at) ->
+        args
+
+      true ->
+        raise ArgumentError, "only a refused send names a reason and an entry"
+    end
   end
 
   @doc """
@@ -1258,6 +1344,12 @@ defmodule Prima.TinctureWire do
     do: bounded_text?(name, @max_person_name)
 
   defp person?(_person), do: false
+
+  defp thread?(%{"kind" => kind, "id" => id, "title" => title} = thread)
+       when map_size(thread) == 3,
+       do: kind in @thread_kinds and subject_id?(id) and bounded_text?(title, @max_title)
+
+  defp thread?(_thread), do: false
 
   # Text of 1 to `max` code points with no control character.
   defp bounded_text?(text, max) do
@@ -1448,6 +1540,16 @@ defmodule Prima.TinctureWire do
     if grant_args?(args), do: {:ok, args}, else: {:error, "grant names an entry's reference"}
   end
 
+  defp shell_args(:show, args) do
+    if show_args?(args), do: {:ok, args}, else: {:error, "show names exactly a file by its id"}
+  end
+
+  defp shell_args(:card, args) do
+    if card_args?(args),
+      do: {:ok, args},
+      else: {:error, "card carries its acts, one or more on cards each named once, and its call"}
+  end
+
   defp shell_args(:failed, %{"stage" => stage} = args)
        when map_size(args) == 1 and stage in @stages,
        do: {:ok, args}
@@ -1457,6 +1559,33 @@ defmodule Prima.TinctureWire do
 
   defp shell_args(_verb, args) when args == %{}, do: {:ok, args}
   defp shell_args(verb, _args), do: {:error, "#{verb} takes no arguments"}
+
+  defp show_args?(%{"file" => file} = args) when map_size(args) == 1, do: subject_id?(file)
+  defp show_args?(_args), do: false
+
+  # Exactly `acts` and `call`: one or more acts, each on a card no other
+  # entry names.
+  defp card_args?(%{"acts" => [_ | _] = acts, "call" => call} = args) when map_size(args) == 2 do
+    call?(call) and proper_length(acts, 0) != nil and Enum.all?(acts, &act?/1) and
+      acts |> Enum.map(& &1["card"]) |> Enum.uniq() |> length() == length(acts)
+  end
+
+  defp card_args?(_args), do: false
+
+  defp act?(%{"card" => card} = entry), do: subject_id?(card) and act_shape?(entry)
+  defp act?(_entry), do: false
+
+  defp act_shape?(%{"act" => "answer", "press" => press} = entry) when map_size(entry) == 3,
+    do: press_value?(press)
+
+  defp act_shape?(%{"act" => "dismiss"} = entry), do: map_size(entry) == 2
+
+  defp act_shape?(%{"act" => "change", "set" => %{} = set} = entry) when map_size(entry) == 3,
+    do:
+      map_size(set) > 0 and not is_struct(set) and
+        Enum.all?(Map.keys(set), &(&1 in @card_set_fields))
+
+  defp act_shape?(_entry), do: false
 
   # Exactly `ref`, an entry's reference: a reagent's or a tincture's.
   defp grant_args?(%{"ref" => ref} = args) when map_size(args) == 1 do

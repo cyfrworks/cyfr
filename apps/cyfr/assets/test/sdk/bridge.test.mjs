@@ -2,12 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict"
-import {afterEach, describe, test} from "node:test"
+import {afterEach, beforeEach, describe, test} from "node:test"
 
 import IframeBridge from "../../js/hooks/iframe_bridge.js"
 import {createClient} from "../../js/sdk/client.js"
-import {FRAME_BEARER_EVENT} from "../../js/canvas/signals.js"
-import {CREDENTIAL, HANDSHAKE, toFrameMessage} from "../../js/sdk/wire.js"
+import {FRAME_BEARER_EVENT, FRAME_STATE_EVENT} from "../../js/canvas/signals.js"
+import {CREDENTIAL, HANDSHAKE, PERSON_VERBS, toFrameMessage} from "../../js/sdk/wire.js"
 import {credentialOf, eventually, fixture, frameWindow} from "./support.mjs"
 
 const FRAME = "frm_01a09fee2e4f"
@@ -117,10 +117,11 @@ describe("what the port carries", () => {
   }
 
   // An app's request is the person's, held to their input
-  // (test/canvas/hook.test.mjs); every other verb of an app's needs none.
-  test("each shell verb but a request reaches the view as frame_verb for this frame", async () => {
+  // (test/canvas/hook.test.mjs); a send of acts on cards is a canvas's
+  // alone (below); every other verb of an app's needs none.
+  test("each shell verb but a request and a send of acts reaches the view as frame_verb for this frame", async () => {
     const {port, events} = await connected()
-    const verbs = fixture.shell.filter(({verb}) => verb !== "request")
+    const verbs = fixture.shell.filter(({verb}) => verb !== "request" && verb !== "card")
 
     for (const {message} of verbs) port.postMessage(message)
 
@@ -245,5 +246,270 @@ describe("the SDK and the bridge together", () => {
       payload: {frame: FRAME, message: {v: 1, verb: "ready", frame: FRAME, args: {}}}
     })
     transfer[0].close()
+  })
+})
+
+// ---- a canvas's send of acts on cards ----------------------------------------------
+
+describe("a canvas's send of acts on cards", () => {
+  const LIVE = fixture.canvas.handshake.valid.find(({reply}) => reply.canvas.mode === "live")
+  const VALIDATION = fixture.canvas.handshake.valid.find(({reply}) => reply.canvas.mode === "validation")
+  const CANVAS = LIVE.frame
+  const shellArgs = (verb) => fixture.shell.find((vector) => vector.verb === verb && !("binding" in vector.message.args)).message.args
+  const ACTS = shellArgs("card").acts
+
+  let previous
+  let inputs
+  beforeEach(() => {
+    previous = globalThis.window
+    inputs = {}
+    globalThis.window = {
+      addEventListener: (type, fn) => (inputs[type] = fn),
+      removeEventListener: (type) => delete inputs[type],
+      navigator: {userActivation: {isActive: false}},
+      document: {activeElement: null}
+    }
+  })
+  afterEach(() => {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  })
+
+  // An input of the person's in the frame, as the bridge reads one: the
+  // shell document holding activation, with the frame its active element.
+  const input = (el) => {
+    globalThis.window.navigator.userActivation.isActive = true
+    globalThis.window.document.activeElement = el
+  }
+  const noInput = () => {
+    globalThis.window.navigator.userActivation.isActive = false
+    globalThis.window.document.activeElement = null
+  }
+
+  // A frame drawn in its shown wrapper, a canvas's unless `app`, whose
+  // bridge is answered `reply` for its handshake: once loaded, its end of
+  // the port and every message heard there.
+  async function frameOf({reply = LIVE.reply, app = false} = {}) {
+    const el = new EventTarget()
+    el.dataset = {frameId: CANVAS, frameState: "live", ...(app ? {} : {frameKind: "canvas"})}
+    el.wrapper = {dataset: {canvasShown: "true"}, inert: false}
+    el.closest = (selector) => {
+      if (selector === "[data-canvas-shown]") return el.wrapper
+      if (selector === "[inert]") return el.inert ? el : el.wrapper.inert ? el.wrapper : null
+      return null
+    }
+    const posted = []
+    el.contentWindow = {postMessage: (data, origin, transfer) => posted.push({data, origin, transfer})}
+    const events = []
+    const hook = Object.assign(Object.create(IframeBridge), {
+      el,
+      pushEvent(event, payload, onReply) {
+        events.push({event, payload})
+        if (event === "frame_handshake" && onReply) onReply(reply)
+      }
+    })
+    hook.mounted()
+    hooks.push(hook)
+    el.dispatchEvent(new Event("load"))
+    const port = posted[0].transfer[0]
+    const heard = []
+    port.onmessage = (event) => heard.push(event.data)
+    cleanups.push(() => port.close())
+    // The handshake's own messages, read before the test speaks.
+    await eventually(() => heard.length === (app ? 1 : 3))
+    heard.splice(0)
+    return {el, hook, events, port, heard}
+  }
+
+  const cleanups = []
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup()
+  })
+
+  // Post `message` and wait until the bridge forwarded or dropped it.
+  async function send(frame, verb, args) {
+    const before = frame.hook.dropped + frame.events.length
+    frame.port.postMessage({v: 1, verb, frame: CANVAS, args})
+    await eventually(() => frame.hook.dropped + frame.events.length > before)
+  }
+  const forwarded = ({events}) => events.filter(({event}) => event === "frame_verb").map(({payload}) => payload)
+  const card = (call) => ({acts: ACTS, call})
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  test("a card needs no input: forwarded from the shown, live canvas with none, twice within a second, with no input's ordinal", async () => {
+    const frame = await frameOf()
+    noInput()
+
+    await send(frame, "card", card(1))
+    await send(frame, "card", card(2))
+    assert.deepEqual(forwarded(frame), [
+      {frame: CANVAS, message: {v: 1, verb: "card", frame: CANVAS, args: card(1)}},
+      {frame: CANVAS, message: {v: 1, verb: "card", frame: CANVAS, args: card(2)}}
+    ])
+    assert.equal(frame.hook.dropped, 0)
+  })
+
+  test("a card passes inside the interval a press has just spent, and spends nothing: the person's next press is forwarded as today", async () => {
+    const frame = await frameOf()
+    frame.hook.lifespan = 100
+    const press = (call) => ({control: "pause-digest", call})
+
+    input(frame.el)
+    await send(frame, "press", press(1))
+    await send(frame, "card", card(2))
+    // The positive control: the interval holds, so a press now is too soon.
+    await send(frame, "press", press(3))
+    await eventually(() => frame.heard.length === 1)
+    assert.deepEqual(frame.heard, [{v: 1, verb: "pressed", frame: CANVAS, args: {control: "pause-digest", call: 3, outcome: "cancelled", reason: "too_soon"}}])
+
+    await new Promise((resolve) => setTimeout(resolve, 120)) // sleep-ok: the interval of 100 ms passes
+    await send(frame, "card", card(4))
+    await send(frame, "press", press(5))
+
+    assert.deepEqual(
+      forwarded(frame).map(({message, input}) => [message.verb, message.args.call, input]),
+      [
+        ["press", 1, 1],
+        ["card", 2, undefined],
+        ["card", 4, undefined],
+        ["press", 5, 2]
+      ]
+    )
+  })
+
+  test("a card whose call number was used already is dropped and answered nothing", async () => {
+    const frame = await frameOf()
+    await send(frame, "card", card(5))
+    await send(frame, "card", card(5))
+    await send(frame, "card", card(3))
+    // One count for every call: a press under a send's number is dropped too.
+    input(frame.el)
+    await send(frame, "press", {control: "pause-digest", call: 4})
+    await settle()
+
+    assert.equal(forwarded(frame).length, 1)
+    assert.equal(frame.hook.dropped, 3)
+    assert.deepEqual(frame.heard, [])
+  })
+
+  test("a card the bridge drops is answered at once, cancelled and never too_soon: hidden, frozen or with the socket down", async () => {
+    const standings = {
+      hidden: (el) => (el.wrapper.dataset.canvasShown = "false"),
+      inert: (el) => (el.wrapper.inert = true),
+      frozen: (el) => el.dispatchEvent(new CustomEvent(FRAME_STATE_EVENT, {detail: {state: "frozen"}})),
+      disconnected: (el) => el.dispatchEvent(new CustomEvent(FRAME_STATE_EVENT, {detail: {state: "disconnected"}}))
+    }
+    for (const [standing, put] of Object.entries(standings)) {
+      const frame = await frameOf()
+      put(frame.el)
+      await settle()
+      frame.heard.splice(0)
+      // Spent activation would make a person's verb too soon; a send is never that.
+      input(frame.el)
+      await send(frame, "card", card(7))
+      await eventually(() => frame.heard.length === 1)
+
+      assert.deepEqual(forwarded(frame), [], standing)
+      assert.deepEqual(frame.heard, [{v: 1, verb: "card", frame: CANVAS, args: {call: 7, outcome: "cancelled"}}], standing)
+    }
+  })
+
+  test("the SDK behind the bridge settles a dropped card cancelled at once, without its wait", async () => {
+    const el = new EventTarget()
+    el.dataset = {frameId: CANVAS, frameState: "live", frameKind: "canvas"}
+    el.wrapper = {dataset: {canvasShown: "false"}, inert: false}
+    el.closest = (selector) => (selector === "[data-canvas-shown]" ? el.wrapper : null)
+    const win = frameWindow()
+    const {api, onWindowMessage} = createClient({win, fetchFn: fetch, base: "http://127.0.0.1/"})
+    el.contentWindow = {postMessage: (data, _origin, transfer) => onWindowMessage({source: win.parent, data, ports: transfer})}
+    const hook = Object.assign(Object.create(IframeBridge), {
+      el,
+      pushEvent(event, _payload, onReply) {
+        if (event === "frame_handshake" && onReply) onReply(LIVE.reply)
+      }
+    })
+    hook.mounted()
+    hooks.push(hook)
+    el.dispatchEvent(new Event("load"))
+    await eventually(() => api.canvas !== null)
+
+    const started = Date.now()
+    assert.deepEqual({...(await api.card(ACTS))}, {outcome: "cancelled"})
+    assert.ok(Date.now() - started < 1000)
+    assert.equal(hook.dropped, 1)
+  })
+
+  test("from a validation trial's frame and from an app's frame a card is dropped", async () => {
+    const validation = await frameOf({reply: VALIDATION.reply})
+    input(validation.el)
+    await send(validation, "card", card(1))
+    assert.deepEqual(forwarded(validation), [])
+    assert.equal(validation.hook.dropped, 1)
+
+    const app = await frameOf({reply: {credential: LIVE.reply.credential}, app: true})
+    noInput()
+    await send(app, "card", card(1))
+    // The positive control: the app's ready, needing no input, reaches the view.
+    await send(app, "ready", {})
+    assert.deepEqual(forwarded(app).map(({message}) => message.verb), ["ready"])
+    assert.equal(app.hook.dropped, 1)
+    await settle()
+    assert.deepEqual(app.heard, [])
+  })
+
+  test("every other verb keeps the guard as today: dropped with no input and inside the interval, each answered as before", async () => {
+    const prefs = LIVE.reply.canvas.prefs
+    // Each verb's message, with its call when it has one, and its answer
+    // when dropped: `reason` is too_soon inside the interval.
+    const guarded = [
+      ["open", (call) => ({ref: "t:local.vault", call}), (call, why) => ["opened", {call, outcome: "cancelled", ...why}]],
+      ["request", (call) => ({...shellArgs("request"), call}), (call, why) => ["decided", {call, outcome: "cancelled", ...why}]],
+      ["press", (call) => ({control: "pause-digest", call}), (call, why) => ["pressed", {control: "pause-digest", call, outcome: "cancelled", ...why}]],
+      ["prefs", (call) => ({...shellArgs("prefs"), call}), (call, why) => ["prefs", {call, outcome: "cancelled", ...why, ...prefs}]],
+      ["show", () => shellArgs("show"), null],
+      ["grant", () => shellArgs("grant"), null],
+      ["ask", () => shellArgs("ask"), null],
+      ["settings", () => shellArgs("settings"), null]
+    ]
+    // Every verb of the person's, and card none of them.
+    assert.deepEqual(guarded.map(([verb]) => verb).sort(), [...PERSON_VERBS].sort())
+    assert.ok(!PERSON_VERBS.includes("card"))
+
+    const frame = await frameOf()
+    let call = 10
+    for (const [verb, args, answer] of guarded) {
+      for (const when of ["no input", "inside the interval"]) {
+        frame.heard.splice(0)
+        if (when === "no input") {
+          noInput()
+        } else {
+          // A forwarded verb spends the activation: the next one is too soon.
+          input(frame.el)
+          frame.hook.lifespan = 0
+          await send(frame, "ask", {widget: "runs"})
+          frame.hook.lifespan = 5150
+        }
+        const before = forwarded(frame).length
+        const number = ++call
+        await send(frame, verb, args(number))
+        await settle()
+
+        assert.equal(forwarded(frame).length, before, `${verb}, ${when}`)
+        const expected = answer ? [answer(number, when === "no input" ? {} : {reason: "too_soon"})] : []
+        assert.deepEqual(
+          frame.heard.map((message) => [message.verb, message.args]),
+          expected,
+          `${verb}, ${when}`
+        )
+      }
+    }
+
+    // The positive control: with the person's input, past the interval, show is forwarded with its ordinal.
+    frame.hook.lifespan = 0
+    input(frame.el)
+    await send(frame, "show", shellArgs("show"))
+    const last = forwarded(frame).at(-1)
+    assert.equal(last.message.verb, "show")
+    assert.equal(typeof last.input, "number")
   })
 })
