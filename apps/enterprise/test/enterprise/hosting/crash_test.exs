@@ -90,7 +90,7 @@ defmodule Enterprise.Hosting.CrashTest do
     for step <- Step.steps(), do: Hosting.step!(step, fn _step -> :ok end)
 
     if Keyword.get(opts, :openings, true) do
-      for owner <- owners(data_root), do: kill!(owner)
+      for owner <- owners(data_root), do: Hosting.stop_opening!(owner, fn -> kill!(owner) end)
       wait_until(fn -> owners(data_root) == [] end, 10_000, "the openings gone")
     end
 
