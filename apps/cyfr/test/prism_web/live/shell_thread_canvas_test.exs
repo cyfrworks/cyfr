@@ -946,14 +946,19 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       view = shell!(conn)
 
+      # The other screen is at work before the first gesture, so a write
+      # the shell's timer starts at any moment meets it and the case ends
+      # the same: when the timer fires between the two gestures, busy's
+      # gesture is given up alone and calm's is written by the write sent
+      # below, which proves nothing of a gesture waiting behind it; only a
+      # write with both waiting proves that.
+      rearranging!(view, person, busy.id)
+
       for thread <- [busy, calm] do
         show!(view, thread.id)
         frame = app(view, thread.id, "notes")
         render_hook(view, "frame_move", %{"frame" => frame.id, "geometry" => moved})
       end
-
-      Process.cancel_timer(assigns(view).write_timer)
-      rearranging!(view, person, busy.id)
 
       send(view.pid, :write_layout)
 
