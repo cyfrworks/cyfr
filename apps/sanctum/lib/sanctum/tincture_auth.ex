@@ -792,6 +792,43 @@ defmodule Sanctum.TinctureAuth do
     end
   end
 
+  @doc """
+  The binding of the context's person's live frame credential `id`: the
+  thread its row names (nil for none) and the pinned reference of its
+  tincture, read from the row in the context's athanor at every call, so
+  a call made for the frame never takes either from the frame. `:not_found`
+  for a row that is not the person's there, `:suspended`, `:revoked`,
+  `:expired_credential` past the row's deadline, `:validation` for a
+  validation credential, which makes no call for a person.
+  """
+  @spec frame_binding(Context.t(), String.t()) ::
+          {:ok, %{thread: String.t() | nil, reference: Context.frame_ref()}}
+          | {:error,
+             :not_found
+             | :suspended
+             | :revoked
+             | :expired_credential
+             | :validation
+             | :no_athanor
+             | :unavailable}
+  def frame_binding(%Context{} = ctx, id) when is_binary(id) do
+    with {:ok, row} <- own_frame(ctx, id),
+         :ok <- frame_state(row),
+         :live <- frame_mode(row.purpose) do
+      if DateTime.compare(row.deadline, DateTime.utc_now()) == :gt,
+        do:
+          {:ok,
+           %{
+             thread: row.thread,
+             reference: %{publisher: row.publisher, name: row.name, version: row.version}
+           }},
+        else: {:error, :expired_credential}
+    else
+      :validation -> {:error, :validation}
+      {:error, _} = refusal -> refusal
+    end
+  end
+
   # A suspension or a revocation is a standing change, announced once it
   # is stored, so a stream held open under the credential is
   # re-established at once.

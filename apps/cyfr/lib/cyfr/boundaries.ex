@@ -2196,6 +2196,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.TinctureAccess" => [get_private: 3, get_public: 3, public_context: 2],
     "Sanctum.TinctureAuth" => [
       consume_validation: 3,
+      frame_binding: 2,
       mint_asset_credential: 2,
       mint_frame_credential: 5,
       mint_validation_credential: 5,

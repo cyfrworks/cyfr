@@ -666,11 +666,13 @@ defmodule PrismWeb.ShellDesktopTest do
 
     # The thread the shell's canvas frame is bound to, written on its
     # credential's row as a mint for that thread writes it.
-    defp bind_thread!(view, thread) do
+    defp bind_thread!(view, thread), do: set_row!(view, thread: thread)
+
+    defp set_row!(view, fields) do
       {1, _} =
         Arca.Repo.update_all(
           from(f in Arca.Schemas.FrameCredential, where: f.id == ^canvas(view).credential_id),
-          set: [thread: thread]
+          set: fields
         )
     end
 
@@ -684,6 +686,7 @@ defmodule PrismWeb.ShellDesktopTest do
          %{conn: conn} do
       Sanctum.Catalog.with_providers([Framed], fn ->
         view = shell!(conn)
+        handshake!(view, canvas(view).id)
         reference = %{publisher: "local", name: "framed", version: "1.0.0"}
 
         assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
@@ -700,6 +703,11 @@ defmodule PrismWeb.ShellDesktopTest do
                  })
 
         assert_receive {:framed, nil, nil, "own"}
+
+        # A row that no longer opens anything makes no call.
+        set_row!(view, state: "revoked")
+        assert %{"outcome" => "refused"} = pressed!(view, %{"control" => "touch"})
+        refute_received {:framed, _thread, _reference, _note}
       end)
     end
 
@@ -707,6 +715,7 @@ defmodule PrismWeb.ShellDesktopTest do
          %{conn: conn} do
       Sanctum.Catalog.with_providers([Framed], fn ->
         view = shell!(conn)
+        handshake!(view, canvas(view).id)
         main = canvas(view).id
         reference = %{publisher: "local", name: "framed", version: "1.0.0"}
         bind_thread!(view, "thread_x")
@@ -725,6 +734,7 @@ defmodule PrismWeb.ShellDesktopTest do
          %{conn: conn} do
       Sanctum.Catalog.with_providers([Framed], fn ->
         view = shell!(conn)
+        handshake!(view, canvas(view).id)
 
         assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
                  pressed!(view, %{"control" => "pick", "value" => "seen-thread_x"})

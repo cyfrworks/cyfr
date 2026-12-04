@@ -1300,16 +1300,13 @@ defmodule PrismWeb.ShellLive do
   # The person's context for a call a frame's control makes: it carries
   # the thread the frame's credential row is bound to (`:unbound` for a
   # row of none) and the pinned reference of the frame's tincture, read
-  # from the row at the press as the frame's own requests read it, never
-  # from the frame or what it sent. A credential that no longer opens
-  # anything makes no call.
-  defp framed(%Sanctum.Context{} = ctx, %{bearer: bearer}) when is_binary(bearer) do
-    case Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer},
-           client_ip: ctx.client_ip,
-           entry: ctx.entry
-         ) do
-      {:ok, %Sanctum.Context{frame_thread: thread, frame_ref: ref}} ->
-        {:ok, %{ctx | frame_thread: thread, frame_ref: ref}}
+  # from that row by the id this server holds for the frame, never from
+  # the frame or what it sent. The bearer is the bridge's alone once it is
+  # handed over. A credential that no longer opens anything makes no call.
+  defp framed(%Sanctum.Context{} = ctx, %{credential_id: id}) when is_binary(id) do
+    case Sanctum.TinctureAuth.frame_binding(ctx, id) do
+      {:ok, %{thread: thread, reference: ref}} ->
+        {:ok, %{ctx | frame_thread: thread || :unbound, frame_ref: ref}}
 
       {:error, _refused} = refused ->
         refused
