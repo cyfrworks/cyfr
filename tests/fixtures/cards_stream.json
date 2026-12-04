@@ -1,0 +1,376 @@
+{
+  "about": "The stream cards.changes (the plan's section 3.4) on one workspace thread's binding, read by the card pieces' test (apps/cyfr/assets/test/canvas/card_pieces.test.mjs). `envelope` is the catalogue's delivery of the stream. `picture` is a first read: the bound thread's own item, its cards (a group with two tasks inside it, a waiting question, a note and a card of a kind no piece knows), the jobs (one on a card, one on none) and the files of a card. Card params are any JSON value but null, an object with a null inside it, a list and a number with a fraction among them, and no piece reads them. `cards` is the first rows' ids of the cards the picture draws, in their order. Each of `changes` is an item that follows the picture, in turn, and `cards` the cards drawn after it: an answer, a removed file, a removed card and a reset.",
+  "stream": "cards.changes",
+  "envelope": {
+    "key": "id",
+    "removal": "removed",
+    "reread": [
+      "reset"
+    ],
+    "stale_after": 900
+  },
+  "binding": "thread_019d2a40-7c1e-7a10-8a3e-4f2b8c9d0e01",
+  "picture": [
+    {
+      "id": "thread_019d2a40-7c1e-7a10-8a3e-4f2b8c9d0e01",
+      "kind": "thread",
+      "revision": 12,
+      "at": "2026-12-05T09:40:00Z",
+      "title": "Move the blog",
+      "state": "active",
+      "done": 1,
+      "of": 2,
+      "at_work": [
+        "Ada"
+      ],
+      "open_more": 0,
+      "closed_more": 0,
+      "jobs_more": 0,
+      "threads_more": null
+    },
+    {
+      "id": "msg_019d2a41-0001-7b20-9c4d-5e6f7a8b9c0d",
+      "kind": "card",
+      "revision": 3,
+      "at": "2026-12-05T09:00:00Z",
+      "key": "C1",
+      "title": "Ship the site",
+      "text": "Everything the move needs.",
+      "params": {
+        "column": "doing",
+        "color": null
+      },
+      "card_kind": "group",
+      "mark": "open",
+      "stands": "open",
+      "waits": false,
+      "asks": null,
+      "choices": null,
+      "question": null,
+      "press": [],
+      "answer": null,
+      "inside": null,
+      "after": [],
+      "order": 0,
+      "done": 1,
+      "of": 2,
+      "jobs_more": 0,
+      "files_more": 0,
+      "made_at": "2026-12-05T09:00:00Z",
+      "closed_at": null
+    },
+    {
+      "id": "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+      "kind": "card",
+      "revision": 5,
+      "at": "2026-12-05T09:05:00Z",
+      "key": "C2",
+      "title": "Write the pages",
+      "text": "The four pages of the old blog, in its words.",
+      "params": [
+        "doing",
+        2
+      ],
+      "card_kind": "task",
+      "mark": "open",
+      "stands": "open",
+      "waits": false,
+      "asks": null,
+      "choices": null,
+      "question": null,
+      "press": [],
+      "answer": null,
+      "inside": "msg_019d2a41-0001-7b20-9c4d-5e6f7a8b9c0d",
+      "after": [],
+      "order": 1,
+      "done": null,
+      "of": null,
+      "jobs_more": 0,
+      "files_more": 0,
+      "made_at": "2026-12-05T09:05:00Z",
+      "closed_at": null
+    },
+    {
+      "id": "msg_019d2a41-0003-7b20-9c4d-5e6f7a8b9c0d",
+      "kind": "card",
+      "revision": 7,
+      "at": "2026-12-05T09:10:00Z",
+      "key": "C3",
+      "title": "Pick the theme",
+      "text": "",
+      "params": 0.75,
+      "card_kind": "task",
+      "mark": "done",
+      "stands": "done",
+      "waits": false,
+      "asks": null,
+      "choices": null,
+      "question": null,
+      "press": [],
+      "answer": null,
+      "inside": "msg_019d2a41-0001-7b20-9c4d-5e6f7a8b9c0d",
+      "after": [
+        "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d"
+      ],
+      "order": 2,
+      "done": null,
+      "of": null,
+      "jobs_more": 0,
+      "files_more": 0,
+      "made_at": "2026-12-05T09:10:00Z",
+      "closed_at": "2026-12-05T09:30:00Z"
+    },
+    {
+      "id": "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d",
+      "kind": "card",
+      "revision": 8,
+      "at": "2026-12-05T09:20:00Z",
+      "key": "C4",
+      "title": "Where should it run?",
+      "text": "I recommend Fly: it keeps the old addresses.",
+      "params": null,
+      "card_kind": "question",
+      "mark": "open",
+      "stands": "open",
+      "waits": true,
+      "asks": "one",
+      "choices": [
+        "Netlify",
+        "Fly",
+        "Our own box"
+      ],
+      "question": "3f9a0c1d2e4b5a69",
+      "press": [
+        "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d:3f9a0c1d2e4b5a69:0",
+        "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d:3f9a0c1d2e4b5a69:1",
+        "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d:3f9a0c1d2e4b5a69:2"
+      ],
+      "answer": null,
+      "inside": null,
+      "after": [],
+      "order": 3,
+      "done": null,
+      "of": null,
+      "jobs_more": 0,
+      "files_more": 0,
+      "made_at": "2026-12-05T09:20:00Z",
+      "closed_at": null
+    },
+    {
+      "id": "msg_019d2a41-0005-7b20-9c4d-5e6f7a8b9c0d",
+      "kind": "card",
+      "revision": 9,
+      "at": "2026-12-05T09:25:00Z",
+      "key": "C5",
+      "title": "Old addresses keep working",
+      "text": "Every old address answers with a redirect.",
+      "params": null,
+      "card_kind": "note",
+      "mark": "open",
+      "stands": "open",
+      "waits": false,
+      "asks": null,
+      "choices": null,
+      "question": null,
+      "press": [],
+      "answer": null,
+      "inside": null,
+      "after": [],
+      "order": 4,
+      "done": null,
+      "of": null,
+      "jobs_more": 0,
+      "files_more": 0,
+      "made_at": "2026-12-05T09:25:00Z",
+      "closed_at": null
+    },
+    {
+      "id": "msg_019d2a41-0006-7b20-9c4d-5e6f7a8b9c0d",
+      "kind": "card",
+      "revision": 10,
+      "at": "2026-12-05T09:26:00Z",
+      "key": "C6",
+      "title": "Walk at noon",
+      "text": "",
+      "params": {
+        "streak": 4,
+        "days": [
+          true,
+          false,
+          true
+        ],
+        "goal": 1.5
+      },
+      "card_kind": "habit",
+      "mark": "open",
+      "stands": "open",
+      "waits": false,
+      "asks": null,
+      "choices": null,
+      "question": null,
+      "press": [],
+      "answer": null,
+      "inside": null,
+      "after": [],
+      "order": 5,
+      "done": null,
+      "of": null,
+      "jobs_more": 0,
+      "files_more": 0,
+      "made_at": "2026-12-05T09:26:00Z",
+      "closed_at": null
+    },
+    {
+      "id": "req_019d2a42-0001-7c30-8d4e-6f7a8b9c0d1e",
+      "kind": "job",
+      "revision": 11,
+      "at": "2026-12-05T09:35:00Z",
+      "card": "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+      "member": "Ada",
+      "title": "Write the pages",
+      "state": "working",
+      "asked_at": "2026-12-05T09:06:00Z",
+      "delivered_at": "2026-12-05T09:07:00Z",
+      "ended_at": null
+    },
+    {
+      "id": "req_019d2a42-0002-7c30-8d4e-6f7a8b9c0d1e",
+      "kind": "job",
+      "revision": 6,
+      "at": "2026-12-05T09:15:00Z",
+      "card": null,
+      "member": "Lin",
+      "title": "Count the old pages",
+      "state": "done",
+      "asked_at": "2026-12-05T09:01:00Z",
+      "delivered_at": "2026-12-05T09:02:00Z",
+      "ended_at": "2026-12-05T09:14:00Z"
+    },
+    {
+      "id": "msg_019d2a41-0020-7b20-9c4d-5e6f7a8b9c0d/brief.pdf",
+      "kind": "file",
+      "revision": 4,
+      "at": "2026-12-05T09:08:00Z",
+      "card": "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+      "post": "msg_019d2a41-0020-7b20-9c4d-5e6f7a8b9c0d",
+      "stored_name": "brief.pdf",
+      "name": "Brief.pdf",
+      "media_type": "application/pdf",
+      "size": 48213
+    },
+    {
+      "id": "msg_019d2a41-0020-7b20-9c4d-5e6f7a8b9c0d/old-pages.zip",
+      "kind": "file",
+      "revision": 4,
+      "at": "2026-12-05T09:08:00Z",
+      "card": "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+      "post": "msg_019d2a41-0020-7b20-9c4d-5e6f7a8b9c0d",
+      "stored_name": "old-pages.zip",
+      "name": "Old pages.zip",
+      "media_type": "application/zip",
+      "size": 1048576
+    }
+  ],
+  "cards": [
+    "msg_019d2a41-0001-7b20-9c4d-5e6f7a8b9c0d",
+    "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+    "msg_019d2a41-0003-7b20-9c4d-5e6f7a8b9c0d",
+    "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d",
+    "msg_019d2a41-0005-7b20-9c4d-5e6f7a8b9c0d",
+    "msg_019d2a41-0006-7b20-9c4d-5e6f7a8b9c0d"
+  ],
+  "changes": [
+    {
+      "item": {
+        "id": "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d",
+        "kind": "card",
+        "revision": 13,
+        "at": "2026-12-05T09:45:00Z",
+        "key": "C4",
+        "title": "Where should it run?",
+        "text": "I recommend Fly: it keeps the old addresses.",
+        "params": null,
+        "card_kind": "question",
+        "mark": "open",
+        "stands": "open",
+        "waits": false,
+        "asks": "one",
+        "choices": [
+          "Netlify",
+          "Fly",
+          "Our own box"
+        ],
+        "question": "3f9a0c1d2e4b5a69",
+        "press": [
+          "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d:3f9a0c1d2e4b5a69:0",
+          "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d:3f9a0c1d2e4b5a69:1",
+          "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d:3f9a0c1d2e4b5a69:2"
+        ],
+        "answer": {
+          "picked": [
+            "Fly"
+          ],
+          "words": null,
+          "at": "2026-12-05T09:45:00Z"
+        },
+        "inside": null,
+        "after": [],
+        "order": 3,
+        "done": null,
+        "of": null,
+        "jobs_more": 0,
+        "files_more": 0,
+        "made_at": "2026-12-05T09:20:00Z",
+        "closed_at": null
+      },
+      "cards": [
+        "msg_019d2a41-0001-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0003-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0005-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0006-7b20-9c4d-5e6f7a8b9c0d"
+      ]
+    },
+    {
+      "item": {
+        "id": "msg_019d2a41-0020-7b20-9c4d-5e6f7a8b9c0d/old-pages.zip",
+        "kind": "removed",
+        "revision": 14,
+        "at": "2026-12-05T09:50:00Z"
+      },
+      "cards": [
+        "msg_019d2a41-0001-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0003-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0005-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0006-7b20-9c4d-5e6f7a8b9c0d"
+      ]
+    },
+    {
+      "item": {
+        "id": "msg_019d2a41-0006-7b20-9c4d-5e6f7a8b9c0d",
+        "kind": "removed",
+        "revision": 15,
+        "at": "2026-12-05T09:55:00Z"
+      },
+      "cards": [
+        "msg_019d2a41-0001-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0002-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0003-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0004-7b20-9c4d-5e6f7a8b9c0d",
+        "msg_019d2a41-0005-7b20-9c4d-5e6f7a8b9c0d"
+      ]
+    },
+    {
+      "item": {
+        "id": "thread_019d2a40-7c1e-7a10-8a3e-4f2b8c9d0e01",
+        "kind": "reset",
+        "revision": 16,
+        "at": "2026-12-05T10:00:00Z"
+      },
+      "cards": []
+    }
+  ]
+}

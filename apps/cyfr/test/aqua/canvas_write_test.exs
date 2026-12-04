@@ -4,11 +4,13 @@
 defmodule Aqua.CanvasWriteTest do
   @moduledoc """
   Aqua writes a canvas itself, through `canvas.write`. A scripted turn's
-  call runs as the model made it: the new version is laid whole,
-  registered and allocated, while the turn opens no stream and the
-  request log holds each file as its size and digest. What the canvas
-  reads of a card's params is written in its block, and inspecting the
-  version answers a manifest that holds it.
+  call runs as the model made it: the new version is laid whole, the card
+  pieces among its files, registered and allocated, while the turn opens
+  no stream and the request log holds each file as its size and digest.
+  What the canvas reads of a card's params is written in its block, and
+  inspecting the version answers a manifest that holds it. A React
+  canvas is built by `Cyfr.Test.ScriptedBuilder`, and its version holds
+  the pieces too.
   """
 
   use ExUnit.Case, async: false
@@ -17,7 +19,7 @@ defmodule Aqua.CanvasWriteTest do
 
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
-  alias Cyfr.Test.ScriptedWorker
+  alias Cyfr.Test.{ScriptedBuilder, ScriptedWorker}
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
@@ -81,20 +83,20 @@ defmodule Aqua.CanvasWriteTest do
     {:ok, ctx: ctx, thread: thread}
   end
 
-  test "the write runs as the model made it: the version laid whole with the params it " <>
-         "reads, registered and allocated, no stream opened and each file logged as its " <>
-         "size and digest",
+  test "the write runs as the model made it: the version laid whole with the card pieces " <>
+         "and the params it reads, registered and allocated, no stream opened and each file " <>
+         "logged as its size and digest",
        %{ctx: ctx, thread: thread} do
-    turn = asked!(ctx, thread)
+    turn = asked!(ctx, thread, write_args("vanilla", @files))
     assert %{dispatch_state: "closed", outcome: "ok"} = canvas_step(ctx, turn)
 
-    # The version directory, whole: the files and the manifest.
+    # The version directory, whole: the files, the card pieces and the
+    # manifest.
     actor = Sanctum.Context.actor(ctx)
-    dir = Compendium.EntryPath.version_dir("t", "local", @canvas, "0.1.0")
-    {:ok, pairs} = Arca.read_subtree(actor, dir)
-    written = Map.new(pairs, fn {segments, bytes} -> {Enum.join(segments, "/"), bytes} end)
-    {manifest, files} = Map.pop!(written, "cyfr-manifest.json")
-    assert files == @files
+    {manifest, files} = Map.pop!(version_files!(ctx), "cyfr-manifest.json")
+    pieces = Compendium.Scaffold.template_files(@canvas, "vanilla")
+    assert Map.keys(pieces) == ["cards.js"]
+    assert files == Map.merge(@files, pieces)
 
     assert %{"entry" => "index.html", "canvas" => block} = Jason.decode!(manifest)["tincture"]
     assert block == %{"data" => @data, "feeds" => @feeds, "params" => @params}
@@ -137,8 +139,71 @@ defmodule Aqua.CanvasWriteTest do
              Map.new(@files, fn {path, text} -> {path, measured(text)} end)
   end
 
-  # The turn that asks to write the canvas, run to its end.
-  defp asked!(ctx, thread) do
+  test "a React canvas the model writes is built with the card pieces among its sources, " <>
+         "and its version holds them",
+       %{ctx: ctx, thread: thread} do
+    ScriptedBuilder.start!()
+
+    files = %{
+      "index.html" =>
+        ~S|<html><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>|,
+      "src/main.tsx" => "document.getElementById(\"root\")!.textContent = \"runs\";\n"
+    }
+
+    built = %{
+      "index.html" =>
+        ~S|<!DOCTYPE html><html><head><script type="module" src="./assets/index-a1.js"></script></head><body><div id="root"></div></body></html>|,
+      "assets/index-a1.js" => "console.log(1)",
+      "third-party-notices.json" => "[]"
+    }
+
+    ScriptedBuilder.script([
+      {:stream,
+       [
+         {:result,
+          %{language: :javascript, target_type: :tincture, outputs: built, diagnostics: []}}
+       ]}
+    ])
+
+    turn = asked!(ctx, thread, write_args("react", files))
+    assert %{dispatch_state: "closed", outcome: "ok"} = canvas_step(ctx, turn)
+
+    template = Compendium.Scaffold.template_files(@canvas, "react")
+    assert [request] = ScriptedBuilder.requests()
+    assert request.sources == Map.merge(files, template)
+
+    {_manifest, version} = Map.pop!(version_files!(ctx), "cyfr-manifest.json")
+    assert %{"src/cards.js" => pieces} = template
+    assert pieces =~ "export function drawCard("
+    assert version["src/cards.js"] == pieces
+
+    assert version ==
+             files
+             |> Map.merge(template)
+             |> Map.merge(Map.new(built, fn {path, bytes} -> {"dist/" <> path, bytes} end))
+  end
+
+  defp write_args(template, files) do
+    %{
+      "action" => "write",
+      "name" => @canvas,
+      "template" => template,
+      "files" => files,
+      "data" => @data,
+      "feeds" => @feeds,
+      "params" => @params
+    }
+  end
+
+  # The written version's files, by relative path.
+  defp version_files!(ctx) do
+    dir = Compendium.EntryPath.version_dir("t", "local", @canvas, "0.1.0")
+    {:ok, pairs} = Arca.read_subtree(Sanctum.Context.actor(ctx), dir)
+    Map.new(pairs, fn {segments, bytes} -> {Enum.join(segments, "/"), bytes} end)
+  end
+
+  # The turn that asks to write the canvas with `args`, run to its end.
+  defp asked!(ctx, thread, args) do
     {:ok, %{turn: turn}} =
       Tape.accept(ctx, thread.id, %{
         message: %{
@@ -148,16 +213,6 @@ defmodule Aqua.CanvasWriteTest do
         },
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
-
-    args = %{
-      "action" => "write",
-      "name" => @canvas,
-      "template" => "vanilla",
-      "files" => @files,
-      "data" => @data,
-      "feeds" => @feeds,
-      "params" => @params
-    }
 
     start_supervised!(
       {ScriptedWorker,

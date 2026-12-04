@@ -140,9 +140,9 @@ defmodule Compendium.Canvas do
   which the write makes. They hold the page, `#{@page}`. A vanilla
   canvas's files each end in a served type. A React canvas's files are
   its page and files under `src/` and `public/`, which may also be the
-  build's sources (`build_source_extensions/0`), and never one of the
-  template's own files, which are the React scaffold's
-  (`Compendium.Scaffold.react_template_files/1`).
+  build's sources (`build_source_extensions/0`). Neither is one of the
+  template's own files, which are its scaffold's, the card pieces among
+  them (`Compendium.Scaffold.template_files/2`).
 
   The manifest (the canvas block of the parts given, the template's
   entry and build) is held to the manifest's grammar, the tincture rules,
@@ -153,8 +153,8 @@ defmodule Compendium.Canvas do
   chrome among it, is held to the publish check. All of
   that comes before anything is allocated, so a refused write allocates
   nothing. Then the next version is allocated and its directory created
-  whole in one commit, exactly the files, for React the template's files
-  and the build's `dist/`, and the manifest, counted against the
+  whole in one commit, exactly the files, the template's files, for React
+  the build's `dist/`, and the manifest, counted against the
   athanor's storage like any tenant content, and registered.
 
   Answers `%{canvas, version, reference}`, the reference pinned to the
@@ -428,7 +428,9 @@ defmodule Compendium.Canvas do
         invalid("files: #{path} is the manifest, which the write makes itself")
 
       Map.has_key?(template_files, path) ->
-        invalid("files: #{path} is the react template's own, so files does not name it")
+        invalid(
+          "files: #{path} is the #{template.name} template's own, so files does not name it"
+        )
 
       not is_binary(text) or not String.valid?(text) ->
         invalid("files: #{path} is not UTF-8 text")
@@ -832,13 +834,13 @@ defmodule Compendium.Canvas do
   # The version's files
   # ---------------------------------------------------------------------------
 
-  # A vanilla canvas's files are the version's. A React canvas's are its
-  # sources, the template's files and its build under `dist/`, built from
-  # those sources before anything is allocated.
-  defp template_files(name, %{name: "react"}), do: Compendium.Scaffold.react_template_files(name)
-  defp template_files(_name, %{build: nil}), do: %{}
+  # A vanilla canvas's version holds its files and the template's. A React
+  # canvas's holds its sources, the template's files and its build under
+  # `dist/`, built from those before anything is allocated.
+  defp template_files(name, template), do: Compendium.Scaffold.template_files(name, template.name)
 
-  defp version_files(_ctx, _name, %{build: nil}, files), do: {:ok, files}
+  defp version_files(_ctx, name, %{build: nil} = template, files),
+    do: {:ok, Map.merge(files, template_files(name, template))}
 
   defp version_files(ctx, name, template, files) do
     sources = Map.merge(files, template_files(name, template))
