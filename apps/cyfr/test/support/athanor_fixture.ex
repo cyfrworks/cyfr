@@ -49,45 +49,6 @@ defmodule Cyfr.Test.AthanorFixture do
     {:opening, Arca.DecisionLog}
   ]
 
-  # Every tenant-owned table `prepare!/1` or an `:after_build` hook can write
-  # to, ordered child-before-parent so foreign keys hold on SQLite and Postgres.
-  @baseline_athanor_tables ~w(
-    consent_vault_refs
-    consent_proofs
-    consents
-    profiles
-    share_usage
-    shares
-    vault_defaults
-    vault_entries
-    storage_commits
-    storage_units
-    storage_projection_changes
-    storage_projection_roots
-    storage_staging
-    storage_write_intents
-    object_revisions
-    object_generations
-    fenced_documents
-    fenced_document_floors
-    agents
-    agent_revisions
-    entries
-    provisioning_claims
-    decision_logs
-    policy_logs
-    outbox_records
-    delivery_copies
-    consumer_receipts
-    rate_windows
-    sessions
-    turn_steps
-    turns
-    messages
-    threads
-    mcp_servers
-  )
-
   @doc """
   Build and snapshot one baseline athanor for the calling module's `setup_all`.
 
@@ -142,21 +103,24 @@ defmodule Cyfr.Test.AthanorFixture do
 
     await_writers!(instance, pool)
 
+    {:ok, cleanup} = Agent.start(fn -> %{user_id: nil, athanor_id: nil, tree: nil} end)
+    register_purge_on_exit!(cleanup, instance, pool)
+    track = fn updates -> Agent.update(cleanup, &Map.merge(&1, updates)) end
+
     {ctx, user, athanor, tree} =
       try do
         :ok = Ecto.Adapters.SQL.Sandbox.mode(pool, :auto)
 
-        {ctx, user, athanor, user_id} = build_person!(opts[:person], opts[:claim_namespace])
+        {ctx, user, athanor, _user_id} =
+          build_person!(opts[:person], opts[:claim_namespace], track)
+
         tree = athanor_tree(ctx)
 
         if File.exists?(tree) do
           raise "#{ctx.athanor_id}'s tree is left from another test"
         end
 
-        ExUnit.Callbacks.on_exit(fn ->
-          File.rm_rf!(tree)
-          purge_baseline!(instance, pool, athanor.id, user_id)
-        end)
+        track.(%{tree: tree})
 
         athanor = fill!(opts[:mode], ctx, athanor, opts[:mark_provisioned])
 
@@ -175,6 +139,7 @@ defmodule Cyfr.Test.AthanorFixture do
         clear_caches!(ctx)
         {ctx, user, athanor, tree}
       after
+        drain_build_supervisors!()
         :ok = Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
       end
 
@@ -215,19 +180,43 @@ defmodule Cyfr.Test.AthanorFixture do
   end
 
   @doc false
-  @spec purge_baseline!(Prima.Instance.t(), pid(), String.t(), String.t()) :: :ok
+  @spec purge_baseline!(Prima.Instance.t(), pid(), String.t() | nil, String.t() | nil) :: :ok
   def purge_baseline!(instance, pool, athanor_id, user_id) do
     Arca.Instance.bind(instance, fn ->
       Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fn ->
         {:ok, :ok} =
           Arca.Repo.locking_transaction(fn ->
-            for table <- @baseline_athanor_tables do
-              Arca.Repo.delete_all(from(r in table, where: r.athanor_id == ^athanor_id))
+            athanor_ids = collect_athanor_ids(athanor_id, user_id)
+
+            for id <- athanor_ids do
+              {:ok, _} =
+                Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(instance, id))
             end
 
-            Arca.Repo.delete_all(from(r in "athanors", where: r.id == ^athanor_id))
-            Arca.Repo.delete_all(from(r in "person_identities", where: r.user_id == ^user_id))
-            Arca.Repo.delete_all(from(r in "users", where: r.id == ^user_id))
+            if athanor_ids != [] do
+              Arca.Repo.delete_all(from(r in "athanors", where: r.id in ^athanor_ids))
+            end
+
+            if user_id do
+              identifiers =
+                Arca.Repo.all(
+                  from(r in "person_identities",
+                    where: r.user_id == ^user_id,
+                    select: r.identifier
+                  )
+                )
+
+              Arca.Repo.delete_all(from(r in "person_identities", where: r.user_id == ^user_id))
+
+              if identifiers != [] do
+                Arca.Repo.delete_all(
+                  from(r in "directory_heads", where: r.identifier in ^identifiers)
+                )
+              end
+
+              Arca.Repo.delete_all(from(r in "users", where: r.id == ^user_id))
+            end
+
             :ok
           end)
       end)
@@ -236,22 +225,60 @@ defmodule Cyfr.Test.AthanorFixture do
     :ok
   end
 
-  defp build_person!(:local, _claim_namespace) do
+  defp register_purge_on_exit!(cleanup, instance, pool) do
+    ExUnit.Callbacks.on_exit(fn ->
+      %{user_id: user_id, athanor_id: athanor_id, tree: tree} =
+        try do
+          Agent.get(cleanup, & &1)
+        after
+          if Process.alive?(cleanup), do: Agent.stop(cleanup)
+        end
+
+      if tree, do: File.rm_rf!(tree)
+
+      if athanor_id || user_id do
+        purge_baseline!(instance, pool, athanor_id, user_id)
+      end
+    end)
+  rescue
+    error ->
+      if Process.alive?(cleanup), do: Agent.stop(cleanup)
+      reraise error, __STACKTRACE__
+  end
+
+  defp collect_athanor_ids(athanor_id, user_id) do
+    owned =
+      if user_id do
+        Arca.Repo.all(from(a in "athanors", where: a.owner_user_id == ^user_id, select: a.id))
+      else
+        []
+      end
+
+    [athanor_id | owned]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
+
+  defp build_person!(:local, _claim_namespace, track) do
     {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    track.(%{user_id: user.id})
     athanor = Sanctum.Test.People.athanor!(user)
+    track.(%{athanor_id: athanor.id})
     ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
     {ctx, user, athanor, user.id}
   end
 
-  defp build_person!(:prism, claim_namespace) do
+  defp build_person!(:prism, claim_namespace, track) do
     user = PrismWeb.ConnCase.test_user()
+    track.(%{user_id: user.user_id})
     if claim_namespace, do: PrismWeb.ConnCase.record_namespace!(user)
     athanor = Sanctum.Test.People.athanor!(user.user_id)
+    track.(%{athanor_id: athanor.id})
     ctx = %{Sanctum.TestContext.local(:prism) | user_id: user.user_id, athanor_id: athanor.id}
     {ctx, user, athanor, user.user_id}
   end
 
-  defp build_person!(:loop, _claim_namespace) do
+  defp build_person!(:loop, _claim_namespace, track) do
     n = System.unique_integer([:positive])
 
     {:ok, person} =
@@ -263,7 +290,9 @@ defmodule Cyfr.Test.AthanorFixture do
         name: "Loop"
       })
 
+    track.(%{user_id: person.id})
     athanor = Sanctum.Test.People.athanor!(person)
+    track.(%{athanor_id: athanor.id})
     ctx = %{Sanctum.TestContext.local(:prism) | user_id: person.id, athanor_id: athanor.id}
     {ctx, person, athanor, person.id}
   end
@@ -311,6 +340,7 @@ defmodule Cyfr.Test.AthanorFixture do
     Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
   end
 
+  # Relies on the suite's zero cache lifetime for per-person caches.
   defp clear_caches!(%{instance: %{id: id}, athanor_id: athanor_id} = ctx) do
     for pattern <- [
           {id, {:_, athanor_id}},
