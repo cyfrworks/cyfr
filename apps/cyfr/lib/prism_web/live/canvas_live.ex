@@ -8,8 +8,8 @@ defmodule PrismWeb.CanvasLive do
   placement puts it, the chrome the shell draws around each app, and the
   shelf.
 
-  It reads the layout through `Compendium.layout/2` and draws the visible
-  canvas's frame filling the apps' area (the layer above the shelf;
+  It reads the layout through `Compendium.layout/2` and draws the canvas
+  of the thread shown filling the apps' area (the layer above the shelf;
   a hidden canvas's frame is held invisible and frozen, and a validation
   frame is hidden and inert), narrowed by the tiles beside it; its tiles
   at their edge and share; its windows at their geometry; and the active
@@ -67,32 +67,35 @@ defmodule PrismWeb.CanvasLive do
   visible canvas, and like the canvas's other
   controls above a full app and within reach) holds, from the left: room for
   the shell's own chips, which `PrismWeb.ShellLive` draws; with more than
-  one canvas, a dot per canvas (`#canvas-switcher`, each a button carrying
-  `data-canvas` that asks the shell to show it, `switch_canvas` with
-  `canvas`, the current one pressed); the visible canvas's open apps
+  one thread, a dot per thread, the daily thread first
+  (`#canvas-switcher`, each a button carrying `data-canvas`, the thread's
+  subject, that asks the shell to show it, `switch_canvas` with
+  `canvas`, the current one pressed, named by the thread's title); the
+  open apps of the thread shown
   (`data-canvas-shelf-app`, the active one marked, a minimised one dimmed;
   a click raises it, `frame_raise`, or restores it, `app_restore`); and
   room at the right end for the shell's gear, chat and Aqua
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
-  reads a horizontal swipe on the shelf as a canvas switch. The shelf
-  lists the apps the shell holds and the ones the shell's arrangement
-  holds minimised.
+  reads a horizontal swipe on the shelf as a move to the next or the
+  previous thread. The shelf lists the apps the shell holds and the ones
+  the thread's arrangement holds minimised.
 
   The posture is the client's: the `Canvas` hook (`assets/js/canvas/`)
   reports `hand` or `desk` as the event `posture`, and any other value is
   ignored. Before the first report the canvas draws `desk`. Each
   layout read is sent to the shell whole, as
   `{PrismWeb.CanvasLive, :layout, posture, read}` (`Compendium.layout/2`'s
-  answer), and the shell opens, stands and discards frames for it
-  (`Prism.Frames.arrange/5`); a read that fails is sent as
-  `{PrismWeb.CanvasLive, :layout_unavailable}`. The canvas
-  itself opens no frame and holds no credential. An update with
+  answer), and the shell opens, stands and discards frames for the
+  thread shown in that posture (`Prism.Frames.show_thread/6`); a read
+  that fails is sent as `{PrismWeb.CanvasLive, :layout_unavailable}`. The
+  canvas itself opens no frame and holds no credential. An update with
   `reload: true` reads the layout again.
 
   Assigns: `context`, `frames` (the shell's `Prism.Frames`), `tinctures`
-  (the shell's tincture cards), `arrangement` (the shell's arrangement for
-  the posture, `nil` before its first read, when this layer's own read
-  stands in).
+  (the shell's tincture cards), `arrangement` (the shell's threads in
+  order, each with its subject `id`, its `title`, the canvas it runs and
+  the apps its arrangement places in the posture; `nil` before the
+  shell's first read, when no dot and no waiting app is drawn).
 
   The hook sits on an empty element of its own, `#<id>-hook`, after the
   frames, which carries `data-posture`; it reads the layer as that
@@ -150,7 +153,6 @@ defmodule PrismWeb.CanvasLive do
        posture: "desk",
        loaded: nil,
        arrangement: nil,
-       read: nil,
        layout_unavailable: false,
        frames: Frames.new(),
        streamed: nil,
@@ -215,16 +217,16 @@ defmodule PrismWeb.CanvasLive do
 
   defp wrapper_id(id, frame_id), do: "#{id}-frame-#{frame_id}"
 
-  # The posture's arrangement, read under the caller's context. A read
+  # The layout for the posture, read under the caller's context. A read
   # that fails keeps what is drawn and marks the posture read, so the
   # next update does not read again; the next posture report does.
   defp load(socket) do
     %{context: ctx, posture: posture} = socket.assigns
 
     case Compendium.layout(ctx, posture) do
-      {:ok, %{arrangement: arrangement} = read} ->
+      {:ok, read} ->
         send(self(), {__MODULE__, :layout, posture, read})
-        assign(socket, read: arrangement, loaded: posture, layout_unavailable: false)
+        assign(socket, loaded: posture, layout_unavailable: false)
 
       {:error, _refusal} ->
         send(self(), {__MODULE__, :layout_unavailable})
@@ -238,9 +240,8 @@ defmodule PrismWeb.CanvasLive do
 
   @impl true
   def render(assigns) do
-    # The shell's arrangement, current with every gesture; before its first
-    # read, this layer's own.
-    arrangement = assigns.arrangement || assigns.read
+    # The shell's threads, current with every gesture.
+    arrangement = assigns.arrangement
     visible = Frames.visible_canvas(assigns.frames)
     active = active_app(assigns.frames, visible)
 
@@ -366,20 +367,20 @@ defmodule PrismWeb.CanvasLive do
       <nav
         :if={@shelf}
         id="canvas-shelf"
-        aria-label="Canvases and open tinctures"
+        aria-label="Threads and open tinctures"
         class="canvas-shelf pointer-events-auto"
       >
         <div class="canvas-shelf-chips" aria-hidden="true"></div>
-        <div :if={length(@canvases) > 1} id="canvas-switcher" role="group" aria-label="Canvases">
+        <div :if={length(@canvases) > 1} id="canvas-switcher" role="group" aria-label="Threads">
           <button
-            :for={{canvas, index} <- Enum.with_index(@canvases, 1)}
+            :for={{thread, index} <- Enum.with_index(@canvases, 1)}
             type="button"
             phx-click="switch_canvas"
-            phx-value-canvas={canvas.id}
-            data-canvas={canvas.id}
-            aria-pressed={to_string(canvas.id == @visible)}
-            aria-label={canvas.id}
-            title={if index <= 8, do: "#{canvas.id} (Ctrl+Alt+#{index})", else: canvas.id}
+            phx-value-canvas={thread.id}
+            data-canvas={thread.id}
+            aria-pressed={to_string(thread.id == @visible)}
+            aria-label={thread.title}
+            title={if index <= 8, do: "#{thread.title} (Ctrl+Alt+#{index})", else: thread.title}
             class="canvas-dot"
           ></button>
         </div>
@@ -682,8 +683,8 @@ defmodule PrismWeb.CanvasLive do
 
   # The visible canvas's apps on the shelf, in the order they were opened:
   # each held app (a click raises it, or restores it when minimised), then
-  # each app the layout read holds minimised and no frame does (a click
-  # restores it).
+  # each app the thread's arrangement holds minimised and no frame does
+  # (a click restores it).
   defp shelf_apps(_assigns, _arrangement, nil, _active), do: []
 
   defp shelf_apps(assigns, arrangement, canvas, active) do

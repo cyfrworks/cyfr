@@ -28,8 +28,8 @@ defmodule PrismWeb.ShellLive do
   @flush_writes 2
 
   @moduledoc """
-  The Prism shell, the person's desktop: their canvases, the tinctures
-  opened over them, the system layer, the shelf's own controls (the gear,
+  The Prism shell, the person's screen: the canvas of each of their
+  threads, the tinctures opened over them, the system layer, the shelf's own controls (the gear,
   the chat and Aqua) and, when no canvas runs, the tincture picker. It
   fills the screen under the top bar.
 
@@ -42,8 +42,7 @@ defmodule PrismWeb.ShellLive do
   establishes the session itself (`CyfrWeb.ContextGuard`) and focuses on
   the person's own athanor (`PrismWeb.Focus` with no athanor named).
 
-  The shelf's right end is the shell's (`#shelf-end`): Desktops, which
-  opens the chooser of desktops (below); the gear, a link to
+  The shelf's right end is the shell's (`#shelf-end`): the gear, a link to
   the Dashboard's Settings page, which opens as an overlay over the desktop
   (`PrismWeb.Layouts`); the chat (`PrismWeb.ChatOverlayLive`), CYFR's own
   overlay of the person's shared threads and pairs, with its unread count;
@@ -60,39 +59,70 @@ defmodule PrismWeb.ShellLive do
   minted. Nothing of the arrangement is lost: the layout holds every app's
   placement, and the shell opens the apps from it again at the next load.
 
-  ## The canvases
+  ## The threads and their canvases
 
-  The shell shows one of the canvases the person's layout names for the
-  posture (`Compendium.layout/2`; a person who never arranged one has the
-  shipped canvas, `main` on `t:local.canvas`): the visible canvas,
-  the layout's first at mount (`Prism.Frames.visible_canvas/1`). It opens
-  that canvas's working version (`Compendium.canvas_versions/2`) as a frame
-  keyed `{:canvas, id}`, and holds the apps the layout places over it,
-  each as a window, a tile or full (`Prism.Frames.arrange/5`). A canvas whose newest installed
+  What the person moves between are their threads: the daily thread,
+  first, and then every workspace thread of their athanor not archived,
+  latest activity first, as `Aqua.workspace_threads/1` lists them, read
+  whole once the layout is read and again after each change of the
+  layout. A thread the list announces (`Cyfr.Bus.ThreadListed` on the
+  person's own `Cyfr.Bus.threads/2` topic) is read again by its id
+  (`Aqua.workspace_thread/2`): one new to the list goes first, one held
+  takes its title and canvas in its place, and one no longer found
+  (archived, or gone) leaves the list with every frame of it, the daily
+  thread shown in its place when it was shown. Between two whole reads
+  the list keeps its order, so the next thread does not move under the
+  person.
+
+  Each thread runs one canvas, which the shell never decides itself: the
+  daily thread the one `Aqua.thread_canvas/2` answers for it, the layout's
+  `daily`, and a workspace thread the one its listing names, its own or
+  else the layout's `workspace`. The shell shows one thread, the daily
+  thread at mount (`Prism.Frames.visible_canvas/1` answers its subject:
+  `daily`, or a workspace thread's id). It opens that thread's canvas at
+  its working version (`Compendium.canvas_versions/2`) as a frame keyed
+  `{:canvas, subject}`, whose credential's row names the thread and whose
+  handshake carries its kind, id and title (`Prism.Frames.open_thread/4`;
+  the daily thread's title is `Today`, and a workspace thread's is its
+  own, each control character dropped and cut at 120 code points, or
+  `Workspace thread` when nothing is left), and holds the apps the
+  thread's arrangement places over it, each as a window, a tile or full
+  (`Prism.Frames.show_thread/6`): the daily thread's from the layout
+  (`Compendium.layout/2`), a workspace thread's from its own row, read
+  through the layout tool's `get` with the thread when it is first shown.
+  A canvas whose newest installed
   version is not its working version, its kept version or its recorded
   failure is validated first (`Prism.CanvasValidation`): only `ready`
   activates it. When a validation ends, the shell compares again: a newer
   version written meanwhile that needs validating is validated in its
   turn, each such version once, and otherwise the working version opens.
   A grant prompt the shell raised for a canvas is withdrawn once the
-  canvas is decided for another tincture, leaves the screen or falls
+  thread is decided for another tincture, leaves the screen or falls
   back. The shell
   reads its listing (`Prism.TinctureRegistry`) again each time it decides
-  a canvas with no frame held, and decides against that one read, so a
+  a thread's canvas with no frame held, and decides against that one read, so a
   tincture, a canvas or a version installed or removed while the shell is
-  open is decided as the registry lists it now. A canvas
-  whose tincture is not installed is not shown, and validates nothing; its
-  apps still open, and the picker is drawn. A
-  layout published anywhere for this person (`Cyfr.Bus.LayoutPublished` on
-  their own topic) is read again, and the frames follow it.
+  open is decided as the registry lists it now. A thread whose canvas is
+  not installed shows no canvas, and validates nothing; its apps still
+  open, and the picker is drawn.
 
-  The person switches canvases with the switcher, `Ctrl+Alt+ArrowLeft` and
+  A layout published anywhere for this person (`Cyfr.Bus.LayoutPublished`
+  on their own topic) is read again: one naming no thread is the layout,
+  read with the list of threads and the daily thread's canvas, and each
+  thread whose canvas changed lets its frame go, and its fallback and a
+  refusal for want of a grant, so the canvas it now runs is decided as it
+  is next shown; one naming a workspace thread is that thread's
+  arrangement, read again when the shell holds it. A thread whose
+  listing names another canvas is let go the same way.
+
+  The person moves between threads with the switcher, `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
-  each sent as `switch_canvas`, with no wrap at either end; no canvas
-  switches itself. A switch freezes the canvas it leaves, whatever it
+  each sent as `switch_canvas`, with no wrap at either end; the switcher
+  names a thread by its subject, which is shown only while the list holds
+  it, and nothing else switches the screen. A switch freezes the canvas it leaves, whatever it
   declares, and its apps unless they hold a background grant; a canvas
-  once opened stays held until the shell ends, the layout drops it or it
-  falls back, and showing it again thaws it, unless its versions now name
+  once opened stays held until the shell ends, its thread runs another
+  canvas or leaves the list, or it falls back, and showing it again thaws it, unless its versions now name
   a newer version to validate or another working version: then the held
   frame is let go and the canvas is decided again, as one with no frame
   held is.
@@ -111,18 +141,12 @@ defmodule PrismWeb.ShellLive do
   shelf shows only while a canvas is shown; without one, the Programs
   page lists them.
 
-  ## The chooser of desktops
+  ## Keys
 
-  The shell's key `canvases` opens the chooser over the canvas: from the
-  shelf's Desktops button, from a canvas's `settings`, and from the shell's
-  address with `?shell=canvases` (the palette's canvases), which the
-  shell's hook hands here as `shell_key`. It lists every installed desktop
-  as the registry lists it when it opens, with its tagline and its first
-  preview. A desktop chosen that another canvas of the layout runs is
-  switched to; any other becomes the visible canvas's tincture, its apps
-  kept, a change of the layout made and written as a gesture is (below),
-  and the canvas is decided anew. The page key `aqua_setup` opens Aqua's
-  setup, the Aqua page at `?setup=1`, as the overlay over the desktop.
+  A canvas's `settings` of `canvases` opens Aqua's page at the two
+  settings of the canvases the person's threads run (`/aqua?canvases=1`)
+  as the overlay over the canvas, and `aqua_setup` Aqua's setup, the Aqua
+  page at `?setup=1`.
 
   The key `threads` opens the person's threads, from a desktop's
   `settings` and from a desktop address with `?shell=threads&ref=<id>`
@@ -163,7 +187,10 @@ defmodule PrismWeb.ShellLive do
   grant, the version's declared acts, the cards and choices the thread's
   stream publishes now and each act's fields
   (`Compendium.desktop_card/4`), and is answered `card` with its outcome
-  and the index of an entry refused; and `settings` opens one of the Dashboard's pages
+  and the index of an entry refused; `show` opens a file of a card of the
+  thread the frame's credential is bound to, a picture in the shell's
+  large view over the canvas and any other file as a download, and is
+  answered nothing (`Prism.Frames.show_file/3`); and `settings` opens one of the Dashboard's pages
   for the person's UI mode (`PrismWeb.Nav`) as the overlay over the
   desktop: the view pushes `navigate` to its own hook (`ShellPage`, on
   `#shell-page`), which moves the page's LiveView there, so the canvas
@@ -219,34 +246,35 @@ defmodule PrismWeb.ShellLive do
   | `frame_close` | `frame` | leaves the canvas |
   | `app_restore` | `ref` | a minimised app comes back, raised |
 
-  The chooser's choice of a desktop is a gesture too, on the visible canvas
-  rather than an app (`Prism.Arrangement`'s `:desktop`), written as these
-  are; it ends a fallback of that canvas, as a published layout naming
-  another tincture does.
-
   `geometry` is `{x, y, w, h}` and `share` a whole number, in hundredths
   of a percent of the canvas, `side` is `left` or `right`, each within the
   layout's bounds (`Prima.Layout`): `x` and `y` from 0 and `w`, `h` and
   `share` from 1, each to 10000. An event changes nothing for a frame
-  this view does not hold, an app of a canvas not shown, a canvas behind
+  this view does not hold, an app of a thread not shown, a canvas behind
   a launch from the picker, a payload of another shape, a placement in
   the hand, where every app is full, an app the layout does not place or
   a document the layout refuses; no event is answered. A gesture
   is made at once on the frames, keeping every frame still placed, and
-  on the person's layout as this view holds it (`Prism.Arrangement`), and
-  `installed` is pushed again to every canvas frame.
+  on the arrangement of the thread shown as this view holds it
+  (`Prism.Arrangement`): the daily thread's in the person's layout, a
+  workspace thread's its own. `installed` is pushed again to every
+  canvas frame.
 
-  The layout is written whole through the layout tool's `edit`, as the
-  person (`PrismWeb.Ops`), over the revision this view last read or
-  wrote: 500 ms after the first gesture not yet written, with every
-  gesture made meanwhile folded into that one write. A write refused for
-  a newer revision reads the layout again, makes the gestures that waited
+  Each thread's arrangement is written whole, as the person
+  (`PrismWeb.Ops`), over the revision this view last read or wrote: the
+  daily thread's as the layout, through the layout tool's `edit`, and a
+  workspace thread's through its `arrange`. The writes go 500 ms after
+  the first gesture not yet written, with every gesture made meanwhile
+  folded into its thread's one write. A write refused for a newer
+  revision reads that arrangement again, makes the gestures that waited
   on it again, each that still applies, and writes again, up to three
-  times; a write the store cannot answer is tried again every five
-  seconds, up to five times, the frames left as they are. A layout read
-  while gestures wait to be written leaves the view as it is; a read of
-  the revision this view last read or wrote, its own write announced
-  among them, changes nothing; any other read is taken whole.
+  times; one refused for a thread no longer found lets that thread's
+  gestures go; a write the store cannot answer is tried again every five
+  seconds, up to five times, the frames left as they are. An
+  arrangement read while gestures wait to be written to it leaves the
+  view as it is; a read of the revision this view last read or wrote,
+  its own write announced among them, changes nothing; any other read is
+  taken whole.
 
   ## The fallback
 
@@ -266,27 +294,28 @@ defmodule PrismWeb.ShellLive do
   Falling back discards that canvas's frame, and a validation of it, with
   their credentials, withdraws a grant prompt it raised, and opens the
   shipped canvas (`t:local.canvas`) in its place on this glass,
-  with no validation and no write. Every app over it, every other canvas
-  and the assistant's panel stay as they are, and the person goes on
+  with no validation and no write, still bound to that thread. Every app
+  over it, every other thread's canvas and the assistant's panel stay as
+  they are, and the person goes on
   arranging. While the glass shows it, the system layer draws one line in
   the shelf's area offering to try again and, while the canvas keeps one,
   the last working version. A canvas fallen back stays so: its late
   `ready` changes nothing, and the shipped canvas dying in turn is torn
   down with its credential and not opened again until the person tries
   again, the line standing. The
-  fallback ends only on the person's choice — the canvas opened again
-  from the layout, the kept version once the system layer restored it —
-  or when a published layout names another tincture for the canvas or
-  drops it; a publication that only arranges keeps it, so saving a
-  gesture never opens the failed canvas again.
+  fallback ends only on the person's choice — the thread's canvas opened
+  again, the kept version once the system layer restored it —
+  or when its thread runs another canvas or leaves the list; a
+  publication that only arranges keeps it, so saving a gesture never
+  opens the failed canvas again.
 
   ## The picker
 
   The picker is preview-first: a large 16:9 preview stage with vertical
   capsule navigation, a compact info bar and keyboard navigation (←/→
   tinctures, ↑/↓ previews, Enter launches). It is drawn when no canvas
-  runs: a layout with no canvas, a canvas whose tincture is not installed,
-  or a layout that could not be read. Launching a tincture opens its frame
+  runs: a thread whose canvas is not installed, or a layout that could
+  not be read. Launching a tincture opens its frame
   as the active full frame above everything the canvas draws; closing it,
   from inside the tincture or through its capsule, shows the next open one
   or returns to the canvas.
@@ -408,6 +437,16 @@ defmodule PrismWeb.ShellLive do
 
   @canvas_ready_ms 10_000
 
+  # The daily thread's title, as its canvas's handshake carries it; the
+  # title of a workspace thread whose own reads as nothing; and the bound
+  # of a title on the handshake (`Prima.TinctureWire`).
+  @daily_title "Today"
+  @workspace_title "Workspace thread"
+  @max_handshake_title 120
+
+  # A workspace thread's arrangement before it is read: nothing placed.
+  @unarranged %{postures: %{}, browser: nil}
+
   # The stream a canvas reads a feed's results on (`Opus.Providers.Feed`).
   @feed_stream "feed.results"
 
@@ -436,6 +475,9 @@ defmodule PrismWeb.ShellLive do
       |> assign(:arrangement, nil)
       |> assign(:layout_base, nil)
       |> assign(:document, nil)
+      |> assign(:daily_canvas, nil)
+      |> assign(:threads, nil)
+      |> assign(:arrangements, %{})
       |> assign(:pending, [])
       |> assign(:write_timer, nil)
       |> assign(:write_retries, 0)
@@ -455,7 +497,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:grant_decisions, %{})
       |> assign(:requests, %{})
       |> assign(:pairing_prompt, nil)
-      |> assign(:chooser, false)
+      |> assign(:large_view, nil)
       |> assign(:prompt_seq, 0)
       |> assign(:tinctures, [])
       |> assign(:canvases, [])
@@ -477,8 +519,10 @@ defmodule PrismWeb.ShellLive do
     socket =
       if connected?(socket) do
         # Subscribe to archive notifications so the shell stops using
-        # a context whose athanor is no longer active, and to the person's
-        # own layout topic so a layout published anywhere is read again.
+        # a context whose athanor is no longer active, to the person's
+        # own layout topic so a layout published anywhere is read again,
+        # and to their list of threads, so a thread new, renamed, given
+        # another canvas or archived is read again.
         ctx = socket.assigns.context
 
         if ctx.athanor_id do
@@ -487,6 +531,7 @@ defmodule PrismWeb.ShellLive do
 
           if Prima.PersonId.person?(ctx.user_id) do
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, ctx.user_id))
+            Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, ctx.user_id))
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, ctx.user_id))
           end
         end
@@ -572,10 +617,10 @@ defmodule PrismWeb.ShellLive do
     {:noreply, cycle_preview(socket, -1)}
   end
 
-  # A key typed into a prompt the shell opened is the prompt's: it moves
-  # no picker and closes no frame.
+  # A key typed into a prompt the shell opened, or over its large view,
+  # is that one's: it moves no picker and closes no frame.
   def handle_event("keynav", %{"key" => key}, socket) do
-    if prompting?(socket.assigns) or socket.assigns.chooser,
+    if prompting?(socket.assigns) or socket.assigns.large_view,
       do: {:noreply, socket},
       else: {:noreply, handle_keynav(socket, key)}
   end
@@ -743,15 +788,15 @@ defmodule PrismWeb.ShellLive do
     %{context: ctx, frames: frames} = socket.assigns
 
     case Enum.find(Frames.list(frames), &(&1.id == frame_id and Frames.canvas_key?(&1.key))) do
-      %{key: {:validation, canvas_id}} ->
-        {:noreply, validation_ended(socket, canvas_id, :gone)}
+      %{key: {:validation, subject}} ->
+        {:noreply, validation_ended(socket, subject, :gone)}
 
-      %{key: {:canvas, canvas_id} = key} ->
+      %{key: {:canvas, subject} = key} ->
         cond do
-          Map.has_key?(socket.assigns.fallbacks, canvas_id) ->
-            {:noreply, socket |> spend(canvas_id) |> frames(&Frames.discard(ctx, &1, key))}
+          Map.has_key?(socket.assigns.fallbacks, subject) ->
+            {:noreply, socket |> spend(subject) |> frames(&Frames.discard(ctx, &1, key))}
 
-          canvas_id == Frames.visible_canvas(frames) ->
+          subject == Frames.visible_canvas(frames) ->
             {:noreply, enter_fallback(socket, :gone)}
 
           true ->
@@ -765,26 +810,20 @@ defmodule PrismWeb.ShellLive do
 
   def handle_event("frame_gone", _params, socket), do: {:noreply, socket}
 
-  # The person moves to another canvas: by the switcher, which names it, or
-  # by the chord or the edge strip, which name a direction. Nothing wraps.
+  # The person moves to another thread: by the switcher, which names it,
+  # or by the chord or the edge strip, which name a direction. Nothing
+  # wraps.
   def handle_event("switch_canvas", params, socket) when is_map(params),
-    do: {:noreply, switch_canvas(socket, switch_target(socket.assigns, params))}
+    do: {:noreply, socket |> switch_target(params) |> switch_canvas()}
 
-  # The chooser of desktops, opened by its key from the shelf or from the
-  # shell's address (`?shell=canvases`, the palette's), as a canvas's
-  # `settings` opens it; and the person's threads, by the key `threads`
-  # from a desktop address (`?shell=threads&ref=<id>`, the palette's), as
-  # the `settings` of `threads` opens them.
-  def handle_event("shell_key", %{"key" => "canvases"}, socket),
-    do: {:noreply, open_chooser(socket)}
-
+  # The person's threads, by the key `threads` from a canvas address
+  # (`?shell=threads&ref=<id>`, the palette's), as the `settings` of
+  # `threads` opens them.
   def handle_event("shell_key", %{"key" => "threads"} = params, socket),
     do: {:noreply, settings(socket, "threads", params["ref"])}
 
-  def handle_event("choose_desktop", %{"ref" => ref}, socket) when is_binary(ref),
-    do: {:noreply, choose_desktop(socket, ref)}
-
-  def handle_event("close_chooser", _params, socket), do: {:noreply, close_chooser(socket)}
+  def handle_event("close_large_view", _params, socket),
+    do: {:noreply, assign(socket, :large_view, nil)}
 
   # Close on a running program's shelf chip. What the shelf lists next is
   # what `Opus.Programs.running/1` answers, whatever close said.
@@ -905,8 +944,8 @@ defmodule PrismWeb.ShellLive do
       nil ->
         socket
 
-      %{key: {:app, canvas_id, ref}} ->
-        case gesture(socket, canvas_id, {:close, ref}) do
+      %{key: {:app, subject, ref}} ->
+        case gesture(socket, subject, {:close, ref}) do
           {:ok, socket} -> socket
           {:error, _refused} -> socket
         end
@@ -982,11 +1021,11 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp worn_chrome(%{assigns: %{frames: frames, fallbacks: fallbacks}}) do
-    with canvas_id when is_binary(canvas_id) <- Frames.visible_canvas(frames),
-         false <- Map.has_key?(fallbacks, canvas_id),
+    with subject when is_binary(subject) <- Frames.visible_canvas(frames),
+         false <- Map.has_key?(fallbacks, subject),
          %{state: :live, visible: true, asset: asset, chrome: %{} = tokens, reference: version}
          when is_binary(asset) <-
-           Frames.get(frames, {:canvas, canvas_id}) do
+           Frames.get(frames, {:canvas, subject}) do
       Prism.Appearance.chrome(tokens, &Frames.asset_path(asset, version, String.split(&1, "/")))
     else
       _default -> nil
@@ -1013,8 +1052,8 @@ defmodule PrismWeb.ShellLive do
   # An app that closes itself is closed as the person's close is, on the
   # layout too, so the next arrangement does not open it again; a launch
   # from the picker is only discarded.
-  defp tincture_verb(socket, %{key: {:app, canvas_id, ref}}, %{verb: :close}) do
-    case gesture(socket, canvas_id, {:close, ref}) do
+  defp tincture_verb(socket, %{key: {:app, subject, ref}}, %{verb: :close}) do
+    case gesture(socket, subject, {:close, ref}) do
       {:ok, socket} -> socket
       {:error, _not_placed} -> drop_message(socket)
     end
@@ -1133,7 +1172,7 @@ defmodule PrismWeb.ShellLive do
   # already honoured, or that names none, is dropped (and a press or a
   # write told it did not run). A send of acts on cards is the canvas's
   # own, no verb of the person's: no input is asked of it.
-  @person_verbs [:open, :press, :grant, :prefs, :ask, :settings, :request]
+  @person_verbs [:open, :press, :grant, :prefs, :ask, :settings, :request, :show]
 
   defp canvas_input(socket, frame, %{verb: verb} = decoded, input) when verb in @person_verbs do
     honoured = Map.get(socket.assigns.inputs, frame.id, 0)
@@ -1150,11 +1189,11 @@ defmodule PrismWeb.ShellLive do
   defp canvas_input(socket, frame, decoded, _input), do: canvas_verb(socket, frame, decoded)
 
   # From a validation frame, only its `ready` and its failure act.
-  defp canvas_verb(socket, %{key: {:validation, canvas_id}}, %{verb: :ready}),
-    do: validation_ended(socket, canvas_id, :ready)
+  defp canvas_verb(socket, %{key: {:validation, subject}}, %{verb: :ready}),
+    do: validation_ended(socket, subject, :ready)
 
-  defp canvas_verb(socket, %{key: {:validation, canvas_id}}, %{verb: :failed}),
-    do: validation_ended(socket, canvas_id, :failed)
+  defp canvas_verb(socket, %{key: {:validation, subject}}, %{verb: :failed}),
+    do: validation_ended(socket, subject, :failed)
 
   defp canvas_verb(socket, %{key: {:validation, _}} = frame, %{verb: :card} = decoded),
     do: socket |> drop_message() |> not_run(frame, decoded)
@@ -1165,8 +1204,8 @@ defmodule PrismWeb.ShellLive do
   # stage, `open` and `press` act. A hidden canvas, frozen or not the one
   # shown, acts on nothing, but its `ready` makes it ready and its failure
   # marks it died, which falls it back once it is shown (`put_frames/2`).
-  defp canvas_verb(socket, %{key: {:canvas, canvas_id}, state: state} = frame, decoded) do
-    shown = state == :live and canvas_id == Frames.visible_canvas(socket.assigns.frames)
+  defp canvas_verb(socket, %{key: {:canvas, subject}, state: state} = frame, decoded) do
+    shown = state == :live and subject == Frames.visible_canvas(socket.assigns.frames)
 
     case decoded do
       _any when shown -> live_canvas_verb(socket, frame, decoded)
@@ -1185,11 +1224,11 @@ defmodule PrismWeb.ShellLive do
     if ready?(socket, frame), do: socket, else: enter_fallback(socket, :not_ready)
   end
 
-  defp live_canvas_verb(socket, %{key: {:canvas, canvas_id}} = frame, %{
+  defp live_canvas_verb(socket, %{key: {:canvas, subject}} = frame, %{
          verb: :open,
          args: %{"ref" => ref} = args
        }),
-       do: open_from_canvas(socket, frame, canvas_id, ref, args)
+       do: open_from_canvas(socket, frame, subject, ref, args)
 
   defp live_canvas_verb(socket, frame, %{verb: :press, args: %{"control" => _} = args}),
     do: press_control(socket, frame, args)
@@ -1215,6 +1254,9 @@ defmodule PrismWeb.ShellLive do
 
   defp live_canvas_verb(socket, _frame, %{verb: :settings, args: %{"page" => page} = args}),
     do: settings(socket, page, Map.get(args, "ref"))
+
+  defp live_canvas_verb(socket, frame, %{verb: :show, args: %{"file" => file_id}}),
+    do: show_file(socket, frame, file_id)
 
   defp live_canvas_verb(socket, _frame, _another_verb), do: drop_message(socket)
 
@@ -1261,12 +1303,12 @@ defmodule PrismWeb.ShellLive do
   defp open_refused(socket, frame, call, _not_now, _lists),
     do: opened(socket, frame, call, "cancelled")
 
-  # Whether the `installed` the shell told canvas `canvas_id` names the
+  # Whether the `installed` the shell told thread `subject`'s canvas names the
   # tincture `ref` lists.
-  defp told_lists?(socket, canvas_id, ref) do
+  defp told_lists?(socket, subject, ref) do
     case listed(socket, ref) do
       %{} = card ->
-        told = Map.get(socket.assigns.told, canvas_id, [])
+        told = Map.get(socket.assigns.told, subject, [])
         Enum.any?(told, &(&1.ref == Frames.ref_of(card)))
 
       nil ->
@@ -1378,10 +1420,12 @@ defmodule PrismWeb.ShellLive do
   # The desktop's handshake block: the person's preferences for this
   # canvas as the version's schema reads them, the screen's appearance and
   # the person's name. A document the store cannot read is handed empty.
-  defp desktop_block(socket, %{key: {kind, canvas_id}, desktop: %{} = desktop})
+  # The preferences are the canvas's, by its key, whichever thread runs
+  # it.
+  defp desktop_block(socket, %{key: {kind, _subject}, desktop: %{} = desktop} = frame)
        when kind in [:canvas, :validation] do
     prefs =
-      case Compendium.desktop_prefs(socket.assigns.context, canvas_id, desktop) do
+      case Compendium.desktop_prefs(socket.assigns.context, canvas_key(frame), desktop) do
         {:ok, %{document: document, revision: revision}} ->
           %{"document" => document, "revision" => revision}
 
@@ -1412,7 +1456,7 @@ defmodule PrismWeb.ShellLive do
   # over it; nothing is merged across a stale revision.
   defp write_prefs(
          socket,
-         %{key: {:canvas, canvas_id}, desktop: %{} = desktop} = frame,
+         %{key: {:canvas, _subject}, desktop: %{} = desktop} = frame,
          document,
          call
        ) do
@@ -1420,7 +1464,7 @@ defmodule PrismWeb.ShellLive do
 
     case Compendium.put_desktop_prefs(
            socket.assigns.context,
-           canvas_id,
+           canvas_key(frame),
            desktop,
            document,
            revision
@@ -1438,6 +1482,9 @@ defmodule PrismWeb.ShellLive do
 
   defp write_prefs(socket, frame, _document, call),
     do: answer_prefs(socket, frame, call, "refused", "invalid_argument")
+
+  defp canvas_key(%{reference: %{publisher: publisher, name: name}}),
+    do: Prima.EntryRef.canvas_key(publisher, name)
 
   defp held_prefs(socket, %{id: id}),
     do:
@@ -1690,13 +1737,13 @@ defmodule PrismWeb.ShellLive do
 
   # ---- asking Aqua, and Prism's pages -----------------------------------------
 
-  # The person asked Aqua about one of the desktop's widgets: the panel
-  # opens with a sentence Prism writes, naming the widget and the desktop
-  # by what its declaration and the layout call them and nothing the page
+  # The person asked Aqua about one of the canvas's widgets: the panel
+  # opens with a sentence Prism writes, naming the widget and the canvas
+  # by what its declaration and the listing call them and nothing the page
   # shows, after any draft the person had, and sends nothing.
   defp ask(
          socket,
-         %{key: {:canvas, canvas_id}, desktop: %{prefs: %{widgets: widgets}}} = frame,
+         %{key: {:canvas, _subject}, desktop: %{prefs: %{widgets: widgets}}} = frame,
          widget
        )
        when is_map_key(widgets, widget) do
@@ -1706,12 +1753,37 @@ defmodule PrismWeb.ShellLive do
         _unlisted -> frame.reference.name
       end
 
-    sentence = "About the #{widget} widget on my #{canvas_id} desktop (#{name}): "
+    sentence = "About the #{widget} widget on my #{name} canvas: "
     :ok = Cyfr.Bus.broadcast_page(socket.assigns.aqua_ask, Cyfr.Bus.AquaAsk.new(sentence))
     socket
   end
 
   defp ask(socket, _frame, _widget), do: drop_message(socket)
+
+  # A file of a card of the thread the frame's credential is bound to: a
+  # picture opens in the shell's own large view over the canvas, the one
+  # the chat draws, and any other file downloads through the attachment
+  # address, which answers every file as a download. A file of another
+  # thread or of no card, or one asked by a frame bound to no thread, is
+  # dropped; nothing is answered.
+  defp show_file(socket, frame, file_id) do
+    case Frames.show_file(socket.assigns.context, frame, file_id) do
+      {:ok, {:picture, file}} ->
+        assign(socket, :large_view, %{
+          name: file.name || file.stored_name,
+          url: file_url(socket, file)
+        })
+
+      {:ok, {:download, file}} ->
+        push_event(socket, "download", %{url: file_url(socket, file)})
+
+      {:error, _refused} ->
+        drop_message(socket)
+    end
+  end
+
+  defp file_url(socket, %{post: post, stored_name: stored_name}),
+    do: PrismWeb.ThreadPaneLive.attachment_path(socket.assigns.athanor_route, post, stored_name)
 
   # CYFR's own overlays on the desktop, which open in place, the canvas
   # running under them: `chat` the chat, at the shared thread `ref` names
@@ -1729,8 +1801,13 @@ defmodule PrismWeb.ShellLive do
     socket
   end
 
-  # The shell's chooser of desktops, over the canvas.
-  defp settings(socket, "canvases", _ref), do: open_chooser(socket)
+  # The two settings of the canvases the person's threads run, on Aqua's
+  # page, opened as the overlay over the canvas like any of Prism's pages.
+  defp settings(socket, "canvases", _ref) do
+    push_event(socket, "navigate", %{
+      to: PrismWeb.Nav.href("/aqua?canvases=1", socket.assigns.athanor_route)
+    })
+  end
 
   # The person's threads: without a `ref` Aqua's panel on All threads;
   # with one, a shared thread the person sits in opens in the chat, read
@@ -1834,18 +1911,19 @@ defmodule PrismWeb.ShellLive do
   defp died(socket, %{id: id}), do: update(socket, :canvas_died, &MapSet.put(&1, id))
 
   # A listed tincture the canvas opens is the person's open: placed where
-  # the layout has it, or opened as `Prism.Arrangement.open/4` places it,
-  # and written to the layout with the next write.
-  defp open_from_canvas(socket, frame, canvas_id, ref, args) do
-    subject = Map.get(args, "subject")
+  # the thread's arrangement has it, or opened as
+  # `Prism.Arrangement.open/4` places it, and written to that arrangement
+  # with the next write.
+  defp open_from_canvas(socket, frame, subject, ref, args) do
+    app_subject = Map.get(args, "subject")
 
     with :ok <- arranging(socket),
          %{} = card <- listed(socket, ref),
-         :ok <- accepts(card, subject),
-         {:ok, arranged} <- gesture(socket, canvas_id, open_gesture(socket, canvas_id, card)) do
+         :ok <- accepts(card, app_subject),
+         {:ok, arranged} <- gesture(socket, subject, open_gesture(socket, subject, card)) do
       arranged =
-        if subject,
-          do: give_subject(arranged, {:app, canvas_id, Frames.ref_of(card)}, subject),
+        if app_subject,
+          do: give_subject(arranged, {:app, subject, Frames.ref_of(card)}, app_subject),
           else: arranged
 
       opened(arranged, frame, args["call"], "opened")
@@ -1853,7 +1931,7 @@ defmodule PrismWeb.ShellLive do
       refused ->
         socket
         |> drop_message()
-        |> open_refused(frame, args["call"], refused, told_lists?(socket, canvas_id, ref))
+        |> open_refused(frame, args["call"], refused, told_lists?(socket, subject, ref))
     end
   end
 
@@ -2021,17 +2099,17 @@ defmodule PrismWeb.ShellLive do
     update(socket, :renewals, &Map.put(&1, frame_id, {timer, token}))
   end
 
-  # What `installed` carries to canvas `canvas_id`: every listed tincture
-  # that is not a canvas, as a versionless reference, its name, its emoji
-  # (none for one the wire does not carry) and whether the layout places it
-  # over that canvas, minimised included, sorted by name, within the bounds
+  # What `installed` carries to thread `subject`'s canvas: every listed
+  # tincture that is not a canvas, as a versionless reference, its name,
+  # its emoji (none for one the wire does not carry) and whether the
+  # thread's arrangement places it over that canvas, minimised included, sorted by name, within the bounds
   # the canvas's reader holds it to (`Prima.TinctureWire`).
-  defp installed(socket, canvas_id) do
+  defp installed(socket, subject) do
     max_name = Prima.TinctureWire.max_installed_name()
     max_icon = Prima.TinctureWire.max_installed_icon()
 
     placed =
-      case Enum.find(socket.assigns.arrangement || [], &(&1.id == canvas_id)) do
+      case Enum.find(socket.assigns.arrangement || [], &(&1.id == subject)) do
         %{apps: apps} -> Enum.map(apps, & &1.tincture)
         nil -> []
       end
@@ -2082,38 +2160,39 @@ defmodule PrismWeb.ShellLive do
     do: for(%{key: key, id: id} <- Frames.list(frames), Frames.canvas_key?(key), do: id)
 
   # ============================================================================
-  # Arrangement gestures and the layout's writes
+  # Arrangement gestures and the arrangements' writes
   # ============================================================================
 
-  # A gesture event read into a gesture on an app of the visible canvas:
+  # A gesture event read into a gesture on an app of the thread shown:
   # one naming a frame names an app frame this view holds over the canvas
   # the glass shows live; one naming a reference names a listed tincture.
   defp gestured(socket, event, params) do
     with :ok <- arranging(socket),
-         {:ok, canvas_id, gesture} <- read_gesture(socket, event, params) do
-      gesture(socket, canvas_id, gesture)
+         {:ok, subject, gesture} <- read_gesture(socket, event, params) do
+      gesture(socket, subject, gesture)
     end
   end
 
-  defp arranging(%{assigns: %{document: nil}}), do: {:error, :no_layout}
+  # The thread shown is arranged while the glass shows it and this view
+  # holds its arrangement: under one of its own full apps, as in the hand,
+  # but not under a launch from the picker.
+  defp arranging(%{assigns: %{frames: frames} = assigns}) do
+    subject = Frames.visible_canvas(frames)
 
-  # The visible canvas is arranged while the glass shows it: under one of
-  # its own full apps, as in the hand, but not under a launch from the
-  # picker.
-  defp arranging(%{assigns: %{frames: frames}}) do
     cond do
-      is_nil(Frames.visible_canvas(frames)) -> {:error, :no_canvas}
+      is_nil(subject) -> {:error, :no_canvas}
+      is_nil(arranged(assigns, subject)) -> {:error, :no_layout}
       match?(%{key: {:full, _}}, Frames.active(frames)) -> {:error, :hidden}
       true -> :ok
     end
   end
 
   defp read_gesture(socket, "app_restore", %{"ref" => ref}) do
-    canvas_id = Frames.visible_canvas(socket.assigns.frames)
+    subject = Frames.visible_canvas(socket.assigns.frames)
 
     case listed(socket, ref) do
       %{} = card ->
-        {:ok, canvas_id, {:restore, Frames.ref_of(card)}}
+        {:ok, subject, {:restore, Frames.ref_of(card)}}
 
       nil ->
         {:error, :not_listed}
@@ -2122,11 +2201,11 @@ defmodule PrismWeb.ShellLive do
 
   defp read_gesture(socket, event, %{"frame" => frame_id} = params) when is_binary(frame_id) do
     frames = socket.assigns.frames
-    canvas_id = Frames.visible_canvas(frames)
+    subject = Frames.visible_canvas(frames)
 
     case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
-      %{key: {:app, ^canvas_id, ref}} ->
-        with {:ok, gesture} <- frame_gesture(event, ref, params), do: {:ok, canvas_id, gesture}
+      %{key: {:app, ^subject, ref}} ->
+        with {:ok, gesture} <- frame_gesture(event, ref, params), do: {:ok, subject, gesture}
 
       %{key: {:app, _another, _ref}} ->
         {:error, :hidden}
@@ -2167,11 +2246,12 @@ defmodule PrismWeb.ShellLive do
 
   defp geometry(_other), do: {:error, :malformed}
 
-  # How the canvas opens `card` when the layout does not place it: the
-  # tincture's own size hint, read from the declaration the rules hold.
-  defp open_gesture(socket, canvas_id, card) do
+  # How the canvas opens `card` when the thread's arrangement does not
+  # place it: the tincture's own size hint, read from the declaration the
+  # rules hold.
+  defp open_gesture(socket, subject, card) do
     ref = Frames.ref_of(card)
-    %{document: document, posture: posture} = socket.assigns
+    posture = socket.assigns.posture
 
     size =
       case Compendium.tincture_declaration(card.manifest) do
@@ -2179,47 +2259,75 @@ defmodule PrismWeb.ShellLive do
         {:error, _refused} -> nil
       end
 
-    placed =
-      case Prima.Layout.arrangement(document, posture) do
-        {:ok, canvases} ->
-          canvases |> Enum.find(%{apps: []}, &(&1.id == canvas_id)) |> Map.get(:apps) |> length()
-
-        :error ->
-          0
-      end
-
+    placed = socket.assigns |> arranged(subject) |> posture_apps(posture) |> length()
     {:open, ref, Prism.Arrangement.open(ref, size, posture, placed)}
   end
 
-  # The gesture made on the person's layout as this view holds it: the
-  # frames follow it at once (`Prism.Frames.arrange/5`, which keeps every
-  # frame still placed), every canvas is told what is open, and the
-  # gesture waits for the next write.
-  defp gesture(socket, canvas_id, gesture) do
-    %{document: document, posture: posture, pending: pending} = socket.assigns
+  # The gesture made on the arrangement of thread `subject` as this view
+  # holds it: the frames follow it at once (`Prism.Frames.show_thread/6`,
+  # which keeps every frame still placed), every canvas is told what is
+  # open, and the gesture waits for the next write.
+  defp gesture(socket, subject, gesture) do
+    %{posture: posture, pending: pending} = socket.assigns
 
-    case Prism.Arrangement.apply(document, canvas_id, posture, gesture) do
-      {:ok, document} ->
-        {:ok,
-         socket
-         |> drop_fallbacks(document)
-         |> assign(document: document, pending: pending ++ [{canvas_id, posture, gesture}])
-         |> rearranged()
-         |> schedule_write()}
-
-      {:error, _refused} = refused ->
-        refused
+    with %{} = document <- arranged(socket.assigns, subject),
+         {:ok, document} <- Prism.Arrangement.apply(document, posture, gesture) do
+      {:ok,
+       socket
+       |> put_arranged(subject, document)
+       |> assign(:pending, pending ++ [{subject, posture, gesture}])
+       |> rearranged()
+       |> schedule_write()}
+    else
+      nil -> {:error, :no_layout}
+      {:error, _refused} = refused -> refused
     end
   end
 
-  # The frames held for the layout as this view holds it, and every canvas
-  # told what is open.
-  defp rearranged(socket) do
-    %{document: document, posture: posture} = socket.assigns
-    {:ok, arrangement} = Prima.Layout.arrangement(document, posture)
+  # The document a gesture on thread `subject` is made on, as this view
+  # holds it: the layout for the daily thread, a workspace thread's own
+  # arrangement once read; nil for one not read.
+  defp arranged(%{document: document}, "daily"), do: document
 
+  defp arranged(%{arrangements: held}, thread) do
+    case Map.get(held, thread) do
+      %{arrangement: arrangement, base: %{}} -> arrangement
+      _unread -> nil
+    end
+  end
+
+  defp put_arranged(socket, "daily", document), do: assign(socket, :document, document)
+
+  defp put_arranged(socket, thread, arrangement),
+    do:
+      update(
+        socket,
+        :arrangements,
+        &Map.update!(&1, thread, fn held -> %{held | arrangement: arrangement} end)
+      )
+
+  # The apps `document`, the layout or a thread's arrangement, places in
+  # `posture`.
+  defp posture_apps(%{postures: postures}, posture), do: get_in(postures, [posture, :apps]) || []
+  defp posture_apps(nil, _posture), do: []
+
+  # The thread arrangement `Prism.Frames.show_thread/6` places for
+  # `subject`: the daily thread's apps are the layout's.
+  defp thread_arrangement(%{document: %{postures: postures}}, "daily"),
+    do: %{postures: postures, browser: nil}
+
+  defp thread_arrangement(%{arrangements: held}, thread) do
+    case Map.get(held, thread) do
+      %{arrangement: arrangement} -> arrangement
+      nil -> @unarranged
+    end
+  end
+
+  # The frames held for the arrangements as this view holds them, and
+  # every canvas told what is open.
+  defp rearranged(socket) do
     socket
-    |> assign(:arrangement, arrangement)
+    |> entries()
     |> arrange()
     |> then(&push_installed(&1, canvas_frame_ids(&1.assigns.frames)))
   end
@@ -2229,33 +2337,82 @@ defmodule PrismWeb.ShellLive do
 
   defp schedule_write(socket), do: socket
 
-  # The whole layout, as this view holds it, written through the layout
-  # tool as the person, over the revision it was read or last written at.
-  # A newer revision reloads the layout and makes the waiting gestures
-  # again on it, each that still applies; a store that cannot answer is
-  # tried again a few times, the frames left as they are.
+  # Each thread's arrangement with gestures waiting, as this view holds
+  # it, written whole through the layout tool as the person over the
+  # revision it was read or last written at, one thread after another in
+  # the order their first gestures were made. A newer revision reads that
+  # arrangement again and makes its waiting gestures again on it, each
+  # that still applies; a thread no longer found lets its gestures go; a
+  # store that cannot answer is tried again a few times, the frames left
+  # as they are.
   defp write_layout(%{assigns: %{pending: []}} = socket, _round), do: socket
 
-  defp write_layout(socket, round) do
-    %{document: document, layout_base: layout} = socket.assigns
-    args = %{"document" => Prima.Layout.to_json(document), "revision" => layout.revision}
-
-    case PrismWeb.Ops.call_tool(socket, "layout/edit", args) do
-      {:ok, %{revision: revision, digest: digest}} ->
-        assign(socket,
-          layout_base: %{document: document, revision: revision, digest: digest},
-          pending: [],
-          write_retries: 0
-        )
-
-      {:error, reason} ->
-        if conflict?(reason), do: replay(socket, round), else: retry_write(socket)
+  defp write_layout(%{assigns: %{pending: [{subject, _posture, _gesture} | _]}} = socket, round) do
+    case write_arrangement(socket, subject) do
+      {:ok, socket} -> socket |> assign(:write_retries, 0) |> write_layout(1)
+      {:error, :conflict} -> replay(socket, subject, round)
+      {:error, :not_found} -> socket |> forget_pending(subject) |> write_layout(1)
+      {:error, _unavailable} -> retry_write(socket)
     end
   end
 
-  defp conflict?({:conflict, _sentence}), do: true
-  defp conflict?(%Prima.Refusal{class: :conflict}), do: true
-  defp conflict?(_reason), do: false
+  # One thread's arrangement written: the daily thread's as the layout,
+  # through `edit`, a workspace thread's through `arrange`. What it wrote
+  # becomes the base of the next write, and its gestures are no longer
+  # waiting.
+  defp write_arrangement(socket, "daily") do
+    %{document: document, layout_base: layout} = socket.assigns
+    args = %{"document" => Prima.Layout.to_json(document), "revision" => layout.revision}
+
+    with {:ok, %{revision: revision, digest: digest}} <- write(socket, "layout/edit", args) do
+      base = %{document: document, revision: revision, digest: digest}
+      {:ok, socket |> assign(:layout_base, base) |> forget_pending("daily")}
+    end
+  end
+
+  defp write_arrangement(socket, thread) do
+    case Map.get(socket.assigns.arrangements, thread) do
+      %{arrangement: arrangement, base: %{revision: revision}} ->
+        args = %{
+          "thread" => thread,
+          "arrangement" => Prima.Layout.thread_arrangement_to_json(arrangement),
+          "revision" => revision
+        }
+
+        with {:ok, %{revision: written}} <- write(socket, "layout/arrange", args) do
+          base = %{arrangement: arrangement, revision: written}
+
+          {:ok,
+           socket
+           |> update(:arrangements, &Map.put(&1, thread, %{arrangement: arrangement, base: base}))
+           |> forget_pending(thread)}
+        end
+
+      _gone ->
+        {:error, :not_found}
+    end
+  end
+
+  defp write(socket, tool, args) do
+    case PrismWeb.Ops.call_tool(socket, tool, args) do
+      {:ok, written} -> {:ok, written}
+      {:error, reason} -> {:error, refused_as(reason)}
+    end
+  end
+
+  # What a refusal of the layout tool asks of this view: a newer revision
+  # to read, a thread no longer found, or a store to try again.
+  defp refused_as({:conflict, _sentence}), do: :conflict
+  defp refused_as(%Prima.Refusal{class: :conflict}), do: :conflict
+  defp refused_as({:not_found, _what, _id}), do: :not_found
+  defp refused_as(%Prima.Refusal{class: :not_found}), do: :not_found
+  defp refused_as(_reason), do: :unavailable
+
+  defp forget_pending(socket, subject),
+    do: update(socket, :pending, &Enum.reject(&1, fn {on, _, _} -> on == subject end))
+
+  defp gestures_wait?(socket, subject),
+    do: Enum.any?(socket.assigns.pending, &match?({^subject, _, _}, &1))
 
   defp retry_write(%{assigns: %{write_retries: retries}} = socket)
        when retries < @write_retries do
@@ -2265,58 +2422,102 @@ defmodule PrismWeb.ShellLive do
 
   defp retry_write(socket), do: give_up(socket)
 
-  # The waiting gestures are let go: the layout as last read or written is
-  # the one the frames follow again, the person is told their arrangement
-  # was not saved, and every later publication is read as any other.
-  defp give_up(%{assigns: %{layout_base: layout}} = socket) do
+  # The waiting gestures are let go: each thread's arrangement as last
+  # read or written is the one the frames follow again, the person is
+  # told their arrangement was not saved, and every later publication is
+  # read as any other.
+  defp give_up(%{assigns: %{layout_base: layout, arrangements: held}} = socket) do
     Logger.warning("[PrismWeb.ShellLive] an arrangement was not saved and is let go")
 
+    restored =
+      Map.new(held, fn
+        {id, %{base: %{arrangement: arrangement}} = entry} ->
+          {id, %{entry | arrangement: arrangement}}
+
+        unread ->
+          unread
+      end)
+
     socket
-    |> assign(document: layout.document, pending: [], write_retries: 0, write_timer: nil)
+    |> assign(document: layout.document, arrangements: restored)
+    |> assign(pending: [], write_retries: 0, write_timer: nil)
     |> put_flash(:error, "Your arrangement could not be saved, so the last saved one is back.")
     |> rearranged()
   end
 
-  # The layout read again after a write it refused for a newer revision,
-  # the waiting gestures made on it, each that still applies — an app
-  # another screen closed is not moved — and written again, a bounded
-  # number of times.
-  defp replay(socket, round) do
-    %{context: ctx, posture: posture, pending: pending} = socket.assigns
-
-    case Compendium.layout(ctx, posture) do
+  # The arrangement of `subject` read again after a write it refused for
+  # a newer revision, the gestures waiting on it made on it, each that
+  # still applies — an app another screen closed is not moved — and
+  # written again, a bounded number of times. A layout read so is a
+  # publication like any other (`layout_taken/1`).
+  defp replay(socket, subject, round) do
+    case read_arrangement(socket, subject) do
       {:ok, read} when round < @conflict_replays ->
-        {document, kept} = remade(read.document, pending)
-
-        # The read is a publication like any other: a canvas whose tincture
-        # it changed lets the shipped canvas go before the read becomes the
-        # base the next read is compared with.
-        socket =
-          socket
-          |> assign(:layout_changed, true)
-          |> apply_layout_change(read)
-          |> assign(layout_base: base(read), document: document, pending: kept)
-          |> rearranged()
-
-        write_layout(socket, round + 1)
+        socket = socket |> rebase(subject, read) |> taken(subject) |> rearranged()
+        write_layout(socket, if(gestures_wait?(socket, subject), do: round + 1, else: 1))
 
       {:ok, read} ->
-        socket
-        |> assign(:layout_changed, true)
-        |> apply_layout_change(read)
-        |> assign(layout_base: base(read))
-        |> give_up()
+        socket |> rebase(subject, read) |> taken(subject) |> give_up()
+
+      {:error, :not_found} ->
+        socket |> forget_pending(subject) |> write_layout(1)
 
       {:error, _unavailable} ->
         retry_write(socket)
     end
   end
 
+  defp taken(socket, "daily"), do: socket |> assign(:layout_changed, true) |> layout_taken()
+  defp taken(socket, _thread), do: socket
+
+  # The arrangement of `subject` as stored now: the layout, for the daily
+  # thread, or a workspace thread's own, through the layout tool's `get`.
+  defp read_arrangement(socket, "daily") do
+    %{context: ctx, posture: posture} = socket.assigns
+
+    case Compendium.layout(ctx, posture) do
+      {:ok, read} -> {:ok, read}
+      {:error, _unavailable} -> {:error, :unavailable}
+    end
+  end
+
+  defp read_arrangement(socket, thread) do
+    case PrismWeb.Ops.call_tool(socket, "layout/get", %{"thread" => thread}) do
+      {:ok, %{document: json, revision: revision}} ->
+        case Prima.Layout.validate_thread_arrangement(json) do
+          {:ok, arrangement} -> {:ok, %{arrangement: arrangement, revision: revision}}
+          {:error, _invalid} -> {:error, :unavailable}
+        end
+
+      {:error, reason} ->
+        {:error, refused_as(reason)}
+    end
+  end
+
+  # `read`, the arrangement of `subject` as stored now, taken as the base
+  # of the next write, with the gestures waiting on it made on it again,
+  # each that still applies, and the rest let go.
+  defp rebase(socket, subject, read) do
+    {waiting, others} = Enum.split_with(socket.assigns.pending, &match?({^subject, _, _}, &1))
+    {document, kept} = remade(stored(subject, read), waiting)
+    socket |> put_base(subject, read, document) |> assign(:pending, kept ++ others)
+  end
+
+  defp stored("daily", read), do: read.document
+  defp stored(_thread, read), do: read.arrangement
+
+  defp put_base(socket, "daily", read, document),
+    do: assign(socket, layout_base: base(read), document: document)
+
+  defp put_base(socket, thread, read, arrangement),
+    do:
+      update(socket, :arrangements, &Map.put(&1, thread, %{arrangement: arrangement, base: read}))
+
   defp base(read), do: %{document: read.document, revision: read.revision, digest: read.digest}
 
   defp remade(document, pending) do
-    Enum.reduce(pending, {document, []}, fn {canvas_id, posture, gesture} = made, {doc, kept} ->
-      case Prism.Arrangement.apply(doc, canvas_id, posture, gesture) do
+    Enum.reduce(pending, {document, []}, fn {_subject, posture, gesture} = made, {doc, kept} ->
+      case Prism.Arrangement.apply(doc, posture, gesture) do
         {:ok, doc} -> {doc, kept ++ [made]}
         {:error, _no_longer} -> {doc, kept}
       end
@@ -2327,7 +2528,7 @@ defmodule PrismWeb.ShellLive do
   # The canvases
   # ============================================================================
 
-  # The canvas the glass shows, as the arrangement read places it, or nil.
+  # The entry of the thread the glass shows, or nil.
   defp visible_entry(%{arrangement: arrangement, frames: frames}) when is_list(arrangement) do
     canvas = Frames.visible_canvas(frames)
     Enum.find(arrangement, &(&1.id == canvas))
@@ -2335,25 +2536,118 @@ defmodule PrismWeb.ShellLive do
 
   defp visible_entry(_assigns), do: nil
 
-  # The arrangement placed, and then each canvas told what is open over it
-  # if that changed (`tell_changed/1`).
+  # The thread shown placed, and then each canvas told what is open over
+  # it if that changed (`tell_changed/1`).
   defp place(socket), do: socket |> arrange() |> tell_changed()
 
-  # Hold the frames the arrangement places over the visible canvas, and
-  # the canvas itself.
+  # Hold the frames the arrangement of the thread shown places, and its
+  # canvas: the daily thread's before any is shown, and once the thread
+  # shown leaves the list.
   defp arrange(%{assigns: %{arrangement: nil}} = socket), do: socket
 
-  defp arrange(socket) do
-    %{context: ctx, arrangement: arrangement} = socket.assigns
+  defp arrange(%{assigns: %{arrangement: entries, frames: frames}} = socket) do
+    visible = Frames.visible_canvas(frames)
+
+    if Enum.any?(entries, &(&1.id == visible)),
+      do: show_subject(socket, visible),
+      else: show_subject(socket, "daily")
+  end
+
+  # Thread `subject` shown: a workspace thread's arrangement read when it
+  # is not held yet (`read_held/2`), the apps it places held and every
+  # other thread's canvas and apps hidden (`Prism.Frames.show_thread/6`),
+  # and its canvas decided (`show_canvas/1`).
+  defp show_subject(socket, subject) do
+    socket = read_held(socket, subject)
+    %{context: ctx, posture: posture} = socket.assigns
+    arrangement = thread_arrangement(socket.assigns, subject)
 
     socket
-    |> frames(&Frames.arrange(ctx, &1, arrangement, cards(socket), socket.assigns.posture))
+    |> frames(&Frames.show_thread(ctx, &1, subject, arrangement, cards(socket), posture))
     |> show_canvas()
   end
 
+  # A workspace thread's arrangement, read through the layout tool the
+  # first time the thread is shown, and again at a showing after a read
+  # that failed: until one succeeds it places nothing and takes no
+  # gesture.
+  defp read_held(socket, "daily"), do: socket
+
+  defp read_held(socket, thread) do
+    case Map.get(socket.assigns.arrangements, thread) do
+      %{base: %{}} ->
+        socket
+
+      _unread ->
+        held =
+          case read_arrangement(socket, thread) do
+            {:ok, read} -> %{arrangement: read.arrangement, base: read}
+            {:error, _unread} -> %{arrangement: @unarranged, base: nil}
+          end
+
+        socket |> update(:arrangements, &Map.put(&1, thread, held)) |> entries()
+    end
+  end
+
+  # What the canvas layer and the shell's decisions read, one entry per
+  # thread in the list's order, the daily thread first: its subject
+  # (`id`), its title, the canvas it runs (`tincture`) and the apps its
+  # arrangement places in the posture, none for a thread whose
+  # arrangement is not read. Nil until the layout is read.
+  defp entries(%{assigns: %{document: nil}} = socket), do: assign(socket, :arrangement, nil)
+
+  defp entries(socket) do
+    %{document: document, posture: posture, daily_canvas: daily, threads: threads} =
+      socket.assigns
+
+    held = socket.assigns.arrangements
+
+    workspace =
+      for %{id: id, title: title, canvas: canvas} <- threads || [] do
+        apps =
+          case Map.get(held, id) do
+            %{arrangement: arrangement} -> posture_apps(arrangement, posture)
+            nil -> []
+          end
+
+        %{id: id, title: title, tincture: canvas, apps: apps}
+      end
+
+    daily = %{
+      id: "daily",
+      title: @daily_title,
+      tincture: daily,
+      apps: posture_apps(document, posture)
+    }
+
+    assign(socket, :arrangement, [daily | workspace])
+  end
+
+  # The thread a canvas frame is opened for, as its handshake carries it.
+  defp thread_of(%{id: "daily"}), do: %{kind: "daily", id: "daily", title: @daily_title}
+
+  defp thread_of(%{id: id, title: title}),
+    do: %{kind: "workspace", id: id, title: handshake_title(title)}
+
+  # A title as the canvas's handshake takes one (`Prima.TinctureWire`):
+  # each control character dropped and cut at 120 code points; one left
+  # empty is named for its kind.
+  defp handshake_title(title) when is_binary(title) do
+    fitted =
+      title
+      |> String.replace(~r/[\x{0}-\x{1F}\x{7F}-\x{9F}]/u, "")
+      |> String.codepoints()
+      |> Enum.take(@max_handshake_title)
+      |> Enum.join()
+
+    if fitted == "", do: @workspace_title, else: fitted
+  end
+
+  defp handshake_title(_none), do: @workspace_title
+
   # The visible canvas, as it now stands: a validation or a canvas frame
-  # held for it is kept, unless the frame runs a tincture the layout no
-  # longer names for it, which is torn down with no call — a trial's
+  # held for it is kept, unless the frame runs a tincture its thread no
+  # longer runs, which is torn down with no call — a trial's
   # credential revoked and nothing activated; otherwise the shell decides
   # what to open. The system layer then draws the notice of the canvas
   # shown, if it fell back (`sync_notice/1`).
@@ -2427,7 +2721,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   # The card id of the tincture `decide/2` decides canvas `entry` for:
-  # the shipped canvas's for one fallen back, the listed card the layout
+  # the shipped canvas's for one fallen back, the listed card the thread
   # names, or none.
   defp deciding_for(socket, entry) do
     card =
@@ -2479,28 +2773,28 @@ defmodule PrismWeb.ShellLive do
   # A validation ended for `event`: its frame is torn down, `canvas.activate`
   # is called once unless the trial is abandoned (`CanvasValidation.conclude/5`),
   # and the shell goes on as the answer says.
-  defp validation_ended(socket, canvas_id, event) do
+  defp validation_ended(socket, subject, event) do
     %{context: ctx, frames: frames} = socket.assigns
-    tried = tried(frames, canvas_id)
+    tried = tried(frames, subject)
     call = fn tool, args -> call_tool(socket, tool, args) end
-    {later, next} = CanvasValidation.conclude(ctx, frames, canvas_id, event, call)
+    {later, next} = CanvasValidation.conclude(ctx, frames, subject, event, call)
     socket = put_frames(socket, later)
 
     case {next, visible_entry(socket.assigns)} do
       {:none, _entry} ->
         socket
 
-      {_next, %{id: ^canvas_id} = entry} ->
-        socket |> decided(canvas_id) |> after_activation(entry, next, tried)
+      {_next, %{id: ^subject} = entry} ->
+        socket |> decided(subject) |> after_activation(entry, next, tried)
 
       {_next, _another} ->
-        decided(socket, canvas_id)
+        decided(socket, subject)
     end
   end
 
-  # The version canvas `canvas_id`'s validation frame trials, while held.
-  defp tried(frames, canvas_id) do
-    case Frames.get(frames, {:validation, canvas_id}) do
+  # The version thread `subject`'s validation frame trials, while held.
+  defp tried(frames, subject) do
+    case Frames.get(frames, {:validation, subject}) do
       %{reference: %{version: version}} -> version
       nil -> nil
     end
@@ -2592,16 +2886,16 @@ defmodule PrismWeb.ShellLive do
   # kept as the canvas's (`ask_canvas_grant/3`) — `:quiet` in answer to
   # the person's dismissal of one, which asks nothing again. Any other
   # refusal at its own open falls it back (`not_ready`).
-  defp open_live(socket, %{id: canvas_id} = entry, card, ask) do
-    if Frames.get(socket.assigns.frames, {:canvas, canvas_id}) do
+  defp open_live(socket, %{id: subject} = entry, card, ask) do
+    if Frames.get(socket.assigns.frames, {:canvas, subject}) do
       assign(socket, :showing, :canvas)
     else
       ctx = socket.assigns.context
 
       socket =
-        socket |> decided(canvas_id) |> frames(&Frames.open_canvas(ctx, &1, canvas_id, card))
+        socket |> decided(subject) |> frames(&Frames.open_thread(ctx, &1, thread_of(entry), card))
 
-      case Frames.get(socket.assigns.frames, {:canvas, canvas_id}) do
+      case Frames.get(socket.assigns.frames, {:canvas, subject}) do
         %{state: :refused, refusal: :ungranted} ->
           refused = assign(socket, :showing, :canvas)
 
@@ -2653,8 +2947,8 @@ defmodule PrismWeb.ShellLive do
   # Every decision about a canvas — a trial started, an outcome, an open,
   # a refusal — is counted, so a grant prompt an earlier decision raised
   # is known to be stale (`superseded?/2`).
-  defp decided(socket, canvas_id),
-    do: update(socket, :decisions, &Map.update(&1, canvas_id, 1, fn count -> count + 1 end))
+  defp decided(socket, subject),
+    do: update(socket, :decisions, &Map.update(&1, subject, 1, fn count -> count + 1 end))
 
   # The listed card at `version`: the listed one, or that version's own
   # manifest read from its entry row.
@@ -2726,47 +3020,63 @@ defmodule PrismWeb.ShellLive do
 
   # ---- switching -------------------------------------------------------------
 
-  # The canvas a switch names: one of the arrangement's, or the one before
-  # or after the visible canvas. Nothing past either end.
-  defp switch_target(%{arrangement: nil}, _params), do: nil
+  # The thread a switch names, with the view that names it: the daily
+  # thread, a workspace thread by its id, or the one before or after the
+  # thread shown, nothing past either end. A workspace thread named by its
+  # id is read by the lookup (`Aqua.workspace_thread/2`), so one the list
+  # does not hold yet is taken in, and one archived, of another athanor,
+  # of another CYFR or of no thread is shown nowhere and leaves the list
+  # if it held it.
+  defp switch_target(%{assigns: %{arrangement: nil}} = socket, _params), do: {socket, nil}
 
-  defp switch_target(%{arrangement: arrangement}, %{"canvas" => canvas})
-       when is_binary(canvas) do
-    if Enum.any?(arrangement, &(&1.id == canvas)), do: canvas
-  end
+  defp switch_target(socket, %{"canvas" => "daily"}), do: {socket, "daily"}
 
-  defp switch_target(%{arrangement: arrangement, frames: frames}, %{"direction" => direction})
-       when direction in ["previous", "next"] do
-    ids = Enum.map(arrangement, & &1.id)
-    step = if direction == "next", do: 1, else: -1
+  defp switch_target(socket, %{"canvas" => id}) when is_binary(id) do
+    held = Enum.find(socket.assigns.threads, &(&1.id == id))
 
-    case Enum.find_index(ids, &(&1 == Frames.visible_canvas(frames))) do
-      nil -> nil
-      index when index + step < 0 -> nil
-      index -> Enum.at(ids, index + step)
+    case Aqua.workspace_thread(socket.assigns.context, id) do
+      {:ok, thread} ->
+        {socket |> put_thread(held, thread) |> entries(), id}
+
+      {:error, :not_found} when held != nil ->
+        {socket |> drop_thread(id) |> entries() |> place(), nil}
+
+      {:error, _not_shown} ->
+        {socket, nil}
     end
   end
 
-  defp switch_target(_assigns, _params), do: nil
+  defp switch_target(%{assigns: %{arrangement: entries, frames: frames}} = socket, %{
+         "direction" => direction
+       })
+       when direction in ["previous", "next"] do
+    ids = Enum.map(entries, & &1.id)
+    step = if direction == "next", do: 1, else: -1
 
-  defp switch_canvas(socket, nil), do: socket
+    case Enum.find_index(ids, &(&1 == Frames.visible_canvas(frames))) do
+      nil -> {socket, nil}
+      index when index + step < 0 -> {socket, nil}
+      index -> {socket, Enum.at(ids, index + step)}
+    end
+  end
 
-  defp switch_canvas(socket, canvas_id) do
-    %{context: ctx, frames: frames, arrangement: arrangement} = socket.assigns
+  defp switch_target(socket, _params), do: {socket, nil}
+
+  defp switch_canvas({socket, nil}), do: socket
+
+  defp switch_canvas({socket, subject}) do
+    %{context: ctx, frames: frames} = socket.assigns
     leaving = Frames.visible_canvas(frames)
 
-    if canvas_id == leaving do
+    if subject == leaving do
       socket
     else
-      socket = socket |> forget_refusal(leaving, :ungranted) |> drop_outdated(canvas_id)
-
       socket
-      |> frames(fn frames ->
-        frames
-        |> then(&CanvasValidation.cancel(ctx, &1, leaving))
-        |> then(&Frames.show(ctx, &1, canvas_id, arrangement, cards(socket)))
-      end)
-      |> show_canvas()
+      |> forget_refusal(leaving, :ungranted)
+      |> frames(&CanvasValidation.cancel(ctx, &1, leaving))
+      |> read_held(subject)
+      |> drop_outdated(subject)
+      |> show_subject(subject)
     end
   end
 
@@ -2775,17 +3085,17 @@ defmodule PrismWeb.ShellLive do
   # to validate, or another working version, lets the held frame go with
   # its credential, so the canvas is decided again (`decide/2`) as a canvas
   # with no frame held is. A canvas fallen back keeps the shipped canvas.
-  defp drop_outdated(socket, canvas_id) do
+  defp drop_outdated(socket, subject) do
     %{context: ctx, frames: frames, arrangement: arrangement} = socket.assigns
 
-    with false <- Map.has_key?(socket.assigns.fallbacks, canvas_id),
-         %{tincture: tincture} <- Enum.find(arrangement || [], &(&1.id == canvas_id)),
-         %{reference: %{version: held}} <- Frames.get(frames, {:canvas, canvas_id}) do
+    with false <- Map.has_key?(socket.assigns.fallbacks, subject),
+         %{tincture: tincture} <- Enum.find(arrangement || [], &(&1.id == subject)),
+         %{reference: %{version: held}} <- Frames.get(frames, {:canvas, subject}) do
       socket = reread_listing(socket)
       card = Frames.resolve(tincture, socket.assigns.canvases)
 
       if card && outdated?(ctx, card, held),
-        do: frames(socket, &Frames.discard(ctx, &1, {:canvas, canvas_id})),
+        do: frames(socket, &Frames.discard(ctx, &1, {:canvas, subject})),
         else: socket
     else
       _not_held -> socket
@@ -2803,58 +3113,103 @@ defmodule PrismWeb.ShellLive do
       end
   end
 
-  # ---- the chooser of desktops ----------------------------------------------
+  # ---- the list of threads --------------------------------------------------
 
-  # The chooser lists the installed desktops as the registry lists them
-  # now, so one written or installed since the shell opened is among them.
-  defp open_chooser(socket), do: socket |> reread_listing() |> assign(:chooser, true)
+  # The list of threads and the daily thread's canvas, read whole: a
+  # thread no longer listed leaves with its frames (`drop_thread/2`), and
+  # one whose canvas changed lets its frame go (`let_canvas_go/2`). A read
+  # that fails keeps what this view holds.
+  defp read_threads(socket) do
+    ctx = socket.assigns.context
+    before = running(socket.assigns)
 
-  defp close_chooser(socket), do: assign(socket, :chooser, false)
-
-  # The desktop the person chose: a canvas the layout already runs it on is
-  # switched to; otherwise the visible canvas runs it, a change of the
-  # layout made and written as a gesture is (`gesture/3`), its apps kept.
-  # The frames follow at once: the canvas's frame for the tincture it ran
-  # is let go, and the chosen one is decided as any canvas is.
-  defp choose_desktop(socket, chosen) do
-    socket = close_chooser(socket)
-
-    with %{} = card <- Enum.find(socket.assigns.canvases, &(desktop_ref(&1) == chosen)),
-         canvas_id when is_binary(canvas_id) <- chosen_canvas(socket.assigns) do
-      ref = Frames.ref_of(card)
-
-      case Enum.find(socket.assigns.arrangement || [], &(&1.tincture == ref)) do
-        %{id: ^canvas_id} ->
-          socket
-
-        %{id: other} ->
-          switch_canvas(socket, other)
-
-        nil ->
-          case gesture(socket, canvas_id, {:desktop, ref}) do
-            {:ok, socket} -> socket
-            {:error, _refused} -> put_flash(socket, :error, "That desktop could not be set.")
-          end
+    socket =
+      case Aqua.thread_canvas(ctx, :daily) do
+        {:ok, canvas} -> assign(socket, :daily_canvas, canvas)
+        {:error, _unread} -> socket
       end
-    else
-      _unlisted_or_no_layout ->
-        put_flash(socket, :error, "That desktop could not be set.")
+
+    socket =
+      case Aqua.workspace_threads(ctx) do
+        {:ok, threads} -> assign(socket, :threads, threads)
+        {:error, _unread} -> update(socket, :threads, &(&1 || []))
+      end
+
+    now = running(socket.assigns)
+
+    Enum.reduce(before, socket, fn {subject, canvas}, socket ->
+      case Map.fetch(now, subject) do
+        {:ok, ^canvas} -> socket
+        {:ok, _another} -> let_canvas_go(socket, subject)
+        :error -> drop_thread(socket, subject)
+      end
+    end)
+  end
+
+  # The canvas each thread runs, by subject.
+  defp running(%{daily_canvas: daily, threads: threads}),
+    do: threads |> List.wrap() |> Map.new(&{&1.id, &1.canvas}) |> Map.put("daily", daily)
+
+  # A workspace thread the list announced, read again by its id: found,
+  # it takes its place in the list; not found, it leaves the list. Before
+  # the list is first read nothing is announced to it.
+  defp thread_announced(%{assigns: %{threads: nil}} = socket, _id), do: socket
+
+  defp thread_announced(socket, id) do
+    held = Enum.find(socket.assigns.threads, &(&1.id == id))
+
+    case Aqua.workspace_thread(socket.assigns.context, id) do
+      {:ok, thread} -> socket |> put_thread(held, thread) |> entries() |> place()
+      {:error, :not_found} when held != nil -> socket |> drop_thread(id) |> entries() |> place()
+      {:error, _not_held_or_unread} -> socket
     end
   end
 
-  # A desktop as the chooser names it: its whole reference, publisher,
-  # name and the version the registry lists, so two publishers' desktops
-  # of one name are two choices.
-  defp desktop_ref(card),
-    do: Prima.EntryRef.build("t", card.publisher, card.name, card.version)
+  # A thread read by its id: a new one goes first in the list, and one
+  # held takes its title and canvas in its place, a canvas changed letting
+  # its frame go.
+  defp put_thread(socket, nil, thread), do: update(socket, :threads, &[thread | &1])
 
-  # The canvas a chosen desktop goes on: the visible one, while the layout
-  # is held and places it.
-  defp chosen_canvas(%{document: nil}), do: nil
+  defp put_thread(socket, held, thread) do
+    socket =
+      update(
+        socket,
+        :threads,
+        &Enum.map(&1, fn t -> if t.id == thread.id, do: thread, else: t end)
+      )
 
-  defp chosen_canvas(%{frames: frames, arrangement: arrangement}) do
-    canvas_id = Frames.visible_canvas(frames)
-    if Enum.any?(arrangement || [], &(&1.id == canvas_id)), do: canvas_id
+    if held.canvas == thread.canvas, do: socket, else: let_canvas_go(socket, thread.id)
+  end
+
+  # Thread `subject` runs another canvas: its canvas's frame and a trial
+  # of it are let go with their credentials, and its fallback ends, so the
+  # canvas it runs now is decided as the thread is next shown. Its apps
+  # stay.
+  defp let_canvas_go(socket, subject) do
+    ctx = socket.assigns.context
+
+    socket
+    |> update(:fallbacks, &Map.delete(&1, subject))
+    |> update(:spent, &MapSet.delete(&1, subject))
+    |> frames(fn frames ->
+      frames
+      |> then(&CanvasValidation.cancel(ctx, &1, subject))
+      |> then(&Frames.discard(ctx, &1, {:canvas, subject}))
+    end)
+  end
+
+  # Thread `thread` left the list: every frame of it ends with its
+  # credential, and its fallback, its arrangement and the gestures
+  # waiting on it are let go. The daily thread is shown in its place when
+  # it was shown (`arrange/1`).
+  defp drop_thread(socket, thread) do
+    socket
+    |> update(:threads, &Enum.reject(&1 || [], fn t -> t.id == thread end))
+    |> update(:fallbacks, &Map.delete(&1, thread))
+    |> update(:spent, &MapSet.delete(&1, thread))
+    |> update(:arrangements, &Map.delete(&1, thread))
+    |> forget_pending(thread)
+    |> frames(&Frames.discard_thread(socket.assigns.context, &1, thread))
   end
 
   # ---- the fallback ----------------------------------------------------------
@@ -2877,29 +3232,29 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  defp fall_back(socket, %{id: canvas_id} = entry, reason) do
+  defp fall_back(socket, %{id: subject} = entry, reason) do
     ctx = socket.assigns.context
     {notice_id, socket} = next_prompt_id(socket, "fallback")
 
     fallback =
       Fallback.enter(reason, %{
-        canvas: canvas_id,
+        canvas: subject,
         tincture: entry.tincture,
         kept: kept(socket, entry)
       })
 
     raised =
-      for {prompt_id, {{:activation, ^canvas_id}, _tincture}} <- socket.assigns.grant_prompts,
+      for {prompt_id, {{:activation, ^subject}, _tincture}} <- socket.assigns.grant_prompts,
           do: prompt_id
 
     socket
     |> withdraw_prompts(raised)
-    |> update(:fallbacks, &Map.put(&1, canvas_id, %{id: notice_id, fallback: fallback}))
-    |> decided(canvas_id)
+    |> update(:fallbacks, &Map.put(&1, subject, %{id: notice_id, fallback: fallback}))
+    |> decided(subject)
     |> frames(fn frames ->
       frames
-      |> then(&CanvasValidation.cancel(ctx, &1, canvas_id))
-      |> then(&Frames.discard(ctx, &1, {:canvas, canvas_id}))
+      |> then(&CanvasValidation.cancel(ctx, &1, subject))
+      |> then(&Frames.discard(ctx, &1, {:canvas, subject}))
     end)
     |> show_canvas()
   end
@@ -2918,13 +3273,13 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A way back chosen on the notice: the fallback ends, its shipped frame
-  # is discarded, and the canvas is decided again from the layout as it
+  # is discarded, and the thread's canvas is decided again as it
   # stands — the kept version, once restored, is its working one.
-  defp leave_fallback(socket, canvas_id) do
+  defp leave_fallback(socket, subject) do
     socket
-    |> update(:fallbacks, &Map.delete(&1, canvas_id))
-    |> update(:spent, &MapSet.delete(&1, canvas_id))
-    |> frames(&Frames.discard(socket.assigns.context, &1, {:canvas, canvas_id}))
+    |> update(:fallbacks, &Map.delete(&1, subject))
+    |> update(:spent, &MapSet.delete(&1, subject))
+    |> frames(&Frames.discard(socket.assigns.context, &1, {:canvas, subject}))
     |> show_canvas()
   end
 
@@ -2932,12 +3287,12 @@ defmodule PrismWeb.ShellLive do
   # torn down with its credential and renewal, the fallback and its line
   # stand, and nothing opens in the canvas's place again until the person
   # tries again, so a canvas that keeps dying never loops.
-  defp spend(socket, canvas_id), do: update(socket, :spent, &MapSet.put(&1, canvas_id))
+  defp spend(socket, subject), do: update(socket, :spent, &MapSet.put(&1, subject))
 
   # The canvas fallen back whose notice is `notice_id`, if any.
   defp fallen_back(fallbacks, notice_id) do
     Enum.find_value(fallbacks, fn
-      {canvas_id, %{id: ^notice_id}} -> canvas_id
+      {subject, %{id: ^notice_id}} -> subject
       _other -> nil
     end)
   end
@@ -3006,37 +3361,37 @@ defmodule PrismWeb.ShellLive do
   # of the card whose open it was, so the grant records what that version
   # reads, a working version's as a trial's (the shipped canvas's own for
   # a canvas fallen back, never the layout's), kept as
-  # `{:activation, canvas_id}`,
+  # `{:activation, subject}`,
   # once, and answering the canvas's latest decision. While one is open
   # for the canvas and that tincture, deciding the canvas again asks
   # nothing more: that prompt stands, as the latest decision's. Confirmed,
   # the canvas is decided again.
-  defp ask_canvas_grant(socket, %{id: canvas_id}, card) do
-    case asking(socket.assigns.grant_prompts, canvas_id, card.id) do
-      nil -> grant_prompt(socket, {:activation, canvas_id}, card.id, Frames.version_ref(card))
-      prompt_id -> {:ok, answering(socket, prompt_id, {:activation, canvas_id})}
+  defp ask_canvas_grant(socket, %{id: subject}, card) do
+    case asking(socket.assigns.grant_prompts, subject, card.id) do
+      nil -> grant_prompt(socket, {:activation, subject}, card.id, Frames.version_ref(card))
+      prompt_id -> {:ok, answering(socket, prompt_id, {:activation, subject})}
     end
   end
 
-  # The grant prompt open for canvas `canvas_id` and the tincture of card
+  # The grant prompt open for thread `subject`'s canvas and the tincture of card
   # `tincture_id`, if any. One open for another tincture of that canvas is
   # never taken over, since it names a grant this decision does not ask
   # for.
-  defp asking(prompts, canvas_id, tincture_id) do
+  defp asking(prompts, subject, tincture_id) do
     Enum.find_value(prompts, fn
-      {prompt_id, {{:activation, ^canvas_id}, ^tincture_id}} -> prompt_id
+      {prompt_id, {{:activation, ^subject}, ^tincture_id}} -> prompt_id
       _another -> nil
     end)
   end
 
-  # Canvas `canvas_id` is decided for the tincture of card `tincture_id`,
+  # Thread `subject`'s canvas is decided for the tincture of card `tincture_id`,
   # or for none: every grant prompt of the canvas for another tincture is
   # withdrawn from the system layer, which reports nothing for it, and
   # forgotten here, so the person never sees a prompt for a tincture no
   # longer in front, and its answer never reaches `grant_closed/4`.
-  defp withdraw_moved(socket, canvas_id, tincture_id) do
+  defp withdraw_moved(socket, subject, tincture_id) do
     moved =
-      for {prompt_id, {{:activation, ^canvas_id}, other}} <- socket.assigns.grant_prompts,
+      for {prompt_id, {{:activation, ^subject}, other}} <- socket.assigns.grant_prompts,
           other != tincture_id,
           do: prompt_id
 
@@ -3044,15 +3399,15 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A canvas's grant prompt stands only while the glass shows that canvas:
-  # once the canvas leaves the screen — the layout drops it, or the person
-  # switches away — its prompts are withdrawn, and showing it again
+  # once the canvas leaves the screen — its thread runs another or leaves
+  # the list, or the person switches away — its prompts are withdrawn, and showing it again
   # decides it again.
   defp withdraw_hidden(socket) do
     visible = Frames.visible_canvas(socket.assigns.frames)
 
     hidden =
-      for {prompt_id, {{:activation, canvas_id}, _tincture}} <- socket.assigns.grant_prompts,
-          canvas_id != visible,
+      for {prompt_id, {{:activation, subject}, _tincture}} <- socket.assigns.grant_prompts,
+          subject != visible,
           do: prompt_id
 
     withdraw_prompts(socket, hidden)
@@ -3086,8 +3441,8 @@ defmodule PrismWeb.ShellLive do
 
   # A canvas's grant prompt `prompt_id` answers the canvas's latest
   # decision; any other prompt answers its frame.
-  defp answering(socket, prompt_id, {:activation, canvas_id}) do
-    decision = Map.get(socket.assigns.decisions, canvas_id, 0)
+  defp answering(socket, prompt_id, {:activation, subject}) do
+    decision = Map.get(socket.assigns.decisions, subject, 0)
     update(socket, :grant_decisions, &Map.put(&1, prompt_id, decision))
   end
 
@@ -3122,9 +3477,9 @@ defmodule PrismWeb.ShellLive do
 
   # A grant confirmed: the refused frame is opened again where it was, and
   # a canvas that waited on it is decided again, its refusal first let go.
-  defp granted(socket, {{:activation, canvas_id}, _tincture_id}) do
+  defp granted(socket, {{:activation, subject}, _tincture_id}) do
     socket
-    |> forget_refusal(canvas_id, :any)
+    |> forget_refusal(subject, :any)
     |> place()
   end
 
@@ -3148,23 +3503,23 @@ defmodule PrismWeb.ShellLive do
 
   # The grant a canvas waited on was dismissed: the working version, or
   # the canvas's refusal, which stays; nothing is asked again in answer.
-  defp grant_dismissed(socket, {{:activation, canvas_id}, _tincture_id}) do
+  defp grant_dismissed(socket, {{:activation, subject}, _tincture_id}) do
     case visible_entry(socket.assigns) do
-      %{id: ^canvas_id} = entry -> show_working(socket, entry, {:else_refuse, :ungranted}, :quiet)
+      %{id: ^subject} = entry -> show_working(socket, entry, {:else_refuse, :ungranted}, :quiet)
       _another -> socket
     end
   end
 
   defp grant_dismissed(socket, _frame), do: socket
 
-  # Let go of canvas `canvas_id`'s refusal, so the next show decides it
+  # Let go of thread `subject`'s canvas refusal, so the next show decides it
   # again: `:any` refusal once its grant is confirmed, or one for want of
   # the grant (`:ungranted`) once the glass leaves it or the layout
   # changes. A refused frame holds no credential.
-  defp forget_refusal(socket, canvas_id, which) do
-    case Frames.get(socket.assigns.frames, {:canvas, canvas_id}) do
+  defp forget_refusal(socket, subject, which) do
+    case Frames.get(socket.assigns.frames, {:canvas, subject}) do
       %{state: :refused, refusal: refusal} when which in [:any, refusal] ->
-        frames(socket, &Frames.discard(socket.assigns.context, &1, {:canvas, canvas_id}))
+        frames(socket, &Frames.discard(socket.assigns.context, &1, {:canvas, subject}))
 
       _live_another_or_none ->
         socket
@@ -3179,9 +3534,9 @@ defmodule PrismWeb.ShellLive do
       request = request_of(socket, id) ->
         request_closed(socket, request, outcome)
 
-      canvas_id = fallen_back(fallbacks, id) ->
+      subject = fallen_back(fallbacks, id) ->
         case outcome do
-          {:confirmed, offer} when offer in [:retry, :kept] -> leave_fallback(socket, canvas_id)
+          {:confirmed, offer} when offer in [:retry, :kept] -> leave_fallback(socket, subject)
           _other -> socket
         end
 
@@ -3239,8 +3594,8 @@ defmodule PrismWeb.ShellLive do
   # started, an outcome, an open, a refusal — the prompt is stale and acts
   # on nothing, dismissed or confirmed; the system layer's commit of a
   # confirmed grant stands, as a stale deadline changes nothing.
-  defp superseded?(assigns, prompt_id, {{:activation, canvas_id}, _tincture_id}),
-    do: Map.get(assigns.grant_decisions, prompt_id) != Map.get(assigns.decisions, canvas_id, 0)
+  defp superseded?(assigns, prompt_id, {{:activation, subject}, _tincture_id}),
+    do: Map.get(assigns.grant_decisions, prompt_id) != Map.get(assigns.decisions, subject, 0)
 
   defp superseded?(_assigns, _prompt_id, _prompt), do: false
 
@@ -3321,7 +3676,7 @@ defmodule PrismWeb.ShellLive do
     # change notifications. The refresh button forces a rescan.
     cards = Enum.map(Prism.TinctureRegistry.list_tinctures(ctx), &card(ctx, &1))
 
-    # A canvas is opened by the shell from the layout, never launched or
+    # A canvas is opened by the shell for a thread, never launched or
     # listed for the picker.
     {canvases, tinctures} = Enum.split_with(cards, &Frames.canvas?/1)
 
@@ -3366,7 +3721,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A frame whose tincture the registry no longer lists is discarded with
-  # its credential, the layout's entries are placed again against the new
+  # its credential, the thread shown is placed again against the new
   # listing, and every canvas frame is sent what it may open when that
   # changed.
   defp follow_listing(socket) do
@@ -3394,9 +3749,9 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The picker is for when no canvas runs: a layout with no canvas, a
-  # canvas whose tincture is not installed, or a layout that could not be
-  # read. It is under an active full frame like everything else.
+  # The picker is for when no canvas runs: a thread whose canvas is not
+  # installed, or a layout that could not be read. It is under an active
+  # full frame like everything else.
   defp picker?(%{frames: frames, showing: showing}) do
     Frames.active(frames) == nil and showing == :none
   end
@@ -3539,28 +3894,27 @@ defmodule PrismWeb.ShellLive do
   end
 
   # The canvas read the layout for the posture the client reported. While
-  # gestures wait to be written, this view keeps the layout as it holds
-  # it, and their write meets any newer revision (`write_layout/2`). A
-  # read of the revision this view last read or wrote, its own write
-  # announced among them, changes nothing it holds. Any other read is
-  # taken: a layout change waiting on it is applied, then the frames it
-  # places and the visible canvas are held.
+  # gestures wait to be written to the daily thread's arrangement, this
+  # view keeps the layout as it holds it, and their write meets any newer
+  # revision (`write_layout/2`). A read of the revision this view last
+  # read or wrote, its own write announced among them, changes nothing it
+  # holds. Any other read is taken (`layout_taken/1`), then the thread
+  # shown is placed in the posture.
   def handle_info({PrismWeb.CanvasLive, :layout, posture, read}, socket) do
-    %{layout_base: layout, pending: pending} = socket.assigns
+    %{layout_base: layout} = socket.assigns
 
     own =
       layout != nil and layout.revision == read.revision and layout.digest == read.digest
 
     socket =
-      if pending != [] or own,
+      if gestures_wait?(socket, "daily") or own,
         do: assign(socket, :layout_changed, false),
         else:
           socket
-          |> apply_layout_change(read)
           |> assign(layout_base: base(read), document: read.document)
+          |> layout_taken()
 
-    {:ok, arrangement} = Prima.Layout.arrangement(socket.assigns.document, posture)
-    {:noreply, socket |> assign(posture: posture, arrangement: arrangement) |> place()}
+    {:noreply, socket |> assign(:posture, posture) |> entries() |> place()}
   end
 
   # The first gesture not yet written waited its window: the layout is
@@ -3581,8 +3935,8 @@ defmodule PrismWeb.ShellLive do
   # The person's layout was published — through the layout tool's edit, by
   # the CLI, the API, a glass paired with them or the assistant: read it
   # again. The change is applied only once that read succeeds
-  # (`apply_layout_change/1`).
-  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id}, socket) do
+  # (`layout_taken/1`).
+  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, thread: nil}, socket) do
     if user_id == socket.assigns.context.user_id do
       send_update(PrismWeb.CanvasLive, id: "canvas", reload: true)
       {:noreply, assign(socket, :layout_changed, true)}
@@ -3590,6 +3944,37 @@ defmodule PrismWeb.ShellLive do
       {:noreply, socket}
     end
   end
+
+  # A workspace thread's arrangement was published: read again when this
+  # view holds it and no gesture waits to be written to it, whose write
+  # meets any newer revision. A read of the revision this view holds, its
+  # own write announced among them, changes nothing.
+  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, thread: thread}, socket) do
+    with true <- user_id == socket.assigns.context.user_id,
+         false <- gestures_wait?(socket, thread),
+         %{base: %{revision: held}} <- Map.get(socket.assigns.arrangements, thread),
+         {:ok, %{revision: revision} = read} when revision != held <-
+           read_arrangement(socket, thread) do
+      {:noreply,
+       socket
+       |> update(
+         :arrangements,
+         &Map.put(&1, thread, %{arrangement: read.arrangement, base: read})
+       )
+       |> entries()
+       |> place()}
+    else
+      _unheld_waiting_or_same -> {:noreply, socket}
+    end
+  end
+
+  # A thread of the person's list was announced: a workspace thread, or
+  # one that left the list, is read again by its id (`thread_announced/2`).
+  def handle_info(%Cyfr.Bus.ThreadListed{kind: kind, id: id}, socket)
+      when kind in [:workspace, :removed] and is_binary(id),
+      do: {:noreply, thread_announced(socket, id)}
+
+  def handle_info(%Cyfr.Bus.ThreadListed{}, socket), do: {:noreply, socket}
 
   # A shown canvas's ready deadline, armed under `token` the whole period
   # ago (`ready_deadlines/2`): without its `ready` the canvas falls back.
@@ -3638,7 +4023,7 @@ defmodule PrismWeb.ShellLive do
   # A validation's deadline. One for a frame no longer held changes nothing.
   def handle_info({:validation_deadline, frame_id}, socket) do
     case CanvasValidation.canvas_of(socket.assigns.frames, frame_id) do
-      {:ok, canvas_id} -> {:noreply, validation_ended(socket, canvas_id, :deadline)}
+      {:ok, subject} -> {:noreply, validation_ended(socket, subject, :deadline)}
       :none -> {:noreply, socket}
     end
   end
@@ -3683,48 +4068,23 @@ defmodule PrismWeb.ShellLive do
     {:noreply, socket}
   end
 
-  # A published layout, read: a canvas's fallback ends once the layout
-  # names another tincture for that canvas or drops it, and
-  # a canvas's refusal for want of its grant is let go, so the arrangement
-  # read decides that canvas again. A publication that keeps the canvas's
-  # tincture and only arranges keeps the fallback, so saving a
-  # gesture never opens the canvas that failed again. Before a read
-  # succeeds nothing of it is applied.
-  defp apply_layout_change(%{assigns: %{layout_changed: false}} = socket, _read), do: socket
+  # A layout read taken whole: a canvas's refusal for want of its grant is
+  # let go when the read follows a publication, so the thread is decided
+  # again, and the list of threads and the daily thread's canvas are read
+  # with it (`read_threads/1`), so a thread whose canvas the layout
+  # changed lets its frame go and its fallback end. A publication that
+  # keeps each thread's canvas and only arranges keeps every fallback, so
+  # saving a gesture never opens the canvas that failed again. Before a
+  # read succeeds nothing of it is applied.
+  defp layout_taken(%{assigns: %{layout_changed: false}} = socket), do: read_threads(socket)
 
-  defp apply_layout_change(socket, read) do
-    canvases =
-      for %{key: {:canvas, canvas_id}} <- Frames.list(socket.assigns.frames), do: canvas_id
+  defp layout_taken(socket) do
+    subjects = for %{key: {:canvas, subject}} <- Frames.list(socket.assigns.frames), do: subject
+    socket = assign(socket, :layout_changed, false)
 
-    socket = socket |> assign(:layout_changed, false) |> drop_fallbacks(read.document)
-    Enum.reduce(canvases, socket, &forget_refusal(&2, &1, :ungranted))
-  end
-
-  # A canvas's fallback ends, its shipped frame discarded, when the layout
-  # now names another tincture for the canvas, or drops it, so the canvas
-  # the layout names opens in its place.
-  defp drop_fallbacks(socket, document) do
-    %{context: ctx, fallbacks: fallbacks, document: held} = socket.assigns
-
-    Enum.reduce(fallbacks, socket, fn {canvas_id, _fallback}, socket ->
-      if canvas_tincture(held, canvas_id) == canvas_tincture(document, canvas_id) do
-        socket
-      else
-        socket
-        |> update(:fallbacks, &Map.delete(&1, canvas_id))
-        |> update(:spent, &MapSet.delete(&1, canvas_id))
-        |> frames(&Frames.discard(ctx, &1, {:canvas, canvas_id}))
-      end
-    end)
-  end
-
-  defp canvas_tincture(nil, _canvas_id), do: nil
-
-  defp canvas_tincture(%Prima.Layout{canvases: canvases}, canvas_id) do
-    case Enum.find(canvases, &(&1.id == canvas_id)) do
-      %{tincture: tincture} -> tincture
-      nil -> nil
-    end
+    subjects
+    |> Enum.reduce(socket, &forget_refusal(&2, &1, :ungranted))
+    |> read_threads()
   end
 
   # Every frame credential this view minted is revoked as it ends — the
@@ -3747,43 +4107,36 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The page's last write, made at most twice so the page still ends
-  # promptly: one refused for a newer revision reads the layout again and
-  # makes the waiting gestures that still apply on it, as a save does
-  # (`replay/2`), before the second. A second refusal, or one of any other
+  # The page's last writes, one per thread with gestures waiting, each
+  # made at most twice so the page still ends promptly: one refused for a
+  # newer revision reads that arrangement again and makes the waiting
+  # gestures that still apply on it, as a save does (`replay/3`), before
+  # the second. A second refusal, or one of any other
   # kind, lets the gestures go with the page, as an exhausted retry does,
   # and says so in the log.
-  defp flush_layout(
-         %{assigns: %{pending: [_ | _], document: document, layout_base: layout}} = socket
-       ),
-       do: flush_layout(socket, document, layout.revision, 1)
+  defp flush_layout(%{assigns: %{pending: pending}} = socket) do
+    pending
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.uniq()
+    |> Enum.each(&flush_arrangement(socket, &1, 1))
+  end
 
-  defp flush_layout(_socket), do: :ok
-
-  defp flush_layout(socket, document, revision, attempt) do
-    args = %{"document" => Prima.Layout.to_json(document), "revision" => revision}
-
-    case PrismWeb.Ops.call_tool(socket, "layout/edit", args) do
-      {:ok, _written} ->
-        :ok
-
-      {:error, reason} ->
-        if conflict?(reason) and attempt < @flush_writes,
-          do: flush_again(socket, attempt),
-          else: flush_let_go(reason)
+  defp flush_arrangement(socket, subject, attempt) do
+    case write_arrangement(socket, subject) do
+      {:ok, _written} -> :ok
+      {:error, :conflict} when attempt < @flush_writes -> flush_again(socket, subject, attempt)
+      {:error, reason} -> flush_let_go(reason)
     end
   end
 
-  defp flush_again(
-         %{assigns: %{context: ctx, posture: posture, pending: pending}} = socket,
-         attempt
-       ) do
-    case Compendium.layout(ctx, posture) do
+  defp flush_again(socket, subject, attempt) do
+    case read_arrangement(socket, subject) do
       {:ok, read} ->
-        case remade(read.document, pending) do
-          {_document, []} -> :ok
-          {document, _kept} -> flush_layout(socket, document, read.revision, attempt + 1)
-        end
+        socket = rebase(socket, subject, read)
+
+        if gestures_wait?(socket, subject),
+          do: flush_arrangement(socket, subject, attempt + 1),
+          else: :ok
 
       {:error, reason} ->
         flush_let_go(reason)
@@ -3831,7 +4184,7 @@ defmodule PrismWeb.ShellLive do
         Devices
       </button>
 
-      <%!-- The shelf's right end: Desktops, the gear, the chat and Aqua, the shell's
+      <%!-- The shelf's right end: the gear, the chat and Aqua, the shell's
            own, drawn above the shelf and outside it (whose backdrop filter
            would make it the containing block of the overlays' fixed
            panels). The gear opens the Dashboard's Settings page as the
@@ -3840,17 +4193,6 @@ defmodule PrismWeb.ShellLive do
            leaves them as they are; their containers add no box, so their
            buttons stand in this row. --%>
       <div id="shelf-end" class="shelf-end">
-        <button
-          id="shelf-desktops"
-          type="button"
-          phx-click="shell_key"
-          phx-value-key="canvases"
-          class="shelf-end-button"
-          aria-label="Desktops"
-          title="Desktops"
-        >
-          <.icon name="palette" class="h-4 w-4" />
-        </button>
         <.link
           id="shelf-gear"
           navigate={PrismWeb.Nav.href("/settings", @athanor_route)}
@@ -3977,97 +4319,31 @@ defmodule PrismWeb.ShellLive do
         <% end %>
       </div>
 
-      <%!-- The chooser of desktops, after the picker, so drawing or hiding
-           it moves no other element. --%>
-      <.chooser
-        :if={@chooser}
-        canvases={@canvases}
-        in_use={visible_tincture(assigns)}
-      />
-    </div>
-    """
-  end
-
-  defp visible_tincture(assigns) do
-    case visible_entry(assigns) do
-      %{tincture: tincture} -> tincture
-      nil -> nil
-    end
-  end
-
-  attr(:canvases, :list, required: true)
-  attr(:in_use, :string, default: nil)
-
-  defp chooser(assigns) do
-    ~H"""
-    <div
-      id="desktop-chooser"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="desktop-chooser-title"
-      phx-window-keydown="close_chooser"
-      phx-key="Escape"
-      phx-mounted={Phoenix.LiveView.JS.focus_first(to: "#desktop-chooser")}
-      class="absolute inset-0 z-[75] flex items-start justify-center overflow-y-auto bg-black/70 px-4 py-10"
-    >
-      <div class="w-full max-w-4xl rounded-lg border border-gray-700 bg-gray-900 p-5 shadow-2xl">
-        <div class="mb-4 flex items-center justify-between gap-4">
-          <h2 id="desktop-chooser-title" class="text-base font-semibold text-white">
-            Choose your desktop
-          </h2>
-          <button
-            type="button"
-            phx-click="close_chooser"
-            class="rounded px-2 py-1 text-sm text-gray-400 hover:text-white"
-            aria-label="Close"
-          >
-            &times;
-          </button>
-        </div>
-        <p :if={@canvases == []} class="py-8 text-center text-sm text-gray-400">
-          No desktop is installed.
-        </p>
-        <ul class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <li :for={card <- @canvases} id={"chooser-" <> desktop_ref(card)}>
-            <button
-              type="button"
-              phx-click="choose_desktop"
-              phx-value-ref={desktop_ref(card)}
-              aria-current={if Frames.ref_of(card) == @in_use, do: "true"}
-              class="group flex w-full flex-col overflow-hidden rounded-md border border-gray-700 bg-gray-950 text-left hover:border-blue-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
-            >
-              <div class="flex aspect-video w-full items-center justify-center bg-black">
-                <img
-                  :if={card.preview_urls != []}
-                  src={hd(card.preview_urls)}
-                  alt=""
-                  class="h-full w-full object-contain"
-                />
-                <span :if={card.preview_urls == []} class="text-3xl text-gray-500">
-                  {card.icon_emoji || "◻"}
-                </span>
-              </div>
-              <div class="space-y-1 p-3">
-                <p class="flex items-center gap-2 text-sm font-medium text-white">
-                  {card.name}
-                  <span
-                    :if={card.publisher != Prima.EntryPath.default_publisher()}
-                    class="text-xs font-normal text-gray-400"
-                  >
-                    by {card.publisher}
-                  </span>
-                  <span
-                    :if={Frames.ref_of(card) == @in_use}
-                    class="rounded bg-blue-900/60 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-blue-200"
-                  >
-                    In use
-                  </span>
-                </p>
-                <p :if={card.tagline} class="text-xs text-gray-400">{card.tagline}</p>
-              </div>
-            </button>
-          </li>
-        </ul>
+      <%!-- The large view of a picture a thread's canvas showed, after the
+           picker, so drawing or hiding it moves no other element. --%>
+      <div
+        :if={@large_view}
+        id="shell-large-view"
+        role="dialog"
+        aria-modal="true"
+        aria-label={@large_view.name}
+        phx-click="close_large_view"
+        phx-window-keydown="close_large_view"
+        phx-key="Escape"
+        class="absolute inset-0 z-[75] flex flex-col items-center justify-center gap-2 bg-black/85 p-4"
+      >
+        <img
+          src={@large_view.url}
+          alt={@large_view.name}
+          class="max-h-[90%] max-w-full object-contain"
+        />
+        <button
+          type="button"
+          phx-click="close_large_view"
+          class="rounded px-2 py-1 text-sm text-white/80 hover:text-white"
+        >
+          Close
+        </button>
       </div>
     </div>
     """

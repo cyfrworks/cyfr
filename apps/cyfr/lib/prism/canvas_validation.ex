@@ -15,7 +15,8 @@ defmodule Prism.CanvasValidation do
     * **The trial** (`open/4`): the version opens in a hidden, inert frame
       under a validation credential
       (`Sanctum.TinctureAuth.mint_validation_credential/5`) and the
-      version's asset credential, keyed `{:validation, canvas_id}`, through
+      version's asset credential, keyed `{:validation, subject}` by the
+      thread whose canvas it is, through
       the frames' one canvas builder, whose handshake names the mode
       `validation`. Its deadline, 10 seconds, is armed as it opens, as
       `{:validation_deadline, frame_id}` to the shell, and covers the
@@ -32,11 +33,11 @@ defmodule Prism.CanvasValidation do
       path, a refused activation included. Only `ready` activates; the
       gate's control-plane fence refuses a member that lost its slot
       (`not_owner`), which activates and records nothing.
-    * **A teardown with no call** (`cancel/3`): a switch, a layout change
-      that drops the canvas, or the canvas falling back while it is
-      trialled revokes the
-      credential, then forgets the frame; nothing is activated or
-      recorded, and the next show validates again. So does a deadline
+    * **A teardown with no call** (`cancel/3`): a switch, a change of the
+      canvas its thread runs, the thread leaving the list, or the canvas
+      falling back while it is trialled revokes the credential, then
+      forgets the frame; nothing is activated or recorded, and the next
+      show validates again. So does a deadline
       before the page took its handshake, which its bridge asks for once
       the page has loaded: a browser abandons a trial's load as the shell
       reloads, and a load abandoned says nothing of the version. The
@@ -90,22 +91,22 @@ defmodule Prism.CanvasValidation do
   defp failed_version(nil), do: nil
 
   @doc """
-  Open canvas `canvas_id`'s validation frame for `card`, the candidate
+  Open thread `subject`'s validation frame for `card`, the candidate
   version, and arm its deadline. A frame refused at its open holds no
   credential and arms nothing.
   """
   @spec open(Context.t(), Frames.t(), String.t(), Frames.card()) :: Frames.t()
-  def open(%Context{} = ctx, %Frames{} = frames, canvas_id, card) do
+  def open(%Context{} = ctx, %Frames{} = frames, subject, card) do
     frames =
       Frames.open_validation(
         ctx,
         frames,
-        canvas_id,
+        subject,
         card,
         &Sanctum.TinctureAuth.mint_validation_credential/5
       )
 
-    case Frames.get(frames, {:validation, canvas_id}) do
+    case Frames.get(frames, {:validation, subject}) do
       %{state: :live, id: frame_id} ->
         Process.send_after(self(), {:validation_deadline, frame_id}, @deadline_ms)
 
@@ -122,19 +123,19 @@ defmodule Prism.CanvasValidation do
   defp outcome(event) when event in [:failed, :gone], do: "died"
 
   @doc """
-  The canvas whose validation frame `frame_id` is, while `frames` holds
+  The thread whose validation frame `frame_id` is, while `frames` holds
   it: a deadline or a death for a frame no longer held names none.
   """
   @spec canvas_of(Frames.t(), String.t()) :: {:ok, String.t()} | :none
   def canvas_of(%Frames{} = frames, frame_id) do
     case Enum.find(Frames.list(frames), &match?(%{key: {:validation, _}, id: ^frame_id}, &1)) do
-      %{key: {:validation, canvas_id}} -> {:ok, canvas_id}
+      %{key: {:validation, subject}} -> {:ok, subject}
       nil -> :none
     end
   end
 
   @doc """
-  End canvas `canvas_id`'s validation for `event`: forget its frame, call
+  End thread `subject`'s validation for `event`: forget its frame, call
   `canvas.activate` once through `call` with the version, the frame and
   the outcome, then revoke the frame's credential. Answers the frames
   without it and what the shell does next (`next/1`), or `:none` with the
@@ -144,22 +145,22 @@ defmodule Prism.CanvasValidation do
   """
   @spec conclude(Context.t(), Frames.t(), String.t(), event(), call()) ::
           {Frames.t(), next() | :none}
-  def conclude(%Context{} = ctx, %Frames{} = frames, canvas_id, event, call)
+  def conclude(%Context{} = ctx, %Frames{} = frames, subject, event, call)
       when is_function(call, 2) do
-    case Frames.get(frames, {:validation, canvas_id}) do
+    case Frames.get(frames, {:validation, subject}) do
       nil ->
         {frames, :none}
 
       # A frame holds its bearer until its handshake hands it over
       # (`Frames.hand_over/2`), and a validation frame's is never rotated.
       %{bearer: bearer} when event == :deadline and is_binary(bearer) ->
-        {cancel(ctx, frames, canvas_id), {:show_working, :else_fallback}}
+        {cancel(ctx, frames, subject), {:show_working, :else_fallback}}
 
       %{id: frame_id, credential_id: credential, reference: %{name: name, version: version}} ->
         # Forgotten first, so nothing more of it is attributed and the next
         # render removes it; its credential stays live for the activation's
         # consume, and is revoked whatever the activation answered.
-        frames = frames |> Frames.forget({:validation, canvas_id}) |> Frames.visibility()
+        frames = frames |> Frames.forget({:validation, subject}) |> Frames.visibility()
 
         answer =
           call.("canvas/activate", %{
@@ -174,14 +175,14 @@ defmodule Prism.CanvasValidation do
   end
 
   @doc """
-  Tear canvas `canvas_id`'s validation frame down, its credential
+  Tear thread `subject`'s validation frame down, its credential
   revoked, and call nothing: nothing is activated or recorded.
   """
   @spec cancel(Context.t(), Frames.t(), String.t()) :: Frames.t()
-  def cancel(%Context{} = ctx, %Frames{} = frames, canvas_id) do
-    case Frames.get(frames, {:validation, canvas_id}) do
+  def cancel(%Context{} = ctx, %Frames{} = frames, subject) do
+    case Frames.get(frames, {:validation, subject}) do
       nil -> frames
-      _held -> Frames.discard(ctx, frames, {:validation, canvas_id})
+      _held -> Frames.discard(ctx, frames, {:validation, subject})
     end
   end
 

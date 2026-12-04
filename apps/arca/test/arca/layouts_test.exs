@@ -36,25 +36,21 @@ defmodule Arca.LayoutsTest do
   defp layout(canvas \\ "t:local.canvas") do
     {:ok, layout} =
       Prima.Layout.validate(%{
-        "version" => 3,
-        "canvases" => [
-          %{
-            "id" => "main",
-            "tincture" => canvas,
-            "postures" => %{
-              "hand" => %{
-                "tinctures" => [
-                  %{
-                    "tincture" => "t:acme.uninstalled",
-                    "placement" => "full",
-                    "order" => 0,
-                    "minimised" => false
-                  }
-                ]
+        "version" => 4,
+        "daily" => canvas,
+        "workspace" => "t:local.canvas",
+        "postures" => %{
+          "hand" => %{
+            "tinctures" => [
+              %{
+                "tincture" => "t:acme.uninstalled",
+                "placement" => "full",
+                "order" => 0,
+                "minimised" => false
               }
-            }
+            ]
           }
-        ]
+        }
       })
 
     layout
@@ -116,7 +112,7 @@ defmodule Arca.LayoutsTest do
     assert {:error, :stale} = Layouts.publish(actor, user, layout("t:local.late"), 1)
     assert {:error, :stale} = Layouts.publish(actor, user, layout("t:local.late"), 0)
     assert {:ok, %{revision: 2, document: document}} = Layouts.get(actor, user)
-    assert [%{tincture: "t:local.second"}] = document.canvases
+    assert document.daily == "t:local.second"
 
     # The refused attempts' staged bytes are handed to the sweep.
     refused =
@@ -175,12 +171,12 @@ defmodule Arca.LayoutsTest do
        %{actor: actor, user: user} do
     for revision <- 0..5, do: {:ok, _} = Layouts.publish(actor, user, layout(), revision)
 
-    version_2 =
-      ~s({"canvases":[{"id":"main","postures":{"desk":{"apps":[{"mode":"column","order":0,) <>
-        ~s("tincture":"t:local.vault"}],"floating":[]}},"tincture":"t:local.canvas"}],) <>
-        ~s("version":2})
+    version_3 =
+      ~s({"canvases":[{"id":"main","postures":{"desk":{"tinctures":[{"minimised":false,) <>
+        ~s("order":0,"placement":"full","tincture":"t:local.vault"}]}},) <>
+        ~s("tincture":"t:local.canvas"}],"version":3})
 
-    assert publish_bytes!(actor, user, version_2, 6) == 7
+    assert publish_bytes!(actor, user, version_3, 6) == 7
     assert {:error, {:unsupported_version, 7}} = Layouts.get(actor, user)
 
     assert {:error, :stale} = Layouts.publish(actor, user, layout(), 6)
@@ -195,10 +191,10 @@ defmodule Arca.LayoutsTest do
     actor: actor,
     user: user
   } do
-    assert publish_bytes!(actor, user, ~s({"canvases":[],"version":3,"desks":[]}), 0) == 1
+    assert publish_bytes!(actor, user, ~s({"daily":"t:local.canvas","version":4}), 0) == 1
     assert {:error, :corrupt} = Layouts.get(actor, user)
 
-    assert publish_bytes!(actor, user, ~s({"canvases":[]}), 1) == 2
+    assert publish_bytes!(actor, user, ~s({"daily":"t:local.canvas"}), 1) == 2
     assert {:error, :corrupt} = Layouts.get(actor, user)
 
     assert publish_bytes!(actor, user, "not json", 2) == 3

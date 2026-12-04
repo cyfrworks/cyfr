@@ -8,8 +8,9 @@ defmodule Prima.LayoutTest do
   canonical bytes and digest; every refused document is refused; a
   document of another version is refused by `validate/1` and decodes as
   `:unsupported_version`; and the shape's own rules — each placement's
-  keys, canonical app order, a posture a canvas does not name read as
-  empty, an empty layout, the bounds, a tincture nobody installed kept.
+  keys, canonical app order, a posture the document does not name read as
+  empty, the two canvases it names, the bounds, a tincture nobody
+  installed kept.
   """
 
   use ExUnit.Case, async: true
@@ -20,10 +21,8 @@ defmodule Prima.LayoutTest do
 
   defp vectors, do: @vectors |> File.read!() |> Jason.decode!()
 
-  defp document(canvases), do: %{"version" => 3, "canvases" => canvases}
-
-  defp canvas(id, tincture, postures \\ %{}),
-    do: %{"id" => id, "tincture" => tincture, "postures" => postures}
+  defp document(postures, daily \\ "t:local.canvas", workspace \\ "t:local.canvas"),
+    do: %{"version" => 4, "daily" => daily, "workspace" => workspace, "postures" => postures}
 
   defp window(tincture, order \\ 0),
     do: %{
@@ -37,14 +36,15 @@ defmodule Prima.LayoutTest do
   defp full(tincture, order),
     do: %{"tincture" => tincture, "placement" => "full", "order" => order, "minimised" => false}
 
-  defp desk(apps),
-    do: document([canvas("main", "t:local.canvas", %{"desk" => %{"tinctures" => apps}})])
+  defp desk(apps), do: document(%{"desk" => %{"tinctures" => apps}})
 
   describe "the fixture" do
     test "the valid document reads, writes back and hashes as the fixture says" do
       v = vectors()
 
-      assert {:ok, %Layout{version: 3} = layout} = Layout.validate(v["valid"])
+      assert {:ok,
+              %Layout{version: 4, daily: "t:local.canvas", workspace: "t:local.markets"} = layout} =
+               Layout.validate(v["valid"])
       assert Layout.to_json(layout) == v["valid"]
       assert Layout.encode(layout) == v["canonical"]
       assert Layout.digest(layout) == v["digest"]
@@ -54,8 +54,7 @@ defmodule Prima.LayoutTest do
     test "each placement reads as the struct with exactly its own fields set" do
       {:ok, layout} = Layout.validate(vectors()["valid"])
 
-      assert {:ok, [%{id: "main", tincture: "t:local.canvas", apps: apps}, markets]} =
-               Layout.arrangement(layout, "desk")
+      assert {:ok, apps} = Layout.arrangement(layout, "desk")
 
       assert apps == [
                %{
@@ -95,8 +94,6 @@ defmodule Prima.LayoutTest do
                  minimised: true
                }
              ]
-
-      assert markets == %{id: "markets", tincture: "t:local.markets", apps: []}
     end
 
     test "a tincture nobody installed is kept" do
@@ -129,7 +126,7 @@ defmodule Prima.LayoutTest do
 
       for %{"why" => why, "document" => document} <- unsupported do
         assert {:error, {:invalid_layout, sentence}} = Layout.validate(document), why
-        assert sentence =~ "version must be 3", why
+        assert sentence =~ "version must be 4", why
         assert {:error, :unsupported_version} = Layout.decode(Jason.encode!(document)), why
       end
     end
@@ -146,7 +143,7 @@ defmodule Prima.LayoutTest do
       {:ok, forward} = Layout.validate(desk(apps))
       {:ok, reversed} = Layout.validate(desk(Enum.reverse(apps)))
 
-      {:ok, [%{apps: held}]} = Layout.arrangement(forward, "desk")
+      {:ok, held} = Layout.arrangement(forward, "desk")
 
       assert Enum.map(held, & &1.tincture) ==
                ~w(t:local.timer t:local.clock t:local.vault)
@@ -154,63 +151,58 @@ defmodule Prima.LayoutTest do
       assert Layout.digest(forward) == Layout.digest(reversed)
     end
 
-    test "each posture arranges every canvas in order, and a posture a canvas does not name is empty" do
-      {:ok, layout} =
-        Layout.validate(
-          document([
-            canvas("main", "t:local.canvas", %{
-              "desk" => %{"tinctures" => [full("t:local.vault", 0)]}
-            }),
-            canvas("markets", "t:local.markets")
-          ])
-        )
+    test "a posture answers the daily thread's apps, and a posture the document does not name is empty" do
+      {:ok, layout} = Layout.validate(document(%{"desk" => %{"tinctures" => [full("t:local.vault", 0)]}}))
 
-      assert {:ok,
-              [
-                %{
-                  id: "main",
-                  tincture: "t:local.canvas",
-                  apps: [%{tincture: "t:local.vault", placement: :full, order: 0}]
-                },
-                %{id: "markets", tincture: "t:local.markets", apps: []}
-              ]} = Layout.arrangement(layout, "desk")
+      assert {:ok, [%{tincture: "t:local.vault", placement: :full, order: 0}]} =
+               Layout.arrangement(layout, "desk")
 
-      assert {:ok, [%{id: "main", apps: []}, %{id: "markets", apps: []}]} =
-               Layout.arrangement(layout, "hand")
-
+      assert {:ok, []} = Layout.arrangement(layout, "hand")
       assert :error = Layout.arrangement(layout, "wall")
     end
 
-    test "an empty layout is valid and arranges nothing" do
-      assert {:ok, %Layout{canvases: []} = empty} = Layout.validate(document([]))
-      assert {:ok, []} = Layout.arrangement(empty, "desk")
-      assert Layout.tinctures(empty) == []
+    test "the daily thread's canvas and the default for workspace threads are each required, of any publisher" do
+      assert {:ok, %Layout{daily: "t:alice.example.garden", workspace: "t:local.board"} = layout} =
+               Layout.validate(document(%{}, "t:alice.example.garden", "t:local.board"))
+
+      assert Layout.tinctures(layout) == ["t:alice.example.garden", "t:local.board"]
+
+      for key <- ~w(daily workspace postures) do
+        assert {:error, {:invalid_layout, sentence}} =
+                 Layout.validate(Map.delete(document(%{}), key)),
+               key
+
+        assert sentence =~ "lacks #{key}"
+      end
+
+      assert {:error, {:invalid_layout, sentence}} =
+               Layout.validate(Map.put(document(%{}), "canvases", []))
+
+      assert sentence =~ "canvases"
     end
 
-    test "the default is one canvas, main, on the shipped canvas, with nothing placed, and is itself valid" do
+    test "the default names the shipped canvas for both threads, places nothing, and is itself valid" do
       default = Layout.default()
 
       assert default == %Layout{
-               version: 3,
-               canvases: [%{id: "main", tincture: "t:local.canvas", postures: %{}}]
+               version: 4,
+               daily: "t:local.canvas",
+               workspace: "t:local.canvas",
+               postures: %{}
              }
 
       assert Layout.tinctures(default) == ["t:local.canvas"]
 
       for name <- Layout.postures() do
-        assert {:ok, [%{id: "main", tincture: "t:local.canvas", apps: []}]} =
-                 Layout.arrangement(default, name)
+        assert {:ok, []} = Layout.arrangement(default, name)
       end
 
       assert {:ok, ^default} = Layout.validate(Layout.to_json(default))
     end
 
-    test "eight canvases and 32 apps are held, and one more of either is not" do
-      canvases = fn n -> for i <- 1..n//1, do: canvas("c#{i}", "t:local.canvas-#{i}") end
+    test "32 apps are held, and one more is not" do
       apps = fn n -> desk(for i <- 1..n//1, do: window("t:local.app-#{i}", i)) end
 
-      assert {:ok, _} = Layout.validate(document(canvases.(8)))
-      assert {:error, {:invalid_layout, _}} = Layout.validate(document(canvases.(9)))
       assert {:ok, _} = Layout.validate(apps.(32))
       assert {:error, {:invalid_layout, sentence}} = Layout.validate(apps.(33))
       assert sentence =~ "at most 32 tinctures"
@@ -260,31 +252,30 @@ defmodule Prima.LayoutTest do
       assert sentence =~ "side"
     end
 
-    test "a version-2 document is refused for its version" do
+    test "a version-3 document is refused for its version, and its stored bytes decode as unsupported" do
       document = %{
-        "version" => 2,
-        "canvases" => [
-          canvas("main", "t:local.canvas", %{"desk" => %{"tinctures" => [], "floating" => []}})
-        ]
+        "version" => 3,
+        "canvases" => [%{"id" => "main", "tincture" => "t:local.canvas", "postures" => %{}}]
       }
 
       assert {:error, {:invalid_layout, sentence}} = Layout.validate(document)
-      assert sentence =~ "version must be 3"
+      assert sentence =~ "version must be 4"
+      assert {:error, :unsupported_version} = Layout.decode(Jason.encode!(document))
     end
 
     test "stored bytes of this version that do not read, or name no whole-number version, are refused" do
       broken = Jason.encode!(desk([Map.delete(window("t:local.vault"), "geometry")]))
 
       assert {:error, {:invalid_layout, _}} = Layout.decode(broken)
-      assert {:error, {:invalid_layout, _}} = Layout.decode(~s({"version":"2","canvases":[]}))
-      assert {:error, {:invalid_layout, _}} = Layout.decode(~s({"canvases":[]}))
+      assert {:error, {:invalid_layout, _}} = Layout.decode(~s({"version":"3","canvases":[]}))
+      assert {:error, {:invalid_layout, _}} = Layout.decode(~s({"daily":"t:local.canvas"}))
       assert {:error, {:invalid_layout, _}} = Layout.decode("[2]")
     end
 
     test "a reference is spelt canonically" do
       # A reference that reads with space around it is one spelling too many.
       assert {:error, {:invalid_layout, sentence}} =
-               Layout.validate(document([canvas("main", " t:local.canvas")]))
+               Layout.validate(document(%{}, " t:local.canvas"))
 
       assert sentence =~ "must be spelt t:local.canvas"
     end

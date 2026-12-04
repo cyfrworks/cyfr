@@ -14,10 +14,13 @@
 // address with `?publisher=&tincture_name=` (the palette's and Aqua's focus
 // on a tincture, PrismWeb.DesktopLive) is handed to the shell as
 // `focus_named`, once: the shell's answer names the desktop's plain address,
-// which replaces the named one, and with `?shell=canvases` (the palette's canvases) or
-// `?shell=threads&ref=<id>` (the palette's threads, the ref optional) as
-// the shell's key `shell_key`, each read when the hook mounts and after
-// each move of the page.
+// which replaces the named one, and with `?shell=threads&ref=<id>` (the
+// palette's threads, the ref optional) as the shell's key `shell_key`,
+// each read when the hook mounts and after each move of the page.
+//
+// The shell's `download` (a thread's canvas showing a file that is no
+// picture) fetches the file's address as a download, the page staying
+// where it is.
 //
 // After each move of the page it tells the shell whether a Dashboard page is
 // now drawn over the desktop (`page_shown`, `desktop` true on the desktop's
@@ -30,11 +33,11 @@
 // the button's, never also the picker's launch), with a modifier held, or
 // anywhere inside what stands over the
 // desktop (the page's layer: a Dashboard page, the top bar, the palette;
-// the chat's and Aqua's panels; the chooser of desktops; an open dialog)
+// the chat's and Aqua's panels; the shell's large view; an open dialog)
 // stays there, so no key typed in a form launches or closes an app.
 
 const KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Escape"])
-const OVER = "#page-layer, #chat-sheet, #aqua-panel-sheet, #desktop-chooser, dialog[open]"
+const OVER = "#page-layer, #chat-sheet, #aqua-panel-sheet, #shell-large-view, dialog[open]"
 
 // Whether a key event is the desktop's to hear.
 export function desktopKey(event) {
@@ -61,9 +64,8 @@ function desktopUrl(href, origin) {
   return url.origin === origin && DESKTOP.test(url.pathname) ? url : null
 }
 
-// The keys an address may name: the chooser of canvases and the person's
-// threads.
-const SHELL_KEYS = new Set(["canvases", "threads"])
+// The keys an address may name: the person's threads.
+const SHELL_KEYS = new Set(["threads"])
 
 // The shell's key a desktop address names, or null.
 export function shellKeyOf(href, origin) {
@@ -94,6 +96,14 @@ const ShellPage = {
   mounted() {
     this.handleEvent("navigate", ({to}) => {
       if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) this.js().navigate(to)
+    })
+
+    this.handleEvent("download", ({url}) => {
+      if (typeof url !== "string" || !url.startsWith("/") || url.startsWith("//")) return
+      const link = document.createElement("a")
+      link.href = url
+      link.download = ""
+      link.click()
     })
 
     // The named address is used once: the shell answers with the
