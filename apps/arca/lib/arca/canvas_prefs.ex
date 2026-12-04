@@ -8,9 +8,12 @@ defmodule Arca.CanvasPrefs do
   `Arca.Layouts` publishes a person's layout.
 
   A document is a fenced document,
-  `{:document, athanor_id, "prefs/<user_id>/<canvas_id>"}`, the person id
-  in `Arca.Layouts.person?/1`'s grammar and the canvas id in
-  `Prima.Layout.canvas_id?/1`'s. The `fenced_documents` row is its
+  `{:document, athanor_id, "prefs/<user_id>/<canvas_key>"}`, the person id
+  in `Arca.Layouts.person?/1`'s grammar and the canvas's key
+  (`Prima.EntryRef.canvas_key/2`): 64 lowercase hex characters naming the
+  canvas by its publisher and name, so a version that changes keeps the
+  document and two publishers' canvases of one name keep two, and the key
+  is at most 199 characters whatever the publisher. The `fenced_documents` row is its
   reference, revision and digest, and the bytes are the document's
   canonical JSON (`Prima.CanvasPrefs.encode/1`), staged where
   `Arca.Storage.stage/3` wrote them; no table of its own is needed.
@@ -69,29 +72,29 @@ defmodule Arca.CanvasPrefs do
           | :instance_closed
           | {:storage, term()}
 
-  @doc "The fenced document key of `user_id`'s preferences for the canvas `canvas_id`."
+  @doc "The fenced document key of `user_id`'s preferences for the canvas whose key is `canvas_key`."
   @spec key(String.t(), String.t()) :: String.t()
-  def key(user_id, canvas_id) when is_binary(user_id) and is_binary(canvas_id),
-    do: @prefix <> user_id <> "/" <> canvas_id
+  def key(user_id, canvas_key) when is_binary(user_id) and is_binary(canvas_key),
+    do: @prefix <> user_id <> "/" <> canvas_key
 
   @doc """
-  The preferences of the person `user_id` for the canvas `canvas_id` in
+  The preferences of the person `user_id` for the canvas whose key is `canvas_key` in
   the actor's athanor, as stored, with their revision and digest.
 
   `{:error, :not_found}` where none was ever published (read it as
   revision 0, `Prima.CanvasPrefs.empty/0`); `:corrupt` where the stored
   bytes no longer hold the digest their reference records or are not a
   document `Prima.CanvasPrefs.decode/1` reads; `:no_person` for an id
-  that names nobody; `:invalid_canvas` for a canvas id outside its
-  grammar; `:no_athanor` for an actor naming none; `:database_error` or
+  that names nobody; `:invalid_canvas` for a canvas key that is not 64
+  lowercase hex characters; `:no_athanor` for an actor naming none; `:database_error` or
   `{:storage, reason}` when the store cannot answer; `:instance_closed`
   when the actor's CYFR is not open here.
   """
   @spec get(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, stored()} | {:error, read_refusal()}
-  def get(%Prima.Actor{} = actor, user_id, canvas_id) do
-    with :ok <- names(user_id, canvas_id) do
-      case FencedPublication.document(actor, key(user_id, canvas_id)) do
+  def get(%Prima.Actor{} = actor, user_id, canvas_key) do
+    with :ok <- names(user_id, canvas_key) do
+      case FencedPublication.document(actor, key(user_id, canvas_key)) do
         %{revision: revision, blob_key: blob_key, digest: digest} ->
           read(actor, blob_key, revision, digest)
 
@@ -106,7 +109,7 @@ defmodule Arca.CanvasPrefs do
 
   @doc """
   Merge `incoming`, what a desktop sends, into the person `user_id`'s
-  preferences for the canvas `canvas_id`, held to `schema` (the active
+  preferences for the canvas whose key is `canvas_key`, held to `schema` (the active
   version's `prefs`), over `revision_read`, the revision the writer read
   (0 for none), under this server's slot.
 
@@ -138,20 +141,20 @@ defmodule Arca.CanvasPrefs do
           Prima.CanvasPrefs.schema(),
           non_neg_integer()
         ) :: {:ok, current()} | {:error, write_refusal()}
-  def write(%Prima.Actor{} = actor, user_id, canvas_id, incoming, schema, revision_read)
+  def write(%Prima.Actor{} = actor, user_id, canvas_key, incoming, schema, revision_read)
       when is_integer(revision_read) and revision_read >= 0 do
-    with :ok <- names(user_id, canvas_id),
+    with :ok <- names(user_id, canvas_key),
          {:ok, incoming} <- validated(incoming, schema),
-         {:ok, %{document: stored}} <- fresh(actor, user_id, canvas_id, schema, revision_read),
+         {:ok, %{document: stored}} <- fresh(actor, user_id, canvas_key, schema, revision_read),
          merged = Prima.CanvasPrefs.merge(stored, incoming),
          bytes = Prima.CanvasPrefs.encode(merged),
          :ok <- within_cap(bytes),
-         {:ok, revision} <- publish(actor, key(user_id, canvas_id), bytes, revision_read) do
+         {:ok, revision} <- publish(actor, key(user_id, canvas_key), bytes, revision_read) do
       {:ok, %{document: merged, revision: revision}}
     else
       # Only the publication answers a bare `:stale`: a racing writer
       # published over the revision this one read.
-      {:error, :stale} -> stale(actor, user_id, canvas_id, schema)
+      {:error, :stale} -> stale(actor, user_id, canvas_key, schema)
       {:error, _} = refused -> refused
     end
   end
@@ -167,23 +170,23 @@ defmodule Arca.CanvasPrefs do
 
   # The stored document projected to `schema`, when it is still at the
   # revision the writer read; the stale refusal otherwise.
-  defp fresh(actor, user_id, canvas_id, schema, revision_read) do
-    case current(actor, user_id, canvas_id, schema) do
+  defp fresh(actor, user_id, canvas_key, schema, revision_read) do
+    case current(actor, user_id, canvas_key, schema) do
       {:ok, %{revision: ^revision_read}} = read -> read
       {:ok, current} -> {:error, {:stale, current}}
       {:error, _} = refusal -> refusal
     end
   end
 
-  defp stale(actor, user_id, canvas_id, schema) do
-    case current(actor, user_id, canvas_id, schema) do
+  defp stale(actor, user_id, canvas_key, schema) do
+    case current(actor, user_id, canvas_key, schema) do
       {:ok, current} -> {:error, {:stale, current}}
       {:error, _} = refusal -> refusal
     end
   end
 
-  defp current(actor, user_id, canvas_id, schema) do
-    case get(actor, user_id, canvas_id) do
+  defp current(actor, user_id, canvas_key, schema) do
+    case get(actor, user_id, canvas_key) do
       {:ok, %{document: document, revision: revision}} ->
         {:ok, %{document: Prima.CanvasPrefs.project(document, schema), revision: revision}}
 
@@ -256,11 +259,14 @@ defmodule Arca.CanvasPrefs do
     end
   end
 
-  defp names(user_id, canvas_id) do
+  defp names(user_id, canvas_key) do
     cond do
       not Arca.Layouts.person?(user_id) -> {:error, :no_person}
-      not Prima.Layout.canvas_id?(canvas_id) -> {:error, :invalid_canvas}
+      not canvas_key?(canvas_key) -> {:error, :invalid_canvas}
       true -> :ok
     end
   end
+
+  # `Prima.EntryRef.canvas_key/2`'s spelling.
+  defp canvas_key?(key), do: is_binary(key) and Regex.match?(~r/\A[0-9a-f]{64}\z/, key)
 end

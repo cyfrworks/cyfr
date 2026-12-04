@@ -35,6 +35,13 @@ defmodule Aqua.Providers.Card do
   most 50, and ends before the card that would take the answer past
   200,000 bytes as the loop renders a result (`Aqua.Loop.Binding`),
   always holding one; `next` is the `cursor` that reads on from there.
+  Every list also names the thread's `canvas` (`Aqua.ThreadList.canvas/2`)
+  pinned to the version a screen opens, its versions document's working
+  one (`Compendium.canvas_versions/2`), so the manifest Aqua reads for the
+  cards' `params` is that version's; while none works yet, or for a
+  canvas of another publisher, which keeps no versions document, it is
+  pinned to its newest installed version, the one a first trial runs. A
+  canvas not installed is named with no version.
 
   Every answer of `read` names `read_threads`, which its declaration
   hands the loop (`read_threads/2`): every thread that holds a row of a
@@ -291,8 +298,47 @@ defmodule Aqua.Providers.Card do
     with {:ok, turn} <- own_turn(ctx, args),
          {:ok, cursor} <- cursor(args["cursor"], closed?),
          {:ok, %{cards: entries}} <-
-           cards(Arca.Cards.read(Context.actor(ctx), turn.thread_id), nil) do
-      {:ok, page(entries, closed?, cursor)}
+           cards(Arca.Cards.read(Context.actor(ctx), turn.thread_id), nil),
+         {:ok, canvas} <- canvas(ctx, turn.thread_id) do
+      {:ok, page(entries, closed?, cursor, canvas)}
+    end
+  end
+
+  # The thread's canvas, pinned to the version a screen opens for it: its
+  # working version, else the newest installed; a canvas not installed
+  # stays versionless.
+  defp canvas(ctx, thread_id) do
+    with {:ok, ref} <- Aqua.ThreadList.canvas(ctx, thread_id),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <- Prima.EntryRef.parse(ref) do
+      case working(ctx, publisher, name) do
+        {:ok, version} -> {:ok, Prima.EntryRef.build("t", publisher, name, version)}
+        :none -> newest(ctx, ref)
+        {:error, _} = unread -> unread
+      end
+    else
+      {:error, :not_found} -> {:error, turn_refusal(:thread_not_found)}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  defp working(ctx, publisher, name) do
+    if Prima.EntryPath.local_publisher?(publisher) do
+      case Compendium.canvas_versions(ctx, name) do
+        {:ok, %{document: %{working: version}}} when is_binary(version) -> {:ok, version}
+        {:ok, _none_works} -> :none
+        {:error, {:not_found, _what, _name}} -> :none
+        {:error, _} = unread -> unread
+      end
+    else
+      :none
+    end
+  end
+
+  defp newest(ctx, ref) do
+    case Compendium.resolve(ctx, ref) do
+      {:ok, pinned, _resolution} -> {:ok, pinned}
+      {:error, {:not_found, _entry}} -> {:ok, ref}
+      {:error, _} = unread -> unread
     end
   end
 
@@ -416,42 +462,43 @@ defmodule Aqua.Providers.Card do
   # renders it, but always the first. Each candidate is measured as the
   # page would be answered with it, `next` included, so the page answered
   # is one that was measured.
-  defp page(entries, closed?, cursor) do
+  defp page(entries, closed?, cursor, canvas) do
     entries
     |> Enum.filter(&listed?(&1.card, closed?))
     |> Enum.sort_by(&order(&1.card, closed?), if(closed?, do: :desc, else: :asc))
     |> Enum.drop_while(&(cursor != nil and not past?(order(&1.card, closed?), cursor, closed?)))
-    |> fill(closed?, [])
+    |> fill(closed?, canvas, [])
   end
 
-  defp fill([], _closed?, taken), do: answered(taken, nil)
+  defp fill([], _closed?, canvas, taken), do: answered(taken, nil, canvas)
 
-  defp fill(_left, closed?, [{last, _item} | _] = taken)
+  defp fill(_left, closed?, canvas, [{last, _item} | _] = taken)
        when length(taken) == @page_max,
-       do: answered(taken, next(last, closed?))
+       do: answered(taken, next(last, closed?), canvas)
 
-  defp fill([entry | rest], closed?, taken) do
+  defp fill([entry | rest], closed?, canvas, taken) do
     with_it = [{entry, item(entry, closed?)} | taken]
-    measured = answered(with_it, if(rest != [], do: next(entry, closed?)))
+    measured = answered(with_it, if(rest != [], do: next(entry, closed?)), canvas)
 
     case taken do
       [{last, _item} | _] ->
         if rendered(measured) > @page_bytes,
-          do: answered(taken, next(last, closed?)),
-          else: fill(rest, closed?, with_it)
+          do: answered(taken, next(last, closed?), canvas),
+          else: fill(rest, closed?, canvas, with_it)
 
       [] ->
-        fill(rest, closed?, with_it)
+        fill(rest, closed?, canvas, with_it)
     end
   end
 
-  # A page and the threads of the cards on it.
-  defp answered(taken, next) do
+  # A page, the thread's canvas and the threads of the cards on it.
+  defp answered(taken, next, canvas) do
     entries = Enum.reverse(taken)
 
     %{
       cards: Enum.map(entries, &elem(&1, 1)),
       next: next,
+      canvas: canvas,
       read_threads: entries |> Enum.flat_map(&elem(&1, 0).threads) |> Enum.uniq() |> Enum.sort()
     }
   end

@@ -6,8 +6,8 @@ defmodule Aqua.TwoCyfrsTest do
   What Aqua reaches of a second CYFR open in the same BEAM. B is seeded
   with A's local ids (`Cyfr.Test.Instances`), and each case makes what it
   needs under identical ids in both files (the person, the thread), so a
-  case that finds one CYFR's runner, status, mark or cached description
-  from the other's side has crossed a CYFR, not an id.
+  case that finds one CYFR's runner, status, mark, cached description or
+  thread on screen from the other's side has crossed a CYFR, not an id.
   """
 
   use ExUnit.Case, async: false
@@ -33,6 +33,29 @@ defmodule Aqua.TwoCyfrsTest do
     Instances.checkout!(tags)
     Arca.Cache.init()
     :ok
+  end
+
+  describe "the threads a screen moves between" do
+    test "a shell of one CYFR shows its own row of an id both hold, refuses an id only the other " <>
+           "holds, and lists none of the other's" do
+      a = person!(Instances.a())
+      shared = "thr_two_cyfrs_work"
+      only_b = "thr_two_cyfrs_only_b"
+      workspace!(Instances.a(), shared, "A's work", "t:local.board")
+      workspace!(Instances.b(), shared, "B's work", "t:local.tracker")
+      workspace!(Instances.b(), only_b, "B's alone", nil)
+
+      assert Aqua.workspace_thread(a, shared) ==
+               {:ok, %{id: shared, title: "A's work", canvas: "t:local.board"}}
+
+      assert Aqua.thread_canvas(a, shared) == {:ok, "t:local.board"}
+      assert {:error, :not_found} = Aqua.workspace_thread(a, only_b)
+      assert {:error, :not_found} = Aqua.thread_canvas(a, only_b)
+
+      assert {:ok, listed} = Aqua.workspace_threads(a)
+      assert %{title: "A's work", canvas: "t:local.board"} = Enum.find(listed, &(&1.id == shared))
+      refute Enum.any?(listed, &(&1.id == only_b))
+    end
   end
 
   describe "the status watch" do
@@ -589,6 +612,32 @@ defmodule Aqua.TwoCyfrsTest do
             title: "Two CYFRs"
           })
         end)
+      end)
+
+    :ok
+  end
+
+  # A workspace thread of the seeded athanor in `instance`'s file, under
+  # `id`, naming `canvas`.
+  defp workspace!(instance, id, title, canvas) do
+    now = DateTime.utc_now()
+
+    {1, _} =
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.insert_all(Arca.Schemas.Thread, [
+          %{
+            id: id,
+            athanor_id: @athanor,
+            kind: "workspace",
+            workspace_state: "open",
+            title: title,
+            canvas: canvas,
+            created_by: Prima.Author.system(),
+            last_message_at: now,
+            inserted_at: now,
+            updated_at: now
+          }
+        ])
       end)
 
     :ok
