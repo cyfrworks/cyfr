@@ -31,7 +31,8 @@ streams.
   `dangerouslySetInnerHTML`.
 - Every key of the block is optional. Pass only the ones the page uses:
   `data` for the streams it opens, `feeds` for the feeds it reads, and
-  `controls`, `prefs` or `chrome` only when the person asked for them.
+  `controls`, `prefs`, `chrome`, `params` or `acts` only when the person
+  asked for them.
 - Declare each feed by name in `feeds`: the page reads a feed's results
   from the stream `feed.results`, with the feed's name as its subject.
 - A control runs `feed.press`, `execution.retry` or a write the person
@@ -73,13 +74,13 @@ streams.
    `feed.results`. `feed(action: "list")` — the feeds the
    person bound, with their result shapes and actions.
 2. Write the page's files, as the page and the SDK below say.
-3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], controls: [...], prefs: {...}, chrome: "...")` —
+3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], controls: [...], prefs: {...}, chrome: "...", params: {...}, acts: [...])` —
    `template` is `vanilla` or `react`; `files` maps each file's relative
    path to its text; `data` lists every stream the page opens but a
    feed's, by name, and `feeds` the name of every feed it reads;
-   `controls`, `prefs` and `chrome` (the path of its `chrome.css` among
-   `files`) are as the Tincture Guide gives them. Leave out every one the
-   page does not use. Each write is the next
+   `controls`, `prefs`, `chrome` (the path of its `chrome.css` among
+   `files`), `params` and `acts` are as the Tincture Guide gives them.
+   Leave out every one the page does not use. Each write is the next
    version, whole; nothing is ever edited in place.
 4. For a new canvas, `layout(action: "get")` and then `layout.edit` with
    the canvas added, from the revision `get` answered. `write` answers a

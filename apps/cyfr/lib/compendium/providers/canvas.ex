@@ -117,6 +117,18 @@ defmodule Compendium.Providers.Canvas do
               description:
                 "write: the canvas block's chrome, the path among files of its chrome.css; " <>
                   "omit for the default chrome"
+            ),
+            Arg.new("params", :json,
+              description:
+                "write: the canvas block's params, the shape of what the page reads of a " <>
+                  "card's params, as a stream's shape is written; omit when it reads none"
+            ),
+            Arg.new("acts", :json,
+              description:
+                "write: the canvas block's acts, the acts on a card the page sends, each once, " <>
+                  "of " <>
+                  Enum.join(Prima.Manifest.Tincture.card_acts(), ", ") <>
+                  "; omit when it sends none"
             )
           ],
           kind: :write,
