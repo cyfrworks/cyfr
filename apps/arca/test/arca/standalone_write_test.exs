@@ -738,11 +738,9 @@ defmodule Arca.StandaloneWriteLockTest do
   end
 
   # The case's row, by a query that steps about `@slow_ms` before it
-  # matches: a recursive count, sized by the fastest of five measured on
-  # this machine. One measure taken while the machine was busy reads slow,
-  # and sizes a query that ends before the pool's deadline once it is not.
+  # matches: a recursive count (`Arca.Test.LongStatement`).
   defp slow(node) do
-    rows = rows_for(@slow_ms)
+    rows = Arca.Test.LongStatement.rows(@slow_ms)
 
     from(c in JobClaim,
       where:
@@ -752,29 +750,6 @@ defmodule Arca.StandaloneWriteLockTest do
             ^rows
           )
     )
-  end
-
-  defp rows_for(ms) do
-    {:ok, raw} = Sqlite3.open(Arca.Repo.config()[:database])
-
-    us =
-      Enum.min(
-        for _ <- 1..5 do
-          {us, :ok} =
-            :timer.tc(fn ->
-              Sqlite3.execute(
-                raw,
-                "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000) " <>
-                  "SELECT count(*) FROM c"
-              )
-            end)
-
-          us
-        end
-      )
-
-    :ok = Sqlite3.close(raw)
-    max(div(ms * 500_000 * 1_000, max(us, 1)), 500_000)
   end
 
   @doc false

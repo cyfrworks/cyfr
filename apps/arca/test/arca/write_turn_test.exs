@@ -804,29 +804,11 @@ defmodule Arca.WriteTurnLockTest do
   defp lock_statement, do: ~s(UPDATE "schema_migrations" SET version = version WHERE 0)
 
   # A write that takes the lock when it starts and then runs for about
-  # `ms`: a recursive count that inserts nothing, sized from a measured
-  # one.
+  # `ms`: a recursive count that inserts nothing.
   defp long_statement(ms) do
-    rows = max(ms * rows_per_ms(), 1_000)
-
-    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < #{rows}) " <>
+    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < " <>
+      "#{Arca.Test.LongStatement.rows(ms)}) " <>
       ~s|INSERT INTO "schema_migrations" (version) SELECT x FROM c WHERE x < 0|
-  end
-
-  defp rows_per_ms do
-    {:ok, conn} = Exqlite.Sqlite3.open(database())
-
-    {us, :ok} =
-      :timer.tc(fn ->
-        Exqlite.Sqlite3.execute(
-          conn,
-          "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000) " <>
-            "SELECT count(*) FROM c WHERE x < 0"
-        )
-      end)
-
-    :ok = Exqlite.Sqlite3.close(conn)
-    max(div(500_000 * 1_000, max(us, 1)), 1)
   end
 
   # Whether a connection outside every pool of the repo takes SQLite's

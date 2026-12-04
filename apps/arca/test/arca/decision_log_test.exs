@@ -1097,25 +1097,10 @@ defmodule Arca.DecisionLogBudgetTest do
   end
 
   # A statement that runs inside the driver for about `ms`: a recursive
-  # count that inserts nothing, sized from a measured one.
+  # count that inserts nothing.
   defp long_statement(ms) do
-    Task.async(fn ->
-      {us, _} =
-        :timer.tc(fn ->
-          bound(fn ->
-            Arca.Repo.query!(
-              "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000) " <>
-                "SELECT count(*) FROM c WHERE x < 0"
-            )
-          end)
-        end)
-
-      rows = max(ms * div(500_000 * 1_000, max(us, 1)), 1_000)
-
-      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < #{rows}) " <>
-        "SELECT count(*) FROM c WHERE x < 0"
-    end)
-    |> Task.await(:infinity)
+    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < " <>
+      "#{Arca.Test.LongStatement.rows(ms)}) SELECT count(*) FROM c WHERE x < 0"
   end
 
   defp decision(call_id) do
