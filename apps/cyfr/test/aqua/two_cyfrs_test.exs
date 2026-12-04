@@ -105,39 +105,112 @@ defmodule Aqua.TwoCyfrsTest do
       topic = Bus.vault_entries(Context.actor(a))
       assert Enum.count(subscribed(watch), &(&1 == topic)) == 1
     end
+  end
 
-    test "at B's close drops B's identical athanor, so a tick reads A's alone and tells it" do
+  describe "the status watch of a CYFR that closes" do
+    # C: a third CYFR the test opens, seeded with A's local ids, and closes
+    # for real; its folder goes at the test's exit.
+    setup do
+      {c, folder} = Instances.description(:c)
+      on_exit(fn -> Instances.close!(c.id, folder) end)
+      {:ok, opened} = Cyfr.Instances.open(c)
+      :ok = Arca.Test.SuiteBoot.seed!(opened)
+      %{c: c, opened: opened}
+    end
+
+    test "is gone at the next tick with no read started, while A's is still read and told", %{
+      c: c,
+      opened: opened
+    } do
       watch = start_supervised!(Aqua.Status)
       a = person!(Instances.a())
-      b = person!(Instances.b())
-
-      for ctx <- [a, b] do
-        actor = Context.actor(ctx)
-        :ok = Bus.subscribe(actor, Bus.system(actor))
-        # A status no read answers, so the first read of each differs from it.
-        :ok = Aqua.Status.watch(ctx, told(ctx))
-      end
-
+      cctx = person!(opened)
+      :ok = Bus.subscribe(Context.actor(a), Bus.system(Context.actor(a)))
+      for ctx <- [a, cctx], do: :ok = Aqua.Status.watch(ctx, told(ctx))
       :sys.get_state(watch)
 
-      # B's close as its owner announces it on the host topic, sent to this
-      # watch alone: the suite's other holders of B are left as they are.
-      send(watch, Bus.InstanceEvent.new(:closed, Instances.b()))
+      :ok = Instances.close!(c.id)
       a_key = {Instances.a().id, @athanor}
-      assert Map.keys(:sys.get_state(watch).watched) == [a_key]
-      refute Bus.vault_entries(Context.actor(b)) in subscribed(watch)
-      assert Bus.vault_entries(Context.actor(a)) in subscribed(watch)
+      c_key = {c.id, @athanor}
 
       # The tick starts its reads as it is handled, before any answers.
       send(watch, :tick)
-      assert Map.keys(:sys.get_state(watch).reading) == [a_key]
+      state = :sys.get_state(watch)
+      assert Map.keys(state.watched) == [a_key]
+      refute Map.has_key?(state.reading, c_key)
+      refute Bus.vault_entries(Context.actor(cctx)) in subscribed(watch)
+      refute Bus.entries(Context.actor(cctx)) in subscribed(watch)
 
       a_id = Instances.a().id
       assert_receive %SystemStatus{instance: %{id: ^a_id}, athanor_id: @athanor}, 5_000
+    end
 
-      wait_until(fn -> :sys.get_state(watch).reading == %{} end, 5_000, "A's read to end")
-      b_id = Instances.b().id
-      refute_received %SystemStatus{instance: %{id: ^b_id}}
+    test "made after its close is gone at the next tick with no read started", %{
+      c: c,
+      opened: opened
+    } do
+      watch = start_supervised!(Aqua.Status)
+      cctx = person!(opened)
+      :ok = Instances.close!(c.id)
+
+      # A refresh that read before the close and is heard after it.
+      :ok = Aqua.Status.watch(cctx, told(cctx))
+      c_key = {c.id, @athanor}
+      assert Map.has_key?(:sys.get_state(watch).watched, c_key)
+
+      send(watch, :tick)
+      state = :sys.get_state(watch)
+      assert state.watched == %{}
+      assert state.reading == %{}
+      refute Bus.vault_entries(Context.actor(cctx)) in subscribed(watch)
+    end
+
+    test "is replaced by a refresh from its next opening, and its read under way reaches no watch",
+         %{c: c, opened: opened} do
+      watch = start_supervised!(Aqua.Status)
+      old = person!(opened)
+      :ok = Aqua.Status.watch(old, told(old))
+      :sys.get_state(watch)
+      c_key = {c.id, @athanor}
+
+      # A read of the old opening held under way, started as the watch
+      # starts one: its answer, a status of its own, waits for the test.
+      test = self()
+
+      stale =
+        SystemStatus.new(Context.actor(old), :changed, %{health: "stale", at: DateTime.utc_now()})
+
+      :sys.replace_state(watch, fn state ->
+        task =
+          Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn ->
+            send(test, {:held, self()})
+            receive do: (:release -> {:read, stale})
+          end)
+
+        timer = Process.send_after(self(), {:abandon, task.ref}, 60_000)
+        put_in(state.reading[c_key], %{task: {task.pid, task.ref}, timer: timer})
+      end)
+
+      assert_receive {:held, held}, 5_000
+      held_ref = Process.monitor(held)
+
+      :ok = Instances.close!(c.id)
+      {:ok, again} = Cyfr.Instances.open(c)
+      new = signed_in(again)
+      :ok = Bus.subscribe(Context.actor(new), Bus.system(Context.actor(new)))
+      :ok = Aqua.Status.watch(new, told(new))
+      state = :sys.get_state(watch)
+
+      assert [{^c_key, %{ctx: %Context{instance: ^again}}}] = Map.to_list(state.watched)
+      refute Map.has_key?(state.reading, c_key)
+      assert Enum.count(subscribed(watch), &(&1 == Bus.vault_entries(Context.actor(new)))) == 1
+      assert Enum.count(subscribed(watch), &(&1 == Bus.entries(Context.actor(new)))) == 1
+
+      # The old read ended unheard: released, it tells nothing.
+      send(held, :release)
+      assert_receive {:DOWN, ^held_ref, :process, ^held, _ended}, 5_000
+      :sys.get_state(watch)
+      refute_received %SystemStatus{health: "stale"}
     end
   end
 
