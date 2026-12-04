@@ -168,6 +168,10 @@ defmodule Prima.Card do
   @spec kinds() :: [String.t()]
   def kinds, do: @kinds
 
+  @doc "The acts a person or a canvas takes on a card."
+  @spec acts() :: [String.t()]
+  def acts, do: @acts
+
   # ---------------------------------------------------------------------------
   # Bounds
   # ---------------------------------------------------------------------------

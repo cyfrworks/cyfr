@@ -23,7 +23,10 @@ defmodule Compendium.Desktop do
   value the picked stream publishes now: the stream's current state is
   read at the press, under the caller's context and only once the gate
   admits the caller to open that stream (`Sanctum.Catalog.authorize_stream/2`),
-  and the value must be one of the strings at the pick's field in it. A
+  as the frame's binding sees it: a stream bound to the frame's thread
+  (`bind: :thread`) is read for the context's `frame_thread`, and refused
+  for a call whose frame is bound to none. The value must be one of the
+  strings at the pick's field in it. A
   value is never substituted, and a control without a pick takes none.
   Which resource the operation reaches, and whether the caller owns it,
   is the gate's to decide when the caller runs the call; nothing is run
@@ -146,6 +149,7 @@ defmodule Compendium.Desktop do
   defp published(ctx, %Tincture.Pick{stream: name, subject: subject, field: field}) do
     with :ok <- authorized(name, ctx),
          {:ok, stream} <- refreshing(name),
+         {:ok, subject} <- Sanctum.Streams.admitted_subject(stream, ctx, subject),
          {:ok, items} <- current(stream, ctx, subject),
          {:ok, segments} <- Tincture.pointer_segments(field) do
       {:ok,

@@ -168,22 +168,26 @@ defmodule Prima.ProviderTest do
     refute ProviderStream.valid?(%{name: "executions.deltas"})
   end
 
-  test "a stream binds its subject to its holder, or to nothing, and only with a grammar" do
-    refute ProviderStream.holder_bound?(@deltas)
+  test "a stream binds its subject to its holder, to the frame's thread, or to nothing, and only with a grammar" do
+    refute ProviderStream.bound?(@deltas)
     held = %{@deltas | bind: :holder}
     assert ProviderStream.valid?(held)
-    assert ProviderStream.holder_bound?(held)
+    assert ProviderStream.bound?(held)
+    threaded = %{@deltas | bind: :thread}
+    assert ProviderStream.valid?(threaded)
+    assert ProviderStream.bound?(threaded)
 
-    # A holder's topic is one of many, so a holder-bound stream has a
-    # subject grammar; any other binding is refused.
+    # A holder's topic, and a thread's, is one of many, so a bound stream
+    # has a subject grammar; any other binding is refused.
     refute ProviderStream.valid?(%{held | subject: nil})
+    refute ProviderStream.valid?(%{threaded | subject: nil})
     refute ProviderStream.valid?(%{@deltas | bind: :anyone})
     refute ProviderStream.valid?(%{@deltas | bind: "holder"})
   end
 
   test "a malformed argument is refused, and the report never prints it" do
     for call <- [
-          fn -> ProviderStream.holder_bound?(%{bind: @canary}) end,
+          fn -> ProviderStream.bound?(%{bind: @canary}) end,
           fn -> ProviderStream.admits?(%{subject: @canary}, @canary) end
         ] do
       assert {:raised, report} = raised(call)

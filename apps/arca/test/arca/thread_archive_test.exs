@@ -347,6 +347,45 @@ defmodule Arca.ThreadArchiveTest do
     refute archived?(actor, waiting.id)
   end
 
+  test "the setting never archives a thread with a card that waits on its person; the person still may",
+       %{actor: actor, daily: daily} do
+    workspace = open!(actor, daily)
+
+    from(m in Arca.Schemas.Message, where: m.thread_id == ^workspace.id and m.kind == "opening")
+    |> Arca.Repo.update_all(set: [status: "expired"])
+
+    turn = running!(actor, workspace)
+
+    {:ok, [_]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Which date?", "asks" => "words"}]
+      })
+
+    # With its turn running and the card waiting.
+    assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(actor, workspace.id)
+    aged!([daily.id, workspace.id], 10)
+    assert {:ok, _} = Threads.archive_idle(actor, cutoff())
+    refute archived?(actor, workspace.id)
+
+    {:ok, _} =
+      TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    # Only waiting.
+    assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(actor, workspace.id)
+    aged!([daily.id, workspace.id], 10)
+    assert {:ok, _} = Threads.archive_idle(actor, cutoff())
+    assert archived?(actor, daily.id)
+    refute archived?(actor, workspace.id)
+
+    assert {:ok, _} = Threads.archive(actor, workspace.id)
+    assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(actor, workspace.id)
+  end
+
   test "deletion by age is gone: a room past any age and the crew thread under it both stand", %{
     actor: actor,
     daily: daily

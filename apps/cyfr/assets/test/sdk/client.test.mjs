@@ -2058,3 +2058,138 @@ describe("a request asks the person, from any frame", () => {
     }
   })
 })
+
+// ---- a canvas's thread, its files and its acts on cards ---------------------------
+
+describe("a canvas reads its thread, shows a file and sends acts on cards", () => {
+  const answerOn = (port, verb, args) => port.postMessage(toFrameMessage(verb, CANVAS, args))
+  const sent = (heard, verb) => heard.filter((message) => message.verb === verb)
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  const BOUND = fixture.canvas.handshake.valid.find(({reply}) => reply.canvas.thread?.kind === "workspace").reply.canvas
+  const SHOW = fixture.shell.find(({verb}) => verb === "show").message.args
+  const [SEND, ONE] = fixture.shell.filter(({verb}) => verb === "card").map(({message}) => message.args)
+  const dismissals = (count) =>
+    Array.from({length: count}, (_, i) => ({card: `msg_0190f3a2-7b1c-7d2e-8f3a-${String(i).padStart(12, "0")}`, act: "dismiss"}))
+
+  test("a canvas's open carrying its thread is read as cyfr.thread; one bound to none reads null", async () => {
+    const bound = await canvasClient({block: BOUND})
+    assert.equal(bound.api.thread, null)
+    bound.open(SHOWN)
+    await settled(bound)
+    assert.deepEqual({...bound.api.thread}, BOUND.thread)
+    assert.ok(Object.isFrozen(bound.api.thread))
+
+    const unbound = await canvasClient()
+    unbound.open(SHOWN)
+    await settled(unbound)
+    assert.equal(unbound.api.thread, null)
+  })
+
+  test("show posts the wire's show over the shell's port and answers nothing", async () => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+
+    assert.equal(api.show(SHOW.file), undefined)
+    await eventually(() => sent(heard, "show").length === 1)
+    assert.deepEqual(sent(heard, "show"), [{v: 1, verb: "show", frame: CANVAS, args: SHOW}])
+  })
+
+  test("card posts its acts under its call, and settles with the answer under its call, a refusal's entry among it", async () => {
+    const client = await canvasClient()
+    const port = client.open(SHOWN)
+    const {api, heard} = client
+
+    const refused = api.card(SEND.acts)
+    const accepted = api.card(ONE.acts)
+    const many = dismissals(200)
+    const whole = api.card(many)
+    await eventually(() => sent(heard, "card").length === 3)
+    const [first, second, third] = sent(heard, "card").map(({args}) => args)
+    assert.deepEqual(first, {acts: SEND.acts, call: first.call})
+    assert.deepEqual(second, {acts: ONE.acts, call: first.call + 1})
+    // A list of 200 is sent whole: the send has no count.
+    assert.deepEqual(third, {acts: many, call: first.call + 2})
+
+    answerOn(port, "card", {call: second.call, outcome: "accepted"})
+    answerOn(port, "card", {call: third.call, outcome: "cancelled"})
+    answerOn(port, "card", {call: first.call, outcome: "refused", reason: "not_found", at: 2})
+    assert.deepEqual({...(await accepted)}, {outcome: "accepted"})
+    assert.deepEqual({...(await whole)}, {outcome: "cancelled"})
+    assert.deepEqual({...(await refused)}, {outcome: "refused", reason: "not_found", at: 2})
+  })
+
+  test("a send no answer reaches settles refused uncertain after 30 s, with no entry named", async (t) => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+    await settled(client)
+
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    try {
+      let outcome = null
+      api.card(ONE.acts).then((answer) => (outcome = {...answer}))
+      for (let i = 0; i < 100 && sent(heard, "card").length === 0; i++) await flush()
+      assert.equal(sent(heard, "card").length, 1)
+
+      t.mock.timers.tick(30_000 - 1)
+      await flush()
+      assert.equal(outcome, null)
+      t.mock.timers.tick(1)
+      for (let i = 0; i < 100 && outcome === null; i++) await flush()
+      assert.deepEqual(outcome, {outcome: "refused", reason: "uncertain"})
+    } finally {
+      t.mock.timers.reset()
+    }
+  })
+
+  test("acts outside the wire's three shapes reject invalid_argument and send nothing", async () => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+    // The fixture's refused sends whose acts alone are wrong.
+    const refused = fixture.shell_invalid
+      .filter(({message: {verb, args}}) => verb === "card" && Object.keys(args).sort().join() === "acts,call" && args.call === 10)
+      .map(({why, message}) => [why, message.args.acts])
+    const whys = refused.map(([why]) => why)
+    for (const why of [
+      "a send with no acts",
+      "a send naming a card twice",
+      "a send with an act outside the three",
+      "a change that sets another field",
+      "a change that sets nothing",
+      "an answer without its press"
+    ]) {
+      assert.ok(whys.includes(why), why)
+    }
+
+    for (const [why, acts] of [
+      ...refused,
+      ["no list", undefined],
+      ["one act, not a list", ONE.acts[0]],
+      // An empty slot is sent as null, which no act is.
+      ["a list with an empty slot", Array(1)]
+    ]) {
+      await assert.rejects(api.card(acts), {code: "invalid_argument"}, why)
+    }
+    // The positive control: a verb after them arrives, and no send did.
+    await settled(client)
+    assert.deepEqual(sent(heard, "card"), [])
+  })
+
+  test("a page that is no canvas has none of the three: no thread, show sends nothing, card did not run", async () => {
+    const {api, handshake} = await frameClient()
+    const shell = handshake()
+    const received = []
+    shell.onmessage = (event) => received.push(event.data)
+    await eventually(() => api.frame === FRAME)
+
+    assert.equal(api.thread, null)
+    api.show(SHOW.file)
+    assert.deepEqual({...(await api.card(ONE.acts))}, {outcome: "cancelled"})
+    api.ready()
+    await eventually(() => received.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(received, [{v: 1, verb: "ready", frame: FRAME, args: {}}])
+  })
+})

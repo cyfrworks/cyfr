@@ -442,7 +442,7 @@ defmodule Cyfr.Boundaries do
       allow: ~w(
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
-        Sanctum.RegistryCredentials Sanctum.RunningTasks Sanctum.SignIn
+        Sanctum.RegistryCredentials Sanctum.RunningTasks Sanctum.SignIn Sanctum.Streams
         Sanctum.TinctureAuth Sanctum.VaultReader Sanctum.VirtualTools Sanctum.Webhook
       ),
       reason:
@@ -471,6 +471,8 @@ defmodule Cyfr.Boundaries do
           "its own checks, so the gate answers the wait early only then (`waiting/0`). " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
           "checks read and the kinds and actions an agent's tools read, and " <>
+          "`Sanctum.Streams` the subject an opening admits, which a control's pick " <>
+          "reads its stream for (`admitted_subject/3`), and " <>
           "`Sanctum.Refusals` renders a refusal's one sentence. `Sanctum.VirtualTools` " <>
           "declares the virtual tools an agent's source and the assistant's agent read. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
@@ -2171,6 +2173,7 @@ defmodule Cyfr.Boundaries do
       record_namespace: 3,
       request: 4
     ],
+    "Sanctum.Streams" => [admitted_subject: 3],
     "Sanctum.Tenancy" => [channel_active?: 3, continuation: 4, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
     "Sanctum.Tenancy.Caps" => [get: 2],
@@ -2196,6 +2199,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.TinctureAccess" => [get_private: 3, get_public: 3, public_context: 2],
     "Sanctum.TinctureAuth" => [
       consume_validation: 3,
+      frame_binding: 2,
       mint_asset_credential: 2,
       mint_frame_credential: 5,
       mint_validation_credential: 5,

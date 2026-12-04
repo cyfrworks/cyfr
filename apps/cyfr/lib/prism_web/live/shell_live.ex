@@ -1255,21 +1255,24 @@ defmodule PrismWeb.ShellLive do
 
   # A declared control the person pressed: the Compendium reads it as
   # the call it makes, against the served version's declaration, the
-  # control rule and, for a pick, the stream's current state. A direct
-  # call runs through the gate as the person, which decides whether they
-  # own what it reaches, and its outcome is told to the canvas as it came;
-  # nothing is tried again. Any other is a request of the person's, asked
-  # as a frame's request is and answered under the press's call.
+  # control rule and, for a pick, the stream's current state as the
+  # frame's binding sees it. A direct call runs through the gate as the
+  # person, under a context that carries the frame's thread and the
+  # reference of its tincture, which decides whether they own what it
+  # reaches, and its outcome is told to the canvas as it came; nothing is
+  # tried again. Any other is a request of the person's, asked as a
+  # frame's request is and answered under the press's call.
   defp press_control(socket, frame, %{"control" => control, "call" => call} = args) do
-    case Compendium.desktop_control(
-           socket.assigns.context,
-           frame.desktop,
-           control,
-           Map.get(args, "value")
-         ) do
-      {:ok, {:direct, {tool, call_args}}} ->
+    read =
+      with {:ok, ctx} <- framed(socket.assigns.context, frame),
+           {:ok, read} <-
+             Compendium.desktop_control(ctx, frame.desktop, control, Map.get(args, "value")),
+           do: {:ok, ctx, read}
+
+    case read do
+      {:ok, ctx, {:direct, {tool, call_args}}} ->
         outcome =
-          case call_tool(socket, tool, call_args) do
+          case call_tool(ctx, tool, call_args) do
             {:ok, _ran} ->
               Prima.TinctureWire.pressed(control, call, "accepted")
 
@@ -1279,10 +1282,10 @@ defmodule PrismWeb.ShellLive do
 
         answer(socket, frame, "pressed", outcome)
 
-      {:ok, {:asks, ask}} ->
+      {:ok, ctx, {:asks, ask}} ->
         if waiting?(socket, frame),
           do: decided(socket, frame, call, "cancelled", "busy"),
-          else: ask_person(socket, frame, call, ask)
+          else: ask_person(socket, frame, call, ask, ctx)
 
       {:error, reason} ->
         answer(
@@ -1293,6 +1296,24 @@ defmodule PrismWeb.ShellLive do
         )
     end
   end
+
+  # The person's context for a call a frame's control makes: it carries
+  # the thread the frame's credential row is bound to (`:unbound` for a
+  # row of none) and the pinned reference of the frame's tincture, read
+  # from that row by the id this server holds for the frame, never from
+  # the frame or what it sent. The bearer is the bridge's alone once it is
+  # handed over. A credential that no longer opens anything makes no call.
+  defp framed(%Sanctum.Context{} = ctx, %{credential_id: id}) when is_binary(id) do
+    case Sanctum.TinctureAuth.frame_binding(ctx, id) do
+      {:ok, %{thread: thread, reference: ref}} ->
+        {:ok, %{ctx | frame_thread: thread || :unbound, frame_ref: ref}}
+
+      {:error, _refused} = refused ->
+        refused
+    end
+  end
+
+  defp framed(%Sanctum.Context{}, _frame), do: {:error, :invalid_credential}
 
   defp refusal_class(reason),
     do: reason |> Prima.Refusal.classify() |> Map.fetch!(:class) |> Atom.to_string()
@@ -1415,7 +1436,7 @@ defmodule PrismWeb.ShellLive do
     else
       case Compendium.desktop_request(socket.assigns.context, operation, args) do
         {:ok, {:grant, entry}} -> request_grant(socket, frame, call, entry)
-        {:ok, {:asks, ask}} -> ask_person(socket, frame, call, ask)
+        {:ok, {:asks, ask}} -> ask_person(socket, frame, call, ask, socket.assigns.context)
         {:error, reason} -> unasked(socket, frame, call, "refused", refusal_class(reason))
       end
     end
@@ -1458,8 +1479,11 @@ defmodule PrismWeb.ShellLive do
   end
 
   # One of the person's own acts, on the preview CYFR built of exactly the
-  # call that runs once they approve it, which the system layer runs.
-  defp ask_person(socket, frame, call, ask) do
+  # call that runs once they approve it, which the system layer runs. A
+  # control's call carries the frame's thread and tincture read from its
+  # credential's row at the press (`framed/2`), which the layer sets on
+  # the context it runs the call under; a frame's request carries neither.
+  defp ask_person(socket, frame, call, ask, %Sanctum.Context{} = ctx) do
     {prompt_id, socket} = next_prompt_id(socket, "request")
     id = Prima.UUID7.request_id()
 
@@ -1467,18 +1491,27 @@ defmodule PrismWeb.ShellLive do
       id: prompt_id,
       kind: :request,
       action: :approval,
-      subject: %{
-        operation: ask.operation,
-        tool: ask.tool,
-        args: ask.args,
-        preview: Prima.Confirmation.Preview.encode(ask.preview),
-        asker: asker(socket, frame),
-        request: id
-      }
+      subject:
+        framed_subject(
+          %{
+            operation: ask.operation,
+            tool: ask.tool,
+            args: ask.args,
+            preview: Prima.Confirmation.Preview.encode(ask.preview),
+            asker: asker(socket, frame),
+            request: id
+          },
+          ctx
+        )
     })
 
     open_request(socket, frame, call, prompt_id, id, :asks, ask.operation)
   end
+
+  defp framed_subject(subject, %Sanctum.Context{frame_thread: nil}), do: subject
+
+  defp framed_subject(subject, %Sanctum.Context{frame_thread: thread, frame_ref: ref}),
+    do: Map.merge(subject, %{frame_thread: thread, frame_ref: ref})
 
   # The frame that asked, as the person's listing names its tincture.
   defp asker(socket, frame) do

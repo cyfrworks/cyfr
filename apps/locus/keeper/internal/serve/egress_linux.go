@@ -26,6 +26,15 @@ import (
 // resolveTimeout bounds the resolution of one spawn's hosts.
 const resolveTimeout = 10 * time.Second
 
+var (
+	// guardSuccessorTimeout bounds the keeper's wait for its lost guard's
+	// successor (awaitGuard): Docker's longest delay between a container's
+	// restarts, a minute, and the guard's own start.
+	guardSuccessorTimeout = 90 * time.Second
+	// guardRetryInterval is how often the wait dials the guard again.
+	guardRetryInterval = 25 * time.Millisecond
+)
+
 // lookupHost answers a host's addresses: the resolver of the keeper's own
 // namespace, or the one it is given (Config.Resolver, resolverAt).
 var lookupHost = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -259,8 +268,9 @@ func (s *server) retryClears() {
 // space whose admit was answered over conn and not yet recorded is refused
 // at its recording (admitRoute). The spawns end as every killed spawn does:
 // their leaders' exits retire them. A role process routed over conn ends
-// the keeper, every role and spawn with it: the container starts again
-// behind a guard, and no role runs while another guard is dialled.
+// the keeper, every role and spawn with it, and no role runs while another
+// guard is dialled: the keeper's exit waits for the guard's successor
+// (awaitGuard), so its container starts again behind it.
 func (s *server) guardLost(conn uint64) {
 	s.mu.Lock()
 	if s.lostRoutes == nil {
@@ -314,6 +324,7 @@ func (s *server) guardLost(conn uint64) {
 		// for this reason and with its code, every time. The VMs above are
 		// killed first, so the line that says so comes before this one.
 		s.log.Error("egress: the guard's connection %d ended under the routes of roles %s; the keeper ends", conn, roleNames(roles))
+		s.lostGuard.Store(true)
 		s.end(ExitLost)
 		for _, r := range roles {
 			if !r.leaf.KillBy(time.Now()) {
@@ -334,9 +345,9 @@ func (s *server) guardLost(conn uint64) {
 	// every process of each space at once and answers, from the group's own
 	// listing, whether the group is empty within its bound. Only when every
 	// group is: the client dials again once this returns. A space that
-	// outlives it ends the keeper, and the container starts again behind a
-	// guard, so no routed space of a lost guard runs while another is
-	// dialled.
+	// outlives it ends the keeper at once, without awaitGuard's wait, and
+	// the container's end takes it, so no routed space of a lost guard runs
+	// while another is dialled.
 	var wg sync.WaitGroup
 	var survived atomic.Bool
 	for _, sp := range routed {
@@ -386,6 +397,75 @@ func (s *server) killGroup(sp *spawn) bool {
 	// waited for its last process.
 	_, err := sp.group.Procs()
 	return errors.Is(err, os.ErrNotExist)
+}
+
+// awaitGuard is the keeper's exit with code, serve's, once every role,
+// spawn and person's VM has ended and every role's group is killed. Where
+// the guard's loss ended the keeper (lostGuard), the exit waits first,
+// within guardSuccessorTimeout, for a guard to greet on the control
+// socket. The keeper's container shares the guard container's network
+// namespace, and Docker restarts both: a container that ends while the
+// guard's is still restarting cannot join its namespace, and Docker never
+// tries its restart again (moby's container_operations.go and monitor.go,
+// 29.1.3). Ending once the successor greets, the container's restart joins
+// the successor's namespace. Docker's delay before a container's next
+// restart doubles from 100 ms to at most a minute, so a guard that
+// restarts over and over is still awaited until its next life has started;
+// past the bound the keeper ends as it would have, and a guard that never
+// comes back holds the container no longer. A termination signal on stop,
+// one that came during the end included, ends the wait at once, and the
+// keeper asked to stop before the guard was lost (stopping) does not wait
+// at all: Docker does not restart a container it was told to stop. Nothing
+// starts during it: the keeper's end has begun (closing), and no request
+// reaches the guard's client, so it dials no guard and no second loss
+// comes. The kill paths in guardLost that find a process outliving its
+// group's kill exit at once and never wait: the container's end is what
+// takes the survivor, which must not run beside a successor.
+func (s *server) awaitGuard(code int, stop <-chan os.Signal) int {
+	if !s.lostGuard.Load() || s.stopping.Load() {
+		return code
+	}
+	s.log.Warn("egress: the keeper waits up to %v for the guard's successor before it ends, so its container starts again behind it", guardSuccessorTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), guardSuccessorTimeout)
+	defer cancel()
+	// successor is set before greeted closes, and read only after.
+	successor := false
+	greeted := make(chan struct{})
+	go func() {
+		defer close(greeted)
+		tick := time.NewTicker(guardRetryInterval)
+		defer tick.Stop()
+		for {
+			if _, err := guard.Greets(ctx, s.cfg.Guard); err == nil {
+				successor = true
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	for {
+		select {
+		case sig := <-stop:
+			if sig == syscall.SIGHUP {
+				continue
+			}
+			cancel()
+			<-greeted
+			s.log.Warn("egress: a stop came while the keeper waited for the guard's successor; it ends")
+			return code
+		case <-greeted:
+			if successor {
+				s.log.Info("egress: the guard's successor greets; the keeper ends, and its container starts again behind it")
+			} else {
+				s.log.Error("egress: no guard greeted within %v; the keeper ends", guardSuccessorTimeout)
+			}
+			return code
+		}
+	}
 }
 
 // exitKeeper ends the keeper with code.

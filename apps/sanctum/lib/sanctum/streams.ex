@@ -16,7 +16,11 @@ defmodule Sanctum.Streams do
   anchored grammar admits, and a credential that has not ended. A
   holder-bound stream (`bind: :holder`) takes the holder's own user id as
   its subject: supplied when the open names none, and any other refused as
-  a subject the stream does not take. A filtering stream (`filter`), whose
+  a subject the stream does not take. A thread-bound stream (`bind:
+  :thread`) takes the thread of the caller's frame opening as its subject
+  (`Sanctum.Context`'s `frame_thread`), supplied and held alike; a caller
+  whose frame is bound to no thread, or that came from no frame, is
+  refused it. A filtering stream (`filter`), whose
   subject narrows one topic's payloads in the delivery a frame's data
   route runs, opens for a frame's context alone: any other caller is
   refused `forbidden` (`canvas_stream`).
@@ -99,8 +103,8 @@ defmodule Sanctum.Streams do
 
   # The checks, in order: the plane and the member's slot before anything
   # is read, the declaration, a filtering stream's frame, the caller, the
-  # tenant the grant is scoped to, the holder a holder-bound stream binds
-  # its subject to, the subject, the credential's remaining life, and last
+  # tenant the grant is scoped to, the holder or the frame's thread a bound
+  # stream binds its subject to, the subject, the credential's remaining life, and last
   # a shaped stream's canvas: its registry read is made only for a caller
   # every other check admitted.
   defp admit(ctx, name, tool, subject, now) do
@@ -110,8 +114,7 @@ defmodule Sanctum.Streams do
          :ok <- filtered_for_frame(stream, ctx),
          :ok <- Catalog.authorize_stream(tool, ctx),
          :ok <- tenant(ctx),
-         {:ok, subject} <- bound_subject(stream, ctx, subject),
-         :ok <- subject(stream, subject),
+         {:ok, subject} <- admitted_subject(stream, ctx, subject),
          bound = DateTime.add(now, stream.deadline_bound, :second),
          {:ok, deadline} <- deadline(bound, ctx, now),
          :ok <- shaped_for_canvas(stream, ctx) do
@@ -196,6 +199,22 @@ defmodule Sanctum.Streams do
   # A holder-bound stream's subject is the holder's own user id: supplied
   # when the open names none, and refused when it names anyone else's, so
   # one person's topic is never granted to another.
+  @doc """
+  The subject `ctx` is admitted to `stream` for: a bound stream's
+  subject resolved from the caller (its holder, or its frame's thread),
+  any other as named, each held to the stream's grammar. The one rule
+  `open/3` admits a subject by, for a reader of a stream's state outside
+  an opening, such as a control's pick, which reads no subject an
+  opening would refuse.
+  """
+  @spec admitted_subject(Prima.Provider.Stream.t(), Context.t(), String.t() | nil) ::
+          {:ok, String.t() | nil} | {:error, {:invalid_argument, String.t()}}
+  def admitted_subject(%Prima.Provider.Stream{} = stream, %Context{} = ctx, subject) do
+    with {:ok, subject} <- bound_subject(stream, ctx, subject),
+         :ok <- subject(stream, subject),
+         do: {:ok, subject}
+  end
+
   defp bound_subject(%Prima.Provider.Stream{bind: :holder} = stream, ctx, subject) do
     case {ctx.user_id, subject} do
       {holder, _subject} when not is_binary(holder) or holder == "" ->
@@ -210,6 +229,29 @@ defmodule Sanctum.Streams do
         {:ok, holder}
 
       {_holder, _another} ->
+        {:error, subject_refusal(stream)}
+    end
+  end
+
+  # A thread-bound stream's subject is the thread the caller's frame
+  # opening is bound to, read from its credential's row: supplied when the
+  # open names none and refused when it names another, so a frame reads
+  # its own thread's stream and no other thread's.
+  defp bound_subject(%Prima.Provider.Stream{bind: :thread} = stream, ctx, subject) do
+    case {ctx.frame_thread, subject} do
+      {thread, _subject} when not is_binary(thread) ->
+        {:error,
+         {:invalid_argument,
+          "The stream #{stream.name} is delivered to a frame bound to a thread, " <>
+            "and this caller's is bound to none"}}
+
+      {thread, nil} ->
+        {:ok, thread}
+
+      {thread, thread} ->
+        {:ok, thread}
+
+      {_thread, _another} ->
         {:error, subject_refusal(stream)}
     end
   end

@@ -272,14 +272,14 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ## 7. The screen and tinctures
 
-Prism is one screen in two layers: the canvas and the other tinctures, in frames, and CYFR's own code drawn over them, the system layer.
+Prism is one screen in two layers: tinctures in frames, and CYFR's own code over them, the system layer.
 
 - **The system layer** is the one place the screen presents a consent, on Sanctum's preview, and draws every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks for the person runs as the person, on the preview of exactly that call, once they approve.
+- **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks runs as the person, on the preview of exactly that call, once they approve. A canvas's frame reaches only the thread its credential's row names; no frame supplies it.
 - **A public tincture** runs under its own profile, never a viewer's session.
 - **The layout** is the person's, stored by Arca, and changes only through the gate's `layout` operation, whoever arranges the screen.
 
-**Why.** The screen is where consent is given, so what confirms, consents and asks for secrets is CYFR's own code, and the rest of the screen can fail without taking it along.
+**Why.** Consent is given on the screen, so what confirms, consents and asks for secrets is CYFR's own code, and the rest can fail without it.
 
 ## 8. Homes, glasses and hubs
 

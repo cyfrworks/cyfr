@@ -363,8 +363,11 @@ services:
     # link-local, no metadata address, not the control plane and no other
     # space. Locus starts only once the guard is healthy, which it is only
     # with every rule installed; a guard that restarts takes a fresh
-    # namespace, and the keeper, which loses its control, ends every role
-    # and is recreated to join it (`docker compose up -d`).
+    # namespace, and the keeper, which loses its control, ends every role,
+    # spawn and person's VM, waits, within the keeper's bound
+    # (guardSuccessorTimeout), for the guard's successor to answer on the
+    # control socket, and ends: Docker's restart of this container then
+    # joins the successor's namespace.
     network_mode: service:locus-guard
     depends_on:
       locus-guard:

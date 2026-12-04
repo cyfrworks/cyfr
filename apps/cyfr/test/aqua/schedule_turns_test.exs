@@ -1275,7 +1275,8 @@ defmodule Aqua.ScheduleTurnsTest do
           "task" => "see whether the build passed"
         }),
         reply("Handed to planner."),
-        reply("It passed.")
+        reply("It passed."),
+        reply("Noted.")
       ])
 
       asked!(ctx, room, "planner", "watch the build")
@@ -1301,12 +1302,15 @@ defmodule Aqua.ScheduleTurnsTest do
       assert line == "planner set this schedule:\n\nsee whether the build passed"
 
       # The soul's crew.ask lands in the member's one thread under the room,
-      # as a turn after its first.
+      # as a turn after its first; the same delivery brings the member's
+      # first reply to the room, which opens the soul's turn there.
       assert {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
       child_id = child.id
       assert [%{id: ^child_id}] = children(ctx, room, "planner")
       {%{id: ^child_id}, [^first, second]} = member_turns(ctx, room, "planner")
       await_status(ctx, second, "completed")
+      [reply_turn] = turns_in(room.id) -- [soul.id]
+      await_status(ctx, reply_turn, "completed")
 
       # Its one occurrence ended, and the row went with it.
       ended!(ctx, occurrence, "completed")
@@ -1328,7 +1332,8 @@ defmodule Aqua.ScheduleTurnsTest do
           "task" => "check the release went out"
         }),
         reply("Handed."),
-        reply("It went out.")
+        reply("It went out."),
+        reply("Noted.")
       ])
 
       asked!(ctx, yesterday, "planner", "watch the release")
@@ -1353,10 +1358,14 @@ defmodule Aqua.ScheduleTurnsTest do
              ] =
                under_client_id(ctx, today.id, client_id(occurrence))
 
+      # The same delivery brings the member's first reply to yesterday's
+      # room, which opens the soul's turn there.
       assert {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
       {_today_child, [job]} = member_turns(ctx, today, "planner")
       await_status(ctx, job, "completed")
       {_child, [^first]} = member_turns(ctx, yesterday, "planner")
+      [reply_turn] = turns_in(yesterday.id)
+      await_status(ctx, reply_turn, "completed")
     end
 
     test "the soul's wake in a workspace thread fires in that workspace thread", %{ctx: ctx} do

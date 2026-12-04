@@ -172,6 +172,9 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Refusals),
        "the gate's refusal classification and renderer, which the layers above answer " <>
          "a refusal with"},
+      {~w(Streams),
+       "the subject a stream's opening admits, which a control's pick reads its stream " <>
+         "for, rostered for its callers in `Cyfr.Boundaries`' surface rows"},
       {~w(Directory.Client IdentityFreshness),
        "the directory client and identity freshness, which the identity domain composes " <>
          "and the host's suites drive"},

@@ -327,6 +327,39 @@ defmodule Sanctum.TinctureAuthTest do
       assert authority.credential_binding.source_kind == :session
     end
 
+    test "a credential minted with a thread verifies as that thread after a renewal, and after a suspension and a resume",
+         %{source: ctx} do
+      thread = "thread_#{System.unique_integer([:positive])}"
+
+      {:ok, %{credential: minted, id: id}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id(), thread)
+
+      {:ok, %{credential: unbound}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+
+      assert {:ok, %{thread: ^thread}} = verified(minted)
+      assert {:ok, %{thread: nil}} = verified(unbound)
+
+      {:ok, %{credential: renewed, id: ^id}} = TinctureAuth.renew_frame(ctx, id)
+      assert {:ok, %{thread: ^thread}} = verified(renewed)
+
+      {:ok, _} = TinctureAuth.suspend_frame(ctx, id)
+      {:ok, %{credential: resumed, id: ^id}} = TinctureAuth.resume_frame(ctx, id)
+      assert {:ok, %{thread: ^thread}} = verified(resumed)
+
+      # The context the bearer establishes carries the row's thread and
+      # the frame's tincture; one of no thread is unbound.
+      assert {:ok, %{frame_thread: ^thread, frame_ref: @tincture}} = established(resumed)
+      assert {:ok, %{frame_thread: :unbound, frame_ref: @tincture}} = established(unbound)
+      assert {ctx.frame_thread, ctx.frame_ref} == {nil, nil}
+    end
+
+    defp verified(bearer),
+      do: TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
+
+    defp established(bearer),
+      do: Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
+
     test "without a frame id, a tincture version or a deadline, nothing is minted", %{source: ctx} do
       for missing <- [nil, "", "short", "has space in it"] do
         assert {:error, :missing_frame_id} =
@@ -476,6 +509,36 @@ defmodule Sanctum.TinctureAuthTest do
                TinctureAuth.verify_frame_credential(instance(), second, entry: :loopback)
 
       assert %{state: "revoked"} = Arca.Repo.get(Arca.Schemas.FrameCredential, id)
+    end
+
+    test "a retired source gives no binding, as it opens nothing", %{
+      source: ctx,
+      session: session
+    } do
+      {:ok, %{credential: bearer, id: id}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+
+      assert {:ok, %{reference: @tincture}} = TinctureAuth.frame_binding(ctx, id)
+
+      end_session!(session)
+
+      assert {:error, :not_standing} =
+               TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
+
+      assert {:error, :not_standing} = TinctureAuth.frame_binding(ctx, id)
+    end
+
+    test "a row minted under another source of the same person gives no binding", %{
+      source: ctx,
+      user: user
+    } do
+      {:ok, %{id: id}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+
+      {_session, other} = session_ctx!(user)
+
+      assert {:error, :not_found} = TinctureAuth.frame_binding(other, id)
+      assert {:ok, %{reference: @tincture}} = TinctureAuth.frame_binding(ctx, id)
     end
 
     test "establishes a context bound to the frame, refused once the frame stops standing", %{

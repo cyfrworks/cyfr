@@ -34,7 +34,8 @@ defmodule Arca.ThreadStorage do
   A daily or a workspace thread is archived by its person (`archive/2`)
   or by the athanor's setting after days with no activity
   (`archive_idle/2`, the retention kind `archive_days`), never while work
-  remains in it or in a crew thread under it. It is an ordinary thread
+  remains in it or in a crew thread under it; the setting's archive also
+  leaves a thread with a card that waits on its person. It is an ordinary thread
   behind the list's Archived filter: it stays readable and searchable,
   admits everything but the server's nudge and reminder (`Aqua.Nudge`),
   and keeps its files and notes. New work there takes
@@ -54,7 +55,7 @@ defmodule Arca.ThreadStorage do
   import Ecto.Query
   # Every function takes the `Prima.Actor` first and matches it in the
   # head; an actor whose athanor is nil OR the empty string is
-  # `{:error, :no_athanor}` before any query, and `insert_message!/3`,
+  # `{:error, :no_athanor}` before any query, and `insert_message!/4`,
   # which runs inside a caller's transaction, raises instead.
   require Logger
 
@@ -80,6 +81,9 @@ defmodule Arca.ThreadStorage do
   # (`tool_call`, `tool_result`, `compaction`, `turn_aborted`, `page_call`,
   # `page_result`) is none.
   @post_kinds ~w(text error system opening pointer report)
+  # Search reads a card's rows too, whose text holds the title and the
+  # text each sets; nothing else that chooses posts does.
+  @search_kinds ["card" | @post_kinds]
 
   # The most posts one search answers, and how many rows it reads at a
   # time while it looks for them.
@@ -1129,7 +1133,10 @@ defmodule Arca.ThreadStorage do
   or that has none, stays silent. They are answered for the caller's
   runtime to stop.
 
-  What other threads kept of it goes in the same transaction: the
+  What other threads kept of it goes in the same transaction: the card
+  rows elsewhere of every card made in it, a link to one cleared on the
+  rows that named it (`Arca.Cards.forget!/2`), and, for a daily thread,
+  every card of the daily threads settled again; the
   pointers and reports that name it, on every daily thread, and in each
   thread a turn of which read it (its id among the turn's read threads)
   the compactions written since the first such turn was accepted and the
@@ -1252,6 +1259,9 @@ defmodule Arca.ThreadStorage do
       # written (`Arca.TurnStorage.settle_reservations!/2`).
       cancelled = Arca.TurnStorage.settle_reservations!(actor, cancelled ++ stopped)
 
+      # The cards made here go whole, with their rows in other threads.
+      :ok = Arca.Cards.forget!(actor, ids)
+
       # Explicit message deletion also covers SQLite connections without
       # foreign_keys=ON.
       Repo.delete_all(from(m in Message, where: m.thread_id in ^ids))
@@ -1260,6 +1270,10 @@ defmodule Arca.ThreadStorage do
         from(c in Thread, where: c.id in ^ids)
         |> QueryHelpers.where_tenant(actor)
         |> Repo.delete_all()
+
+      # A daily thread's rows may have changed, answered or dismissed a
+      # card of another day, or a card a card of another day sits in.
+      if thread.kind == "daily", do: :ok = Arca.Cards.settle_daily!(actor)
 
       %{ids: ids, cancelled: cancelled, forgotten: forgotten}
     else
@@ -1649,8 +1663,8 @@ defmodule Arca.ThreadStorage do
   def messages(%Prima.Actor{}, _thread_id, _opts), do: {:error, :no_athanor}
 
   @doc """
-  The posts of the athanor's daily and workspace threads whose text holds
-  `needle`, newest first: a plain substring match of the text folded to
+  The posts and card rows of the athanor's daily and workspace threads
+  whose text holds `needle`, newest first: a plain substring match of the text folded to
   lower case by `String.downcase/1`, made here over the rows read a page
   at a time, so no character of `needle` is a pattern. A crew member's thread is
   never searched. `opts`: `:limit` (#{@search_max}, the most), `:before`
@@ -1716,7 +1730,7 @@ defmodule Arca.ThreadStorage do
         join: c in Thread,
         on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
         where: m.athanor_id == ^athanor_id and c.kind in ^@room_kinds,
-        where: m.kind in ^@post_kinds,
+        where: m.kind in ^@search_kinds,
         order_by: [desc: m.inserted_at, desc: m.id],
         limit: ^@search_batch,
         select: {m, %{id: c.id, kind: c.kind, day: c.day, title: c.title}}
@@ -1818,8 +1832,13 @@ defmodule Arca.ThreadStorage do
   Append one message to a thread.
 
   `attrs`: `:author` and `:sent_by` (required), `:kind` (default
-  `"text"`), `:content`, `:payload` (a map, stored as JSON), `:status`,
-  `:execution_id`. The next
+  `"text"`; a `card` row, which carries a card's revision, is refused as
+  invalid: `Arca.Schemas.Message`), `:content`, `:payload` (a map,
+  stored as JSON), `:status`,
+  `:execution_id`, and `:card_id`, the card a post is on: the first row
+  of a card of the actor's athanor, else `{:error, {:card, :not_found}}`.
+  A revision of a card is never the caller's: only the card's own writes
+  (`Arca.Cards`) assign one. The next
   `seq` is taken inside a transaction; a concurrent appender losing the race
   on the unique index retries.
   """
@@ -1830,6 +1849,7 @@ defmodule Arca.ThreadStorage do
              | :not_found
              | :seq_conflict
              | :instance_closed
+             | {:card, :not_found}
              | {:invalid, map()}}
   def append(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
@@ -1857,12 +1877,25 @@ defmodule Arca.ThreadStorage do
   # (`Arca.TurnStorage.with_seq_retry/1`). Bumps `last_message_at` as
   # `append/3` does. An
   # in-transaction helper: it answers the schema row to Arca's own
-  # transactions, never across the boundary.
-  @spec insert_message!(Prima.Actor.t(), Thread.t(), map()) :: Message.t()
+  # transactions, never across the boundary. `card_rev` is the card's
+  # next revision, which only a card's own write assigns (`Arca.Cards`);
+  # a row without one that names a card in `:card_id`, a request or a post
+  # on it, names a card of the actor's athanor, else the transaction rolls
+  # back `{:card, :not_found}`.
+  @spec insert_message!(Prima.Actor.t(), Thread.t(), map(), pos_integer() | nil) :: Message.t()
+  def insert_message!(actor, thread, attrs, card_rev \\ nil)
+
   # arca:db-raise-ok inside the caller's transaction
-  def insert_message!(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{} = thread, attrs)
-      when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
+  def insert_message!(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        %Thread{} = thread,
+        attrs,
+        card_rev
+      )
+      when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) and
+             (is_nil(card_rev) or (is_integer(card_rev) and card_rev > 0)) do
     Repo.Errors.bound!(actor)
+    if is_nil(card_rev), do: linked!(athanor_id, attrs[:card_id])
 
     now = DateTime.utc_now()
 
@@ -1874,7 +1907,8 @@ defmodule Arca.ThreadStorage do
         )
       ) + 1
 
-    msg = Repo.insert!(Message.changeset(%Message{}, row(actor, thread, attrs, seq, now)))
+    row = Map.put(row(actor, thread, attrs, seq, now), :card_rev, card_rev)
+    msg = Repo.insert!(Message.changeset(%Message{}, row))
 
     thread
     |> Thread.changeset(%{last_message_at: now})
@@ -1883,8 +1917,24 @@ defmodule Arca.ThreadStorage do
     msg
   end
 
-  def insert_message!(%Prima.Actor{}, _thread, _attrs),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.insert_message!/3")
+  def insert_message!(%Prima.Actor{}, _thread, _attrs, _card_rev),
+    do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.insert_message!/4")
+
+  # A row that names a card without being a revision of it names the
+  # first row of a card of its own athanor.
+  # arca:db-raise-ok inside the caller's transaction
+  defp linked!(_athanor_id, nil), do: :ok
+
+  defp linked!(athanor_id, card_id) when is_binary(card_id) do
+    from(m in Message,
+      where: m.athanor_id == ^athanor_id and m.id == ^card_id,
+      where: m.kind == "card" and is_nil(m.card_id)
+    )
+    |> Repo.exists?()
+    |> if(do: :ok, else: Repo.rollback({:card, :not_found}))
+  end
+
+  defp linked!(_athanor_id, _card_id), do: Repo.rollback({:card, :not_found})
 
   @doc """
   The message a sender accepted under `client_id` in any daily thread of
@@ -1952,6 +2002,7 @@ defmodule Arca.ThreadStorage do
             )
           ) + 1
 
+        linked!(actor.athanor_id, attrs[:card_id])
         changeset = Message.changeset(%Message{}, row(actor, thread, attrs, seq, now))
 
         case Repo.insert(changeset) do
@@ -1970,6 +2021,9 @@ defmodule Arca.ThreadStorage do
     case result do
       {:ok, msg} ->
         {:ok, msg}
+
+      {:error, {:card, :not_found}} = refused ->
+        refused
 
       {:error, %Ecto.Changeset{errors: errors} = changeset} ->
         # Only the (thread_id, seq) unique race retries — any other
@@ -2007,6 +2061,7 @@ defmodule Arca.ThreadStorage do
       turn_id: attrs[:turn_id],
       client_id: attrs[:client_id],
       workspace_id: attrs[:workspace_id],
+      card_id: attrs[:card_id],
       inserted_at: now
     }
   end
@@ -2110,8 +2165,9 @@ defmodule Arca.ThreadStorage do
   Archive the athanor's daily and workspace threads with no activity since
   `cutoff` (the retention kind `archive_days`, `Arca.Retention.Threads`):
   the newest last activity of the thread and of the crew threads under it,
-  each its `last_message_at` or else its creation, before `cutoff`, and
-  no work remaining (`archive/2`'s rule). The candidates are read, their
+  each its `last_message_at` or else its creation, before `cutoff`, no
+  work remaining (`archive/2`'s rule), and no card of it visible and
+  waiting (`Arca.Cards`). The candidates are read, their
   rows taken in the one order of a write that takes more than one
   (`lock_threads!/2`, the athanor's row first, which a crew thread's new
   work takes too), and the rule asked again over the rows as they then
@@ -2217,7 +2273,8 @@ defmodule Arca.ThreadStorage do
 
   # The daily and workspace threads `archive_idle/2` archives: none
   # archived, the newest activity of each and of its crew threads before
-  # `cutoff`, and no work remaining.
+  # `cutoff`, no work remaining, and no card of it waiting on its person,
+  # which the person's own archive does not ask.
   # arca:db-raise-ok inside the caller's rescue or transaction.
   defp idle_ids(actor, cutoff) do
     crew_since =
@@ -2237,7 +2294,7 @@ defmodule Arca.ThreadStorage do
     )
     |> QueryHelpers.where_tenant(actor)
     |> Repo.all()
-    |> Enum.reject(&at_work?(actor, &1))
+    |> Enum.reject(&(at_work?(actor, &1) or Arca.TurnStorage.card_waits?(actor, &1)))
     |> Enum.map(& &1.id)
   end
 

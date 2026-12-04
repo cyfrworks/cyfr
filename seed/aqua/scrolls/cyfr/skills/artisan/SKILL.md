@@ -102,6 +102,8 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 | `cyfr.prefs(document)` | the shell's port, `prefs` |
 | `cyfr.ask(widget)` | the shell's port, `ask` |
 | `cyfr.settings(page, ref)` | the shell's port, `settings` |
+| `cyfr.show(file)` | the shell's port, `show` |
+| `cyfr.card(acts)` | the shell's port, `card` |
 | `cyfr.on("installed", handler)` | the shell's port, `installed`: each tincture's `icon`, `name`, `open`, `ref` |
 <!-- /tincture:canvas -->
 
@@ -137,12 +139,14 @@ outside it is refused.
 | `streams[]` | `name`, `subject` |
 | `actions[]` | an operation name, `tool.action` |
 | `subjects[]` | one of `run`, `thread`, `schedule`, `entry`, `file` |
-| `canvas` | `chrome`, `controls`, `data`, `feeds`, `prefs`, each optional |
+| `canvas` | `acts`, `chrome`, `controls`, `data`, `feeds`, `params`, `prefs`, each optional |
 | `canvas.data[]`, `canvas.feeds[]` | at most 32 each: a stream's name, a feed's name |
 | `canvas.controls[]` | `args`, `id`, `label`, `operation`, `pick`: at most 32; `label` 1 to 32 code points |
 | `canvas.controls[].pick` | `arg`, `field`, `stream`, `subject` |
 | `canvas.prefs` | `canvas`, `widgets`: at most 32 widgets, each section at most 16 `fields` of `boolean`, `integer`, `string`, `enum`; `string` `max` 1 to 256; `enum` 1 to 64 `values`; never a widget field `on`, `rect` |
 | `canvas.chrome` | a relative path to a `.css` file in the version |
+| `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of a card's `params` |
+| `canvas.acts[]` | one of `answer`, `dismiss`, `change.words`, `change.params`, each once |
 <!-- /tincture:declaration -->
 
 A frame gets scripts and nothing else unless it declares a capability:

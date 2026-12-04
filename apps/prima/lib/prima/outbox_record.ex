@@ -66,6 +66,15 @@ defmodule Prima.OutboxRecord do
   delivery), `read_threads` (the ids of the threads whose posts the turn
   read, at the move), `person_id` and `origin`.
 
+  `card_send` is a thread's batch of a canvas's acts waiting to be told
+  to Aqua (`card_send/1`): its source is the daily or workspace thread
+  (`thread`), its revision the instant of the send that found none of
+  its thread waiting, or of the landing that left rows of the batch
+  untold, and its snapshot holds `thread_id`, `person_id` and `origin`
+  (whose session sent, as a crew request's record holds them). It names
+  no row: the batch is read from the thread's rows when it is delivered
+  (`Arca.Cards.batch/2`).
+
   `brain_forget` is one owed removal of a program's native session from
   its row's kept folder (`brain_forget/1`): a thread's `brain_session`
   cleared or its row deleted while a program held it. Its source is the
@@ -81,7 +90,7 @@ defmodule Prima.OutboxRecord do
   value is left out of the text and reads back as nil.
   """
 
-  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report brain_forget)
+  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send brain_forget)
   @source_kinds ~w(schedule_occurrence message turn thread)
   @max_output_bytes 64 * 1024
   # A reply is delivered as a message to the asking thread, so it is cut
@@ -301,6 +310,35 @@ defmodule Prima.OutboxRecord do
       snapshot: %{
         "workspace_id" => workspace_id,
         "opening_id" => opening_id,
+        "person_id" => person_id,
+        "origin" => Prima.Origin.to_wire(origin)
+      }
+    }
+  end
+
+  @doc """
+  The record of a thread's batch of a canvas's acts, from what the
+  writing transaction read: `athanor_id`, `thread_id`, `sent_at` (the
+  send's instant, or the landing's), `person_id` and `origin`.
+  """
+  @spec card_send(map()) :: t()
+  def card_send(%{
+        athanor_id: athanor_id,
+        thread_id: thread_id,
+        sent_at: %DateTime{} = sent_at,
+        person_id: person_id,
+        origin: origin
+      })
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
+             thread_id != "" and is_binary(person_id) and person_id != "" and origin in @origins do
+    %__MODULE__{
+      source_kind: "thread",
+      source_id: thread_id,
+      source_revision: instant(sent_at),
+      athanor_id: athanor_id,
+      kind: "card_send",
+      snapshot: %{
+        "thread_id" => thread_id,
         "person_id" => person_id,
         "origin" => Prima.Origin.to_wire(origin)
       }

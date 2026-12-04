@@ -459,6 +459,34 @@ defmodule Arca.WorkspaceStorageTest do
     assert state(actor, second.id) == "needs_you"
   end
 
+  test "a card that waits on its person makes the thread read needs you whatever work runs; one hidden in a dismissed group counts for nothing",
+       %{actor: actor, daily: daily} do
+    {workspace, turn} = at_work!(actor, daily)
+    assert state(actor, workspace.id) == "open"
+
+    {:ok, [%{id: group}, _question]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [
+          %{"as" => "g", "title" => "Trip"},
+          %{"title" => "Which date?", "inside" => "g", "asks" => "words"}
+        ]
+      })
+
+    assert [_] = open_turns(actor, workspace.id)
+    assert state(actor, workspace.id) == "needs_you"
+
+    {:ok, _} =
+      TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "not now"},
+        card: %{"card" => group, "act" => "dismiss"}
+      })
+
+    assert state(actor, workspace.id) == "open"
+    {:ok, _} = ended!(actor, turn, "completed")
+    assert state(actor, workspace.id) == "open"
+  end
+
   describe "the person's stop" do
     test "with Aqua running: its turn ends, the thread reads stopped, nothing is reported",
          %{actor: actor, daily: daily} do
