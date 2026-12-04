@@ -1079,6 +1079,8 @@ defmodule Opus.FeedsTest do
   end
 
   defp bind(actor, binding, cap \\ 1_000) do
+    clear_of_mark!()
+
     CronSchedule.create_feed(actor, %{
       binding: binding,
       resolved_reference: @pinned,
@@ -1088,6 +1090,8 @@ defmodule Opus.FeedsTest do
   end
 
   defp create_schedule(ctx, name) do
+    clear_of_mark!()
+
     {:ok, schedule} =
       CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
@@ -1104,6 +1108,22 @@ defmodule Opus.FeedsTest do
       })
 
     schedule
+  end
+
+  # A feed's interval is five minutes, a schedule's an hour, and the
+  # scheduler runs on the real clock: one made just before a five-minute
+  # mark is due again at that mark, and a case reading its one occurrence
+  # meets two. One made within `@mark_clear_ms` of a mark waits it out:
+  # that is above a case's span from its bind to its last read, its waits
+  # each bounded at two seconds and three at most in one case.
+  @mark_ms 300_000
+  @mark_clear_ms 10_000
+
+  defp clear_of_mark! do
+    left = @mark_ms - rem(System.os_time(:millisecond), @mark_ms)
+    # sleep-ok: the scheduler's clock is the real one; the mark is waited out, not polled.
+    if left < @mark_clear_ms, do: Process.sleep(left + 100)
+    :ok
   end
 
   defp schedule_args(name) do
