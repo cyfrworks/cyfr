@@ -350,21 +350,22 @@ same worktree refuses, naming the run that holds it.
   logind, subscribed and not. It needs Docker and Go and binds no port of the machine, so here
   it runs as `scripts/heavy-check.sh -- bash tests/desktop-proof/screen/idle.sh`.
 
-  The Test workflow's `desktop-home` job runs those proofs on Linux amd64
-  and arm64 (`tests/desktop-proof/home.sh`, its README): this tree's DEB
+  The Test workflow's `desktop-home` jobs, one per architecture, run those
+  proofs on Linux amd64 and arm64 (`tests/desktop-proof/home.sh`, its
+  README), each proof in a leg of its own on a runner of its own: this tree's DEB
   installed in a client container with no Docker, and each tracked
   `tests/desktop-proof/*/run.sh` against a CYFR of the shape its folder
   names (its own or another account service) from the run's app image of the same architecture. Run here, it needs
   127.0.0.1:7340 free on this machine for its whole run, so not beside
-  another such proof or the native smoke, which binds that port on purpose. Its
-  last step, the box's screen with two CYFRs (`tests/desktop-proof/box/box.sh`),
-  is given the machine's Docker socket and runs on GitHub's disposable
-  runners alone.
+  another such proof or the native smoke, which binds that port on purpose. The
+  box's screen with two CYFRs (`tests/desktop-proof/box/box.sh`), a leg of
+  its own, is given the machine's Docker socket and runs on GitHub's
+  disposable runners alone.
   The Go tests do not: each gives the commands that serve it a port of its
   own.
 
-  The same job then runs `tests/setup-proof/app.sh` (its header names the
-  rows): the DEB in a client of Ubuntu 26.04 with the runner's Docker
+  Another leg of the same jobs runs `tests/setup-proof/app.sh` (its header
+  names the rows): the DEB in a client of Ubuntu 26.04 with the runner's Docker
   behind it, whose app process lacks the docker group its account has,
   sets CYFR up in a folder from the setup screen, quits during the
   download, sets it up again and makes its first person. It too binds
