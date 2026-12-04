@@ -15,14 +15,15 @@
 #
 # The checksums are the sha256 GitHub records for upstream's release
 # assets on the release page the download below names, which the binaries
-# downloaded from it hash to. Linux on x86_64 and aarch64 only, as
-# scripts/wasm-tools.sh: any other machine has no pinned release and is
-# refused. Exit 0 installed or kept; 1 refused or failed; 64 usage.
+# downloaded from it hash to. Linux on x86_64 and aarch64, and macOS on
+# Apple silicon: any other machine has no pinned release and is refused.
+# Exit 0 installed or kept; 1 refused or failed; 64 usage.
 set -euo pipefail
 
 VERSION=0.12.0
 SHA256_X86_64=7cd490edbd452221ef89e6750fc43eacc9b71b1242095eb577cb9a3bf0d3beda
 SHA256_AARCH64=80fe01c4cbf1e59526069d46f51a8a396be6f8df09ecc060d949181a317c08f5
+SHA256_DARWIN_AARCH64=891af0e6d591481daed3a7c52a3dc20fd34cc326e6e955d4c8fd85c4b1835e3d
 
 usage() { echo "usage: $0 install DIR | version" >&2; exit 64; }
 
@@ -39,8 +40,9 @@ case "${1:-}" in
 esac
 
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64 | Linux-amd64) arch=x86_64; sha=$SHA256_X86_64 ;;
-  Linux-aarch64 | Linux-arm64) arch=aarch64; sha=$SHA256_AARCH64 ;;
+  Linux-x86_64 | Linux-amd64) target=x86_64-unknown-linux-musl; sha=$SHA256_X86_64 ;;
+  Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-musl; sha=$SHA256_AARCH64 ;;
+  Darwin-arm64 | Darwin-aarch64) target=aarch64-apple-darwin; sha=$SHA256_DARWIN_AARCH64 ;;
   *) echo "wac: no pinned release for $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -48,13 +50,19 @@ if [ -x "$dir/wac" ] && "$dir/wac" --version 2>/dev/null | grep -qx "wac-cli $VE
   exit 0
 fi
 
-name="wac-cli-$arch-unknown-linux-musl"
+name="wac-cli-$target"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 curl --proto '=https' --tlsv1.2 -sSfL --max-time 120 --connect-timeout 20 -o "$work/$name" \
   "https://github.com/bytecodealliance/wac/releases/download/v$VERSION/$name"
-echo "$sha  $work/$name" | sha256sum -c --quiet -
+# macOS has shasum where Linux has sha256sum.
+if command -v sha256sum >/dev/null; then
+  got=$(sha256sum "$work/$name")
+else
+  got=$(shasum -a 256 "$work/$name")
+fi
+[ "${got%% *}" = "$sha" ] || { echo "wac: $name does not match its pinned sha256" >&2; exit 1; }
 mkdir -p "$dir"
 # Into place by a rename: two installs into one DIR at once, or a build
 # running the tool meanwhile, never see a file half written.
