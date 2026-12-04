@@ -36,9 +36,10 @@ defmodule Prima.EffectsTest do
     Prima.Slots => {:primitive, [:logger, :otp, :process, :system]},
     Prima.Caps => {:primitive, [:code, :persistent_term]},
     # The validator its owners install: its configured path held and
-    # checked, and each check's runs owned by a process of their own.
+    # checked, each check's runs owned by a process of their own, and the
+    # passes it gave remembered in a table of the installation's.
     Prima.ReagentFeatures =>
-      {:primitive, [:app_env, :file, :logger, :persistent_term, :process, :system]},
+      {:primitive, [:app_env, :ets, :file, :logger, :persistent_term, :process, :system]},
     Prima.UUID7 => {:id, [:entropy, :wall_clock]},
     Prima.Hex => {:id, [:entropy]},
     # A CYFR's id and each opening's activation (`new_id/0`,
