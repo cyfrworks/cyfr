@@ -70,9 +70,10 @@ defmodule Aqua.Tape do
   carries none is refused `{:error, :no_origin}` with nothing written.
 
   A `client_id` this thread already accepted answers the existing
-  acceptance as `replayed: true` when it is the same send — same actor,
-  text, attachments, and the same work: the agent, model and room of the
-  turn it opened, or the turn it steered — and `{:error, :client_id_reused}`
+  acceptance as `replayed: true` when it is the same send — the same
+  kind, an act on a card or a send of none, same actor, text,
+  attachments, and the same work: the agent, model and room of the turn
+  it opened, or the turn it steered — and `{:error, :client_id_reused}`
   when it is not. A message `id` already
   taken is answered the same way through its `client_id`, and refused
   `{:error, :message_id_reused}` without one or under another's. An act
@@ -1413,14 +1414,16 @@ defmodule Aqua.Tape do
     :ok
   end
 
-  # The same send, as far as the rows can tell: actor, text, attachments,
-  # and the work it asked for.
+  # The same send, as far as the rows can tell: the same kind, an act on
+  # a card or a send of none, then actor, text, attachments, and the work
+  # it asked for. An act's own retry is the store's to judge (`:card`).
   defp same_send?(message, turn, attrs) do
     wanted = Map.get(attrs, :message, %{})
     wanted_turn = Map.get(attrs, :turn)
     payload = Threads.payload(message)
 
-    message.author == Map.get(wanted, :author) and
+    Map.has_key?(payload, "card") == Map.has_key?(attrs, :card) and
+      message.author == Map.get(wanted, :author) and
       message.content == (Map.get(wanted, :content) || "") and
       Map.get(payload, "attachments") == attachments_of(Map.get(wanted, :payload)) and
       same_work?(turn, wanted_turn, Map.get(attrs, :steer_turn_id))

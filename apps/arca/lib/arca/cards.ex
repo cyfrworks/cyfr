@@ -135,7 +135,8 @@ defmodule Arca.Cards do
           jobs: [job()],
           jobs_more: non_neg_integer(),
           files: [file()],
-          files_more: non_neg_integer()
+          files_more: non_neg_integer(),
+          threads: [String.t()]
         }
 
   @typedoc "One act of a batch, with the card it acts on as it reads now."
@@ -460,11 +461,46 @@ defmodule Arca.Cards do
   # arca:db-raise-ok inside the caller's transaction
   def act!(%Prima.Actor{}, %Thread{}, _message, _act), do: Repo.rollback({:card, :invalid_act})
 
-  # The retry of an act the person sent once: the row of the athanor
-  # that holds that `client_id`, wherever it landed.
+  @doc """
+  Check 1 of a person's act, asked before the act is offered to the
+  acceptance, which asks it again under the thread's lock (`act!/4`):
+  whether `client_id` already names a row of the actor's athanor, in
+  any thread, and whether that row is the same act. `{:ok, nil}` when
+  no row holds it; `{:ok, thread_id}`, where the first landed, when it
+  is the same act on the same card, whose acceptance is that thread's
+  (`Arca.TurnStorage.accepted/3`); `{:error, :client_id_reused}` when
+  it is any other row.
+  """
+  @spec retried(Prima.Actor.t(), String.t(), map()) ::
+          {:ok, String.t() | nil} | {:error, term()}
+  def retried(%Prima.Actor{athanor_id: athanor_id} = actor, client_id, act)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) and is_map(act) do
+    Repo.Errors.on_file(actor, "Arca.Cards.retried", fn ->
+      case first_act(actor, client_id, act) do
+        {:same, first} -> {:ok, first.thread_id}
+        :reused -> {:error, :client_id_reused}
+        :none -> {:ok, nil}
+      end
+    end)
+  end
+
+  def retried(%Prima.Actor{}, _client_id, _act), do: {:error, :no_athanor}
+
+  # The retry of an act the person sent once, judged as `retried/3`
+  # judges it.
   defp retried!(_actor, nil, _act), do: :ok
 
-  defp retried!(%Prima.Actor{athanor_id: athanor_id}, client_id, act) do
+  defp retried!(%Prima.Actor{} = actor, client_id, act) do
+    case first_act(actor, client_id, act) do
+      {:same, first} -> Repo.rollback({:card_replayed, {first.thread_id, client_id}})
+      :reused -> Repo.rollback(:client_id_reused)
+      :none -> :ok
+    end
+  end
+
+  # The row of the athanor that holds `client_id`, wherever it landed,
+  # and whether it is the same act.
+  defp first_act(%Prima.Actor{athanor_id: athanor_id}, client_id, act) do
     from(m in Message,
       where: m.athanor_id == ^athanor_id and m.client_id == ^client_id,
       order_by: [asc: m.inserted_at, asc: m.id],
@@ -472,13 +508,8 @@ defmodule Arca.Cards do
     )
     |> Repo.one()
     |> case do
-      nil ->
-        :ok
-
-      %Message{} = first ->
-        if same_act?(first, act),
-          do: Repo.rollback({:card_replayed, {first.thread_id, client_id}}),
-          else: Repo.rollback(:client_id_reused)
+      nil -> :none
+      %Message{} = first -> if same_act?(first, act), do: {:same, first}, else: :reused
     end
   end
 
@@ -1071,17 +1102,17 @@ defmodule Arca.Cards do
   The cards `thread_id` reaches, each folded with the others
   (`Prima.Card.fold_set/1`), its key as named from that thread, and the
   jobs and the files on it, the newest `:per_card` of each (50 by
-  default) with a count of the rest. With `:card`, a key, that card
-  alone. Answers `threads` too: every thread that holds a row of a card
-  answered, its jobs' and posts' among them, which a turn that reads
-  them records among its read threads. Everything is read from one
+  default) with a count of the rest, and its `threads`: every thread
+  that holds a row of that card, its jobs' and posts' among them, which
+  a turn that reads the card records among its read threads. With
+  `:card`, a key, that card alone. Everything is read from one
   snapshot (`Arca.Repo.read_transaction/1`), so a deletion or a write
   committed meanwhile is seen whole or not at all. A thread the actor's
   athanor does not hold, a crew thread, or a key that names no card is
   `{:error, :not_found}`.
   """
   @spec read(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, %{cards: [entry()], threads: [String.t()]}} | {:error, term()}
+          {:ok, %{cards: [entry()]}} | {:error, term()}
   def read(actor, thread_id, opts \\ [])
 
   def read(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, opts)
@@ -1132,6 +1163,13 @@ defmodule Arca.Cards do
     jobs = jobs(athanor_id, requests)
     files = files(posts)
 
+    threads =
+      Enum.group_by(
+        Enum.filter(scope.rows, &is_map_key(cards, &1.card_id || &1.id)) ++ requests ++ posts,
+        &(&1.card_id || &1.id),
+        & &1.thread_id
+      )
+
     entries =
       cards
       |> Map.values()
@@ -1146,19 +1184,12 @@ defmodule Arca.Cards do
           jobs: Enum.take(card_jobs, per_card),
           jobs_more: max(length(card_jobs) - per_card, 0),
           files: Enum.take(card_files, per_card),
-          files_more: max(length(card_files) - per_card, 0)
+          files_more: max(length(card_files) - per_card, 0),
+          threads: threads |> Map.get(card.id, []) |> Enum.uniq() |> Enum.sort()
         }
       end)
 
-    named = MapSet.new(ids)
-
-    threads =
-      (Enum.filter(scope.rows, &MapSet.member?(named, &1.card_id || &1.id)) ++ requests ++ posts)
-      |> Enum.map(& &1.thread_id)
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    %{cards: entries, threads: threads}
+    %{cards: entries}
   end
 
   # The requests or the posts that name the cards `ids`, newest first by

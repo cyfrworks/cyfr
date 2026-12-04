@@ -771,7 +771,10 @@ defmodule Arca.CardsTest do
       # Wednesday's turn reads the card and records every thread that holds
       # a row of it.
       turn = turn!(actor, wednesday)
-      {:ok, %{threads: threads}} = Cards.read(actor, wednesday.id, card: on_day(key, monday))
+
+      {:ok, %{cards: [%{threads: threads}]}} =
+        Cards.read(actor, wednesday.id, card: on_day(key, monday))
+
       assert tuesday.id in threads and monday.id in threads
 
       {:ok, %{read_threads: read}} =

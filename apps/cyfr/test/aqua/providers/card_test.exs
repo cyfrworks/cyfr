@@ -308,6 +308,54 @@ defmodule Aqua.Providers.CardTest do
     today
   end
 
+  # The ids of the athanor's rows of `schema`, or of its messages that
+  # hold `client_id`.
+  defp ids_of(ctx, schema) do
+    Arca.Repo.all(from(r in schema, where: r.athanor_id == ^ctx.athanor_id, select: r.id))
+    |> Enum.sort()
+  end
+
+  defp ids_of(ctx, Arca.Schemas.Message, client_id) do
+    Arca.Repo.all(
+      from(m in Arca.Schemas.Message,
+        where: m.athanor_id == ^ctx.athanor_id and m.client_id == ^client_id,
+        select: m.id
+      )
+    )
+  end
+
+  # The person's answer to a question of `day`'s, accepted in that day's
+  # thread under the client_id "c-yesterday", its turn ended: the entry
+  # that sends it again and the receipt it answers.
+  defp answered_on!(ctx, day) do
+    [%{key: key, id: card_id}] =
+      cards!(ctx, day, [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}])
+
+    %{card: %{question: question}} = card!(ctx, day.id, key)
+
+    entry = %{
+      "card" => card_id,
+      "act" => "answer",
+      "question" => question,
+      "picked" => [1],
+      "client_id" => "c-yesterday"
+    }
+
+    {:ok, %{message: first, turn: turn}} =
+      TurnStorage.accept_message(actor(ctx), day.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "B", client_id: "c-yesterday"},
+        card: entry,
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    stop!(ctx, turn)
+
+    %{
+      entry: entry,
+      receipt: %{card: card_id, message: first.id, turn: turn.id, replayed: true}
+    }
+  end
+
   defp seq(key) do
     {:ok, {_day, seq}} = Prima.Card.parse_key(key)
     seq
@@ -480,6 +528,23 @@ defmodule Aqua.Providers.CardTest do
 
       assert {:error, {:invalid_argument, _}} =
                read(ctx, turn, %{"cursor" => next, "closed" => true})
+    end
+
+    test "a list names the threads of the cards on its page alone",
+         %{ctx: ctx, room: yesterday} do
+      [%{key: done}] = cards!(ctx, yesterday, [%{"title" => "Done then", "mark" => "done"}])
+      today = today!(ctx)
+      [%{key: open}] = cards!(ctx, today, [%{"title" => "Open now"}])
+      turn = running!(ctx, today)
+      today_id = today.id
+      yesterday_id = yesterday.id
+
+      assert {:ok, %{cards: [%{key: ^open}], read_threads: [^today_id]}} = read(ctx, turn)
+
+      assert {:ok, %{cards: [%{key: key}], read_threads: [^yesterday_id]}} =
+               read(ctx, turn, %{"closed" => true})
+
+      assert key == Prima.Card.key(seq(done), yesterday.day)
     end
 
     test "Aqua moves an open card out of a dismissed group, and it is listed again",
@@ -888,44 +953,53 @@ defmodule Aqua.Providers.CardTest do
           do: await_status(ctx, turn, "completed")
     end
 
-    test "a retry whose first landed in another day's thread answers it and writes, tells and opens nothing",
+    test "a retry whose first landed in another day's thread answers it before today's thread is made, and writes, tells and opens nothing",
          %{ctx: ctx, room: room} do
-      [%{key: key, id: card_id}] =
-        cards!(ctx, room, [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}])
+      %{entry: entry, receipt: first} = answered_on!(ctx, room)
+      threads = ids_of(ctx, Arca.Schemas.Thread)
+      turns = ids_of(ctx, Arca.Schemas.Turn)
+      :ok = Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
 
-      %{card: %{question: question}} = card!(ctx, room.id, key)
+      assert {:ok, %{acts: [^first]}} = act(ctx, [entry])
 
-      entry = %{
+      assert ids_of(ctx, Arca.Schemas.Thread) == threads
+      assert ids_of(ctx, Arca.Schemas.Turn) == turns
+      assert [_once] = ids_of(ctx, Arca.Schemas.Message, "c-yesterday")
+      refute_receive %Cyfr.Bus.ThreadEvent{}, 500
+    end
+
+    test "a retry is answered its first receipt while execution is unavailable",
+         %{ctx: ctx, room: room} do
+      %{entry: entry, receipt: first} = answered_on!(ctx, room)
+      workers = Application.get_env(:cyfr, :locus_runtime_workers)
+      on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, workers) end)
+      Application.put_env(:cyfr, :locus_runtime_workers, [])
+      refute Opus.available?()
+
+      assert {:ok, %{acts: [^first]}} = act(ctx, [entry])
+      assert [_once] = ids_of(ctx, Arca.Schemas.Message, "c-yesterday")
+    end
+
+    test "a plain send under the client_id of an accepted act is refused, not answered the act's receipt",
+         %{ctx: ctx, room: room} do
+      workspace = workspace!(ctx, room)
+      [%{id: card_id}] = cards!(ctx, workspace, [%{"title" => "Menu", "text" => "Pasta"}])
+      script!([reply("Noted.")])
+
+      soup = %{
         "card" => card_id,
-        "act" => "answer",
-        "question" => question,
-        "picked" => [1],
-        "client_id" => "c-yesterday"
+        "act" => "change",
+        "set" => %{"text" => "Soup"},
+        "client_id" => "c-soup"
       }
 
-      # The first landed in the card's own day, then today.
-      {:ok, %{message: first, turn: first_turn}} =
-        TurnStorage.accept_message(actor(ctx), room.id, %{
-          message: %{
-            author: ctx.user_id,
-            sent_by: "person",
-            content: "B",
-            client_id: "c-yesterday"
-          },
-          card: Map.delete(entry, "client_id"),
-          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
-        })
+      assert {:ok, %{acts: [%{turn: turn, replayed: false}]}} = act(ctx, [soup])
+      await_status(ctx, turn, "completed")
 
-      stop!(ctx, first_turn)
-      today = today!(ctx)
-      :ok = Runner.subscribe(Instances.a(), today.id, ctx.athanor_id)
+      assert {:error, :client_id_reused} =
+               Runner.send_message(ctx, workspace.id, "Soup", client_id: "c-soup")
 
-      assert {:ok, %{acts: [receipt]}} = act(ctx, [entry])
-      assert receipt == %{card: card_id, message: first.id, turn: first_turn.id, replayed: true}
-
-      refute Enum.any?(rows(ctx, today.id), &(&1.client_id == "c-yesterday"))
-      assert {:ok, []} = TurnStorage.open_turns(actor(ctx), today.id)
-      refute_receive %Cyfr.Bus.ThreadEvent{}, 500
+      assert [_once] = ids_of(ctx, Arca.Schemas.Message, "c-soup")
     end
 
     test "a change stands at once and Aqua reads it; params read as their value; mark is refused",

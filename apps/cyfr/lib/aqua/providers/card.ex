@@ -37,10 +37,8 @@ defmodule Aqua.Providers.Card do
   always holding one; `next` is the `cursor` that reads on from there.
 
   Every answer of `read` names `read_threads`, which its declaration
-  hands the loop (`read_threads/2`): one card's names every thread that
-  holds a row of that card, its jobs' and its posts' among them; a list's
-  names those of every card of the thread's reach, which it reads to
-  choose its page.
+  hands the loop (`read_threads/2`): every thread that holds a row of a
+  card in the answer, its jobs' and its posts' among them.
 
   ## The acts: `act`
 
@@ -57,7 +55,9 @@ defmodule Aqua.Providers.Card do
       `{:entry, index, reason}`, the entries before it standing. An entry
       sent again under the `client_id` it was accepted under answers that
       first receipt (`card`, `message`, `turn`, `replayed: true`) and
-      writes nothing, wherever it landed. An act on a
+      writes nothing, wherever it landed: that is asked first
+      (`Arca.Cards.retried/3`), before today's daily thread is made and
+      before the runner admits any work. An act on a
       daily thread's card lands in today's daily thread, one on a
       workspace thread's card in that thread. Its row keeps the card's
       key, as named from where it lands, and its title, as read before
@@ -278,10 +278,10 @@ defmodule Aqua.Providers.Card do
     actor = Context.actor(ctx)
 
     with {:ok, turn} <- own_turn(ctx, args),
-         {:ok, %{cards: [entry], threads: threads}} <-
+         {:ok, %{cards: [entry]}} <-
            cards(Arca.Cards.read(actor, turn.thread_id, card: key), key),
          {:ok, keys} <- related(actor, turn.thread_id, entry.card) do
-      {:ok, %{card: whole(entry, keys), read_threads: threads}}
+      {:ok, %{card: whole(entry, keys), read_threads: entry.threads}}
     end
   end
 
@@ -290,9 +290,9 @@ defmodule Aqua.Providers.Card do
 
     with {:ok, turn} <- own_turn(ctx, args),
          {:ok, cursor} <- cursor(args["cursor"], closed?),
-         {:ok, %{cards: entries, threads: threads}} <-
+         {:ok, %{cards: entries}} <-
            cards(Arca.Cards.read(Context.actor(ctx), turn.thread_id), nil) do
-      {:ok, page(entries, closed?, cursor, threads)}
+      {:ok, page(entries, closed?, cursor)}
     end
   end
 
@@ -416,40 +416,43 @@ defmodule Aqua.Providers.Card do
   # renders it, but always the first. Each candidate is measured as the
   # page would be answered with it, `next` included, so the page answered
   # is one that was measured.
-  defp page(entries, closed?, cursor, threads) do
+  defp page(entries, closed?, cursor) do
     entries
     |> Enum.filter(&listed?(&1.card, closed?))
     |> Enum.sort_by(&order(&1.card, closed?), if(closed?, do: :desc, else: :asc))
     |> Enum.drop_while(&(cursor != nil and not past?(order(&1.card, closed?), cursor, closed?)))
-    |> fill(closed?, threads, [])
+    |> fill(closed?, [])
   end
 
-  defp fill([], _closed?, threads, taken), do: answered(taken, nil, threads)
+  defp fill([], _closed?, taken), do: answered(taken, nil)
 
-  defp fill(_left, closed?, threads, [{last, _item} | _] = taken)
+  defp fill(_left, closed?, [{last, _item} | _] = taken)
        when length(taken) == @page_max,
-       do: answered(taken, next(last, closed?), threads)
+       do: answered(taken, next(last, closed?))
 
-  defp fill([entry | rest], closed?, threads, taken) do
+  defp fill([entry | rest], closed?, taken) do
     with_it = [{entry, item(entry, closed?)} | taken]
-    measured = answered(with_it, if(rest != [], do: next(entry, closed?)), threads)
+    measured = answered(with_it, if(rest != [], do: next(entry, closed?)))
 
     case taken do
       [{last, _item} | _] ->
         if rendered(measured) > @page_bytes,
-          do: answered(taken, next(last, closed?), threads),
-          else: fill(rest, closed?, threads, with_it)
+          do: answered(taken, next(last, closed?)),
+          else: fill(rest, closed?, with_it)
 
       [] ->
-        fill(rest, closed?, threads, with_it)
+        fill(rest, closed?, with_it)
     end
   end
 
-  defp answered(taken, next, threads) do
+  # A page and the threads of the cards on it.
+  defp answered(taken, next) do
+    entries = Enum.reverse(taken)
+
     %{
-      cards: taken |> Enum.reverse() |> Enum.map(&elem(&1, 1)),
+      cards: Enum.map(entries, &elem(&1, 1)),
       next: next,
-      read_threads: threads
+      read_threads: entries |> Enum.flat_map(&elem(&1, 0).threads) |> Enum.uniq() |> Enum.sort()
     }
   end
 
@@ -570,9 +573,24 @@ defmodule Aqua.Providers.Card do
 
   # One act of the person's: their post where the act lands, handed to
   # that thread's runner as a person's message, worded as Aqua reads it.
-  # Each carries its `client_id`, which names it when it is sent again.
+  # Each carries its `client_id`, which names it when it is sent again:
+  # a retry is answered before anything else is asked or made.
   defp person_act(ctx, %{"card" => card_id, "client_id" => client_id} = entry)
        when is_binary(client_id) and client_id != "" do
+    case Arca.Cards.retried(Context.actor(ctx), client_id, entry) do
+      {:ok, nil} -> new_act(ctx, card_id, client_id, entry)
+      {:ok, first_thread} -> first_receipt(ctx, card_id, first_thread, client_id)
+      {:error, :client_id_reused} -> {:error, :client_id_reused}
+      {:error, reason} -> {:error, turn_refusal(reason)}
+    end
+  end
+
+  defp person_act(_ctx, _entry),
+    do:
+      {:error,
+       {:invalid_argument, "An act of yours carries its client_id, sent again with a retry"}}
+
+  defp new_act(ctx, card_id, client_id, entry) do
     with {:ok, %{thread_id: thread_id, key: key, card: card}} <- person_card(ctx, card_id) do
       as_read = %{"key" => key, "title" => card.fields["title"]}
       text = Reader.act(Map.merge(said(entry, card), as_read))
@@ -594,10 +612,16 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  defp person_act(_ctx, _entry),
-    do:
-      {:error,
-       {:invalid_argument, "An act of yours carries its client_id, sent again with a retry"}}
+  # The receipt of the act's first acceptance, wherever it landed.
+  defp first_receipt(ctx, card_id, thread_id, client_id) do
+    case Tape.accepted(ctx, thread_id, client_id) do
+      {:ok, %{message: message, turn: turn}} ->
+        {:ok, %{card: card_id, message: message.id, turn: turn && turn.id, replayed: true}}
+
+      {:error, reason} ->
+        {:error, turn_refusal(reason)}
+    end
+  end
 
   # The card an act names by its first row, the thread the act lands in,
   # and the card as named and read from there.
