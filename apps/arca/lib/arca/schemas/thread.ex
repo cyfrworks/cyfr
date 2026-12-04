@@ -48,6 +48,13 @@ defmodule Arca.Schemas.Thread do
   `Aqua.Notes` encodes one, with the provenance it was written with. They
   are the thread's own and go with its row.
 
+  A workspace thread may name its `canvas`: a tincture's versionless
+  reference in its canonical spelling, which its Aqua writes; with none
+  it draws the person's default for workspace threads. Its `arrangement`
+  is one JSON document of its `revision`, its apps by posture and its
+  browser's placement, written whole over the revision its writer read.
+  Neither writer carries the other's value. Both go with the row.
+
   `read_seq` is the `seq` of the last message the person has seen; an
   athanor is one person's, so one mark per thread, moved forward only.
   `brain_session` is the brain's own opaque session for the thread, and
@@ -126,6 +133,8 @@ defmodule Arca.Schemas.Thread do
     field :workspace_outcome, :string
     field :waits_since, :utc_datetime_usec
     field :notes, :string
+    field :arrangement, :string
+    field :canvas, :string
     field :read_seq, :integer, default: 0
     field :brain_session, :string
     field :brain_generation, :integer, default: 0
@@ -197,6 +206,11 @@ defmodule Arca.Schemas.Thread do
     |> then(fn cs ->
       if kind != "workspace" and get_field(cs, :notes) != nil,
         do: add_error(cs, :notes, "only a workspace thread keeps notes"),
+        else: cs
+    end)
+    |> then(fn cs ->
+      if kind != "workspace" and get_field(cs, :canvas) != nil,
+        do: add_error(cs, :canvas, "only a workspace thread names a canvas"),
         else: cs
     end)
   end
