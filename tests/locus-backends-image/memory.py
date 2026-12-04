@@ -499,15 +499,17 @@ def utc_day():
 
 def counted_once(counters, holder, days):
     """Whether `holder`'s program is counted once under its athanor and row on each day the report holds, those
-    days among `days`, the UTC days the case's holding spans, and the one of its counters that holds bytes holds what
-    it holds. The keeper counts per UTC day, and at a day's end moves a place's bytes to its counter of the new day
-    (admission's TestADaysEndMovesEachPlacesBytesToTheNewDay): a case that crosses midnight reads two counters."""
+    days among `days`, the UTC days the case's holding spans; the one of its counters that holds bytes holds what it
+    holds, and it was measured on one of those days. The keeper counts per UTC day, and at a day's end moves a place's
+    bytes to its counter of the new day, which is measured at its next reading (admission's
+    TestADaysEndMovesEachPlacesBytesToTheNewDay): a case that crosses midnight reads two counters, and until that
+    reading the new day's holds the bytes unmeasured."""
     counted = [c for c in counters if (c.get("athanor"), c.get("subject")) == (holder["athanor"], holder["server"])]
     on = [c["day"] for c in counted]
     holding = [c for c in counted if c["bytes"] > 0]
     return (len(on) == len(set(on)) and set(on) <= set(days) and all(c["kind"] == "program" for c in counted)
             and len(holding) == 1 and holding[0]["bytes"] >= ROOM_HOLD
-            and holding[0]["peak_bytes"] >= holding[0]["bytes"] and holding[0]["measured_ms"] > 0)
+            and holding[0]["peak_bytes"] >= holding[0]["bytes"] and any(c["measured_ms"] > 0 for c in counted))
 
 
 def reports_its_programs(stack, holders, first_day):
