@@ -29,8 +29,9 @@
 #               vm.args) and the core's assets.
 #
 #   eval        `/app/bin/cyfr eval` in the enterprise image runs the
-#               cyfr_enterprise release: Enterprise.Hosting loads and its
-#               five applications are the release's.
+#               cyfr_enterprise release: Enterprise.Hosting.Operator, the
+#               operator's entry, loads and its five applications are the
+#               release's.
 #
 #   start       the enterprise image started as a hosting machine starts it,
 #               naming no CYFR (CYFR_BROWSER and a key base alone): healthy by
@@ -176,14 +177,14 @@ PY
 
 step "/app/bin/cyfr eval runs the cyfr_enterprise release"
 eval_probe='apps = for app <- ~w(prima arca sanctum cyfr enterprise)a, Application.load(app) in [:ok, {:error, {:already_loaded, app}}], do: Atom.to_string(app)
-IO.puts("PROBE=" <> Jason.encode!(%{release: System.get_env("RELEASE_NAME"), loaded: Code.ensure_loaded?(Enterprise.Hosting), apps: Enum.sort(apps)}))'
+IO.puts("PROBE=" <> Jason.encode!(%{release: System.get_env("RELEASE_NAME"), loaded: Code.ensure_loaded?(Enterprise.Hosting.Operator), apps: Enum.sort(apps)}))'
 answer="$(CYFR_SECRET_KEY_BASE="$(od -An -N48 -tx1 /dev/urandom | tr -d ' \n')" \
   timeout -k 5 120 docker run --rm -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE "$ENTERPRISE" \
   /app/bin/cyfr eval "$eval_probe" | sed -n 's/^PROBE=//p' | tail -1)" || answer=""
 [ -n "$answer" ] || fail "/app/bin/cyfr eval answered nothing"
 [ "$(field "$answer" release)" = cyfr_enterprise ] && [ "$(field "$answer" loaded)" = true ] &&
   [ "$(field "$answer" apps | python3 -I -c 'import json, sys; print(" ".join(json.load(sys.stdin)))')" = "$PRODUCT" ] ||
-  fail "/app/bin/cyfr eval answered $answer, not the cyfr_enterprise release with Enterprise.Hosting and $PRODUCT"
+  fail "/app/bin/cyfr eval answered $answer, not the cyfr_enterprise release with Enterprise.Hosting.Operator and $PRODUCT"
 echo "eval: $answer"
 
 step "started naming no CYFR, the enterprise image turns healthy with no CYFR open"

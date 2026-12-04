@@ -2,19 +2,21 @@
 # (parser directive above must be the first line; needed for COPY --parents)
 
 # The release this image carries: cyfr, the ordinary one (the default), or
-# cyfr_enterprise, the hosting application's, built from the full tree.
-# Any other value fails the build. It also chooses the image's licence
-# label, at the last stage.
+# cyfr_enterprise, the hosting application's. It chooses the stage the
+# release is built in and the image's licence label, at the last stage;
+# any other value names no stage and fails the build.
 ARG CYFR_RELEASE=cyfr
 
 # ---- The hosting application's source ----
 # Empty: `.dockerignore` keeps apps/enterprise (FSL-1.1-Apache-2.0) out of
-# the build context, so the ordinary build copies nothing from here. The
-# enterprise build passes `--build-context enterprise=apps/enterprise`,
-# which takes this stage's place.
+# the build context. The enterprise build passes `--build-context
+# enterprise=apps/enterprise`, which takes this stage's place; without it
+# the stage is empty and builder-cyfr_enterprise says the context is
+# missing, where no stage would make it a pull of an image named
+# enterprise.
 FROM scratch AS enterprise
 
-# ---- The release build ----
+# ---- What both releases build on ----
 FROM hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005@sha256:fd5f8520b3836b8b1e5d5e6dd890d1fda394e4e378bbc0cbc67cd618f321e29b AS builder
 
 RUN apt-get update && apt-get install -y \
@@ -79,22 +81,28 @@ COPY wit/ wit/
 COPY LICENSE FAIR_SOURCE.md ./
 COPY LICENSES/ LICENSES/
 
-# The hosting application, from the enterprise context alone.
-COPY --from=enterprise / apps/enterprise/
+# ---- Each release: compile, build the assets, assemble ----
+# The ordinary release, from the tree alone.
+FROM builder AS builder-cyfr
+RUN mix compile && mix assets.deploy && mix release cyfr
 
-# Full compile + build assets + release. The ordinary build's
-# apps/enterprise is the empty stage's and goes, so Mix sees no umbrella
-# app there; cyfr_enterprise needs the hosting application's tree. In the
-# enterprise image bin/cyfr is a link to the release's own script, which
-# resolves its link, so every `bin/cyfr` command reaches cyfr_enterprise.
-ARG CYFR_RELEASE
-RUN case "$CYFR_RELEASE" in \
-      cyfr) rmdir apps/enterprise || { echo "CYFR_RELEASE=cyfr builds the ordinary release, from no enterprise context" >&2; exit 1; } ;; \
-      cyfr_enterprise) [ -f apps/enterprise/mix.exs ] || { echo "CYFR_RELEASE=cyfr_enterprise needs the hosting application: --build-context enterprise=apps/enterprise" >&2; exit 1; } ;; \
-      *) echo "CYFR_RELEASE is '$CYFR_RELEASE': it builds cyfr or cyfr_enterprise" >&2; exit 1 ;; \
-    esac \
-    && mix compile && mix assets.deploy && mix release "$CYFR_RELEASE" \
-    && if [ "$CYFR_RELEASE" = cyfr_enterprise ]; then ln -s cyfr_enterprise "_build/prod/rel/$CYFR_RELEASE/bin/cyfr"; fi
+# The hosting application's release, with the hosting application from the
+# enterprise context alone. Its bin/cyfr is a link to the release's own
+# script, which resolves its link, so every `bin/cyfr` command reaches
+# cyfr_enterprise.
+FROM builder AS builder-cyfr_enterprise
+COPY --from=enterprise / apps/enterprise/
+RUN [ -f apps/enterprise/mix.exs ] || { echo "CYFR_RELEASE=cyfr_enterprise needs the hosting application: --build-context enterprise=apps/enterprise" >&2; exit 1; } \
+    && mix compile && mix assets.deploy && mix release cyfr_enterprise \
+    && ln -s cyfr_enterprise _build/prod/rel/cyfr_enterprise/bin/cyfr
+
+# The release CYFR_RELEASE names. The ordinary build reaches no instruction
+# that reads the enterprise stage, and must not: BuildKit keys a copy from
+# an empty scratch stage and the same copy from a named context alike, so
+# on a builder that built the enterprise image a copy from that stage in
+# the ordinary build would take the enterprise build's cached layer, the
+# hosting application's files with it.
+FROM builder-${CYFR_RELEASE} AS release
 
 # ---- The runtime ----
 # Runtime libraries, locales and service user. Build toolchains are provided
@@ -148,7 +156,7 @@ ENV ELIXIR_ERL_OPTIONS="+fnu"
 WORKDIR /app
 
 ARG CYFR_RELEASE
-COPY --from=builder /app/_build/prod/rel/${CYFR_RELEASE} ./
+COPY --from=release /app/_build/prod/rel/${CYFR_RELEASE} ./
 COPY --from=builder /opt/wasm-tools/wasm-tools /usr/local/bin/wasm-tools
 COPY --from=builder /opt/cosign/cosign /usr/local/bin/cosign
 # The link service, which docker-compose.yml's link service runs from this

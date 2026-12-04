@@ -62,13 +62,17 @@ BASE = {
     "Dockerfile.locus": f"FROM debian\n{LABEL}\n",
 }
 DOCKERFILE = BASE["Dockerfile"]
-# The app image's Dockerfile as it ships: its last stage chosen by
-# CYFR_RELEASE, the hosting application's image labelled with both licences.
+# The app image's Dockerfile as it ships: its release's build stage and its
+# last stage chosen by CYFR_RELEASE, the hosting application's image
+# labelled with both licences.
 SELECTOR_ARG = "ARG CYFR_RELEASE=cyfr\n"
 SELECTOR_FINALS = (f"FROM runner AS final-cyfr\n{LABEL}\n\n"
                    f"FROM runner AS final-cyfr_enterprise\n{OLD_LABEL}\n\n")
 SELECTOR_LAST = "FROM final-${CYFR_RELEASE}\n"
 SELECTED = (SELECTOR_ARG + "FROM scratch AS enterprise\nFROM hexpm/elixir AS builder\nRUN true\n\n"
+            "FROM builder AS builder-cyfr\nRUN true\n\n"
+            "FROM builder AS builder-cyfr_enterprise\nCOPY --from=enterprise / apps/enterprise/\nRUN true\n\n"
+            "FROM builder-${CYFR_RELEASE} AS release\n\n"
             "FROM debian AS runner\nLABEL org.opencontainers.image.source=\"s\"\n\n"
             + SELECTOR_FINALS + SELECTOR_LAST)
 VENDOR = {"apps/cyfr/assets/vendor/lib.js": "// SPDX-License-Identifier: MIT\n"}
