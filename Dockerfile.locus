@@ -93,9 +93,9 @@ ARG RUSTUP_SHA_ARM64=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47
 # ---- The WASM runner, cyfr-runner (apps/locus/runner): built --locked
 # under the Rust release rust-toolchain.toml names, from the crate and the
 # WIT tree its bindings read; and wac, which a reagent's build composes the
-# libraries it embeds with, built under the same release by its one
-# installer (scripts/wac.sh, --locked at its pinned version). Only the two
-# binaries leave this stage ----
+# libraries it embeds with, upstream's release binary for the image's
+# architecture checked against its pinned sha256 by its one installer
+# (scripts/wac.sh). Only the two binaries leave this stage ----
 FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad AS runner
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev \
