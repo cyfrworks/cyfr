@@ -7,13 +7,16 @@ defmodule Enterprise.Hosting.WakerTest do
   due time with no request; a row an operator or a failure holds is never
   opened; an opening that keeps ending is opened again by the waker alone,
   each time later, and takes no neighbour down; the tree's stop ends every
-  opening of the waker still in flight.
+  opening of the waker still in flight; a refused opening is logged as
+  its refusal, never as a crash of its task.
   """
 
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog, only: [capture_log: 1]
+
   alias Cyfr.Bus.InstanceEvent
-  alias Enterprise.Hosting.{Idle, Index, Resolver, Row, Waker}
+  alias Enterprise.Hosting.{Idle, Index, Layout, Resolver, Row, Waker}
   alias Enterprise.Test.{Hosted, Hosting}
   alias Prima.Test.Wait
 
@@ -141,6 +144,30 @@ defmodule Enterprise.Hosting.WakerTest do
       assert {^delay, not_before} = :sys.get_state(Waker).retry[id]
       assert not_before > System.monotonic_time(:millisecond) + delay - 1_000
     end
+  end
+
+  test "a due opening that is refused logs no crash of its task, and is asked again 5 s later" do
+    row = Hosted.closed!("alpha")
+    id = row.id
+    # An unreadable keyring: its description cannot be built, so the
+    # opening is refused.
+    File.write!(Path.join(Layout.places(id).secrets, "keyring.json"), "not a keyring")
+
+    log =
+      capture_log(fn ->
+        {:ok, _row} = Index.transition(id, :failed)
+        {:ok, _row} = Index.transition(id, :closed, wake_at: DateTime.utc_now())
+
+        Wait.wait_until(
+          fn -> is_map_key(:sys.get_state(Waker).retry, id) end,
+          10_000,
+          "the refusal heard"
+        )
+      end)
+
+    assert {5_000, _not_before} = :sys.get_state(Waker).retry[id]
+    assert log =~ "could not be opened"
+    refute log =~ "terminating"
   end
 
   test "the tree's stop ends every opening of the waker still in flight" do

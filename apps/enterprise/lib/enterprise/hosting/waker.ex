@@ -13,7 +13,9 @@ defmodule Enterprise.Hosting.Waker do
 
   Each opening is the tree's: a task of `Enterprise.Hosting.Commands`,
   which the tree stops after this process and before the index, so the
-  tree's stop ends every opening of the Waker still in flight. One whose
+  tree's stop ends every opening of the Waker still in flight. Its answer
+  comes back as the task's reply; a task that ended without one, crashed
+  or ended by the tree's stop, is a failed opening. One whose
   ask had reached the core's opener goes on there, and the index brings
   its row to that opening at its next start.
 
@@ -48,7 +50,7 @@ defmodule Enterprise.Hosting.Waker do
     {:ok,
      arm(%{
        timer: nil,
-       # monitor => id of each opening under way
+       # task ref => id of each opening under way
        opening: %{},
        # id => when this process began its latest opening, until its row
        # closes again
@@ -69,23 +71,27 @@ defmodule Enterprise.Hosting.Waker do
      arm(%{state | made: Map.delete(state.made, id), retry: Map.delete(state.retry, id)})}
   end
 
-  def handle_info({:DOWN, monitor, :process, _pid, reason}, state)
-      when is_map_key(state.opening, monitor) do
-    {id, opening} = Map.pop(state.opening, monitor)
-    state = %{state | opening: opening}
-
-    state =
-      case reason do
-        :normal -> state
-        _refused_or_crashed -> failed(%{state | made: Map.delete(state.made, id)}, id)
-      end
-
-    {:noreply, arm(state)}
+  # An opening's answer, its task's reply.
+  def handle_info({ref, answer}, state) when is_map_key(state.opening, ref) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, state |> answered(ref, match?({:ok, _instance}, answer)) |> arm()}
   end
+
+  # An opening that ended without answering: crashed, or ended by the
+  # tree's stop.
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state)
+      when is_map_key(state.opening, ref),
+      do: {:noreply, state |> answered(ref, false) |> arm()}
 
   def handle_info(msg, state) do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
+  end
+
+  defp answered(state, ref, opened?) do
+    {id, opening} = Map.pop(state.opening, ref)
+    state = %{state | opening: opening}
+    if opened?, do: state, else: failed(%{state | made: Map.delete(state.made, id)}, id)
   end
 
   # A row of this process's latest opening back to `closed`: within 60 s it
@@ -114,29 +120,20 @@ defmodule Enterprise.Hosting.Waker do
   # Each due row not already opening, opened in a task of its own under
   # the tree's task supervisor, which stops after this process and before
   # the index: the tree's stop ends every opening still in flight. That
-  # supervisor is up while this process runs (`rest_for_one`).
+  # supervisor is up while this process runs (`rest_for_one`). The task is
+  # monitored before it runs, and its answer comes back as its reply.
   defp wake(state) do
     {due, _later} = Enum.split_with(waiting(state), fn {_id, in_ms} -> in_ms == 0 end)
 
     Enum.reduce(due, state, fn {id, 0}, state ->
-      {:ok, pid} = Task.Supervisor.start_child(Commands, fn -> opened(id) end)
-      monitor = Process.monitor(pid)
+      %Task{ref: ref} = Task.Supervisor.async_nolink(Commands, fn -> Opener.open(id) end)
 
       %{
         state
-        | opening: Map.put(state.opening, monitor, id),
+        | opening: Map.put(state.opening, ref, id),
           made: Map.put(state.made, id, now_ms())
       }
     end)
-  end
-
-  # An opening's process: it ends normally once its CYFR is open, and
-  # exits with the refusal otherwise, so its end is its answer.
-  defp opened(id) do
-    case Opener.open(id) do
-      {:ok, _instance} -> :ok
-      refused -> exit({:refused, refused})
-    end
   end
 
   # One timer, for the earliest of the rows waiting.
