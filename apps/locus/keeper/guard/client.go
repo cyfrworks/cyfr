@@ -6,6 +6,7 @@
 package guard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -324,18 +325,11 @@ func (c *Client) connect() (*link, error) {
 	}
 	uc := conn.(*net.UnixConn)
 	_ = uc.SetReadDeadline(time.Now().Add(dialTimeout))
-	packet, err := readPacket(uc, nil)
-	var hello Message
-	if err == nil {
-		hello, err = Decode(packet)
-	}
+	hello, err := readHello(uc)
 	switch {
 	case err != nil:
 		uc.Close()
-		return nil, fmt.Errorf("the guard's hello: %w", err)
-	case hello.Type != TypeHello || hello.SpawnID != "" || hello.Reason != "":
-		uc.Close()
-		return nil, errors.New("the guard did not greet")
+		return nil, err
 	case hello.Netns != c.netns:
 		uc.Close()
 		return nil, fmt.Errorf("the guard judges %s, not this keeper's %s: the service must be recreated behind its guard", hello.Netns, c.netns)
@@ -348,6 +342,51 @@ func (c *Client) connect() (*link, error) {
 	c.live.Store(l)
 	go c.read(l)
 	return l, nil
+}
+
+// readHello reads the guard's first packet on conn, which must be its
+// hello.
+func readHello(conn *net.UnixConn) (Message, error) {
+	packet, err := readPacket(conn, nil)
+	var hello Message
+	if err == nil {
+		hello, err = Decode(packet)
+	}
+	switch {
+	case err != nil:
+		return Message{}, fmt.Errorf("the guard's hello: %w", err)
+	case hello.Type != TypeHello || hello.SpawnID != "" || hello.Reason != "":
+		return Message{}, errors.New("the guard did not greet")
+	}
+	return hello, nil
+}
+
+// Greets dials the guard serving path once and reads its hello by ctx's
+// deadline, then closes the connection having asked nothing: a guard that
+// greets has made its ready file and serves its control. It answers the
+// network namespace the guard judges, any keeper's, and an error where no
+// guard listens on path, its connection ends before its hello, or ctx ends
+// first.
+func Greets(ctx context.Context, path string) (string, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unixpacket", path)
+	if err != nil {
+		return "", fmt.Errorf("the guard: %w", err)
+	}
+	uc := conn.(*net.UnixConn)
+	defer uc.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = uc.SetReadDeadline(deadline)
+	}
+	// A cancel, not only the deadline, ends the read: the connection is
+	// closed under it.
+	stop := context.AfterFunc(ctx, func() { _ = uc.SetReadDeadline(time.Unix(1, 0)) })
+	defer stop()
+	hello, err := readHello(uc)
+	if err != nil {
+		return "", err
+	}
+	return hello.Netns, nil
 }
 
 // read holds l from its hello to its end, passing each answer to the

@@ -989,6 +989,10 @@ type server struct {
 	// rolesKilled, nil in production, runs once the guard's loss has
 	// killed the roles routed over the lost connection (guardLost).
 	rolesKilled func()
+	// lostGuard is set where the guard's loss under a role's route began
+	// the keeper's end (guardLost): its exit then waits for the guard's
+	// successor (awaitGuard).
+	lostGuard atomic.Bool
 }
 
 func (s *server) run() int {
@@ -997,7 +1001,7 @@ func (s *server) run() int {
 	stop := make(chan os.Signal, 4)
 	signal.Notify(stop, unix.SIGTERM, unix.SIGINT, unix.SIGHUP)
 	go s.reaper(sigchld)
-	return s.serve(stop)
+	return s.awaitGuard(s.serve(stop), stop)
 }
 
 // serve boots the roles (bootRoles) and keeps each until a stop signal on
