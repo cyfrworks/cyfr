@@ -29,7 +29,7 @@ defmodule Aqua.TurnReadThreadsTest do
 
   alias Aqua.{Crew, Tape}
   alias Arca.ThreadStorage, as: Threads
-  alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
+  alias Cyfr.Test.{AthanorFixture, AttemptFixtures, ScriptedWorker}
 
   @soul "agent:local.aqua"
   @model "r:local.openai"
@@ -40,33 +40,26 @@ defmodule Aqua.TurnReadThreadsTest do
   @window 40_000
   @full 21_000
 
-  setup %{conn: conn} do
+  setup_all do
+    fixture =
+      AthanorFixture.prepare!(
+        reagents: ~w(openai files http),
+        mode: :ready,
+        person: :prism,
+        mark_provisioned: true,
+        claim_namespace: true
+      )
+
+    {:ok, athanor_fixture: fixture}
+  end
+
+  setup %{conn: conn, athanor_fixture: fixture} do
     Arca.Cache.init()
-    test_path = Path.join(System.tmp_dir!(), "read_threads_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :test_storage)
-
-    on_exit(fn ->
-      File.rm_rf(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :test_storage, original),
-        else: Application.delete_env(:arca, :test_storage)
-    end)
-
-    Application.put_env(:arca, :test_storage, {:local, test_path})
-
-    user = test_user()
-
-    own = Sanctum.Test.People.athanor!(user.user_id)
-    conn = log_in_user(conn, user, athanor_id: own.id)
-    {:ok, _} = Sanctum.TestContext.mark_provisioned(own)
-    ctx = ready_athanor!(own.id, user.user_id)
-    # The loops' work stops before the paths it runs under are restored.
-    Cyfr.Test.Sandbox.stop_work_on_exit()
+    ctx = AthanorFixture.checkout!(fixture)
     ScriptedWorker.fresh_limits!(ctx, [@model, @http, @files])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    {:ok, conn: conn, ctx: ctx, own: own, thread: thread}
+    {:ok, conn: conn, ctx: ctx, own: fixture.athanor, thread: thread}
   end
 
   describe "how a turn reads" do

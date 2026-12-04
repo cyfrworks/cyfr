@@ -23,7 +23,7 @@ defmodule Aqua.ScheduleTurnsTest do
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ScheduleTurnDue
-  alias Cyfr.Test.ScriptedWorker
+  alias Cyfr.Test.{AthanorFixture, ScriptedWorker}
   alias Opus.Schedules.{Provider, Scheduler}
 
   @model "r:local.openai"
@@ -36,24 +36,21 @@ defmodule Aqua.ScheduleTurnsTest do
   @west "Etc/GMT+12"
   @east "Pacific/Kiritimati"
 
-  setup do
+  setup_all do
+    fixture =
+      AthanorFixture.prepare!(
+        reagents: ~w(openai files http),
+        mode: :provision,
+        person: :local
+      )
+
+    {:ok, athanor_fixture: fixture}
+  end
+
+  setup %{athanor_fixture: fixture} do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!()
-
-    {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
-    athanor = Sanctum.Test.People.athanor!(user)
-    ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
-    segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
-    on_exit(fn -> File.rm_rf!(tree) end)
-
-    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
-    Cyfr.Test.Sandbox.stop_work_on_exit()
-
-    {:ok, %{provisioned_at: %DateTime{}}} =
-      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
-
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ctx = AthanorFixture.checkout!(fixture)
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, ctx: ctx}
