@@ -650,7 +650,8 @@ defmodule CyfrWeb.ContextGuardTest do
                PrismWeb.ReportComponent.handle_async(:report, {:ok, {tag, {:ok, %{}}}}, socket)
 
       assert answer.assigns.open
-      refute_receive {:report_component, :submitted}
+      # The component's answer sends to its own process, this one, as it runs.
+      refute_received {:report_component, :submitted}
       assert_receive {CyfrWeb.ContextGuard, :recheck}
     end
 

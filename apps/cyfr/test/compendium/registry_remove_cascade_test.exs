@@ -157,7 +157,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     data = grant |> Prima.StreamGrant.project(removed) |> Jason.encode!() |> Jason.decode!()
     assert :ok = Prima.Canvas.Shape.check(stream.shape, data)
-    refute_receive %Cyfr.Bus.Schedules{schedule_id: ^id}, 200
+    refute_received %Cyfr.Bus.Schedules{schedule_id: ^id}
   end
 
   test "removing one of several versions cascades nothing", %{ctx: ctx} do

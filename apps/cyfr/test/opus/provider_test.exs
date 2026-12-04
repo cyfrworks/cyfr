@@ -2197,8 +2197,9 @@ defmodule Opus.ProviderTest do
       # `:exception` is an execution that leaks — every consumer counting
       # in-flight runs off this event would be permanently one high — so
       # "which one of start/stop/exception fired" is exactly what must not
-      # be left as a best-effort maybe.
-      refute_receive {:telemetry, [:cyfr, :opus, :execute, _], _, _}, 100
+      # be left as a best-effort maybe. A run is answered only once it ran
+      # to its end, so a span it opened would be here.
+      refute_received {:telemetry, [:cyfr, :opus, :execute, _], _, _}
     end
   end
 

@@ -215,6 +215,8 @@ defmodule Arca.FileOffersTest do
     test_pid = self()
     handler = "file-offers-#{n}"
 
+    # A handler runs in the emitting process: an event a call made here
+    # emits is in the mailbox when the call returns.
     :ok =
       :telemetry.attach_many(
         handler,
@@ -996,7 +998,7 @@ defmodule Arca.FileOffersTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       assert {:ok, _would} = Arca.Retention.FileReceipts.prune(sweeper(recipient), 7, true)
-      refute_receive {:offer_event, [:cyfr, :arca, :file_offer, :failed], _}, 50
+      refute_received {:offer_event, [:cyfr, :arca, :file_offer, :failed], _}
       assert %{status: "received"} = row!(receipt.id)
 
       assert {:ok, 1} = Arca.Retention.FileReceipts.prune(sweeper(recipient), 7, false)
@@ -1016,7 +1018,7 @@ defmodule Arca.FileOffersTest do
 
       # Once: the next sweep finds nothing left to fail.
       assert {:ok, 0} = Arca.Retention.FileReceipts.prune(sweeper(recipient), 7, false)
-      refute_receive {:offer_event, [:cyfr, :arca, :file_offer, :failed], _}, 50
+      refute_received {:offer_event, [:cyfr, :arca, :file_offer, :failed], _}
     end
 
     test "a receipt failed for the receipts window is deleted and leaves the offers listing; " <>
@@ -1103,12 +1105,12 @@ defmodule Arca.FileOffersTest do
         assert {:ok, %{status: "completed"}} = FileOffers.complete(recipient, receipt.id)
       end
 
-      refute_receive {:offer_event, [:cyfr, :arca, :file_offer, :landed], _}, 50
+      refute_received {:offer_event, [:cyfr, :arca, :file_offer, :landed], _}
 
       # A receipt the acceptance left waiting lands on the sweep's resume.
       later = offered!(sender, recipient, "c.txt", bytes(7))
       stalled_accept!(recipient, later, "data/inbox")
-      refute_receive {:offer_event, [:cyfr, :arca, :file_offer, :landed], _}, 50
+      refute_received {:offer_event, [:cyfr, :arca, :file_offer, :landed], _}
 
       assert {:ok, 1} = Arca.Retention.FileReceipts.prune(sweeper(recipient), 7, false)
 
@@ -1118,7 +1120,7 @@ defmodule Arca.FileOffersTest do
       assert_receive {:landed_row, ^later, "c.txt", "completed"}
 
       assert {:ok, 0} = Arca.Retention.FileReceipts.prune(sweeper(recipient), 7, false)
-      refute_receive {:offer_event, [:cyfr, :arca, :file_offer, :landed], _}, 50
+      refute_received {:offer_event, [:cyfr, :arca, :file_offer, :landed], _}
     end
 
     test "a receipt past file_receipt_days with a write ever sent is kept and reconciled, never failed",
@@ -1350,7 +1352,7 @@ defmodule Arca.FileOffersTest do
       assert {:error, :not_found} = Arca.get(sender, ["payloads", "offers", offer_id, "file.txt"])
 
       assert {:ok, 0} = FileOffers.expire(sender)
-      refute_receive {:offer_event, [:cyfr, :arca, :file_offer, :expired], _}, 50
+      refute_received {:offer_event, [:cyfr, :arca, :file_offer, :expired], _}
     end
   end
 

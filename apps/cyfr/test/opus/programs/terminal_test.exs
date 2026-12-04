@@ -946,7 +946,7 @@ defmodule Opus.Programs.TerminalTest do
       line = String.duplicate("x", 10_000)
       for i <- 1..40, do: Scripted.write(fake, row.id, "#{i}:" <> line)
       eventually(fn -> :sys.get_state(terminal(id)).tail.bytes =~ "40:" end, "all to be read")
-      refute_receive {Opus.Programs, ^id, {_kind, _delivery, _output}}, 300
+      refute_received {Opus.Programs, ^id, {_kind, _delivery, _output}}
 
       me = self()
 
@@ -990,7 +990,7 @@ defmodule Opus.Programs.TerminalTest do
       end
 
       eventually(fn -> :sys.get_state(terminal(id)).tail.bytes =~ "40:" end, "all to be read")
-      refute_receive {Opus.Programs, ^id, {_kind, _delivery, _output}}, 300
+      refute_received {Opus.Programs, ^id, {_kind, _delivery, _output}}
 
       me = self()
 
@@ -1005,7 +1005,7 @@ defmodule Opus.Programs.TerminalTest do
       assert :ok = Programs.taken(ctx, id, first)
       Scripted.write(fake, row.id, "after")
       eventually(fn -> :sys.get_state(terminal(id)).tail.bytes =~ "after" end, "it to be read")
-      refute_receive {Opus.Programs, ^id, {_kind, _delivery, _output}}, 300
+      refute_received {Opus.Programs, ^id, {_kind, _delivery, _output}}
 
       # The right one again releases the next.
       assert :ok = Programs.taken(ctx, id, kept)

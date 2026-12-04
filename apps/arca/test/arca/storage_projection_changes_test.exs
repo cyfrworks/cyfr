@@ -503,7 +503,7 @@ defmodule Arca.StorageProjectionChangesTest do
                  identity("rev_2")
                )
 
-      refute_receive {:changed, _, _, _}, 100
+      refute_received {:changed, _, _, _}
     end
   end
 

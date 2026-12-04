@@ -1523,6 +1523,8 @@ defmodule Sanctum.VaultTest do
         create!(ctx, %{fields: %{"key" => "v1"}, destination: @shared, disclose: false})
 
       share = Arca.Test.Shares.share!(terry.actor, view.id)
+      # The handler runs in the announcing process: a change has made its
+      # announcements by the time it returns.
       Sanctum.Test.ShareAnnouncements.listen()
       {:ok, ctx: ctx, terry: terry, view: view, share: share}
     end
@@ -1558,7 +1560,7 @@ defmodule Sanctum.VaultTest do
       assert_receive ^expected
 
       for id <- [share.id, revoked.id, elsewhere.id] do
-        refute_receive {:share_announced, _kind, %{share_id: ^id}}, 50
+        refute_received {:share_announced, _kind, %{share_id: ^id}}
       end
     end
 
@@ -1574,7 +1576,7 @@ defmodule Sanctum.VaultTest do
 
       share_id = share.id
 
-      refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 50
+      refute_received {:share_announced, _kind, %{share_id: ^share_id}}
     end
 
     test "a revoke announces revoked for each share it revoked",
@@ -1615,7 +1617,7 @@ defmodule Sanctum.VaultTest do
       end
 
       share_id = share.id
-      refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 100
+      refute_received {:share_announced, _kind, %{share_id: ^share_id}}
     end
 
     test "a refused change announces nothing", %{ctx: ctx, view: view, share: share} do
@@ -1623,7 +1625,7 @@ defmodule Sanctum.VaultTest do
                rotate(ctx, %{id: view.id, fields: %{"key" => "v2"}, expected_payload_rev: 7})
 
       share_id = share.id
-      refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 100
+      refute_received {:share_announced, _kind, %{share_id: ^share_id}}
     end
   end
 

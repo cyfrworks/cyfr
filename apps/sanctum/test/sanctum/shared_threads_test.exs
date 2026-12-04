@@ -787,6 +787,8 @@ defmodule Sanctum.SharedThreadsTest do
       test = self()
       handler = "shared-thread-#{System.unique_integer([:positive])}"
 
+      # A handler runs in the emitting process: an announcement a call made
+      # here emits is in the mailbox when the call returns.
       :telemetry.attach_many(
         handler,
         [
@@ -825,7 +827,7 @@ defmodule Sanctum.SharedThreadsTest do
       {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob, id)
       assert told(:changed, id) == Enum.sort([alice, bob])
 
-      refute_receive {_kind, %{thread_id: ^id}}, 50
+      refute_received {_kind, %{thread_id: ^id}}
     end
 
     test "a read mark that moved is told to its person alone, and one that stood to no one",
@@ -836,7 +838,7 @@ defmodule Sanctum.SharedThreadsTest do
 
       # Nothing posted yet: the mark stands at the start.
       assert :ok = SharedThreads.mark_read(instance(), alice, id)
-      refute_receive {:read, %{thread_id: ^id}}, 50
+      refute_received {:read, %{thread_id: ^id}}
 
       {:ok, :added} = SharedThreads.add(instance(), alice, id, user_id: bob)
       assert told(:changed, id) == Enum.sort([alice, bob])
@@ -847,7 +849,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert told(:read, id) == [alice]
 
       assert :ok = SharedThreads.mark_read(instance(), alice, id)
-      refute_receive {_kind, %{thread_id: ^id}}, 50
+      refute_received {_kind, %{thread_id: ^id}}
     end
   end
 end

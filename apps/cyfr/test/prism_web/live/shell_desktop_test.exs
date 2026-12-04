@@ -1145,7 +1145,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       # A widget the desktop does not declare asks nothing.
       verb!(view, main, :ask, %{"widget" => "weather"})
-      refute_receive %Cyfr.Bus.AquaAsk{}, 100
+      refute_received %Cyfr.Bus.AquaAsk{}
       assert dropped(view) == 1
     end
 

@@ -652,7 +652,8 @@ defmodule Opus.TinctureTest do
       assert is_integer(ms)
       assert stop.status == :error
       assert %Prima.Refusal{class: :consent_required} = stop.error
-      refute_receive {^ref, _, _, _}
+      # The handler runs in the invoking process: a third event would be here.
+      refute_received {^ref, _, _, _}
     end
   end
 end

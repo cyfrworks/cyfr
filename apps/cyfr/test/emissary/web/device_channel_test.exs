@@ -1160,7 +1160,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       # Nothing of that stream is delivered after its end.
       _id = asked!(session_ctx)
 
-      refute_receive {DeviceChannel, :fact, ^grant_id, _message}, 100
+      # Its forwarder is down, and all it sent came before its DOWN.
+      refute_received {DeviceChannel, :fact, ^grant_id, _message}
     end
 
     test "the forwarder hands on only the granted struct, under its grant", %{
