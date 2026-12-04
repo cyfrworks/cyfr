@@ -32,7 +32,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   @moduledoc """
   No renderer hides a row kind. One preview holding a row of every kind —
   a tincture's frame, streams and system actions and a desktop's controls
-  included, one
+  and acts on a card included, one
   vault entry lent on two edges and one stream under two subjects among
   them (`tests/fixtures/consent_preview.json`) — is rendered by Prism's
   consent sheet and by the system layer's grant prompt, and every row's
@@ -291,6 +291,18 @@ defmodule Cyfr.ConsentPreviewRenderTest do
       |> Enum.map_join(", ", fn {need, entry} -> "#{need} from #{entry}" end)
 
     ["Fields: #{pairs}"]
+  end
+
+  # A canvas's acts on a card: each one sentence in the sheet's words.
+  defp expected(_row, "acts", acts) do
+    sentences = %{
+      "answer" => "Answers a card's question with one of the choices it offers",
+      "dismiss" => "Dismisses a card: it leaves the canvas with the cards inside it",
+      "change.words" => "Changes a card's title and text",
+      "change.params" => "Changes what a card holds for this canvas"
+    }
+
+    Enum.map(acts, &Map.fetch!(sentences, &1))
   end
 
   # A desktop's controls: each its label in quotes, the operation it runs

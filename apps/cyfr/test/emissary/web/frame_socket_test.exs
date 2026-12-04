@@ -140,6 +140,7 @@ defmodule Emissary.Web.FrameSocketTest do
           projection: ["kind", "schedule_id", "status", "revision", "at"],
           deadline_bound: 600,
           shape: Prima.Provider.Stream.delivered(shape),
+          reads: "reads the schedules a test pictures",
           refresh: {__MODULE__, :refresh},
           key: "schedule_id",
           removal: "removed",
@@ -248,6 +249,7 @@ defmodule Emissary.Web.FrameSocketTest do
           bind: :thread,
           deadline_bound: 600,
           shape: Prima.Provider.Stream.delivered(shape),
+          reads: "reads the thread its frame draws",
           refresh: {__MODULE__, :refresh},
           key: "thread",
           stale_after: 60

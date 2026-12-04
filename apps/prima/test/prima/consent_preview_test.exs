@@ -35,10 +35,10 @@ defmodule Prima.ConsentPreviewTest do
     assert v["narrowable_kinds"] == Enum.map(ConsentPreview.narrowable_kinds(), &Atom.to_string/1)
   end
 
-  test "the kinds are these ten, in this order, and four of them narrow" do
+  test "the kinds are these eleven, in this order, and four of them narrow" do
     assert vectors()["kinds"] ==
              ~w(credential egress storage tools tool_servers limits frame streams system_actions
-                controls)
+                controls card_acts)
 
     assert vectors()["narrowable_kinds"] == ~w(egress storage tools limits)
   end
@@ -241,6 +241,31 @@ defmodule Prima.ConsentPreviewTest do
       row = put_in(program.values["record"], settings)
       assert Row.decode(Row.encode(row)) == {:ok, row}
     end
+  end
+
+  test "a canvas's acts on a card are one row: the declared acts, sorted, each once and each " <>
+         "one of the four" do
+    {:ok, %ConsentPreview{rows: rows}} = ConsentPreview.decode(vectors()["preview"])
+
+    assert [%Row{node: "t:local.desk", values: %{"acts" => acts}, narrowed: false} = row] =
+             Enum.filter(rows, &(&1.kind == :card_acts))
+
+    assert acts == Enum.sort(Prima.Manifest.Tincture.card_acts())
+    assert Row.decode(Row.encode(row)) == {:ok, row}
+
+    refusals = Map.new(vectors()["refusals"], &{&1["name"], &1["preview"]})
+
+    for name <- [
+          "a card_acts row naming an act outside the four",
+          "a card_acts row naming an act twice",
+          "a card_acts row whose acts are out of order",
+          "a card_acts row naming no act"
+        ] do
+      assert ConsentPreview.decode(refusals[name]) == {:error, {:invalid_field, "acts"}}, name
+    end
+
+    assert ConsentPreview.decode(refusals["two card_acts rows for one node"]) ==
+             {:error, :duplicate_row}
   end
 
   test "every refusal is refused with its reason" do

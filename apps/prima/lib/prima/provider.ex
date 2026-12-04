@@ -60,6 +60,10 @@ defmodule Prima.Provider do
       * `shape` — `nil`, or the normalized `Prima.Canvas.Shape` of its
         payload, which makes the stream canvas-readable: an `object` whose
         field names are exactly the projection's.
+      * `reads` — what the stream reads, in one plain line a person can
+        judge on a grant ("reads your runs: …"), which the grant sheet
+        draws beside the stream's name. A stream with a shape carries one;
+        a stream with none needs none.
       * `refresh` — `nil`, or `{module, function}`, called with the context
         and the subject and answering `{:ok, [payload]}`: the current state
         a subscriber is handed before the live events.
@@ -95,6 +99,7 @@ defmodule Prima.Provider do
             bind: bind(),
             deadline_bound: pos_integer(),
             shape: Prima.Canvas.Shape.t() | nil,
+            reads: String.t() | nil,
             refresh: {module(), atom()} | nil,
             filter: String.t() | nil,
             key: String.t() | nil,
@@ -112,6 +117,7 @@ defmodule Prima.Provider do
       subject: nil,
       bind: nil,
       shape: nil,
+      reads: nil,
       refresh: nil,
       filter: nil,
       key: nil,
@@ -132,9 +138,10 @@ defmodule Prima.Provider do
     Whether `stream` is a well-formed declaration: a stream name, an atom
     topic, a non-empty list of distinct field names, a subject grammar that
     compiles and is anchored at both ends (or none), a binding of `nil`,
-    `:holder` or `:thread` (a bound stream with a grammar), a positive bound, and
+    `:holder` or `:thread` (a bound stream with a grammar), a positive bound,
     a `shape`, `refresh` and `filter` each `nil` or as `t:t/0` describes,
-    and the delivery contract's `key`, `removal`, `reread` and
+    `reads` one non-blank line on a stream with a shape and `nil` or such a
+    line on any other, and the delivery contract's `key`, `removal`, `reread` and
     `stale_after` as the moduledoc gives them: on a stream with a shape, a
     `revision` and an `at` in it and a `stale_after`, and on any other
     none of them.
@@ -149,6 +156,7 @@ defmodule Prima.Provider do
           bind: bind,
           deadline_bound: deadline_bound,
           shape: shape,
+          reads: reads,
           refresh: refresh,
           filter: filter,
           key: key,
@@ -161,7 +169,7 @@ defmodule Prima.Provider do
         projection?(projection) and subject_grammar?(subject) and
         bind?(bind, subject) and
         is_integer(deadline_bound) and deadline_bound > 0 and
-        shape?(shape, projection) and refresh?(refresh) and
+        shape?(shape, projection) and reads?(reads, shape) and refresh?(refresh) and
         filter?(filter, projection, subject) and
         delivery?(shape, projection, key, {removal, reread}, stale_after)
     end
@@ -266,6 +274,17 @@ defmodule Prima.Provider do
     end
 
     defp shape?(_shape, _projection), do: false
+
+    # A canvas-readable stream says what it reads, in one line the grant
+    # sheet draws on the stream's row.
+    defp reads?(nil, shape), do: is_nil(shape)
+
+    defp reads?(reads, _shape) when is_binary(reads),
+      do:
+        String.valid?(reads) and String.trim(reads) != "" and
+          not String.contains?(reads, ["\n", "\r"])
+
+    defp reads?(_reads, _shape), do: false
 
     # As for `topic`, `nil` and the booleans are atoms that name nothing.
     defp refresh?(nil), do: true

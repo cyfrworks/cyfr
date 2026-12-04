@@ -9,8 +9,11 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   It draws the typed rows of a `Prima.ConsentPreview` itself, grouped by
   kind in its own words: every row the preview answers, of every kind, a
-  tincture's frame, streams and system actions included, and never
-  a sentence the home wrote. Before a preview is read it draws the plan's
+  tincture's frame, streams and system actions and a canvas's acts on a
+  card included, and never a sentence the preview carries. A stream's row
+  carries the one line of what it reads that the stream's declaration
+  holds (`Prima.Provider.Stream`), read from the catalogue by its name,
+  the same whoever published the tincture. Before a preview is read it draws the plan's
   rows, the ask. A plan whose closure is unresolved is drawn as that,
   naming what is missing, or the dependency stored damaged, with no rows
   and nothing to commit. Beneath the rows, before the person confirms,
@@ -2349,11 +2352,14 @@ defmodule PrismWeb.ConsentSheetComponent do
   end
 
   defp row(%{row: %{"kind" => "streams"}} = assigns) do
+    assigns = assign(assigns, :reads, stream_reads(assigns.row["values"]["name"]))
+
     ~H"""
     <div class="consent-sheet__row" data-row="streams" data-node={@row["node"]}>
       <.node_line row={@row} />
       <span class="font-mono">{@row["values"]["name"]}</span>
       {subject_label(@row["values"]["subject"])}
+      <div :if={@reads} data-test="stream-reads">{@reads}</div>
     </div>
     """
   end
@@ -2381,6 +2387,17 @@ defmodule PrismWeb.ConsentSheetComponent do
           at <span class="font-mono">{control["pick"]["field"]}</span>
         </span>
       </div>
+    </div>
+    """
+  end
+
+  # The acts on a card a canvas sends, one sentence an act, in the
+  # sheet's own words and the same for every canvas.
+  defp row(%{row: %{"kind" => "card_acts"}} = assigns) do
+    ~H"""
+    <div class="consent-sheet__row" data-row="card_acts" data-node={@row["node"]}>
+      <.node_line row={@row} />
+      <div :for={act <- @row["values"]["acts"]} data-act={act}>{act_sentence(act)}</div>
     </div>
     """
   end
@@ -2776,6 +2793,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp kind_heading("streams"), do: "Streams it listens to"
   defp kind_heading("system_actions"), do: "System actions it may call"
   defp kind_heading("controls"), do: "Controls you can tap"
+  defp kind_heading("card_acts"), do: "What it can do to a card"
   defp kind_heading(kind), do: kind
 
   # One binding in one sentence: the app or the dependency that uses it,
@@ -2929,6 +2947,23 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp lifetime_label(%{"kind" => "until", "until" => until}), do: "until #{until}"
   defp lifetime_label(%{"kind" => "once"}), do: "one run"
   defp lifetime_label(_lifetime), do: ""
+
+  # What a stream reads, as its declaration says it; nothing for a stream
+  # the catalogue does not hold or that says nothing, which no canvas reads.
+  defp stream_reads(name) when is_binary(name) do
+    case Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name) do
+      {:ok, %Prima.Provider.Stream{reads: reads}} -> reads
+      {:error, :undeclared_stream} -> nil
+    end
+  end
+
+  defp act_sentence("answer"), do: "Answers a card's question with one of the choices it offers"
+
+  defp act_sentence("dismiss"),
+    do: "Dismisses a card: it leaves the canvas with the cards inside it"
+
+  defp act_sentence("change.words"), do: "Changes a card's title and text"
+  defp act_sentence("change.params"), do: "Changes what a card holds for this canvas"
 
   defp subject_label("*"), do: "— any subject"
   defp subject_label(subject) when is_binary(subject), do: "— for #{subject}"

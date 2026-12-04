@@ -300,6 +300,7 @@ defmodule Sanctum.Providers.Vault do
         projection: ["kind", "name", "type", "status" | Prima.Provider.Stream.delivery_fields()],
         deadline_bound: 86_400,
         shape: Prima.Provider.Stream.delivered(vault_changes_shape()),
+        reads: "reads your vault's entries by name, type and state, never their values",
         refresh: {__MODULE__, :standing},
         key: "name",
         removal: "removed",

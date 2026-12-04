@@ -2881,6 +2881,48 @@ defmodule Sanctum.Consent.PlanTest do
       refute Map.has_key?(by_kind(decode!(plan.rows)), {:controls, bare})
     end
 
+    test "a canvas's acts on a card are one row, exactly the acts it declares, sorted; one that " <>
+           "declares none has the rows it had",
+         %{ctx: ctx} do
+      canvas = fn name, block ->
+        ref =
+          tincture!(ctx, name, "1.0.0", %{
+            "canvas" =>
+              Map.merge(
+                %{
+                  "data" => ["runs.changes"],
+                  "controls" => [
+                    %{"id" => "pause", "label" => "Pause", "operation" => "schedule.pause"}
+                  ]
+                },
+                block
+              )
+          })
+
+        {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+        {ref, plan.rows}
+      end
+
+      {acting, rows} =
+        canvas.("plan-acting", %{"acts" => ["dismiss", "answer", "change.params"]})
+
+      assert by_kind(decode!(rows))[{:card_acts, acting}] == [
+               %{"acts" => ["answer", "change.params", "dismiss"]}
+             ]
+
+      # Beside it, every row is the one a canvas that declares no act has,
+      # byte for byte; an empty list is the same declaration as no key.
+      {silent, none} = canvas.("plan-silent", %{})
+      {_empty, empty} = canvas.("plan-silent-empty", %{"acts" => []})
+      node = fn rows, ref -> Enum.map(rows, &Map.put(&1, "node", ref)) end
+
+      refute Enum.any?(none, &(&1["kind"] == "card_acts"))
+      assert Jason.encode!(node.(empty, silent)) == Jason.encode!(none)
+
+      assert Jason.encode!(node.(Enum.reject(rows, &(&1["kind"] == "card_acts")), silent)) ==
+               Jason.encode!(none)
+    end
+
     test "the shipped canvas's grant keeps its reach: placement canvas and one row of every control",
          %{ctx: ctx} do
       shipped = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
