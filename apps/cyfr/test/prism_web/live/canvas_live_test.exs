@@ -9,8 +9,8 @@ defmodule PrismWeb.CanvasLiveTest do
   geometry and each tile at its edge and share, stacked by their order;
   nothing for a minimised app or a tincture nobody installed. In the hand
   every app is full. A posture report that is neither `hand` nor `desk`
-  is ignored. The shelf carries a dot per canvas
-  for more than one canvas. Opening a full frame over the canvas
+  is ignored. The shelf carries a dot per thread, named by its title,
+  for more than one thread. Opening a full frame over the canvas
   freezes the frames beneath it, and closing it lets them run again. The
   frames' wrappers are a stream, after only the layer's always-present
   elements, and a frame discarded leaves the others where they were: every
@@ -113,10 +113,35 @@ defmodule PrismWeb.CanvasLiveTest do
       )
   end
 
-  defp layout!(ctx, user, canvases) do
-    {:ok, layout} = Prima.Layout.validate(%{"version" => 3, "canvases" => canvases})
+  defp layout!(ctx, user, document) do
+    {:ok, layout} = Prima.Layout.validate(document)
     {:ok, _revision} = Arca.Layouts.publish(Sanctum.Context.actor(ctx), user.user_id, layout, 0)
     :ok
+  end
+
+  # A workspace thread of the person's titled `title`.
+  defp workspace!(ctx, user, title) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: title,
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: user.user_id,
+          content: title,
+          payload: %{"ask" => title}
+        },
+        pointer: %{author: user.user_id, sent_by: "person", content: title, payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: user.user_id,
+        origin: :interactive
+      })
+
+    workspace
   end
 
   defp app(tincture, placement, order, minimised \\ false) do
@@ -135,29 +160,28 @@ defmodule PrismWeb.CanvasLiveTest do
     )
   end
 
-  # Desk: a window, a minimised full app, a window nobody installed, a
-  # tile and a minimised window. Hand: one window of another tincture. A second
-  # canvas places nothing.
-  defp canvases do
-    [
-      %{
-        "id" => "main",
-        "tincture" => "t:local.markets",
-        "postures" => %{
-          "desk" => %{
-            "tinctures" => [
-              app("t:local.slot-dash", "window", 0),
-              app("t:local.icon-dash", "full", 1, true),
-              app("t:acme.gone", "window", 2),
-              app("t:local.tile-dash", "tile", 3),
-              app("t:local.hidden-dash", "window", 4, true)
-            ]
-          },
-          "hand" => %{"tinctures" => [app("t:local.icon-dash", "window", 0)]}
-        }
-      },
-      %{"id" => "work", "tincture" => "t:local.notes-canvas", "postures" => %{}}
-    ]
+  # The daily thread's canvas and its apps. Desk: a window, a minimised
+  # full app, a window nobody installed, a tile and a minimised window.
+  # Hand: one window of another tincture. A workspace thread runs another
+  # canvas.
+  defp document do
+    %{
+      "version" => 4,
+      "daily" => "t:local.markets",
+      "workspace" => "t:local.notes-canvas",
+      "postures" => %{
+        "desk" => %{
+          "tinctures" => [
+            app("t:local.slot-dash", "window", 0),
+            app("t:local.icon-dash", "full", 1, true),
+            app("t:acme.gone", "window", 2),
+            app("t:local.tile-dash", "tile", 3),
+            app("t:local.hidden-dash", "window", 4, true)
+          ]
+        },
+        "hand" => %{"tinctures" => [app("t:local.icon-dash", "window", 0)]}
+      }
+    }
   end
 
   defp installed!(ctx) do
@@ -196,9 +220,9 @@ defmodule PrismWeb.CanvasLiveTest do
 
   # The person's layout published again over `revision`, as the bus tells
   # the shell.
-  defp relayout!(view, ctx, user, canvases, revision) do
+  defp relayout!(view, ctx, user, document, revision) do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, layout} = Prima.Layout.validate(%{"version" => 3, "canvases" => canvases})
+    {:ok, layout} = Prima.Layout.validate(document)
     {:ok, next} = Arca.Layouts.publish(actor, user.user_id, layout, revision)
     send(view.pid, Cyfr.Bus.LayoutPublished.new(actor, user.user_id, next))
   end
@@ -252,7 +276,7 @@ defmodule PrismWeb.CanvasLiveTest do
 
   # A frame as the layer's stream reads it: its id, its key and its state.
   defp held_frame(name, state \\ :live),
-    do: %{id: "frm_#{name}", key: {:app, "main", "t:local.#{name}"}, state: state}
+    do: %{id: "frm_#{name}", key: {:app, "daily", "t:local.#{name}"}, state: state}
 
   defp holding(frames) do
     %Prism.Frames{
@@ -308,18 +332,18 @@ defmodule PrismWeb.CanvasLiveTest do
     user: user
   } do
     installed!(ctx)
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
 
     {view, _html} = mount_desktop(conn)
     html = render(view)
 
     # The canvas fills the layer under everything placed over it.
-    canvas = by_key(view, {:canvas, "main"})
+    canvas = by_key(view, {:canvas, "daily"})
     assert %{state: :live, visible: true, placement: :canvas} = canvas
     assert html =~ ~r/data-canvas-place="canvas"[^>]*>\s*<iframe[^>]*id="#{canvas.id}"/
 
     # A window is its tincture's own frame, at its geometry and stack.
-    column = by_key(view, {:app, "main", "t:local.slot-dash"})
+    column = by_key(view, {:app, "daily", "t:local.slot-dash"})
 
     assert %{
              state: :live,
@@ -335,7 +359,7 @@ defmodule PrismWeb.CanvasLiveTest do
     assert window =~ "left: 25.00%; top: 50.00%; width: 30.00%; height: 40.00%; z-index: 30;"
 
     # A tile stands at its edge and share, and narrows the canvas beside it.
-    tile = by_key(view, {:app, "main", "t:local.tile-dash"})
+    tile = by_key(view, {:app, "daily", "t:local.tile-dash"})
     assert %{state: :live, visible: true, placement: {:tile, :right, 2500}, stack: 3} = tile
     tiled = wrapper_tag(html, tile.id)
     assert tiled =~ ~s(data-canvas-place="tile")
@@ -346,8 +370,8 @@ defmodule PrismWeb.CanvasLiveTest do
 
     # A minimised app, full or not, is not opened with the canvas, and the
     # canvas, the window and the tile are all that were.
-    assert by_key(view, {:app, "main", "t:local.icon-dash"}) == nil
-    assert by_key(view, {:app, "main", "t:local.hidden-dash"}) == nil
+    assert by_key(view, {:app, "daily", "t:local.icon-dash"}) == nil
+    assert by_key(view, {:app, "daily", "t:local.hidden-dash"}) == nil
     assert length(rows()) == 3
 
     # In the order they were opened: what the layout places, then the canvas.
@@ -361,25 +385,23 @@ defmodule PrismWeb.CanvasLiveTest do
   test "the frames are a stream whose only earlier siblings are always present",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
 
     {view, _html} = mount_desktop(conn)
     [first, middle, last] = held = Prism.Frames.list(frames(view))
-    assert middle.key == {:app, "main", "t:local.tile-dash"}
+    assert middle.key == {:app, "daily", "t:local.tile-dash"}
 
     # Every frame's wrapper, and only those, in the order it was opened.
     assert wrappers(view) == Enum.map(held, &wrapper/1)
 
     # The middle frame of three discarded: the other two keep their ids,
     # their src and their order.
-    [main, work] = canvases()
-
-    main =
-      update_in(main, ["postures", "desk", "tinctures"], fn apps ->
+    document =
+      update_in(document(), ["postures", "desk", "tinctures"], fn apps ->
         Enum.reject(apps, &(&1["tincture"] == "t:local.tile-dash"))
       end)
 
-    relayout!(view, ctx, user, [main, work], 1)
+    relayout!(view, ctx, user, document, 1)
 
     wait_until(
       fn -> render(view) && by_key(view, middle.key) == nil end,
@@ -438,18 +460,18 @@ defmodule PrismWeb.CanvasLiveTest do
 
   test "a minimised app is not opened with the canvas", %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
 
     {view, _html} = mount_desktop(conn)
 
-    assert by_key(view, {:app, "main", "t:local.hidden-dash"}) == nil
+    assert by_key(view, {:app, "daily", "t:local.hidden-dash"}) == nil
     refute Enum.any?(Prism.Frames.list(frames(view)), &(&1.tincture_id == "iframe_hidden-dash"))
     assert length(Regex.scan(~r/<iframe /, render(view))) == 3
   end
 
   test "a layout naming only uninstalled tinctures opens nothing",
        %{conn: conn, ctx: ctx, user: user} do
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
 
     {view, _html} = mount_desktop(conn)
     html = render(view)
@@ -462,43 +484,43 @@ defmodule PrismWeb.CanvasLiveTest do
   test "the hand posture swaps the arrangement, and an unknown posture is ignored",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
 
     {view, _html} = mount_desktop(conn)
-    desk_column = by_key(view, {:app, "main", "t:local.slot-dash"})
-    desk_tile = by_key(view, {:app, "main", "t:local.tile-dash"})
-    canvas = by_key(view, {:canvas, "main"})
+    desk_column = by_key(view, {:app, "daily", "t:local.slot-dash"})
+    desk_tile = by_key(view, {:app, "daily", "t:local.tile-dash"})
+    canvas = by_key(view, {:canvas, "daily"})
 
     posture!(view, "tablet")
     posture!(view, "HAND")
     html = render(view)
     assert html =~ ~s(data-posture="desk")
-    assert by_key(view, {:app, "main", "t:local.slot-dash"}).id == desk_column.id
+    assert by_key(view, {:app, "daily", "t:local.slot-dash"}).id == desk_column.id
 
     posture!(view, "hand")
     html = render(view)
     assert html =~ ~s(data-posture="hand")
 
     # In the hand every app is full, whatever the layout stores for it.
-    pocket = by_key(view, {:app, "main", "t:local.icon-dash"})
+    pocket = by_key(view, {:app, "daily", "t:local.icon-dash"})
     assert %{tincture_id: "iframe_icon-dash", state: :live, placement: :full} = pocket
-    assert by_key(view, {:app, "main", "t:local.slot-dash"}) == nil
-    assert by_key(view, {:app, "main", "t:local.tile-dash"}) == nil
+    assert by_key(view, {:app, "daily", "t:local.slot-dash"}) == nil
+    assert by_key(view, {:app, "daily", "t:local.tile-dash"}) == nil
     assert row(desk_column.id).state == "revoked"
     assert row(desk_tile.id).state == "revoked"
 
     # The canvas is kept across postures.
-    assert by_key(view, {:canvas, "main"}).id == canvas.id
+    assert by_key(view, {:canvas, "daily"}).id == canvas.id
   end
 
   test "a full frame over the canvas freezes what it covers, and closing it lets it run",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
 
     {view, _html} = mount_desktop(conn)
-    column = by_key(view, {:app, "main", "t:local.slot-dash"})
-    canvas = by_key(view, {:canvas, "main"})
+    column = by_key(view, {:app, "daily", "t:local.slot-dash"})
+    canvas = by_key(view, {:canvas, "daily"})
     bearer = bearer!(view, column.id)
 
     assert {:ok, _} =
@@ -517,7 +539,7 @@ defmodule PrismWeb.CanvasLiveTest do
     })
 
     assert %{placement: :full, visible: true} =
-             by_key(view, {:app, "main", "t:local.icon-dash"})
+             by_key(view, {:app, "daily", "t:local.icon-dash"})
 
     assert %{state: :frozen, visible: false} = by_key(view, column.key)
 
@@ -526,8 +548,8 @@ defmodule PrismWeb.CanvasLiveTest do
                entry: :loopback
              )
 
-    assert %{state: :frozen} = by_key(view, {:app, "main", "t:local.tile-dash"})
-    assert %{state: :frozen} = by_key(view, {:canvas, "main"})
+    assert %{state: :frozen} = by_key(view, {:app, "daily", "t:local.tile-dash"})
+    assert %{state: :frozen} = by_key(view, {:canvas, "daily"})
     column_id = column.id
     assert_push_event(view, "frame_state", %{frame: ^column_id, state: "frozen"})
 
@@ -542,26 +564,27 @@ defmodule PrismWeb.CanvasLiveTest do
     assert_push_event(view, "frame_state", %{frame: ^column_id, state: "live"})
   end
 
-  test "the shelf carries a dot per canvas when there is more than one",
+  test "the shelf carries a dot per thread, named by its title, when there is more than one",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
+    work = workspace!(ctx, user, "Moon report")
 
     {view, _html} = mount_desktop(conn)
 
     assert has_element?(
              view,
-             ~s(#canvas-shelf #canvas-switcher button[data-canvas="main"][aria-pressed="true"])
+             ~s(#canvas-shelf #canvas-switcher button[data-canvas="daily"][aria-pressed="true"][aria-label="Today"])
            )
 
     assert has_element?(
              view,
-             ~s(#canvas-shelf #canvas-switcher button[data-canvas="work"][aria-pressed="false"])
+             ~s(#canvas-shelf #canvas-switcher button[data-canvas="#{work.id}"][aria-pressed="false"][aria-label="Moon report"])
            )
 
     assert has_element?(
              view,
-             ~s(#canvas-switcher button[phx-click="switch_canvas"][phx-value-canvas="work"])
+             ~s(#canvas-switcher button[phx-click="switch_canvas"][phx-value-canvas="#{work.id}"])
            )
 
     # The edge strip is gone: the shelf takes its swipe. The apps stand
@@ -578,20 +601,19 @@ defmodule PrismWeb.CanvasLiveTest do
     canvas!(ctx, "markets")
     canvas!(ctx, "notes-canvas")
 
-    layout!(ctx, user, [
-      %{
-        "id" => "main",
-        "tincture" => "t:local.markets",
-        "postures" => %{
-          "desk" => %{"tinctures" => [app("t:local.notes-canvas", "tile", 0)]}
-        }
+    layout!(ctx, user, %{
+      "version" => 4,
+      "daily" => "t:local.markets",
+      "workspace" => "t:local.markets",
+      "postures" => %{
+        "desk" => %{"tinctures" => [app("t:local.notes-canvas", "tile", 0)]}
       }
-    ])
+    })
 
     {view, _html} = mount_desktop(conn)
 
     assert %{state: :refused, refusal: :undeclared, credential_id: nil} =
-             app = by_key(view, {:app, "main", "t:local.notes-canvas"})
+             app = by_key(view, {:app, "daily", "t:local.notes-canvas"})
 
     assert render(view) =~ ~s(id="tincture_state_#{app.id}")
     assert render(view) =~ "This tincture is not declared to open here, so it is not opened."
@@ -600,7 +622,7 @@ defmodule PrismWeb.CanvasLiveTest do
 
   test "the shell ending revokes the layout's frames too", %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
-    layout!(ctx, user, canvases())
+    layout!(ctx, user, document())
 
     {view, _html} = mount_desktop(conn)
     ids = Enum.map(Prism.Frames.list(frames(view)), & &1.id)

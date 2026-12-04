@@ -28,6 +28,9 @@ defmodule Prism.FramesTest do
   # One app of a layout's arrangement (`Prima.Layout.app/0`).
   @g %{x: 0, y: 0, w: 3000, h: 5000}
 
+  # A workspace thread's subject, beside the daily thread's `daily`.
+  @work "thread_work"
+
   defp layout_app(tincture, placement, order, minimised \\ false) do
     %{
       tincture: tincture,
@@ -99,14 +102,15 @@ defmodule Prism.FramesTest do
   defp launch(name, fields \\ []),
     do: frame({:full, "iframe_#{name}"}, :full, [tincture_id: "iframe_#{name}"] ++ fields)
 
-  # A canvas or validation frame, as only the frames' open path makes one;
-  # built here as the value it would hold.
-  defp canvas_frame(kind, canvas_id, fields \\ []) do
-    frame({kind, canvas_id}, kind, [tincture_id: "iframe_canvas"] ++ fields)
+  # A thread's canvas or validation frame, as only the frames' open path
+  # makes one; built here as the value it would hold.
+  defp canvas_frame(kind, subject, fields \\ []) do
+    frame({kind, subject}, kind, [tincture_id: "iframe_canvas"] ++ fields)
   end
 
-  # Hold the frames, canvas-placement ones as the open path holds them.
-  defp held(frames, canvas \\ "main"),
+  # Hold the frames, canvas-placement ones as the open path holds them,
+  # the thread `canvas` shown.
+  defp held(frames, canvas \\ "daily"),
     do: Enum.reduce(frames, %Frames{canvas: canvas}, &hold(&2, &1))
 
   defp hold(t, %{key: key} = frame),
@@ -121,8 +125,7 @@ defmodule Prism.FramesTest do
       cards = Enum.map(~w(notes clock sheet radio), &card/1)
 
       canvas = %{
-        id: "main",
-        tincture: "t:local.canvas",
+        id: "daily",
         apps: [
           layout_app("t:local.clock", :full, 1),
           layout_app("t:local.radio", :window, 2, true),
@@ -132,10 +135,10 @@ defmodule Prism.FramesTest do
       }
 
       assert [
-               {{:app, "main", "t:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
-               {{:app, "main", "t:local.radio"}, {:window, @g}, 2, true, %{id: "iframe_radio"}},
-               {{:app, "main", "t:local.notes"}, {:window, @g}, 3, false, %{id: "iframe_notes"}},
-               {{:app, "main", "t:local.sheet"}, {:tile, :right, 2500}, 5, false,
+               {{:app, "daily", "t:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
+               {{:app, "daily", "t:local.radio"}, {:window, @g}, 2, true, %{id: "iframe_radio"}},
+               {{:app, "daily", "t:local.notes"}, {:window, @g}, 3, false, %{id: "iframe_notes"}},
+               {{:app, "daily", "t:local.sheet"}, {:tile, :right, 2500}, 5, false,
                 %{id: "iframe_sheet"}}
              ] = Frames.placements(canvas, cards, "desk")
 
@@ -146,8 +149,7 @@ defmodule Prism.FramesTest do
 
     test "an entry naming a tincture nobody installed places nothing" do
       canvas = %{
-        id: "main",
-        tincture: "t:local.canvas",
+        id: "daily",
         apps: [layout_app("t:acme.gone", :window, 0)]
       }
 
@@ -181,15 +183,15 @@ defmodule Prism.FramesTest do
       assert Frames.ref_of(card("notes")) == "t:local.notes"
     end
 
-    test "each key names the canvas it belongs to, and a launch none" do
-      assert Frames.canvas_of({:canvas, "main"}) == "main"
-      assert Frames.canvas_of({:validation, "main"}) == "main"
-      assert Frames.canvas_of({:app, "work", "t:local.x"}) == "work"
+    test "each key names the thread it belongs to, and a launch none" do
+      assert Frames.canvas_of({:canvas, "daily"}) == "daily"
+      assert Frames.canvas_of({:validation, "daily"}) == "daily"
+      assert Frames.canvas_of({:app, @work, "t:local.x"}) == @work
       assert Frames.canvas_of({:full, "iframe_x"}) == nil
 
-      assert Frames.canvas_key?({:canvas, "main"})
-      assert Frames.canvas_key?({:validation, "main"})
-      refute Frames.canvas_key?({:app, "main", "t:local.x"})
+      assert Frames.canvas_key?({:canvas, "daily"})
+      assert Frames.canvas_key?({:validation, "daily"})
+      refute Frames.canvas_key?({:app, "daily", "t:local.x"})
       refute Frames.canvas_key?({:full, "iframe_x"})
     end
   end
@@ -197,14 +199,14 @@ defmodule Prism.FramesTest do
   describe "visibility" do
     setup do
       frames = [
-        canvas_frame(:canvas, "main", id: "frm_main_canvas"),
-        canvas_frame(:validation, "work", id: "frm_work_trial"),
-        canvas_frame(:canvas, "work", id: "frm_work_canvas"),
-        app("main", "notes", {:window, @g}, stack: 0),
-        app("main", "game", :full, stack: 1, minimised: true),
-        app("work", "sheet", {:window, @g}),
-        app("main", "clock", {:tile, :right, 2000}, stack: 2),
-        app("main", "hidden", {:window, @g}, stack: 3, minimised: true),
+        canvas_frame(:canvas, "daily", id: "frm_daily_canvas"),
+        canvas_frame(:validation, @work, id: "frm_work_trial"),
+        canvas_frame(:canvas, @work, id: "frm_work_canvas"),
+        app("daily", "notes", {:window, @g}, stack: 0),
+        app("daily", "game", :full, stack: 1, minimised: true),
+        app(@work, "sheet", {:window, @g}),
+        app("daily", "clock", {:tile, :right, 2000}, stack: 2),
+        app("daily", "hidden", {:window, @g}, stack: 3, minimised: true),
         launch("radio")
       ]
 
@@ -222,34 +224,34 @@ defmodule Prism.FramesTest do
     test "with no frame active, the visible canvas and its windows and tiles not minimised are shown",
          %{t: t} do
       assert shown(t) == [
-               {:canvas, "main"},
-               {:app, "main", "t:local.notes"},
-               {:app, "main", "t:local.clock"}
+               {:canvas, "daily"},
+               {:app, "daily", "t:local.notes"},
+               {:app, "daily", "t:local.clock"}
              ]
     end
 
-    test "another canvas shown hides the first and every frame of it", %{t: t} do
-      assert shown(%{t | canvas: "work"}) == [
-               {:canvas, "work"},
-               {:app, "work", "t:local.sheet"}
+    test "another thread shown hides the first's canvas and every frame of it", %{t: t} do
+      assert shown(%{t | canvas: @work}) == [
+               {:canvas, @work},
+               {:app, @work, "t:local.sheet"}
              ]
     end
 
     test "the topmost full app of the visible canvas not minimised, or a launch above it, alone is shown",
          %{t: t} do
-      game = {:app, "main", "t:local.game"}
+      game = {:app, "daily", "t:local.game"}
       t = stand(t, game, minimised: false, stack: 4)
       assert shown(t) == [game]
       assert %{tincture_id: "iframe_game"} = Frames.active(t)
 
       assert shown(Frames.activate(t, {:full, "iframe_radio"})) == [{:full, "iframe_radio"}]
-      assert shown(stand(t, game, minimised: true)) |> Enum.member?({:canvas, "main"})
+      assert shown(stand(t, game, minimised: true)) |> Enum.member?({:canvas, "daily"})
     end
 
     test "a window raised above the full app ends its cover; the full app waits hidden until raised",
          %{t: t} do
-      game = {:app, "main", "t:local.game"}
-      notes = {:app, "main", "t:local.notes"}
+      game = {:app, "daily", "t:local.game"}
+      notes = {:app, "daily", "t:local.notes"}
       t = stand(t, game, minimised: false, stack: 4)
       assert shown(t) == [game]
 
@@ -257,9 +259,9 @@ defmodule Prism.FramesTest do
       assert Frames.active(raised) == nil
 
       assert shown(raised) == [
-               {:canvas, "main"},
+               {:canvas, "daily"},
                notes,
-               {:app, "main", "t:local.clock"}
+               {:app, "daily", "t:local.clock"}
              ]
 
       assert %{placement: :full, minimised: false} = Frames.get(raised, game)
@@ -267,28 +269,28 @@ defmodule Prism.FramesTest do
     end
 
     test "a full app is active only over its own canvas", %{t: t} do
-      t = stand(t, {:app, "main", "t:local.game"}, minimised: false, stack: 4)
+      t = stand(t, {:app, "daily", "t:local.game"}, minimised: false, stack: 4)
 
-      assert Frames.active(%{t | canvas: "work"}) == nil
+      assert Frames.active(%{t | canvas: @work}) == nil
 
-      assert shown(%{t | canvas: "work"}) == [
-               {:canvas, "work"},
-               {:app, "work", "t:local.sheet"}
+      assert shown(%{t | canvas: @work}) == [
+               {:canvas, @work},
+               {:app, @work, "t:local.sheet"}
              ]
 
       # Shown again over its canvas.
-      assert %{key: {:app, "main", _}} = Frames.active(t)
+      assert %{key: {:app, "daily", _}} = Frames.active(t)
     end
 
     test "a validation frame is never shown", %{t: t} do
-      for canvas <- ["main", "work"] do
-        refute {:validation, "work"} in shown(%{t | canvas: canvas})
+      for canvas <- ["daily", @work] do
+        refute {:validation, @work} in shown(%{t | canvas: canvas})
       end
     end
 
     test "activating anything but a launch changes nothing", %{t: t} do
-      assert Frames.activate(t, {:app, "main", "t:local.notes"}) == t
-      assert Frames.activate(t, {:canvas, "main"}) == t
+      assert Frames.activate(t, {:app, "daily", "t:local.notes"}) == t
+      assert Frames.activate(t, {:canvas, "daily"}) == t
       assert Frames.activate(t, {:full, "iframe_nobody"}) == t
     end
 
@@ -296,13 +298,13 @@ defmodule Prism.FramesTest do
          %{t: t} do
       t =
         t
-        |> stand({:app, "main", "t:local.game"}, minimised: false, stack: 4)
+        |> stand({:app, "daily", "t:local.game"}, minimised: false, stack: 4)
         |> Frames.activate({:full, "iframe_radio"})
         |> Frames.forget({:full, "iframe_radio"})
 
-      assert %{key: {:app, "main", "t:local.game"}} = Frames.active(t)
+      assert %{key: {:app, "daily", "t:local.game"}} = Frames.active(t)
 
-      t = Frames.forget(t, {:app, "main", "t:local.game"})
+      t = Frames.forget(t, {:app, "daily", "t:local.game"})
       assert Frames.active(t) == nil
     end
   end
@@ -314,31 +316,31 @@ defmodule Prism.FramesTest do
       t =
         held(
           [
-            canvas_frame(:canvas, "main", background: true),
-            canvas_frame(:canvas, "work", background: true),
-            app("work", "radio", {:window, @g}, background: true),
-            app("work", "notes", {:window, @g})
+            canvas_frame(:canvas, "daily", background: true),
+            canvas_frame(:canvas, @work, background: true),
+            app(@work, "radio", {:window, @g}, background: true),
+            app(@work, "notes", {:window, @g})
           ],
-          "main"
+          "daily"
         )
         |> Frames.visibility()
 
       assert Frames.plan(t) == [
-               {:freeze, {:canvas, "work"}},
-               {:freeze, {:app, "work", "t:local.notes"}}
+               {:freeze, {:canvas, @work}},
+               {:freeze, {:app, @work, "t:local.notes"}}
              ]
 
       # Shown again, the frozen canvas is to thaw.
-      thawing = %{Frames.freeze(t, {:canvas, "work"}) | canvas: "work"} |> Frames.visibility()
-      assert {:thaw, {:canvas, "work"}} in Frames.plan(thawing)
-      assert {:freeze, {:canvas, "main"}} in Frames.plan(thawing)
+      thawing = %{Frames.freeze(t, {:canvas, @work}) | canvas: @work} |> Frames.visibility()
+      assert {:thaw, {:canvas, @work}} in Frames.plan(thawing)
+      assert {:freeze, {:canvas, "daily"}} in Frames.plan(thawing)
     end
 
     test "a validation frame is never frozen or thawed" do
       t =
         held([
-          canvas_frame(:validation, "main"),
-          canvas_frame(:validation, "work", state: :frozen)
+          canvas_frame(:validation, "daily"),
+          canvas_frame(:validation, @work, state: :frozen)
         ])
         |> Frames.visibility()
 
@@ -348,7 +350,7 @@ defmodule Prism.FramesTest do
     test "a hidden live frame without a background grant is to freeze; a refused one is left alone" do
       t =
         held([
-          app("main", "notes", {:window, @g}),
+          app("daily", "notes", {:window, @g}),
           launch("a"),
           launch("b", background: true),
           launch("c", state: :refused, refusal: :refused, bearer: nil)
@@ -356,7 +358,7 @@ defmodule Prism.FramesTest do
         |> Frames.activate({:full, "iframe_a"})
         |> Frames.visibility()
 
-      assert Frames.plan(t) == [{:freeze, {:app, "main", "t:local.notes"}}]
+      assert Frames.plan(t) == [{:freeze, {:app, "daily", "t:local.notes"}}]
     end
   end
 
@@ -392,12 +394,12 @@ defmodule Prism.FramesTest do
 
       t =
         held([
-          canvas_frame(:canvas, "main",
+          canvas_frame(:canvas, "daily",
             id: "frm_canvas_hand",
             bearer: "canvas-bearer",
             canvas: block.("frm_canvas_hand", "live")
           ),
-          canvas_frame(:validation, "main",
+          canvas_frame(:validation, "daily",
             id: "frm_trial_hand",
             bearer: "trial-bearer",
             canvas: block.("frm_trial_hand", "validation")
@@ -415,7 +417,7 @@ defmodule Prism.FramesTest do
         "person" => %{"name" => "Ada"}
       }
 
-      assert {:ok, handed, %{key: {:canvas, "main"}}, t} =
+      assert {:ok, handed, %{key: {:canvas, "daily"}}, t} =
                Frames.handshake(t, "frm_canvas_hand", desktop)
 
       # Exactly the wire's canvas handshake: the credential and the block,
@@ -434,8 +436,8 @@ defmodule Prism.FramesTest do
                  desktop
                )
 
-      assert Frames.get(t, {:canvas, "main"}).bearer == nil
-      assert Frames.get(t, {:canvas, "main"}).canvas == block.("frm_canvas_hand", "live")
+      assert Frames.get(t, {:canvas, "daily"}).bearer == nil
+      assert Frames.get(t, {:canvas, "daily"}).canvas == block.("frm_canvas_hand", "live")
 
       assert {:ok, %{"credential" => "trial-bearer", "canvas" => %{"mode" => "validation"}}, _, t} =
                Frames.handshake(t, "frm_trial_hand", desktop)
@@ -487,13 +489,13 @@ defmodule Prism.FramesTest do
   describe "renewal" do
     test "a live frame holding a deadline is renewed, a shown canvas's included; a hidden canvas and a validation's never are" do
       assert Frames.renewable?(launch("a"))
-      assert Frames.renewable?(app("main", "b", {:window, @g}))
-      assert Frames.renewable?(canvas_frame(:canvas, "main"))
+      assert Frames.renewable?(app("daily", "b", {:window, @g}))
+      assert Frames.renewable?(canvas_frame(:canvas, "daily"))
       refute Frames.renewable?(launch("c", state: :frozen))
       refute Frames.renewable?(launch("d", state: :refused))
       refute Frames.renewable?(launch("e", deadline: nil))
-      refute Frames.renewable?(canvas_frame(:canvas, "main", state: :frozen, visible: false))
-      refute Frames.renewable?(canvas_frame(:validation, "main"))
+      refute Frames.renewable?(canvas_frame(:canvas, "daily", state: :frozen, visible: false))
+      refute Frames.renewable?(canvas_frame(:validation, "daily"))
     end
 
     test "queued replacements are taken once, in order" do
@@ -622,10 +624,15 @@ defmodule Prism.FramesTest do
       assert daily_thread == %{"kind" => "daily", "id" => "daily", "title" => "Today"}
     end
 
-    test "it runs the canvas it is handed and reads no layout, so a layout with no canvas changes nothing",
+    test "it runs the canvas it is handed and reads no layout, so a layout naming another canvas changes nothing",
          %{source: source, actor: actor, board: board, moon: moon} do
       {:ok, _revision} =
-        Arca.Layouts.publish(actor, actor.user_id, %Prima.Layout{canvases: []}, 0)
+        Arca.Layouts.publish(
+          actor,
+          actor.user_id,
+          %{Prima.Layout.default() | daily: "t:local.notes", workspace: "t:local.notes"},
+          0
+        )
 
       t = shown(source, Frames.new(), thread(moon), board)
 
@@ -689,7 +696,7 @@ defmodule Prism.FramesTest do
     end
 
     test "a show opens a picture of a card of the bound thread large and downloads a document; another thread's file, or a frame of no thread, is refused",
-         %{source: source, actor: actor, board: board, moon: moon, sun: sun} do
+         %{source: source, actor: actor, cards: cards, board: board, moon: moon, sun: sun} do
       moon_post =
         filed!(actor, moon, [{"moon.png", "image/png"}, {"moon.pdf", "application/pdf"}])
 
@@ -725,16 +732,11 @@ defmodule Prism.FramesTest do
 
       assert Frames.show_file(source, daily, "#{moon_post}/s-moon.png") == {:error, :not_found}
 
-      # A canvas of the layout, shown and bound to no thread, shows nothing.
-      layout = [%{id: "main", tincture: "t:local.board", apps: []}]
-
-      t =
-        Frames.new()
-        |> then(&Frames.show(source, &1, "main", layout, [board]))
-        |> then(&Frames.open_canvas(source, &1, "main", board))
-
-      assert %{state: :live} = main = Frames.get(t, {:canvas, "main"})
-      assert Frames.show_file(source, main, "#{moon_post}/s-moon.png") == {:error, :unbound}
+      # An app over the thread's canvas, whose row is bound to no thread,
+      # shows nothing.
+      t = Frames.show_thread(source, t, moon.id, arranged(["notes"]), cards, "desk")
+      assert %{state: :live} = notes = Frames.get(t, {:app, moon.id, "t:local.notes"})
+      assert Frames.show_file(source, notes, "#{moon_post}/s-moon.png") == {:error, :unbound}
     end
 
     test "a show refuses a file of a post that names no card, and finds no file of another athanor's card, a daily one included",

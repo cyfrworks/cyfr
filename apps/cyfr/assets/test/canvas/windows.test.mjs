@@ -44,7 +44,7 @@ function wrapper(frame, {place = "window", box, active = false, ...data} = {}) {
 }
 
 // The canvas layer: its frames container, geometry host and wrappers, and
-// the shelf's canvas dots.
+// the shelf's dots, one per thread, each holding its thread's subject.
 function layerOf({wrappers = [], dots = []} = {}) {
   const events = new EventTarget()
   const style = {textContent: "", isConnected: true}
@@ -378,8 +378,8 @@ describe("the keys", () => {
     ])
   })
 
-  test("with no active app the arrows switch canvases; 1 to 8 show that canvas", () => {
-    const {pushed} = mount(layerOf({dots: ["main", "work", "play"]}))
+  test("with no active app the arrows move to the previous or the next thread; 1 to 8 show that dot's thread", () => {
+    const {pushed} = mount(layerOf({dots: ["daily", "thread_1", "thread_2"]}))
     assert.equal(press({key: "ArrowLeft"}), true)
     press({key: "ArrowRight"})
     press({key: "2", code: "Digit2"})
@@ -388,7 +388,7 @@ describe("the keys", () => {
     assert.deepEqual(pushed, [
       {event: "switch_canvas", payload: {direction: "previous"}},
       {event: "switch_canvas", payload: {direction: "next"}},
-      {event: "switch_canvas", payload: {canvas: "work"}}
+      {event: "switch_canvas", payload: {canvas: "thread_1"}}
     ])
   })
 

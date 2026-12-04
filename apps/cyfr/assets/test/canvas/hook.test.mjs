@@ -459,8 +459,8 @@ describe("what a canvas frame is told", () => {
   })
 })
 
-describe("switching canvases", () => {
-  test("Ctrl+Alt+ArrowLeft and ArrowRight ask the shell for the previous and next canvas", () => {
+describe("moving between threads", () => {
+  test("Ctrl+Alt+ArrowLeft and ArrowRight ask the shell for the previous and the next thread", () => {
     const {hook, pushedToView} = mountCanvas(canvasElement())
     const press = (keys) => {
       let prevented = false
@@ -485,7 +485,7 @@ describe("switching canvases", () => {
     assert.equal(pushedToView.length, 2)
   })
 
-  test("a horizontal swipe on the shelf asks for the next canvas leftward and the previous rightward", () => {
+  test("a horizontal swipe on the shelf asks for the next thread leftward and the previous rightward", () => {
     const el = canvasElement()
     const {hook, pushedToView} = mountCanvas(el)
 

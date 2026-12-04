@@ -24,9 +24,9 @@
 #       its digest; exits 1 with none
 #   box.py canvas KEYFILE DIR
 #       as the person whose API key KEYFILE holds, over CYFR's /mcp: writes
-#       DIR's files (index.html, app.js) as the canvas proof-video and puts
-#       it first among the person's canvases, so Prism shows it; the key
-#       is used for these calls alone. Prints the canvas's reference
+#       DIR's files (index.html, app.js) as the canvas proof-video and names
+#       it the canvas of the person's daily thread, so Prism shows it; the
+#       key is used for these calls alone. Prints the canvas's reference
 #   box.py framed RECORD
 #       prints whether the first WebSocket text frame CYFR sent was
 #       compressed, plain, or none was seen
@@ -214,8 +214,7 @@ def canvas(keyfile, folder):
     reference = written["reference"].rsplit(":", 1)[0]
     held = call(token, "layout", {"action": "get"})
     document = held["document"]
-    document["canvases"] = [{"id": "video", "tincture": reference, "postures": {}}] + \
-        [c for c in document["canvases"] if c["id"] != "video"][:7]
+    document["daily"] = reference
     call(token, "layout", {"action": "edit", "document": document, "revision": held["revision"]})
     return reference
 
