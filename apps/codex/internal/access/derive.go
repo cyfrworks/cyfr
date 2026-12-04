@@ -549,8 +549,7 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 	switch {
 	case browser == BrowserNone && publicURL != "":
 		return Head{}, refuse("access_none_mismatch", map[string]string{"key": "CYFR_PUBLIC_URL", "value": publicURL})
-	case addressless(browser, host, publicURL):
-	case browser != BrowserNone && publicURL != "https://"+host:
+	case browser != BrowserNone && !addressless(browser, host, publicURL) && publicURL != "https://"+host:
 		return Head{}, refuse("access_public_url_mismatch", omitEmpty(map[string]string{"browser": browser, "expected": "https://" + host, "value": publicURL}))
 	case browser != BrowserDomain && email != "":
 		return Head{}, refuse("access_key_outside_browser", map[string]string{"key": "CADDY_ACME_EMAIL", "browser": browser, "needs": BrowserDomain})
