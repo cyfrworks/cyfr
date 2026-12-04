@@ -29,7 +29,7 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
   # Each real build starts with a fresh Cargo home: a cold registry download
   # can outlast the repo's ownership timeout while this test holds its connection.
   @timeout_ms 1_200_000
-  @moduletag timeout: @timeout_ms, ownership_timeout: @timeout_ms
+  @moduletag timeout: @timeout_ms
 
   @embed Path.expand("../../../../../tests/wasm/embed", __DIR__)
   @reference "r:local.averages:0.1.0"

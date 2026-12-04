@@ -42,7 +42,9 @@ defmodule Arca.Test.Sandbox do
 
   `tags` is the test's own — `:async` decides whether the checkout is
   shared with every process or lent to this one. `:ownership_timeout`, when
-  present, overrides the repo's timeout for this checkout alone.
+  present, overrides the repo's timeout for this checkout alone; without
+  it, a `:timeout` longer than the repo's ownership timeout owns the
+  checkout for as long as the test may run.
   """
   @spec start_owner!(map()) :: pid()
   def start_owner!(tags \\ %{}) do
@@ -63,8 +65,7 @@ defmodule Arca.Test.Sandbox do
     shared? = not Map.get(tags, :async, false)
     if shared?, do: await_writers(instance, pool)
 
-    opts =
-      tags |> Map.take([:ownership_timeout]) |> Map.to_list() |> Keyword.put(:shared, shared?)
+    opts = tags |> ownership() |> Keyword.put(:shared, shared?)
 
     owner = Ecto.Adapters.SQL.Sandbox.start_owner!(pool, opts)
 
@@ -76,6 +77,20 @@ defmodule Arca.Test.Sandbox do
     unless shared?, do: Ecto.Adapters.SQL.Sandbox.allow(pool, owner, self())
     owner
   end
+
+  # The ownership the checkout asks for. The pool's own ends an owner at
+  # the repo's ownership timeout whatever ExUnit allows the test, and the
+  # test's next read is then refused (`DBConnection.OwnershipError`); a
+  # named `:ownership_timeout` wins, shorter or longer.
+  defp ownership(%{ownership_timeout: timeout}), do: [ownership_timeout: timeout]
+
+  defp ownership(%{timeout: timeout}) when is_integer(timeout) do
+    if timeout > Keyword.fetch!(Arca.Repo.config(), :ownership_timeout),
+      do: [ownership_timeout: timeout],
+      else: []
+  end
+
+  defp ownership(_tags), do: []
 
   # A sync test runs alone, but not on a quiet store: `stop_owner/2`
   # answers once the owner before it is gone, and the pool rolls that

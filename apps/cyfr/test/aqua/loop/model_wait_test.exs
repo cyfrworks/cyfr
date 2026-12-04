@@ -31,7 +31,7 @@ defmodule Aqua.Loop.ModelWaitTest do
 
   setup tags do
     Arca.Cache.init()
-    Cyfr.Test.Sandbox.setup!(Map.take(tags, [:ownership_timeout]))
+    Cyfr.Test.Sandbox.setup!(Map.take(tags, [:ownership_timeout, :timeout]))
 
     ctx = person!()
     tree = own_tree!(ctx)
