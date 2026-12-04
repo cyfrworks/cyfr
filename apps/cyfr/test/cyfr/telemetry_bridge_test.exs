@@ -465,7 +465,7 @@ defmodule Cyfr.TelemetryBridgeTest do
     test "an offer's transition reaches both its people, and a receipt that failed or landed " <>
            "its recipient alone" do
       people = ["usr_sender", "usr_recipient", "usr_other"]
-      relays = for person <- people, do: relay(Bus.file_offers(person))
+      for person <- people, do: relay(Bus.file_offers(person))
 
       metadata = %{
         instance: instance(),
@@ -500,8 +500,7 @@ defmodule Cyfr.TelemetryBridgeTest do
           assert Map.from_struct(heard) == expected.(kind), "#{kind} on #{person}'s topic"
         end
 
-        relayed(relays)
-        refute_received {:heard, _topic, _message}
+        refute_receive {:heard, _topic, _message}, 50
       end
 
       # The sender's offer is already accepted; the receipt is the recipient's.
@@ -516,8 +515,7 @@ defmodule Cyfr.TelemetryBridgeTest do
 
         assert_receive {:heard, ^recipient, heard}
         assert Map.from_struct(heard) == expected.(kind)
-        relayed(relays)
-        refute_received {:heard, _topic, _message}
+        refute_receive {:heard, _topic, _message}, 100
       end
     end
 
@@ -803,7 +801,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       refute Map.has_key?(heard, :operation)
 
       # Published once, on the person's own topic: another person hears nothing.
-      refute_received %Prompt{}
+      refute_receive %Prompt{}, 100
     end
 
     test "Sanctum's announcement of a confirmation is what the bridge carries, fact by fact" do
@@ -854,7 +852,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       refute inspect(heard) =~ "DROP TABLE"
       refute inspect(heard) =~ "Drop the table"
       refute inspect(heard) =~ "delete a table"
-      refute_received %Prompt{}
+      refute_receive %Prompt{}, 100
     end
 
     test "Sanctum's announcement of a question is what the bridge carries, fact by fact" do
@@ -1028,9 +1026,7 @@ defmodule Cyfr.TelemetryBridgeTest do
   describe "a shared thread's change" do
     test "reaches the own topic of each person it names" do
       people = ["usr_thread_a", "usr_thread_b"]
-
-      relays =
-        for person <- people ++ ["usr_thread_other"], do: relay(Bus.shared_threads(person))
+      for person <- people ++ ["usr_thread_other"], do: relay(Bus.shared_threads(person))
 
       :telemetry.execute([:cyfr, :sanctum, :shared_thread, :changed], %{count: 1}, %{
         instance: instance(),
@@ -1050,8 +1046,7 @@ defmodule Cyfr.TelemetryBridgeTest do
                }
       end
 
-      relayed(relays)
-      refute_received {:heard, _topic, _message}
+      refute_receive {:heard, _topic, _message}, 100
     end
   end
 

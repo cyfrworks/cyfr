@@ -296,7 +296,7 @@ defmodule Cyfr.Providers.FilesTest do
       :ok = Bus.subscribe(other, Bus.files(other))
 
       write!(actor, "data/mine.txt")
-      refute_received %FileListed{}
+      refute_receive %FileListed{}, 200
     end
   end
 

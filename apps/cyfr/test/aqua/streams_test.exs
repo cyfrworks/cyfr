@@ -177,7 +177,7 @@ defmodule Aqua.StreamsTest do
       for secret <- [@said, ada.user.id, ada.user.email], do: refute(text =~ secret)
 
       bobs_athanor = bob.athanor.id
-      refute_received %ThreadListed{athanor_id: ^bobs_athanor}
+      refute_receive %ThreadListed{athanor_id: ^bobs_athanor}, 200
 
       # Another person's mark moves nothing of hers.
       assert {:error, :not_found} = Aqua.mark_read(bob.ctx, id, line.seq)
@@ -235,7 +235,7 @@ defmodule Aqua.StreamsTest do
                heard(ada, thread.id)
 
       bobs_athanor = bob.athanor.id
-      refute_received %ThreadListed{athanor_id: ^bobs_athanor}
+      refute_receive %ThreadListed{athanor_id: ^bobs_athanor}, 200
 
       {:ok, :added} =
         SharedThreads.add(Instances.a(), ada.user.id, thread.id, user_id: bob.user.id)
@@ -296,8 +296,8 @@ defmodule Aqua.StreamsTest do
           do: refute(text =~ secret)
 
       bobs_athanor = bob.athanor.id
-      refute_received %ThreadListed{athanor_id: ^bobs_athanor}
-      refute_received %SharedThreadChanged{}
+      refute_receive %ThreadListed{athanor_id: ^bobs_athanor}, 200
+      refute_receive %SharedThreadChanged{}, 100
 
       # A mark that stood announces nothing.
       assert :ok = SharedThreads.mark_read(Instances.a(), ada.user.id, thread_id)
@@ -356,7 +356,7 @@ defmodule Aqua.StreamsTest do
       {:ok, _} = SharedThreads.post(Instances.a(), ada.user.id, alone.id, "hi")
       {:ok, %{deleted: true}} = call(ada.ctx, %{"action" => "delete", "thread" => own})
 
-      refute_received %ThreadListed{}
+      refute_receive %ThreadListed{}, 300
 
       assert {:ok, []} = ThreadList.listed(bob.ctx, bob.user.id)
     end

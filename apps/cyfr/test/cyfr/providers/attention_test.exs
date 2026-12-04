@@ -608,7 +608,7 @@ defmodule Cyfr.Providers.AttentionTest do
       failed = run!(actor, ctx.user_id, "r:local.x:1.0.0", "failed", DateTime.utc_now())
       execute(:exception, actor, ctx.user_id, failed.id, "r:local.x:1.0.0")
 
-      refute_received %Attention{}
+      refute_receive %Attention{}, 300
     end
 
     test "an operator's announcement is never an item", %{actor: actor} do

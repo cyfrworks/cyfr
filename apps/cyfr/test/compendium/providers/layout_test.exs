@@ -363,7 +363,7 @@ defmodule Compendium.Providers.LayoutTest do
       {:ok, %{revision: 1}} = edit(other, document(), 0)
       other_id = other.user_id
       assert_receive %Cyfr.Bus.LayoutPublished{user_id: ^other_id}
-      refute_received %Cyfr.Bus.LayoutPublished{}
+      refute_receive %Cyfr.Bus.LayoutPublished{}, 50
     end
 
     test "each person arranges their own", %{ctx: ctx} do

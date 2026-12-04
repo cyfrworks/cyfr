@@ -199,7 +199,7 @@ defmodule Cyfr.BusTest do
       :ok = Bus.subscribe_global(a, Bus.sessions())
 
       :ok = Bus.broadcast_global(b, Bus.sessions(), Session.new(:created))
-      refute_received %Session{}
+      refute_receive %Session{}, 100
 
       :ok = Bus.subscribe_global(b, Bus.sessions())
       :ok = Bus.unsubscribe_global(b, Bus.sessions())
@@ -258,7 +258,7 @@ defmodule Cyfr.BusTest do
       assert_receive {:refused, %{count: 1},
                       %{athanor_id: "ath_a", payload: Execution, topic_key: :executions}}
 
-      refute_received %Execution{}
+      refute_receive %Execution{}, 100
     end
 
     test "is refused when the payload names another tenant" do
@@ -270,7 +270,7 @@ defmodule Cyfr.BusTest do
                Bus.broadcast(a, Bus.executions(a), Execution.new(b, :started))
 
       assert_receive {:refused, %{count: 1}, %{payload: Execution}}
-      refute_received %Execution{}
+      refute_receive %Execution{}, 100
     end
 
     test "is refused when the payload is not the topic's struct" do

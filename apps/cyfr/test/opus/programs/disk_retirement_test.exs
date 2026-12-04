@@ -46,7 +46,7 @@ defmodule Opus.Programs.DiskRetirementTest do
   end
 
   test "retires every disk the ledger names for a CYFR no opening holds, and none of another's",
-       %{controller: controller, host_state: host_state, a: a, b: b} do
+       %{host_state: host_state, a: a, b: b} do
     # The second names a person whose row no file holds any more: the
     # ledger needs none.
     mine = for local <- ~w(ath_kept ath_person_gone), do: Wire.encode(a, local)
@@ -64,8 +64,7 @@ defmodule Opus.Programs.DiskRetirementTest do
     assert Enum.sort(listed) == Enum.sort(mine)
     assert HostState.athanors(host_state, a) == {:ok, []}
     assert HostState.athanors(host_state, b) == {:ok, [theirs]}
-    await_idle(controller)
-    refute_received {:control, "remove_disk", %{"athanor" => ^theirs}, _fields}
+    refute_receive {:control, "remove_disk", %{"athanor" => ^theirs}, _fields}, 200
   end
 
   test "keeps the entry of a disk still being removed, and forgets it once it is removed",

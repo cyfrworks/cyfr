@@ -541,10 +541,7 @@ defmodule Emissary.Web.FrameSocketTest do
       {{topic, about_another}, {topic, about_them}} = standing_moved!(announcement, source)
 
       :ok = Cyfr.Bus.broadcast_global(Arca.Test.SuiteBoot.instance(), topic, about_another)
-      # The connection hears the announcement before this ask, and pushes
-      # what it ends on it before it answers.
-      _ = Socket.state(socket)
-      refute_received {:socket, ^socket, %{"type" => "ended"}}
+      refute_receive {:socket, ^socket, %{"type" => "ended"}}, 300
       assert map_size(Socket.state(socket).subs) == 2
 
       :ok = Cyfr.Bus.broadcast_global(Arca.Test.SuiteBoot.instance(), topic, about_them)

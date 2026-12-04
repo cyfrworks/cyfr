@@ -229,8 +229,7 @@ defmodule Emissary.MCP.SubscriptionsTest do
           Cyfr.Bus.McpServers.new(other, :changed)
         )
 
-      # A local publish reaches every subscriber before it returns.
-      refute_received %Cyfr.Bus.McpServers{}
+      refute_receive %Cyfr.Bus.McpServers{}, 200
     end
 
     test "a listener cannot subscribe to another tenant's topic", %{ctx: ctx} do
