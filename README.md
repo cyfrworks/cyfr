@@ -1160,7 +1160,7 @@ cyfr up
 and the Locus keys) and none of one CYFR's: no keyring, instance id, setup
 token or tunnel key, which `create` makes for each CYFR. The machine has no
 browser address of its own and no link: `CYFR_BROWSER=proxy` with
-`CYFR_HOST=localhost` and no `CYFR_PUBLIC_URL`, `CYFR_LINK=off`, and the
+`CYFR_HOST=localhost` and no `CYFR_PUBLIC_URL` or `CYFR_LINK`, and the
 proxy listener published at `CYFR_PROXY_PUBLISH=127.0.0.1:4001`, trusting
 one proxy in front (`CYFR_TRUSTED_PROXY_HOPS=1`). Your own proxy stands in
 front of that listener, serves each CYFR's address with its certificate,

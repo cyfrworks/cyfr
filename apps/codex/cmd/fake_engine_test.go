@@ -24,6 +24,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/release"
 	"gopkg.in/yaml.v3"
 )
 
@@ -360,13 +361,18 @@ func (e *fakeEngine) Head() (access.Head, error) {
 }
 
 // Words are .env's head's words on the private address its tunnel key
-// names, refused as the engine's Words are.
+// names, none on a hosting machine, refused as the engine's Words are.
 func (e *fakeEngine) Words() (access.Words, error) {
 	h, err := e.Head()
 	if err != nil {
 		return access.Words{}, err
 	}
-	private, err := access.ResolveLink(envAssignments(filepath.Join(e.dir, ".env"))[link.PublicVar], h.Port)
+	env := envAssignments(filepath.Join(e.dir, ".env"))
+	// A hosting machine has no private address of its own.
+	if hosting, _ := release.Enterprise(env); hosting {
+		return access.Describe(h, ""), nil
+	}
+	private, err := access.ResolveLink(env[link.PublicVar], h.Port)
 	if err != nil {
 		return access.Words{}, err
 	}

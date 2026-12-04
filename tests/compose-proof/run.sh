@@ -252,12 +252,12 @@
 #
 #   enterprise
 #          a hosting machine on the enterprise image built from the tree
-#          (Dockerfile, CYFR_RELEASE=cyfr_enterprise), tagged under its
-#          published name, ghcr.io/cyfrworks/cyfr-enterprise (the default
-#          COMPOSE_PROOF_IMAGE of this case): `cyfr init --enterprise`
+#          (Dockerfile, CYFR_RELEASE=cyfr_enterprise, the enterprise build
+#          context), COMPOSE_PROOF_ENTERPRISE_IMAGE: `cyfr init --enterprise`
 #          writes .env with CYFR_ENTERPRISE=on, the proxy head with no
 #          browser address of its own (CYFR_HOST=localhost, no
-#          CYFR_PUBLIC_URL), the link off, and none of one CYFR's keys
+#          CYFR_PUBLIC_URL), the link off (no CYFR_LINK), and none of one
+#          CYFR's keys
 #          (keyring, instance id, setup token, tunnel key), and ends on
 #          the create command with no setup link; `cyfr up` starts it
 #          healthy with no CYFR and prints no setup link. Two CYFRs made
@@ -300,15 +300,17 @@
 #        tests/compose-proof/run.sh --case runtime|update|update-refused|update-fail|update-interrupt --locus-image LOCUS_IMAGE
 # LOCUS_IMAGE, the runtime and update cases' alone, is the Locus image built
 # from the tree (Dockerfile.locus), which the run does not build.
-# COMPOSE_PROOF_IMAGE names the app image (default cyfr:compose-proof, and
-# ghcr.io/cyfrworks/cyfr-enterprise:compose-proof for the enterprise case);
+# COMPOSE_PROOF_IMAGE names the app image (default cyfr:compose-proof), and
+# COMPOSE_PROOF_ENTERPRISE_IMAGE the enterprise case's (default
+# cyfr-enterprise:compose-proof);
 # COMPOSE_PROOF_SKIP_BUILD=1 reuses that image as a previous run or build
 # left it; COMPOSE_PROOF_KEEP=1 keeps the scratch directory, which a later
 # run's start leaves alone. Needs docker,
 # go (the command line and the stand-in are built here), python3 and
 # curl. test.yml's app-image-suites and app-image-locus-suites jobs run
 # every case, in groups, on the app image its app-image job builds,
-# tagged cyfr:compose-proof.
+# tagged cyfr:compose-proof, and the enterprise case on the enterprise
+# image built beside it.
 set -euo pipefail
 
 CASES="bind|modes|interrupt|restore-identity|shutdown|restore|restore-person|enterprise|runtime|update|update-refused|update-fail|update-interrupt"
@@ -341,7 +343,7 @@ esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 if [ "$CASE" = enterprise ]; then
-  IMAGE="${COMPOSE_PROOF_IMAGE:-ghcr.io/cyfrworks/cyfr-enterprise:compose-proof}"
+  IMAGE="${COMPOSE_PROOF_ENTERPRISE_IMAGE:-cyfr-enterprise:compose-proof}"
 else
   IMAGE="${COMPOSE_PROOF_IMAGE:-cyfr:compose-proof}"
 fi
@@ -2575,8 +2577,8 @@ enterprise_case() {
   [ "$(env_value CYFR_ENTERPRISE)" = on ] || fail ".env sets CYFR_ENTERPRISE to '$(env_value CYFR_ENTERPRISE)', not on"
   [ "$(env_value CYFR_BROWSER)" = proxy ] && [ "$(env_value CYFR_HOST)" = localhost ] && [ -z "$(env_value CYFR_PUBLIC_URL)" ] ||
     fail ".env's head is $(env_value CYFR_BROWSER) $(env_value CYFR_HOST) $(env_value CYFR_PUBLIC_URL), not proxy at localhost with no browser address"
-  [ "$(env_value CYFR_LINK)" = off ] && [ "$(env_value CYFR_TRUSTED_PROXY_HOPS)" = 1 ] ||
-    fail ".env's link is '$(env_value CYFR_LINK)' and its hops '$(env_value CYFR_TRUSTED_PROXY_HOPS)', not off and 1"
+  ! grep -q '^CYFR_LINK=' "$WORK/.env" && [ "$(env_value CYFR_TRUSTED_PROXY_HOPS)" = 1 ] ||
+    fail ".env's link is '$(env_value CYFR_LINK)' and its hops '$(env_value CYFR_TRUSTED_PROXY_HOPS)', not off (no line) and 1"
   for key in CYFR_CRYPTO_KEYRING CYFR_INSTANCE_ID CYFR_SETUP_TOKEN CYFR_LINK_KEY CYFR_LINK_PUBLIC CYFR_LINK_SECRET; do
     ! grep -q "^$key=" "$WORK/.env" || fail "a hosting machine's .env holds $key, one CYFR's key"
   done
