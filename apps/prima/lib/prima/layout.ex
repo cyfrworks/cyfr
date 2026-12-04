@@ -100,8 +100,8 @@ defmodule Prima.Layout do
   @document_keys ~w(canvases version)
   @canvas_keys ~w(id postures tincture)
   @posture_keys ~w(tinctures)
-  @app_keys ~w(minimised order placement tincture)
   @browser_keys ~w(minimised order placement)
+  @app_keys @browser_keys ++ ["tincture"]
   @thread_arrangement_keys ~w(browser postures)
   @placement_keys %{window: ~w(geometry), tile: ~w(share side), full: []}
   @geometry_keys ~w(h w x y)

@@ -486,6 +486,18 @@ defmodule Compendium.Providers.LayoutTest do
       end
     end
 
+    test "a stored arrangement that no longer reads is unavailable, not a digest refusal",
+         %{ctx: ctx} do
+      thread = workspace!(Context.actor(ctx)).id
+
+      {1, _} =
+        from(t in Arca.Schemas.Thread, where: t.id == ^thread)
+        |> Arca.Repo.update_all(set: [arrangement: "{}"])
+
+      assert {:error, {:unavailable, "Layout"}} = get(ctx, %{"thread" => thread})
+      assert {:error, {:unavailable, "Layout"}} = arrange(ctx, thread, @arrangement, 0)
+    end
+
     test "a deleted thread's arrangement goes with it", %{ctx: ctx} do
       actor = Context.actor(ctx)
       thread = workspace!(actor).id

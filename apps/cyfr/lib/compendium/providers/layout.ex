@@ -353,8 +353,10 @@ defmodule Compendium.Providers.Layout do
 
   # A thread's arrangement written since the revision was read is the
   # refusal the caller acts on, by reading it again; a thread that is no
-  # workspace thread of this athanor is not found; the rest are the
-  # layout's own refusals.
+  # workspace thread of this athanor is not found; one that no longer
+  # reads holds no digest, so it is no digest refusal and is answered as
+  # the layout's other failures are; the rest are the layout's own
+  # refusals.
   defp thread_refusal(:stale, thread, revision) do
     {:conflict,
      "the arrangement of thread #{thread} changed since revision #{revision} was read — " <>
@@ -364,6 +366,7 @@ defmodule Compendium.Providers.Layout do
   defp thread_refusal(:not_found, thread, _revision),
     do: {:not_found, "Workspace thread", thread}
 
+  defp thread_refusal(:corrupt, _thread, _revision), do: unavailable(:corrupt)
   defp thread_refusal(reason, _thread, revision), do: refusal(reason, revision)
 
   defp document(document) do
@@ -388,7 +391,9 @@ defmodule Compendium.Providers.Layout do
     {:invalid_argument, "the athanor's storage cap of #{cap} bytes is reached"}
   end
 
-  defp refusal(reason, _revision) do
+  defp refusal(reason, _revision), do: unavailable(reason)
+
+  defp unavailable(reason) do
     Logger.warning(
       "[Compendium.Providers.Layout] no layout was read or published: #{inspect(reason)}"
     )
