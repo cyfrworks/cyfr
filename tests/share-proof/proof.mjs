@@ -545,9 +545,14 @@ function withYouRow(spec, shareId, implied, use) {
 }
 
 // The rows of the administrator's "Shared by you", by share id, with each
-// row's status and its one line.
+// row's status and its one line. The page renders the section empty when
+// it connects and fills it once it has read: the read waits for what the
+// page says after that, a row, that there are none, or that it could not
+// read.
 async function sharedByYou(page) {
-  await page.waitForSelector('[data-test="shared-by-you"]', { timeout: 30_000 });
+  await page.waitForSelector(
+    ["row", "none", "unread"].map((part) => `[data-test="shared-by-you"] [data-test="shared-by-you-${part}"]`).join(", "),
+    { timeout: 30_000 });
   return page.$$eval('[data-test="shared-by-you-row"]', (els) => els.map((el) => ({
     id: el.getAttribute("data-id"),
     status: el.getAttribute("data-status"),
