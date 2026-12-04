@@ -102,6 +102,8 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 | `cyfr.prefs(document)` | the shell's port, `prefs` |
 | `cyfr.ask(widget)` | the shell's port, `ask` |
 | `cyfr.settings(page, ref)` | the shell's port, `settings` |
+| `cyfr.show(file)` | the shell's port, `show` |
+| `cyfr.card(acts)` | the shell's port, `card` |
 | `cyfr.on("installed", handler)` | the shell's port, `installed`: each tincture's `icon`, `name`, `open`, `ref` |
 <!-- /tincture:canvas -->
 
