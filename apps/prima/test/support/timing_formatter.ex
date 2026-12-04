@@ -22,9 +22,14 @@ defmodule Prima.Test.TimingFormatter do
 
   | Row      | Fields                                                     |
   |----------|------------------------------------------------------------|
-  | `test`   | file, line, module, `async` or `sync`, state, usec         |
+  | `test`   | file, line, module, `async` or `sync`, state, usec, `included` or `-` |
   | `module` | file, module, `async` or `sync`, wall usec from `module_started` to `module_finished`, never less than its tests' summed time |
   | `run`    | app, run usec, load usec or `-`                            |
+
+  A test is `included` when it ran though the suite's exclusions name one
+  of its tags: an `--include` let it in (the nightly's `--include long`),
+  and a run without one, a pull request's, skips it. The weights leave its
+  seconds out of its file's (`scripts/test-timings.exs weights`).
 
   ExUnit runs a formatter it cannot load as no formatter at all, so the
   analysis (`elixir scripts/test-timings.exs`) refuses a missing or empty
@@ -80,7 +85,8 @@ defmodule Prima.Test.TimingFormatter do
       inspect(test.module),
       mode(async_module?(test.module)),
       state_name(test.state),
-      test.time
+      test.time,
+      inclusion(test)
     ])
 
     {:noreply, state}
@@ -116,6 +122,17 @@ defmodule Prima.Test.TimingFormatter do
 
   defp async_module?(module) do
     function_exported?(module, :__ex_unit__, 1) and module.__ex_unit__(:config).async?
+  end
+
+  # ExUnit.Filters.eval/4 with no include filter answers what the suite's
+  # exclusions alone do with the test's tags.
+  defp inclusion(%ExUnit.Test{state: {:excluded, _reason}}), do: "-"
+
+  defp inclusion(%ExUnit.Test{tags: tags}) do
+    case ExUnit.Filters.eval([], ExUnit.configuration()[:exclude] || [], tags, []) do
+      {:excluded, _reason} -> "included"
+      _run -> "-"
+    end
   end
 
   defp state_name(nil), do: "passed"

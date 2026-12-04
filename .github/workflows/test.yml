@@ -653,15 +653,11 @@ jobs:
       # runner's four cores.
       #
       # Under the nightly input (.github/workflows/nightly.yml) the shard
-      # runs twice as a pull request runs it, each run keeping its
-      # directory and recording its timings (Prima.Test.TimingFormatter
-      # beside the CLI formatter), so the partition weights the nightly
-      # writes are what a pull request runs; then once more with the :long
-      # tests alone, which the suite otherwise excludes
-      # (apps/cyfr/test/test_helper.exs), kept and timed by nobody. Each
-      # run's output and directory, and the two runs' timings, go under
-      # $RUNNER_TEMP/nightly/<run> (1, 2 and long), for
-      # scripts/lib/nightly.py.
+      # runs twice, with the :long tests the suite otherwise excludes
+      # (apps/cyfr/test/test_helper.exs), each run keeping its directory
+      # and recording its timings (Prima.Test.TimingFormatter beside the
+      # CLI formatter), and each run's output, directory and timings go
+      # under $RUNNER_TEMP/nightly/<run>, for scripts/lib/nightly.py.
       #
       # A failed run's kept directory (each partition's log and scratch
       # root, the compile and assignment logs, the failures record), or the
@@ -677,24 +673,18 @@ jobs:
           NIGHTLY: ${{ inputs.nightly && 'true' || '' }}
         run: |
           set -o pipefail
-          runs=(1) status=0
+          runs=1 nightly_args=() status=0
           if [ -n "$NIGHTLY" ]; then
-            runs=(1 2 long)
+            runs=2
+            nightly_args=(--include long --formatter ExUnit.CLIFormatter --formatter Prima.Test.TimingFormatter)
             export CYFR_TEST_KEEP=1
           fi
-          for n in "${runs[@]}"; do
-            out="$RUNNER_TEMP/run-tests.out" nightly_args=()
+          for n in $(seq "$runs"); do
+            out="$RUNNER_TEMP/run-tests.out"
             if [ -n "$NIGHTLY" ]; then
               mkdir -p "$RUNNER_TEMP/nightly/$n"
               out="$RUNNER_TEMP/nightly/$n/runner.out"
-              if [ "$n" = long ]; then
-                # --only would fail a partition that holds no :long test.
-                nightly_args=(--exclude test --include long)
-                unset CYFR_TEST_TIMINGS_DIR
-              else
-                nightly_args=(--formatter ExUnit.CLIFormatter --formatter Prima.Test.TimingFormatter)
-                export CYFR_TEST_TIMINGS_DIR="$RUNNER_TEMP/nightly/$n/timings"
-              fi
+              export CYFR_TEST_TIMINGS_DIR="$RUNNER_TEMP/nightly/$n/timings"
             fi
             scripts/test-partitioned.sh -n 16 --shard "${{ matrix.shard }}/4" -- --warnings-as-errors "${nightly_args[@]}" 2>&1 |
               tee "$out" || status=1
@@ -716,7 +706,7 @@ jobs:
           }
           upload= output=
           if [ -n "$NIGHTLY" ]; then
-            for n in "${runs[@]}"; do
+            for n in $(seq "$runs"); do
               if kept_dir "$RUNNER_TEMP/nightly/$n/runner.out"; then mv "$kept" "$RUNNER_TEMP/nightly/$n/run"; fi
             done
             upload="$RUNNER_TEMP/nightly" output=nightly
