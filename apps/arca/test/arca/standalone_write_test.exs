@@ -746,7 +746,7 @@ defmodule Arca.StandaloneWriteLockTest do
       where:
         c.id == ^node and
           fragment(
-            "(WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) FROM c) > 0",
+            "(WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) FROM c WHERE x < 0) = 0",
             ^rows
           )
     )

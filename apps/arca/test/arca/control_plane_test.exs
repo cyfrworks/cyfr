@@ -1298,11 +1298,12 @@ defmodule Arca.ControlPlaneOwnPoolTest do
   end
 
   # A write that takes the lock when it starts and then runs for about
-  # `ms`: a recursive count that inserts nothing.
+  # `ms`: the count of `Arca.Test.LongStatement`, which inserts nothing.
   defp long_statement(ms) do
     "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < " <>
       "#{Arca.Test.LongStatement.rows(ms)}) " <>
-      ~s|INSERT INTO "schema_migrations" (version) SELECT x FROM c WHERE x < 0|
+      ~s|INSERT INTO "schema_migrations" (version) | <>
+      "SELECT n FROM (SELECT count(*) AS n FROM c WHERE x < 0) WHERE n < 0"
   end
 
   # Until a connection of the repo's holds the lock, a probe outside every
