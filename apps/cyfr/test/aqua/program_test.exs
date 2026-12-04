@@ -3148,7 +3148,7 @@ defmodule Aqua.ProgramTest do
       quiet!(loop.pid)
       :erlang.suspend_process(loop.pid)
       Process.exit(attendant, :kill)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -3190,7 +3190,7 @@ defmodule Aqua.ProgramTest do
       quiet!(loop.pid)
       :erlang.suspend_process(loop.pid)
       Process.exit(attendant, :kill)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -5813,7 +5813,7 @@ defmodule Aqua.ProgramTest do
       Scripted.hold(fake, "close", 30_000)
       quiet!(loop.pid)
       :erlang.suspend_process(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       assert_receive {:held, "close", service}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -6270,7 +6270,7 @@ defmodule Aqua.ProgramTest do
       true = :erlang.suspend_process(loop.pid)
       say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
       committed!(ctx, thread, 5)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       _steer = steer!(ctx, thread, turn, "and this")
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -6580,7 +6580,7 @@ defmodule Aqua.ProgramTest do
       loop = run(ctx, turn)
       waiting!(ctx, turn)
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       given_back!()
       assert {:ok, [{:adopt, _}]} = Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
 
@@ -7248,7 +7248,7 @@ defmodule Aqua.ProgramTest do
       loop = run(ctx, turn)
       assert_receive {:scripted_probe, _model, _child}, 30_000
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       StoreRefusal.refuse_update!("turn_steps", [{"error", "not reproducible"}])
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -7979,7 +7979,7 @@ defmodule Aqua.ProgramTest do
       Agent.update(offers, fn _ -> ["tools", "resources"] end)
       :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
 
       assert {:ok, [{:adopt, _taken}]} =
                Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
@@ -8006,7 +8006,7 @@ defmodule Aqua.ProgramTest do
       loop = run(ctx, turn)
       assert_receive {:scripted_probe, _model, _child}, 30_000
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       consent_again!(ctx)
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -9505,6 +9505,20 @@ defmodule Aqua.ProgramTest do
 
   defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
 
+  # The loop's task killed, and its turn let go: the registry takes a dead
+  # holder's exit apart from the test's own word of it, and until it has,
+  # the turn's holder is the dead pid (`Aqua.Loop.holder/2`), which a
+  # recovery planned in between finds holding the turn.
+  defp kill!(loop, turn) do
+    Task.shutdown(loop, :brutal_kill)
+
+    Prima.Test.Wait.wait_until(
+      fn -> Aqua.Loop.holder(Instances.a(), turn.id) == nil end,
+      5_000,
+      "the killed loop to let its turn go"
+    )
+  end
+
   defp choices_block(tag),
     do: "```choices #{tag}\nWhich database should the export target?\n- PostgreSQL\n- SQLite\n```"
 
@@ -9525,7 +9539,7 @@ defmodule Aqua.ProgramTest do
     loop = run(ctx, turn)
     assert_receive {:scripted_probe, _model, _child}, 30_000
     quiet!(loop.pid)
-    Task.shutdown(loop, :brutal_kill)
+    kill!(loop, turn)
     take.()
 
     assert {:ok, [{:adopt, _taken}]} =
