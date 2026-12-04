@@ -1229,7 +1229,7 @@ defmodule Aqua.Providers.Thread do
          {:ok, links} <- links(args["links"]),
          :ok <- something(text, files ++ List.wrap(shot), links),
          {:ok, turn} <- calling(ctx, args),
-         {:ok, card_id} <- post_card(ctx, turn, args["card"]),
+         {:ok, card_id} <- post_card(ctx, args, args["card"]),
          {:ok, drafted} <- drafted(ctx, turn, shot) do
       id = Prima.UUID7.generate_id("msg")
 
@@ -1286,19 +1286,19 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
-  # The card a post is on, by its key as the turn's thread names it: the
-  # soul's alone, since only its turn writes a thread's cards.
-  defp post_card(_ctx, _turn, nil), do: {:ok, nil}
+  # The card a post is on, by its key as the turn's thread names it: a call
+  # of Aqua's own turn's alone, judged by the marks card.put is
+  # (`Aqua.Providers.Card.own_turn/2`), so a page's call and a reagent's
+  # through the turn name none.
+  defp post_card(_ctx, _args, nil), do: {:ok, nil}
 
-  defp post_card(ctx, turn, key) when is_binary(key) do
-    if Prima.AgentRef.soul?(turn.agent) do
+  defp post_card(ctx, args, key) when is_binary(key) do
+    with {:ok, turn} <- Aqua.Providers.Card.own_turn(ctx, args) do
       case Arca.Cards.read(Sanctum.Context.actor(ctx), turn.thread_id, card: key, per_card: 0) do
         {:ok, %{cards: [%{card: card}]}} -> {:ok, card.id}
         {:error, :not_found} -> {:error, {:not_found, "card", key}}
         {:error, _unread} -> {:error, {:unavailable, "Cards"}}
       end
-    else
-      {:error, :cards_not_a_turn}
     end
   end
 

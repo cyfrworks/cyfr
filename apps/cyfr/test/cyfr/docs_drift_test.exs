@@ -1601,6 +1601,10 @@ defmodule Cyfr.DocsDriftTest do
     assert_action_table("### The vault (`vault` tool)", "vault")
   end
 
+  test "the guide's cards table is the card tool's operations" do
+    assert_action_table("### Cards (`card` tool)", "card")
+  end
+
   test "the guide's consent-walk table is the profile tool's operations" do
     assert_action_table("### The consent walk (`profile` tool)", "profile")
   end

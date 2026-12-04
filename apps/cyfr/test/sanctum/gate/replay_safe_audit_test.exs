@@ -86,6 +86,8 @@ defmodule Sanctum.Gate.ReplaySafeAuditTest do
              # browser setting, read again.
              "browser.read",
              "browser.status",
+             # A thread's cards as one snapshot answers them, read again.
+             "card.read",
              # Who is in the crew, read again, changes nothing.
              "crew.list",
              "entry.inspect",

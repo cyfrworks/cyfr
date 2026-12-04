@@ -565,6 +565,7 @@ defmodule Aqua.Providers.CardTest do
 
       assert {:ok, %{cards: [%{key: ^alone, params: ^deep}], next: next} = page} = read(ctx, turn)
       assert byte_size(Jason.encode!(page, pretty: true)) > 200_000
+      assert {:ok, %{card: %{key: ^alone, params: ^deep}}} = read(ctx, turn, %{"card" => alone})
 
       assert {:ok, %{cards: wide_page, next: rest} = answer} =
                read(ctx, turn, %{"cursor" => next})
@@ -725,7 +726,7 @@ defmodule Aqua.Providers.CardTest do
       refute Enum.any?(rows(ctx, room.id), &(&1.addressee == "planner"))
     end
 
-    test "a post's files stand on the card it names; a crew member's post names none",
+    test "a post's files stand on the card it names; a crew member's, a page's or a reagent's names none",
          %{ctx: ctx, room: room} do
       [%{key: key}] = cards!(ctx, room, [%{"title" => "The poster"}])
       soul = running!(ctx, room)
@@ -736,28 +737,42 @@ defmodule Aqua.Providers.CardTest do
         "data" => Base.encode64("PNG")
       }
 
-      post = fn turn, card ->
-        Aqua.Providers.Thread.handle("thread", Sanctum.Context.enter_guest(ctx), %{
-          "action" => "post",
-          "thread_id" => turn.thread_id,
-          "root_execution_id" => turn.root_execution_id,
-          "parent_execution_id" => turn.root_execution_id,
-          "text" => "Here it is",
-          "files" => [png],
-          "card" => card
-        })
+      post = fn turn, card, marks ->
+        Aqua.Providers.Thread.handle(
+          "thread",
+          Sanctum.Context.enter_guest(ctx),
+          Map.merge(
+            %{
+              "action" => "post",
+              "thread_id" => turn.thread_id,
+              "root_execution_id" => turn.root_execution_id,
+              "parent_execution_id" => turn.root_execution_id,
+              "text" => "Here it is",
+              "files" => [png],
+              "card" => card
+            },
+            marks
+          )
+        )
       end
 
-      assert {:ok, %{posted: posted}} = post.(soul, key)
+      assert {:ok, %{posted: posted}} = post.(soul, key, %{})
 
       assert %{files: [%{post: ^posted, name: "poster.png", media_type: "image/png"}]} =
                card!(ctx, room.id, key)
 
-      assert {:error, {:not_found, "card", "C999"}} = post.(soul, "C999")
+      assert {:error, {:not_found, "card", "C999"}} = post.(soul, "C999", %{})
+
+      for marks <- [
+            %{"called_by_page" => true},
+            %{"parent_execution_id" => "exec_a_reagents_own"}
+          ] do
+        assert {:error, :cards_not_a_turn} = post.(soul, key, marks)
+      end
 
       {:ok, crew} = Threads.crew_thread(actor(ctx), room.id, "planner")
       member = running!(ctx, crew, "planner")
-      assert {:error, :cards_not_a_turn} = post.(member, key)
+      assert {:error, :cards_not_a_turn} = post.(member, key, %{})
       assert %{files: [_one]} = card!(ctx, room.id, key)
     end
   end
@@ -921,9 +936,15 @@ defmodule Aqua.Providers.CardTest do
         cards!(ctx, workspace, [%{"title" => "Menu", "text" => "Pasta"}])
 
       script!([reply("Noted."), reply("Noted again.")])
+      soup = %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}
+      before = rows(ctx, workspace.id)
+
+      # Without its client_id no act of the person's is taken.
+      assert {:error, {:entry, 0, {:invalid_argument, _}}} = act(ctx, [soup])
+      assert rows(ctx, workspace.id) == before
 
       assert {:ok, %{acts: [%{message: message, turn: turn}]}} =
-               act(ctx, [%{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}])
+               act(ctx, [Map.put(soup, "client_id", "c-soup")])
 
       assert Enum.any?(rows(ctx, workspace.id), &(&1.id == message))
 
@@ -942,7 +963,8 @@ defmodule Aqua.Providers.CardTest do
                  %{
                    "card" => card_id,
                    "act" => "change",
-                   "set" => %{"params" => %{"spicy" => true}}
+                   "set" => %{"params" => %{"spicy" => true}},
+                   "client_id" => "c-spicy"
                  }
                ])
 

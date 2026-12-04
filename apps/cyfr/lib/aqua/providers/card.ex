@@ -210,7 +210,8 @@ defmodule Aqua.Providers.Card do
           ],
           kind: :read,
           threads: {__MODULE__, :read_threads},
-          planes: [:in_chain]
+          planes: [:in_chain],
+          recovery: :replay_safe
         ),
         Operation.new(
           "card",
@@ -314,18 +315,23 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  # The open turn a chain's call is the soul's own call of. The gate's
-  # marks come first: a page's call through the turn and a reagent's call
-  # are never the turn's (`Arca.TurnStorage.own_turn/3` reads them so).
-  # Then the holder that made the call must hold the turn, so a writer a
-  # takeover replaced writes nothing, and the turn must be the soul's.
-  defp own_turn(%Context{}, %{"called_by_page" => true}), do: {:error, :cards_not_a_turn}
+  @doc """
+  The open turn a chain's call is the soul's own call of, for every call
+  that writes or reads a thread's cards (`card.put`, `card.read`, and a
+  post that names a card). The gate's marks come first: a page's call
+  through the turn and a reagent's call are never the turn's
+  (`Arca.TurnStorage.own_turn/3` reads them so). Then the holder that made
+  the call must hold the turn, so a writer a takeover replaced writes
+  nothing, and the turn must be the soul's.
+  """
+  @spec own_turn(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def own_turn(%Context{}, %{"called_by_page" => true}), do: {:error, :cards_not_a_turn}
 
-  defp own_turn(
-         %Context{} = ctx,
-         %{"root_execution_id" => root, "parent_execution_id" => root} = args
-       )
-       when is_binary(root) do
+  def own_turn(
+        %Context{} = ctx,
+        %{"root_execution_id" => root, "parent_execution_id" => root} = args
+      )
+      when is_binary(root) do
     case Tape.held_turn(ctx, args) do
       {:ok, turn} ->
         if Prima.AgentRef.soul?(turn.agent), do: {:ok, turn}, else: {:error, :cards_not_a_turn}
@@ -338,7 +344,7 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  defp own_turn(%Context{}, _args), do: {:error, :cards_not_a_turn}
+  def own_turn(%Context{}, _args), do: {:error, :cards_not_a_turn}
 
   # ---------------------------------------------------------------------------
   # Reading
@@ -564,14 +570,13 @@ defmodule Aqua.Providers.Card do
 
   # One act of the person's: their post where the act lands, handed to
   # that thread's runner as a person's message, worded as Aqua reads it.
-  defp person_act(ctx, %{"card" => card_id} = entry) do
+  # Each carries its `client_id`, which names it when it is sent again.
+  defp person_act(ctx, %{"card" => card_id, "client_id" => client_id} = entry)
+       when is_binary(client_id) and client_id != "" do
     with {:ok, %{thread_id: thread_id, key: key, card: card}} <- person_card(ctx, card_id) do
       as_read = %{"key" => key, "title" => card.fields["title"]}
       text = Reader.act(Map.merge(said(entry, card), as_read))
-
-      opts =
-        [card: entry, payload: %{"card_as_read" => as_read}] ++
-          if(is_binary(entry["client_id"]), do: [client_id: entry["client_id"]], else: [])
+      opts = [card: entry, payload: %{"card_as_read" => as_read}, client_id: client_id]
 
       case Runner.send_message(ctx, thread_id, text, opts) do
         {:ok, accepted} ->
@@ -588,6 +593,11 @@ defmodule Aqua.Providers.Card do
       end
     end
   end
+
+  defp person_act(_ctx, _entry),
+    do:
+      {:error,
+       {:invalid_argument, "An act of yours carries its client_id, sent again with a retry"}}
 
   # The card an act names by its first row, the thread the act lands in,
   # and the card as named and read from there.
