@@ -1141,26 +1141,53 @@ defmodule Aqua.Providers.CardTest do
     end
   end
 
-  # Versions of a canvas of `publisher`, each installed and registered.
+  # Versions of a canvas of `publisher`, each installed in the athanor: a
+  # local one by its unit, which the registry derives its row from, and
+  # another publisher's as a pull leaves it, its unit and its row of the
+  # registry's source.
   defp canvas!(ctx, publisher, name, versions) do
     for version <- versions do
+      manifest = %{
+        "name" => name,
+        "version" => version,
+        "publisher" => publisher,
+        "tincture" => %{"canvas" => %{}, "entry" => "index.html"}
+      }
+
       Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
-        manifest: %{
-          "name" => name,
-          "version" => version,
-          "tincture" => %{"canvas" => %{}, "entry" => "index.html"}
-        },
+        manifest: manifest,
         files: [{"index.html", "<html><head></head><body>#{version}</body></html>"}]
       )
 
-      {:ok, _} =
-        Compendium.Registry.register_from_arca(
-          ctx,
-          Compendium.EntryPath.version_dir("t", publisher, name, version)
-        )
+      if publisher != "local", do: pulled!(ctx, publisher, name, version, manifest)
     end
 
     Prima.EntryRef.build("t", publisher, name)
+  end
+
+  defp pulled!(ctx, publisher, name, version, manifest) do
+    now = DateTime.utc_now()
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(actor(ctx), %{
+        id: "ent_#{publisher}_#{name}_#{version}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: version,
+        kind: "t",
+        description: "",
+        tags: "[]",
+        digest: "sha256:#{publisher}-#{name}-#{version}",
+        release_digest: "sha256:release-#{publisher}-#{name}-#{version}",
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: publisher,
+        publisher_id: publisher,
+        source: Compendium.Source.oci(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
   end
 
   # A local canvas's versions document, as activation and restore write it.
@@ -1265,7 +1292,7 @@ defmodule Aqua.Providers.CardTest do
 
       assert named(ctx, running!(ctx, room)) == "t:local.sketch:1.2.0"
 
-      assert {:ok, %{manifest: %{"version" => "1.2.0"}}} =
+      assert {:ok, %{"manifest" => %{"version" => "1.2.0"}}} =
                Compendium.inspect_entry(ctx, "t:local.sketch:1.2.0")
 
       assert named(ctx, running!(ctx, workspace!(ctx, room))) == "t:local.nowhere"
@@ -1288,7 +1315,7 @@ defmodule Aqua.Providers.CardTest do
 
       assert named(ctx, turn) == "t:local.board:1.1.0"
 
-      assert {:ok, %{manifest: %{"version" => "1.1.0"}}} =
+      assert {:ok, %{"manifest" => %{"version" => "1.1.0"}}} =
                Compendium.inspect_entry(ctx, named(ctx, turn))
 
       # The document as `canvas.restore` leaves it: the kept version works,
