@@ -936,6 +936,28 @@
       }
     },
     {
+      "verb": "show",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-Tripnotes.pdf"
+        }
+      }
+    },
+    {
+      "verb": "show",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf"
+        }
+      }
+    },
+    {
       "verb": "card",
       "message": {
         "v": 1,
@@ -1602,13 +1624,13 @@
       }
     },
     {
-      "why": "show naming a file whose id breaks its line",
+      "why": "show naming an empty file id",
       "message": {
         "v": 1,
         "verb": "show",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "file": "msg_1/0-Trip\nnotes.pdf"
+          "file": ""
         }
       }
     },
@@ -1923,13 +1945,24 @@
       }
     },
     {
-      "why": "show naming a file past 256 code points",
+      "why": "show naming a file past 512 code points",
       "message": {
         "v": 1,
         "verb": "show",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "file": "msg_1/ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          "file": "msg_1/ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        }
+      }
+    },
+    {
+      "why": "show naming a file by a value that is no string",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": 42
         }
       }
     }

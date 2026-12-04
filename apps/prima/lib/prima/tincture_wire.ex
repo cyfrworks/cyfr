@@ -154,8 +154,9 @@ defmodule Prima.TinctureWire do
     * `failed` — the page failed: `args.stage`, `load` or `runtime`
       (`stages/0`);
     * `show` — show a file of a card of the thread the canvas draws:
-      `args.file`, the file item's id, `<post id>/<stored name>`, text
-      held to a press's value's bound (`press_value?/1`), and nothing else.
+      `args.file`, the file item's id, `<post id>/<stored name>`, opaque
+      text of 1 to 512 code points with no rule on its characters, and
+      nothing else; whether it names a file is the shell's lookup to say.
       It is answered nothing;
     * `card` — act on cards of the thread the canvas draws: `args.acts`, a
       list of one or more entries, each one act on one card, no card named
@@ -304,6 +305,7 @@ defmodule Prima.TinctureWire do
   @max_safe_area 512
   @max_person_name 128
   @max_press_value 256
+  @max_file_id 512
   @max_call 2_147_483_647
   @open_outcomes ~w(opened refused cancelled)
   @press_outcomes ~w(accepted refused cancelled)
@@ -1545,10 +1547,11 @@ defmodule Prima.TinctureWire do
   defp shell_args(_verb, args) when args == %{}, do: {:ok, args}
   defp shell_args(verb, _args), do: {:error, "#{verb} takes no arguments"}
 
-  # A file item's id, `<post id>/<stored name>`, keeps the name's spaces
-  # and letters: text, as a press's value is.
+  # A file item's id, `<post id>/<stored name>`, is opaque: a stored name
+  # keeps every character but C0 controls and DEL, so the wire holds it to a
+  # length alone, and the shell's lookup says whether it names a file.
   defp show_args?(%{"file" => file} = args) when map_size(args) == 1,
-    do: press_value?(file)
+    do: is_binary(file) and file != "" and length(String.codepoints(file)) <= @max_file_id
 
   defp show_args?(_args), do: false
 

@@ -801,14 +801,20 @@ defmodule Prima.TinctureWireTest do
       acts = for %{"args" => %{"acts" => acts}} <- sends, act <- acts, do: act["act"]
       assert acts |> Enum.uniq() |> Enum.sort() == ~w(answer change dismiss)
 
-      # A file's id is `<post id>/<stored name>`, and the stored name keeps
-      # its spaces and letters.
-      for %{"verb" => "show", "message" => message} <- vectors()["shell"] do
-        assert message["args"]["file"] =~ ~r{\A[a-z]+_[^/]+/.* .*}u
-        assert message["args"]["file"] =~ ~r/[^\x00-\x7F]/u
-        assert {:ok, %{verb: :show, args: args}} = TinctureWire.decode_shell_message(message)
-        assert args == message["args"]
-      end
+      # A file's id is `<post id>/<stored name>`, opaque to the wire: the
+      # stored name keeps spaces, letters of any script and C1 controls, and
+      # runs to 255 bytes.
+      files =
+        for %{"verb" => "show", "message" => message} <- vectors()["shell"] do
+          assert {:ok, %{verb: :show, args: args}} = TinctureWire.decode_shell_message(message)
+          assert args == message["args"]
+          message["args"]["file"]
+        end
+
+      stored = &(&1 |> String.split("/", parts: 2) |> List.last())
+      assert Enum.any?(files, &(&1 =~ " " and &1 =~ ~r/[^\x00-\x7F]/u))
+      assert Enum.any?(files, &String.contains?(&1, "\u0085"))
+      assert Enum.any?(files, &(byte_size(stored.(&1)) == 255 and String.length(&1) > 256))
 
       refused =
         for %{"why" => why, "message" => %{"verb" => verb}} <- vectors()["shell_invalid"],
@@ -823,8 +829,9 @@ defmodule Prima.TinctureWireTest do
             "a change that sets another field",
             "a change that sets nothing",
             "an answer without its press",
-            "show naming a file whose id breaks its line",
-            "show naming a file past 256 code points"
+            "show naming an empty file id",
+            "show naming a file past 512 code points",
+            "show naming a file by a value that is no string"
           ],
           do: assert(why in refused, why)
 

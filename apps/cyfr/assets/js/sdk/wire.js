@@ -214,9 +214,11 @@ const isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindO
 // carries it.
 export const isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id)
 
-// A file item's id, `<post id>/<stored name>`, keeps the name's spaces and
-// letters: text, as a press's value is.
-export const isFileId = (id) => isPressValue(id)
+// A file item's id, `<post id>/<stored name>`, is opaque: a stored name keeps
+// every character but C0 controls and DEL, so the wire holds it to a length
+// alone, and the shell's lookup says whether it names a file.
+const MAX_FILE_ID = 512
+const isFileId = (id) => typeof id === "string" && id !== "" && [...id].length <= MAX_FILE_ID
 
 // One act on one card: exactly `card` and `act`, with an answer's `press`, a
 // value the card's stream publishes, or a change's `set`, one or more of
