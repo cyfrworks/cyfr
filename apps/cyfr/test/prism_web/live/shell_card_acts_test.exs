@@ -405,6 +405,67 @@ defmodule PrismWeb.ShellCardActsTest do
     end
   end
 
+  describe "a canvas kept live across a change of what its frame was opened on" do
+    # A changed grant revision, a withdrawn grant, and another release of
+    # the version the frame runs, each made after the frame opened, each
+    # answered as the frame's admission answers it: a withdrawn grant asks
+    # for consent, a moved frame is forbidden.
+    @changes [
+      {"rev-board", :revision, "forbidden"},
+      {"gone-board", :withdrawn, "consent_required"},
+      {"moved-board", :release, "forbidden"}
+    ]
+
+    defp change!(ctx, name, :revision),
+      do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}", 2)
+
+    defp change!(ctx, name, :withdrawn) do
+      profile = "prof_" <> String.replace(name, "-", "_")
+
+      assert {:ok, %{status: "revoked"}} =
+               Sanctum.Providers.Profile.handle(ctx, %{
+                 "action" => "revoke",
+                 "profile_id" => profile
+               })
+    end
+
+    defp change!(_ctx, name, :release) do
+      {1, _} =
+        Arca.Repo.update_all(
+          from(e in Arca.Schemas.Entry, where: e.name == ^name),
+          set: [release_digest: "sha256:" <> String.duplicate("f", 64)]
+        )
+    end
+
+    test "is refused at the first entry before its cards' stream is read, and nothing is written",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      made = cards!(user, athanor)
+      before = cards(made)
+      acts = [answer(made, hd(made.ids))]
+
+      for {name, change, reason} <- @changes do
+        canvas!(ctx, user, athanor, name, %{"data" => ["cards.changes"], "acts" => @all_acts})
+        view = shell!(conn)
+        main = canvas(view)
+        handshake!(view, main.id)
+        bind!(main, "daily")
+
+        # Standing, the send reaches the stream, which is not declared yet.
+        assert send!(view, main.id, acts) ==
+                 %{"outcome" => "refused", "reason" => "unavailable", "at" => 0},
+               name
+
+        change!(person(user, athanor), name, change)
+        assert %{state: :live} = canvas(view)
+
+        assert {name, send!(view, main.id, acts)} ==
+                 {name, %{"outcome" => "refused", "reason" => reason, "at" => 0}}
+      end
+
+      assert cards(made) == before
+    end
+  end
+
   describe "a request for card.act" do
     test "from a canvas and from an app is refused, and no prompt is drawn",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do

@@ -164,6 +164,7 @@ defmodule Compendium.FacadeTest do
     tincture_entry: 1,
     tincture_files: 3,
     tincture_frame_policy: 2,
+    tincture_frame_version: 4,
     tincture_grant_revision: 2,
     tincture_head_tags: 3,
     tincture_invokes?: 2,
