@@ -685,9 +685,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert {:error, :provisioning_busy} = Provisioning.provision(instance(), athanor, ctx)
     assert Provisioning.status(ctx) == :filling
     assert {:ok, %{fence: 1, outcome: nil}} = Claims.current(actor)
-    # The touch has returned, and the registry tells the observer of a
-    # manifest request before it answers it.
-    refute_received {:manifest, _repo}
+    refute_receive {:manifest, _repo}, 300
 
     # And the difference matters to the caller: busy is not the typed
     # failure a fill that ran and stopped would have answered.

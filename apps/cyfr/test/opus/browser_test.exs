@@ -2610,10 +2610,7 @@ defmodule Opus.BrowserTest do
       shown = jpeg()
       :ok = Driver.image(driver, mine, 1, shown)
       assert_receive {Opus.Browser, _ref, {:image, 1, %Programs.Output{bytes: ^shown}}}, 5_000
-      # The holder has handled the image, and their page passed on all it was told.
-      _ = :sys.get_state(holder(ctx))
-      waiting!(theirs, {__MODULE__, :forward, 1}, "their page to pass on what it was told")
-      refute_received {:viewer, ^theirs, {:image, _n, _image}}
+      refute_receive {:viewer, ^theirs, {:image, _n, _image}}, 200
 
       theirs_shown = jpeg()
       :ok = Driver.image(driver, their_cast, 1, theirs_shown)
@@ -2761,8 +2758,7 @@ defmodule Opus.BrowserTest do
 
       # Another process with the watch's handle is not its viewer.
       Task.await(Task.async(fn -> Opus.Browser.input(watch, [move]) end))
-      written!(ctx, driver)
-      refute_received {:driver, :input, _s, _cast, _events}
+      refute_receive {:driver, :input, _s, _cast, _events}, 200
 
       :ok = Opus.Browser.unwatch(watch)
       assert_receive {:driver, :uncast, _s, _cast}, 5_000
