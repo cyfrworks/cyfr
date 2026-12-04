@@ -257,6 +257,9 @@ CASES = [
     ("a stage giving CYFR_RELEASE a default of its own",
      {"Dockerfile": SELECTED.replace("AS builder\nRUN true\n", "AS builder\nARG CYFR_RELEASE=cyfr_enterprise\nRUN true\n")}, {}, {},
      [("Dockerfile", LABEL_SELECTOR)]),
+    ("a second default on an ARG's continuation line",
+     {"Dockerfile": SELECTED.replace(SELECTOR_ARG, SELECTOR_ARG + "ARG BUILD_NOTE=x \\\n    CYFR_RELEASE=cyfr_enterprise\n")}, {}, {},
+     [("Dockerfile", LABEL_SELECTOR)]),
     ("the stages reading CYFR_RELEASE by a bare ARG",
      {"Dockerfile": SELECTED.replace("AS builder\nRUN true\n", "AS builder\nARG CYFR_RELEASE\nRUN true\n")
                     .replace('source=\"s\"\n', 'source=\"s\"\nARG CYFR_RELEASE\n')}, {}, {}, []),
