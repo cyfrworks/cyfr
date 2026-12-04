@@ -1070,11 +1070,14 @@ PY
 
 # elixir_shards WORKFLOW: the test job's matrix is shards 1 to N alone,
 # where N is the count its Run tests step names, so the shards are the
-# whole split; and the dev compile runs on one shard the matrix has.
+# whole split; and the dev target compiles in one job, a job of its own
+# beside the shards, with no condition or matrix on it or its step, so
+# every run compiles it once and no shard runs longer for it.
 elixir_shards() {
   python3 -I - "$1" <<'PY'
 import re, sys, yaml
-job = yaml.safe_load(open(sys.argv[1]))["jobs"]["test"]
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+job = jobs["test"]
 matrix = job["strategy"]["matrix"]
 run = next(s["run"] for s in job["steps"] if s.get("name") == "Run tests")
 counts = re.findall(r'--shard "\$\{\{ matrix\.shard \}\}/([1-9][0-9]*)"', run)
@@ -1084,16 +1087,22 @@ elif matrix.get("shard") != list(range(1, int(counts[0]) + 1)):
     print(f"the shards are {matrix.get('shard')}, not 1 to {counts[0]}")
 if sorted(matrix) != ["shard"]:
     print(f"the matrix has {sorted(matrix)}, not shard alone")
-dev = next(s for s in job["steps"] if s.get("name") == "Compile the dev target with warnings as errors")
-cond = str(dev.get("if", "")).strip()
-m = re.fullmatch(r"\$\{\{(.*)\}\}", cond, re.S)
-cond = (m.group(1) if m else cond).strip()
-m = re.fullmatch(r"matrix\.shard == ([1-9][0-9]*)", cond)
-if m is None or int(m[1]) not in matrix.get("shard", []):
-    print(f"the dev compile runs under {cond or 'no condition'!r}, not on one shard")
+dev = [(name, j, s) for name, j in jobs.items() for s in j.get("steps", [])
+       if s.get("name") == "Compile the dev target with warnings as errors"]
+if len(dev) != 1:
+    print(f"the dev compile is in {len(dev)} steps ({', '.join(n for n, _, _ in dev)}), not one")
+else:
+    name, j, step = dev[0]
+    for what, where in ((f"its job {name}", j), ("its step", step)):
+        if "if" in where:
+            print(f"the dev compile runs under a condition on {what}: {where['if']!r}")
+    if "strategy" in j:
+        print(f"the dev compile's job {name} has a matrix")
+    if (step.get("env") or {}).get("MIX_ENV") != "dev" or step.get("run") != "mix compile --force --warnings-as-errors":
+        print("the dev compile is not a forced compile of MIX_ENV dev with warnings as errors")
 PY
 }
-label="test.yml: the Elixir shards are the whole split, and the dev compile runs on one shard"
+label="test.yml: the Elixir shards are the whole split, and the dev target compiles once in a job of its own"
 elixir_shards "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
@@ -1107,8 +1116,12 @@ done <<'CASES'
 a dropped shard|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3]|the shards are [1, 2, 3], not 1 to 4
 another count|--shard "${{ matrix.shard }}/4"|--shard "${{ matrix.shard }}/5"|the shards are [1, 2, 3, 4], not 1 to 5
 a second axis|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3, 4]\n        db: [sqlite, postgres]|the matrix has ['db', 'shard'], not shard alone
-the dev compile on every shard|with warnings as errors\n        if: matrix.shard == 1\n|with warnings as errors\n|the dev compile runs under 'no condition', not on one shard
-the dev compile on a shard the matrix lacks|with warnings as errors\n        if: matrix.shard == 1\n|with warnings as errors\n        if: matrix.shard == 5\n|the dev compile runs under 'matrix.shard == 5', not on one shard
+a dropped dev compile|      - name: Compile the dev target with warnings as errors\n        env:\n          MIX_ENV: dev\n        run: mix compile --force --warnings-as-errors\n|\n|the dev compile is in 0 steps (), not one
+the dev compile on one shard|      # target in the builds-and-dev job.\n|      # target in the builds-and-dev job.\n      - name: Compile the dev target with warnings as errors\n        if: matrix.shard == 1\n        env:\n          MIX_ENV: dev\n        run: mix compile --force --warnings-as-errors\n|the dev compile is in 2 steps (test, builds-and-dev), not one
+a condition on the dev compile's job|    name: The Go builder's real builds and the dev compile\n|    name: The Go builder's real builds and the dev compile\n    if: github.event_name == 'push'\n|the dev compile runs under a condition on its job builds-and-dev: "github.event_name == 'push'"
+a condition on the dev compile|      - name: Compile the dev target with warnings as errors\n|      - name: Compile the dev target with warnings as errors\n        if: false\n|the dev compile runs under a condition on its step: False
+a matrix on the dev compile's job|    name: The Go builder's real builds and the dev compile\n|    name: The Go builder's real builds and the dev compile\n    strategy:\n      matrix:\n        n: [1, 2]\n|the dev compile's job builds-and-dev has a matrix
+the dev compile of another target|          MIX_ENV: dev\n|          MIX_ENV: test\n|the dev compile is not a forced compile of MIX_ENV dev with warnings as errors
 CASES
 
 # database_services WORKFLOW: no job starts a PostgreSQL service; CYFR's

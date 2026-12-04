@@ -12,7 +12,9 @@
 #     every module's wall time, slowest first
 #   elixir scripts/test-timings.exs weights DIR
 #     one `<seconds>\t<path>` line per test file, the sum of its modules'
-#     walls with one decimal, sorted by path
+#     walls less its `included` tests' times (a test the run let in past
+#     the suite's exclusions, which a pull request's run skips) with one
+#     decimal, sorted by path
 #
 # Exits 1 on an empty, missing (partition 1..N under `--expect N`) or
 # malformed file: ExUnit runs a formatter it cannot load as none at all,
@@ -80,9 +82,10 @@ defmodule TestTimings do
 
   defp parse(path, {line, number}) do
     case String.split(line, "\t") do
-      ["test", file, at, module, mode, state, usec] when mode in ~w(async sync) ->
+      ["test", file, at, module, mode, state, usec, inclusion]
+      when mode in ~w(async sync) and inclusion in ~w(included -) ->
         {:test, file, integer!(path, number, at), module, mode, state,
-         integer!(path, number, usec)}
+         integer!(path, number, usec), inclusion}
 
       ["module", file, module, mode, usec] when mode in ~w(async sync) ->
         {:module, file, module, mode, integer!(path, number, usec)}
@@ -133,7 +136,7 @@ defmodule TestTimings do
     )
 
     tests =
-      for {:test, file, line, module, mode, state, usec} <- rows,
+      for {:test, file, line, module, mode, state, usec, _inclusion} <- rows,
           do: {file, line, module, mode, state, usec}
 
     sync = tests |> Enum.filter(&(elem(&1, 3) == "sync")) |> Enum.map(&elem(&1, 5)) |> Enum.sum()
@@ -176,11 +179,19 @@ defmodule TestTimings do
 
     walls =
       Enum.reduce(rows, %{}, fn
-        {:module, file, _module, _mode, usec}, acc -> Map.update(acc, file, usec, &(&1 + usec))
-        _other, acc -> acc
+        {:module, file, _module, _mode, usec}, acc ->
+          Map.update(acc, file, usec, &(&1 + usec))
+
+        {:test, file, _line, _module, _mode, _state, usec, "included"}, acc ->
+          Map.update(acc, file, -usec, &(&1 - usec))
+
+        _other, acc ->
+          acc
       end)
 
-    if walls == %{}, do: fail("no module rows in #{dir}")
+    unless Enum.any?(rows, &match?({:module, _file, _module, _mode, _usec}, &1)),
+      do: fail("no module rows in #{dir}")
+
     for {file, usec} <- Enum.sort(walls), do: IO.puts("#{seconds(usec)}\t#{file}")
   end
 end
