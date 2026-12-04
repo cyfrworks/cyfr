@@ -154,9 +154,9 @@ defmodule Prima.TinctureWire do
     * `failed` — the page failed: `args.stage`, `load` or `runtime`
       (`stages/0`);
     * `show` — show a file of a card of the thread the canvas draws:
-      `args.file`, the file item's id, `<post id>/<stored name>`, text of
-      1 to #{@max_press_value} code points with no control character, and
-      nothing else. It is answered nothing;
+      `args.file`, the file item's id, `<post id>/<stored name>`, text
+      held to a press's value's bound (`press_value?/1`), and nothing else.
+      It is answered nothing;
     * `card` — act on cards of the thread the canvas draws: `args.acts`, a
       list of one or more entries, each one act on one card, no card named
       twice, and `args.call`, the number its answer, `card`
