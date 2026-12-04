@@ -90,6 +90,10 @@ defmodule Cyfr.Providers.Files do
             Prima.Provider.Stream.delivery_fields(),
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(shape()),
+        reads:
+          "reads the list of your recent files and of the offers of files made to you: each " <>
+            "file's name and type and when it changed, each offer's first file's name and type, " <>
+            "when it was made and who made it, never what a file holds",
         key: "id",
         removal: "removed",
         reread: ["removed"],

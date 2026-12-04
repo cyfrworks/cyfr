@@ -104,6 +104,9 @@ defmodule Cyfr.Providers.Attention do
         bind: :holder,
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(shape()),
+        reads:
+          "reads what waits for you: each item's label, since when, where it leads and how it " <>
+            "stopped waiting",
         refresh: {__MODULE__, :waiting},
         key: "id",
         removal: "removed",

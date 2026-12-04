@@ -1193,8 +1193,8 @@ defmodule Sanctum.Consent.BlobBuilder do
   # declaration the shape digest binds (`Prima.Manifest.Tincture`); none
   # for a manifest that declares none. Never narrowed. A desktop's frame
   # row says `placement` `canvas`, the preview's word for a frame that is
-  # the person's page, its streams rows are its data and feeds, and its
-  # controls are one row.
+  # the person's page, its streams rows are its data and feeds, its
+  # controls are one row, and the acts on a card it sends are one more.
   defp tincture_rows(node_key, manifest) do
     if Tincture.declared?(manifest) do
       case Tincture.from_manifest(manifest) do
@@ -1220,7 +1220,9 @@ defmodule Sanctum.Consent.BlobBuilder do
 
     [row("frame", node_key, frame, false)] ++
       Enum.map(canonical["streams"], &row("streams", node_key, &1, false)) ++
-      actions ++ controls_rows(node_key, canonical["canvas"])
+      actions ++
+      controls_rows(node_key, canonical["canvas"]) ++
+      card_acts_rows(node_key, canonical["canvas"])
   end
 
   # A desktop's controls, in the order of their ids, each as the person
@@ -1238,6 +1240,14 @@ defmodule Sanctum.Consent.BlobBuilder do
   end
 
   defp controls_rows(_node_key, _desktop), do: []
+
+  # The acts on a card a canvas sends, as the canonical declaration holds
+  # them, sorted; none for a canvas that declares none, whose canonical
+  # declaration carries no `acts`, so its preview stays what it was.
+  defp card_acts_rows(node_key, %{"acts" => [_ | _] = acts}),
+    do: [row("card_acts", node_key, %{"acts" => acts}, false)]
+
+  defp card_acts_rows(_node_key, _desktop), do: []
 
   defp put_pick(shown, nil), do: shown
   defp put_pick(shown, pick), do: Map.put(shown, "pick", Map.take(pick, ~w(stream subject field)))

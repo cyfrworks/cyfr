@@ -1018,6 +1018,18 @@ defmodule Compendium.CanvasTest do
   end
 
   describe "catalog" do
+    test "every stream a canvas may read says what it reads, in one line", %{ctx: ctx} do
+      assert {:ok, %{streams: [_ | _] = streams}} = Canvas.catalog(ctx)
+
+      for %{name: name} <- streams do
+        assert {:ok, %Prima.Provider.Stream{reads: reads}} =
+                 Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name)
+
+        assert is_binary(reads) and String.trim(reads) != "", name
+        refute String.contains?(reads, ["\n", "\r"]), name
+      end
+    end
+
     test "is every stream that declares a shape, by name, and no value",
          %{ctx: ctx} do
       shaped =
