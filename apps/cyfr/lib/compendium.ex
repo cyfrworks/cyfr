@@ -234,8 +234,8 @@ defmodule Compendium do
   another release, a version no longer installed or another grant
   revision; `consent_required` while the tincture holds no grant that
   covers the version; `unavailable` when either cannot be read. The one
-  comparison a frame's admission and the shell's dispatcher of a canvas's
-  acts make.
+  comparison a frame's admission and the check of a canvas's acts
+  (`desktop_card/4`) make.
   """
   @spec tincture_frame_version(Context.t(), map(), String.t(), non_neg_integer()) ::
           {:ok, map()} | {:error, Prima.Refusal.t()}
@@ -332,13 +332,17 @@ defmodule Compendium do
 
   @doc """
   A canvas's send of acts on cards held to what its frame may send: its
-  thread, its declared acts, the cards and choices its thread's stream
+  thread, its credential's standing on the release and grant in
+  `standing`, its declared acts, the cards and choices its thread's stream
   publishes now and each act's fields, or the refusal
-  (`Compendium.Desktop.card/3`). Nothing is run.
+  (`Compendium.Desktop.card/4`). Nothing is run.
   """
-  @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()]) ::
+  @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()], %{
+          version_digest: String.t(),
+          grant_revision: non_neg_integer()
+        }) ::
           {:ok, [map()]} | {:error, term()}
-  defdelegate desktop_card(ctx, desktop, acts), to: Compendium.Desktop, as: :card
+  defdelegate desktop_card(ctx, desktop, acts, standing), to: Compendium.Desktop, as: :card
 
   @doc """
   What a frame's request asks the person for, a grant of an installed

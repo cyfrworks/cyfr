@@ -159,9 +159,10 @@ defmodule PrismWeb.ShellLive do
   page with Prism's own sentence naming a widget the version declares
   (`Cyfr.Bus.AquaAsk`); `card` runs the canvas's acts on cards as
   `card.act` through the gate as the person, once the Compendium has held
-  them to the frame's thread, the version's declared acts, the cards and
-  choices the thread's stream publishes now and each act's fields
-  (`Compendium.desktop_card/3`), and is answered `card` with its outcome
+  them to the frame's thread, its credential's standing on the release and
+  grant, the version's declared acts, the cards and choices the thread's
+  stream publishes now and each act's fields
+  (`Compendium.desktop_card/4`), and is answered `card` with its outcome
   and the index of an entry refused; and `settings` opens one of the Dashboard's pages
   for the person's UI mode (`PrismWeb.Nav`) as the overlay over the
   desktop: the view pushes `navigate` to its own hook (`ShellPage`, on
@@ -1322,12 +1323,11 @@ defmodule PrismWeb.ShellLive do
   # ---- a canvas's acts on cards -------------------------------------------------
 
   # A send of acts on cards from the canvas shown live, with no input of
-  # the person's. Its credential must still stand on the release and the
-  # grant it was minted under, compared as a frame's admission compares
-  # them (`Compendium.tincture_frame_version/4`), so a canvas kept live
-  # across a changed grant or release acts on nothing under the old one.
-  # Then the Compendium holds the list to the frame's thread,
-  # the acts the served version declares, the cards and choices the
+  # the person's. The Compendium holds the list to the frame's thread,
+  # then to its credential still standing on the release and the grant it
+  # was minted under, compared as a frame's admission compares them, so a
+  # canvas kept live across a changed grant or release acts on nothing
+  # under the old one, then to the acts the served version declares, the cards and choices the
   # thread's stream publishes now and each act's fields, the same for
   # every canvas. Then it runs as `card.act` through the gate as the
   # person, under the context that carries the frame's thread and the
@@ -1338,9 +1338,7 @@ defmodule PrismWeb.ShellLive do
     outcome =
       with {:ok, binding} <- binding(socket.assigns.context, frame),
            ctx = bound(socket.assigns.context, binding),
-           %{reference: ref, version_digest: digest, grant_revision: revision} = binding,
-           {:ok, _manifest} <- Compendium.tincture_frame_version(ctx, ref, digest, revision),
-           {:ok, acts} <- Compendium.desktop_card(ctx, frame.desktop, acts),
+           {:ok, acts} <- Compendium.desktop_card(ctx, frame.desktop, acts, binding),
            {:ok, _sent} <- call_tool(ctx, "card/act", %{"acts" => acts}) do
         Prima.TinctureWire.card_answer(call, "accepted")
       else

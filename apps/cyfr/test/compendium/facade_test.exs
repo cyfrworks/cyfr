@@ -108,7 +108,7 @@ defmodule Compendium.FacadeTest do
     complete_registry: 2,
     copy_scroll: 3,
     crew_grant_row: 1,
-    desktop_card: 3,
+    desktop_card: 4,
     desktop_control: 4,
     desktop_prefs: 3,
     desktop_request: 3,

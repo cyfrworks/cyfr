@@ -246,19 +246,28 @@ defmodule Compendium.Desktop do
   @doc """
   `acts`, a canvas's send, held to what the frame of `ctx` may send:
   `{:ok, acts}` to run as `card.act` under `ctx`, or the refusal, nothing
-  run. `{:invalid_argument, sentence}` for a frame bound to no thread; a
-  refusal of the cards' stream as its open or its read answers it;
+  run. `{:invalid_argument, sentence}` for a frame bound to no thread;
+  then the refusal of a credential no longer standing on the release
+  digest and grant revision of `standing`, which it was minted under
+  (`Compendium.tincture_frame_version/4`); a refusal of the cards' stream
+  as its open or its read answers it;
   `{:entry, index, {:invalid_argument, sentence}}` for the first entry
   whose act `desktop` does not declare, then whose card or press the
   stream does not publish now, then whose `set` the card grammar refuses.
   """
-  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()]) ::
+  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], %{
+          version_digest: String.t(),
+          grant_revision: non_neg_integer()
+        }) ::
           {:ok, [map()]} | {:error, term()}
-  def card(%Context{frame_thread: thread} = ctx, desktop, acts)
+  def card(%Context{frame_thread: thread} = ctx, desktop, acts, standing)
       when is_binary(thread) and is_list(acts) do
+    %{version_digest: digest, grant_revision: revision} = standing
     declared = if desktop, do: desktop.acts, else: []
 
-    with :ok <- each_entry(acts, &act_declared(declared, &1)),
+    with {:ok, _manifest} <-
+           Compendium.tincture_frame_version(ctx, ctx.frame_ref, digest, revision),
+         :ok <- each_entry(acts, &act_declared(declared, &1)),
          {:ok, items} <- state(ctx, Tincture.cards_stream(), nil),
          cards = for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item}),
          :ok <- each_entry(acts, &card_published(cards, &1)),
@@ -267,7 +276,7 @@ defmodule Compendium.Desktop do
     end
   end
 
-  def card(%Context{}, _desktop, _acts),
+  def card(%Context{}, _desktop, _acts, _standing),
     do: {:error, {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
 
   defp each_entry(acts, check) do

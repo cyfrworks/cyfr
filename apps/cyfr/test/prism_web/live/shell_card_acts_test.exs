@@ -363,12 +363,16 @@ defmodule PrismWeb.ShellCardActsTest do
                  send!(view, main.id, acts),
                name
 
+        ctx = assigns(view).context
+        {:ok, binding} = Sanctum.TinctureAuth.frame_binding(ctx, main.credential_id)
+
         assert {:error,
                 {:entry, ^at, {:invalid_argument, "This canvas does not declare the act " <> _}}} =
                  Compendium.desktop_card(
-                   %{assigns(view).context | frame_thread: "daily"},
+                   %{ctx | frame_thread: "daily", frame_ref: binding.reference},
                    main.desktop,
-                   acts
+                   acts,
+                   binding
                  ),
                name
       end
@@ -429,10 +433,15 @@ defmodule PrismWeb.ShellCardActsTest do
                })
     end
 
-    defp change!(_ctx, name, :release) do
+    # The one entry `lay!/3` installed, by its whole installed-version key.
+    defp change!(ctx, name, :release) do
       {1, _} =
         Arca.Repo.update_all(
-          from(e in Arca.Schemas.Entry, where: e.name == ^name),
+          from(e in Arca.Schemas.Entry,
+            where:
+              e.athanor_id == ^ctx.athanor_id and e.publisher == "local" and e.kind == "t" and
+                e.name == ^name and e.version == "1.0.0"
+          ),
           set: [release_digest: "sha256:" <> String.duplicate("f", 64)]
         )
     end
@@ -465,6 +474,33 @@ defmodule PrismWeb.ShellCardActsTest do
 
         assert cards(made) == before
       end
+    end
+
+    test "is answered invalid_argument at the first entry while bound to no thread, before and after its grant is withdrawn: the binding is checked first",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      made = cards!(user, athanor)
+      before = cards(made)
+      acts = [answer(made, hd(made.ids))]
+
+      canvas!(ctx, user, athanor, "loose-board", %{
+        "data" => ["cards.changes"],
+        "acts" => @all_acts
+      })
+
+      view = shell!(conn)
+      main = canvas(view)
+      handshake!(view, main.id)
+
+      assert send!(view, main.id, acts) ==
+               %{"outcome" => "refused", "reason" => "invalid_argument", "at" => 0}
+
+      change!(person(user, athanor), "loose-board", :withdrawn)
+      assert %{state: :live} = canvas(view)
+
+      assert send!(view, main.id, acts) ==
+               %{"outcome" => "refused", "reason" => "invalid_argument", "at" => 0}
+
+      assert cards(made) == before
     end
   end
 
