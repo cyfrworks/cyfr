@@ -161,7 +161,31 @@ var stopOrder = []string{"caddy", "tailscale", "cyfr", "locus", "locus-guard"}
 
 // managedRepositories are the repositories the release's manifest carries a
 // digest for, normalized as Docker normalizes a reference.
-var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
+var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrEnterprise, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
+
+// cyfrRepository is the repository a machine's cyfr lines run: the
+// enterprise image on a hosting machine (.env's CYFR_ENTERPRISE=on), the
+// ordinary image otherwise.
+func cyfrRepository(enterprise bool) string {
+	if enterprise {
+		return release.RepoCyfrEnterprise
+	}
+	return release.RepoCyfr
+}
+
+// enterpriseMachine reads whether the .env at path makes this a hosting
+// machine (release.Enterprise); a .env that is not there is an ordinary
+// machine's, and a value the setting does not take refuses.
+func enterpriseMachine(path string) (bool, error) {
+	if !fileExists(path) {
+		return false, nil
+	}
+	values, err := access.ReadEnvValues(path)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w; nothing was changed", path, engineFailure(err))
+	}
+	return release.Enterprise(values)
+}
 
 var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -278,7 +302,11 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if err := u.fetchManifest(); err != nil {
 		return err
 	}
-	plan, err := planCompose("docker-compose.yml", u.manifest, u.version)
+	enterprise, err := enterpriseMachine(".env")
+	if err != nil {
+		return err
+	}
+	plan, err := planCompose("docker-compose.yml", u.manifest, u.version, enterprise)
 	if err != nil {
 		return err
 	}
@@ -1053,11 +1081,14 @@ type composePlan struct {
 	// repository as written once (pinRelease).
 	release []byte
 	pulls   []string
+	// enterprise is a hosting machine's: its cyfr lines run the enterprise
+	// image (cyfrRepository).
+	enterprise bool
 }
 
 // planCompose reads the person's compose file and refuses one that lacks
 // the bundled stack (stackLacks) before any docker call.
-func planCompose(path string, m *release.Manifest, ver string) (*composePlan, error) {
+func planCompose(path string, m *release.Manifest, ver string, enterprise bool) (*composePlan, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cyfr update could not read %s (%v); nothing was changed. Run 'cyfr init --force' to regenerate it (.env is kept)", path, err)
@@ -1076,8 +1107,8 @@ func planCompose(path string, m *release.Manifest, ver string) (*composePlan, er
 	if lacks := stackLacks(services); len(lacks) > 0 {
 		return nil, fmt.Errorf("docker-compose.yml lacks the bundled stack's %s, so this project predates the stack; nothing was changed.\nRun 'cyfr init --force' to regenerate docker-compose.yml (.env is kept), then 'cyfr update' again.", strings.Join(lacks, " and "))
 	}
-	plan := &composePlan{path: path, original: data}
-	plan.managed, plan.overrides, _ = imageLines(services, m, ver)
+	plan := &composePlan{path: path, original: data, enterprise: enterprise}
+	plan.managed, plan.overrides, _ = imageLines(services, m, ver, enterprise)
 	return plan, nil
 }
 
@@ -1085,8 +1116,11 @@ func planCompose(path string, m *release.Manifest, ver string) (*composePlan, er
 // value the release pins it to, cyfr and cyfr-locus at the version and the
 // manifest's digest, the bundled Caddy and Tailscale at their own tags and
 // the digest; every other line an override; and the managed images to
-// pull, each repository as written once, by the manifest's digest.
-func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, overrides []imageLine, pulls []string) {
+// pull, each repository once, by the manifest's digest. A line naming the
+// ordinary or the enterprise cyfr image is pinned to the one the machine
+// runs (cyfrRepository), so a hosting machine's cyfr and link services run
+// the enterprise image and an ordinary machine's the ordinary one.
+func imageLines(services *yaml.Node, m *release.Manifest, ver string, enterprise bool) (managed, overrides []imageLine, pulls []string) {
 	for i := 0; i+1 < len(services.Content); i += 2 {
 		name, svc := services.Content[i].Value, services.Content[i+1]
 		node := serviceImage(svc, 0)
@@ -1104,7 +1138,11 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, 
 			overrides = append(overrides, line)
 			continue
 		}
-		want, _ := m.Digest(repo)
+		pinned := line.repository
+		if repo == release.RepoCyfr || repo == release.RepoCyfrEnterprise {
+			pinned = cyfrRepository(enterprise)
+		}
+		want, _ := m.Digest(normalizeRepository(pinned))
 		switch repo {
 		case release.RepoCaddy, release.RepoTailscale:
 			line.replacement = line.repository
@@ -1113,10 +1151,10 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, 
 			}
 			line.replacement += "@" + want
 		default:
-			line.replacement = line.repository + ":" + ver + "@" + want
+			line.replacement = pinned + ":" + ver + "@" + want
 		}
 		managed = append(managed, line)
-		if pull := line.repository + "@" + want; !slices.Contains(pulls, pull) {
+		if pull := pinned + "@" + want; !slices.Contains(pulls, pull) {
 			pulls = append(pulls, pull)
 		}
 	}
@@ -1126,7 +1164,7 @@ func imageLines(services *yaml.Node, m *release.Manifest, ver string) (managed, 
 // pinRelease answers the release's docker-compose.yml with every managed
 // image line rewritten in place to the value imageLines pins it to, every
 // other byte as the release ships it, and the images to pull.
-func pinRelease(data []byte, m *release.Manifest, ver string) ([]byte, []string, error) {
+func pinRelease(data []byte, m *release.Manifest, ver string, enterprise bool) ([]byte, []string, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, nil, err
@@ -1138,7 +1176,7 @@ func pinRelease(data []byte, m *release.Manifest, ver string) ([]byte, []string,
 	if services == nil || services.Kind != yaml.MappingNode {
 		return nil, nil, errors.New("it has no services")
 	}
-	managed, _, pulls := imageLines(services, m, ver)
+	managed, _, pulls := imageLines(services, m, ver, enterprise)
 	type edit struct {
 		start, end int
 		text       string
@@ -1197,7 +1235,7 @@ func (p *composePlan) homeRelease() string {
 func sharedRelease(images iter.Seq2[string, string]) string {
 	found := ""
 	for repository, tag := range images {
-		if normalizeRepository(repository) != release.RepoCyfr {
+		if repo := normalizeRepository(repository); repo != release.RepoCyfr && repo != release.RepoCyfrEnterprise {
 			continue
 		}
 		if !release.IsVersion(tag) || found != "" && tag != found {
@@ -2000,7 +2038,7 @@ func (u *updater) fetchScaffold() error {
 	if !ok {
 		return fmt.Errorf("Release %s's scaffold carries no docker-compose.yml; the running stack was not touched, and %s", u.version, u.composeAsRead())
 	}
-	pinned, pulls, err := pinRelease(compose, u.manifest, u.version)
+	pinned, pulls, err := pinRelease(compose, u.manifest, u.version, u.compose.enterprise)
 	if err != nil {
 		return fmt.Errorf("Release %s's docker-compose.yml could not be pinned to its manifest (%v); the running stack was not touched, and %s", u.version, err, u.composeAsRead())
 	}

@@ -1135,9 +1135,42 @@ says what each loss costs.
 The hosting application runs many CYFRs in one server, each with a database
 file, a storage root and secrets of its own. It is Fair Source
 (FSL-1.1-Apache-2.0, `apps/enterprise/`) and ships only in the
-`cyfr_enterprise` release, which an operator builds from the full source
-tree (`MIX_ENV=prod mix release cyfr_enterprise`); the ordinary release and
-the public images carry none of it.
+`cyfr_enterprise` release. Each release publishes two images of CYFR's
+server, scanned and signed alike, each named by its digest in the
+release's signed `release.json`:
+
+| image | what it runs |
+|---|---|
+| `ghcr.io/cyfrworks/cyfr` | the open-source core (Apache-2.0): one CYFR on a machine. It, the `cyfr` release and the scaffold carry nothing of `apps/enterprise` |
+| `ghcr.io/cyfrworks/cyfr-enterprise` | the core with the hosting application, labelled `Apache-2.0 AND FSL-1.1-Apache-2.0`: many CYFRs on a hosting machine. Its `bin/cyfr` is the `cyfr_enterprise` release's |
+
+A hosting machine is set up in a new folder; a CYFR that exists does not
+become one in place:
+
+```bash
+mkdir my-hosting && cd my-hosting
+cyfr init --enterprise
+cyfr up
+```
+
+`cyfr init --enterprise` writes `CYFR_ENTERPRISE=on` into `.env`, and
+`cyfr init` and `cyfr update` pin the `cyfr` and `link` services of
+`docker-compose.yml` to the enterprise image by its digest in the verified
+`release.json`. `.env` holds the machine's keys (`CYFR_SECRET_KEY_BASE`
+and the Locus keys) and none of one CYFR's: no keyring, instance id, setup
+token or tunnel key, which `create` makes for each CYFR. The machine has no
+browser address of its own and no link: `CYFR_BROWSER=proxy` with
+`CYFR_HOST=localhost` and no `CYFR_PUBLIC_URL`, `CYFR_LINK=off`, and the
+proxy listener published at `CYFR_PROXY_PUBLISH=127.0.0.1:4001`, trusting
+one proxy in front (`CYFR_TRUSTED_PROXY_HOPS=1`). Your own proxy stands in
+front of that listener, serves each CYFR's address with its certificate,
+and passes on, as under [your own proxy](#how-cyfr-is-reached), the
+client's `Host`, which chooses the CYFR, and `X-Forwarded-For` with the
+client's address as the one trusted hop. No operator command is reached
+through the proxy listener: the commands below run inside the `cyfr`
+container. `cyfr init` ends with no setup link, naming the `create`
+command that makes the first CYFR, whose answer is that CYFR's setup
+link; `cyfr up` prints none.
 
 Under the release's `CYFR_DATA_PATH`, each CYFR lies in `cyfrs/<id>/`:
 `cyfr.db`, `storage/` (or, with `CYFR_STORAGE=s3`, the bucket's prefix
@@ -1152,11 +1185,11 @@ The operator's commands run in the running release, each acting on one
 CYFR and leaving the others serving:
 
 ```bash
-bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}))'
-bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.setup_link("<id>"))'
-bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.open("<id>"))'
-bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.close("<id>"))'
-bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
+docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}))'
+docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.setup_link("<id>"))'
+docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.open("<id>"))'
+docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.close("<id>"))'
+docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
 ```
 
 - `create` answers the new CYFR's id and its setup link
@@ -1186,7 +1219,7 @@ bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
   operator asks again.
 
 **Seeing and clearing a CYFR that failed.**
-`bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`
+`docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`
 lists every CYFR with its state and, while one is being made or removed,
 its `operation`. A CYFR whose database or description a start's
 recovery found broken is `failed` and answers no request; the log line
@@ -1208,7 +1241,7 @@ Commands marked with `[i]` support interactive selection when run without argume
 
 | Command | Description |
 |---------|-------------|
-| `cyfr init` | Set up a new CYFR in this directory, at a terminal, reached from this machine and asking nothing about how it is reached — on Ubuntu 26.04 LTS at a terminal first installs the Docker, Docker service and `docker` group membership the machine lacks, after showing the commands and asking, through one `sudo`; on a machine with no desktop asks, before it writes anything, whether its screen shows CYFR, and installs what `cyfr screen on` installs once `.env` is written; then downloads `docker-compose.yml` + `Caddyfile`, writes `.env` with the stack's keys and the setup token minted into it, creates dirs, pulls the images (`--no-pull`) and ends on where CYFR is reached and the next step: `cyfr up`, then the setup link (with the ssh command on a machine with no display); `--no-interactive` asks nothing; declining the Docker install changes nothing and exits 0; in an existing project it adds only the keys `.env` lacks, naming them (`--force` re-fetches the deploy files; never replaces `.env`) |
+| `cyfr init` | Set up a new CYFR in this directory, at a terminal, reached from this machine and asking nothing about how it is reached — on Ubuntu 26.04 LTS at a terminal first installs the Docker, Docker service and `docker` group membership the machine lacks, after showing the commands and asking, through one `sudo`; on a machine with no desktop asks, before it writes anything, whether its screen shows CYFR, and installs what `cyfr screen on` installs once `.env` is written; then downloads `docker-compose.yml` + `Caddyfile`, writes `.env` with the stack's keys and the setup token minted into it, creates dirs, pulls the images (`--no-pull`) and ends on where CYFR is reached and the next step: `cyfr up`, then the setup link (with the ssh command on a machine with no display); `--no-interactive` asks nothing; declining the Docker install changes nothing and exits 0; in an existing project it adds only the keys `.env` lacks, naming them (`--force` re-fetches the deploy files; never replaces `.env`); `--enterprise`, in a new folder, sets up a hosting machine instead, its `cyfr` and `link` services on the enterprise image (see [Hosting many CYFRs](#hosting-many-cyfrs)) |
 | `cyfr screen on` | Show CYFR on this machine's own screen at power-on, with no desktop, on Ubuntu 26.04 LTS on amd64 or arm64: shows the commands, asks, and runs them through one `sudo`; run it again to rewrite what shows it |
 | `cyfr screen off` | Give this machine's screen back to its login prompt, leaving the packages and the CYFR app |
 | `cyfr setup` | Open the CYFR app with the current directory suggested for setting CYFR up on this computer, a running app shown as it is; refuses without the app installed or, on Linux, without a display, naming `cyfr init` |
@@ -1328,7 +1361,7 @@ Each part of CYFR has one name, and the name is its directory, its binary or ima
 | Prism | the screen: the console | `apps/cyfr/lib/prism`, `apps/cyfr/lib/prism_web` | the `cyfr` release | — | — | — | — | `[Prism…]` |
 | Codex | the CLI | `apps/codex` | the `cyfr` binary | — | — | — | — | — |
 | Locus | where untrusted things run: the roles runtime (WASM), builds and programs, under the keeper `cyfr-locus` | `apps/locus` | the keeper binary `cyfr-locus`, which runs every role, image `cyfr-locus` | `locus`, `locus-guard` | `LOCUS_RUNTIME_`, `LOCUS_BUILDS_`, `LOCUS_BACKENDS_`, `LOCUS_LOG_`, `KEEPER_`, `RUNTIME_`, `CYFR_LOCUS_RUNTIME_`, `CYFR_LOCUS_BUILDS_`, `CYFR_LOCUS_BACKENDS_` | `cyfr-locus/v1`, with its `runtime`, `builds` and `backends` services, each under a key of its own | — | `[Locus…]`, `[cyfr-locus]` |
-| Enterprise | the hosting application, source available (Fair Source, FSL-1.1-Apache-2.0): many CYFRs in one BEAM, each in a file and folders of its own, listed in the host's index, opened on a request or a due time and closed when idle | `apps/enterprise` | the `cyfr_enterprise` release | — | — | — | — | `[Enterprise…]` |
+| Enterprise | the hosting application, source available (Fair Source, FSL-1.1-Apache-2.0): many CYFRs in one BEAM, each in a file and folders of its own, listed in the host's index, opened on a request or a due time and closed when idle | `apps/enterprise` | the `cyfr_enterprise` release, image `cyfr-enterprise` | — | — | — | — | `[Enterprise…]` |
 | provider | the implementation of a tool's operations, `<Name>.Provider` or `<Name>.Providers.<Tool>`; its service label is its part's name | — | — | — | — | — | — | — |
 | facade | a part's own module, the one entry the parts above it call | — | — | — | — | — | — | — |
 | port | one of four behaviours a lower part declares and a higher one implements, installed at boot | — | — | — | — | — | — | — |

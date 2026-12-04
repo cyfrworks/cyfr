@@ -160,7 +160,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
-| Which CYFR a route reaches (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
+| Which CYFR a route reaches, and whether the machine is ready to serve one (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
 
 Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
 
@@ -261,6 +261,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ### 6.9 Backup, runtime and budgets
 
+- A machine is ordinary or hosting, as its `.env`'s `CYFR_ENTERPRISE` says, chosen when it is set up: an ordinary one runs the `cyfr` image, which carries nothing of `enterprise`, and one CYFR; a hosting one runs the `cyfr-enterprise` image and many, behind the operator's proxy, with no browser address or CYFR key of its own. One signed release manifest names both images' digests, and the machine's `cyfr` commands pin its server to the one its kind chooses.
 - Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. An update is refused before anything stops unless its schema fingerprint is the running server's. Each refuses while a lease outside the stack stands, whatever its release.
 - A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A CYFR closes apart from its neighbours (`Cyfr.Instances.close/3`): failing before storing its wake time, it serves on unless the machine stops; after, its opening ends.

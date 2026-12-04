@@ -163,12 +163,13 @@ var (
 	digestLocus     = "sha256:" + strings.Repeat("b", 64)
 	digestCaddy     = "sha256:" + strings.Repeat("c", 64)
 	digestTailscale = "sha256:" + strings.Repeat("d", 64)
+	digestHosting   = "sha256:" + strings.Repeat("e", 64)
 	takenAt         = time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	// schemaRelease is the release's schema fingerprint, which the
 	// scenarios' running cyfr answers too; schemaOther is another schema's.
 	schemaRelease = strings.Repeat("5e", 32)
 	schemaOther   = strings.Repeat("a0", 32)
-	testImages    = release.Images{Cyfr: digestCyfr, CyfrLocus: digestLocus, Caddy: digestCaddy, Tailscale: digestTailscale}
+	testImages    = release.Images{Cyfr: digestCyfr, CyfrEnterprise: digestHosting, CyfrLocus: digestLocus, Caddy: digestCaddy, Tailscale: digestTailscale}
 )
 
 // scenarioEnv is the .env of the scenarios' home: public at
@@ -1225,6 +1226,64 @@ func TestUpdateRewritesOnlyManagedImageLines(t *testing.T) {
 	if s.hasCall("pull ghcr.io/cyfrworks/cyfr@") || !s.hasCall("pull ghcr.io/cyfrworks/cyfr-locus@"+digestLocus) || !s.hasCall("pull caddy@"+digestCaddy) || !s.hasCall("pull tailscale/tailscale@"+digestTailscale) {
 		t.Errorf("the pulls are\n%s", strings.Join(s.log(), "\n"))
 	}
+}
+
+// The cyfr and link lines are pinned to the image the machine's kind
+// chooses: on a hosting machine (.env sets CYFR_ENTERPRISE=on) the
+// enterprise image by the manifest's cyfr_enterprise digest, on an ordinary
+// one the cyfr image, whichever of the two the line named before. The
+// other lines are as on any machine, and only the chosen image is pulled.
+func TestUpdatePinsTheCyfrLinesToTheMachinesImage(t *testing.T) {
+	shipped := string(shippedCompose(t))
+	hosting := strings.ReplaceAll(shipped, "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr-enterprise:latest")
+	if hosting == shipped {
+		t.Fatal("the shipped compose names no ghcr.io/cyfrworks/cyfr:latest")
+	}
+	cases := []struct {
+		name, env, compose, image, digest, other string
+	}{
+		{"a hosting machine", "CYFR_ENTERPRISE=on\n", shipped, "ghcr.io/cyfrworks/cyfr-enterprise", digestHosting, "ghcr.io/cyfrworks/cyfr@"},
+		{"an ordinary machine", "CYFR_ENTERPRISE=\n", hosting, "ghcr.io/cyfrworks/cyfr", digestCyfr, "ghcr.io/cyfrworks/cyfr-enterprise@"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, []byte(c.compose), nil)
+			s.composes = map[string]string{testVersion: c.compose}
+			s.edit(".env", scenarioEnv+c.env)
+			out, err := s.run(context.Background())
+			if err != nil {
+				t.Fatalf("update: %v\n%s", err, out)
+			}
+			got, _ := os.ReadFile("docker-compose.yml")
+			pinned := "    image: " + c.image + ":" + testVersion + "@" + c.digest + "\n"
+			if n := strings.Count(string(got), pinned); n != 2 {
+				t.Errorf("docker-compose.yml holds %q %d times, want 2 (cyfr and link):\n%s", pinned, n, got)
+			}
+			if !strings.Contains(string(got), "image: ghcr.io/cyfrworks/cyfr-locus:"+testVersion+"@"+digestLocus+"\n") {
+				t.Errorf("the locus lines are not pinned to the release:\n%s", got)
+			}
+			if !s.hasCall("pull "+c.image+"@"+c.digest) || s.hasCall("pull "+c.other) {
+				t.Errorf("the pulls are\n%s", strings.Join(s.log(), "\n"))
+			}
+		})
+	}
+}
+
+// A CYFR_ENTERPRISE that is neither on nor empty is refused before any
+// docker call, the compose file unchanged.
+func TestUpdateRefusesAnUnknownMachineKind(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.edit(".env", scenarioEnv+"CYFR_ENTERPRISE=yes\n")
+	out, err := s.run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "CYFR_ENTERPRISE") || !strings.HasSuffix(err.Error(), "Nothing was changed") {
+		t.Fatalf("update answered %v\n%s", err, out)
+	}
+	for _, call := range s.dockerLog() {
+		if strings.HasPrefix(call, "pull ") || strings.HasPrefix(call, "compose ") {
+			t.Errorf("docker ran: %s", call)
+		}
+	}
+	s.composeUnchanged()
 }
 
 // lastReleaseCompose is the compose file of the last release's shape,
