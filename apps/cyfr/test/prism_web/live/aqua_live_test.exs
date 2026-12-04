@@ -206,6 +206,35 @@ defmodule PrismWeb.AquaLiveTest do
       Map.take(document, ["daily", "workspace"])
     end
 
+    # The daily thread's apps as the layout stands: `ref` placed as a
+    # window on the desk, written through the gate as the person. Answers
+    # the layout's postures as read back.
+    defp placed!(ctx, ref) do
+      {:ok, %{document: document, revision: revision}} =
+        PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+
+      window = %{
+        "tincture" => ref,
+        "placement" => "window",
+        "order" => 0,
+        "minimised" => false,
+        "geometry" => %{"x" => 1000, "y" => 1000, "w" => 3000, "h" => 5000}
+      }
+
+      {:ok, _} =
+        PrismWeb.Ops.call_tool(ctx, "layout/edit", %{
+          "document" => Map.put(document, "postures", %{"desk" => %{"tinctures" => [window]}}),
+          "revision" => revision
+        })
+
+      postures(ctx)
+    end
+
+    defp postures(ctx) do
+      {:ok, %{document: document}} = PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+      document["postures"]
+    end
+
     defp name_canvas!(ctx, key, ref) do
       {:ok, %{document: document, revision: revision}} =
         PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
@@ -244,8 +273,10 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, ~s(#aqua-canvases[open]))
     end
 
-    test "a pick writes its own key through the gate as the person and leaves the other",
+    test "a pick writes its own key through the gate as the person and leaves the other, and the daily thread's apps where they stand",
          %{conn: conn, athanor: athanor, ctx: ctx} do
+      placed = placed!(ctx, "t:local.notes-app")
+      assert %{"desk" => %{"tinctures" => [%{"tincture" => "t:local.notes-app"}]}} = placed
       %{"workspace" => workspace} = layout_keys(ctx)
       {view, _html} = mount_athanor(conn, "/aqua", athanor)
 
@@ -254,6 +285,7 @@ defmodule PrismWeb.AquaLiveTest do
       |> render_change(%{"key" => "daily", "ref" => "t:alice.garden"})
 
       assert layout_keys(ctx) == %{"daily" => "t:alice.garden", "workspace" => workspace}
+      assert postures(ctx) == placed
 
       assert has_element?(
                view,
@@ -265,6 +297,7 @@ defmodule PrismWeb.AquaLiveTest do
       |> render_change(%{"key" => "workspace", "ref" => "t:local.garden"})
 
       assert layout_keys(ctx) == %{"daily" => "t:alice.garden", "workspace" => "t:local.garden"}
+      assert postures(ctx) == placed
     end
 
     for key <- ["daily", "workspace"] do
