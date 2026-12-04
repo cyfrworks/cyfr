@@ -181,6 +181,37 @@ defmodule Enterprise.Hosting.ResolverTest do
       Prima.Test.Env.put_app_env(:cyfr, :host_state_path, Path.join(Layout.data_root(), "none"))
       assert Resolver.held() == []
     end
+
+    # The machine's backup, update and restore read `held/0` and show its
+    # raise as their refusal: the sentence names the CYFR, its secrets
+    # folder and what to do, says nothing was changed, and holds no value.
+    test "raises for a failed row whose keyring does not read, naming the CYFR and what to do" do
+      held = Hosted.closed!("alpha")
+      broken = Hosted.closed!("beta")
+      {:ok, _row} = Index.transition(broken.id, :failed)
+      secrets = Layout.places(broken.id).secrets
+      File.write!(Path.join(secrets, "keyring.json"), "{\"primary\": \"k\"}")
+
+      message = assert_raise(RuntimeError, fn -> Resolver.held() end).message
+
+      assert message ==
+               "The hosted CYFR #{broken.id}'s secrets at #{secrets} do not read " <>
+                 "(keyring: The CYFR's secrets/keyring.json holds no keyring: " <>
+                 keyring_sentence("{\"primary\": \"k\"}") <>
+                 "), so this machine's CYFRs cannot be listed for a backup, an update or a " <>
+                 "restore; nothing was changed. Put that folder back from a backup, or remove " <>
+                 "the CYFR with Enterprise.Hosting.Operator.remove(\"#{broken.id}\") while the " <>
+                 "stack runs, then run this again."
+
+      # No key of the CYFR it reads beside is in it.
+      {:ok, %{keyring: %{keys: keys}}} = Layout.read_secrets(held.id)
+      for {_label, key} <- keys, do: refute(message =~ Base.encode64(key))
+    end
+  end
+
+  defp keyring_sentence(json) do
+    {:error, sentence} = Cyfr.RuntimeConfig.crypto_keyring_json(json)
+    sentence
   end
 
   defp athanors(instance, id) do
