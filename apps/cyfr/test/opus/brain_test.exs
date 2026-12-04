@@ -467,8 +467,10 @@ defmodule Opus.BrainTest do
     } do
       brain = started!(fake, row, binding)
 
-      for n <- 1..2,
-          do: say(fake, row, %{"t" => "text", "gen" => 0, "message" => "m", "delta" => "#{n}"})
+      # Both lines in one write, so the brain's read meets them together
+      # and hands them as one batch.
+      said = for n <- 1..2, do: %{"t" => "text", "gen" => 0, "message" => "m", "delta" => "#{n}"}
+      Scripted.write_lines(fake, row.id, Enum.map(said, &Jason.encode!/1))
 
       {_boot, lines} = batch(brain)
       last = lines |> List.last() |> elem(0)
