@@ -281,13 +281,13 @@ same worktree refuses, naming the run that holds it.
     the cross-language drift, the router's route map and the export
     declarations) and CI's vocabulary scan (`scripts/ci/vocabulary.sh`) on
     every change, the configuration check when an `apps` source changed,
-    `go test` of the CLI and of the keeper when a path their workflows
-    watch changed, the CYFR app's unit tests (`desktop-js`) when the app,
+    `go test` of the keeper when a path its workflow watches changed, the CYFR app's unit tests (`desktop-js`) when the app,
     the account pages' code it bundles or their shared fixtures changed,
     the shipped reagents' `cargo test`, the runner crate's check and the
     test WASM fixtures' check when their sources changed, and the light self-test of
-    every harness script you touched. Dialyzer, the apps
-    compiled and tested alone (CI's island jobs), the proofs under `tests/`
+    every harness script you touched. Dialyzer, the CLI's `go test`
+    (Codex CI), the runtime role's tagged Go tests (the Test workflow's),
+    the apps compiled and tested alone (CI's island jobs), the proofs under `tests/`
     and the tests no change reaches run on every pull request whose paths
     select them, and the install proof in the nightly. The table names the checks only the pull
     request selects (`named`): one runs here only to reproduce a red of
@@ -469,12 +469,12 @@ same worktree refuses, naming the run that holds it.
   release.
 - `scripts/heavy-check.sh` queues the checks of everyone sharing a host.
   It cuts the machine's cores into four quarters of whole cores, and a
-  check takes one: named test paths in one partition, a compile,
+  check takes one: named test paths in one or two partitions (two for
+  a broad selection, `scripts/test-partitioned.sh`'s header says when), a compile,
   dialyzer, credo, a self-test, a proof, an image suite or build, a
   release boot. Four run side by side, each on its own quarter's
   processors, which it is told as `HEAVY_CHECK_CPUS` for the containers it
-  starts. Nothing here takes the whole machine: a full or multi-partition
-  suite, the Codex module's `go test -race` and the harness self-tests
+  starts. Nothing here takes the whole machine: a full suite, the Codex module's `go test -race` and the harness self-tests
   that would are the pull request's run's. A freed quarter goes to the first check to
   arrive. `scripts/heavy-check.sh --status`
   shows who holds which quarters and who waits, and every check that

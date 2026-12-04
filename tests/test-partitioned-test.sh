@@ -750,17 +750,41 @@ lines_of "$scratch/lines" -n 0
 "${clean[@]}" HEAVY_CHECK_HELD=1 bash "$runner" -n 1 >"$scratch/held" 2>&1 || fail 'a run on one quarter failed'
 if grep -qE '_(START|EXIT)=' "$scratch/held"; then fail 'terminal lines written under HEAVY_CHECK_HELD=1'; fi
 
-# On one quarter a resolved count above one is refused before anything is
+# On one quarter a resolved count above two is refused before anything is
 # prepared.
 quarter() { status_of "${clean[@]}" HEAVY_CHECK_HELD=1 bash "$runner" "$@"; }
 before=$(cat "$TRACE/prepared" "$TRACE/mix-calls" | wc -l)
 [ "$(quarter -n 4)" = 64 ] || fail 'a run on one quarter took four partitions'
-grep -qx 'a check on one quarter runs one partition: -n 1' "$scratch/status" || fail "the refusal on one quarter: $(cat "$scratch/status")"
+grep -qx 'a check on one quarter runs at most two partitions: -n 1 or -n 2' "$scratch/status" || fail "the refusal on one quarter: $(cat "$scratch/status")"
+[ "$(quarter -n 3)" = 64 ] || fail 'a run on one quarter took three partitions'
 [ "$(quarter -n 1 -n 4)" = 64 ] || fail 'a run on one quarter took the last -n of four'
 [ "$(quarter)" = 64 ] || fail 'a run on one quarter took the default count'
 [ "$(cat "$TRACE/prepared" "$TRACE/mix-calls" | wc -l)" = "$before" ] || fail 'a refused run on one quarter prepared or reached Mix'
 [ "$(quarter -n 1)" = 0 ] || fail 'a run on one quarter refused one partition'
 [ "$(quarter -n 4 -n 1)" = 0 ] || fail 'a run on one quarter refused a last -n of one'
+
+# On one quarter, two partitions of two processors each for a selection
+# of fifteen test files or more; a smaller selection, or a quarter of fewer
+# than four processors, runs every file in the first, on every processor.
+mkdir -p apps/held/test
+for k in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do touch "apps/held/test/f${k}_test.exs"; done
+held_split() { # CORES FILES: a -n 2 run on one quarter of CORES over the first FILES files; prints its partitions' flags, then the files each ran
+  local run k
+  : > "$TRACE/erl-flags"
+  # shellcheck disable=SC2046
+  CYFR_TEST_CORES=$1 "${clean[@]}" HEAVY_CHECK_HELD=1 bash "$runner" -n 2 -- $(ls apps/held/test/*_test.exs | head -n "$2") \
+    >"$scratch/held-split" 2>&1 || fail "a -n 2 run on one quarter of $1 over $2 files failed: $(tail -n 3 "$scratch/held-split")"
+  grep '^test' "$TRACE/erl-flags" | cut -f2 | cut -d' ' -f1-2
+  run=$(basename "$(tail -n 1 "$TRACE/prepared")")
+  for k in 1 2; do
+    if [ -f "$TRACE/$run-p$k" ]; then echo "p$k $(grep -c '_test.exs$' "$TRACE/$run-p$k")"; fi
+  done
+}
+[ "$(held_split 4 15 | tr '\n' ';')" = '+S 2:2;+S 2:2;p1 8;p2 7;' ] || fail "fifteen files on a quarter of four: $(held_split 4 15 | tr '\n' ';')"
+[ "$(held_split 4 14 | tr '\n' ';')" = '+S 4:4;p1 14;' ] || fail "fourteen files on a quarter of four: $(held_split 4 14 | tr '\n' ';')"
+grep -qx '==> one partition on this quarter: 14 test files on 4 processors, 4 schedulers' "$scratch/held-split" ||
+  fail "the one-partition run does not say why: $(cat "$scratch/held-split")"
+[ "$(held_split 2 15 | tr '\n' ';')" = '+S 2:2;p1 15;' ] || fail "fifteen files on a quarter of two: $(held_split 2 15 | tr '\n' ';')"
 
 # A second pass in one VM would run after the suite's after_suite cleanups:
 # --repeat-until-failure is refused, in every spelling and on any quarters, before
