@@ -2212,13 +2212,17 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
     let call_hex = cyfr_runner::wire::hex(&job.call_key);
     let seal_hex = cyfr_runner::wire::hex(&job.seal_key);
+    // A key is looked for past its first 16 bytes: its box is 32 bytes,
+    // and an allocator writes its free list's pointers over the first 16
+    // of a block that small once it is freed, so a key freed unwiped keeps
+    // its last 16 alone.
     let needles: [&[u8]; 8] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],
         call_hex.as_bytes(),
         seal_hex.as_bytes(),
-        &job.call_key,
-        &job.seal_key,
+        &job.call_key[16..],
+        &job.seal_key[16..],
         input.as_bytes(),
         &unread.as_bytes()[16..],
     ];
