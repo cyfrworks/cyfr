@@ -813,6 +813,25 @@ defmodule Arca.CardsTest do
       assert %{status: "pending"} = first(q)
     end
 
+    test "a card moved out of a dismissed group by inside has the cards inside it wait again",
+         %{actor: actor} do
+      day = day!(actor)
+
+      [%{id: group}, %{key: p_key}, %{id: q}] =
+        aqua!(actor, day, [
+          %{"as" => "g", "title" => "Group"},
+          %{"as" => "p", "title" => "Part", "inside" => "g"},
+          %{"title" => "Q", "inside" => "p", "asks" => "words"}
+        ])
+
+      {:ok, _} = act(actor, day, %{"card" => group, "act" => "dismiss"})
+      assert %{status: nil} = first(q)
+
+      [_] = aqua!(actor, day, [%{"card" => p_key, "inside" => nil}])
+      assert %{hidden: false, waits: true} = card(actor, day, q)
+      assert %{status: "pending"} = first(q)
+    end
+
     test "the day that held the only answer leaves the card waiting; the day that made a card takes its rows elsewhere and the link of a request there",
          %{actor: actor} do
       monday = day!(actor)
@@ -933,6 +952,27 @@ defmodule Arca.CardsTest do
                  person_id: actor.user_id,
                  origin: :interactive
                })
+    end
+
+    test "its acts are judged as its earlier acts leave the cards: a dismissal hides the cards inside",
+         %{actor: actor} do
+      workspace = workspace!(actor)
+
+      [%{id: group}, %{id: inner}] =
+        aqua!(actor, workspace, [
+          %{"as" => "g", "title" => "Group"},
+          %{"title" => "Inner", "inside" => "g"}
+        ])
+
+      before = length(rows(workspace.id))
+
+      assert {:error, {:entry, 1, :hidden}} =
+               canvas(actor, workspace, [
+                 %{"card" => group, "act" => "dismiss"},
+                 %{"card" => inner, "act" => "change", "set" => %{"text" => "x"}}
+               ])
+
+      assert length(rows(workspace.id)) == before
     end
 
     test "the daily binding admits a card of any daily thread, landing in the one named", %{
