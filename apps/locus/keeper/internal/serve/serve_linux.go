@@ -996,8 +996,13 @@ type server struct {
 }
 
 // run serves (serve) and, where the guard's loss ended the keeper, waits
-// for the guard's successor (awaitGuard). Its reaper and its signals are
-// its own and end as it returns, so nothing of a run outlives it.
+// for the guard's successor (awaitGuard). Its reaper ends as it returns, so
+// no reaper of a run takes the children of what runs after it in the same
+// process; a child that ends between the return and the process's exit is
+// reaped by the container's init once the keeper has exited. The handler
+// of the termination signals stays for the process's life: a stop that
+// lands between the return and the exit is taken by it, never by the
+// signal's default, so the keeper's exit status is run's.
 func (s *server) run() int {
 	sigchld := make(chan os.Signal, 1)
 	signal.Notify(sigchld, unix.SIGCHLD)
@@ -1010,7 +1015,6 @@ func (s *server) run() int {
 	}()
 	defer func() {
 		signal.Stop(sigchld)
-		signal.Stop(stop)
 		close(ended)
 		<-reaped
 	}()
