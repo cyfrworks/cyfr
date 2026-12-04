@@ -226,7 +226,13 @@ defmodule Enterprise.Hosting.RemovalTest do
     # A command that outlived the tree goes on from where it was held.
     send(command, :go)
     answer = Task.await(remover, 30_000)
-    wait_until(fn -> Index.fetch(a.id) == :error end, 30_000, "the removal finished")
+    # Recovery holds each row's command claim while it recovers it, so B
+    # takes a command once recovery has given B back: once B is recovered.
+    wait_until(
+      fn -> Index.fetch(a.id) == :error and Index.recovered?(b.id) end,
+      30_000,
+      "the removal finished and B recovered"
+    )
 
     assert {outlived?, answer} == {false, {:error, :ended}}
     assert ledger(host_state, a) == []
