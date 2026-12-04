@@ -1480,6 +1480,15 @@ defmodule Cyfr.Boundaries do
           "opens; no athanor's row."
     },
     %{
+      from: "Prism.Frames",
+      into: "Arca.ThreadStorage",
+      functions: [:get, :get_message],
+      reason:
+        "a thread's canvas shows a file only of a card of the thread its credential " <>
+          "is bound to: the shell reads the post, its card and the card's thread under " <>
+          "the caller's actor; the assistant owns every thread write."
+    },
+    %{
       from: "Prism.TinctureRegistry",
       into: "Arca.ControlPlane",
       functions: [:owner],
@@ -2202,6 +2211,7 @@ defmodule Cyfr.Boundaries do
       frame_binding: 2,
       mint_asset_credential: 2,
       mint_frame_credential: 5,
+      mint_frame_credential: 6,
       mint_validation_credential: 5,
       page_frame: 3,
       renew_frame: 2,
