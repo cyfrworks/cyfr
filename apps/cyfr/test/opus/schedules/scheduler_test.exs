@@ -26,7 +26,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
   setup tags do
     Arca.Cache.init()
-    Cyfr.Test.Sandbox.setup!(tags)
+    Cyfr.Test.Sandbox.setup!(Map.take(tags, [:timeout]))
 
     test_path = Path.join(System.tmp_dir!(), "scheduler_#{System.unique_integer([:positive])}")
     keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :test_storage]

@@ -29,7 +29,7 @@ defmodule Opus.Programs.SessionTest do
          |> Map.fetch!("pack_waits")
 
   setup tags do
-    Cyfr.Test.Sandbox.setup!(tags)
+    Cyfr.Test.Sandbox.setup!(Map.take(tags, [:timeout]))
     Arca.Cache.init()
 
     base = Path.join(System.tmp_dir!(), "session_packs_#{System.unique_integer([:positive])}")
