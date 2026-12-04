@@ -791,7 +791,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       turn
     end
 
+    # The pane reads the models after its mount and is told by message;
+    # until then the menu reads "Reading the models…" in place of a model.
     defp menu_text(pane) do
+      Prima.Test.Wait.wait_until(
+        fn -> not (menu_now(pane) =~ "Reading the models") end,
+        2_000,
+        "the pane's read of the models"
+      )
+
+      menu_now(pane)
+    end
+
+    defp menu_now(pane) do
       pane
       |> element(~s([id$="-menu"]))
       |> render()
