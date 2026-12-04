@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `press`, `failed` and `grant` among them, which the shell takes from a canvas alone, and `request`, which it takes from any frame), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
+  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `press`, `failed`, `grant`, `show` and `card` among them, which the shell takes from a canvas alone, and `request`, which it takes from any frame), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
   "version": 1,
   "bearer_header": "authorization",
   "routes": {
@@ -923,6 +923,96 @@
           "ref": "sth_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60"
         }
       }
+    },
+    {
+      "verb": "show",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-Trip notes São Paulo.pdf"
+        }
+      }
+    },
+    {
+      "verb": "show",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-Tripnotes.pdf"
+        }
+      }
+    },
+    {
+      "verb": "show",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf"
+        }
+      }
+    },
+    {
+      "verb": "card",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61",
+              "act": "answer",
+              "press": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61:0a1b2c3d4e5f6a7b:1"
+            },
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "dismiss"
+            },
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+              "act": "change",
+              "set": {
+                "title": "Ship the beta",
+                "text": "Two of three tasks are done."
+              }
+            },
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f64",
+              "act": "change",
+              "set": {
+                "params": {
+                  "column": "doing",
+                  "order": 2
+                }
+              }
+            }
+          ],
+          "call": 8
+        }
+      }
+    },
+    {
+      "verb": "card",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "dismiss"
+            }
+          ],
+          "call": 9
+        }
+      }
     }
   ],
   "shell_invalid": [
@@ -1523,10 +1613,362 @@
           "subject": "x"
         }
       }
+    },
+    {
+      "why": "show naming no file",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {}
+      }
+    },
+    {
+      "why": "show naming an empty file id",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": ""
+        }
+      }
+    },
+    {
+      "why": "show carrying more than its file",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61/0-Trip notes São Paulo.pdf",
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send without its call",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "dismiss"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "why": "a send whose call is not a whole number from 1",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "dismiss"
+            }
+          ],
+          "call": 0
+        }
+      }
+    },
+    {
+      "why": "a send with no acts",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send whose acts are not a list",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": {
+            "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+            "act": "dismiss"
+          },
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send naming a card twice",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "dismiss"
+            },
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "change",
+              "set": {
+                "title": "Again"
+              }
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send whose entry is not an object",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62"
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send naming a card outside the id grammar",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "<b>",
+              "act": "dismiss"
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send naming no card",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "act": "dismiss"
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send with an act outside the three",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "close"
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "an answer without its press",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61",
+              "act": "answer"
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "an answer with picks and words of its own",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61",
+              "act": "answer",
+              "picked": [
+                0
+              ],
+              "words": "yes"
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "an answer whose press is not a press value",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f61",
+              "act": "answer",
+              "press": ""
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a dismissal carrying a set",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "dismiss",
+              "set": {
+                "title": "x"
+              }
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a change without its set",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+              "act": "change"
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a change that sets nothing",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+              "act": "change",
+              "set": {}
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a change that sets another field",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+              "act": "change",
+              "set": {
+                "title": "x",
+                "mark": "done"
+              }
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a send carrying more than its acts and its call",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f62",
+              "act": "dismiss"
+            }
+          ],
+          "call": 10,
+          "canvas": "t:local.board"
+        }
+      }
+    },
+    {
+      "why": "show naming a file past 512 code points",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": "msg_1/ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        }
+      }
+    },
+    {
+      "why": "show naming a file by a value that is no string",
+      "message": {
+        "v": 1,
+        "verb": "show",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "file": 42
+        }
+      }
     }
   ],
   "canvas": {
-    "comment": "A canvas frame's part of the tincture wire. `verbs` are the shell verbs the shell takes from a canvas alone. `handshake` is the shell's answer to a canvas frame's handshake, built by Prism.Frames on the server and read by the console's bridge, which posts its `canvas` block to the frame as the `canvas` message and its credential as every frame's. A canvas block is exactly mode, data_path, streams, prefs (exactly document, an object, and revision, a whole number from 0), appearance (exactly mode, light or dark; accent, lowercase #rrggbb; locale, a language tag; time_zone, a zone name; and safe_areas, exactly top, right, bottom and left, whole CSS pixels to 512) and person (exactly name, 1 to 128 code points with no control character, or null). `to_frame` are the messages the bridge posts to a frame over its port, each exactly v, verb, frame and args, read by the SDK: a canvas's open, what the shell tells it, its answers `pressed` (exactly control, call and outcome, accepted, refused or cancelled, with reason, a refusal's class, exactly when refused) and `prefs` (exactly call, outcome, saved, stale, refused or cancelled, document and revision, with reason exactly when refused), each carrying back the call number the frame's press or write was sent with, the answers to a request (and to a press of a control the person approves first) `requested` (exactly call and request, a request id) and `decided` (exactly call and outcome, approved, refused or cancelled, with reason exactly when refused, declined or a refusal's class, and, when cancelled, perhaps too_soon, busy, expired or dismissed), which a tincture's frame is posted too, and a tincture's `subject`. An `installed` tincture is exactly ref, name, icon (an emoji of 1 to 16 code points, or null) and open (a boolean). A canvas's `streams` are its version's declared streams, at most 64 distinct pairs of exactly `name` and `subject` (a string or null). `paths` are a canvas open's page, data prefix and stream connection. Every invalid row is refused for the reason `why` gives.",
+    "comment": "A canvas frame's part of the tincture wire. `verbs` are the shell verbs the shell takes from a canvas alone. `handshake` is the shell's answer to a canvas frame's handshake, built by Prism.Frames on the server and read by the console's bridge, which posts its `canvas` block to the frame as the `canvas` message and its credential as every frame's. A canvas block is exactly mode, data_path, streams, prefs (exactly document, an object, and revision, a whole number from 0), appearance (exactly mode, light or dark; accent, lowercase #rrggbb; locale, a language tag; time_zone, a zone name; and safe_areas, exactly top, right, bottom and left, whole CSS pixels to 512) and person (exactly name, 1 to 128 code points with no control character, or null), and, for a frame bound to a thread, thread (exactly kind, daily or workspace; id; and title, 1 to 120 code points with no control character). `to_frame` are the messages the bridge posts to a frame over its port, each exactly v, verb, frame and args, read by the SDK: a canvas's open, what the shell tells it, its answers `pressed` (exactly control, call and outcome, accepted, refused or cancelled, with reason, a refusal's class, exactly when refused) and `prefs` (exactly call, outcome, saved, stale, refused or cancelled, document and revision, with reason exactly when refused) and `card` (exactly call and outcome, accepted, refused or cancelled, with reason, a refusal's class, and at, the index of the entry refused, exactly when refused, and never a reason when cancelled), each carrying back the call number the frame's press, write or send was sent with, the answers to a request (and to a press of a control the person approves first) `requested` (exactly call and request, a request id) and `decided` (exactly call and outcome, approved, refused or cancelled, with reason exactly when refused, declined or a refusal's class, and, when cancelled, perhaps too_soon, busy, expired or dismissed), which a tincture's frame is posted too, and a tincture's `subject`. An `installed` tincture is exactly ref, name, icon (an emoji of 1 to 16 code points, or null) and open (a boolean). A canvas's `streams` are its version's declared streams, at most 64 distinct pairs of exactly `name` and `subject` (a string or null). `paths` are a canvas open's page, data prefix and stream connection. Every invalid row is refused for the reason `why` gives.",
     "stages": [
       "load",
       "runtime"
@@ -1537,7 +1979,9 @@
       "grant",
       "prefs",
       "ask",
-      "settings"
+      "settings",
+      "show",
+      "card"
     ],
     "handshake": {
       "valid": [
@@ -1982,6 +2426,138 @@
               },
               "person": {
                 "name": null
+              }
+            }
+          }
+        },
+        {
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Ship the beta"
+              }
+            }
+          }
+        },
+        {
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "daily",
+                "id": "daily",
+                "title": "Today"
               }
             }
           }
@@ -3991,6 +4567,601 @@
             }
           },
           "why": "a canvas block lacking its prefs"
+        },
+        {
+          "why": "a thread of another kind",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "group",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Ship the beta"
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread without its title",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60"
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread with an empty title",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": ""
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread whose title is past 120 code points",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread whose title breaks its line",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Ship\nthe beta"
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread whose id is outside the grammar",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "<script>",
+                "title": "Ship the beta"
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread with another key",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Ship the beta",
+                "canvas": "t:local.board"
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread that is no object",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60"
+            }
+          }
+        },
+        {
+          "why": "a thread of null",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": null
+            }
+          }
         }
       ]
     },
@@ -4885,6 +6056,188 @@
               "call": 24,
               "outcome": "cancelled",
               "reason": "too_soon"
+            }
+          }
+        },
+        {
+          "message": {
+            "v": 1,
+            "verb": "canvas",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "workspace",
+                "id": "thr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Ship the beta"
+              }
+            }
+          }
+        },
+        {
+          "message": {
+            "v": 1,
+            "verb": "canvas",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "feed.results",
+                  "subject": "btc"
+                },
+                {
+                  "name": "feed.results",
+                  "subject": "eth"
+                },
+                {
+                  "name": "runs.changes",
+                  "subject": null
+                }
+              ],
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              },
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "daily",
+                "id": "daily",
+                "title": "Today"
+              }
+            }
+          }
+        },
+        {
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 8,
+              "outcome": "accepted"
+            }
+          }
+        },
+        {
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 9,
+              "outcome": "refused",
+              "reason": "not_found",
+              "at": 2
+            }
+          }
+        },
+        {
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 10,
+              "outcome": "refused",
+              "reason": "invalid_argument",
+              "at": 0
+            }
+          }
+        },
+        {
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 11,
+              "outcome": "cancelled"
             }
           }
         }
@@ -6760,6 +8113,122 @@
               "call": 9,
               "outcome": "opened",
               "reason": "too_soon"
+            }
+          }
+        },
+        {
+          "why": "a refused send names the entry refused",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 9,
+              "outcome": "refused",
+              "reason": "not_found"
+            }
+          }
+        },
+        {
+          "why": "a refused send names its refusal's class",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 9,
+              "outcome": "refused",
+              "at": 2
+            }
+          }
+        },
+        {
+          "why": "an accepted send names no entry",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 8,
+              "outcome": "accepted",
+              "at": 0
+            }
+          }
+        },
+        {
+          "why": "an accepted send names no reason",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 8,
+              "outcome": "accepted",
+              "reason": "not_found"
+            }
+          }
+        },
+        {
+          "why": "a cancelled send names no reason, too_soon among them",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 11,
+              "outcome": "cancelled",
+              "reason": "too_soon"
+            }
+          }
+        },
+        {
+          "why": "the entry refused is a whole number from 0",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 9,
+              "outcome": "refused",
+              "reason": "not_found",
+              "at": -1
+            }
+          }
+        },
+        {
+          "why": "the entry refused is a whole number",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 9,
+              "outcome": "refused",
+              "reason": "not_found",
+              "at": 1.5
+            }
+          }
+        },
+        {
+          "why": "a send's answer names its call",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "outcome": "accepted"
+            }
+          }
+        },
+        {
+          "why": "a send's outcome is accepted, refused or cancelled",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 8,
+              "outcome": "approved"
             }
           }
         }

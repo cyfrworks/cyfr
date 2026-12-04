@@ -1969,7 +1969,9 @@ defmodule Cyfr.DocsDriftTest do
     prefs: "document",
     ask: "widget",
     settings: "page, ref",
-    request: "operation, args"
+    request: "operation, args",
+    show: "file",
+    card: "acts"
   }
 
   defp tincture_list("served-types") do

@@ -446,8 +446,9 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
-  test "a press, a failure, a grant, prefs, ask and settings are the verbs the shell takes from a canvas alone" do
-    assert TinctureWire.canvas_verbs() == [:press, :failed, :grant, :prefs, :ask, :settings]
+  test "a press, a failure, a grant, prefs, ask, settings, show and card are the verbs the shell takes from a canvas alone" do
+    assert TinctureWire.canvas_verbs() ==
+             [:press, :failed, :grant, :prefs, :ask, :settings, :show, :card]
 
     assert Enum.map(TinctureWire.canvas_verbs(), &Atom.to_string/1) ==
              vectors()["canvas"]["verbs"]
@@ -758,6 +759,108 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
+  describe "a canvas's file and its acts on cards" do
+    test "every card answer the fixture posts a canvas is the one card_answer writes, and refused ones raise or differ" do
+      rows = vectors()["canvas"]["to_frame"]
+
+      answers =
+        for %{"message" => %{"verb" => "card", "args" => args}} <- rows["valid"], do: args
+
+      assert answers |> Enum.map(& &1["outcome"]) |> Enum.uniq() |> Enum.sort() ==
+               ~w(accepted cancelled refused)
+
+      for args <- answers do
+        assert TinctureWire.card_answer(args["call"], args["outcome"], args["reason"], args["at"]) ==
+                 args
+      end
+
+      refused =
+        for %{"why" => why, "message" => %{"verb" => "card", "args" => args}} <- rows["invalid"] do
+          built =
+            try do
+              TinctureWire.card_answer(args["call"], args["outcome"], args["reason"], args["at"])
+            rescue
+              ArgumentError -> :raised
+            end
+
+          refute built == args, why
+          why
+        end
+
+      for why <- [
+            "a refused send names the entry refused",
+            "a cancelled send names no reason, too_soon among them"
+          ],
+          do: assert(why in refused, why)
+    end
+
+    test "show names exactly a file, and card exactly its acts and its call" do
+      sends = for %{"verb" => "card", "message" => message} <- vectors()["shell"], do: message
+      assert Enum.any?(sends, &(length(&1["args"]["acts"]) > 1))
+
+      acts = for %{"args" => %{"acts" => acts}} <- sends, act <- acts, do: act["act"]
+      assert acts |> Enum.uniq() |> Enum.sort() == ~w(answer change dismiss)
+
+      # A file's id is `<post id>/<stored name>`, opaque to the wire: the
+      # stored name keeps spaces, letters of any script and C1 controls, and
+      # runs to 255 bytes.
+      files =
+        for %{"verb" => "show", "message" => message} <- vectors()["shell"] do
+          assert {:ok, %{verb: :show, args: args}} = TinctureWire.decode_shell_message(message)
+          assert args == message["args"]
+          message["args"]["file"]
+        end
+
+      stored = &(&1 |> String.split("/", parts: 2) |> List.last())
+      assert Enum.any?(files, &(&1 =~ " " and &1 =~ ~r/[^\x00-\x7F]/u))
+      assert Enum.any?(files, &String.contains?(&1, "\u0085"))
+      assert Enum.any?(files, &(byte_size(stored.(&1)) == 255 and String.length(&1) > 256))
+
+      refused =
+        for %{"why" => why, "message" => %{"verb" => verb}} <- vectors()["shell_invalid"],
+            verb in ["show", "card"],
+            do: why
+
+      for why <- [
+            "show naming no file",
+            "a send with no acts",
+            "a send naming a card twice",
+            "a send with an act outside the three",
+            "a change that sets another field",
+            "a change that sets nothing",
+            "an answer without its press",
+            "show naming an empty file id",
+            "show naming a file past 512 code points",
+            "show naming a file by a value that is no string"
+          ],
+          do: assert(why in refused, why)
+
+      # A bad send answers the sentence every other bad argument answers.
+      for %{"message" => %{"verb" => verb} = message} <- vectors()["shell_invalid"],
+          verb in ["show", "card"] do
+        assert TinctureWire.decode_shell_message(message) ==
+                 {:error, Prima.Refusal.message(:invalid_params)}
+      end
+
+      decode =
+        &TinctureWire.decode_shell_message(
+          TinctureWire.shell_message(:card, "frm_01a09fee2e4f", &1)
+        )
+
+      dismissals = for i <- 1..200, do: %{"card" => "msg_#{i}", "act" => "dismiss"}
+      assert {:ok, %{verb: :card}} = decode.(%{"acts" => dismissals, "call" => 1})
+      assert {:error, _} = decode.(%{"acts" => [hd(dismissals) | dismissals], "call" => 1})
+
+      for field <- ~w(title text params) do
+        change = %{"card" => "msg_1", "act" => "change", "set" => %{field => "x"}}
+        assert {:ok, _} = decode.(%{"acts" => [change], "call" => 1})
+      end
+
+      body = %{"card" => "msg_1", "act" => "change", "set" => %{"body" => "x"}}
+      assert {:error, _} = decode.(%{"acts" => [body], "call" => 1})
+    end
+  end
+
   describe "a canvas" do
     test "every valid handshake reply is the one the builder writes for its frame" do
       valid = vectors()["canvas"]["handshake"]["valid"]
@@ -771,7 +874,7 @@ defmodule Prima.TinctureWireTest do
                  credential,
                  canvas["mode"],
                  canvas["streams"],
-                 Map.take(canvas, ~w(prefs appearance person))
+                 Map.take(canvas, ~w(prefs appearance person thread))
                ) == reply
 
         assert canvas["mode"] in TinctureWire.canvas_modes()
@@ -780,6 +883,49 @@ defmodule Prima.TinctureWireTest do
 
       assert Enum.max(Enum.map(valid, &length(&1["reply"]["canvas"]["streams"]))) ==
                TinctureWire.max_canvas_streams()
+    end
+
+    test "a handshake carries the thread its frame is bound to, a workspace thread's or the daily one" do
+      threads =
+        for %{"reply" => %{"canvas" => %{"thread" => thread}}} <-
+              vectors()["canvas"]["handshake"]["valid"],
+            do: thread
+
+      assert threads |> Enum.map(& &1["kind"]) |> Enum.sort() == ~w(daily workspace)
+
+      # The shell posts a bound frame its canvas with the thread in it: each
+      # such message the fixture posts is the canvas the builder writes.
+      posted =
+        for %{
+              "message" => %{
+                "verb" => "canvas",
+                "frame" => frame,
+                "args" => %{"thread" => _} = canvas
+              }
+            } <-
+              vectors()["canvas"]["to_frame"]["valid"] do
+          reply =
+            TinctureWire.canvas_handshake(
+              frame,
+              "c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+              canvas["mode"],
+              canvas["streams"],
+              Map.take(canvas, ~w(prefs appearance person thread))
+            )
+
+          assert reply["canvas"] == canvas
+          canvas["thread"]["kind"]
+        end
+
+      assert Enum.sort(posted) == ~w(daily workspace)
+
+      refused =
+        for %{"why" => why, "reply" => %{"canvas" => %{"thread" => _}}} <-
+              vectors()["canvas"]["handshake"]["invalid"],
+            do: why
+
+      for why <- ["a thread of another kind", "a thread without its title", "a thread of null"],
+          do: assert(why in refused, why)
     end
 
     test "no refused handshake reply is one the builder writes: it raises or writes another" do
@@ -796,7 +942,7 @@ defmodule Prima.TinctureWireTest do
               reply["credential"],
               canvas["mode"],
               canvas["streams"],
-              Map.take(canvas || %{}, ~w(prefs appearance person))
+              Map.take(canvas || %{}, ~w(prefs appearance person thread))
             )
           rescue
             e in ArgumentError ->

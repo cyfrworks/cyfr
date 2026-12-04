@@ -28,7 +28,7 @@ import {
 // What a canvas's frame may send the shell, by its open's mode: a
 // validation frame only whether it came up.
 const FROM_CANVAS = Object.freeze({
-  live: Object.freeze(["ready", "failed", ...PERSON_VERBS]),
+  live: Object.freeze(["ready", "failed", "card", ...PERSON_VERBS]),
   validation: Object.freeze(["ready", "failed"])
 })
 
@@ -64,8 +64,9 @@ const FROM_APP_PERSON = Object.freeze(["request"])
  * `covered`, `installed` and `state` the shell told it, and each one
  * after as it comes: the canvas hook's (`cyfr:to-canvas`), and each change
  * of its shell state. The shell's answers to its press of a control, its
- * write of its preferences and its request (`pressed`, `prefs`,
- * `requested`, `decided`) are posted once as they come, never held for a
+ * write of its preferences, its send of acts on cards and its request
+ * (`pressed`, `prefs`, `card`, `requested`, `decided`) are posted once as
+ * they come, never held for a
  * later handshake. An app's frame is posted the answers to its request
  * (`requested`, `decided`) once its port is open, and nothing else of a
  * canvas's messages. A value the wire refuses is never posted. An app's
@@ -73,12 +74,17 @@ const FROM_APP_PERSON = Object.freeze(["request"])
  * credential, and a new one as the app is opened again on it
  * (`cyfr:to-canvas` with `subject`).
  *
- * From a canvas only `ready`, `failed` and the person's verbs (`open`,
- * `press`, `grant`, `prefs`, `ask`, `settings`, `request`) reach the view,
- * and from a validation frame only `ready` and `failed`. A canvas's
- * `ready` and `failed` are forwarded whatever its shown state, needing no
- * input. From an app every verb reaches the view while it acts, its
- * `request` held to the person's input as a canvas's person's verb is.
+ * From a canvas only `ready`, `failed`, `card` and the person's verbs
+ * (`open`, `press`, `grant`, `prefs`, `ask`, `settings`, `request`,
+ * `show`) reach the view, and from a validation frame only `ready` and
+ * `failed`. A canvas's `ready` and `failed` are forwarded whatever its
+ * shown state, needing no input. A live canvas's `card` is forwarded while
+ * the frame is shown and acting, needing no input: it carries no input's
+ * ordinal and spends nothing, so the person's next verb is judged as if it
+ * had not been sent. One the bridge drops is answered `cancelled` at once,
+ * never `too_soon`. From an app every verb but `card` reaches the view
+ * while it acts, its `request` held to the person's input as a canvas's
+ * person's verb is.
  *
  * A person's verb is forwarded once per input of the person's, never from
  * a script on its own. The bridge sees no input made inside a frame, and in
@@ -238,8 +244,9 @@ const IframeBridge = {
   },
 
   // A verb the bridge dropped that waits for an answer: an open, a press of
-  // a control, a write of the preferences and a request are told they did
-  // not run, and why when `reason` names it (`too_soon`).
+  // a control, a write of the preferences, a send of acts and a request are
+  // told they did not run, and why when `reason` names it (`too_soon`,
+  // which a send, needing no input, never is).
   _cancelled(message, reason = null) {
     const {verb, args} = message
     const why = reason === null ? {} : {reason}
@@ -251,6 +258,8 @@ const IframeBridge = {
       this._tell("pressed", {control: args.control, call: args.call, outcome: "cancelled", ...why})
     } else if (verb === "prefs" && this._prefs) {
       this._tell("prefs", {call: args.call, outcome: "cancelled", ...why, ...this._prefs})
+    } else if (verb === "card") {
+      this._tell("card", {call: args.call, outcome: "cancelled"})
     }
   },
 
@@ -324,13 +333,15 @@ const IframeBridge = {
 
     const {message} = decoded
     const person = (this._canvas ? PERSON_VERBS : FROM_APP_PERSON).includes(message.verb)
+    // An open and a send of acts are answered however they are dropped.
+    const answered = person || message.verb === "open" || message.verb === "card"
 
     // A call number used already is a replay or a forgery, and an answer
     // under it, the bridge's or the shell's, would settle the call that
     // number belongs to: it is dropped and answered nothing. A person's
-    // verb and every open are held to it, an app's open as a canvas's,
-    // whatever the person's input says about it.
-    if ((person || message.verb === "open") && "call" in message.args) {
+    // verb, every open and every send are held to it, an app's open as a
+    // canvas's, whatever the person's input says about it.
+    if (answered && "call" in message.args) {
       if (message.args.call <= this._lastCall) {
         this._drop()
         return
@@ -340,7 +351,7 @@ const IframeBridge = {
 
     if (!this._forwards(message.verb, person)) {
       this._drop()
-      if (person || message.verb === "open") this._cancelled(message)
+      if (answered) this._cancelled(message)
       return
     }
 
@@ -366,12 +377,14 @@ const IframeBridge = {
 
   // Whether a verb this frame posted reaches the view, which it can only
   // while the socket is up: of a live tincture's frame, every verb but its
-  // request; of a canvas's, those its mode sends, `ready` and `failed`
-  // whether it is shown or hidden; and a person's verb, `person`, only for
-  // an input of the person's in it, on the shown, live frame.
+  // request and a canvas's send; of a canvas's, those its mode sends,
+  // `ready` and `failed` whether it is shown or hidden, a send only on the
+  // shown, live frame with no input asked; and a person's verb, `person`,
+  // only for an input of the person's in it, on the shown, live frame.
   _forwards(verb, person) {
     if (!this._standing.connected) return false
     if (this._canvas && !(FROM_CANVAS[this._mode] || []).includes(verb)) return false
+    if (verb === "card") return this._canvas && acting(this._standing) && this._shown()
     if (!person) return this._canvas || acting(this._standing)
     return acting(this._standing) && this._shown() && this._personActed()
   },
