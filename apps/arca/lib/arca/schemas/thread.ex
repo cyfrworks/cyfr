@@ -112,8 +112,7 @@ defmodule Arca.Schemas.Thread do
   Whether a daily or a workspace thread is archived, read from its row; a
   crew thread never is (it is retired, `retired_at`).
   """
-  @spec archived?(%{required(:archived_at) => DateTime.t() | nil, optional(atom()) => term()}) ::
-          boolean()
+  @spec archived?(%{archived_at: DateTime.t() | nil}) :: boolean()
   def archived?(%{archived_at: archived_at}), do: not is_nil(archived_at)
 
   @doc "A workspace thread's states, the `threads_workspace_state_known` check's."
