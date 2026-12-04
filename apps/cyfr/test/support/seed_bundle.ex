@@ -16,6 +16,39 @@ defmodule Cyfr.Test.SeedBundle do
   """
 
   @repo_seed Path.expand("../../../../seed", __DIR__)
+  @table :cyfr_test_seed_bundle
+
+  @doc """
+  Create the memo table once per VM, owned by the calling test-runner
+  process so it outlives every test. Idempotent; computes on the spot when
+  absent.
+  """
+  @spec ensure_table() :: :ok
+  def ensure_table do
+    if :ets.whereis(@table) == :undefined do
+      :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
+    end
+
+    :ok
+  end
+
+  defp memo(key, compute) do
+    case :ets.whereis(@table) do
+      :undefined ->
+        compute.()
+
+      _table ->
+        case :ets.lookup(@table, key) do
+          [{^key, value}] ->
+            value
+
+          [] ->
+            value = compute.()
+            :ets.insert(@table, {key, value})
+            value
+        end
+    end
+  end
 
   @doc "Point `:seed_path` at an empty temp tree until the test exits."
   @spec isolate!() :: String.t()
@@ -53,7 +86,13 @@ defmodule Cyfr.Test.SeedBundle do
     end
   end
 
-  defp shipped_units(seed, kind) do
+  defp shipped_units(@repo_seed, kind) do
+    memo({:shipped_units, kind}, fn -> scan_shipped_units(@repo_seed, kind) end)
+  end
+
+  defp shipped_units(seed, kind), do: scan_shipped_units(seed, kind)
+
+  defp scan_shipped_units(seed, kind) do
     entries = Path.join(seed, "entries")
     glob = Path.join([entries, "local", kind, "*", "*", "cyfr-manifest.json"])
 
@@ -177,14 +216,20 @@ defmodule Cyfr.Test.SeedBundle do
   end
 
   defp copy_unit!(src, dest) do
-    src
-    |> Path.join("**")
-    |> Prima.Test.SourceTree.files!(match_dot: false)
-    |> Enum.reject(&(String.contains?(&1, "/target/") or File.dir?(&1)))
-    |> Enum.each(fn file ->
-      target = Path.join(dest, Path.relative_to(file, src))
+    for {file, rel} <- cached_unit_files(src) do
+      target = Path.join(dest, rel)
       File.mkdir_p!(Path.dirname(target))
       File.cp!(file, target)
+    end
+  end
+
+  defp cached_unit_files(src) do
+    memo({:unit_files, src}, fn ->
+      src
+      |> Path.join("**")
+      |> Prima.Test.SourceTree.files!(match_dot: false)
+      |> Enum.reject(&(String.contains?(&1, "/target/") or File.dir?(&1)))
+      |> Enum.map(&{&1, Path.relative_to(&1, src)})
     end)
   end
 

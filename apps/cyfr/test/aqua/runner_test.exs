@@ -33,7 +33,7 @@ defmodule Aqua.RunnerTest do
   alias Aqua.{Runner, Tape}
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ThreadEvent
-  alias Cyfr.Test.ScriptedWorker
+  alias Cyfr.Test.{AthanorFixture, ScriptedWorker}
 
   @soul "agent:local.aqua"
   @model "r:local.openai"
@@ -42,6 +42,17 @@ defmodule Aqua.RunnerTest do
   @crash_value "planted-loop-argument-7d4b"
 
   @unknown_origin "hand-edited"
+
+  setup_all do
+    fixture =
+      AthanorFixture.prepare!(
+        reagents: ~w(openai files http),
+        mode: :provision,
+        person: :local
+      )
+
+    {:ok, athanor_fixture: fixture}
+  end
 
   setup tags do
     if tags[:prior_runner_crashes] do
@@ -53,26 +64,17 @@ defmodule Aqua.RunnerTest do
     end
   end
 
-  setup do
+  setup %{athanor_fixture: fixture} do
     # Deliberate crashes in other tests must not spend this test's restart budget.
     restart_runner_supervisor!()
 
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!()
 
-    # The test's storage is the tree of the person's own athanor, minted
-    # for this test alone, under the partition's storage root: nothing else
-    # names the tree, and it is removed, and nothing else, when the test ends.
-    {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
-    athanor = Sanctum.Test.People.athanor!(user)
-    ctx = %{ctx | athanor_id: athanor.id}
-    tree = own_tree!(ctx)
     keys = [cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
     on_exit(fn ->
-      File.rm_rf!(tree)
-
       for {{app, key}, value} <- prev do
         if value,
           do: Application.put_env(app, key, value),
@@ -80,32 +82,13 @@ defmodule Aqua.RunnerTest do
       end
     end)
 
-    # The shipped reagents the turns run on, in a seed of this test's own;
-    # the suite's own carries none.
-    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
-
-    # The runners stop before their tree is removed and the seed tree restored.
-    Cyfr.Test.Sandbox.stop_work_on_exit()
-
-    # The sends here are the console's: a person on an interactive surface,
-    # the origin `CyfrWeb.ContextGuard` gives the context it establishes.
-    ctx = %{ctx | origin: :interactive}
-
-    # Filled now, through the explicit verb, as a person's athanor stands
-    # once its fill has run; the soul's consent is among what it minted.
-    {:ok, %{provisioned_at: %DateTime{}}} =
-      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
-
+    ctx = AthanorFixture.checkout!(fixture)
     {:ok, [_soul]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @soul)
-    # The brain unseals its key when its runner attaches; the key
-    # is lent to a script's turns over the API as well as the person's.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
-
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
-    {:ok, ctx: ctx, user: user, thread: thread}
+    {:ok, ctx: ctx, user: fixture.user, thread: thread}
   end
 
   defp restart_runner_supervisor! do
