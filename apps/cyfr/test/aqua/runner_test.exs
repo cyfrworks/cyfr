@@ -3463,7 +3463,9 @@ defmodule Aqua.RunnerTest do
         addressee: nil,
         reply_to: nil,
         outcome: nil,
-        workspace_id: nil
+        workspace_id: nil,
+        card_id: nil,
+        card_rev: nil
       },
       fields
     )

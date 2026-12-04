@@ -265,6 +265,32 @@ defmodule Arca.SchemaBaselineTest do
     assert "turn_seq" in Enum.map(columns("threads"), & &1.name)
   end
 
+  test "a card's rows, a thread's arrangement and canvas and a frame's thread have their columns" do
+    nullable = fn table, name ->
+      column = Enum.find(columns(table), &(&1.name == name))
+      assert column, "#{table}.#{name} is missing"
+      refute column.not_null?, "#{table}.#{name} is nullable"
+    end
+
+    for name <- ~w(card_id card_rev), do: nullable.("messages", name)
+    for name <- ~w(arrangement canvas), do: nullable.("threads", name)
+    nullable.("frame_credentials", "thread")
+
+    # A card's rows in revision order, and a thread's cards by their first
+    # rows: both partial, on SQLite.
+    assert index_sql("messages_card_rows_index") =~ ~r/WHERE card_id IS NOT NULL$/
+
+    assert index_sql("messages_card_first_rows_index") =~
+             ~r/WHERE kind = 'card' AND card_id IS NULL$/
+
+    # Only a workspace thread names a canvas, as the table's CHECK holds.
+    canvas = "t:local.canvas"
+    workspace = %{thread_row() | kind: "workspace", day: nil} |> Map.put(:workspace_state, "open")
+
+    assert insert_row("threads", Map.put(workspace, :canvas, canvas)) == :ok
+    assert insert_row("threads", Map.put(thread_row(), :canvas, canvas)) == :refused
+  end
+
   test "an MCP server row is a tool server with a url or a marked program without one" do
     columns = Map.new(columns("mcp_servers"), &{&1.name, &1})
 
@@ -620,6 +646,11 @@ defmodule Arca.SchemaBaselineTest do
       [table]
     ).rows
     |> List.flatten()
+  end
+
+  defp index_sql(name) do
+    [[sql]] = Arca.Repo.query!("SELECT sql FROM sqlite_master WHERE name = ?1", [name]).rows
+    sql
   end
 
   defp table_names do

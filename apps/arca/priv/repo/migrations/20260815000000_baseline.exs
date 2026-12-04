@@ -446,6 +446,10 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :state, :string, null: false, default: "active", check: state_known
       add :purpose, :text, null: false, default: "live", check: purpose_known
       add :deadline, :utc_datetime_usec, null: false
+      # The thread the frame draws, a thread's id or `daily`; null for a
+      # frame of no thread. Read back from the row at every renewal and
+      # resume, never taken from the frame.
+      add :thread, :string
 
       timestamps(type: :utc_datetime_usec)
     end
@@ -2435,8 +2439,8 @@ defmodule Arca.Repo.Migrations.Baseline do
     thread_kind = known("threads_kind_known", "kind", ~w(daily workspace crew))
 
     # Each kind holds its own fields and no other's: a day names its date,
-    # a workspace thread its state, the post that asked for it and its
-    # notes, a crew member's thread the room it works under and its
+    # a workspace thread its state, the post that asked for it, its
+    # notes and the canvas it names, a crew member's thread the room it works under and its
     # retirement, and only a daily or a workspace thread is archived.
     thread_whole = %{
       name: "threads_kind_whole",
@@ -2447,6 +2451,7 @@ defmodule Arca.Repo.Migrations.Baseline do
           "(kind = 'workspace' OR workspace_outcome IS NULL) AND " <>
           "(kind = 'workspace' OR waits_since IS NULL) AND " <>
           "(kind = 'workspace' OR notes IS NULL) AND " <>
+          "(kind = 'workspace' OR canvas IS NULL) AND " <>
           "(kind = 'crew') = (parent_id IS NOT NULL) AND " <>
           "(kind <> 'crew' OR archived_at IS NULL) AND " <>
           "(kind = 'crew' OR retired_at IS NULL)"
@@ -2503,6 +2508,15 @@ defmodule Arca.Repo.Migrations.Baseline do
       # A workspace thread's notes, its own turns' to write: the note's
       # bytes with the provenance it was written with. They go with the row.
       add :notes, :text
+      # A workspace thread's arrangement: one JSON document of its
+      # `revision`, its apps by posture and its browser's placement, written
+      # whole over the revision its writer read.
+      add :arrangement, :text
+      # The canvas a workspace thread names, a tincture's versionless
+      # reference in its canonical spelling; null draws the person's
+      # default for workspace threads. Its Aqua writes it, never the
+      # arrangement's writers, so neither carries the other's value.
+      add :canvas, :string
       # `seq` of the last message the person has seen: one mark per thread,
       # since an athanor is one person's, moved forward only.
       add :read_seq, :integer, null: false, default: 0, check: read_mark
@@ -2574,7 +2588,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :author, :string, null: false
       # text | error | system | tool_call | tool_result | compaction |
       # turn_aborted | opening | pointer | report | page_call | page_result |
-      # nudge
+      # nudge | card
       add :kind, :string, null: false, default: "text"
       add :content, :text, null: false, default: ""
       # Kind-specific JSON: a text message's attachment refs (bytes under
@@ -2589,6 +2603,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :resolved_by, :string
       # The step that first carried a post to its brain: a program's
       # `input` step. A plain string, from which nothing cascades.
+      # A canvas's act on a card: the message that told Aqua of it, null
+      # until one has.
       add :carried_by, :string
       add :resolved_at, :utc_datetime_usec
       add :execution_id, :string
@@ -2607,6 +2623,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       # names, with which it is deleted. A plain string, from which nothing
       # cascades.
       add :workspace_id, :string
+      # The card a row belongs to, by its first row's id: null on the first
+      # row itself and on every row of no card. A plain string, from which
+      # nothing cascades.
+      add :card_id, :string
+      # A card row's place among its card's rows, 1 on the first row and
+      # the card's next on each later one, given under the first row's
+      # lock: ids minted in one millisecond do not order.
+      add :card_rev, :integer
       add :inserted_at, :utc_datetime_usec, null: false
     end
 
@@ -2619,6 +2643,18 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:messages, [:athanor_id, :turn_id])
     create index(:messages, [:athanor_id, :reply_to])
     create index(:messages, [:athanor_id, :workspace_id], where: "workspace_id IS NOT NULL")
+    # A card's rows, read in revision order to fold it.
+    create index(:messages, [:athanor_id, :card_id, :card_rev],
+             name: :messages_card_rows_index,
+             where: "card_id IS NOT NULL"
+           )
+
+    # A thread's cards, by their first rows.
+    create index(:messages, [:athanor_id, :thread_id],
+             name: :messages_card_first_rows_index,
+             where: "kind = 'card' AND card_id IS NULL"
+           )
+
     create index(:messages, [:thread_id, :status])
   end
 
