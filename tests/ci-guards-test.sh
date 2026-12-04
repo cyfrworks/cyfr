@@ -1236,8 +1236,10 @@ a job without a producer|    needs: [locus-image, app-image]\n|    needs: app-im
 CASES
 
 # machine_cases WORKFLOW VM: the locus-machine-image matrix runs VM's cases
-# once without names, which runs CASES but APART's, and otherwise by name,
-# each name one of APART's, so each case of CASES runs in exactly one job.
+# once without names, which runs CASES but APART's and alone runs the guest
+# checks first, and otherwise by name, each name one of APART's, so each case
+# of CASES runs in exactly one job; neither the job nor its vm.py step carries
+# an if, and the step no continue-on-error, so every run runs them all.
 machine_cases() {
   python3 -I - "$1" "$2" <<'PY'
 import ast, sys, yaml
@@ -1246,7 +1248,16 @@ tuples = {n.targets[0].id: [e.id for e in n.value.elts] for n in ast.parse(open(
           if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id in ("CASES", "APART")}
 cases, apart = tuples["CASES"], tuples["APART"]
 runs = [str(e.get("names") or "").split() for e in job["strategy"]["matrix"]["include"]]
-step = [s["run"] for s in job["steps"] if "vm.py" in s.get("run", "")]
+steps = [s for s in job["steps"] if "vm.py" in s.get("run", "")]
+step = [s["run"] for s in steps]
+if "if" in job:
+    print(f"locus-machine-image runs on a condition: {job['if']}")
+for key in ("if", "continue-on-error"):
+    for s in steps:
+        if key in s:
+            print(f"locus-machine-image's vm.py step carries {key}: {s[key]}")
+if runs.count([]) != 1:
+    print(f"locus-machine-image runs vm.py without names in {runs.count([])} jobs, not one")
 if step != ["python3 tests/locus-backends-image/vm.py cyfr-locus:backends ${{ matrix.names }}"]:
     print(f"locus-machine-image runs vm.py as {step}, not once with its matrix's names")
 for name in sorted(set(apart) - set(cases)):
@@ -1277,6 +1288,8 @@ a case in no job|            names: measurements\n|            names: ''\n|the c
 a case in two jobs|            names: measurements\n|            names: measurements keeper_lost\n|the case keeper_lost runs in 2 jobs, not one
 a second default run|            names: measurements\n|            names: measurements\n          - title: again\n            names: ''\n|the case disk_and_boot runs in 2 jobs, not one
 a step without the names|cyfr-locus:backends ${{ matrix.names }}\n|cyfr-locus:backends\n|locus-machine-image runs vm.py as ['python3 tests/locus-backends-image/vm.py cyfr-locus:backends'], not once with its matrix's names
+every case named, no default run|            names: ''\n|            names: disk_and_boot boot_identity routes_and_names packs_in_vm scratch_in_vm ledger_one_vm ledger_pressure cache_given_back vmm_killed folders_in_vm removal_in_vm guard_lost_at_start keeper_lost keeper_stopped\n|locus-machine-image runs vm.py without names in 0 jobs, not one
+a condition on the job|  locus-machine-image:\n|  locus-machine-image:\n    if: github.event_name != 'push'\n|locus-machine-image runs on a condition: github.event_name != 'push'
 CASES
 
 # --- what lets a check pass ---
