@@ -344,6 +344,10 @@ jobs:
       # log included.
       - name: The install-and-screen proof's cookie-store reading
         run: python3 -I tests/install-screen-proof/box_test.py
+      # The desktop box proof's record of a failed step's screen: what the
+      # page says, never the passphrase typed nor a recovery code.
+      - name: The desktop box proof's screen record keeps secrets out
+        run: python3 -I tests/desktop-proof/box/screen_test.py
       - name: The install-and-screen proof's reading of what uninstall prints
         run: bash tests/install-screen-proof/removals-test.sh
       # The tag pipeline publishes nothing unless every check passed: its

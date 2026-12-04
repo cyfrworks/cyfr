@@ -17,6 +17,11 @@ nothing of a page's insides.
                            the passphrase a box without a chip shows once,
                            as two readings of the output agree on them;
                            exits 1 when they do not
+  screen.py seen TEXT...   prints, for a failure's record, each TEXT the
+                           output shows, one a line, or "none of them":
+                           what is printed is the caller's TEXT alone,
+                           never a word the screen read, so a passphrase
+                           or recovery code on the output never reaches it
 A picture or a tesseract that fails exits 2, so that no failed read
 passes for words not shown. Words are read on the output's grey, on its
 inverse and on its bright pixels alone, twice its size: the app's light
@@ -83,9 +88,15 @@ def lines(img):
 
 def places(img, phrase):
     """Each place phrase is shown: its words, in order, on one line."""
+    return spans(lines(img), phrase)
+
+
+def spans(lines_read, phrase):
+    """Each place phrase is among the lines read: its words, in order, on
+    one line."""
     want = [plain(w) for w in phrase.split()]
     found = []
-    for ws in lines(img):
+    for ws in lines_read:
         texts = [plain(w[0]) for w in ws]
         for i in range(len(ws) - len(want) + 1):
             if texts[i:i + len(want)] == want:
@@ -106,6 +117,11 @@ def passphrase(img, listed):
             seen.setdefault(" ".join(texts), set()).add(ws[0][5][0])
     agreed = [p for p, readings in seen.items() if len(readings) >= 2]
     return agreed[0] if len(agreed) == 1 else None
+
+
+def seen(lines_read, phrases):
+    """Those of phrases among the lines read, in the order given."""
+    return [p for p in phrases if spans(lines_read, p)]
 
 
 def tap(img, x, y):
@@ -129,6 +145,9 @@ def main(argv):
             tap(img, (x0 + x1) // 2, (y0 + y1) // 2)
             print(f"pressed {argv[1]!r} at {(x0 + x1) // 2},{(y0 + y1) // 2}")
             return 0
+        if argv[:1] == ["seen"] and len(argv) >= 2:
+            print("\n".join(seen(list(lines(img)), argv[1:])) or "none of them")
+            return 0
         if argv[:1] == ["words"] and len(argv) == 2:
             with open(argv[1]) as f:
                 listed = {w.strip() for w in f if w.strip()}
@@ -140,8 +159,9 @@ def main(argv):
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"screen.py: {e}", file=sys.stderr)
         return 2
-    print("usage: screen.py shows TEXT | bar TEXT | press TEXT | words LIST", file=sys.stderr)
+    print("usage: screen.py shows TEXT | bar TEXT | press TEXT | words LIST | seen TEXT...", file=sys.stderr)
     return 64
 
 
-sys.exit(main(sys.argv[1:]))
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -103,9 +103,13 @@ share_fixture() {
 # session's token stays in the scratch directory, where the fixture's
 # commands for that person take it from (`token_of`).
 sign_in() {
-  local sub="$1" person token cookie
-  person="$(server_fixture "$CELL" person "$sub" 2>>"$WORK/fixture.err")" || person=""
+  local sub="$1" person token cookie raised="$WORK/sign-in.err"
+  person="$(server_fixture "$CELL" person "$sub" 2>"$raised")" || person=""
+  cat "$raised" >>"$WORK/fixture.err"
+  # A sign-in that fails says where the fixture raised, with none of the
+  # values it printed (`fixture_raised`).
   [ -n "$person" ] || {
+    echo "::error::the release fixture did not sign $sub in: $(fixture_raised "$raised")" >&2
     printf '{"error":"%s was not signed in"}\n' "$sub"
     return
   }

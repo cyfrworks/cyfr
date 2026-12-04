@@ -43,6 +43,9 @@ const stream = { opened: false, events: 0, refresh: false, revision: null }
 // each: `none` before the shell told it anything.
 let told = null
 const tagged = { live: 0, frozen: 0, none: 0 }
+// Each feed event read: its open, its revision, whether it was a refresh,
+// and the state last told; the proof prints those it did not expect.
+const heard = []
 cyfr.on("state", (state) => {
   told = state
 })
@@ -92,6 +95,7 @@ function onEvent(event, open) {
   const data = event && event.data
   if (!data || data.feed !== "candles") return
   tagged[told === null ? "none" : told] += 1
+  heard.push({ open, revision: data.revision, refresh: data.refresh === true, told: told ?? "none" })
   stream.events += 1
   stream.revision = data.revision
   stream.refresh = data.refresh === true
@@ -212,6 +216,7 @@ window.__probe = Object.freeze({
     revision: stream.revision,
     told,
     tagged: { ...tagged },
+    heard: heard.slice(),
   }),
   // A press the page sends on its own, with no person input: the shell
   // drops it while the canvas is hidden, whatever the frame's activation.
