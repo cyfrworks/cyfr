@@ -147,8 +147,6 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_DB_POOL_SIZE", "The database connection pool's size (default 20)."},
     {"CYFR_DIRECTORY_URL",
      "The account service this deployment's people sign in through, whose account pages a browser is sent to and whose accounts this CYFR reads: an `https` URL, or an `http` one on this machine's loopback (`127.0.0.0/8` or `::1`), since loopback has no network path for TLS to protect and an account service is trusted only to order signed entries; the address is still reached only when `CYFR_PRIVATE_EGRESS_TARGETS` lists it, and accounts made there sign in at no CYFR on another machine. Default `https://cyfr.run` in every build, the account service cyfr.run hosts, whose registry takes requests only from the accounts it keeps; another is a registry its operator runs, since no CYFR keeps accounts itself. Choosing another is a choice about how long an account lasts. A malformed value, `http` on any other host, or one longer than 1,024 bytes refuses the boot."},
-    {"CYFR_ENTERPRISE",
-     "`on` makes this machine a hosting machine: many CYFRs, each at an address of its own behind your proxy, run by the enterprise image `ghcr.io/cyfrworks/cyfr-enterprise`, which adds the hosting application (Fair Source) to the open-source core; unset or empty, the machine runs the ordinary image and one CYFR. `cyfr init --enterprise` writes it in a new folder, and `cyfr init` and `cyfr update` pin the `cyfr` and `link` services to the image it chooses; the server reads nothing of it. A CYFR that exists does not become a hosting machine in place: set one up in a new folder. The `cyfr` command refuses any other value."},
     {"CYFR_HOST",
      "CYFR's hostname, which `cyfr access browser` writes with the kind: `localhost` with none, the tailnet machine's name (`<machine>.<tailnet>.ts.net`) with `tailnet`, and the domain with `domain` (the name Caddy's certificate names) and `proxy` (the name your own proxy serves, with `:<port>` after it when that proxy serves another port than 443, as the browser's address shows it); `localhost` with `proxy` on a hosting machine, which has no browser address of its own. The boot refuses a host the kind does not allow."},
     {"CYFR_HOST_API_BIND",
@@ -248,11 +246,15 @@ defmodule Cyfr.Platform.Settings.Roster do
   # `${…}` names docker-compose.yml interpolates (cyfr's CPU limit, the
   # Locus pool's numbers, each role's and each runner's processors and the
   # runners' count, which cyfr-locus writes into its groups and its pool, Locus's AppArmor profile, and the two devices a
-  # person's VM needs, where the machine has them), and the tunnel key's
-  # private half, each with the sentence `configuration-guide.md` gives it.
+  # person's VM needs, where the machine has them), the tunnel key's
+  # private half, and the machine's kind, which the `cyfr` command reads
+  # to choose its image, each with the sentence `configuration-guide.md`
+  # gives it.
   @compose_only [
     {"CYFR_CPU_LIMIT",
      "The cyfr container's CPU limit (default 4): the control plane's own share of the host, since reagents run in Locus's runtime role under `LOCUS_RUNTIME_CPU_LIMIT`."},
+    {"CYFR_ENTERPRISE",
+     "`on` makes this machine a hosting machine: many CYFRs, each at an address of its own behind your proxy, run by the enterprise image `ghcr.io/cyfrworks/cyfr-enterprise`, which adds the hosting application (Fair Source) to the open-source core; unset or empty, the machine runs the ordinary image and one CYFR. `cyfr init --enterprise` writes it in a new folder, and `cyfr init` and `cyfr update` pin the `cyfr` and `link` services to the image it chooses; the server reads nothing of it. A CYFR that exists does not become a hosting machine in place: set one up in a new folder. The `cyfr` command refuses any other value."},
     {"CYFR_LINK_KEY",
      "The private half of this CYFR's tunnel key and its pre-shared key, `privkey:<64 hex>,psk:<64 hex>`, which `cyfr init` mints beside `CYFR_LINK_PUBLIC` and compose hands the link service: a secret, which no release reads."},
     {"CYFR_LOCUS_APPARMOR",
