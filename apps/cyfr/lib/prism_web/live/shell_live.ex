@@ -65,14 +65,12 @@ defmodule PrismWeb.ShellLive do
   first, and then every workspace thread of their athanor not archived,
   latest activity first, as `Aqua.workspace_threads/1` lists them, read
   whole once the layout is read and again after each change of the
-  layout. A thread the list announces (`Cyfr.Bus.ThreadListed` on the
-  person's own `Cyfr.Bus.threads/2` topic) is read again by its id
-  (`Aqua.workspace_thread/2`): one new to the list goes first, one held
-  takes its title and canvas in its place, and one no longer found
-  (archived, or gone) leaves the list with every frame of it, the daily
-  thread shown in its place when it was shown. Between two whole reads
-  the list keeps its order, so the next thread does not move under the
-  person.
+  layout, and again whenever a thread of the list is announced
+  (`Cyfr.Bus.ThreadListed` on the person's own `Cyfr.Bus.threads/2`
+  topic), so its order is always the store's, as a shell opened now
+  draws it. A thread no longer listed (archived, or gone) leaves the list
+  with every frame of it, the daily thread shown in its place when it
+  was shown.
 
   Each thread runs one canvas, which the shell never decides itself: the
   daily thread the one `Aqua.thread_canvas/2` answers for it, the layout's
@@ -118,8 +116,11 @@ defmodule PrismWeb.ShellLive do
   The person moves between threads with the switcher, `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
   each sent as `switch_canvas`, with no wrap at either end; the switcher
-  names a thread by its subject, which is shown only while the list holds
-  it, and nothing else switches the screen. A switch freezes the canvas it leaves, whatever it
+  names a thread by its subject, and a workspace thread, named or the one
+  a direction reaches, is shown only as the lookup by its id finds it
+  (`Aqua.workspace_thread/2`), never as the list held it. Naming the
+  thread shown places it as it now stands. Nothing else switches the
+  screen. A switch freezes the canvas it leaves, whatever it
   declares, and its apps unless they hold a background grant; a canvas
   once opened stays held until the shell ends, its thread runs another
   canvas or leaves the list, or it falls back, and showing it again thaws it, unless its versions now name
@@ -270,7 +271,9 @@ defmodule PrismWeb.ShellLive do
   on it again, each that still applies, and writes again, up to three
   times; one refused for a thread no longer found lets that thread's
   gestures go; a write the store cannot answer is tried again every five
-  seconds, up to five times, the frames left as they are. An
+  seconds, up to five times, the frames left as they are. A thread whose
+  write is let go so has its last saved arrangement back, and the writes
+  of the other threads go on. An
   arrangement read while gestures wait to be written to it leaves the
   view as it is; a read of the revision this view last read or wrote,
   its own write announced among them, changes nothing; any other read is
@@ -2352,7 +2355,7 @@ defmodule PrismWeb.ShellLive do
       {:ok, socket} -> socket |> assign(:write_retries, 0) |> write_layout(1)
       {:error, :conflict} -> replay(socket, subject, round)
       {:error, :not_found} -> socket |> forget_pending(subject) |> write_layout(1)
-      {:error, _unavailable} -> retry_write(socket)
+      {:error, _unavailable} -> retry_write(socket, subject)
     end
   end
 
@@ -2414,35 +2417,41 @@ defmodule PrismWeb.ShellLive do
   defp gestures_wait?(socket, subject),
     do: Enum.any?(socket.assigns.pending, &match?({^subject, _, _}, &1))
 
-  defp retry_write(%{assigns: %{write_retries: retries}} = socket)
+  defp retry_write(%{assigns: %{write_retries: retries}} = socket, _subject)
        when retries < @write_retries do
     timer = Process.send_after(self(), :write_layout, @write_retry_ms)
     assign(socket, write_timer: timer, write_retries: retries + 1)
   end
 
-  defp retry_write(socket), do: give_up(socket)
+  defp retry_write(socket, subject), do: give_up(socket, subject)
 
-  # The waiting gestures are let go: each thread's arrangement as last
-  # read or written is the one the frames follow again, the person is
-  # told their arrangement was not saved, and every later publication is
-  # read as any other.
-  defp give_up(%{assigns: %{layout_base: layout, arrangements: held}} = socket) do
+  # The gestures waiting on thread `subject` are let go: its arrangement
+  # as last read or written is the one its frames follow again, the person
+  # is told their arrangement was not saved, every later publication of
+  # it is read as any other, and the writes of every other thread go on.
+  defp give_up(socket, subject) do
     Logger.warning("[PrismWeb.ShellLive] an arrangement was not saved and is let go")
 
-    restored =
-      Map.new(held, fn
-        {id, %{base: %{arrangement: arrangement}} = entry} ->
-          {id, %{entry | arrangement: arrangement}}
-
-        unread ->
-          unread
-      end)
-
     socket
-    |> assign(document: layout.document, arrangements: restored)
-    |> assign(pending: [], write_retries: 0, write_timer: nil)
+    |> saved_back(subject)
+    |> forget_pending(subject)
+    |> assign(write_retries: 0, write_timer: nil)
     |> put_flash(:error, "Your arrangement could not be saved, so the last saved one is back.")
     |> rearranged()
+    |> write_layout(1)
+  end
+
+  defp saved_back(%{assigns: %{layout_base: layout}} = socket, "daily"),
+    do: assign(socket, :document, layout.document)
+
+  defp saved_back(socket, thread) do
+    case Map.get(socket.assigns.arrangements, thread) do
+      %{base: %{arrangement: arrangement}} = held ->
+        update(socket, :arrangements, &Map.put(&1, thread, %{held | arrangement: arrangement}))
+
+      _unread ->
+        socket
+    end
   end
 
   # The arrangement of `subject` read again after a write it refused for
@@ -2457,13 +2466,13 @@ defmodule PrismWeb.ShellLive do
         write_layout(socket, if(gestures_wait?(socket, subject), do: round + 1, else: 1))
 
       {:ok, read} ->
-        socket |> rebase(subject, read) |> taken(subject) |> give_up()
+        socket |> rebase(subject, read) |> taken(subject) |> give_up(subject)
 
       {:error, :not_found} ->
         socket |> forget_pending(subject) |> write_layout(1)
 
       {:error, _unavailable} ->
-        retry_write(socket)
+        retry_write(socket, subject)
     end
   end
 
@@ -3022,29 +3031,14 @@ defmodule PrismWeb.ShellLive do
 
   # The thread a switch names, with the view that names it: the daily
   # thread, a workspace thread by its id, or the one before or after the
-  # thread shown, nothing past either end. A workspace thread named by its
-  # id is read by the lookup (`Aqua.workspace_thread/2`), so one the list
-  # does not hold yet is taken in, and one archived, of another athanor,
-  # of another CYFR or of no thread is shown nowhere and leaves the list
-  # if it held it.
+  # thread shown, nothing past either end. A workspace thread, named or
+  # the one a direction reaches, is shown only as the lookup finds it
+  # (`looked_up/2`).
   defp switch_target(%{assigns: %{arrangement: nil}} = socket, _params), do: {socket, nil}
 
   defp switch_target(socket, %{"canvas" => "daily"}), do: {socket, "daily"}
 
-  defp switch_target(socket, %{"canvas" => id}) when is_binary(id) do
-    held = Enum.find(socket.assigns.threads, &(&1.id == id))
-
-    case Aqua.workspace_thread(socket.assigns.context, id) do
-      {:ok, thread} ->
-        {socket |> put_thread(held, thread) |> entries(), id}
-
-      {:error, :not_found} when held != nil ->
-        {socket |> drop_thread(id) |> entries() |> place(), nil}
-
-      {:error, _not_shown} ->
-        {socket, nil}
-    end
-  end
+  defp switch_target(socket, %{"canvas" => id}) when is_binary(id), do: looked_up(socket, id)
 
   defp switch_target(%{assigns: %{arrangement: entries, frames: frames}} = socket, %{
          "direction" => direction
@@ -3056,20 +3050,48 @@ defmodule PrismWeb.ShellLive do
     case Enum.find_index(ids, &(&1 == Frames.visible_canvas(frames))) do
       nil -> {socket, nil}
       index when index + step < 0 -> {socket, nil}
-      index -> {socket, Enum.at(ids, index + step)}
+      index -> switch_target(socket, %{"canvas" => Enum.at(ids, index + step)})
     end
   end
 
   defp switch_target(socket, _params), do: {socket, nil}
 
+  # A workspace thread read by its id under the person's context
+  # (`Aqua.workspace_thread/2`), never taken from the list as held: one
+  # found as the list holds it is shown; one found otherwise, new to the
+  # list or with another title or canvas, has the list read whole again
+  # (`read_threads/1`) and is shown from it; one archived, of another
+  # athanor, of another CYFR or of no thread is shown nowhere and leaves
+  # the list if it held it.
+  defp looked_up(socket, id) do
+    held = Enum.find(socket.assigns.threads, &(&1.id == id))
+
+    case Aqua.workspace_thread(socket.assigns.context, id) do
+      {:ok, ^held} ->
+        {socket, id}
+
+      {:ok, _new_or_changed} ->
+        socket = socket |> read_threads() |> entries()
+        {socket, if(Enum.any?(socket.assigns.threads, &(&1.id == id)), do: id)}
+
+      {:error, :not_found} when held != nil ->
+        {socket |> drop_thread(id) |> entries() |> place(), nil}
+
+      {:error, _not_shown} ->
+        {socket, nil}
+    end
+  end
+
   defp switch_canvas({socket, nil}), do: socket
 
+  # The thread shown, named again, is placed as it now stands, so a canvas
+  # it runs since it was drawn opens at once.
   defp switch_canvas({socket, subject}) do
     %{context: ctx, frames: frames} = socket.assigns
     leaving = Frames.visible_canvas(frames)
 
     if subject == leaving do
-      socket
+      place(socket)
     else
       socket
       |> forget_refusal(leaving, :ungranted)
@@ -3150,36 +3172,12 @@ defmodule PrismWeb.ShellLive do
   defp running(%{daily_canvas: daily, threads: threads}),
     do: threads |> List.wrap() |> Map.new(&{&1.id, &1.canvas}) |> Map.put("daily", daily)
 
-  # A workspace thread the list announced, read again by its id: found,
-  # it takes its place in the list; not found, it leaves the list. Before
-  # the list is first read nothing is announced to it.
-  defp thread_announced(%{assigns: %{threads: nil}} = socket, _id), do: socket
-
-  defp thread_announced(socket, id) do
-    held = Enum.find(socket.assigns.threads, &(&1.id == id))
-
-    case Aqua.workspace_thread(socket.assigns.context, id) do
-      {:ok, thread} -> socket |> put_thread(held, thread) |> entries() |> place()
-      {:error, :not_found} when held != nil -> socket |> drop_thread(id) |> entries() |> place()
-      {:error, _not_held_or_unread} -> socket
-    end
-  end
-
-  # A thread read by its id: a new one goes first in the list, and one
-  # held takes its title and canvas in its place, a canvas changed letting
-  # its frame go.
-  defp put_thread(socket, nil, thread), do: update(socket, :threads, &[thread | &1])
-
-  defp put_thread(socket, held, thread) do
-    socket =
-      update(
-        socket,
-        :threads,
-        &Enum.map(&1, fn t -> if t.id == thread.id, do: thread, else: t end)
-      )
-
-    if held.canvas == thread.canvas, do: socket, else: let_canvas_go(socket, thread.id)
-  end
+  # A workspace thread the list announced, new, active, renamed, given
+  # another canvas, archived or gone: the list is read whole again, so its
+  # order is the store's, latest activity first, as a shell opened now
+  # draws it. Before the list is first read nothing is announced to it.
+  defp thread_announced(%{assigns: %{threads: nil}} = socket), do: socket
+  defp thread_announced(socket), do: socket |> read_threads() |> entries() |> place()
 
   # Thread `subject` runs another canvas: its canvas's frame and a trial
   # of it are let go with their credentials, and its fallback ends, so the
@@ -3969,10 +3967,11 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A thread of the person's list was announced: a workspace thread, or
-  # one that left the list, is read again by its id (`thread_announced/2`).
-  def handle_info(%Cyfr.Bus.ThreadListed{kind: kind, id: id}, socket)
-      when kind in [:workspace, :removed] and is_binary(id),
-      do: {:noreply, thread_announced(socket, id)}
+  # one that left the list, has the list read whole again
+  # (`thread_announced/1`).
+  def handle_info(%Cyfr.Bus.ThreadListed{kind: kind}, socket)
+      when kind in [:workspace, :removed],
+      do: {:noreply, thread_announced(socket)}
 
   def handle_info(%Cyfr.Bus.ThreadListed{}, socket), do: {:noreply, socket}
 
