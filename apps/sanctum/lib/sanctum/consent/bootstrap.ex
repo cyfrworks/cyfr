@@ -178,10 +178,12 @@ defmodule Sanctum.Consent.Bootstrap do
   is unfenced: an athanor nothing else is filling.
 
   Answers `{:error, {:entry_facts, reason}}` when the athanor's
-  entry facts cannot be read (`Sanctum.Consent.Entries`). That is
-  not "nothing is vouched for": a walk that cannot see what the seed ships
-  would skip every source as unvouched and report a clean, empty mint, so
-  it refuses instead, in a word no missing entry and no denial shares.
+  entry facts cannot be read (`Sanctum.Consent.Entries`), or its entries
+  cannot be listed (`reason` the store's own). That is not "nothing is
+  vouched for" or "nothing to bootstrap": a walk that cannot see what the
+  seed ships, or what the athanor holds, would skip every source and report
+  a clean, empty mint, so it refuses instead, in a word no missing entry
+  and no denial shares.
   """
   # The claim is the row `Arca.ProvisioningClaims` hands back, not a map
   # shaped like one: `holding/2` matches it structurally, which a struct
@@ -232,7 +234,8 @@ defmodule Sanctum.Consent.Bootstrap do
 
   defp walk(ctx, claim) do
     with {:ok, agents} <- agent_rows(ctx),
-         entries = sources(ctx, agents),
+         {:ok, local} <- executable_local_entries(ctx),
+         entries = sources(local, agents),
          # The releases the seed itself ships, at the seed's own digest —
          # never the athanor's copy; an edited shipped unit is absent from
          # the map. With the facts unreadable the walk refuses rather than
@@ -247,9 +250,9 @@ defmodule Sanctum.Consent.Bootstrap do
   # Dependencies before the sources that select them: an entry that
   # names no dependency, then one that does, then the agents, each by
   # kind and name.
-  defp sources(ctx, agents) do
+  defp sources(local, agents) do
     entries =
-      Enum.sort_by(executable_local_entries(ctx), fn row ->
+      Enum.sort_by(local, fn row ->
         {names_dependency?(row), row.kind, row.name}
       end)
 
@@ -308,6 +311,9 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
+  # A listing that cannot answer refuses the walk, as unreadable entry
+  # facts do (`run/2`): the walk has not seen what the athanor holds, and an
+  # empty list would read as nothing to bootstrap.
   defp executable_local_entries(ctx) do
     # Every entry is profile-bearing: a tincture is not executable, but a
     # profile is what makes one invocable at all — the route selects it.
@@ -317,17 +323,13 @@ defmodule Sanctum.Consent.Bootstrap do
            limit: :none
          ) do
       {:ok, rows} ->
-        rows
-        |> Enum.group_by(fn row -> {row.kind, row.name} end)
-        |> Enum.map(fn {_key, versions} -> EntryRow.latest_of(versions) end)
+        {:ok,
+         rows
+         |> Enum.group_by(fn row -> {row.kind, row.name} end)
+         |> Enum.map(fn {_key, versions} -> EntryRow.latest_of(versions) end)}
 
       {:error, reason} ->
-        Logger.error(
-          "[Sanctum.Consent.Bootstrap] entry listing failed for " <>
-            "#{ctx.athanor_id}: #{inspect(reason)}; bootstrapping nothing"
-        )
-
-        []
+        {:error, {:entry_facts, reason}}
     end
   end
 

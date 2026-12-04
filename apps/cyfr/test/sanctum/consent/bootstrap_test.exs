@@ -74,6 +74,25 @@ defmodule Sanctum.Consent.BootstrapTest do
     assert auth.cursor == {:bound, "r:local.boot-plain"}
   end
 
+  # A walk that could not list the athanor's entries has not seen what it
+  # holds: it refuses with the store's own reason rather than report that
+  # there was nothing to bootstrap, and the walk after it mints.
+  @tag :capture_log
+  test "a walk whose entry listing fails refuses, minting nothing, and the next walk mints",
+       %{ctx: ctx} do
+    ship!(ctx, "boot-listing")
+    Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+    refused = Bootstrap.run(ctx)
+    Arca.Repo.query!("ALTER TABLE entries_unavailable RENAME TO entries")
+
+    assert refused == {:error, {:entry_facts, :database_error}}
+
+    assert {:ok, []} =
+             Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.boot-listing")
+
+    assert {:ok, %{minted: ["r:local.boot-listing"]}} = Bootstrap.run(ctx)
+  end
+
   test "a second run skips what the first minted", %{ctx: ctx} do
     ship!(ctx, "boot-idem")
 
