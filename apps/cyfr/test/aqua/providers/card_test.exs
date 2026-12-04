@@ -1,0 +1,1044 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Aqua.Providers.CardTest do
+  @moduledoc """
+  A thread's cards on the wire (`Aqua.Providers.Card`): Aqua writes and
+  reads them from its own turn, a job and a post stand on a card, the
+  person's act reaches Aqua as their post at once, and a canvas's send
+  is written together as rows that name it, told apart from the person's
+  by the call's context. The crew's delivery consumer is off in the
+  suite (`:crew_delivery_enabled`), so a case drains by hand.
+  """
+
+  use ExUnit.Case, async: false
+
+  import Ecto.Query, only: [from: 2]
+  import Prima.Test.Wait
+
+  alias Aqua.{Crew, Runner, Tape}
+  alias Aqua.Providers.Card
+  alias Arca.ThreadStorage, as: Threads
+  alias Arca.TurnStorage
+  alias Cyfr.Test.{AthanorFixture, Instances, ScriptedWorker}
+
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
+  @canvas %{publisher: "alice", name: "board", version: "1.2.0"}
+
+  setup_all do
+    fixture =
+      AthanorFixture.prepare!(
+        reagents: ~w(openai files http),
+        mode: :provision,
+        person: :local,
+        after_build: fn ctx ->
+          member!(ctx, "planner")
+          writes_cards!(ctx)
+        end
+      )
+
+    {:ok, athanor_fixture: fixture}
+  end
+
+  setup %{athanor_fixture: fixture} do
+    Arca.Cache.init()
+    Cyfr.Test.Sandbox.setup!()
+    ctx = AthanorFixture.checkout!(fixture)
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
+
+    {:ok, room} = Arca.Test.Days.thread(actor(ctx))
+    {:ok, ctx: ctx, room: room}
+  end
+
+  # Aqua given its two tools of cards, as its page adds a tool, and its
+  # consent given again for the shape that moved, as the person gives it.
+  defp writes_cards!(ctx) do
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "update",
+        "name" => "aqua",
+        "tools_add" => ["card.put", "card.read"]
+      })
+
+    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    ref = Prima.AgentRef.soul_ref()
+    decisions = %{ref: ref, selections: []}
+    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
+    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
+
+    {:ok, _} =
+      Sanctum.Consent.Commit.commit(ctx, %{
+        decisions: decisions,
+        plan_token: plan.plan_token,
+        proof: preview.proof,
+        commit_digest: preview.commit_digest,
+        expected_consent_revision: plan.expected_consent_revision
+      })
+  end
+
+  # A crew member on the scripted model, as the crew's own test makes one.
+  defp member!(ctx, name) do
+    :ok =
+      Arca.put(
+        actor(ctx),
+        Compendium.AquaPath.crew_file(name),
+        "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
+          "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
+      )
+
+    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+  end
+
+  defp actor(ctx), do: Sanctum.Context.actor(ctx)
+  defp rows(ctx, thread_id), do: Threads.messages(actor(ctx), thread_id)
+  defp drain(ctx), do: Crew.drain(Instances.a(), ctx.athanor_id)
+
+  defp script!(items), do: start_supervised!({ScriptedWorker, ref: @model, script: items})
+
+  defp reply(text),
+    do: %{
+      "content" => [%{"type" => "text", "text" => text}],
+      "stop_reason" => "end_turn",
+      "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
+    }
+
+  defp call(id, name, args),
+    do: %{
+      "content" => [%{"type" => "tool_call", "id" => id, "name" => name, "arguments" => args}],
+      "stop_reason" => "tool_call",
+      "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
+    }
+
+  defp await_status(ctx, turn_id, status) do
+    wait_until(
+      fn -> match?({:ok, %{status: ^status}}, Tape.turn(ctx, turn_id)) end,
+      45_000,
+      "turn #{turn_id} to be #{status}"
+    )
+  rescue
+    error in ExUnit.AssertionError ->
+      {:ok, turn} = Tape.turn(ctx, turn_id)
+      flunk("#{error.message}; it is #{turn.status} (#{inspect(turn.error)})")
+  end
+
+  # The chat requests a turn's brain was sent, by the turn's agent.
+  defp chats(ctx, agent) do
+    Enum.filter(
+      ScriptedWorker.calls(),
+      &(&1.input["function"] == @chat and agent_of(ctx, &1) == agent)
+    )
+  end
+
+  defp agent_of(ctx, %{execution_id: id}) do
+    case Arca.Execution.get_tenant(actor(ctx), id) do
+      %{root_execution_id: root} ->
+        Arca.Repo.one(
+          from(t in Arca.Schemas.Turn,
+            where: t.athanor_id == ^ctx.athanor_id and t.root_execution_id == ^(root || id),
+            select: t.agent
+          )
+        )
+
+      _another_athanors ->
+        nil
+    end
+  end
+
+  defp request_of(%{input: %{"function" => @chat, "args" => %{"request" => request}}}),
+    do: request
+
+  # The words of every user message of a chat request, in order.
+  defp said(chat) do
+    for %{"role" => "user", "content" => blocks} <- request_of(chat)["messages"],
+        %{"text" => text} <- blocks,
+        do: text
+  end
+
+  # What each call of `turn_id` answered, decoded, in order.
+  defp answers(ctx, thread_id, turn_id) do
+    for %{kind: "tool_result", turn_id: ^turn_id, content: content} <- rows(ctx, thread_id),
+        do: Jason.decode!(content)
+  end
+
+  # A turn of Aqua's on a person's post in `thread_id`, accepted and never
+  # run.
+  defp turn!(ctx, thread_id) do
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor(ctx), thread_id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "go on"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    turn
+  end
+
+  defp stop!(ctx, turn) do
+    {:ok, current} = Tape.turn(ctx, turn.id)
+    {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
+  end
+
+  # Aqua's cards in `thread`, put under a turn of its own that then ends.
+  defp cards!(ctx, thread, entries) do
+    turn = turn!(ctx, thread.id)
+    {:ok, results} = Arca.Cards.put(actor(ctx), turn.id, %{fence: turn.fence, cards: entries})
+    stop!(ctx, turn)
+    results
+  end
+
+  # A running turn of `agent` in `thread` with its root, as the loop
+  # starts one: Aqua's on the person's line, or a crew member's.
+  defp running!(ctx, thread, agent \\ "aqua") do
+    sent_by = if agent == "aqua", do: "person", else: "aqua"
+    author = if agent == "aqua", do: ctx.user_id, else: "aqua"
+
+    {:ok, %{turn: turn}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: author, sent_by: sent_by, content: "plan the party"},
+        turn: %{agent: agent, requested_by: ctx.user_id}
+      })
+
+    {:ok, %{execution: execution, attempt: attempt}} =
+      Arca.Execution.admit(
+        Instances.a(),
+        %{
+          id: "exec_card_#{System.unique_integer([:positive])}",
+          reference: "agent:local.aqua",
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          kind: "turn",
+          turn_id: turn.id,
+          origin: :interactive
+        },
+        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
+      )
+
+    {:ok, turn} =
+      Tape.start_turn(ctx, turn, %{
+        root_execution_id: execution.id,
+        attempt: attempt.attempt,
+        profile_id: "prof_x",
+        consent_id: "consent_x",
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    turn
+  end
+
+  # A call of the turn's own root, with the lineage the gate stamps.
+  defp in_turn(ctx, turn, args) do
+    Card.handle(
+      "card",
+      Sanctum.Context.enter_guest(ctx),
+      Map.merge(
+        %{
+          "thread_id" => turn.thread_id,
+          "root_execution_id" => turn.root_execution_id,
+          "parent_execution_id" => turn.root_execution_id
+        },
+        args
+      )
+    )
+  end
+
+  defp put(ctx, turn, entries), do: in_turn(ctx, turn, %{"action" => "put", "cards" => entries})
+  defp read(ctx, turn, args \\ %{}), do: in_turn(ctx, turn, Map.put(args, "action", "read"))
+
+  # The person's acts, or a canvas's under a frame's context, through the
+  # gate, which casts them against the declaration first.
+  defp act(ctx, acts),
+    do: Sanctum.Gate.call_external("card", ctx, %{"action" => "act", "acts" => acts})
+
+  defp framed(ctx, frame), do: %{ctx | frame_thread: frame, frame_ref: @canvas}
+
+  # The person's dismissal of a card, their post in `thread`.
+  defp dismiss!(ctx, thread, card_id) do
+    {:ok, _} =
+      TurnStorage.accept_message(actor(ctx), thread.id, %{
+        message: %{
+          author: ctx.user_id,
+          sent_by: "person",
+          content: "dismissed",
+          client_id: "c-#{System.unique_integer([:positive])}"
+        },
+        card: %{"card" => card_id, "act" => "dismiss"}
+      })
+  end
+
+  # The person's request to the planner in `room`, on the card `card_id`
+  # when one is named.
+  defp person_request!(ctx, room, task, card_id) do
+    {:ok, %{message: row}} =
+      TurnStorage.accept_message(actor(ctx), room.id, %{
+        message: %{
+          author: ctx.user_id,
+          sent_by: "person",
+          addressee: "planner",
+          status: "pending",
+          content: task,
+          card_id: card_id
+        },
+        request: %{
+          member: "planner",
+          task: task,
+          options: %{},
+          person_id: ctx.user_id,
+          origin: :interactive
+        }
+      })
+
+    row
+  end
+
+  # A card as the thread `thread_id` reads it by its key.
+  defp card!(ctx, thread_id, key) do
+    {:ok, %{cards: [entry]}} = Arca.Cards.read(actor(ctx), thread_id, card: key)
+    entry
+  end
+
+  defp keys(ctx, thread_id) do
+    {:ok, %{cards: entries}} = Arca.Cards.read(actor(ctx), thread_id)
+    Enum.map(entries, & &1.key)
+  end
+
+  defp today!(ctx) do
+    {:ok, today} = Aqua.Day.current(ctx)
+    today
+  end
+
+  defp seq(key) do
+    {:ok, {_day, seq}} = Prima.Card.parse_key(key)
+    seq
+  end
+
+  # A workspace thread opened from `daily`, its opening's turn ended.
+  defp workspace!(ctx, daily) do
+    {:ok, %{workspace: workspace}} =
+      TurnStorage.open_workspace(actor(ctx), %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Party",
+        opened_from: "msg_ask",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: ctx.user_id,
+          content: "plan the party",
+          payload: %{"ask" => "plan the party"}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: "Party", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: ctx.user_id,
+        origin: :interactive
+      })
+
+    [opening] = rows(ctx, workspace.id)
+
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor(ctx), workspace.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: opening.content},
+        opening_id: opening.id,
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    stop!(ctx, turn)
+    workspace
+  end
+
+  describe "Aqua's own" do
+    test "a scripted turn of Aqua's puts a card and reads it back with its key",
+         %{ctx: ctx, room: room} do
+      script!([
+        call("c1", "card", %{
+          "action" => "put",
+          "cards" => [%{"title" => "Book the hall", "text" => "Call by Friday", "kind" => "task"}]
+        }),
+        reply("Put it."),
+        reply("Reading it.")
+      ])
+
+      {:ok, %{turn_id: first}} = Runner.send_message(ctx, room.id, "plan the party")
+      await_status(ctx, first, "completed")
+
+      assert [key] = keys(ctx, room.id)
+
+      assert [%{"cards" => [%{"key" => ^key, "stands" => "open", "revision" => 1}]}] =
+               answers(ctx, room.id, first)
+
+      ScriptedWorker.script([
+        call("c2", "card", %{"action" => "read", "card" => key}),
+        reply("It is open.")
+      ])
+
+      {:ok, %{turn_id: second}} = Runner.send_message(ctx, room.id, "what is on it?")
+      await_status(ctx, second, "completed")
+
+      room_id = room.id
+
+      assert [
+               %{
+                 "card" => %{
+                   "key" => ^key,
+                   "title" => "Book the hall",
+                   "text" => "Call by Friday",
+                   "kind" => "task",
+                   "stands" => "open",
+                   "revision" => 1,
+                   "jobs" => [],
+                   "files" => []
+                 },
+                 "read_threads" => [^room_id]
+               }
+             ] = answers(ctx, room.id, second)
+    end
+
+    test "one call makes a group of five by as names and changes another; a bad entry or a twice-used as writes nothing",
+         %{ctx: ctx, room: room} do
+      [%{key: old}] = cards!(ctx, room, [%{"title" => "Old one"}])
+      turn = running!(ctx, room)
+
+      inside =
+        for n <- 1..5,
+            do: %{
+              "as" => "step-#{n}",
+              "title" => "Step #{n}",
+              "kind" => "task",
+              "inside" => "party"
+            }
+
+      entries =
+        [%{"as" => "party", "title" => "The party", "kind" => "group"}] ++
+          inside ++ [%{"card" => old, "title" => "Old one, renamed"}]
+
+      too_long = List.replace_at(entries, 3, %{"title" => String.duplicate("t", 121)})
+      assert {:error, {:entry, 3, {:invalid_argument, _}}} = put(ctx, turn, too_long)
+      assert keys(ctx, room.id) == [old]
+
+      twice = List.replace_at(entries, 2, %{"as" => "step-1", "title" => "Again"})
+      assert {:error, {:entry, 2, {:invalid_argument, _}}} = put(ctx, turn, twice)
+      assert keys(ctx, room.id) == [old]
+
+      assert {:ok, %{cards: made}} = put(ctx, turn, entries)
+      assert [_group, _one, _two, _three, _four, _five, %{key: ^old, revision: 2}] = made
+      new = made |> Enum.take(6) |> Enum.map(&seq(&1.key))
+      assert new == Enum.to_list(hd(new)..(hd(new) + 5))
+      assert Enum.all?(made, &(&1.stands == "open"))
+
+      group = hd(made).key
+
+      {:ok, %{card: %{tasks: %{done: 0, of: 5}, key: ^group}}} =
+        read(ctx, turn, %{"card" => group})
+
+      {:ok, %{card: %{inside: ^group}}} =
+        read(ctx, turn, %{"card" => Enum.at(made, 1).key})
+    end
+
+    test "the list puts waiting cards first, 50 a page, with a cursor; closed lists the closed and the hidden",
+         %{ctx: ctx, room: room} do
+      plain = for n <- 1..53, do: %{"title" => "Card #{n}"}
+
+      for chunk <- Enum.chunk_every(plain, 20), do: cards!(ctx, room, chunk)
+
+      [%{key: asks}] =
+        cards!(ctx, room, [
+          %{"title" => "Which day?", "asks" => "one", "choices" => ["Sat", "Sun"]}
+        ])
+
+      [%{key: done}, %{key: group}, %{key: hidden}] =
+        cards!(ctx, room, [
+          %{"title" => "Done one", "mark" => "done"},
+          %{"as" => "g", "title" => "Gone group", "kind" => "group"},
+          %{"title" => "In the gone group", "inside" => "g"}
+        ])
+
+      %{card: %{id: group_id}} = card!(ctx, room.id, group)
+      dismiss!(ctx, room, group_id)
+
+      turn = running!(ctx, room)
+
+      assert {:ok, %{cards: first, next: next}} = read(ctx, turn)
+      assert length(first) == 50
+      assert [%{key: ^asks, waits: true} | rest] = first
+      refute Enum.any?(rest, & &1.waits)
+      assert is_binary(next)
+      refute Map.has_key?(hd(first), :text)
+
+      assert {:ok, %{cards: second, next: nil}} = read(ctx, turn, %{"cursor" => next})
+      listed = Enum.map(first ++ second, & &1.key)
+      assert length(listed) == 54 and length(Enum.uniq(listed)) == 54
+      refute Enum.any?([done, group, hidden], &(&1 in listed))
+
+      assert {:ok, %{cards: closed, next: nil}} = read(ctx, turn, %{"closed" => true})
+
+      assert Enum.sort(Enum.map(closed, & &1.key)) == Enum.sort([done, group, hidden])
+      assert %{stands: "done", hidden: false} = Enum.find(closed, &(&1.key == done))
+      assert %{stands: "dismissed"} = Enum.find(closed, &(&1.key == group))
+      assert %{stands: "open", hidden: true} = Enum.find(closed, &(&1.key == hidden))
+
+      assert {:error, {:invalid_argument, _}} = read(ctx, turn, %{"cursor" => "not-a-cursor"})
+
+      assert {:error, {:invalid_argument, _}} =
+               read(ctx, turn, %{"cursor" => next, "closed" => true})
+    end
+
+    test "Aqua moves an open card out of a dismissed group, and it is listed again",
+         %{ctx: ctx, room: room} do
+      [%{key: group}, %{key: inner}] =
+        cards!(ctx, room, [
+          %{"as" => "g", "title" => "A group", "kind" => "group"},
+          %{"title" => "Inside it", "inside" => "g"}
+        ])
+
+      %{card: %{id: group_id}} = card!(ctx, room.id, group)
+      dismiss!(ctx, room, group_id)
+
+      turn = running!(ctx, room)
+      assert {:ok, %{cards: []}} = read(ctx, turn)
+
+      assert {:ok, %{cards: [%{key: ^inner, stands: "open"}]}} =
+               put(ctx, turn, [%{"card" => inner, "inside" => nil}])
+
+      assert {:ok, %{cards: [%{key: ^inner, waits: false}]}} = read(ctx, turn)
+    end
+
+    test "a crew member's turn, a page's call and a reagent's call are refused and write nothing",
+         %{ctx: ctx, room: room} do
+      entry = [%{"title" => "Not theirs"}]
+      {:ok, crew} = Threads.crew_thread(actor(ctx), room.id, "planner")
+      member = running!(ctx, crew, "planner")
+
+      assert {:error, :cards_not_a_turn} = put(ctx, member, entry)
+      assert {:error, :cards_not_a_turn} = read(ctx, member)
+
+      soul = running!(ctx, room)
+      page = %{"called_by_page" => true}
+      reagent = %{"parent_execution_id" => "exec_a_reagents_own"}
+
+      for marks <- [page, reagent] do
+        assert {:error, :cards_not_a_turn} =
+                 in_turn(ctx, soul, Map.merge(%{"action" => "put", "cards" => entry}, marks))
+
+        assert {:error, :cards_not_a_turn} =
+                 in_turn(ctx, soul, Map.merge(%{"action" => "read"}, marks))
+      end
+
+      forged = %{soul | root_execution_id: "exec_forged"}
+      assert {:error, :cards_not_a_turn} = put(ctx, forged, entry)
+
+      assert keys(ctx, room.id) == []
+
+      assert %Prima.Refusal{class: :forbidden} = Prima.Refusal.classify(:cards_not_a_turn)
+    end
+
+    test "params read back, are replaced whole, cleared by null, take a list and a fraction, and are listed",
+         %{ctx: ctx, room: room} do
+      turn = running!(ctx, room)
+      params = %{"column" => "doing", "at" => [1, 2.5], "tags" => ["a", "b"]}
+
+      assert {:ok, %{cards: [%{key: key}]}} =
+               put(ctx, turn, [%{"title" => "With params", "params" => params}])
+
+      assert {:ok, %{card: %{params: ^params}}} = read(ctx, turn, %{"card" => key})
+      assert {:ok, %{cards: [%{key: ^key, params: ^params}]}} = read(ctx, turn)
+
+      assert {:ok, _} = put(ctx, turn, [%{"card" => key, "params" => [3, 0.25]}])
+      assert {:ok, %{card: %{params: [3, 0.25]}}} = read(ctx, turn, %{"card" => key})
+
+      assert {:ok, _} = put(ctx, turn, [%{"card" => key, "params" => nil}])
+      assert {:ok, %{card: %{params: nil}}} = read(ctx, turn, %{"card" => key})
+    end
+
+    test "a page stops short of 200,000 rendered bytes, its cursor goes on from there, and one big card is a page",
+         %{ctx: ctx, room: room} do
+      # A value nested deep: some 1,800 bytes written plain, over a million
+      # rendered pretty, each level indented past the one it is in.
+      deep = Enum.reduce(1..900, "x", fn _level, inner -> [inner] end)
+      [%{key: alone}] = cards!(ctx, room, [%{"title" => "Deep", "params" => deep}])
+
+      wide = %{"notes" => String.duplicate("n", 4_000)}
+
+      for chunk <- Enum.chunk_every(1..60, 20),
+          do: cards!(ctx, room, for(n <- chunk, do: %{"title" => "Wide #{n}", "params" => wide}))
+
+      turn = running!(ctx, room)
+
+      assert {:ok, %{cards: [%{key: ^alone, params: ^deep}], next: next} = page} = read(ctx, turn)
+      assert byte_size(Jason.encode!(page, pretty: true)) > 200_000
+
+      assert {:ok, %{cards: wide_page, next: rest} = answer} =
+               read(ctx, turn, %{"cursor" => next})
+
+      assert length(wide_page) < 50 and is_binary(rest)
+      assert byte_size(Jason.encode!(answer, pretty: true)) <= 200_000
+
+      [last | _] = Enum.reverse(wide_page)
+      assert {:ok, %{cards: [%{key: after_last} | _]}} = read(ctx, turn, %{"cursor" => rest})
+      assert seq(after_last) == seq(last.key) + 1
+
+      bigger =
+        answer
+        |> Map.update!(:cards, &(&1 ++ [%{hd(&1) | key: after_last}]))
+        |> Jason.encode!(pretty: true)
+
+      assert byte_size(bigger) > 200_000
+    end
+  end
+
+  describe "jobs and files on a card" do
+    test "crew.ask with a card hands the card's words after the job's, and the card shows the job's times",
+         %{ctx: ctx, room: room} do
+      [%{key: key}] = cards!(ctx, room, [%{"title" => "Book the hall", "text" => "By Friday"}])
+
+      script!([
+        call("c1", "crew", %{
+          "action" => "ask",
+          "member" => "planner",
+          "task" => "call the hall",
+          "card" => key
+        }),
+        reply("Asked."),
+        reply("Called.")
+      ])
+
+      {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "get the hall booked")
+      await_status(ctx, soul, "completed")
+
+      request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner"))
+      %{card: %{id: card_id}} = card!(ctx, room.id, key)
+      assert request.card_id == card_id
+
+      assert %{
+               "card_as_read" => %{
+                 "key" => ^key,
+                 "title" => "Book the hall",
+                 "text" => "By Friday"
+               }
+             } =
+               Tape.payload(request)
+
+      assert %{jobs: [%{member: "planner", state: "asked", delivered_at: nil} = asked]} =
+               card!(ctx, room.id, key)
+
+      assert asked.asked_at == request.inserted_at
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [child] = Enum.filter(Threads.children(actor(ctx), room.id), &(&1.agent == "planner"))
+      copy = Enum.find(rows(ctx, child.id), &(Tape.payload(&1)["request_id"] == request.id))
+      await_status(ctx, copy.turn_id, "completed")
+
+      assert [chat] = chats(ctx, "planner")
+
+      assert List.last(said(chat)) ==
+               "[aqua]\ncall the hall\n\n[The card this job is on: #{key} «Book the hall»]\nBy Friday"
+
+      assert %{jobs: [%{member: "planner", delivered_at: delivered_at}]} =
+               card!(ctx, room.id, key)
+
+      assert delivered_at == copy.inserted_at
+    end
+
+    test "a request joining a running turn shows its own delivery time, not that turn's start",
+         %{ctx: ctx, room: room} do
+      # A person's request steers the member's turn their earlier one
+      # opened, as Aqua's own queue as turns of their own.
+      [%{key: key, id: card_id}] = cards!(ctx, room, [%{"title" => "Second"}])
+      script!([{:hold, self()}, reply("first"), reply("first, and also")])
+
+      first = person_request!(ctx, room, "do the first", nil)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert_receive {:scripted_probe, runner, _execution}, 30_000
+
+      also = person_request!(ctx, room, "and the second", card_id)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+
+      [child] = Enum.filter(Threads.children(actor(ctx), room.id), &(&1.agent == "planner"))
+      copies = Map.new(rows(ctx, child.id), &{Tape.payload(&1)["request_id"], &1})
+      assert copies[also.id].turn_id == copies[first.id].turn_id
+      {:ok, member_turn} = Tape.turn(ctx, copies[first.id].turn_id)
+
+      soul = running!(ctx, room)
+      assert {:ok, %{card: %{jobs: [job]}}} = read(ctx, soul, %{"card" => key})
+      assert %{request: request, member: "planner", delivered_at: delivered_at} = job
+      assert request == also.id
+      assert delivered_at == copies[also.id].inserted_at
+      assert DateTime.compare(delivered_at, member_turn.accepted_at) == :gt
+      assert DateTime.compare(delivered_at, copies[first.id].inserted_at) == :gt
+
+      send(runner, :continue)
+      await_status(ctx, member_turn.id, "completed")
+    end
+
+    test "a job keeps the words it was handed after the person changes the card",
+         %{ctx: ctx, room: room} do
+      [%{key: key}] = cards!(ctx, room, [%{"title" => "Menu", "text" => "Pasta"}])
+      soul = running!(ctx, room)
+
+      {:ok, %{request: request_id}} =
+        Crew.ask(Sanctum.Context.enter_guest(ctx), %{
+          "member" => "planner",
+          "task" => "cook it",
+          "card" => key,
+          "thread_id" => room.id,
+          "root_execution_id" => soul.root_execution_id
+        })
+
+      %{card: %{id: card_id}} = card!(ctx, room.id, key)
+
+      {:ok, _} =
+        TurnStorage.accept_message(actor(ctx), room.id, %{
+          message: %{
+            author: ctx.user_id,
+            sent_by: "person",
+            content: "changed",
+            client_id: "c-change"
+          },
+          card: %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}
+        })
+
+      assert %{card: %{fields: %{"text" => "Soup"}}} = card!(ctx, room.id, key)
+
+      script!([reply("Cooked.")])
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [child] = Enum.filter(Threads.children(actor(ctx), room.id), &(&1.agent == "planner"))
+      copy = Enum.find(rows(ctx, child.id), &(Tape.payload(&1)["request_id"] == request_id))
+      await_status(ctx, copy.turn_id, "completed")
+
+      assert [chat] = chats(ctx, "planner")
+      assert List.last(said(chat)) =~ "«Menu»]\nPasta"
+      refute List.last(said(chat)) =~ "Soup"
+    end
+
+    test "a crew.ask naming a card that is no card of the thread hands nothing",
+         %{ctx: ctx, room: room} do
+      soul = running!(ctx, room)
+
+      assert {:error, {:not_found, "card", "C999"}} =
+               Crew.ask(Sanctum.Context.enter_guest(ctx), %{
+                 "member" => "planner",
+                 "task" => "cook it",
+                 "card" => "C999",
+                 "thread_id" => room.id,
+                 "root_execution_id" => soul.root_execution_id
+               })
+
+      refute Enum.any?(rows(ctx, room.id), &(&1.addressee == "planner"))
+    end
+
+    test "a post's files stand on the card it names; a crew member's post names none",
+         %{ctx: ctx, room: room} do
+      [%{key: key}] = cards!(ctx, room, [%{"title" => "The poster"}])
+      soul = running!(ctx, room)
+
+      png = %{
+        "filename" => "poster.png",
+        "media_type" => "image/png",
+        "data" => Base.encode64("PNG")
+      }
+
+      post = fn turn, card ->
+        Aqua.Providers.Thread.handle("thread", Sanctum.Context.enter_guest(ctx), %{
+          "action" => "post",
+          "thread_id" => turn.thread_id,
+          "root_execution_id" => turn.root_execution_id,
+          "parent_execution_id" => turn.root_execution_id,
+          "text" => "Here it is",
+          "files" => [png],
+          "card" => card
+        })
+      end
+
+      assert {:ok, %{posted: posted}} = post.(soul, key)
+
+      assert %{files: [%{post: ^posted, name: "poster.png", media_type: "image/png"}]} =
+               card!(ctx, room.id, key)
+
+      assert {:error, {:not_found, "card", "C999"}} = post.(soul, "C999")
+
+      {:ok, crew} = Threads.crew_thread(actor(ctx), room.id, "planner")
+      member = running!(ctx, crew, "planner")
+      assert {:error, :cards_not_a_turn} = post.(member, key)
+      assert %{files: [_one]} = card!(ctx, room.id, key)
+    end
+  end
+
+  describe "the person's acts, from no frame" do
+    test "an answer writes their post and opens Aqua's turn, which reads the labels and the words",
+         %{ctx: ctx, room: room} do
+      [%{key: key, id: card_id}] =
+        cards!(ctx, room, [
+          %{"title" => "Where to?", "asks" => "many", "choices" => ["Paris", "Lima", "Rome"]}
+        ])
+
+      %{card: %{question: question}} = card!(ctx, room.id, key)
+      script!([reply("Noted.")])
+
+      assert {:ok, %{acts: [receipt]}} =
+               act(ctx, [
+                 %{
+                   "card" => card_id,
+                   "act" => "answer",
+                   "question" => question,
+                   "picked" => [0, 2],
+                   "words" => "somewhere cheap",
+                   "client_id" => "c-answer"
+                 }
+               ])
+
+      today = today!(ctx)
+      assert %{card: ^card_id, replayed: false, turn: turn} = receipt
+      await_status(ctx, turn, "completed")
+
+      named = "#{Date.to_iso8601(room.day)}/#{key}"
+      post = Enum.find(rows(ctx, today.id), &(&1.id == receipt.message))
+      assert %{sent_by: "person", author: author, card_id: ^card_id} = post
+      assert author == ctx.user_id
+
+      assert %{"card_as_read" => %{"key" => ^named, "title" => "Where to?"}} = Tape.payload(post)
+
+      assert [chat] = chats(ctx, "aqua")
+
+      assert List.last(said(chat)) ==
+               "[The person acted on your card] Card #{named} «Where to?»: chose «Paris», " <>
+                 "«Rome» and wrote «somewhere cheap»"
+
+      assert %{card: %{stands: "open", waits: false, answer: %{picked: [0, 2]}}} =
+               card!(ctx, room.id, key)
+    end
+
+    test "a press, as the chat pane sends it, answers the card", %{ctx: ctx, room: room} do
+      [%{key: key, id: card_id}] =
+        cards!(ctx, room, [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}])
+
+      %{card: %{question: question}} = card!(ctx, room.id, key)
+      script!([reply("Noted.")])
+
+      assert {:ok, %{acts: [%{turn: turn}]}} =
+               act(ctx, [
+                 %{
+                   "card" => card_id,
+                   "act" => "answer",
+                   "press" => Prima.Card.press(card_id, question, 1),
+                   "client_id" => "c-press"
+                 }
+               ])
+
+      await_status(ctx, turn, "completed")
+      assert %{card: %{answer: %{labels: ["B"]}}} = card!(ctx, room.id, key)
+    end
+
+    test "a list runs in order; a refused second leaves the first, named by index, and a resend replays it",
+         %{ctx: ctx, room: room} do
+      [%{key: one, id: one_id}, %{key: two, id: two_id}] =
+        cards!(ctx, room, [
+          %{"title" => "One?", "asks" => "one", "choices" => ["Y", "N"]},
+          %{"title" => "Two?", "asks" => "one", "choices" => ["Y", "N"]}
+        ])
+
+      %{card: %{question: q1}} = card!(ctx, room.id, one)
+      %{card: %{question: q2}} = card!(ctx, room.id, two)
+      script!([reply("Noted."), reply("Noted again."), reply("Noted once more.")])
+
+      first = %{
+        "card" => one_id,
+        "act" => "answer",
+        "question" => q1,
+        "picked" => [0],
+        "client_id" => "c-one"
+      }
+
+      stale = %{
+        "card" => two_id,
+        "act" => "answer",
+        "question" => "not-the-question",
+        "picked" => [1],
+        "client_id" => "c-two"
+      }
+
+      assert {:error, {:entry, 1, {:conflict, _}}} = act(ctx, [first, stale])
+
+      today = today!(ctx)
+      assert [landed] = Enum.filter(rows(ctx, today.id), &(&1.client_id == "c-one"))
+      refute Enum.any?(rows(ctx, today.id), &(&1.client_id == "c-two"))
+
+      assert {:ok, %{acts: [again, second]}} =
+               act(ctx, [first, %{stale | "question" => q2}])
+
+      assert %{message: message, replayed: true} = again
+      assert message == landed.id
+      assert %{replayed: false} = second
+      assert [_once] = Enum.filter(rows(ctx, today.id), &(&1.client_id == "c-one"))
+
+      for turn <- Enum.uniq([landed.turn_id, second.turn]),
+          do: await_status(ctx, turn, "completed")
+    end
+
+    test "a retry whose first landed in another day's thread answers it and writes, tells and opens nothing",
+         %{ctx: ctx, room: room} do
+      [%{key: key, id: card_id}] =
+        cards!(ctx, room, [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}])
+
+      %{card: %{question: question}} = card!(ctx, room.id, key)
+
+      entry = %{
+        "card" => card_id,
+        "act" => "answer",
+        "question" => question,
+        "picked" => [1],
+        "client_id" => "c-yesterday"
+      }
+
+      # The first landed in the card's own day, then today.
+      {:ok, %{message: first, turn: first_turn}} =
+        TurnStorage.accept_message(actor(ctx), room.id, %{
+          message: %{
+            author: ctx.user_id,
+            sent_by: "person",
+            content: "B",
+            client_id: "c-yesterday"
+          },
+          card: Map.delete(entry, "client_id"),
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      stop!(ctx, first_turn)
+      today = today!(ctx)
+      :ok = Runner.subscribe(Instances.a(), today.id, ctx.athanor_id)
+
+      assert {:ok, %{acts: [receipt]}} = act(ctx, [entry])
+      assert receipt == %{card: card_id, message: first.id, turn: first_turn.id, replayed: true}
+
+      refute Enum.any?(rows(ctx, today.id), &(&1.client_id == "c-yesterday"))
+      assert {:ok, []} = TurnStorage.open_turns(actor(ctx), today.id)
+      refute_receive %Cyfr.Bus.ThreadEvent{}, 500
+    end
+
+    test "a change stands at once and Aqua reads it; params read as their value; mark is refused",
+         %{ctx: ctx, room: room} do
+      workspace = workspace!(ctx, room)
+
+      [%{key: key, id: card_id}] =
+        cards!(ctx, workspace, [%{"title" => "Menu", "text" => "Pasta"}])
+
+      script!([reply("Noted."), reply("Noted again.")])
+
+      assert {:ok, %{acts: [%{message: message, turn: turn}]}} =
+               act(ctx, [%{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}])
+
+      assert Enum.any?(rows(ctx, workspace.id), &(&1.id == message))
+
+      assert %{card: %{fields: %{"text" => "Soup", "title" => "Menu"}}} =
+               card!(ctx, workspace.id, key)
+
+      await_status(ctx, turn, "completed")
+
+      assert [chat] = chats(ctx, "aqua")
+
+      assert List.last(said(chat)) ==
+               "[The person acted on your card] Card #{key} «Menu»: changed it: set its text to «Soup»"
+
+      assert {:ok, %{acts: [%{turn: second}]}} =
+               act(ctx, [
+                 %{
+                   "card" => card_id,
+                   "act" => "change",
+                   "set" => %{"params" => %{"spicy" => true}}
+                 }
+               ])
+
+      await_status(ctx, second, "completed")
+
+      assert ScriptedWorker.calls()
+             |> Enum.filter(&(&1.input["function"] == @chat))
+             |> Enum.any?(
+               &(List.last(said(&1)) ==
+                   ~s([The person acted on your card] Card #{key} «Menu»: changed it: set its params to {"spicy":true}))
+             )
+
+      assert {:error, %Prima.Refusal{stage: :admission, class: :invalid_argument} = unknown} =
+               act(ctx, [%{"card" => card_id, "act" => "change", "set" => %{"mark" => "done"}}])
+
+      assert inspect(unknown.reason) =~ "mark"
+      assert %{card: %{stands: "open", revision: 3}} = card!(ctx, workspace.id, key)
+    end
+
+    test "a standing key is refused card.act, a change and an answer alike",
+         %{ctx: ctx, room: room} do
+      [%{id: card_id}] = cards!(ctx, room, [%{"title" => "Menu"}])
+      key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:*])}
+
+      for entry <- [
+            %{"card" => card_id, "act" => "change", "set" => %{"title" => "Mine"}},
+            %{"card" => card_id, "act" => "dismiss"}
+          ] do
+        assert {:error,
+                %Prima.Refusal{
+                  stage: :admission,
+                  reason: {:consent_class_required, {:surface_not_permitted, :api_key}}
+                }} = act(key, [entry])
+      end
+
+      assert [%{card: %{fields: %{"title" => "Menu"}, stands: "open"}}] =
+               elem(Arca.Cards.read(actor(ctx), room.id), 1).cards
+    end
+  end
+
+  describe "a canvas's send, under a frame's context" do
+    test "rows in the server's voice naming the canvas, no turn; picks, words, another thread, :unbound refused",
+         %{ctx: ctx, room: room} do
+      workspace = workspace!(ctx, room)
+
+      [%{key: menu, id: menu_id}, %{key: asks, id: asks_id}] =
+        cards!(ctx, workspace, [
+          %{"title" => "Menu"},
+          %{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}
+        ])
+
+      [%{id: other_id}] = cards!(ctx, room, [%{"title" => "Another thread's"}])
+      %{card: %{question: question}} = card!(ctx, workspace.id, asks)
+      canvas = framed(ctx, workspace.id)
+      before = rows(ctx, workspace.id)
+
+      for refused <- [
+            %{"card" => asks_id, "act" => "answer", "question" => question, "picked" => [0]},
+            %{"card" => asks_id, "act" => "answer", "words" => "A please"}
+          ] do
+        assert {:error, {:entry, 1, {:invalid_argument, _}}} =
+                 act(canvas, [%{"card" => menu_id, "act" => "dismiss"}, refused])
+      end
+
+      assert {:error, {:entry, 1, {:not_found, "card", ^other_id}}} =
+               act(canvas, [
+                 %{"card" => menu_id, "act" => "dismiss"},
+                 %{"card" => other_id, "act" => "dismiss"}
+               ])
+
+      assert {:error, :card_by_unbound_frame} =
+               act(framed(ctx, :unbound), [%{"card" => menu_id, "act" => "dismiss"}])
+
+      assert rows(ctx, workspace.id) == before
+
+      press = Prima.Card.press(asks_id, question, 0)
+
+      assert {:ok,
+              %{acts: [%{card: ^menu_id, message: changed}, %{card: ^asks_id, message: answered}]}} =
+               act(canvas, [
+                 %{"card" => menu_id, "act" => "change", "set" => %{"title" => "Dinner menu"}},
+                 %{"card" => asks_id, "act" => "answer", "press" => press}
+               ])
+
+      for id <- [changed, answered] do
+        row = Enum.find(rows(ctx, workspace.id), &(&1.id == id))
+        assert %{kind: "card", turn_id: nil} = row
+        assert row.author == Prima.Author.system()
+        assert Tape.payload(row)["card"]["canvas"] == "t:alice.board:1.2.0"
+      end
+
+      assert %{card: %{fields: %{"title" => "Dinner menu"}}} = card!(ctx, workspace.id, menu)
+      assert %{card: %{waits: false, answer: %{labels: ["A"]}}} = card!(ctx, workspace.id, asks)
+      assert {:ok, []} = TurnStorage.open_turns(actor(ctx), workspace.id)
+      {:ok, pending} = Arca.Outbox.pending(actor(ctx), "crew_delivery", "card_send")
+      assert [_one] = Enum.filter(pending, &(&1.source_id == workspace.id))
+    end
+  end
+end

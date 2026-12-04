@@ -37,6 +37,9 @@ config :sanctum,
     # Workspace threads: opened from a daily thread for one piece of work,
     # reporting back to it.
     Aqua.Providers.Workspace,
+    # A thread's cards: Aqua's to write and read, the person's and a
+    # canvas's to act on.
+    Aqua.Providers.Card,
     # What was kept out of a thread — a separate object from the tape,
     # which is what lets a thread be erased honestly.
     Aqua.Providers.Notes,

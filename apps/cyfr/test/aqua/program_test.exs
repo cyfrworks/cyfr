@@ -1623,6 +1623,72 @@ defmodule Aqua.ProgramTest do
                said ++ ["use this file", "and now?", "on the key", removed]
     end
 
+    test "a card is carried to neither a program's context nor an API brain's request, and " <>
+           "the person's act on it reads as the act",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, %{turn: putting}} =
+        Tape.accept(ctx, thread.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "plan the weekend"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id}
+        })
+
+      {:ok, [%{id: card_id, key: key}]} =
+        Arca.Cards.put(actor, putting.id, %{
+          fence: putting.fence,
+          cards: [
+            %{
+              "title" => "Which day?",
+              "text" => "only on the card",
+              "asks" => "one",
+              "choices" => ["Sat", "Sun"]
+            }
+          ]
+        })
+
+      {:ok, current} = Tape.turn(ctx, putting.id)
+      {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
+      {:ok, %{cards: [%{card: card}]}} = Arca.Cards.read(actor, thread.id, card: key)
+      act = "[The person acted on your card] Card #{key} «Which day?»: chose «Sun»"
+
+      {:ok, %{turn: turn}} =
+        Tape.accept(ctx, thread.id, %{
+          message: %{
+            author: ctx.user_id,
+            sent_by: "person",
+            content: "Card #{key} «Which day?»: chose «Sun»",
+            client_id: "c-act",
+            payload: %{"card_as_read" => %{"key" => key, "title" => "Which day?"}}
+          },
+          card: %{
+            "card" => card_id,
+            "act" => "answer",
+            "question" => card.question,
+            "picked" => [1]
+          },
+          turn: %{agent: "aqua", requested_by: ctx.user_id}
+        })
+
+      {:ok, turn} = TurnStorage.pin_program(actor, turn.id, row.id, %{fence: turn.fence})
+
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+
+      assert post["content"] == [%{"type" => "text", "text" => act}]
+      refute inspect(post["context"]) =~ "only on the card"
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      said = said_to_api(ctx, thread)
+      assert act in said
+      refute Enum.any?(said, &(&1 =~ "only on the card"))
+    end
+
     test "a post the driver refused reads untaken to the next turn, on an API brain",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "book the table")

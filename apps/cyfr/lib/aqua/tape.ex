@@ -59,8 +59,9 @@ defmodule Aqua.Tape do
   and one of `:turn` (`%{agent, requested_by, model, options}`) or
   `:steer_turn_id`, or neither for room content; and the crew members of
   `TurnStorage.accept_message/3` as they stand: `:reply_address`,
-  `:request`, `:answers`, `:receipt`. A request recorded wakes the crew's
-  delivery consumer (`Cyfr.Bus.crew_deliveries/0`) after the commit.
+  `:request`, `:answers`, `:receipt`, and `:card`, the person's act on a
+  card. A request recorded wakes the crew's delivery consumer
+  (`Cyfr.Bus.crew_deliveries/0`) after the commit.
 
   A turn opened here is recorded with the origin `ctx` carries
   (`Prima.Origin`), which the admission entry that built the context
@@ -74,7 +75,10 @@ defmodule Aqua.Tape do
   turn it opened, or the turn it steered — and `{:error, :client_id_reused}`
   when it is not. A message `id` already
   taken is answered the same way through its `client_id`, and refused
-  `{:error, :message_id_reused}` without one or under another's.
+  `{:error, :message_id_reused}` without one or under another's. An act
+  on a card sent again under its `client_id` answers its first
+  acceptance as `replayed: true` wherever it landed, judged by the store
+  as the same act or not (`:card`).
   """
   @spec accept(Context.t(), String.t(), map()) ::
           {:ok, %{message: row(), turn: turn() | nil, replayed: boolean()}} | {:error, term()}
@@ -82,6 +86,11 @@ defmodule Aqua.Tape do
     attrs = with_origin(attrs, ctx)
 
     case TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread_id, attrs) do
+      # A person's act on a card sent again: the store answers the first
+      # acceptance, wherever it landed, and nothing was written to announce.
+      {:ok, %{message: message, turn: turn, replayed: true}} ->
+        {:ok, %{message: message, turn: turn, replayed: true}}
+
       {:ok, %{message: message, turn: turn}} ->
         announce_lists(ctx, thread_id, turn && {:started, turn})
         broadcast(ctx, thread_id, row_kind(message), message)
@@ -1028,9 +1037,26 @@ defmodule Aqua.Tape do
   end
 
   @doc """
+  A canvas's send of acts on cards, landing in `thread_id`, every act or
+  none (`Arca.Cards.send/3`, whose `attrs` it takes). The send that
+  recorded the thread's `card_send` record wakes the crew's delivery
+  consumer after its commit, which tells Aqua once the thread's sends
+  are quiet; a lost wake is delivered by its tick.
+  """
+  @spec send_cards(Context.t(), String.t(), map()) ::
+          {:ok, %{rows: [row()], recorded: boolean()}} | {:error, term()}
+  def send_cards(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
+    with {:ok, sent} <- Arca.Cards.send(Sanctum.Context.actor(ctx), thread_id, attrs) do
+      if sent.recorded, do: wake_crew(ctx)
+      {:ok, sent}
+    end
+  end
+
+  @doc """
   A post of `turn` into the thread it runs in, under its fence
-  (`Arca.TurnStorage.append_turn_row/3`): its text, and in `:payload` the
-  files stored under its `:id` and its links. Broadcast after the commit.
+  (`Arca.TurnStorage.append_turn_row/3`): its text, in `:payload` the
+  files stored under its `:id` and its links, and in `:card_id` the card
+  it is on, a card's first row. Broadcast after the commit.
   """
   @spec post(Context.t(), turn(), map()) :: {:ok, row()} | {:error, term()}
   def post(%Context{} = ctx, turn, attrs) when is_map(attrs) do
@@ -1040,7 +1066,8 @@ defmodule Aqua.Tape do
              author: Prima.Author.agent(),
              kind: "text",
              content: Map.get(attrs, :content, ""),
-             payload: Map.get(attrs, :payload)
+             payload: Map.get(attrs, :payload),
+             card_id: Map.get(attrs, :card_id)
            }) do
       announce_lists(ctx, turn.thread_id, nil)
       {:ok, row}
