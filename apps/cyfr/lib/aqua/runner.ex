@@ -502,6 +502,13 @@ defmodule Aqua.Runner do
   `:kind` (`"report"`) and `:workspace_id` (the thread it reports, which
   must still stand when it lands). Neither steers a turn already there.
 
+  It delivers a thread's canvas acts with `:batch` (`%{rows, quiet,
+  person_id, origin}`, the acts it tells, judged in the acceptance) and
+  `:standing`, as the person who sent under their session's origin: a
+  post of theirs in all it may do, written in the server's voice, that
+  never acknowledges a turn paused on an uncertain call and waits behind
+  it, as a line of the server's does.
+
   A schedule's turn consumer (`Aqua.ScheduleTurns`) sends with
   `:schedule` (`%{schedule_id, occurrence_id}`) and the schedule's name
   as `:payload`'s `"schedule"`, as the schedule's person under the
@@ -1029,7 +1036,7 @@ defmodule Aqua.Runner do
   # which acknowledges it (`acknowledge/2`); a post of the server's never
   # acknowledges one, so it is a turn of its own behind it.
   defp steer?(%{live: nil, paused: %{} = paused}, ctx, name, opts) do
-    not (Map.get(paused, :reason) == :uncertain and Keyword.get(opts, :server) == true) and
+    not (Map.get(paused, :reason) == :uncertain and servers?(opts)) and
       steer?(paused, send_of(ctx, name, opts))
   end
 
@@ -1257,7 +1264,7 @@ defmodule Aqua.Runner do
 
   defp author(ctx, sent_by, opts) do
     cond do
-      Keyword.has_key?(opts, :schedule) or Keyword.get(opts, :server) == true ->
+      Keyword.has_key?(opts, :schedule) or servers?(opts) ->
         Prima.Author.system()
 
       sent_by == Admission.person() ->
@@ -1267,6 +1274,10 @@ defmodule Aqua.Runner do
         Prima.Author.agent()
     end
   end
+
+  # A line the server writes: its own post, or a canvas's message, which
+  # it sends as the person.
+  defp servers?(opts), do: Keyword.get(opts, :server) == true or Keyword.has_key?(opts, :batch)
 
   defp payload(opts) do
     attachments =
@@ -1284,7 +1295,8 @@ defmodule Aqua.Runner do
   # What a delivery adds to an acceptance: the reply address of the turn a
   # delivered request opens, the requests a reply answers, the consumer's
   # receipt, and for a post of the server's the wait it stands on and the
-  # sending job's claim; and the act a person's post on a card makes.
+  # sending job's claim; the act a person's post on a card makes; and the
+  # canvas acts a canvas's message tells.
   defp crew_attrs(attrs, opts) do
     attrs
     |> put_present(:standing, Keyword.get(opts, :standing))
@@ -1294,6 +1306,7 @@ defmodule Aqua.Runner do
     |> put_present(:answers, opts |> Keyword.get(:reply) |> answers())
     |> put_present(:reply_address, opts |> Keyword.get(:request) |> reply_address())
     |> put_present(:card, Keyword.get(opts, :card))
+    |> put_present(:batch, Keyword.get(opts, :batch))
   end
 
   defp answers(%{answers: [_ | _] = ids}), do: ids
