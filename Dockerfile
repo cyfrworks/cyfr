@@ -1,6 +1,19 @@
 # syntax=docker/dockerfile:1.7-labs
 # (parser directive above must be the first line; needed for COPY --parents)
 
+# The release this image carries: cyfr, the ordinary one (the default), or
+# cyfr_enterprise, the hosting application's, built from the full tree.
+# Any other value fails the build. It also chooses the image's licence
+# label, at the last stage.
+ARG CYFR_RELEASE=cyfr
+
+# ---- The hosting application's source ----
+# Empty: `.dockerignore` keeps apps/enterprise (FSL-1.1-Apache-2.0) out of
+# the build context, so the ordinary build copies nothing from here. The
+# enterprise build passes `--build-context enterprise=apps/enterprise`,
+# which takes this stage's place.
+FROM scratch AS enterprise
+
 # ---- The release build ----
 FROM hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005@sha256:fd5f8520b3836b8b1e5d5e6dd890d1fda394e4e378bbc0cbc67cd618f321e29b AS builder
 
@@ -61,8 +74,27 @@ COPY apps/ apps/
 COPY reagent-guide.md tincture-guide.md integration-guide.md ./
 COPY wit/ wit/
 
-# Full compile + build assets + release
-RUN mix compile && mix assets.deploy && mix release cyfr
+# The licence notices, which cyfr_enterprise's assembly lays beside it
+# (mix.exs `licence_notices/1`).
+COPY LICENSE FAIR_SOURCE.md ./
+COPY LICENSES/ LICENSES/
+
+# The hosting application, from the enterprise context alone.
+COPY --from=enterprise / apps/enterprise/
+
+# Full compile + build assets + release. The ordinary build's
+# apps/enterprise is the empty stage's and goes, so Mix sees no umbrella
+# app there; cyfr_enterprise needs the hosting application's tree. In the
+# enterprise image bin/cyfr is a link to the release's own script, which
+# resolves its link, so every `bin/cyfr` command reaches cyfr_enterprise.
+ARG CYFR_RELEASE
+RUN case "$CYFR_RELEASE" in \
+      cyfr) rmdir apps/enterprise || { echo "CYFR_RELEASE=cyfr builds the ordinary release, from no enterprise context" >&2; exit 1; } ;; \
+      cyfr_enterprise) [ -f apps/enterprise/mix.exs ] || { echo "CYFR_RELEASE=cyfr_enterprise needs the hosting application: --build-context enterprise=apps/enterprise" >&2; exit 1; } ;; \
+      *) echo "CYFR_RELEASE is '$CYFR_RELEASE': it builds cyfr or cyfr_enterprise" >&2; exit 1 ;; \
+    esac \
+    && mix compile && mix assets.deploy && mix release "$CYFR_RELEASE" \
+    && if [ "$CYFR_RELEASE" = cyfr_enterprise ]; then ln -s cyfr_enterprise "_build/prod/rel/$CYFR_RELEASE/bin/cyfr"; fi
 
 # ---- The runtime ----
 # Runtime libraries, locales and service user. Build toolchains are provided
@@ -110,13 +142,13 @@ ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
 LABEL org.opencontainers.image.source="https://github.com/cyfrworks/cyfr"
-LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 ENV ELIXIR_ERL_OPTIONS="+fnu"
 
 WORKDIR /app
 
-COPY --from=builder /app/_build/prod/rel/cyfr ./
+ARG CYFR_RELEASE
+COPY --from=builder /app/_build/prod/rel/${CYFR_RELEASE} ./
 COPY --from=builder /opt/wasm-tools/wasm-tools /usr/local/bin/wasm-tools
 COPY --from=builder /opt/cosign/cosign /usr/local/bin/cosign
 # The link service, which docker-compose.yml's link service runs from this
@@ -178,8 +210,10 @@ ARG CYFR_HOST_API_PORT=4300
 # The endpoint, and the host API the execution workers reach.
 EXPOSE ${CYFR_PORT} ${CYFR_HOST_API_PORT}
 
-# Readiness, not liveness: /api/health/ready answers 503 until the DB,
-# cache and registries are actually up; start-period covers boot
+# Readiness, not liveness: /api/health/ready on the loopback listener
+# answers 503 until the machine is ready (the ordinary release's one CYFR
+# open, the hosting release's index loaded) and every open CYFR's
+# database, cache and registries are up; start-period covers boot
 # migrations. The probe asks the loopback listener at the address it binds
 # (CYFR_BIND_ADDRESS: compose fixes cyfr's address on its default network,
 # and a bare install binds 127.0.0.1, the default), an IPv6 one in
@@ -190,3 +224,12 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=3 \
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["/app/bin/cyfr", "start"]
+
+# ---- The image, labelled by the licences of the code it carries ----
+FROM runner AS final-cyfr
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+
+FROM runner AS final-cyfr_enterprise
+LABEL org.opencontainers.image.licenses="Apache-2.0 AND FSL-1.1-Apache-2.0"
+
+FROM final-${CYFR_RELEASE}

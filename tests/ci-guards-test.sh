@@ -1215,7 +1215,7 @@ while IFS='|' read -r kind old new want; do
   code=$?
   if [ "$code" -eq 0 ] && grep -qxF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-a case in two groups|            cases: [bind, restore-identity]\n|            cases: [bind, restore-identity]\n          - group: d\n            title: bind again\n            images: [app]\n            cases: [bind]\n|the case bind is in 2 groups, not one: c, d
+a case in two groups|            cases: [bind, restore-identity, enterprise]\n|            cases: [bind, restore-identity, enterprise]\n          - group: d\n            title: bind again\n            images: [app]\n            cases: [bind]\n|the case bind is in 2 groups, not one: c, d
 a case in no group|            cases: [interrupt, restore, restore-person, scan]\n|            cases: [interrupt, restore-person, scan]\n|the case restore is in 0 groups, not one: none
 a case no step runs|            cases: [interrupt, restore, restore-person, scan]\n|            cases: [interrupt, restore, restore-person, scan, planted]\n|group a lists the case planted, which no step runs
 a job without a producer|    needs: [locus-image, app-image]\n|    needs: app-image\n|group both runs the images locus, app, and its job app-image-locus-suites needs app-image

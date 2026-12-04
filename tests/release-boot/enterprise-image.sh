@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# The two images the Dockerfile builds from one tree, read out of the built
+# images (the image-build action's `enterprise` and `app` images), in order:
+#
+#   ordinary    the app image, built with the default context, labelled
+#               Apache-2.0 alone; its /app holds the release, the seed, the
+#               entrypoint and the notices it holds on main and nothing more;
+#               its release holds nothing of the hosting application
+#               (release.sh `release_zone_free`: no `enterprise-*` library,
+#               no `enterprise` in its boot configuration or bin/, no asset
+#               of it), and its bin/cyfr is the cyfr release's own script.
+#
+#   enterprise  the enterprise image, built with the hosting application as
+#               its build context `enterprise` and CYFR_RELEASE=
+#               cyfr_enterprise, labelled `Apache-2.0 AND FSL-1.1-Apache-2.0`;
+#               its /app holds the same names; its bin/cyfr is a link to the
+#               release's own bin/cyfr_enterprise, its lib/ one
+#               `enterprise-*` library, and LICENSE, FAIR_SOURCE.md and
+#               LICENSES/ (both licence texts) are the checkout's.
+#
+#   eval        `/app/bin/cyfr eval` in the enterprise image runs the
+#               cyfr_enterprise release: Enterprise.Hosting loads and its
+#               five applications are the release's.
+#
+#   start       the enterprise image started as a hosting machine starts it,
+#               naming no CYFR (CYFR_BROWSER and a key base alone): healthy by
+#               its own HEALTHCHECK, its loopback listener answering
+#               /api/health/ready 200 `{"status": "ready", "checks": {}}` with
+#               no CYFR open; then `/app/bin/cyfr rpc` into it answers
+#               `Enterprise.Hosting.Index.ready?()` true, from the
+#               cyfr_enterprise release.
+#
+# Usage:  tests/release-boot/enterprise-image.sh ENTERPRISE_IMAGE ORDINARY_IMAGE
+#
+# Both images are local (no pull). The container is the script's own and is
+# removed however it ends; on a failure its log's last lines are printed.
+# The key base reaches docker through its environment, never its arguments.
+# RELEASE_BOOT_READY_TIMEOUT bounds the seconds the start has to turn
+# healthy (180).
+set -euo pipefail
+
+if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
+  echo "usage: $0 ENTERPRISE_IMAGE ORDINARY_IMAGE" >&2
+  exit 64
+fi
+ENTERPRISE="$1"
+ORDINARY="$2"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-enterprise-image-XXXXXX")"
+# shellcheck source=release.sh
+source "$(cd "$(dirname "$0")" && pwd)/release.sh"
+cd "$ROOT"
+
+KEY="org.opencontainers.image.licenses"
+BOTH="Apache-2.0 AND FSL-1.1-Apache-2.0"
+# What /app holds in both images, an erts-<version> named erts.
+APP_NAMES="FAIR_SOURCE.md LICENSE LICENSES aqua-defaults bin data docker-entrypoint.sh erts lib releases seed"
+# The umbrella's applications the enterprise release carries.
+PRODUCT="arca cyfr enterprise prima sanctum"
+NAME="${PROOF_RUN_PREFIX:-}enterprise-image-$$"
+STARTED=""
+
+cleanup() {
+  local code=$?
+  if [ "$code" -ne 0 ] && [ -n "$STARTED" ]; then
+    echo "----- the last 80 lines of the enterprise container's log -----" >&2
+    docker logs --tail 80 "$NAME" >&2 2>&1 || true
+  fi
+  docker rm -f "$NAME" "$NAME-read" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$code"
+}
+trap cleanup EXIT
+
+for image in "$ENTERPRISE" "$ORDINARY"; do
+  docker image inspect "$image" >/dev/null 2>&1 || fail "no local image $image"
+done
+
+# The image `$1`'s licence label.
+label_of() {
+  docker image inspect --format "{{ index .Config.Labels \"$KEY\" }}" "$1"
+}
+
+# The image `$1`'s /app, copied out to `$2` without starting it.
+read_out() {
+  docker create --name "$NAME-read" "$1" >/dev/null
+  docker cp "$NAME-read:/app" "$2"
+  docker rm -f "$NAME-read" >/dev/null
+}
+
+# The names /app at `$1` holds, sorted, an erts-<version> named erts.
+app_names() {
+  (cd "$1" && for entry in *; do case "$entry" in erts-*) echo erts ;; *) echo "$entry" ;; esac; done) |
+    LC_ALL=C sort | paste -sd ' ' -
+}
+
+# ---------------------------------------------------------------------------
+# The ordinary image
+# ---------------------------------------------------------------------------
+
+step "the ordinary image ($ORDINARY) is labelled Apache-2.0 alone"
+[ "$(label_of "$ORDINARY")" = Apache-2.0 ] || fail "the ordinary image's $KEY is '$(label_of "$ORDINARY")', not Apache-2.0"
+echo "$KEY=$(label_of "$ORDINARY")"
+
+step "its /app holds what it holds on main, and its release nothing of the hosting application"
+read_out "$ORDINARY" "$WORK/ordinary"
+[ "$(app_names "$WORK/ordinary")" = "$APP_NAMES" ] ||
+  fail "the ordinary image's /app holds '$(app_names "$WORK/ordinary")', not '$APP_NAMES'"
+release_zone_free "$WORK/ordinary"
+[ -f "$WORK/ordinary/bin/cyfr" ] && [ ! -L "$WORK/ordinary/bin/cyfr" ] && [ ! -e "$WORK/ordinary/bin/cyfr_enterprise" ] ||
+  fail "the ordinary image's bin/cyfr is not the cyfr release's own script, or bin/ holds cyfr_enterprise"
+echo "/app: $APP_NAMES; no enterprise library, boot configuration or asset"
+
+# ---------------------------------------------------------------------------
+# The enterprise image
+# ---------------------------------------------------------------------------
+
+step "the enterprise image ($ENTERPRISE) is labelled with both licences"
+[ "$(label_of "$ENTERPRISE")" = "$BOTH" ] || fail "the enterprise image's $KEY is '$(label_of "$ENTERPRISE")', not '$BOTH'"
+echo "$KEY=$(label_of "$ENTERPRISE")"
+
+step "its bin/cyfr is the cyfr_enterprise release's, which it carries with both licences' notices"
+read_out "$ENTERPRISE" "$WORK/enterprise"
+[ "$(app_names "$WORK/enterprise")" = "$APP_NAMES" ] ||
+  fail "the enterprise image's /app holds '$(app_names "$WORK/enterprise")', not '$APP_NAMES'"
+[ -L "$WORK/enterprise/bin/cyfr" ] && [ "$(readlink "$WORK/enterprise/bin/cyfr")" = cyfr_enterprise ] &&
+  [ -f "$WORK/enterprise/bin/cyfr_enterprise" ] ||
+  fail "the enterprise image's bin/cyfr is not a link to the release's own bin/cyfr_enterprise"
+libraries="$(cd "$WORK/enterprise/lib" && find . -mindepth 1 -maxdepth 1 -name 'enterprise-*' | wc -l)"
+[ "$libraries" -eq 1 ] || fail "the enterprise image's lib/ holds $libraries enterprise-* libraries, not one"
+for file in LICENSE FAIR_SOURCE.md; do
+  cmp -s "$ROOT/$file" "$WORK/enterprise/$file" || fail "the enterprise image's $file is not the checkout's"
+done
+diff -r "$ROOT/LICENSES" "$WORK/enterprise/LICENSES" >/dev/null || fail "the enterprise image's LICENSES/ is not the checkout's"
+[ -f "$WORK/enterprise/LICENSES/FSL-1.1-Apache-2.0.txt" ] && [ -f "$WORK/enterprise/LICENSES/Apache-2.0.txt" ] ||
+  fail "the enterprise image's LICENSES/ does not hold both licence texts"
+echo "bin/cyfr -> $(readlink "$WORK/enterprise/bin/cyfr"); LICENSE, FAIR_SOURCE.md and LICENSES/ ($(cd "$WORK/enterprise/LICENSES" && echo *)) are the checkout's"
+
+step "/app/bin/cyfr eval runs the cyfr_enterprise release"
+eval_probe='apps = for app <- ~w(prima arca sanctum cyfr enterprise)a, Application.load(app) in [:ok, {:error, {:already_loaded, app}}], do: Atom.to_string(app)
+IO.puts("PROBE=" <> Jason.encode!(%{release: System.get_env("RELEASE_NAME"), loaded: Code.ensure_loaded?(Enterprise.Hosting), apps: Enum.sort(apps)}))'
+answer="$(CYFR_SECRET_KEY_BASE="$(od -An -N48 -tx1 /dev/urandom | tr -d ' \n')" \
+  timeout -k 5 120 docker run --rm -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE "$ENTERPRISE" \
+  /app/bin/cyfr eval "$eval_probe" | sed -n 's/^PROBE=//p' | tail -1)" || answer=""
+[ -n "$answer" ] || fail "/app/bin/cyfr eval answered nothing"
+[ "$(field "$answer" release)" = cyfr_enterprise ] && [ "$(field "$answer" loaded)" = true ] &&
+  [ "$(field "$answer" apps | python3 -I -c 'import json, sys; print(" ".join(json.load(sys.stdin)))')" = "$PRODUCT" ] ||
+  fail "/app/bin/cyfr eval answered $answer, not the cyfr_enterprise release with Enterprise.Hosting and $PRODUCT"
+echo "eval: $answer"
+
+step "started naming no CYFR, the enterprise image turns healthy with no CYFR open"
+CYFR_SECRET_KEY_BASE="$(od -An -N48 -tx1 /dev/urandom | tr -d ' \n')" \
+  docker run --detach --name "$NAME" -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE "$ENTERPRISE" >/dev/null
+STARTED=1
+health="" closes=$((SECONDS + READY_TIMEOUT))
+while [ "$SECONDS" -lt "$closes" ]; do
+  read -r state health <<<"$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$NAME")"
+  [ "$state" = running ] || fail "the enterprise container stopped ($state) before it was healthy"
+  [ "$health" = healthy ] && break
+  sleep 2
+done
+[ "$health" = healthy ] || fail "the enterprise container is ${health:-without health} after ${READY_TIMEOUT}s"
+ready="$(docker exec "$NAME" curl -fsS -m 10 "http://127.0.0.1:4000/api/health/ready")" ||
+  fail "the enterprise container's loopback listener did not answer /api/health/ready with 200"
+python3 -I -c '
+import json, sys
+sys.exit(0 if json.loads(sys.argv[1]) == {"status": "ready", "checks": {}} else 1)' "$ready" ||
+  fail "the enterprise container's readiness is $ready, not {\"status\": \"ready\", \"checks\": {}}"
+echo "healthy; GET /api/health/ready -> 200 $ready"
+
+step "/app/bin/cyfr rpc into it answers from the cyfr_enterprise release, its index ready"
+rpc_probe='IO.puts("PROBE=" <> Jason.encode!(%{release: System.get_env("RELEASE_NAME"), ready: Enterprise.Hosting.Index.ready?()}))'
+answer="$(timeout -k 5 60 docker exec "$NAME" /app/bin/cyfr rpc "$rpc_probe" | sed -n 's/^PROBE=//p' | tail -1)" || answer=""
+[ -n "$answer" ] && [ "$(field "$answer" release)" = cyfr_enterprise ] && [ "$(field "$answer" ready)" = true ] ||
+  fail "/app/bin/cyfr rpc answered '$answer', not the cyfr_enterprise release with its index ready"
+echo "rpc: $answer"
+
+step "the enterprise image runs cyfr_enterprise through /app/bin/cyfr, and the ordinary image holds nothing of it"

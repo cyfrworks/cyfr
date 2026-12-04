@@ -8,15 +8,16 @@ defmodule Emissary.Web.HealthController do
   - `/api/health` — liveness probe (always 200)
   - `/api/health/ready` — readiness probe (checks DB + cache)
 
-  Readiness is a CYFR's. On the proxy or the tunnel the request is
-  admitted for a CYFR (`CyfrWeb.Ingress.instance!/1`) and is that CYFR's
-  readiness. The machine's own probe, on the loopback listener, is
-  admitted for none (`CyfrWeb.Ingress`): it is ready when an
-  opening is live and every live opening is ready
-  (`Cyfr.Instances.open_instances/0`); between openings it answers 503,
-  `{"status": "not_ready", "opening": "none"}`, and reads nothing an
-  opening owns. A probe's cached result is its CYFR's activation's, so it
-  never outlives its opening.
+  On the proxy or the tunnel the request is admitted for a CYFR
+  (`CyfrWeb.Ingress.instance!/1`) and is that CYFR's readiness. The
+  machine's own probe, on the loopback listener, is admitted for none
+  (`CyfrWeb.Ingress`): it asks the machine first
+  (`Cyfr.Instances.Resolver.ready?/0`), and while the machine is not ready
+  answers 503, `{"status": "not_ready"}`, reading nothing an opening owns.
+  A ready machine is ready when every live opening is
+  (`Cyfr.Instances.open_instances/0`), and with none open it is ready: a
+  machine of many CYFRs serves with none of them open. A probe's cached
+  result is its CYFR's activation's, so it never outlives its opening.
   """
 
   use Emissary.Web, :controller
@@ -48,29 +49,30 @@ defmodule Emissary.Web.HealthController do
 
   def ready(conn, _params) do
     case Sanctum.ClientIp.ingress(conn) do
-      :loopback -> machine_ready(conn, Cyfr.Instances.open_instances())
+      :loopback -> machine_ready(conn)
       _admitted -> ready_under(conn, [CyfrWeb.Ingress.instance!(conn)])
     end
   end
 
-  defp machine_ready(conn, []), do: no_opening(conn)
-  defp machine_ready(conn, instances), do: ready_under(conn, instances)
+  defp machine_ready(conn) do
+    if Cyfr.Instances.Resolver.ready?() do
+      ready_under(conn, Cyfr.Instances.open_instances())
+    else
+      Logger.warning("[HealthController] not_ready: this machine is not ready to serve")
 
-  defp no_opening(conn) do
-    Logger.warning("[HealthController] not_ready: no opening of this CYFR is live")
-
-    conn
-    |> put_status(503)
-    |> json(%{status: "not_ready", opening: "none"})
+      conn
+      |> put_status(503)
+      |> json(%{status: "not_ready"})
+    end
   end
 
   # Each check passes only when it passes for every CYFR asked: the
-  # worst answer of each is the one reported.
+  # worst answer of each is the one reported. None asked, none fails.
   defp ready_under(conn, instances) do
     checks =
       instances
       |> Enum.map(&cached_checks/1)
-      |> Enum.reduce(&worse/2)
+      |> Enum.reduce(%{}, &worse/2)
 
     all_ok = Enum.all?(checks, fn {_k, v} -> v == :ok or match?({:degraded, _}, v) end)
 
