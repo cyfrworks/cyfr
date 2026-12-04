@@ -64,6 +64,9 @@ defmodule Aqua.Providers.Status do
         ],
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(shape()),
+        reads:
+          "reads how your CYFR stands: its health, its storage, whether its model is " <>
+            "connected, how many of its crew are ready, its version and whether an update waits",
         refresh: {__MODULE__, :status},
         stale_after: @stale_after
       }

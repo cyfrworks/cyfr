@@ -402,10 +402,10 @@ defmodule Compendium.ScaffoldTest do
 
     test "the template's own files are the ones every React scaffold ships", %{ctx: ctx} do
       assert {:ok, _} = Scaffold.create(ctx, "own-dash", "t", "0.1.0", template: "react")
-      own = Scaffold.react_template_files("own-dash")
+      own = Scaffold.template_files("own-dash", "react")
 
       assert Enum.sort(Map.keys(own)) ==
-               ~w(package-lock.json package.json tsconfig.json vite.config.ts)
+               ~w(package-lock.json package.json src/cards.js tsconfig.json vite.config.ts)
 
       for {path, content} <- own do
         assert Arca.Test.UnitFixtures.unit_file!(ctx, tincture_base(ctx, "own-dash"), path) ==
@@ -623,6 +623,45 @@ defmodule Compendium.ScaffoldTest do
       assert {:ok, _} = Scaffold.create(ctx_other, "dup-check", "r", "0.1.0")
       assert {:error, msg} = Scaffold.create(ctx_other, "dup-check", "r", "0.1.0")
       assert msg =~ "already exists"
+    end
+  end
+
+  describe "the card pieces" do
+    test "a new vanilla canvas and a new React one each hold them, drawing Prima.Card's kinds",
+         %{ctx: ctx} do
+      kinds = "export const KINDS = " <> Jason.encode!(Prima.Card.kinds()) <> "\n"
+
+      for {template, path} <- [{"vanilla", "cards.js"}, {"react", "src/cards.js"}] do
+        name = "cards-#{template}"
+        opts = if template == "vanilla", do: [], else: [template: template]
+        assert {:ok, _} = Scaffold.create(ctx, name, "t", "0.1.0", opts)
+
+        pieces = Arca.Test.UnitFixtures.unit_file!(ctx, tincture_base(ctx, name), path)
+        assert %{^path => ^pieces} = Scaffold.template_files(name, template)
+        assert String.contains?(pieces, kinds), template
+        refute String.contains?(pieces, "__KINDS__"), template
+
+        for call <- [
+              "cyfr.card(",
+              "cyfr.show(",
+              "export function fold(",
+              "export function drawCard("
+            ],
+            do: assert(String.contains?(pieces, call), "#{template} #{call}")
+      end
+
+      # The template's own files are the vanilla one's pieces alone, and the
+      # same text in both.
+      assert Scaffold.template_files("cards-vanilla", "vanilla") == %{
+               "cards.js" => Scaffold.template_files("cards-react", "react")["src/cards.js"]
+             }
+    end
+
+    test "a React canvas's sources may import them, since its TypeScript takes JavaScript",
+         %{ctx: ctx} do
+      assert {:ok, _} = Scaffold.create(ctx, "cards-ts", "t", "0.1.0", template: "react")
+      tsconfig = read_json(ctx, tincture_base(ctx, "cards-ts"), "tsconfig.json")
+      assert tsconfig["compilerOptions"]["allowJs"] == true
     end
   end
 

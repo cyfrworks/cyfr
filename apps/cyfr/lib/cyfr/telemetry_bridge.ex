@@ -435,16 +435,17 @@ defmodule Cyfr.TelemetryBridge do
     [files(athanor_id, &Cyfr.Providers.Files.file(&1, path))]
   end
 
-  # A thread of the athanor archived, by its person or by the setting: on
-  # its person's list as it reads when the message is delivered
+  # A thread of the athanor archived, by its person or by the setting, or
+  # a workspace thread its Aqua named a canvas or a title for: on its
+  # person's list as it reads when the message is delivered
   # (`Cyfr.Providers.Threads`), where a browser holding its window hears
   # it too (`Opus.Browser`).
-  defp messages([:cyfr, :arca, :thread, :archived], _measurements, %{
+  defp messages([:cyfr, :arca, :thread, event], _measurements, %{
          athanor_id: athanor_id,
          thread_id: thread_id
        })
-       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
-              thread_id != "",
+       when event in [:archived, :named] and is_binary(athanor_id) and athanor_id != "" and
+              is_binary(thread_id) and thread_id != "",
        do: [{:thread, athanor_id, thread_id}]
 
   defp messages([:cyfr, :sanctum, :athanor, :archived], _measurements, %{athanor_id: id})

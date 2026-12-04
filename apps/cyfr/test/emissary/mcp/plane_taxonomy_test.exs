@@ -144,6 +144,8 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
       # person also reads and sets from a screen; `thread.post` and
       # `workspace.report`: a turn's post into its own thread and its
       # report of a workspace thread's work, under its fence;
+      # `workspace.canvas`: a turn's naming of a workspace thread's canvas
+      # and title, under its fence;
       # `notes.workspace`: a turn's notes of the workspace thread it runs in;
       # `aqua.wait`: a turn's wait until a time.
       assert in_chain_only == MapSet.new(~w(aqua.wait source.tree source.read source.grep
@@ -155,7 +157,7 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
                                             browser.type browser.key browser.page
                                             browser.screenshot browser.close
                                             thread.post workspace.report
-                                            notes.workspace))
+                                            workspace.canvas notes.workspace))
 
       external =
         MapSet.new(
