@@ -1597,8 +1597,9 @@ type stackConfig struct {
 	// <data path>/host, a part of the snapshot of its own (readFolder);
 	// empty on local storage, whose storage root holds it.
 	hostState string
-	// enterprise is a hosting machine's configuration: the cyfr service's
-	// release.EnterpriseVar is `on` (release.Enterprise). Its CYFRs lie under the
+	// enterprise is a hosting machine's configuration: .env's
+	// release.EnterpriseVar is `on` (enterpriseMachine), the one source of
+	// the machine's kind, which no container reads. Its CYFRs lie under the
 	// storage root, each its own file, keyring and storage (cyfrs/<id>/),
 	// so it has no single database (dbPath and dbReal are empty) and no
 	// keyring of its own (keyring is empty).
@@ -1812,7 +1813,7 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return err
 	}
-	if c.enterprise, err = release.Enterprise(map[string]string{release.EnterpriseVar: env(release.EnterpriseVar)}); err != nil {
+	if c.enterprise, err = enterpriseMachine(".env"); err != nil {
 		return err
 	}
 	if !c.enterprise {
