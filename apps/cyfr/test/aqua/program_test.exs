@@ -6549,7 +6549,7 @@ defmodule Aqua.ProgramTest do
       send(model, :continue)
       terminal = held!(session)
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       given_back!()
 
       # The run lost with its holder, as a restart of CYFR loses it: its
