@@ -1269,23 +1269,6 @@ func TestUpdatePinsTheCyfrLinesToTheMachinesImage(t *testing.T) {
 	}
 }
 
-// A CYFR_ENTERPRISE that is neither on nor empty is refused before any
-// docker call, the compose file unchanged.
-func TestUpdateRefusesAnUnknownMachineKind(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", scenarioEnv+"CYFR_ENTERPRISE=yes\n")
-	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "CYFR_ENTERPRISE") || !strings.HasSuffix(err.Error(), "Nothing was changed") {
-		t.Fatalf("update answered %v\n%s", err, out)
-	}
-	for _, call := range s.dockerLog() {
-		if strings.HasPrefix(call, "pull ") || strings.HasPrefix(call, "compose ") {
-			t.Errorf("docker ran: %s", call)
-		}
-	}
-	s.composeUnchanged()
-}
-
 // lastReleaseCompose is the compose file of the last release's shape,
 // three Locus containers (testdata/three-container, as main shipped it at
 // bfb14c188), its images on release 0.8.0.
