@@ -5,7 +5,8 @@ defmodule Prima.Test.TimingFormatterTest do
   @moduledoc """
   `Prima.Test.TimingFormatter` writes one `test` row per test, one `module`
   row per module run and one `run` row per suite, and refuses to start
-  without its directory. A module's wall spans its start to its finish,
+  without its directory. A test the suite's exclusions name and an
+  `--include` let in is marked `included`, every other `-`. A module's wall spans its start to its finish,
   setup included, and is never less than its tests' summed time, even when
   the formatter reads both events late. It reaches nothing outside this
   application, which is also tested alone; the analysis that reads the rows
@@ -47,17 +48,20 @@ defmodule Prima.Test.TimingFormatterTest do
   # whose setup outlasts its test once the formatter has read its start,
   # and which then has the formatter held; and a sync one, which therefore
   # starts while the formatter is held, and lets it go once its test has
-  # run, before ExUnit reports the test finished. The modules are unloaded
-  # when the test ends, so a later definition starts from none of them.
+  # run, before ExUnit reports the test finished; and an async one whose
+  # test carries a tag the suite excludes and includes again, as the
+  # nightly's :long. The modules are unloaded when the test ends, so a
+  # later definition starts from none of them.
   defp define_inner_suite do
     async = __MODULE__.Async
     param = __MODULE__.Param
     span = __MODULE__.Span
     sync = __MODULE__.Sync
+    long = __MODULE__.Long
     holder = __MODULE__.Holder
 
     on_exit(fn ->
-      for module <- [async, param, span, sync] do
+      for module <- [async, param, span, sync, long] do
         :code.delete(module)
         :code.purge(module)
       end
@@ -132,11 +136,18 @@ defmodule Prima.Test.TimingFormatterTest do
           Process.sleep(2)
         end
       end
+
+      defmodule #{inspect(long)} do
+        use ExUnit.Case, async: true
+
+        @tag :long
+        test "runs only when included", do: :ok
+      end
       """,
       __ENV__.file
     )
 
-    %{async: async, param: param, span: span, sync: sync, holder: holder}
+    %{async: async, param: param, span: span, sync: sync, long: long, holder: holder}
   end
 
   # Run the defined modules as a suite of their own beside their holder,
@@ -153,8 +164,8 @@ defmodule Prima.Test.TimingFormatterTest do
           after_suite: [],
           failures_manifest_path: nil,
           only_test_ids: nil,
-          include: [],
-          exclude: [],
+          include: [:long],
+          exclude: [:long],
           repeat_until_failure: 0,
           # The parameterized module's two runs meet, so both need a case.
           max_cases: 4
@@ -307,7 +318,7 @@ defmodule Prima.Test.TimingFormatterTest do
     suite = define_inner_suite()
     System.put_env(@env, dir)
 
-    assert {%{total: 7, failures: 1, skipped: 1}, :released_after_sync} =
+    assert {%{total: 8, failures: 1, skipped: 1}, :released_after_sync} =
              run_inner_suite(suite)
 
     assert Enum.sort(Application.get_all_env(:ex_unit)) == outer
@@ -316,21 +327,29 @@ defmodule Prima.Test.TimingFormatterTest do
     file = "apps/prima/test/prima/timing_formatter_test.exs"
 
     tests = for ["test" | fields] <- rows, do: fields
-    assert length(tests) == 7
+    assert length(tests) == 8
 
-    for [^file, line, _module, _mode, _state, usec] <- tests do
+    for [^file, line, _module, _mode, _state, usec, _inclusion] <- tests do
       assert String.to_integer(line) > 0
       assert String.to_integer(usec) >= 0
     end
 
+    # Only the test the suite excludes and the run includes again is
+    # marked; the skipped one is not.
+    assert [[_, _, long, _, "passed", _, "included"]] =
+             Enum.filter(tests, &(List.last(&1) == "included"))
+
+    assert long == inspect(suite.long)
+    assert Enum.all?(tests, &(List.last(&1) in ["included", "-"]))
+
     assert Enum.all?(tests, &match?([^file | _], &1))
 
     by_module =
-      Enum.group_by(tests, &Enum.at(&1, 2), fn [_file, _line, _module, mode, state, usec] ->
+      Enum.group_by(tests, &Enum.at(&1, 2), fn [_file, _line, _module, mode, state, usec, _] ->
         {mode, state, String.to_integer(usec)}
       end)
 
-    assert map_size(by_module) == 4
+    assert map_size(by_module) == 5
 
     assert [
              {"async", "failed", failed_us},
@@ -350,7 +369,7 @@ defmodule Prima.Test.TimingFormatterTest do
         {module_file, mode, String.to_integer(wall)}
       end)
 
-    assert map_size(walls) == 4
+    assert map_size(walls) == 5
     assert [{^file, "async", async_wall}] = walls[inspect(suite.async)]
     # One row per run of the parameterized module, both open at once.
     assert [{^file, "async", _}, {^file, "async", _}] = walls[inspect(suite.param)]
