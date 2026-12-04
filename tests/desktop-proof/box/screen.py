@@ -17,6 +17,14 @@ nothing of a page's insides.
                            the passphrase a box without a chip shows once,
                            as two readings of the output agree on them;
                            exits 1 when they do not
+  screen.py said           prints each line the output shows, once, top to
+                           bottom, for a failure's record: each word read
+                           as or near one of the secret words given on
+                           stdin (the passphrase typed), each word with a
+                           digit and each of five or more capitals is
+                           printed as a dot, so neither the passphrase nor
+                           a recovery code (CYFR- and groups of eight
+                           capitals and digits) is printed
 A picture or a tesseract that fails exits 2, so that no failed read
 passes for words not shown. Words are read on the output's grey, on its
 inverse and on its bright pixels alone, twice its size: the app's light
@@ -108,6 +116,42 @@ def passphrase(img, listed):
     return agreed[0] if len(agreed) == 1 else None
 
 
+def near(a, b):
+    """Whether a and b are at most two edits apart."""
+    if abs(len(a) - len(b)) > 2:
+        return False
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1] <= 2
+
+
+def hidden(word, secret):
+    """Whether a word read is kept out of a failure's record: one of the
+    secret words or read near one (its first four letters, two letters
+    wrong, or a piece of one), one with a digit, or five or more capitals
+    (a recovery code's group, read with or without its hyphens)."""
+    letters = "".join(c for c in word if c.isalnum())
+    known = plain(word)
+    if any(c.isdigit() for c in word) or (len(letters) >= 5 and letters.upper() == letters):
+        return True
+    return any(known == s or (len(known) >= 4 and known[:4] == s[:4]) or near(known, s)
+               or (len(known) >= 3 and known in s) for s in secret)
+
+
+def said(lines_read, secret):
+    """The lines read, each a list of words in reading order, as a
+    failure's record prints them: each line once, its hidden words a dot."""
+    shown = []
+    for texts in lines_read:
+        line = " ".join("\u2022" if hidden(t, secret) else t for t in texts)
+        if line and line not in shown:
+            shown.append(line)
+    return shown
+
+
 def tap(img, x, y):
     """tap.py takes a 1280x720 output's place."""
     subprocess.run([sys.executable, "-I", os.path.join(HERE, "tap.py"),
@@ -132,16 +176,24 @@ def main(argv):
         if argv[:1] == ["words"] and len(argv) == 2:
             with open(argv[1]) as f:
                 listed = {w.strip() for w in f if w.strip()}
-            said = passphrase(img, listed)
-            if said is None:
+            six = passphrase(img, listed)
+            if six is None:
                 return 1
-            print(said)
+            print(six)
+            return 0
+        if argv == ["said"]:
+            secret = {plain(w) for w in sys.stdin.read().split() if plain(w)}
+            # Top to bottom, as the lines are drawn.
+            read = sorted(lines(img), key=lambda ws: (min(w[2] for w in ws), min(w[1] for w in ws)))
+            for line in said([[w[0] for w in ws] for ws in read], secret):
+                print(line)
             return 0
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"screen.py: {e}", file=sys.stderr)
         return 2
-    print("usage: screen.py shows TEXT | bar TEXT | press TEXT | words LIST", file=sys.stderr)
+    print("usage: screen.py shows TEXT | bar TEXT | press TEXT | words LIST | said", file=sys.stderr)
     return 64
 
 
-sys.exit(main(sys.argv[1:]))
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

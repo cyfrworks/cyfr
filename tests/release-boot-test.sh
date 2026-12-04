@@ -425,6 +425,27 @@ if grep -qF -- init-key-Z9y8X7w6V5u4T3s2 <<<"$redacted"; then printf '%s\n' "$re
 [ "$(grep -cF '[secret]' <<<"$redacted")" = 2 ] || { printf '%s\n' "$redacted" >&2; fail "the keyring's JSON and its key were not each masked"; }
 pass "the keyring cyfr init writes into .env, bare or one key alone, is masked in a log"
 
+# A fixture that raised, as `bin/cyfr rpc` prints it: the exception, the
+# term it holds on lines of their own, and its frames, the evaluated
+# file's without an application. What a failed sign-in says of it names
+# the exception and where, and none of the term's values.
+cat >"$scratch/raised.err" <<'ERR'
+** (MatchError) no match of right hand side value:
+
+    {:error, %{token: "fixture-token-Q7w8E9r0", seed: <<91, 12, 200>>}}
+
+    /home/runner/work/cyfr/cyfr/tests/release-boot/fixture.exs:871: (file)
+    (elixir 1.20.4) lib/code.ex:649: Code.validated_eval_string/4
+ERR
+said=$(drive cell fixture_raised "$scratch/raised.err")
+[ "$said" = "** (MatchError); /home/runner/work/cyfr/cyfr/tests/release-boot/fixture.exs:871; lib/code.ex:649 (elixir)" ] ||
+  fail "a raised fixture is said as: $said"
+if grep -qE 'fixture-token|91, 12' <<<"$said"; then fail "a raised fixture's values are said: $said"; fi
+printf 'unrelated\n' >"$scratch/raised.err"
+[ "$(drive cell fixture_raised "$scratch/raised.err")" = "nothing it printed names an exception (1 lines)" ] ||
+  fail "a fixture that printed no exception is not said so"
+pass "a raised fixture is said by its exception and frames, with none of its values"
+
 # --- a cell's deployment file, from the command line --------------------------
 
 # A checkout holding what cell_new reads of one: .env.example, docker-compose.yml, a seed tree

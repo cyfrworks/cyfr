@@ -741,6 +741,34 @@ server_fixture() {
   cell_fixture "$cell" "$ROOT/tests/release-boot/fixture.exs" FIXTURE "$@"
 }
 
+# What a release fixture that raised printed on its standard error, the
+# file `$1`, with no value of it: the exception's kind, each frame's file
+# and line, or the reason the call itself failed. A raised term's values,
+# a match's right-hand side or a call's arguments, may hold a token or a
+# key, so none is printed.
+fixture_raised() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+try:
+    with open(sys.argv[1], errors="replace") as f:
+        lines = f.read().splitlines()
+except OSError:
+    lines = []
+said = []
+for line in lines:
+    kind = re.match(r"\s*\*\* \(([\w.]+)\)", line)
+    frame = re.match(r"\s*(?:\((\S+) [^)]*\) )?([\w./-]+\.(?:exs?|erl):\d+):", line)
+    rpc = re.search(r"RPC failed with reason :(\w+)", line)
+    if kind:
+        said.append(f"** ({kind.group(1)})")
+    elif frame:
+        said.append(frame.group(2) + (f" ({frame.group(1)})" if frame.group(1) else ""))
+    elif rpc:
+        said.append(f"the call failed: {rpc.group(1)}")
+print("; ".join(said[:12]) if said else f"nothing it printed names an exception ({len(lines)} lines)")
+PY
+}
+
 # The value at the path `$2...` of the JSON document `$1`, each step a key,
 # or an index into a list (`-1`, the last): a string or a number as itself,
 # anything else (an object, a list, a boolean, null) as JSON. A step that
