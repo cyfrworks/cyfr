@@ -24,6 +24,11 @@
 #                       with proxy alone, at the head's address
 #   keeper_wall_holds   the devices cyfr init writes from the machine's, and
 #                       the keeper's start line under them
+#   candidate release   the manifest tests/lib/candidate-release.sh writes
+#                       for the update cases, called as run.sh calls it,
+#                       passes the release's own manifest check
+#                       (tests/ci-release-graph.py --manifest), and fails it
+#                       with its enterprise image dropped
 #
 # Usage: bash tests/compose-proof/predicates-test.sh
 set -uo pipefail
@@ -402,6 +407,55 @@ expect fail "neither named, the keeper giving the wall" keeper_wall_holds "" "" 
 expect fail "the keeper said no start line" keeper_wall_holds "$kvm_node" "$tun_node" /dev/kvm /dev/net/tun "booting"
 expect fail "a later start line other than the first" keeper_wall_holds "$kvm_node" "$tun_node" /dev/kvm /dev/net/tun "$wall
 $spaces"
+
+# ---- candidate release -------------------------------------------------------
+
+# A candidate release's folder as the update cases make it (run.sh
+# update_releases): a scaffold at the candidate's version and digests, then
+# release.json through release_manifest, with the arguments run.sh passes.
+# Prints the folder and the new version, each on a line.
+candidate_release() {
+  (
+    fail() { echo "$*" >&2; exit 1; }
+    # shellcheck source=tests/lib/candidate-release.sh
+    . "$ROOT/tests/lib/candidate-release.sh"
+    local folder="$scratch/candidate" tree versions old new cyfr locus caddy tailscale schema
+    rm -rf "$folder" && mkdir -p "$folder"
+    tree="$(sed -n 's/^ *version: "\([^"]*\)",$/\1/p' "$ROOT/apps/prima/mix.exs" | head -n 1)"
+    versions="$(candidate_versions "$tree" predicates)" || exit 1
+    read -r old new <<<"$versions"
+    cyfr="sha256:$(printf cyfr | sha256sum | cut -c1-64)"
+    locus="sha256:$(printf locus | sha256sum | cut -c1-64)"
+    schema="$(printf schema | sha256sum | cut -c1-64)"
+    "$ROOT/scripts/scaffold-tarball.sh" "$folder/cyfr-scaffold.tar.gz" "$new" "$cyfr" "$locus" >/dev/null || fail "the scaffold of $new did not build"
+    caddy="$(pinned_digest caddy "$ROOT/docker-compose.yml")"
+    tailscale="$(pinned_digest tailscale/tailscale "$ROOT/docker-compose.yml")"
+    release_manifest "$folder" "$new" "$cyfr" "$NO_ENTERPRISE_IMAGE" "$locus" "$caddy" "$tailscale" "$schema"
+    printf '%s\n%s\n' "$folder" "$new"
+  )
+}
+
+# The release's own check of FOLDER's release.json at VERSION; with a third
+# argument, of that manifest with the image of that key dropped.
+manifest_accepted() {
+  local folder="$1" version="$2" manifest="$1/release.json"
+  if [ -n "${3:-}" ]; then
+    manifest="$folder/dropped.json"
+    python3 -I -c 'import json, sys; m = json.load(open(sys.argv[1])); del m["images"][sys.argv[3]]; json.dump(m, open(sys.argv[2], "w"))' \
+      "$folder/release.json" "$manifest" "$3"
+  fi
+  python3 -I "$ROOT/tests/ci-release-graph.py" --manifest "$manifest" --version "$version" --scaffold "$folder/cyfr-scaffold.tar.gz"
+}
+
+if candidate="$(candidate_release 2>&1)"; then
+  { read -r candidate_folder; read -r candidate_version; } <<<"$candidate"
+  expect pass "the candidate's manifest, as the update cases write it" manifest_accepted "$candidate_folder" "$candidate_version"
+  expect fail "the candidate's manifest without its enterprise image" manifest_accepted "$candidate_folder" "$candidate_version" cyfr_enterprise
+else
+  cases=$((cases + 1)) failures=$((failures + 1))
+  echo "FAIL: the candidate release was not made"
+  printf '%s\n' "$candidate" | sed 's/^/  /'
+fi
 
 echo "$cases cases, $failures failed"
 [ "$failures" -eq 0 ]
