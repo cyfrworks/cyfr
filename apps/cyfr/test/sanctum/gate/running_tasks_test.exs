@@ -270,10 +270,15 @@ defmodule Sanctum.Gate.RunningTasksTest do
     end
   end
 
+  # The server keys a claim by its CYFR's id and activation beside the
+  # request id (`RunningTasks.claim_request/2`), so the bare id names none.
   defp no_claim?(request_id) do
+    %Prima.Instance{id: id, activation: activation} = instance()
+    key = {id, activation, request_id}
+
     :sys.get_state(RunningTasks).requests
     |> Map.values()
-    |> Enum.all?(&(&1.request_id != request_id))
+    |> Enum.all?(&(&1.request_id != key))
   end
 
   describe "terminate/2" do
