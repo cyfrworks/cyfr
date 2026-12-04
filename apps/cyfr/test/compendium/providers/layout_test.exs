@@ -11,7 +11,9 @@ defmodule Compendium.Providers.LayoutTest do
   installed is kept; a stored document of a version this code does not
   read answers the shipped default at its revision, which the next edit
   replaces, while bytes that no longer hold their digest are refused; `Compendium.layout/2` is the console's read of the same document,
-  each posture arranging every canvas in order.
+  each posture arranging every canvas in order. `arrange` writes a
+  workspace thread's own arrangement over the revision read, and `get`
+  with that thread answers it.
   """
   use ExUnit.Case, async: false
 
@@ -120,6 +122,48 @@ defmodule Compendium.Providers.LayoutTest do
 
   defp get(ctx, args \\ %{}), do: Layout.handle("layout", ctx, Map.put(args, "action", "get"))
 
+  defp arrange(ctx, thread, arrangement, revision),
+    do:
+      Layout.handle("layout", ctx, %{
+        "action" => "arrange",
+        "thread" => thread,
+        "arrangement" => arrangement,
+        "revision" => revision
+      })
+
+  # A workspace thread of `actor`'s athanor, opened from today's daily thread.
+  defp workspace!(%Prima.Actor{} = actor) do
+    Arca.Test.Actor.athanor!(actor.athanor_id)
+    {:ok, daily} = Arca.ThreadStorage.daily(actor, Date.utc_today())
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opened_from: "msg_ask",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: "usr_moon",
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: "usr_moon",
+        origin: :interactive
+      })
+
+    workspace
+  end
+
+  # The vault as a window and a tincture nobody installed as a minimised
+  # tile on the desk, and the browser view full.
+  @arrangement %{
+    "postures" => %{"desk" => %{"tinctures" => [@vault, @never_installed]}},
+    "browser" => %{"placement" => "full", "order" => 2, "minimised" => false}
+  }
+
   defp edit(ctx, document, revision),
     do:
       Layout.handle("layout", ctx, %{
@@ -129,15 +173,16 @@ defmodule Compendium.Providers.LayoutTest do
       })
 
   describe "the declaration" do
-    test "get reads and edit writes, on both planes, and neither takes an operation or a stream" do
+    test "get reads and edit and arrange write, on both planes, and none takes an operation or a stream" do
       [tool] = Layout.tools()
       assert tool.name == "layout"
       assert Layout.service() == "compendium"
 
       ops = Map.new(tool.operations, &{&1.action, &1})
-      assert Enum.sort(Map.keys(ops)) == ["edit", "get"]
+      assert Enum.sort(Map.keys(ops)) == ["arrange", "edit", "get"]
       assert ops["get"].kind == :read
       assert ops["edit"].kind == :write
+      assert ops["arrange"].kind == :write
 
       for {_action, op} <- ops do
         assert op.planes == [:external, :in_chain]
@@ -381,11 +426,114 @@ defmodule Compendium.Providers.LayoutTest do
     end
   end
 
+  describe "a workspace thread's arrangement" do
+    test "arrange writes it and get with the thread answers it with its revision, the layout unchanged",
+         %{ctx: ctx} do
+      thread = workspace!(Context.actor(ctx)).id
+
+      assert {:ok, %{thread: ^thread, document: %{"postures" => %{}}, revision: 0}} =
+               get(ctx, %{"thread" => thread})
+
+      assert {:ok, %{thread: ^thread, revision: 1}} = arrange(ctx, thread, @arrangement, 0)
+
+      assert {:ok, %{thread: ^thread, document: @arrangement, revision: 1}} =
+               get(ctx, %{"thread" => thread})
+
+      assert {:ok, %{shipped_default: true, revision: 0}} = get(ctx)
+    end
+
+    test "get with the thread and a posture answers that posture's tinctures of the thread",
+         %{ctx: ctx} do
+      thread = workspace!(Context.actor(ctx)).id
+      {:ok, %{revision: 1}} = arrange(ctx, thread, @arrangement, 0)
+
+      assert {:ok, %{posture: "desk", arrangement: [@vault, @never_installed], revision: 1}} =
+               get(ctx, %{"thread" => thread, "posture" => "desk"})
+
+      assert {:ok, %{posture: "hand", arrangement: []}} =
+               get(ctx, %{"thread" => thread, "posture" => "hand"})
+    end
+
+    test "a write over an older revision is refused and leaves the arrangement as it stands",
+         %{ctx: ctx} do
+      actor = Context.actor(ctx)
+      thread = workspace!(actor).id
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, ctx.user_id))
+      user_id = ctx.user_id
+
+      {:ok, %{revision: 1}} = arrange(ctx, thread, @arrangement, 0)
+      assert_receive %Cyfr.Bus.LayoutPublished{user_id: ^user_id, thread: ^thread, revision: 1}
+
+      later = %{"postures" => %{"hand" => %{"tinctures" => []}}}
+      assert {:error, {:conflict, _}} = arrange(ctx, thread, later, 0)
+      refute_received %Cyfr.Bus.LayoutPublished{}
+
+      assert {:ok, %{document: @arrangement, revision: 1}} = get(ctx, %{"thread" => thread})
+      assert {:ok, %{revision: 2}} = arrange(ctx, thread, later, 1)
+      assert {:ok, %{document: ^later, revision: 2}} = get(ctx, %{"thread" => thread})
+    end
+
+    test "another athanor's thread, and a thread of another kind, are not found", %{ctx: ctx} do
+      theirs = workspace!(Arca.Test.Actor.in_athanor(Prima.UUID7.generate_id("ath"))).id
+      {:ok, daily} = Arca.ThreadStorage.daily(Context.actor(ctx), Date.utc_today())
+
+      for thread <- [theirs, daily.id] do
+        assert {:error, {:not_found, "Workspace thread", ^thread}} =
+                 arrange(ctx, thread, @arrangement, 0)
+
+        assert {:error, {:not_found, "Workspace thread", ^thread}} =
+                 get(ctx, %{"thread" => thread})
+      end
+    end
+
+    test "a stored arrangement that no longer reads is unavailable, not a digest refusal",
+         %{ctx: ctx} do
+      thread = workspace!(Context.actor(ctx)).id
+
+      {1, _} =
+        from(t in Arca.Schemas.Thread, where: t.id == ^thread)
+        |> Arca.Repo.update_all(set: [arrangement: "{}"])
+
+      assert {:error, {:unavailable, "Layout"}} = get(ctx, %{"thread" => thread})
+      assert {:error, {:unavailable, "Layout"}} = arrange(ctx, thread, @arrangement, 0)
+    end
+
+    test "a deleted thread's arrangement goes with it", %{ctx: ctx} do
+      actor = Context.actor(ctx)
+      thread = workspace!(actor).id
+      {:ok, %{revision: 1}} = arrange(ctx, thread, @arrangement, 0)
+
+      assert {:ok, _} = Arca.ThreadStorage.delete(actor, thread)
+
+      assert {:error, {:not_found, "Workspace thread", ^thread}} =
+               get(ctx, %{"thread" => thread})
+    end
+
+    test "an arrangement is held to its shape", %{ctx: ctx} do
+      thread = workspace!(Context.actor(ctx)).id
+
+      for refused <- [
+            %{},
+            %{"postures" => %{"desk" => %{"tinctures" => [@vault, @vault]}}},
+            %{"postures" => %{}, "canvas" => "t:local.canvas"},
+            %{"postures" => %{}, "browser" => Map.delete(@vault, "geometry")},
+            %{"postures" => %{}, "browser" => %{"placement" => "full", "order" => 0}}
+          ] do
+        assert {:error, {:invalid_argument, _}} = arrange(ctx, thread, refused, 0),
+               inspect(refused)
+      end
+
+      assert {:ok, %{revision: 0}} = get(ctx, %{"thread" => thread})
+    end
+  end
+
   test "a caller that is not a person has no layout" do
     server = Sanctum.TestContext.local()
 
     assert {:error, {:invalid_argument, _}} = get(server)
     assert {:error, {:invalid_argument, _}} = edit(server, document(), 0)
     assert {:error, {:invalid_argument, _}} = Compendium.layout(server, "desk")
+    assert {:error, {:invalid_argument, _}} = get(server, %{"thread" => "thread_x"})
+    assert {:error, {:invalid_argument, _}} = arrange(server, "thread_x", @arrangement, 0)
   end
 end

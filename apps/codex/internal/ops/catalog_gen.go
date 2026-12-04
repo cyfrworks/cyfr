@@ -152,6 +152,7 @@ const (
 	KeyReenable             = "reenable"
 	KeyRevoke               = "revoke"
 	KeyRotate               = "rotate"
+	LayoutArrange           = "arrange"
 	LayoutEdit              = "edit"
 	LayoutGet               = "get"
 	McpLogCorrelate         = "correlate"
@@ -325,7 +326,7 @@ var Actions = map[string][]string{
 	"file":                {"accept", "decline", "delete", "list", "move", "offer", "offers", "read", "withdraw", "write"},
 	"invitation":          {"create", "list", "revoke"},
 	"key":                 {"create", "get", "list", "reenable", "revoke", "rotate"},
-	"layout":              {"edit", "get"},
+	"layout":              {"arrange", "edit", "get"},
 	"mcp_log":             {"correlate", "get", "list", "stats"},
 	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "test", "update"},
 	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
@@ -2065,6 +2066,25 @@ func (args KeyRotateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: KeyRotate, fields: fields(args)})
 }
 
+// LayoutArrangeArgs carries arguments for layout.arrange.
+type LayoutArrangeArgs struct {
+	// arrange: the workspace thread whose arrangement this is
+	Thread string `json:"thread"`
+	// arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser: the thread's browser view placed the same way without its tincture, optional}
+	Arrangement any `json:"arrangement"`
+	// arrange: the revision get answered for the thread; an arrangement written since refuses this one
+	Revision int `json:"revision"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args LayoutArrangeArgs) MarshalJSON() ([]byte, error) {
+	type fields LayoutArrangeArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: LayoutArrange, fields: fields(args)})
+}
+
 // LayoutEditArgs carries arguments for layout.edit.
 type LayoutEditArgs struct {
 	// edit: the whole layout document — {version: 3, canvases: [{id, tincture, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}]}, positions and sizes in hundredths of a percent of the viewport
@@ -2086,6 +2106,8 @@ func (args LayoutEditArgs) MarshalJSON() ([]byte, error) {
 type LayoutGetArgs struct {
 	// get: also answer this posture's arrangement
 	Posture Field[string] `json:"posture,omitzero"`
+	// get: answer this workspace thread's arrangement and its revision in the layout's place
+	Thread Field[string] `json:"thread,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

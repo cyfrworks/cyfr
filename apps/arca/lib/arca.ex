@@ -220,6 +220,7 @@ defmodule Arca do
       StorageProjectionRoots,
       StorageReserve,
       TenantTables,
+      ThreadArrangements,
       ThreadStorage,
       TurnStorage,
       Usage,

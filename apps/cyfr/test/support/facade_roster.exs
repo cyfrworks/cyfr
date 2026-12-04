@@ -19,7 +19,8 @@
     "Arca.Files",
     "Arca.Layouts",
     "Arca.PlatformSettings",
-    "Arca.Retention"
+    "Arca.Retention",
+    "Arca.ThreadArrangements"
   ],
   "Sanctum" => [
     "Sanctum.Annotations",
