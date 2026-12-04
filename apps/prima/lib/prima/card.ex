@@ -19,13 +19,13 @@ defmodule Prima.Card do
   Three kinds of row make a card:
 
     * **Aqua's row:** kind `card` and a `payload["set"]` of the fields it
-      sets (`fields/0`). The first row is one of these with `card_rev` 1,
+      sets. The first row is one of these with `card_rev` 1,
       no `card_id` and a `title`; every later row names the first row's id
       in `card_id`.
     * **The person's act:** kind `text` and a `payload["card"]` holding
       `act` (`answer`, `dismiss` or `change`) and that act's own fields:
       for an answer `question`, `picked`, `labels` and optionally `words`;
-      for a change `set`, the person's fields (`person_fields/0`); for a
+      for a change `set`, the person's fields; for a
       dismissal nothing.
     * **A canvas's act:** kind `card` and the same `payload["card"]`, with
       `canvas`, the pinned tincture reference of the canvas that sent it.
@@ -36,7 +36,7 @@ defmodule Prima.Card do
 
   ## Fields
 
-  Aqua writes every field of `fields/0`; the person and a canvas change
+  Aqua writes every field; the person and a canvas change
   `title`, `text` and `params` only. Each field's bound is `check_set/2`'s.
   A row that sets a field replaces it whole, `params` included. A field is
   cleared by null (`asks`, `inside`, `params`), by `""` (`text`) or by
@@ -51,8 +51,9 @@ defmodule Prima.Card do
   The four rows that supply the card's `title`, `text`, `asks` and
   `choices` as it reads now, digested short (`question/1`). It moves
   whenever another row supplies one of the four: a change of Aqua's or of
-  the person's, or a deletion that takes the supplying row away. `params`
-  is no part of it. An answer answers the card only while it names the
+  the person's, or a deletion that takes the supplying row away. Choices
+  the card does not read, while it asks in words or not at all, are
+  supplied by no row. `params` is no part of it. An answer answers the card only while it names the
   identity the card has now, so one answer answers one question.
 
   ## Standing
@@ -63,6 +64,10 @@ defmodule Prima.Card do
   card is **hidden** while any card it sits inside, through relations that
   stand, is dismissed. `visible_and_waiting?/1` is the one predicate that
   makes a thread wait on its person.
+
+  A card closed by its mark was closed by the row that moved the mark from
+  `open`; a later row that marks it closed again leaves that row and its
+  time. A dismissed card was closed by its dismissal.
 
   Nothing here reads a clock or a process: every time is a row's own.
   """
@@ -133,6 +138,7 @@ defmodule Prima.Card do
           of: non_neg_integer(),
           made_at: DateTime.t(),
           changed_at: DateTime.t(),
+          closed_by: String.t() | nil,
           closed_at: DateTime.t() | nil
         }
 
@@ -147,6 +153,7 @@ defmodule Prima.Card do
     :dismissal,
     :made_at,
     :changed_at,
+    :closed_by,
     :closed_at,
     fields: %{},
     set_by: %{},
@@ -161,14 +168,6 @@ defmodule Prima.Card do
   @spec kinds() :: [String.t()]
   def kinds, do: @kinds
 
-  @doc "The fields Aqua writes."
-  @spec fields() :: [field()]
-  def fields, do: @fields
-
-  @doc "The fields the person, or a canvas, changes."
-  @spec person_fields() :: [field()]
-  def person_fields, do: @person_fields
-
   # ---------------------------------------------------------------------------
   # Bounds
   # ---------------------------------------------------------------------------
@@ -177,7 +176,7 @@ defmodule Prima.Card do
   Holds one row's `set` to the grammar: Aqua's fields (`:aqua`) or the
   person's (`:person`), at least one, each within its bound, a clearing
   value only where that field clears. Refusals name the field and the
-  reason, an unknown field first, then the fields in `fields/0`'s order.
+  reason, an unknown field first, then the fields in a fixed order.
   Whether `choices` agree with the card's `asks` is `check_put/2`'s.
   """
   @spec check_set(term(), :aqua | :person) :: {:ok, map()} | {:error, refusal()}
@@ -283,7 +282,6 @@ defmodule Prima.Card do
     cond do
       length(ids) > @after_max -> {:error, :too_many}
       not Enum.all?(ids, &(is_binary(&1) and &1 != "")) -> {:error, :invalid}
-      length(Enum.uniq(ids)) != length(ids) -> {:error, :duplicate}
       true -> :ok
     end
   end
@@ -358,8 +356,8 @@ defmodule Prima.Card do
   @doc """
   Folds one card's rows, in any order, by revision: each field's newest
   value and the row that supplied it, the question's identity, the answer
-  that stands, the dismissal, how the card stands, whether it waits, and
-  its times. Relations are answered as written; `fold_set/1` reads them
+  that stands, the dismissal, how the card stands, whether it waits, the
+  row that closed it, and its times. Relations are answered as written; `fold_set/1` reads them
   against the other cards.
 
   Refuses `{:invalid_row, id, reason}` for a row that is no valid card row
@@ -367,7 +365,7 @@ defmodule Prima.Card do
   bound, a canvas's act that names no canvas), and `{:no_first_row, nil,
   reason}` when the rows hold no first row or more than one.
   """
-  @spec fold([map()]) :: {:ok, t()} | {:error, {atom(), String.t() | nil, term()}}
+  @spec fold([map()]) :: {:ok, t()} | {:error, {atom(), term(), term()}}
   def fold(rows) when is_list(rows) do
     with {:ok, roles} <- roles(rows),
          {:ok, first, rest} <- first_row(roles),
@@ -428,8 +426,10 @@ defmodule Prima.Card do
   defp act_canvas("text", body) when not is_map_key(body, "canvas"), do: {:ok, nil}
 
   defp act_canvas("card", %{"canvas" => ref}) when is_binary(ref) do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, %Prima.EntryRef{kind: "t", version: version}} when is_binary(version) -> {:ok, ref}
+    with :ok <- Prima.EntryRef.validate(ref),
+         {:ok, %Prima.EntryRef{kind: "t"}} <- Prima.EntryRef.parse(ref) do
+      {:ok, ref}
+    else
       _other -> {:error, {"canvas", :invalid}}
     end
   end
@@ -486,12 +486,16 @@ defmodule Prima.Card do
   end
 
   defp build(first, rest) do
-    acc = %{fields: %{}, set_by: %{}, answers: [], dismissal: nil}
+    acc = %{fields: %{}, set_by: %{}, answers: [], dismissal: nil, closed: nil}
     acc = Enum.reduce([first | rest], acc, &apply_role/2)
     last = List.last([first | rest]).row
 
     fields = read_fields(acc.fields)
-    question = digest(acc.set_by)
+    # Choices the card does not read are supplied by no row.
+    set_by =
+      if Map.has_key?(fields, "choices"), do: acc.set_by, else: Map.delete(acc.set_by, "choices")
+
+    question = digest(set_by)
     answer = Enum.find(Enum.reverse(acc.answers), &(&1.question == question))
     mark = Map.get(fields, "mark", "open")
     stands = if acc.dismissal, do: "dismissed", else: mark
@@ -502,7 +506,7 @@ defmodule Prima.Card do
       seq: Map.get(first.row, :seq),
       revision: last.card_rev,
       fields: fields,
-      set_by: acc.set_by,
+      set_by: set_by,
       question: question,
       answer: answer,
       dismissal: acc.dismissal,
@@ -510,15 +514,16 @@ defmodule Prima.Card do
       waits: stands == "open" and Map.has_key?(fields, "asks") and is_nil(answer),
       made_at: first.row.inserted_at,
       changed_at: last.inserted_at,
-      closed_at: closed_at(stands, acc, [first | rest])
+      closed_by: closing(stands, acc)[:row],
+      closed_at: closing(stands, acc)[:at]
     }
   end
 
   defp apply_role(%{type: type, set: set, row: row}, acc) when type in [:first, :set],
-    do: apply_set(acc, set, row.id)
+    do: apply_set(acc, set, row)
 
   defp apply_role(%{type: :change, fields: %{set: set}, row: row}, acc),
-    do: apply_set(acc, set, row.id)
+    do: apply_set(acc, set, row)
 
   defp apply_role(%{type: :answer, fields: fields, row: row, canvas: canvas}, acc) do
     answer = Map.merge(fields, %{row: row.id, at: row.inserted_at, canvas: canvas})
@@ -530,41 +535,50 @@ defmodule Prima.Card do
 
   defp apply_role(%{type: :dismiss}, acc), do: acc
 
-  defp apply_set(acc, set, row_id) do
+  defp apply_set(acc, set, row) do
     # A null `asks` clears `choices` with it, supplied by the same row.
     set =
       if Map.has_key?(set, "asks") and is_nil(set["asks"]),
         do: Map.put(set, "choices", nil),
         else: set
 
+    acc = close(acc, set, row)
+
     Enum.reduce(set, acc, fn {field, value}, acc ->
       %{
         acc
         | fields: Map.put(acc.fields, field, value),
-          set_by: Map.put(acc.set_by, field, row_id)
+          set_by: Map.put(acc.set_by, field, row.id)
       }
     end)
   end
 
-  # A cleared field reads as absent, and `choices` are read only while the
-  # card asks for a pick: a deletion can leave older choices beside an
-  # `asks` that takes none.
-  defp read_fields(fields) do
-    fields =
-      fields
-      |> Enum.reject(fn {_field, value} -> value in [nil, "", []] end)
-      |> Map.new()
+  # The card is closed by the row that moved its mark from open, and a
+  # later row that marks it closed again, or closed otherwise, keeps that
+  # row; a row that opens it again forgets it.
+  defp close(acc, %{"mark" => "open"}, _row), do: %{acc | closed: nil}
 
+  defp close(%{closed: nil} = acc, %{"mark" => mark}, row) when mark in ["done", "dropped"],
+    do: %{acc | closed: %{row: row.id, at: row.inserted_at}}
+
+  defp close(acc, _set, _row), do: acc
+
+  # A cleared field reads as absent, by its own clearing value, and
+  # `choices` are read only while the card asks for a pick: a deletion can
+  # leave older choices beside an `asks` that takes none.
+  defp read_fields(fields) do
+    fields = fields |> Enum.reject(fn {field, value} -> cleared?(field, value) end) |> Map.new()
     if fields["asks"] in ["one", "many"], do: fields, else: Map.delete(fields, "choices")
   end
 
-  defp closed_at("dismissed", acc, _roles), do: acc.dismissal.at
-  defp closed_at("open", _acc, _roles), do: nil
+  defp cleared?(_field, nil), do: true
+  defp cleared?("text", ""), do: true
+  defp cleared?("after", []), do: true
+  defp cleared?(_field, _value), do: false
 
-  defp closed_at(_mark, acc, roles) do
-    supplier = acc.set_by["mark"]
-    Enum.find_value(roles, &(&1.row.id == supplier and &1.row.inserted_at))
-  end
+  defp closing("dismissed", acc), do: acc.dismissal
+  defp closing("open", _acc), do: %{}
+  defp closing(_mark, acc), do: acc.closed
 
   @doc """
   The question's identity of a folded card: a short digest of the ids of
@@ -763,7 +777,7 @@ defmodule Prima.Card do
   @doc """
   A press's value: `<the first row's id>:<the question's identity>:<index>`.
   """
-  @spec press(String.t(), String.t(), non_neg_integer()) :: String.t()
+  @spec press(String.t(), String.t(), 0..7) :: String.t()
   def press(card_id, question, index)
       when is_binary(card_id) and card_id != "" and is_binary(question) and is_integer(index) and
              index >= 0 and index < @choices_max do

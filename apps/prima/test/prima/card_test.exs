@@ -79,6 +79,43 @@ defmodule Prima.CardTest do
   }
 
   describe "the fold" do
+    test "ids ordered opposite to their revisions fold by revision" do
+      rows = [
+        first("c1", %{"title" => "First"}),
+        put("z2", "c1", 2, %{"title" => "Second"}),
+        put("a3", "c1", 3, %{"title" => "Third"})
+      ]
+
+      card = fold!(rows)
+      assert card.fields["title"] == "Third"
+      assert card.set_by["title"] == "a3"
+    end
+
+    test "a card closes at the row that moved its mark, not at a later row that states it again" do
+      monday = first("c1", %{"title" => "Ship", "kind" => "task"})
+      done = put("r2", "c1", 2, %{"mark" => "done"})
+      again = put("r3", "c1", 3, %{"title" => "Shipped", "mark" => "done"})
+
+      card = fold!([monday, done, again])
+      assert card.closed_at == at(2)
+      assert card.closed_by == "r2"
+      assert card.changed_at == at(3)
+      assert card.set_by["mark"] == "r3"
+
+      # Dropped once done, it stays closed by the row that closed it.
+      dropped = fold!([monday, done, again, put("r4", "c1", 4, %{"mark" => "dropped"})])
+      assert {dropped.stands, dropped.closed_by, dropped.closed_at} == {"dropped", "r2", at(2)}
+
+      # Opened again and closed again, it is closed by the later row.
+      reopened = [monday, done, put("r3", "c1", 3, %{"mark" => "open"})]
+      assert {fold!(reopened).closed_by, fold!(reopened).closed_at} == {nil, nil}
+      closed = fold!(reopened ++ [put("r4", "c1", 4, %{"mark" => "done"})])
+      assert {closed.closed_by, closed.closed_at} == {"r4", at(4)}
+
+      dismissed = fold!([monday, person("r2", "c1", 2, %{"act" => "dismiss"})])
+      assert {dismissed.closed_by, dismissed.closed_at} == {"r2", at(2)}
+    end
+
     test "rows given out of order fold by revision, the newest value of each field winning" do
       rows = [
         put("r3", "c1", 3, %{"title" => "Third", "mark" => "done"}),
@@ -116,7 +153,7 @@ defmodule Prima.CardTest do
 
       card = fold!(rows)
       assert card.fields == %{"title" => "Which database?", "kind" => "question"}
-      assert card.set_by["choices"] == "r2"
+      refute Map.has_key?(card.set_by, "choices")
       refute card.waits
     end
 
@@ -173,6 +210,42 @@ defmodule Prima.CardTest do
   end
 
   describe "the question's identity" do
+    test "each of the four rows that supply the question moves it alone, and params does not" do
+      monday = first("c1", Map.put(@question, "text", "Why"))
+      before = fold!([monday]).question
+
+      for set <- [
+            %{"title" => "Which store?"},
+            %{"text" => "Why not"},
+            %{"asks" => "many"},
+            %{"choices" => ["MySQL", "SQLite"]}
+          ] do
+        refute fold!([monday, put("r2", "c1", 2, set)]).question == before, inspect(set)
+      end
+
+      assert fold!([monday, put("r2", "c1", 2, %{"params" => 1})]).question == before
+    end
+
+    test "choices the card does not read supply nothing to its question" do
+      monday = first("c1", %{"title" => "Why?", "asks" => "words"})
+      asked = fold!([monday]).question
+      answered = person("r2", "c1", 2, answer(asked, [], [], "because"))
+      tuesday = put("r3", "c1", 3, %{"asks" => "one", "choices" => ["A"]})
+      wednesday = put("r4", "c1", 4, %{"choices" => ["B"]})
+
+      assert fold!([monday, answered, tuesday, wednesday]).waits
+
+      card = fold!([monday, answered, wednesday])
+      refute Map.has_key?(card.fields, "choices")
+      assert card.question == asked
+      assert card.answer.row == "r2"
+      refute card.waits
+
+      # Deleting the last row then changes nothing the card reads.
+      read = [:fields, :set_by, :question, :answer, :waits, :stands]
+      assert Map.take(fold!([monday, answered]), read) == Map.take(card, read)
+    end
+
     test "removing the text's row moves the identity though the newest setter is unchanged" do
       monday = first("c1", Map.put(@question, "text", "Monday's"))
       tuesday = put("r2", "c1", 2, %{"text" => "Tuesday's"})
@@ -273,6 +346,16 @@ defmodule Prima.CardTest do
   end
 
   describe "a canvas's act in the fold" do
+    test "a canvas's pinned reference whose name the grammar refuses is no valid row" do
+      for ref <- ["t:alice.bad name:1.2.0", "t:alice.-board:1.2.0"] do
+        row =
+          put_in(canvas("r2", "c1", 2, %{"act" => "dismiss"}), [:payload, "card", "canvas"], ref)
+
+        assert {:error, {:invalid_row, "r2", {"canvas", :invalid}}} =
+                 Card.fold([first("c1", %{"title" => "t"}), row])
+      end
+    end
+
     test "an answer and a change of kind card, in the server's voice and naming a canvas, fold as the person's do" do
       monday = first("c1", @question)
       question = fold!([monday]).question
@@ -317,6 +400,23 @@ defmodule Prima.CardTest do
   end
 
   describe "params, whole" do
+    test "params of an empty list or an empty string are values, and only null clears them" do
+      for empty <- [[], ""] do
+        assert fold!([first("c1", %{"title" => "t", "params" => empty})]).fields["params"] ==
+                 empty
+
+        held = first("c1", %{"title" => "t", "params" => %{"a" => 1}})
+
+        for row <- [
+              put("r2", "c1", 2, %{"params" => empty}),
+              person("r2", "c1", 2, change(%{"params" => empty})),
+              canvas("r2", "c1", 2, change(%{"params" => empty}))
+            ] do
+          assert fold!([held, row]).fields["params"] == empty
+        end
+      end
+    end
+
     test "a row that sets params replaces it, and null clears it" do
       rows = [
         first("c1", %{"title" => "t", "params" => %{"a" => 1}}),
@@ -379,6 +479,19 @@ defmodule Prima.CardTest do
   end
 
   describe "a set of cards" do
+    test "a card named twice in after is taken as written" do
+      card = fold!([first("a", %{"title" => "a"})])
+      assert {:ok, %{"after" => ["b", "b"]}} = Card.check_put(%{"after" => ["b", "b"]}, card)
+
+      cards =
+        fold_set!([
+          first("a", %{"title" => "a", "after" => ["b", "b"]}),
+          first("b", %{"title" => "b"})
+        ])
+
+      assert cards["a"].fields["after"] == ["b", "b"]
+    end
+
     test "a relation to a card that is gone, and one on a loop, read both as absent" do
       rows = [
         first("a", %{"title" => "a", "inside" => "gone", "after" => ["gone", "b"]}),
@@ -472,6 +585,30 @@ defmodule Prima.CardTest do
   end
 
   describe "bounds" do
+    test "a bound counts code points, a decomposed character as two" do
+      # "e" and a combining acute: one grapheme, two code points.
+      e = "é"
+      assert {:ok, _} = Card.check_set(%{"title" => String.duplicate(e, 60)}, :aqua)
+
+      assert {:error, {"title", :too_long}} =
+               Card.check_set(%{"title" => String.duplicate(e, 61)}, :aqua)
+
+      assert {:ok, _} = Card.check_set(%{"text" => String.duplicate(e, 2048)}, :aqua)
+
+      assert {:error, {"text", :too_long}} =
+               Card.check_set(%{"text" => String.duplicate(e, 2049)}, :aqua)
+
+      label = fn n -> %{"asks" => "one", "choices" => [String.duplicate(e, n)]} end
+      assert {:ok, _} = Card.check_set(label.(50), :aqua)
+      assert {:error, {"choices", :too_long}} = Card.check_set(label.(51), :aqua)
+    end
+
+    test "the grammar exports no field lists" do
+      Code.ensure_loaded!(Card)
+      refute function_exported?(Card, :fields, 0)
+      refute function_exported?(Card, :person_fields, 0)
+    end
+
     test "each bound takes its limit and refuses one past it" do
       ok = [
         %{"title" => String.duplicate("é", 120)},
