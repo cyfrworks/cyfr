@@ -25,12 +25,14 @@ apps/cyfr/priv/static/**/*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a
 scripts/
 # The app image's pinned wasm-tools installer and its prebuilt binary
 # fetch, the archive key's guard both upgrade layers mount, the app image's
-# pinned cosign installer and the Locus image's pinned wac installer
+# pinned cosign installer and the Locus image's pinned wac installer, and
+# the retry the two installers fetch through
 !scripts/wasm-tools.sh
 !scripts/fetch-prebuilt-binaries.sh
 !scripts/apt-key.sh
 !scripts/cosign.sh
 !scripts/wac.sh
+!scripts/ci/retry.sh
 _tools/
 Dockerfile*
 docker-compose*.yml
