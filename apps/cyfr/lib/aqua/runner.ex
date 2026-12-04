@@ -1276,8 +1276,10 @@ defmodule Aqua.Runner do
   end
 
   # A line the server writes: its own post, or a canvas's message, which
-  # it sends as the person.
-  defp servers?(opts), do: Keyword.get(opts, :server) == true or Keyword.get(opts, :batch) != nil
+  # it sends as the person. A batch is one where the acceptance judges it
+  # one (`if batch`), so the voice and the batch's receipt go together.
+  defp servers?(opts),
+    do: Keyword.get(opts, :server) == true or Keyword.get(opts, :batch) not in [nil, false]
 
   defp payload(opts) do
     attachments =

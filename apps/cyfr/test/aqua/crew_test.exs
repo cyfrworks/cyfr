@@ -3845,16 +3845,20 @@ defmodule Aqua.CrewTest do
       assert waiting(ctx, today) == [record]
     end
 
-    test "a :batch with no value is no batch: the line is the person's own post",
+    test "a :batch of nil or false is no batch: the line is the person's own post",
          %{ctx: ctx} do
-      script!([reply("Noted.")])
+      script!([reply("Noted."), reply("Noted again.")])
       today = today!(ctx)
 
-      assert {:ok, %{message_id: id, turn_id: turn_id}} =
-               Runner.send_message(ctx, today.id, "typed by me", batch: nil)
+      for value <- [nil, false] do
+        assert {:ok, %{message_id: id, turn_id: turn_id}} =
+                 Runner.send_message(ctx, today.id, "typed by me", batch: value)
 
-      assert {row(ctx, id).author, row(ctx, id).sent_by} == {ctx.user_id, "person"}
-      await_status(ctx, turn_id, "completed")
+        assert {value, row(ctx, id).author, row(ctx, id).sent_by} ==
+                 {value, ctx.user_id, "person"}
+
+        await_status(ctx, turn_id, "completed")
+      end
     end
 
     test "a send that joins while a message is told, quiet when it lands, is delivered by the " <>
@@ -3869,9 +3873,16 @@ defmodule Aqua.CrewTest do
       held = held_runner!(today)
       Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
 
-      start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 1},
-        id: :canvas_crew
-      )
+      crew =
+        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 1},
+          id: :canvas_crew
+        )
+
+      # The drain its start queued has ended before the first send, so that
+      # send's own notice is the one drain it hears, and the joined send,
+      # finding the record waiting, sends none: only the consumer's wake
+      # after the landing can deliver what remains.
+      :sys.get_state(crew)
 
       # The batch read and told; the runner holds the message while a
       # send joins, quiet before the message lands.
@@ -3884,6 +3895,9 @@ defmodule Aqua.CrewTest do
       wait_until(fn -> length(told(ctx, today)) == 2 end, 30_000, "the joined send's message")
       acts = fn message -> Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["card"]) end
       assert Enum.map(told(ctx, today), acts) == [[menu], [plan]]
+
+      for turn_id <- Enum.uniq(Enum.map(told(ctx, today), & &1.turn_id)),
+          do: await_status(ctx, turn_id, "completed")
     end
 
     test "two versions of a canvas in one batch: each act names the version that sent it",
