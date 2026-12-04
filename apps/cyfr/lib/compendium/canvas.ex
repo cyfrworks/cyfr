@@ -140,9 +140,9 @@ defmodule Compendium.Canvas do
   which the write makes. They hold the page, `#{@page}`. A vanilla
   canvas's files each end in a served type. A React canvas's files are
   its page and files under `src/` and `public/`, which may also be the
-  build's sources (`build_source_extensions/0`), and never one of the
-  template's own files, which are the React scaffold's
-  (`Compendium.Scaffold.react_template_files/1`).
+  build's sources (`build_source_extensions/0`). Neither is one of the
+  template's own files, which are its scaffold's, the card pieces among
+  them (`Compendium.Scaffold.template_files/2`), nor a path beneath one.
 
   The manifest (the canvas block of the parts given, the template's
   entry and build) is held to the manifest's grammar, the tincture rules,
@@ -153,8 +153,8 @@ defmodule Compendium.Canvas do
   chrome among it, is held to the publish check. All of
   that comes before anything is allocated, so a refused write allocates
   nothing. Then the next version is allocated and its directory created
-  whole in one commit, exactly the files, for React the template's files
-  and the build's `dist/`, and the manifest, counted against the
+  whole in one commit, exactly the files, the template's files, for React
+  the build's `dist/`, and the manifest, counted against the
   athanor's storage like any tenant content, and registered.
 
   Answers `%{canvas, version, reference}`, the reference pinned to the
@@ -419,6 +419,7 @@ defmodule Compendium.Canvas do
 
   defp file(path, text, template, template_files) when is_binary(path) do
     segments = String.split(path, "/")
+    own = own_file(segments, template_files)
 
     cond do
       Prima.PathSafety.validate_segments(segments) != :ok ->
@@ -427,8 +428,16 @@ defmodule Compendium.Canvas do
       List.last(segments) == EntryPath.manifest_name() ->
         invalid("files: #{path} is the manifest, which the write makes itself")
 
-      Map.has_key?(template_files, path) ->
-        invalid("files: #{path} is the react template's own, so files does not name it")
+      own == path ->
+        invalid(
+          "files: #{path} is the #{template.name} template's own, so files does not name it"
+        )
+
+      own != nil ->
+        invalid(
+          "files: #{path} is beneath #{own}, the #{template.name} template's own, so files " <>
+            "does not name it"
+        )
 
       not is_binary(text) or not String.valid?(text) ->
         invalid("files: #{path} is not UTF-8 text")
@@ -440,6 +449,11 @@ defmodule Compendium.Canvas do
 
   defp file(path, _text, _template, _template_files),
     do: invalid("files: #{inspect(path, printable_limit: 120)} is not a relative path")
+
+  # The template's own file that `segments` names or lies beneath, or nil:
+  # a version cannot hold a file and a folder of one name.
+  defp own_file(segments, template_files),
+    do: Enum.find(Map.keys(template_files), &List.starts_with?(segments, String.split(&1, "/")))
 
   # Where a file may be and what it may end in: a vanilla canvas serves
   # every file, and a React one serves only its build, so beside its page
@@ -832,13 +846,13 @@ defmodule Compendium.Canvas do
   # The version's files
   # ---------------------------------------------------------------------------
 
-  # A vanilla canvas's files are the version's. A React canvas's are its
-  # sources, the template's files and its build under `dist/`, built from
-  # those sources before anything is allocated.
-  defp template_files(name, %{name: "react"}), do: Compendium.Scaffold.react_template_files(name)
-  defp template_files(_name, %{build: nil}), do: %{}
+  # A vanilla canvas's version holds its files and the template's. A React
+  # canvas's holds its sources, the template's files and its build under
+  # `dist/`, built from those before anything is allocated.
+  defp template_files(name, template), do: Compendium.Scaffold.template_files(name, template.name)
 
-  defp version_files(_ctx, _name, %{build: nil}, files), do: {:ok, files}
+  defp version_files(_ctx, name, %{build: nil} = template, files),
+    do: {:ok, Map.merge(files, template_files(name, template))}
 
   defp version_files(ctx, name, template, files) do
     sources = Map.merge(files, template_files(name, template))

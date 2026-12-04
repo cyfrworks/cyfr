@@ -106,7 +106,7 @@ defmodule Compendium.CanvasTest do
                Canvas.write(ctx, Map.merge(write_args(files: files), block))
 
       {manifest, written} = Map.pop!(version_files!(ctx, "0.1.0"), "cyfr-manifest.json")
-      assert written == files
+      assert written == held(files)
       assert Jason.decode!(manifest)["tincture"]["canvas"] == block
     end
 
@@ -119,10 +119,12 @@ defmodule Compendium.CanvasTest do
 
       assert reference == "t:local.markets:0.1.0"
 
-      # Exactly the files and the manifest, which is a vanilla canvas's
-      # declaration, made by the write; one commit created the version.
+      # Exactly the files, the template's own files, the card pieces, and
+      # the manifest, which is a vanilla canvas's declaration, made by the
+      # write; one commit created the version.
       {manifest, files} = Map.pop!(version_files!(ctx, "0.1.0"), "cyfr-manifest.json")
-      assert files == @files
+      assert files == held(@files)
+      assert Map.keys(held(@files)) -- Map.keys(@files) == ["cards.js"]
 
       assert Jason.decode!(manifest) == %{
                "name" => @name,
@@ -146,8 +148,8 @@ defmodule Compendium.CanvasTest do
       # The next write is the next version; the first is left as it was.
       second = Map.put(@files, "app.js", "// two")
       assert {:ok, %{version: "0.1.1"}} = Canvas.write(ctx, write_args(files: second))
-      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == @files
-      assert Map.delete(version_files!(ctx, "0.1.1"), "cyfr-manifest.json") == second
+      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == held(@files)
+      assert Map.delete(version_files!(ctx, "0.1.1"), "cyfr-manifest.json") == held(second)
       assert commits!(ctx, "0.1.0") == [nil]
       assert %{document: %{allocated: "0.1.1", working: nil}, revision: 2} = versions!(ctx)
     end
@@ -268,7 +270,7 @@ defmodule Compendium.CanvasTest do
       assert map_size(exact) == Canvas.max_files()
       assert exact |> Map.values() |> Enum.map(&byte_size/1) |> Enum.sum() == Canvas.max_bytes()
       assert {:ok, %{version: "0.1.0"}} = Canvas.write(ctx, write_args(files: exact))
-      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == exact
+      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == held(exact)
     end
 
     test "a name installed as a tincture that is no canvas is a conflict, and allocates nothing",
@@ -385,11 +387,11 @@ defmodule Compendium.CanvasTest do
       assert {:ok, %{version: "0.1.0", reference: reference}} = Task.await(writer, 30_000)
 
       # The builder was sent the files and the React template's own files,
-      # and nothing else.
-      template = Compendium.Scaffold.react_template_files(@name)
+      # the card pieces among them, and nothing else.
+      template = Compendium.Scaffold.template_files(@name, "react")
 
       assert Enum.sort(Map.keys(template)) ==
-               ~w(package-lock.json package.json tsconfig.json vite.config.ts)
+               ~w(package-lock.json package.json src/cards.js tsconfig.json vite.config.ts)
 
       assert [request] = ScriptedBuilder.requests()
       assert request.sources == Map.merge(sources, template)
@@ -441,8 +443,9 @@ defmodule Compendium.CanvasTest do
       ]
 
       template_files =
-        for path <- ~w(package.json package-lock.json tsconfig.json vite.config.ts),
-            do: {"react", Map.put(react_page(), path, "{}"), "react template"}
+        [{"vanilla", Map.put(@files, "cards.js", "x"), "vanilla template"}] ++
+          for path <- ~w(package.json package-lock.json tsconfig.json vite.config.ts src/cards.js),
+              do: {"react", Map.put(react_page(), path, "{}"), "react template"}
 
       for {template, files, named} <- refused ++ template_files do
         assert {:error, {:invalid_argument, sentence}} =
@@ -454,6 +457,26 @@ defmodule Compendium.CanvasTest do
 
       assert ScriptedBuilder.requests() == []
       assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
+    end
+
+    test "a path beneath a file the template adds is refused before anything is allocated",
+         %{ctx: ctx} do
+      assert {:ok, %{version: "0.1.0"}} = Canvas.write(ctx, write_args())
+      before = versions!(ctx)
+
+      for {template, files, own} <- [
+            {"vanilla", Map.put(@files, "cards.js/extra.js", "export {}"), "cards.js"},
+            {"react", Map.put(react_page(), "src/cards.js/extra.ts", "export {}"), "src/cards.js"}
+          ] do
+        assert {:error, {:invalid_argument, sentence}} =
+                 Canvas.write(ctx, write_args(template: template, files: files))
+
+        assert sentence =~ "is beneath #{own}, the #{template} template's own", template
+        assert versions!(ctx) == before, template
+      end
+
+      assert ScriptedBuilder.requests() == []
+      refute version_exists?(ctx, "0.1.1")
     end
 
     @tag :capture_log
@@ -995,6 +1018,18 @@ defmodule Compendium.CanvasTest do
   end
 
   describe "catalog" do
+    test "every stream a canvas may read says what it reads, in one line", %{ctx: ctx} do
+      assert {:ok, %{streams: [_ | _] = streams}} = Canvas.catalog(ctx)
+
+      for %{name: name} <- streams do
+        assert {:ok, %Prima.Provider.Stream{reads: reads}} =
+                 Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name)
+
+        assert is_binary(reads) and String.trim(reads) != "", name
+        refute String.contains?(reads, ["\n", "\r"]), name
+      end
+    end
+
     test "is every stream that declares a shape, by name, and no value",
          %{ctx: ctx} do
       shaped =
@@ -1179,6 +1214,10 @@ defmodule Compendium.CanvasTest do
 
   defp page_build(outputs),
     do: %{language: :javascript, target_type: :tincture, outputs: outputs, diagnostics: []}
+
+  # The files a vanilla version written with `files` holds: those and the
+  # template's own, the card pieces.
+  defp held(files), do: Map.merge(files, Compendium.Scaffold.template_files(@name, "vanilla"))
 
   # A version's files, by relative path.
   defp version_files!(ctx, version) do

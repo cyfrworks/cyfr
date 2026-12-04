@@ -619,6 +619,7 @@ defmodule PrismWeb.ShellDesktopTest do
           bind: :thread,
           deadline_bound: 600,
           shape: Prima.Provider.Stream.delivered(shape),
+          reads: "reads the items of the thread its frame draws",
           refresh: {__MODULE__, :refresh},
           key: "item",
           stale_after: 60
@@ -631,6 +632,7 @@ defmodule PrismWeb.ShellDesktopTest do
           bind: :thread,
           deadline_bound: 600,
           shape: Prima.Provider.Stream.delivered(shape),
+          reads: "reads the items of the workspace thread its frame draws",
           refresh: {__MODULE__, :refresh_space},
           key: "item",
           stale_after: 60

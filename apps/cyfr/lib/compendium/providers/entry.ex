@@ -1828,6 +1828,9 @@ defmodule Compendium.Providers.Entry do
         ],
         deadline_bound: 86_400,
         shape: Prima.Provider.Stream.delivered(entries_shape()),
+        reads:
+          "reads what is installed here: each one's name, icon and version, and whether an update " <>
+            "or a new grant waits",
         refresh: {__MODULE__, :installed},
         key: "ref",
         removal: "removed",
