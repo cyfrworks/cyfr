@@ -210,8 +210,7 @@ defmodule Aqua.Providers.Card do
           ],
           kind: :read,
           threads: {__MODULE__, :read_threads},
-          planes: [:in_chain],
-          recovery: :replay_safe
+          planes: [:in_chain]
         ),
         Operation.new(
           "card",

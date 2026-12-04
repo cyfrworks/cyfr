@@ -124,6 +124,8 @@ defmodule PrismWeb.ShellCardActsTest do
       })
   end
 
+  # The person's session context as the console's guard leaves it, on the
+  # interactive origin a turn it opens runs under.
   defp person(user, athanor) do
     Sanctum.Context.build(
       instance: Arca.Test.SuiteBoot.instance(),
@@ -132,6 +134,7 @@ defmodule PrismWeb.ShellCardActsTest do
       permissions: Sanctum.Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
+      origin: :interactive,
       authenticated: true
     )
   end
