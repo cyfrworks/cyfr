@@ -75,7 +75,6 @@ defmodule Aqua.Steps do
     {"threads", "read"} => "Read a shared thread",
     {"notes", "keep"} => "Kept a note",
     {"notes", "pin"} => "Wrote the about-you page",
-    {"notes", "workspace"} => "Wrote this thread's notes",
     {"notes", "read"} => "Read a note",
     {"notes", "list"} => "Looked at the notes",
     {"notes", "forget"} => "Forgot a note"

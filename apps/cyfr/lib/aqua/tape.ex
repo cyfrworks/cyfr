@@ -541,15 +541,6 @@ defmodule Aqua.Tape do
     do: TurnStorage.hold(Sanctum.Context.actor(ctx), turn.id, turn.fence)
 
   @doc """
-  Write the notes of the workspace thread `turn` runs in, the bytes
-  `Aqua.Notes` encodes or nil to clear them, under the turn's fence
-  (`TurnStorage.write_notes/4`).
-  """
-  @spec write_notes(Context.t(), turn(), String.t() | nil) :: :ok | {:error, term()}
-  def write_notes(%Context{} = ctx, turn, notes),
-    do: TurnStorage.write_notes(Sanctum.Context.actor(ctx), turn.id, notes, %{fence: turn.fence})
-
-  @doc """
   Propose a page's call as a step of the running `turn`, under its fence
   (`TurnStorage.put_step/3`): `attrs` as `Aqua.PageCalls.proposal/3`
   makes them, with the call's own row or the row the turn opened on. A
