@@ -3022,7 +3022,7 @@ files_run() {
         args = Jason.decode!(~S($3))
 
         case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, \"execution/run\",
-               %{\"reference\" => \"r:local.files:1.0.0\", \"function\" => \"api#$2\", \"args\" => args}) do
+               %{\"reference\" => \"r:local.files:1.0.1\", \"function\" => \"api#$2\", \"args\" => args}) do
           {:ok, ran} -> %{ok: ran}
           {:error, reason} -> %{error: inspect(reason)}
         end

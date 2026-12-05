@@ -1648,7 +1648,7 @@ for spec in \
   'tests/fixtures/residue-canary.go|go-keeper' \
   'tests/link-proof/hold.go|link-proof-build' \
   'stray.wasm|test-wasm' \
-  'seed/entries/local/r/openai/2.0.0/src/src/chat.rs|js reagents' \
+  'seed/entries/local/r/openai/2.0.1/src/src/chat.rs|js reagents' \
   'apps/cyfr/test/support/test_wasm/chat_fixture/chat_fixture.wasm|test-wasm' \
   'apps/prima/lib/prima/cargo_toml.ex|test-wasm builds-launch' \
   'wit/host.wit|test-wasm builds-launch runner-launch' \

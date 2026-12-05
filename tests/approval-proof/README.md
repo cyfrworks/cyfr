@@ -314,7 +314,7 @@ grant and the loaded edge alone.
 The unchanged shipped model artifact → production
 `Opus.Host.AttachedFetch` → local provider stand-in composition is
 **uncovered**. The shipped artifacts hard-code provider HTTPS origins
-(`BASE_URL` in `seed/entries/local/r/openai/2.0.0/src/src/openai.rs` and
+(`BASE_URL` in `seed/entries/local/r/openai/2.0.1/src/src/openai.rs` and
 `openrouter.rs` beside it); `Opus.Host.Egress.pin/3` has a resolver option
 which no caller in the host passes. The
 existing suites found in

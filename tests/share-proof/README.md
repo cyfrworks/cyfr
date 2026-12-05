@@ -239,7 +239,7 @@ in the tree.
 The unchanged shipped model artifact → production
 `Opus.Host.AttachedFetch` → local provider stand-in composition is
 **uncovered**. The shipped artifacts hard-code provider HTTPS origins
-(`BASE_URL` in `seed/entries/local/r/openai/2.0.0/src/src/openai.rs`
+(`BASE_URL` in `seed/entries/local/r/openai/2.0.1/src/src/openai.rs`
 and in `openrouter.rs` beside it, the crate's other build);
 `Opus.Host.Egress.pin/3` has a resolver option which no caller in the
 host passes. The

@@ -62,7 +62,7 @@ defmodule Cyfr.Test.SeedBundle do
   @typedoc """
   A shipped entry: `kind` its letter, `ref` its versionless reference
   (`r:local.files`) and `rel` its version folder under `seed/entries`
-  (`local/r/files/1.0.0`).
+  (`local/r/files/1.0.1`).
   """
   @type unit :: %{
           name: String.t(),

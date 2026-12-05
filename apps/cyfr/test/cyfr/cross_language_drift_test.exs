@@ -747,7 +747,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/model_reagents.rs", ~w(calls)},
       {"apps/prima/test/prima/model_test.exs",
        ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)},
-      {"seed/entries/local/r/openai/2.0.0/src/src/form.rs", ~w(calls results normalizations)},
       {"seed/entries/local/r/openai/2.0.1/src/src/form.rs", ~w(calls results normalizations)}
     ],
     "recovery_code.json" => [
@@ -1083,8 +1082,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     refute test_path?("apps/codex/internal/shell/device.go")
     assert test_path?("apps/cyfr/assets/test/account/pages.test.mjs")
     assert test_path?("tests/compose-proof/predicates.sh")
-    assert test_path?("seed/entries/local/r/openai/2.0.0/src/src/chat.rs")
-    assert "seed/entries/local/r/openai/2.0.0/src/src/chat.rs" in files
+    assert test_path?("seed/entries/local/r/openai/2.0.1/src/src/chat.rs")
+    assert "seed/entries/local/r/openai/2.0.1/src/src/chat.rs" in files
   end
 
   # ==========================================================================
@@ -1264,7 +1263,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
   test "every copy of model:chat is the model crate's, byte for byte" do
     # The interface is the model reagents' own; a guest that speaks it (the
     # chat fixture, a later model reagent) copies the crate's file.
-    own = "seed/entries/local/r/openai/2.0.0/src/wit/chat.wit"
+    own = "seed/entries/local/r/openai/2.0.1/src/wit/chat.wit"
     assert read!(own) =~ "package model:chat@1.0.0;"
 
     for file <- tracked("**/*.wit"),

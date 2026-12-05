@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+[package]
+name = "http-reagent"
+version = "2.0.2"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "=0.64.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
+# htmd is held on its 0.5 line: 0.6 and later rewrite the Markdown api#read
+# answers (escaped `&`, `&#10;` in link text, padded link text), which a
+# caller reads, so a move past 0.5 is a decision of its own.
+htmd = "0.5"
+base64 = "0.23"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
