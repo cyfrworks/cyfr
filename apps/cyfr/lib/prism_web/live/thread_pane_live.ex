@@ -108,8 +108,9 @@ defmodule PrismWeb.ThreadPaneLive do
   from the acts its payload lists, labelled with the canvas. The cards
   are read again when the thread opens, as a drawn row lands, as a turn
   ends, after the person's own act and as a change of the thread's cards
-  is announced (`Cyfr.Bus.cards/2`), whoever made it (`reread_cards/1`). The host opens
-  the chat at a card with `{:open_card, id}`: that card of the thread
+  is announced (`Cyfr.Bus.cards/2`), whoever made it, a new card standing
+  no earlier than the rows landed before it (`reread_cards/2`). The host
+  opens the chat at a card with `{:open_card, id}`: that card of the thread
   shown, of any day on a daily thread, is drawn above the composer.
 
   The pane reads a thread's newest posts only, `@window` of them, and has
@@ -344,6 +345,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:works, %{})
       |> assign(:thread_cards, %{})
       |> assign(:card_items, %{})
+      |> assign(:cards_wait, false)
       |> assign(:card_from, 0)
       |> assign(:opened_card, nil)
       |> assign(:editing, nil)
@@ -513,9 +515,10 @@ defmodule PrismWeb.ThreadPaneLive do
   # drawn again: a new one after the rows drawn, one gone taken away.
   # Called as a drawn row lands, as a turn ends and after the person's own
   # act; whatever announces a change of a card calls it too. Called for a
-  # row that lands, `upto` its seq, a new card or line written after that
-  # row waits for a later read, so the rows stand in the order of their
-  # seq whatever order the pane heard of them.
+  # row that lands, or for an announcement, `upto` the newest row landed
+  # here, a new card or line written after that row waits for the read of
+  # a later row's landing (`:cards_wait`), so the rows stand in the order
+  # of their seq whatever order the pane heard of them.
   defp reread_cards(socket, upto \\ nil) do
     before = socket.assigns.card_items
     socket = read_cards(socket)
@@ -526,7 +529,11 @@ defmodule PrismWeb.ThreadPaneLive do
           upto && item.seq > upto,
           do: id
 
-    socket = assign(socket, :card_items, Map.drop(socket.assigns.card_items, later))
+    socket =
+      socket
+      |> assign(:card_items, Map.drop(socket.assigns.card_items, later))
+      |> assign(:cards_wait, later != [])
+
     now = socket.assigns.card_items
 
     socket =
@@ -1364,8 +1371,12 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A card of the thread, a job or a file on one, moved: the cards read
-  # again, whoever wrote it (Aqua, the person elsewhere, a canvas).
-  def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, reread_cards(socket)}
+  # again, whoever wrote it (Aqua, the person elsewhere, a canvas), up to
+  # the newest row landed here. A write is announced at its commit and
+  # its row told after, so a card already drawn reads the new way at once
+  # and one new waits for the landing of its row or a later one.
+  def handle_info(%Cyfr.Bus.Cards{}, socket),
+    do: {:noreply, reread_cards(socket, socket.assigns.seen || 0)}
 
   # The chat overlay opened another shared thread, or none: the thread this
   # pane reads changed.
@@ -1433,9 +1444,11 @@ defmodule PrismWeb.ThreadPaneLive do
     {row, socket} = hold_choice(socket, row)
 
     # The cards are read again up to a post that lands before it is drawn,
-    # so a card its turn wrote before it stands above it.
+    # so a card its turn wrote before it stands above it, and up to any row
+    # that lands while a card waits: a card's own rows are told by no
+    # event of their own, and its turn's next row follows them.
     socket
-    |> then(&if(drawn?(row), do: reread_cards(&1, row.seq), else: &1))
+    |> then(&if(drawn?(row) or &1.assigns.cards_wait, do: reread_cards(&1, row.seq), else: &1))
     |> hold_card(row)
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
     |> assign(:partials, Aqua.stream_landed(socket.assigns.partials, row))

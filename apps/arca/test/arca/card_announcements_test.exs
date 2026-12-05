@@ -4,11 +4,12 @@
 defmodule Arca.CardAnnouncementsTest do
   @moduledoc """
   What a thread's cards stream hears (`[:cyfr, :arca, :card, :changed]`,
-  `Arca.Cards.announcing/2`): one announcement a thread, after the commit
-  of every write it shows — a card's rows, a request written, delivered,
-  answered or stopped, a post naming a card, a workspace thread's state
-  moving, a thread's deletion — naming its writer's CYFR, athanor and
-  thread and nothing else, and nothing for a write refused or rolled back.
+  `Arca.Cards.note/2`): one announcement a thread, after the commit of
+  every write of a row its picture is read from — a card's rows, a
+  request written, delivered, answered or stopped, any post, a workspace
+  thread's state moving, a thread's deletion — naming its writer's CYFR,
+  athanor and thread and nothing else, and nothing for a write refused or
+  rolled back.
   """
 
   use ExUnit.Case, async: false
@@ -235,9 +236,8 @@ defmodule Arca.CardAnnouncementsTest do
     test "a put, and a person's answer, change and dismissal, each announce their thread",
          %{actor: actor, ref: ref} do
       day = day!(actor)
-      flush(ref)
-
       turn = turn!(actor, day)
+      flush(ref)
 
       {:ok, [%{id: id}, %{id: q}]} =
         Cards.put(actor, turn.id, %{
@@ -365,7 +365,7 @@ defmodule Arca.CardAnnouncementsTest do
 
   # ---- posts, state, deletion ----------------------------------------------
 
-  test "a post naming a card: on its thread", %{actor: actor, ref: ref} do
+  test "a post, naming a card or none: on its thread", %{actor: actor, ref: ref} do
     day = day!(actor)
     [%{id: id}] = aqua!(actor, day, [%{"title" => "Report"}])
     flush(ref)
@@ -374,6 +374,11 @@ defmodule Arca.CardAnnouncementsTest do
       TurnStorage.accept_message(actor, day.id, %{
         message: %{author: "aqua", sent_by: "aqua", content: "a file", card_id: id}
       })
+
+    assert_told(ref, actor, day)
+
+    {:ok, _plain} =
+      Threads.append(actor, day.id, %{author: "aqua", sent_by: "aqua", content: "hi"})
 
     assert_told(ref, actor, day)
   end
@@ -422,13 +427,23 @@ defmodule Arca.CardAnnouncementsTest do
       refute_received {^ref, _, _}
     end
 
-    # No writer on this tree reaches a noted step inside a transaction it
-    # opened itself (`Arca.Cards.announcing/2`): what this proves is that
-    # one rolled back announces nothing.
-    test "for a put rolled back with the transaction it ran inside", %{actor: actor, ref: ref} do
+    test "for a put rolled back with the transaction it ran inside, " <>
+           "and once for one that committed, after its commit",
+         %{actor: actor, ref: ref} do
       day = day!(actor)
       turn = turn!(actor, day)
       flush(ref)
+
+      assert {:ok, :kept} =
+               Arca.Repo.locking_transaction(fn ->
+                 {:ok, [_]} =
+                   Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => "Kept"}]})
+
+                 refute_received {^ref, _, _}
+                 :kept
+               end)
+
+      assert_told(ref, actor, day)
 
       assert {:error, :undone} =
                Arca.Repo.locking_transaction(fn ->
@@ -438,18 +453,10 @@ defmodule Arca.CardAnnouncementsTest do
                  Arca.Repo.rollback(:undone)
                end)
 
-      assert {:ok, %{cards: []}} = Cards.read(actor, day.id)
+      assert {:ok, %{cards: [%{card: %{fields: %{"title" => "Kept"}}}]}} =
+               Cards.read(actor, day.id)
+
       refute_received {^ref, _, _}
-    end
-
-    test "for a note no writer opened, in a later write of the process",
-         %{actor: actor, ref: ref} do
-      day = day!(actor)
-      flush(ref)
-
-      :ok = Cards.note(actor, "thread_leaked")
-      _request = request!(actor, day, "planner", "plan it")
-      assert_told(ref, actor, day)
     end
   end
 
@@ -479,14 +486,12 @@ defmodule Arca.CardAnnouncementsTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       {:ok, :written} =
-        Cards.announcing(actor, fn ->
-          Arca.Repo.locking_transaction(fn ->
-            {:ok, [_]} =
-              Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => "Mine"}]})
+        Arca.Repo.locking_transaction(fn ->
+          {:ok, [_]} =
+            Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => "Mine"}]})
 
-            _request = request!(other, theirs, "planner", "theirs")
-            :written
-          end)
+          _request = request!(other, theirs, "planner", "theirs")
+          :written
         end)
 
       told =

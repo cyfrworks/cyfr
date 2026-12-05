@@ -38,11 +38,10 @@ defmodule Cyfr.TelemetryBridge do
   `removed` by its id.
 
   A thread's cards (`Cyfr.Bus.Cards`) are told as a `reset`, and nothing
-  is read to tell it: a write the storage layer announces for a thread
-  (`[:cyfr, :arca, :card, :changed]`), an archive or a naming puts one on
-  that thread's binding and one on the daily binding, which summarises
-  every workspace thread, and each frame reads its picture again
-  (`Cyfr.Providers.Cards`).
+  is read to tell it: each write the storage layer announces for a thread
+  (`[:cyfr, :arca, :card, :changed]`) puts one on that thread's binding
+  and one on the daily binding, which summarises every workspace thread,
+  and each frame reads its picture again (`Cyfr.Providers.Cards`).
 
   The athanor's recent files and the offers waiting for its person
   (`Cyfr.Bus.FileListed`) are told on its files topic the same way: a
@@ -455,10 +454,10 @@ defmodule Cyfr.TelemetryBridge do
        })
        when event in [:archived, :named] and is_binary(athanor_id) and athanor_id != "" and
               is_binary(thread_id) and thread_id != "",
-       do: [{:thread, athanor_id, thread_id}, {:cards, athanor_id, thread_id}]
+       do: [{:thread, athanor_id, thread_id}]
 
-  # A thread's cards moved, or the thread was deleted: a reset on its
-  # bindings. The thread alone travels.
+  # A row a thread's cards picture is read from was written: a reset on
+  # its bindings. The thread alone travels.
   defp messages([:cyfr, :arca, :card, :changed], _measurements, %{
          athanor_id: athanor_id,
          thread_id: thread_id

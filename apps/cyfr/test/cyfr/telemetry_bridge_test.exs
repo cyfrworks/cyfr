@@ -458,17 +458,17 @@ defmodule Cyfr.TelemetryBridgeTest do
       assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 1_000
       refute_received %Cyfr.Bus.Cards{}
 
-      # A naming and an archive move the thread's title or its being.
+      # A naming and an archive reach the thread's list alone: the writes
+      # of the thread's row note its cards where they are written.
       for event <- [@thread_named, @thread_archived] do
         :telemetry.execute(event, %{count: 1}, %{
           instance: instance(),
           athanor_id: actor.athanor_id,
           thread_id: "thread_moved"
         })
-
-        assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "thread_moved"}, 1_000
-        assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 1_000
       end
+
+      refute_received %Cyfr.Bus.Cards{}
     end
 
     test "a root's completion and failure reach the notify topic; a child's do not" do

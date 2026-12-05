@@ -9723,12 +9723,22 @@ defmodule Aqua.ProgramTest do
   defp choices_block(tag),
     do: "```choices #{tag}\nWhich database should the export target?\n- PostgreSQL\n- SQLite\n```"
 
-  # The turn reaches `status`.
+  # The turn reaches `status`, and its loop lets it go. The loop writes the
+  # status before its hold stops the turn's harness (`Aqua.Loop`), so a
+  # test that ended on the row alone could leave that harness running: as
+  # the test's supervisor stops the scripted backends, the harness takes
+  # its holder's end and opens the session again, into the sweep.
   defp await_turn!(ctx, turn_id, status) do
     Prima.Test.Wait.wait_until(
       fn -> match?({:ok, %{status: ^status}}, Tape.turn(ctx, turn_id)) end,
       30_000,
       "the turn to be #{status}"
+    )
+
+    Prima.Test.Wait.wait_until(
+      fn -> Aqua.Loop.holder(Instances.a(), turn_id) == nil end,
+      5_000,
+      "the turn's loop to let it go"
     )
   end
 

@@ -167,6 +167,8 @@ defmodule Arca.Repo do
   @write_turn :arca_write_turn
   @turn_kinds [:audit, :control_plane]
   @pool_deadline :pool_deadline
+  # The stack of `after_commit/2`'s frames, one an outermost transaction.
+  @after_commit :arca_after_commit
   # What must still fit inside a pool deadline once the lock is taken: the
   # last quantum, the pause before it, the caller's writes and the commit.
   # At most half the caller's own `timeout:` (`commit_slack_ms/1`).
@@ -226,6 +228,60 @@ defmodule Arca.Repo do
   rescue
     # The bound pool is gone: what the registry's lookup raises for it.
     _gone in [ArgumentError, RuntimeError] -> false
+  end
+
+  @doc """
+  Run `fun` once what the calling process wrote is committed: when the
+  outermost transaction open on its bound CYFR commits, or at once when
+  none is open, the write it follows having committed by itself. A
+  transaction that rolls back or raises drops it, so a retried one runs
+  its committed attempt's alone. `key` runs once a transaction: a `fun`
+  given under a key already given there is dropped. They run in the
+  order of their keys, in the writer's process, outside the transaction,
+  so one that writes opens a transaction of its own. They run after the
+  commit and before the transaction's call returns, so one that raises
+  makes a committed write look failed: `fun` must not raise.
+
+  This is how a write deep inside its transaction says what it moved,
+  however its writer reached it (`Arca.Cards.note/2`).
+  """
+  @spec after_commit(term(), (-> term())) :: :ok
+  def after_commit(key, fun) when is_function(fun, 0) do
+    case Process.get(@after_commit) do
+      [frame | outer] ->
+        if in_transaction?(),
+          do: Process.put(@after_commit, [Map.put_new(frame, key, fun) | outer]),
+          else: fun.()
+
+      _none ->
+        fun.()
+    end
+
+    :ok
+  end
+
+  @doc false
+  # The outermost transaction of a CYFR (`Arca.Repo.Adapter.transaction/3`):
+  # `fun` runs with a frame of its own for `after_commit/2`, whose
+  # functions run once it has committed. A transaction of another CYFR
+  # opened inside it stacks its own frame over this one.
+  @spec committing((-> result)) :: result when result: term()
+  def committing(fun) when is_function(fun, 0) do
+    stack = Process.get(@after_commit, [])
+    Process.put(@after_commit, [%{} | stack])
+
+    {result, frame} =
+      try do
+        result = fun.()
+        {result, hd(Process.get(@after_commit))}
+      after
+        if stack == [],
+          do: Process.delete(@after_commit),
+          else: Process.put(@after_commit, stack)
+      end
+
+    with {:ok, _} <- result, do: frame |> Enum.sort() |> Enum.each(fn {_key, run} -> run.() end)
+    result
   end
 
   @doc """

@@ -88,6 +88,22 @@ defmodule Cyfr.Providers.CardsTest do
   # A workspace thread whose opening's turn ended with nothing said of its
   # work.
   defp workspace!(actor, daily, title) do
+    workspace = opened!(actor, daily, title)
+    [opening] = Threads.messages(actor, workspace.id)
+
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: opening.content},
+        opening_id: opening.id,
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    cancel!(actor, turn)
+    workspace
+  end
+
+  # A workspace thread opened from `daily`, its opening waiting for its turn.
+  defp opened!(actor, daily, title) do
     {:ok, %{workspace: workspace}} =
       TurnStorage.open_workspace(actor, %{
         daily_id: daily.id,
@@ -106,16 +122,6 @@ defmodule Cyfr.Providers.CardsTest do
         origin: :interactive
       })
 
-    [opening] = Threads.messages(actor, workspace.id)
-
-    {:ok, %{turn: turn}} =
-      TurnStorage.accept_message(actor, workspace.id, %{
-        message: %{author: actor.user_id, sent_by: "person", content: opening.content},
-        opening_id: opening.id,
-        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
-      })
-
-    cancel!(actor, turn)
     workspace
   end
 
@@ -313,11 +319,13 @@ defmodule Cyfr.Providers.CardsTest do
   defp listen(actor, subjects),
     do: for(s <- subjects, do: :ok = Bus.subscribe(actor, Bus.cards(actor, s)))
 
-  # The resets heard since the last call, each binding's subject once a
-  # reset, in the order sent.
-  defp resets do
+  # The bindings reset since the last call, each once, in the order first
+  # reset: a step of several writes resets them once a write.
+  defp resets, do: Enum.uniq(told())
+
+  defp told do
     receive do
-      %Bus.Cards{kind: :reset, id: subject} -> [subject | resets()]
+      %Bus.Cards{kind: :reset, id: subject} -> [subject | told()]
     after
       0 -> []
     end
@@ -639,6 +647,89 @@ defmodule Cyfr.Providers.CardsTest do
       {:ok, _} = Threads.delete(actor, other.id, @grant)
       assert "daily" in resets()
       refute card(picture(ctx, "daily"), other.id)
+    end
+  end
+
+  describe "a write that names no card is told as a reset, and the picture read after it is right" do
+    test "the 51st workspace thread's plain post: its summary among the fifty",
+         %{ctx: ctx, actor: actor} do
+      today = day!(actor, Date.utc_today())
+      [quiet | _] = threads = for n <- 1..51, do: workspace!(actor, today, "Work #{n}")
+
+      for {thread, i} <- Enum.with_index(threads),
+          do: active!(thread.id, DateTime.add(an_hour_ago(), i, :second))
+
+      summaries = fn -> picture(ctx, "daily") |> of_kind("thread") |> ids() end
+      refute MapSet.member?(summaries.(), quiet.id)
+      listen(actor, ["daily"])
+
+      {:ok, _} =
+        Threads.append(actor, quiet.id, %{author: actor.user_id, sent_by: "person", content: "hi"})
+
+      assert "daily" in resets()
+      assert MapSet.member?(summaries.(), quiet.id)
+    end
+
+    test "a workspace thread opened: its summary", %{ctx: ctx, actor: actor} do
+      today = day!(actor, Date.utc_today())
+      listen(actor, ["daily"])
+
+      ws = opened!(actor, today, "Fresh work")
+      assert "daily" in resets()
+      assert %{"title" => "Fresh work"} = card(picture(ctx, "daily"), ws.id)
+    end
+
+    test "an archived workspace thread taken out by its crew member's work: its summary",
+         %{ctx: ctx, actor: actor} do
+      {_today, ws} = threads!(actor)
+      {:ok, crew} = Threads.crew_thread(actor, ws.id, "Ada")
+      _turn = turn!(actor, ws)
+      {:ok, _} = TurnStorage.stop_work(actor, ws.id, Map.put(@grant, :error, "stopped"))
+      {:ok, _} = Threads.archive(actor, ws.id)
+      refute card(picture(ctx, "daily"), ws.id)
+      listen(actor, ["daily"])
+
+      {:ok, _} =
+        TurnStorage.accept_message(actor, crew.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "go on"},
+          turn: %{agent: "Ada", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      assert "daily" in resets()
+      assert card(picture(ctx, "daily"), ws.id)
+    end
+
+    test "a finished crew member's thread deleted: its room's job reads no delivered time",
+         %{ctx: ctx, actor: actor} do
+      {_today, ws} = threads!(actor)
+      [task] = put!(actor, ws, [%{"title" => "Write the pages", "kind" => "task"}])
+      job = request!(actor, ws, "Ada", task.id, "Write the pages")
+      deliver!(actor, ws, job, "Ada")
+      answer!(actor, ws, job, "Ada")
+      assert %{"status" => "done", "delivered_at" => at} = card(picture(ctx, ws.id), job)
+      assert is_binary(at)
+      {:ok, crew} = Threads.crew_thread(actor, ws.id, "Ada")
+      listen(actor, [ws.id])
+
+      {:ok, _} = Threads.delete(actor, crew.id, @grant)
+      assert ws.id in resets()
+      assert %{"delivered_at" => nil} = card(picture(ctx, ws.id), job)
+    end
+
+    test "today's daily thread made: yesterday's card reads its dated key", %{
+      ctx: ctx,
+      actor: actor
+    } do
+      yesterday = day!(actor, Date.add(Date.utc_today(), -1))
+      [old] = put!(actor, yesterday, [%{"title" => "Call the plumber"}])
+      assert card(picture(ctx, "daily"), old.id)["card_key"] == old.key
+      listen(actor, ["daily"])
+
+      _today = day!(actor, Date.utc_today())
+      assert "daily" in resets()
+
+      assert card(picture(ctx, "daily"), old.id)["card_key"] ==
+               Date.to_iso8601(yesterday.day) <> "/" <> old.key
     end
   end
 
