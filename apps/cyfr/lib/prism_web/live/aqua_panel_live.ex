@@ -96,7 +96,9 @@ defmodule PrismWeb.AquaPanelLive do
   the thread on screen, and its pane takes Prism's sentence after the
   draft the person has, attaching and sending nothing.
 
-  The panel is an overlay: it takes no room from the page. Its order among
+  Floating, the panel is an overlay that takes no room from the page;
+  docked on the desk, the desktop and the page over it end before it
+  (`assets/js/aqua_panel/`). Its order among
   the desktop's layers is `PrismWeb.CanvasLive`'s: above the frames, the
   shelf and a Dashboard page's overlay, its button at the shelf's right end
   (66) and the panel at 70 with the thread's menu inside it, under the
@@ -106,8 +108,7 @@ defmodule PrismWeb.AquaPanelLive do
   On the desk it moves and resizes
   (`AquaPanel`, `assets/js/aqua_panel/`, which reports each settled
   gesture as `place`) and docks to the right edge as a full-height
-  sidebar (`dock`), which the desktop and the page over it make room for;
-  in the hand it is a sheet from the bottom. Ctrl+J
+  sidebar (`dock`); in the hand it is a sheet from the bottom. Ctrl+J
   (`toggle`, from the `AquaPanelKeys` hook) opens and closes it, Escape
   from inside closes it, and a click elsewhere leaves it open.
 
