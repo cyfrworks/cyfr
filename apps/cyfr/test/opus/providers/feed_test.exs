@@ -898,6 +898,26 @@ defmodule Opus.Providers.FeedTest do
       assert {:error, :no_athanor} = Feed.recent_runs(%{ctx | athanor_id: nil}, nil)
     end
 
+    test "the runs' leaves every turn's root out, so newer turns crowd no run out; a plain list keeps them",
+         %{ctx: ctx} do
+      script!([%{"ok" => true}])
+      {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
+      {:ok, %{execution_id: ran}} = press(ctx, id, "buy")
+
+      turns =
+        for i <- 1..20 do
+          turn = Opus.Record.new(ctx, "agent:local.aqua", %{}, kind: "turn", turn_id: "turn_#{i}")
+          :ok = Opus.Record.write_started(ctx, turn)
+          turn.id
+        end
+
+      assert {:ok, items} = Feed.recent_runs(ctx, nil)
+      assert Enum.map(items, & &1.execution_id) == [ran]
+
+      assert {:ok, listed} = Opus.Record.list(ctx)
+      assert Enum.sort(for(%{kind: "turn", id: id} <- listed, do: id)) == Enum.sort(turns)
+    end
+
     test "the runs' carries a failed run's error as the live failure carried it: a class and its cause",
          %{ctx: ctx, actor: actor} do
       long = String.duplicate("é", 150)

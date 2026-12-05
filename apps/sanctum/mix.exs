@@ -67,9 +67,6 @@ defmodule Sanctum.MixProject do
       {:finch, "~> 0.19"},
       {:req, "~> 0.5"},
       {:telemetry, "~> 1.0"},
-      # WebAuthn: passkey registration and assertion verification. Pinned,
-      # and the only WebAuthn dependency; Ed25519 stays OTP's `:crypto`.
-      {:wax_, "== 0.7.0"},
       {:stream_data, "~> 1.1", only: [:test, :dev]}
     ]
   end
