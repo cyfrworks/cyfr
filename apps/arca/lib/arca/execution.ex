@@ -451,6 +451,8 @@ defmodule Arca.Execution do
   - `:user_id` - Filter by user ID
   - `:status` - Filter by status (`Prima.ExecutionState.statuses/0`, or `:all`)
   - `:parent_execution_id` - Filter by parent
+  - `:turns` - `false` leaves out every turn's root (`Row.turn/0`); the
+    default, `true`, keeps them
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -573,6 +575,11 @@ defmodule Arca.Execution do
 
     query =
       if parent_id, do: where(query, [e], e.parent_execution_id == ^parent_id), else: query
+
+    query =
+      if Keyword.get(opts, :turns, true),
+        do: query,
+        else: where(query, [e], e.kind != ^Row.turn())
 
     Arca.Repo.all(query)
   end

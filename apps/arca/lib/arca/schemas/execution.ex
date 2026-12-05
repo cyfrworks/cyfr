@@ -46,7 +46,8 @@ defmodule Arca.Schemas.Execution do
   @terminal_statuses Prima.ExecutionState.terminal_statuses()
   # What a row is: a reagent's run, a host loop's logical turn root, or an
   # outbound tool call.
-  @kinds ~w(reagent turn tool_call)
+  @turn "turn"
+  @kinds ["reagent", @turn, "tool_call"]
 
   @type t :: %__MODULE__{}
 
@@ -61,6 +62,9 @@ defmodule Arca.Schemas.Execution do
 
   @doc "Every kind an execution row can carry."
   def kinds, do: @kinds
+
+  @doc "The kind of a host loop's logical turn root."
+  def turn, do: @turn
 
   @doc "The classes a failed row's error is kept under (`Prima.Refusal.classes/0`)."
   def error_classes, do: Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
