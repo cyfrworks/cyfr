@@ -175,9 +175,9 @@ const KEYS: Record<string, string> = {
   "schedule_runs.changes": "occurrence_id",
   [CARDS]: "id",
 };
-// The kinds of item a picture of the cards holds. A `reset` says only that
-// the picture moved: the SDK answers it with a fresh picture, so it is
-// never an item.
+// The kinds of item a picture of the cards holds. When the thread's cards
+// move, the page hears a `resync` and a fresh picture, never an item of the
+// move.
 export const CARD_ITEMS = ["card", "job", "file", "thread"];
 // The sections, each a widget of the preferences document.
 export const WIDGETS = ["attention", "runs", "tinctures", "schedules"];
