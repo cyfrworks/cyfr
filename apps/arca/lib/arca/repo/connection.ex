@@ -73,7 +73,7 @@ defmodule Arca.Repo.Connection do
       prepare was the one refused, so the check errs toward collecting.
 
   It leans on four things of the libraries (db_connection 2.10.3,
-  ecto_sqlite3 0.26.0, exqlite 0.43.0 and the SQLite 3.54.1 it carries),
+  ecto_sqlite3 0.27.0, exqlite 0.43.0 and the SQLite 3.54.1 it carries),
   any of which an upgrade can change:
 
     * the pool runs `disconnect/2` from `terminate` when it stops a

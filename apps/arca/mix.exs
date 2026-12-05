@@ -48,8 +48,8 @@ defmodule Arca.MixProject do
       # The layer edges as compile errors: the Boundary compiler checks
       # every `use Boundary` declaration in this application.
       {:boundary, "~> 0.12.0", runtime: false},
-      {:ecto_sql, "~> 3.12"},
-      {:ecto_sqlite3, "~> 0.26.0"},
+      {:ecto_sql, "~> 3.15"},
+      {:ecto_sqlite3, "~> 0.27.0"},
       {:exqlite, "~> 0.43.0"},
       {:jason, "~> 1.4"},
       # The S3 storage adapter: its transport and its SigV4 signing.
