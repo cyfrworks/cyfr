@@ -47,6 +47,8 @@ defmodule Aqua.IntentsTest do
           %{"thread" => 42},
           %{"thread" => ["daily"]},
           %{"thread" => "req_" <> Prima.UUID7.generate()},
+          %{"thread" => "thread_-"},
+          %{"thread" => "thread_" <> String.upcase(Prima.UUID7.generate())},
           %{"thread" => id <> "/../x"},
           %{"thread" => id <> "\n"}
         ] do

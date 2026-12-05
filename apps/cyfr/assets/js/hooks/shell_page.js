@@ -17,7 +17,8 @@
 // which replaces the named one, and with `?shell=threads&ref=<id>` (the
 // palette's threads, the ref optional) as the shell's key `shell_key`. A
 // workspace thread's address, `/a/<athanor>/workspace/<id>`, is a desktop
-// address too, handed to the shell as `switch_canvas` naming that thread.
+// address too, handed to the shell as `switch_canvas` naming that thread,
+// marked `first` when it is the address the page opened at.
 // Each is read when the hook mounts and after each move of the page.
 //
 // The shell's `download` (a thread's canvas showing a file that is no
@@ -131,7 +132,9 @@ const ShellPage = {
     // The named address is used once: the shell answers with the
     // desktop's plain address, which takes its place in the history, so a
     // reconnect, a reload or Back does not open the app again.
-    const focus = (href) => {
+    // `first`: the address the page opened at, at the hook's mount or a
+    // join's replayed stop, whose thread is the screen's first and no move.
+    const focus = (href, first) => {
       const asked = focusOf(href, window.location.origin)
       if (asked)
         this.pushEvent("focus_named", asked, (reply) => {
@@ -142,7 +145,7 @@ const ShellPage = {
       const ask = shellAsk(href, window.location.origin)
       if (ask) this.pushEvent("shell_key", ask)
       const thread = threadOf(href, window.location.origin)
-      if (thread) this.pushEvent("switch_canvas", {canvas: thread})
+      if (thread) this.pushEvent("switch_canvas", first ? {canvas: thread, first: true} : {canvas: thread})
     }
 
     const shown = (href) => {
@@ -165,13 +168,14 @@ const ShellPage = {
     // reconnect, and the named address that join was at is long replaced.
     this._onMoved = (event) => {
       const detail = event.detail || {}
-      const href = (detail.kind !== "initial" && detail.to) || window.location.href
+      const initial = detail.kind === "initial"
+      const href = (!initial && detail.to) || window.location.href
       shown(href)
-      focus(href)
+      focus(href, initial)
     }
     window.addEventListener("phx:page-loading-stop", this._onMoved)
     shown(window.location.href)
-    focus(window.location.href)
+    focus(window.location.href, true)
 
     this._onKey = (event) => {
       if (desktopKey(event)) this.pushEvent("keynav", {key: event.key})

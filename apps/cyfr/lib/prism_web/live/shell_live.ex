@@ -837,7 +837,9 @@ defmodule PrismWeb.ShellLive do
   # page's address follows the thread then shown (`follow_address/1`). A
   # thread the lookup refuses (no thread, archived, deleted, another
   # athanor's) moves nothing: the person is told so, and the address
-  # follows the thread still shown.
+  # follows the thread still shown. The address the page opened at
+  # (`first`) names the screen's first thread, no move from the daily
+  # thread its mount placed, so it leaves no `previous`.
   def handle_event("switch_canvas", %{"canvas" => _named} = params, socket) do
     case switch_target(socket, params) do
       {%{assigns: %{arrangement: [_ | _]}} = socket, nil} ->
@@ -845,7 +847,7 @@ defmodule PrismWeb.ShellLive do
          socket |> put_flash(:error, "This workspace thread is not here.") |> follow_address()}
 
       target ->
-        {:noreply, switch_canvas(target)}
+        {:noreply, target |> switch_canvas() |> first_shown(params)}
     end
   end
 
@@ -3194,6 +3196,11 @@ defmodule PrismWeb.ShellLive do
         {socket, nil}
     end
   end
+
+  # The address the page opened at shows the screen's first thread, which
+  # it came to from no other.
+  defp first_shown(socket, %{"first" => true}), do: assign(socket, :previous, nil)
+  defp first_shown(socket, _params), do: socket
 
   defp switch_canvas({socket, nil}), do: socket
 

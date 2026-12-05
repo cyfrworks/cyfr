@@ -194,10 +194,21 @@ describe("a desktop address naming the person's threads", () => {
 })
 
 describe("a workspace thread's address", () => {
-  test("is handed to the shell as the thread to show when the hook mounts on it", () => {
+  // The address the page opened at names the screen's first thread, and
+  // so does a join's replayed stop: no move, so the shell keeps no
+  // thread it came from.
+  test("is handed to the shell as its first thread when the hook mounts on it", () => {
     at("/a/@alice/workspace/thr_01")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01"}}])
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true}}])
+  })
+
+  test("is handed to the shell as its first thread when a join replays its stop", () => {
+    at("/a/@alice/workspace/thr_03")
+    const {pushed} = mount()
+    pushed.length = 0
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to: ORIGIN + "/a/@alice"}})
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_03", first: true}}])
   })
 
   test("is handed to the shell when the page moves to it", () => {

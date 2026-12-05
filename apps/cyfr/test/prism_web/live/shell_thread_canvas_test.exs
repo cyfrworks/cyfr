@@ -1126,7 +1126,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert_push_event(view, "navigate", %{to: ^to, replace: true})
 
-      for id <- [shelved.id, theirs.id, "thread_none"] do
+      for id <- [shelved.id, theirs.id, Prima.UUID7.generate_id("thread")] do
         aqua_asks!(view, person, id)
         heard!(view)
         assert shown(view) == oldest.id
@@ -1161,6 +1161,23 @@ defmodule PrismWeb.ShellThreadCanvasTest do
                Compendium.Providers.Layout.read(person)
 
       assert {document, revision} == {before.document, before.revision}
+    end
+
+    test "previous: a screen opened at a workspace thread's address came from no other thread, " <>
+           "and stays",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+
+      # The page's hook hands the shell the address it opened at.
+      view = shell!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => moon.id, "first" => true})
+      aqua!(view)
+      assert shown(view) == moon.id
+
+      aqua_asks!(view, person, "previous")
+      heard!(view)
+      assert shown(view) == moon.id
     end
 
     test "previous is each screen's own: two screens that came to one thread from different " <>
