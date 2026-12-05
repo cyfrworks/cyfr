@@ -129,9 +129,9 @@ defmodule Aqua.Providers.Card do
              description:
                "what the card asks the person: one choice, many choices or their words; none asks nothing; words or none clears the choices"
            ),
-           Arg.new("choices", {:array, Arg.new(nil, :string, max: Prima.Card.label_max())},
-             max: Prima.Card.choices_max(),
-             description: "the choices of a card that asks one or many"
+           Arg.new("choices", {:array, Arg.new(nil, :string)},
+             description:
+               "the choices of a card that asks one or many: at most #{Prima.Card.choices_max()}, each at most #{Prima.Card.label_max()} characters"
            ),
            Arg.new("inside", :string,
              description: "the key or as name of the card this one sits in; \"\" takes it out"

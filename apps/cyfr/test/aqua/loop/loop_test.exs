@@ -3821,7 +3821,7 @@ defmodule Aqua.LoopTest do
                   "error" => %{
                     "class" => "invalid_argument",
                     "message" =>
-                      "http.get: the argument headers is null; leave it out, or give it a value: to clear it, the one its description names",
+                      "http.get: the argument headers is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description",
                     "stage" => "execution"
                   }
                 }},

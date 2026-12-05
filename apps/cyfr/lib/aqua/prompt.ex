@@ -12,9 +12,9 @@ defmodule Aqua.Prompt do
     * `agent` — the resolved agent and its policy: its offered tools under
       `"tools"`, which say whether it writes files, and the soul's authored
       prompt under `"prompt"`, which opens its prompt, CYFR's part
-      (`briefing/4`) following; a crew member has none (nil there), and
+      (`briefing/6`) following; a crew member has none (nil there), and
       its prompt opens with how a job reaches it, then CYFR's part
-      (`crew_briefing/4`).
+      (`crew_briefing/5`).
     * `own_tools?` — whether the agent's brain has tools of its own, acting
       in a folder of its own (the soul's is its member's), as its harness
       says (`Aqua.Harness.facts/1`); false for a brain with none.
@@ -118,8 +118,9 @@ defmodule Aqua.Prompt do
            "Write the work as cards as the talk goes, with `card.put`: a task, a question, a " <>
            "note, or a group with cards inside it, made by one call. Ask the person with a " <>
            "card that asks, never in your reply: its choices or their words, and your " <>
-           "recommendation in its text. A change to an answered card's title, text, asks or " <>
-           "choices asks the person again, so leave them as they stand. " <>
+           "recommendation in its text. An answer stands only while the card's title, text, " <>
+           "asks and choices stand: change one and the answer no longer applies, and the " <>
+           "card waits again if it still asks. " <>
            "Hand a card to a crew member with `crew.ask` naming it in `card`, post a result " <>
            "to its card with `thread.post` naming it in `card`, and close a card with its " <>
            "`mark` when its work is accepted. When a member's reply asks the person, answer " <>
@@ -138,8 +139,8 @@ defmodule Aqua.Prompt do
   Compose the system prompt for a turn.
 
   `:agent` is required: the soul's carries its authored prompt under
-  `"prompt"`, which CYFR's part (`briefing/4`) follows, and a crew
-  member's nil there, whose prompt is `crew_briefing/4`, both for the
+  `"prompt"`, which CYFR's part (`briefing/6`) follows, and a crew
+  member's nil there, whose prompt is `crew_briefing/5`, both for the
   agent's brain (`:own_tools?`, `:search?`, `:loader?`) and whether the
   agent is offered `files.write`; everything else narrows what the prompt
   claims.
@@ -156,6 +157,9 @@ defmodule Aqua.Prompt do
     offered = offered(agent)
     writes? = Aqua.Offered.offered?(offered, "files.write")
 
+    soul? = is_binary(agent["prompt"])
+    cards? = soul? and Aqua.Offered.offered?(offered, "card.put")
+
     # The soul's own prompt, then CYFR's part, which a crew member's prompt
     # carries too; a crew member has no prompt of its own.
     opening =
@@ -164,7 +168,7 @@ defmodule Aqua.Prompt do
           [
             String.trim_trailing(prompt),
             "\n\n---\n\n",
-            briefing(ctx.instance, own_tools?, search?, loader?, writes?)
+            briefing(ctx.instance, own_tools?, search?, loader?, writes?, cards?)
           ]
 
         %{"prompt" => nil} ->
@@ -172,8 +176,6 @@ defmodule Aqua.Prompt do
       end
 
     where = Keyword.get(opts, :where)
-    soul? = is_binary(agent["prompt"])
-    cards? = soul? and Aqua.Offered.offered?(offered, "card.put")
 
     instructions =
       IO.iodata_to_binary([
@@ -233,34 +235,38 @@ defmodule Aqua.Prompt do
               "`execution.run` with its `function` and `args`; one with no grant does not, and " <>
               "`request_setup` asks for it.\n" <>
               "- Never ask for a secret or a credential in a reply, and never keep one: a " <>
-              "reagent that needs one is set up through `request_setup`.\n" <>
-              "- When you need the person to decide, ask in your reply: the question in one " <>
-              "sentence and the choices as a short list. Finish or stop what you started " <>
-              "first, since your turn ends with that reply.\n" <>
-              "- Never send, submit, buy or publish anything on a site, accept terms or change " <>
-              "an account without the person's word for that one act: nothing but this " <>
-              "instruction stops you. Read the `cyfr:browser` scroll before you use the " <>
-              "browser.\n" <>
-              "- A program on the Programs page, such as `gh`, is a command CYFR runs for you: " <>
-              "`program.list` names them, `program.start` runs one with the words after its " <>
-              "command and answers what it printed, `program.wait` waits for more and " <>
-              "`program.read` reads it again from the `next` an answer gave, `program.send` " <>
-              "types on it, and `program.stop` stops it once you have what you need. A run " <>
-              "ends with your turn, so wait on it with `program.wait` as long as it takes, " <>
-              "and answer when it has ended. To wait for a time, call `aqua.wait` with " <>
-              "`until`. A message that arrives ends a wait early.\n" <>
-              "- To be woken later, make a schedule with `schedule.create` that says when and " <>
-              "for what: a line for Aqua (`reference` `agent:local.aqua`, `input` " <>
-              "`{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this " <>
-              "room as Aqua's turn, which hands the job back to whoever set it. In a daily " <>
-              "thread a wake due another day fires in that day's thread, so its line carries " <>
-              "what the job needs.\n" <>
-              "- A call that fails: read why, adjust and try once more, never the same failing " <>
-              "call twice. `setup_required` is answered by `request_setup`; " <>
-              "`authorization_required` by one retry, then by saying the reagent is " <>
-              "authorized from the Vault page; `tool_denied` by saying Aqua's tools need it.\n" <>
-              "- When a scroll's steps have changed under you, propose the change with " <>
-              "`aqua.skill_update`: it waits in the thread for the person to save it."
+              "reagent that needs one is set up through `request_setup`.\n"
+
+  # How an agent with no card to ask by asks the person: the one instruction
+  # for that decision, so a soul offered `card.put` is told Cards' instead.
+  @ask_in_reply "- When you need the person to decide, ask in your reply: the question in " <>
+                  "one sentence and the choices as a short list. Finish or stop what you " <>
+                  "started first, since your turn ends with that reply.\n"
+
+  @standing_rest "- Never send, submit, buy or publish anything on a site, accept terms or change " <>
+                   "an account without the person's word for that one act: nothing but this " <>
+                   "instruction stops you. Read the `cyfr:browser` scroll before you use the " <>
+                   "browser.\n" <>
+                   "- A program on the Programs page, such as `gh`, is a command CYFR runs for you: " <>
+                   "`program.list` names them, `program.start` runs one with the words after its " <>
+                   "command and answers what it printed, `program.wait` waits for more and " <>
+                   "`program.read` reads it again from the `next` an answer gave, `program.send` " <>
+                   "types on it, and `program.stop` stops it once you have what you need. A run " <>
+                   "ends with your turn, so wait on it with `program.wait` as long as it takes, " <>
+                   "and answer when it has ended. To wait for a time, call `aqua.wait` with " <>
+                   "`until`. A message that arrives ends a wait early.\n" <>
+                   "- To be woken later, make a schedule with `schedule.create` that says when and " <>
+                   "for what: a line for Aqua (`reference` `agent:local.aqua`, `input` " <>
+                   "`{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this " <>
+                   "room as Aqua's turn, which hands the job back to whoever set it. In a daily " <>
+                   "thread a wake due another day fires in that day's thread, so its line carries " <>
+                   "what the job needs.\n" <>
+                   "- A call that fails: read why, adjust and try once more, never the same failing " <>
+                   "call twice. `setup_required` is answered by `request_setup`; " <>
+                   "`authorization_required` by one retry, then by saying the reagent is " <>
+                   "authorized from the Vault page; `tool_denied` by saying Aqua's tools need it.\n" <>
+                   "- When a scroll's steps have changed under you, propose the change with " <>
+                   "`aqua.skill_update`: it waits in the thread for the person to save it."
 
   @own_folder "\n- Your own tools work in your folder, the program's folder this athanor " <>
                 "keeps for you: read, edit and run there as you would anywhere.\n" <>
@@ -339,14 +345,19 @@ defmodule Aqua.Prompt do
   A model's brain is told nothing of a folder. A program that loads the
   athanor's packs itself (`loader?`), which has no scroll index, is told
   how to propose a scroll beside how to propose a change, and its rule
-  speaks of the scrolls CYFR delivers.
+  speaks of the scrolls CYFR delivers. A soul offered `card.put`
+  (`cards?`) asks the person with a card (the Cards section), so it is not
+  told to ask in its reply.
   """
-  @spec briefing(Prima.Instance.t(), boolean(), boolean(), boolean(), boolean()) :: String.t()
-  def briefing(%Prima.Instance{} = instance, own_tools?, search?, loader?, writes?)
+  @spec briefing(Prima.Instance.t(), boolean(), boolean(), boolean(), boolean(), boolean()) ::
+          String.t()
+  def briefing(%Prima.Instance{} = instance, own_tools?, search?, loader?, writes?, cards?)
       when is_boolean(own_tools?) and is_boolean(search?) and is_boolean(loader?) and
-             is_boolean(writes?) do
+             is_boolean(writes?) and is_boolean(cards?) do
     IO.iodata_to_binary([
       @standing,
+      if(cards?, do: [], else: @ask_in_reply),
+      @standing_rest,
       if(loader?, do: @loader_propose, else: []),
       frames_rule(Reader.token(instance), loader?),
       if(own_tools?,
@@ -361,7 +372,7 @@ defmodule Aqua.Prompt do
   What a crew member's prompt opens with: how a job arrives and where its
   reply goes, and that the scrolls a job names come with it, with how to
   read another unless the program loads the packs itself (`loader?`),
-  then CYFR's part (`briefing/4`).
+  then CYFR's part (`briefing/6`).
   """
   @spec crew_briefing(Prima.Instance.t(), boolean(), boolean(), boolean(), boolean()) ::
           String.t()
@@ -369,7 +380,7 @@ defmodule Aqua.Prompt do
     do:
       @crew_member <>
         if(loader?, do: ".", else: @crew_skill_get) <>
-        "\n\n" <> briefing(instance, own_tools?, search?, loader?, writes?)
+        "\n\n" <> briefing(instance, own_tools?, search?, loader?, writes?, false)
 
   # ---------------------------------------------------------------------------
   # Sections

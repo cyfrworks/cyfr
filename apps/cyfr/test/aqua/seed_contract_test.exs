@@ -469,7 +469,7 @@ defmodule Aqua.SeedContractTest do
   end
 
   # What Aqua is taught: its file's body, which opens its prompt, CYFR's
-  # part that follows it on every brain (`Aqua.Prompt.briefing/4`), and
+  # part that follows it on every brain (`Aqua.Prompt.briefing/6`), and
   # each shipped scroll, which the prompt's scroll index lists and Aqua
   # reads before doing what it describes.
   defp taught do
@@ -483,7 +483,7 @@ defmodule Aqua.SeedContractTest do
       end
 
     Enum.join(
-      [soul_body(), Aqua.Prompt.briefing(Instances.a(), true, true, false, true) | scrolls],
+      [soul_body(), Aqua.Prompt.briefing(Instances.a(), true, true, false, true, true) | scrolls],
       "\n"
     )
   end

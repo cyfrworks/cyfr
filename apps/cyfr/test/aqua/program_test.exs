@@ -545,7 +545,7 @@ defmodule Aqua.ProgramTest do
                  "\n\n---\n\n" <>
                  Aqua.Reader.deliver(
                    Instances.a(),
-                   Aqua.Prompt.briefing(Instances.a(), true, false, true, true),
+                   Aqua.Prompt.briefing(Instances.a(), true, false, true, true, true),
                    Aqua.Reader.mark(Instances.a(), thread.id)
                  )
 
@@ -653,7 +653,8 @@ defmodule Aqua.ProgramTest do
       turn = accept!(ctx, thread, row, "export the notes")
       loop = run(ctx, turn)
       %{start: start} = started!(fake, row)
-      assert start["system"] =~ @ask
+      refute start["system"] =~ @ask
+      assert start["system"] =~ "Ask the person with a card that asks, never in your reply"
       assert start["system"] =~ @handling
       assert start["system"] =~ @naming
       assert start["system"] =~ @files
@@ -8584,7 +8585,7 @@ defmodule Aqua.ProgramTest do
   defp rule_line(mark, loader?) do
     [line] =
       Instances.a()
-      |> Aqua.Prompt.briefing(false, false, loader?, false)
+      |> Aqua.Prompt.briefing(false, false, loader?, false, false)
       |> then(&Aqua.Reader.deliver(Instances.a(), &1, mark))
       |> marked_lines(mark)
 

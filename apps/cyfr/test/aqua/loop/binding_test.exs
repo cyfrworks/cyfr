@@ -168,7 +168,7 @@ defmodule Aqua.Loop.BindingTest do
          "invalid_argument before the call resolves: a null, a decimal, a number past 2^53 - 1" do
     assert {:error,
             {:invalid_argument,
-             "github__search: the argument q is null; leave it out, or give it a value: to clear it, the one its description names"}} =
+             "github__search: the argument q is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"}} =
              Binding.resolve("github__search", %{"q" => nil})
 
     assert {:error, {:invalid_argument, "files.read: the argument opts.lines.1 is null; " <> _}} =

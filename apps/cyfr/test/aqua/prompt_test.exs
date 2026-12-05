@@ -582,6 +582,27 @@ defmodule Aqua.PromptTest do
 
     # The soul offered `card.put` writes its work as cards, on any brain
     # and wherever it is; no brain is told of a plan file any longer.
+    # One instruction for one decision: a soul offered card.put asks with a
+    # card and is not told to ask in its reply; one not offered it is.
+    test "a soul offered card.put is told to ask with a card and not in its reply; one not " <>
+           "offered it, the reverse",
+         %{ctx: ctx} do
+      reply = "When you need the person to decide, ask in your reply"
+      card = "Ask the person with a card that asks, never in your reply"
+
+      with_cards =
+        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.put"]), authority: nil)
+
+      assert with_cards.instructions =~ card
+      refute with_cards.instructions =~ reply
+
+      without =
+        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.read"]), authority: nil)
+
+      assert without.instructions =~ reply
+      refute without.instructions =~ card
+    end
+
     test "the soul offered card.put is told how to write cards, with a canvas's two rules and " <>
            "its message; one not offered it neither Cards nor Plans",
          %{ctx: ctx} do
@@ -597,8 +618,9 @@ defmodule Aqua.PromptTest do
         assert cards =~ "Ask the person with a card that asks, never in your reply"
 
         assert cards =~
-                 "A change to an answered card's title, text, asks or choices asks the person " <>
-                   "again, so leave them as they stand."
+                 "An answer stands only while the card's title, text, asks and choices stand: " <>
+                   "change one and the answer no longer applies, and the card waits again if " <>
+                   "it still asks."
 
         assert cards =~ "`crew.ask` naming it in `card`"
         assert cards =~ "`thread.post` naming it in `card`"
