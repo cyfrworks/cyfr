@@ -7,8 +7,9 @@ defmodule Aqua.CanvasWriteTest do
   call runs as the model made it: the new version is laid whole, the card
   pieces among its files, registered and allocated, while the turn opens
   no stream and the request log holds each file as its size and digest.
-  What the canvas reads of a card's params is written in its block, and
-  inspecting the version answers a manifest that holds it. A React
+  What the canvas reads of a card's params and the acts it sends are
+  written in its block, and inspecting the version answers a manifest
+  that holds them. A React
   canvas is built by `Cyfr.Test.ScriptedBuilder`, and its version holds
   the pieces too.
   """
@@ -32,7 +33,8 @@ defmodule Aqua.CanvasWriteTest do
       ~S|cyfr.stream("runs.changes", null, () => {}).catch(() => {}).finally(() => cyfr.ready()) // CANVAS_FILE_MARKER|,
     "style.css" => "body { margin: 0 }"
   }
-  @data ["runs.changes", "schedules.changes"]
+  @data ["cards.changes", "runs.changes", "schedules.changes"]
+  @acts ["answer", "dismiss"]
   @feeds ["btc"]
   @params %{
     "type" => "object",
@@ -99,17 +101,18 @@ defmodule Aqua.CanvasWriteTest do
     assert files == Map.merge(@files, pieces)
 
     assert %{"entry" => "index.html", "canvas" => block} = Jason.decode!(manifest)["tincture"]
-    assert block == %{"data" => @data, "feeds" => @feeds, "params" => @params}
+    assert block == %{"data" => @data, "feeds" => @feeds, "params" => @params, "acts" => @acts}
 
     # Inspected pinned to that version, its manifest holds the block's
-    # params, which whoever writes a card for it reads there.
-    assert {:ok, %{"manifest" => %{"tincture" => %{"canvas" => %{"params" => params}}}}} =
+    # params and acts, which whoever writes a card for it reads there.
+    assert {:ok, %{"manifest" => %{"tincture" => %{"canvas" => inspected}}}} =
              Compendium.Providers.Entry.handle(ctx, %{
                "action" => "inspect",
                "reference" => "t:local.#{@canvas}:0.1.0"
              })
 
-    assert params == @params
+    assert Map.take(inspected, ["data", "params", "acts"]) ==
+             %{"data" => @data, "params" => @params, "acts" => @acts}
 
     # Registered as a canvas, and allocated in its versions document; a
     # browser activates it, the turn does not.
@@ -191,7 +194,8 @@ defmodule Aqua.CanvasWriteTest do
       "files" => files,
       "data" => @data,
       "feeds" => @feeds,
-      "params" => @params
+      "params" => @params,
+      "acts" => @acts
     }
   end
 

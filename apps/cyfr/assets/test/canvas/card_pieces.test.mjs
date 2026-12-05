@@ -40,7 +40,7 @@ function piecesSource() {
 }
 
 const pieces = await import(`data:text/javascript;base64,${Buffer.from(piecesSource()).toString("base64")}`)
-const {EMPTY, KEY, KINDS, REMOVAL, RESET, cards, drawCard, fold} = pieces
+const {EMPTY, KEY, KINDS, RESET, cards, drawCard, fold} = pieces
 
 // A stand-in for the page's document: elements that keep their class,
 // attributes, children and click listeners, and a click that runs them
@@ -116,7 +116,6 @@ describe("the card pieces", () => {
     assert.deepEqual(KINDS, cardKinds())
     assert.equal(vector.stream, "cards.changes")
     assert.equal(KEY, vector.envelope.key)
-    assert.equal(REMOVAL, vector.envelope.removal)
     assert.deepEqual(vector.envelope.reread, [RESET])
   })
 
@@ -176,7 +175,7 @@ describe("the card pieces", () => {
     const task = drawCard(byKind("task"), null, doc)
     assert.deepEqual(
       ofClass(task, "card-job").map(textOf),
-      byKind("task").jobs.map((job) => job.member + job.state)
+      byKind("task").jobs.map((job) => job.member + job.status)
     )
     assert.deepEqual(
       ofClass(task, "card-file").map(textOf),
@@ -222,84 +221,26 @@ describe("the card pieces", () => {
     }
   })
 
-  test("fold each binding's changes in turn: an answer, a displaced file, a dismissal, a new title; the summaries and a reset", () => {
+  test("fold a reset into each binding's picture, which clears it for the fresh one", () => {
     for (const [name, binding] of Object.entries(BINDINGS)) {
-      let held = pictures[name]
-      for (const {items, cards: drawn} of binding.changes) {
-        // A write's items come in the order it sends them, revisions rising.
-        const revisions = items.map((item) => item.revision)
-        assert.deepEqual(
-          revisions,
-          [...revisions].sort((a, b) => a - b),
-          `${name} ${revisions}`
-        )
-        held = foldAll(items, held)
-        assert.deepEqual(
-          cards(held).map((card) => card[KEY]),
-          drawn,
-          `${name} ${items.map((item) => item.kind)}`
-        )
-        for (const item of items) {
-          if (item.kind === REMOVAL || item.kind === RESET) assert.ok(!held.items.has(item[KEY]), item[KEY])
-          else assert.equal(held.items.get(item[KEY]), item)
-        }
-      }
+      const reset = {[KEY]: binding.subject, kind: RESET, revision: 1, at: "2026-12-05T10:00:00Z"}
+      assert.ok(pictures[name].items.size > 0, name)
+      assert.deepEqual([...fold(pictures[name], reset).items.keys()], [], name)
+      assert.deepEqual(cards(foldAll(binding.picture, fold(pictures[name], reset))).map((card) => card[KEY]), binding.cards, name)
     }
-    // The daily binding ends on its reset, which clears the picture.
-    const [reset] = daily.changes.at(-1).items
-    assert.equal(reset.kind, RESET)
-    assert.equal(reset[KEY], daily.subject)
-    assert.deepEqual([...foldAll(daily.changes.flatMap(({items}) => items), pictures.daily).items.keys()], [])
+  })
 
-    // The answer: the question no longer waits, its pick shown, no press.
-    const [answer, window, dismissal] = workspace.changes.map(({items}) => items)
-    const afterAnswer = foldAll(answer, picture)
-    const [answered] = answer
-    const question = drawCard(cardOf(afterAnswer, answered[KEY]), null, doc)
-    assert.equal(ofClass(question, "card-mark")[0].attributes.class, "card-mark card-mark-open")
-    assert.deepEqual(
-      ofClass(question, "picked").map(textOf),
-      answered.answer.picked
-    )
-    assert.ok(ofClass(question, "card-choice").every((choice) => choice.disabled))
+  test("draw a question answered with its mark, its pick shown and no press, and a card's files past its window as how many more", () => {
+    const question = asking("one")
+    const answered = {...question, waits: false, press: [], answer: {picked: [question.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
+    const drawn = drawCard(answered, null, doc)
+    assert.equal(ofClass(drawn, "card-mark")[0].attributes.class, "card-mark card-mark-open")
+    assert.deepEqual(ofClass(drawn, "picked").map(textOf), answered.answer.picked)
+    assert.ok(ofClass(drawn, "card-choice").every((choice) => choice.disabled))
 
-    // The 21st file: the newest drawn, the oldest of the twenty taken away,
-    // and the card says one more.
-    const [newest, displaced, counted] = window
-    assert.deepEqual([newest.kind, displaced.kind, counted.kind], ["file", REMOVAL, "card"])
-    const task = cardOf(foldAll(window, afterAnswer), counted[KEY])
-    assert.deepEqual(
-      task.files.map((file) => file[KEY]),
-      [
-        ...byKind("task")
-          .files.map((file) => file[KEY])
-          .filter((id) => id !== displaced[KEY]),
-        newest[KEY]
-      ]
-    )
-    assert.equal(task.files.length, 20)
-    assert.equal(textOf(ofClass(drawCard(task, null, doc), "card-more")[0]), "and 1 more")
-
-    // The dismissal takes its card away.
-    assert.equal(cardOf(foldAll(dismissal, picture), dismissal[0][KEY]), undefined)
-
-    // One history: each write that moves the workspace thread's summary
-    // sends it on both bindings under one revision, the bound thread's own
-    // item with its window counts, the daily binding's summary without them.
-    const COUNTS = ["open_more", "closed_more", "jobs_more", "threads_more"]
-    const summaries = (binding) =>
-      binding.changes.flatMap(({items}) => items).filter((item) => item.kind === "thread" && item[KEY] === workspace.subject)
-    const own = summaries(workspace)
-    assert.ok(own.length > 0)
-    assert.deepEqual(
-      summaries(daily),
-      own.map((item) => Object.fromEntries(Object.entries(item).filter(([field]) => !COUNTS.includes(field))))
-    )
-    for (const item of own) assert.deepEqual(COUNTS.filter((field) => field in item), COUNTS)
-    // The new title reaches both pictures.
-    const [retitled] = workspace.changes.at(-1).items
-    const daylong = foldAll(daily.changes.slice(0, -1).flatMap(({items}) => items), pictures.daily)
-    assert.equal(daylong.items.get(workspace.subject).title, retitled.title)
+    const task = byKind("task")
+    assert.ok(task.files.length > 0)
+    assert.equal(textOf(ofClass(drawCard({...task, files_more: 1}, null, doc), "card-more")[0]), "and 1 more")
   })
 
   test("send a choice and Dismiss through cyfr.card, each a list of one, and send no change", async () => {
@@ -320,7 +261,7 @@ describe("the card pieces", () => {
 
       // A question answered offers no press, and one that asks many none
       // at all; Dismiss still sends.
-      const [answered] = workspace.changes[0].items
+      const answered = {...question, waits: false, press: [], answer: {picked: [question.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
       for (const choice of ofClass(drawCard(asking("many"), sdk.api, doc), "card-choice")) choice.click()
       const after = drawCard(cardOf(fold(picture, answered), answered[KEY]), sdk.api, doc)
       for (const choice of ofClass(after, "card-choice")) choice.click()

@@ -7,9 +7,8 @@ defmodule PrismWeb.ShellCardActsTest do
   from the canvas shown live, with no input of the person's asked, and
   held to the frame's thread, the acts the canvas declares, the cards
   its thread's stream publishes and each act's fields before it runs as
-  `card.act`. Each case passes the shell's guard and meets a refusal, and
-  nothing is written: no stream of a thread's cards is declared yet, so
-  no send is accepted here.
+  `card.act`. A send that passes every check is written and answered
+  accepted; one refused writes nothing.
   """
   use PrismWeb.ConnCase, async: false
 
@@ -288,6 +287,8 @@ defmodule PrismWeb.ShellCardActsTest do
     args
   end
 
+  defp refused(at), do: %{"outcome" => "refused", "reason" => "invalid_argument", "at" => at}
+
   # ---- the cases ------------------------------------------------------------
 
   describe "a canvas's send of acts on cards" do
@@ -339,18 +340,22 @@ defmodule PrismWeb.ShellCardActsTest do
       assert cards(made) == before
     end
 
-    test "asks no input: one with no ordinal reaches the dispatcher, and so does the next; a press with none is still dropped",
+    test "asks no input: one with no ordinal is written and accepted, and so is the next; a press with none is still dropped",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
-      before = cards(made)
+      [first, second] = made.ids
       canvas!(ctx, user, athanor, "board", %{"data" => ["cards.changes"], "acts" => @all_acts})
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
-      acts = [answer(made, hd(made.ids))]
 
-      assert %{"outcome" => "refused", "at" => 0} = first = send!(view, main.id, acts)
-      assert send!(view, main.id, acts) == first
+      assert send!(view, main.id, [answer(made, first)]) == %{"outcome" => "accepted"}
+      assert send!(view, main.id, [answer(made, second)]) == %{"outcome" => "accepted"}
+
+      assert [%{card: %{answer: %{picked: [0]}}}, %{card: %{answer: %{picked: [0]}}}] =
+               cards(made)
+
+      before = cards(made)
 
       verb!(view, main.id, :press, %{"control" => "go", "call" => 7}, nil)
       assert %{"outcome" => "cancelled"} = answer!(view, main.id, "pressed")
@@ -405,10 +410,9 @@ defmodule PrismWeb.ShellCardActsTest do
       assert cards(made) == before
     end
 
-    test "a declared act with valid fields is refused while no stream of a thread's cards is declared, and nothing is written",
+    test "declared acts with valid fields, on cards the stream publishes, are written and accepted",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
-      before = cards(made)
       [first, second] = made.ids
       canvas!(ctx, user, athanor, "board", %{"data" => ["cards.changes"], "acts" => @all_acts})
       view = shell!(conn)
@@ -417,16 +421,46 @@ defmodule PrismWeb.ShellCardActsTest do
 
       for acts <- [
             [answer(made, first)],
-            [%{"card" => first, "act" => "dismiss"}],
-            [%{"card" => first, "act" => "change", "set" => %{"title" => "Ship it now?"}}],
             [
-              %{"card" => first, "act" => "change", "set" => %{"params" => %{"lane" => "done"}}},
-              %{"card" => second, "act" => "dismiss"}
-            ]
+              %{
+                "card" => second,
+                "act" => "change",
+                "set" => %{"title" => "Tag it now?", "params" => %{"lane" => "done"}}
+              }
+            ],
+            [%{"card" => first, "act" => "dismiss"}]
+          ],
+          do: assert(send!(view, main.id, acts) == %{"outcome" => "accepted"})
+
+      assert [
+               %{card: %{stands: "dismissed", answer: %{picked: [0]}}},
+               %{card: %{fields: %{"title" => "Tag it now?", "params" => %{"lane" => "done"}}}}
+             ] = cards(made)
+    end
+
+    test "an act's fields the card grammar refuses, on a card the stream publishes, are refused invalid_argument, and nothing is written",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      made = cards!(user, athanor)
+      before = cards(made)
+      [first, _second] = made.ids
+      canvas!(ctx, user, athanor, "board", %{"data" => ["cards.changes"], "acts" => @all_acts})
+      view = shell!(conn)
+      main = canvas(view)
+      handshake!(view, main.id)
+      # `{"x":"…"}` is eight bytes besides its string: 4,097 in all.
+      past = %{"x" => String.duplicate("a", 4_089)}
+      assert byte_size(Jason.encode!(past)) == 4_097
+
+      # Fields the wire takes (`Prima.TinctureWire`) that the card grammar
+      # refuses.
+      for set <- [
+            %{"title" => "Ship\nit?"},
+            %{"text" => String.duplicate("é", 4_097)},
+            %{"params" => past}
           ] do
-        # The stream is read for the first entry, and cannot be.
-        assert send!(view, main.id, acts) ==
-                 %{"outcome" => "refused", "reason" => "unavailable", "at" => 0}
+        assert send!(view, main.id, [%{"card" => first, "act" => "change", "set" => set}]) ==
+                 refused(0),
+               inspect(Map.keys(set))
       end
 
       assert cards(made) == before
@@ -475,19 +509,18 @@ defmodule PrismWeb.ShellCardActsTest do
       @change change
       @reason reason
 
-      test "is answered #{reason} at the first entry, across a #{change} change, before its cards' stream is read, and nothing is written",
+      test "is answered #{reason} at the first entry, across a #{change} change, before its cards' stream is read, and nothing more is written",
            %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
         made = cards!(user, athanor)
-        before = cards(made)
         acts = [answer(made, hd(made.ids))]
         canvas!(ctx, user, athanor, @name, %{"data" => ["cards.changes"], "acts" => @all_acts})
         view = shell!(conn)
         main = canvas(view)
         handshake!(view, main.id)
 
-        # Standing, the send reaches the stream, which is not declared yet.
-        assert send!(view, main.id, acts) ==
-                 %{"outcome" => "refused", "reason" => "unavailable", "at" => 0}
+        # Standing, the send is written.
+        assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
+        before = cards(made)
 
         change!(person(user, athanor), @name, @change)
         assert %{state: :live} = canvas(view)
@@ -530,6 +563,177 @@ defmodule PrismWeb.ShellCardActsTest do
 
       assert assigns(view).requests == %{}
       assert cards(made) == before
+    end
+  end
+
+  describe "the one call, end to end" do
+    # Aqua's cards in `thread` under a turn of its own, which then ends.
+    defp aqua!(actor, thread, entries) do
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, thread.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      {:ok, results} = Arca.Cards.put(actor, turn.id, %{fence: turn.fence, cards: entries})
+
+      {:ok, _} =
+        Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1,
+          fence: turn.fence
+        })
+
+      results
+    end
+
+    defp rows(actor, thread), do: Arca.ThreadStorage.messages(actor, thread.id)
+
+    # A send naming a card the stream does not publish, or a stale press,
+    # is refused whole at that entry; a closed card's change as the
+    # operation refuses it.
+    test "five acts in one send are written, accepted and told by the stream, and reach Aqua as one message; a send it cannot hold is refused whole",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      # The turn the canvas's message opens stops before the test's paths go.
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      actor = Sanctum.Context.actor(person(user, athanor))
+      {:ok, daily} = Arca.Test.Days.thread(actor)
+      question = %{"asks" => "one", "choices" => ["Yes", "No"]}
+
+      [ask, gone, words, cleared, held, other, stale, closed, group, inside] =
+        aqua!(actor, daily, [
+          Map.put(question, "title", "Ship it?"),
+          %{"title" => "Old note"},
+          %{"title" => "Words"},
+          %{"title" => "Cleared", "text" => "something"},
+          %{"title" => "Held"},
+          Map.put(question, "title", "Tag it?"),
+          Map.put(question, "title", "Stale?"),
+          %{"title" => "Closed", "kind" => "task", "mark" => "done"},
+          %{"as" => "g", "title" => "Errands", "kind" => "group"},
+          %{"title" => "Hidden", "inside" => "g"}
+        ])
+
+      {:ok, _} =
+        Arca.TurnStorage.accept_message(actor, daily.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "hide", client_id: "c-g"},
+          card: %{"card" => group.id, "act" => "dismiss"}
+        })
+
+      # A card the stream publishes for another thread alone.
+      {:ok, %{workspace: there}} =
+        Arca.TurnStorage.open_workspace(actor, %{
+          daily_id: daily.id,
+          id: Prima.UUID7.generate_id("thread"),
+          title: "Elsewhere",
+          opened_from: "msg_ask",
+          opening: %{
+            id: Prima.UUID7.generate_id("msg"),
+            author: actor.user_id,
+            content: "Elsewhere",
+            payload: %{"ask" => "Elsewhere"}
+          },
+          pointer: %{author: "aqua", sent_by: "aqua", content: "Elsewhere", payload: %{}},
+          files: fn _thread, _message -> {:ok, []} end,
+          person_id: actor.user_id,
+          origin: :interactive
+        })
+
+      [%{id: elsewhere}] = aqua!(actor, there, [%{"title" => "There"}])
+
+      made = %{actor: actor, thread: daily, ids: []}
+      press = fn id, n -> Prima.Card.press(id, Prima.Card.question(card(made, id).card), n) end
+      stale_press = press.(stale.id, 0)
+      aqua!(actor, daily, [%{"card" => stale.key, "choices" => ["Now", "Later"]}])
+
+      canvas!(ctx, user, athanor, "board", %{"data" => ["cards.changes"], "acts" => @all_acts})
+      view = shell!(conn)
+      main = canvas(view)
+      handshake!(view, main.id)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
+      # A send on the daily binding lands on today's daily thread, whichever
+      # day's card it names.
+      {:ok, today} = Aqua.Day.current(person(user, athanor))
+      before = rows(actor, today)
+      fine = %{"card" => ask.id, "act" => "answer", "press" => press.(ask.id, 0)}
+
+      for {bad, at} <- [
+            {%{"card" => elsewhere, "act" => "dismiss"}, 1},
+            {%{"card" => inside.id, "act" => "dismiss"}, 1},
+            {%{"card" => ask.id, "act" => "answer", "press" => press.(other.id, 0)}, 1},
+            {%{"card" => stale.id, "act" => "answer", "press" => stale_press}, 1}
+          ] do
+        assert send!(view, main.id, [%{"card" => held.id, "act" => "dismiss"}, bad]) ==
+                 refused(at),
+               inspect(bad)
+      end
+
+      assert %{"outcome" => "refused", "at" => 0} =
+               send!(view, main.id, [
+                 %{"card" => closed.id, "act" => "change", "set" => %{"title" => "Open?"}}
+               ])
+
+      assert rows(actor, today) == before
+
+      params = %{"x" => String.duplicate("a", 4_088)}
+      assert byte_size(Jason.encode!(params)) == 4_096
+
+      acts = [
+        fine,
+        %{"card" => gone.id, "act" => "dismiss"},
+        %{"card" => words.id, "act" => "change", "set" => %{"text" => "one\ntwo\nthree"}},
+        %{"card" => cleared.id, "act" => "change", "set" => %{"text" => ""}},
+        %{"card" => held.id, "act" => "change", "set" => %{"params" => params}}
+      ]
+
+      assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
+
+      assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}
+      {:ok, items} = Cyfr.Providers.Cards.picture(person(user, athanor), "daily")
+      pictured = Map.new(items, &{&1.id, &1})
+
+      assert %{answer: %{"picked" => ["Yes"]}, waits: false} = pictured[ask.id]
+      refute Map.has_key?(pictured, gone.id)
+      assert %{text: "one\ntwo\nthree"} = pictured[words.id]
+      assert %{params: ^params} = pictured[held.id]
+      assert %{text: ""} = pictured[cleared.id]
+
+      # Once its rows are five seconds old, the thread takes one message
+      # from the canvas listing the five acts.
+      at = DateTime.add(DateTime.utc_now(), -5, :second)
+
+      Arca.Repo.update_all(
+        from(m in Arca.Schemas.Message,
+          where: m.thread_id == ^today.id and m.kind == "card",
+          where: m.sent_by == ^Prima.Author.system()
+        ),
+        set: [inserted_at: at]
+      )
+
+      # Two records: the opening of "Elsewhere" and the canvas's send.
+      assert {:ok, %{"applied" => 2}} =
+               Aqua.Crew.drain(Arca.Test.SuiteBoot.instance(), athanor.id)
+
+      assert [message] =
+               Enum.filter(
+                 rows(actor, today),
+                 &is_map(Arca.ThreadStorage.payload(&1)["card_send"])
+               )
+
+      told = Arca.ThreadStorage.payload(message)["card_send"]["acts"]
+      assert Enum.map(told, & &1["card"]) == Enum.map(acts, & &1["card"])
+
+      # What Aqua's turn reads of it: a line an act, under the canvas's
+      # heading, as the crew's case reads two in the model's request.
+      assert message.content == Aqua.Reader.canvas_sent(told)
+
+      for title <- ["Ship it?", "Old note", "Words", "Cleared", "Held"],
+          do: assert(message.content =~ "«#{title}»")
+
+      assert {:ok, %{agent: "aqua", thread_id: thread_id}} =
+               Aqua.Tape.turn(person(user, athanor), message.turn_id)
+
+      assert thread_id == today.id
     end
   end
 

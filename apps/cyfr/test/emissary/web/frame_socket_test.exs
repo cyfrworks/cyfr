@@ -1654,9 +1654,12 @@ defmodule Emissary.Web.FrameSocketTest do
   end
 
   # The catalog's canvas-readable streams that every frame opens with no
-  # subject of its own.
+  # subject of its own: a thread-bound one is refused to a frame bound to
+  # no thread, as these are.
   defp shaped_streams do
-    for %Prima.Provider.Stream{shape: %{}, filter: nil} = stream <- Sanctum.Catalog.streams(),
+    for %Prima.Provider.Stream{shape: %{}, filter: nil, bind: bind} = stream <-
+          Sanctum.Catalog.streams(),
+        bind != :thread,
         do: stream
   end
 
