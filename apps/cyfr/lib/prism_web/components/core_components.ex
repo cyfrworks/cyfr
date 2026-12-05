@@ -573,7 +573,10 @@ defmodule PrismWeb.CoreComponents do
       phx-key="Escape"
       tabindex="-1"
     >
-      <div class="fixed inset-y-0 left-0 right-[var(--aqua-pinned,0px)] bg-black/60" phx-click={@on_cancel} />
+      <div
+        class="fixed inset-y-0 left-0 right-[var(--aqua-pinned,0px)] bg-black/60"
+        phx-click={@on_cancel}
+      />
       <div class={[
         "relative z-10 w-full rounded-lg bg-gray-900 border border-gray-800 shadow-xl",
         @size == "wide" && "max-w-2xl max-h-[80vh] flex flex-col",
