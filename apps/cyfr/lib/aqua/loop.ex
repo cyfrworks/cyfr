@@ -108,6 +108,9 @@ defmodule Aqua.Loop do
   # each note this large at most.
   @flush_call Aqua.Loop.Policy.flush_call()
   @flush_note_max_bytes 64 * 1024
+  # The sentence a move of the screen is refused with (`may_announce/3`).
+  @moves_refused "ui.thread.show moves the screen only in a turn the person's own message " <>
+                   "opened, by its own call"
 
   defmodule State do
     @moduledoc false
@@ -1797,18 +1800,28 @@ defmodule Aqua.Loop do
     end
   end
 
-  defp execute(%State{} = state, _step, %Call{kind: :ui, args: args}) do
-    case Aqua.Intents.validate(args) do
-      {:ok, intent} ->
-        announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
-        {:ok, "done"}
-
-      {:error, message} ->
-        {:error, message}
+  defp execute(%State{} = state, step, %Call{kind: :ui, args: args}) do
+    with {:ok, intent} <- Aqua.Intents.validate(args),
+         :ok <- may_announce(state, step, intent) do
+      announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
+      {:ok, "done"}
     end
   end
 
   defp execute(%State{} = state, step, %Call{} = call), do: dispatch_call(state, step, call)
+
+  # Moving a screen is the person's to ask: a turn of Aqua's own that a
+  # person's message opened (`Aqua.Loop.Turn.again/1`) may, by its own
+  # call. A schedule's turn, a nudge's, a crew member's and a page's call
+  # may not, nor does a person's message joining a turn another source
+  # opened change whose turn it is.
+  defp may_announce(%State{turn: turn}, step, %{kind: "thread_show"}) do
+    if Turn.again(turn) == :message and step.purpose != "page",
+      do: :ok,
+      else: {:error, @moves_refused}
+  end
+
+  defp may_announce(_state, _step, _intent), do: :ok
 
   defp dispatch_call(%State{spec: spec} = state, step, %Call{} = call) do
     Binding.dispatch(call, %{

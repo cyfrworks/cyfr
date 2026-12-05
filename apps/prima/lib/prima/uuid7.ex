@@ -54,6 +54,9 @@ defmodule Prima.UUID7 do
   @version 7
   @variant 0b10
 
+  # What `generate/0` spells: lowercase hex, version 7, variant 1.
+  @uuid ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
+
   @doc """
   Generate a UUID v7 string.
 
@@ -130,6 +133,21 @@ defmodule Prima.UUID7 do
   def generate_id(prefix) when is_binary(prefix) do
     "#{prefix}_#{generate()}"
   end
+
+  @doc """
+  Whether `value` is an id `generate_id/1` mints with `prefix`: the
+  prefix, `_` and a UUID v7 spelt as `generate/0` spells it.
+  """
+  @spec id?(term(), String.t()) :: boolean()
+  def id?(value, prefix) when is_binary(value) and is_binary(prefix) do
+    head = prefix <> "_"
+    size = byte_size(head)
+
+    String.starts_with?(value, head) and
+      Regex.match?(@uuid, binary_part(value, size, byte_size(value) - size))
+  end
+
+  def id?(_value, prefix) when is_binary(prefix), do: false
 
   @doc """
   Generate a request ID (`req_<uuid7>`).

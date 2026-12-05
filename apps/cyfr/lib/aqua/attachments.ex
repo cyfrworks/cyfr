@@ -45,7 +45,6 @@ defmodule Aqua.Attachments do
   @max_file_bytes 20_000_000
   @name_max 120
   @unsent_ttl_ms 24 * 60 * 60 * 1000
-  @draft_id ~r/\Amsg_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
 
   @type file :: %{required(String.t()) => term()}
   @type ref :: %{required(String.t()) => term()}
@@ -289,7 +288,7 @@ defmodule Aqua.Attachments do
   defp own_draft(_ctx, _turn, _facts), do: {:error, :not_a_draft}
 
   defp draft_id(id),
-    do: if(Regex.match?(@draft_id, id), do: :ok, else: {:error, :not_a_draft})
+    do: if(Prima.UUID7.id?(id, "msg"), do: :ok, else: {:error, :not_a_draft})
 
   # The facts beside a draft's file, as `draft/4` wrote them.
   defp facts(actor, thread_id, id) do
