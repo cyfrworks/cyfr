@@ -398,9 +398,13 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # The steps of the workspace thread shown, while its steps tab is open;
-  # a read that fails keeps what was shown.
-  defp read_steps(%{assigns: %{tab: "steps", thread: %{kind: "workspace", id: id}}} = socket) do
+  # The steps of the workspace thread shown, while the panel is open on
+  # its steps tab; a closed panel reads none, and opens on the thread's
+  # posts, its steps read again when the tab is pressed. A read that fails
+  # keeps what was shown.
+  defp read_steps(
+         %{assigns: %{open: true, tab: "steps", thread: %{kind: "workspace", id: id}}} = socket
+       ) do
     case Aqua.steps(socket.assigns.context, id) do
       {:ok, steps} -> assign(socket, :steps, steps)
       {:error, _unread} -> socket

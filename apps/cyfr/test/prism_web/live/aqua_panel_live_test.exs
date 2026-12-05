@@ -913,6 +913,43 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a closed panel reads no steps, and opened again it reads them fresh on the steps tab",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Moon chart")
+    turn = work_turn!(me, work)
+    [wrote] = steps!(me, turn, [%{tool: "files", action: "write"}])
+
+    {panel, _html} = open_panel(desktop!(conn))
+    show!(panel, work.id)
+    panel |> element("#aqua-panel-tab-steps") |> render_click()
+    assert has_element?(panel, "#aqua-panel-step-#{wrote}")
+    panel |> element("#aqua-panel-close") |> render_click()
+    shown = :sys.get_state(panel.pid).socket.assigns.steps
+
+    # A step written and told while the panel is closed is not read: the
+    # broadcast reaches the panel before the render that follows it.
+    [edited] = steps!(me, turn, [%{tool: "files", action: "edit", seq: 2}])
+    actor = Sanctum.Context.actor(me)
+
+    :ok =
+      Cyfr.Bus.broadcast(actor, Cyfr.Bus.thread(actor, work.id), %Cyfr.Bus.ThreadEvent{
+        kind: :tool_activity,
+        athanor_id: me.athanor_id,
+        thread_id: work.id
+      })
+
+    _ = render(panel)
+    assert :sys.get_state(panel.pid).socket.assigns.steps == shown
+
+    panel |> element("#aqua-panel-button") |> render_click()
+    refute has_element?(panel, "#aqua-panel-steps")
+    panel |> element("#aqua-panel-tab-steps") |> render_click()
+    assert has_element?(panel, "#aqua-panel-step-#{wrote}")
+    assert has_element?(panel, "#aqua-panel-step-#{edited}")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the panel keeps one Aqua says needs the person listed as waiting on them, and one stopped or in error once it is read",
        %{conn: conn, me: me} do
     me = %{me | origin: :interactive}

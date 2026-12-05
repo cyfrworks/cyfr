@@ -393,7 +393,14 @@ defmodule Cyfr.Bus do
       match: {:prefix, "thread:"},
       template: "tenant:<athanor_id>:thread:<thread_id>",
       producers: ["Aqua.Tape"],
-      consumers: ["Aqua.Runner", "PrismWeb.ThreadPaneLive"],
+      # The panel reads a workspace thread's steps on it, and the shell's
+      # browser view the thread's browser.
+      consumers: [
+        "Aqua.Runner",
+        "PrismWeb.ThreadPaneLive",
+        "PrismWeb.AquaPanelLive",
+        "PrismWeb.ShellLive.BrowserLive"
+      ],
       reason: "one thread's committed rows and its runner's live state"
     },
     %{

@@ -187,10 +187,9 @@ function Heading({ state, now }: { state: State; now: Date }) {
 function Thread({ state }: { state: State }) {
   const view = board(state);
   const refusal = state.refusals[CARDS];
-  const open = view.open.length + view.openMore;
   return (
     <>
-      <Section widget="cards" fixed state={state} count={`${open} open`} refusal={refusal} streams={[CARDS]}>
+      <Section widget="cards" fixed state={state} count={`${view.openCount} open`} refusal={refusal} streams={[CARDS]}>
         {view.open.length === 0 && view.closed.length === 0 ? (
           <p className="empty">No cards yet. Aqua writes them here as you talk.</p>
         ) : (

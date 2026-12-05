@@ -1351,6 +1351,18 @@ describe("the thread's cards", () => {
     assert.equal(habit.mark, "Open")
   })
 
+  test("the Cards heading counts the open cards as the stream does: a group and each card inside it, and those not sent", () => {
+    const own = board(pictured(workspace))
+    // The group "Ship the site" and its open task are two; the closed task is none.
+    const openItems = workspace.picture.filter((item) => item.kind === "card" && item.stands === "open")
+    assert.equal(own.openCount, openItems.length)
+    assert.equal(own.openCount, 6)
+    assert.ok(own.open.length < own.openCount)
+    const day = board(pictured(daily))
+    assert.equal(day.openCount, daily.picture.filter((item) => item.kind === "card" && item.stands === "open").length + 30)
+    assert.match(page(), /count=\{`\$\{view\.openCount\} open`\}/)
+  })
+
   test("who is at work shows on a workspace thread's canvas and on each workspace thread's summary on the daily thread's", () => {
     const own = board(pictured(workspace))
     assert.equal(atWork(own.atWork), "Ada at work")

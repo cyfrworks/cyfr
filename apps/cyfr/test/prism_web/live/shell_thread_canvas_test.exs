@@ -479,8 +479,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   defp binding(view, %{credential_id: id}),
     do: TinctureAuth.frame_binding(assigns(view).context, id)
 
-  defp frame_credentials, do: Arca.Repo.all(Arca.Schemas.FrameCredential)
-
   defp credential(%{id: frame_id}),
     do: Arca.Repo.one(from(f in Arca.Schemas.FrameCredential, where: f.frame_id == ^frame_id))
 
@@ -997,18 +995,19 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       view = shell!(conn)
       refute has_element?(view, window)
       refute find_live_child(view, "shell-browser-" <> moon.id)
+      held_before = for frame <- Frames.list(frames(view)), do: frame.id
 
       show!(view, moon.id)
       assert has_element?(view, window)
       assert find_live_child(view, "shell-browser-" <> moon.id)
 
-      # Each credential minted is a frame's the shell holds: the browser
-      # view is no frame.
+      # Each credential on the thread is a frame's the move added to
+      # this shell: the browser view is no frame.
       held = for frame <- Frames.list(frames(view)), do: frame.id
       refute Enum.any?(Frames.list(frames(view)), &match?({:app, _, "browser"}, &1.key))
+      minted = for row <- credentials_of(moon.id), do: row.frame_id
 
-      assert Enum.sort(for row <- frame_credentials(), do: row.frame_id) ==
-               Enum.sort(held)
+      assert Enum.sort(minted) == Enum.sort(held -- held_before)
 
       moved = %{"x" => 700, "y" => 800, "w" => 3000, "h" => 4000}
       render_hook(view, "frame_move", %{"frame" => "browser", "geometry" => moved})

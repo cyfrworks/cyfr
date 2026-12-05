@@ -642,6 +642,9 @@ export interface Board {
   // On the daily thread, each workspace thread, those that need the
   // person first, as the stream sends them.
   threads: Summary[];
+  // The thread's open cards, as the stream counts them: each card once,
+  // a group and each card inside it alike, those sent and `open_more`.
+  openCount: number;
   // How many the stream did not send: open cards, closed ones, jobs that
   // name no card and workspace threads.
   openMore: number;
@@ -722,6 +725,7 @@ export function board(state: State): Board {
         atWork: Array.isArray(item.at_work) ? item.at_work.map(text).filter(Boolean) : [],
       }))
       .sort((a, b) => Number(b.waits) - Number(a.waits)),
+    openCount: cards.filter((card) => card.stands === "open").length + number(own.open_more),
     openMore: number(own.open_more),
     closedMore: number(own.closed_more),
     jobsMore: number(own.jobs_more),
