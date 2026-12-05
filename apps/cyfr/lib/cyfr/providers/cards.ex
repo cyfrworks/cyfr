@@ -626,7 +626,7 @@ defmodule Cyfr.Providers.Cards do
   # The workspace threads not archived, those that need the person first,
   # then the newest activity, each as its summary.
   defp summaries(actor) do
-    case Threads.list(actor, kind: "workspace", archived: false, limit: 100_000) do
+    case Threads.list(actor, kind: "workspace", archived: false, limit: :none) do
       rows when is_list(rows) ->
         rows
         |> Enum.sort_by(
