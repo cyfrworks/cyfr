@@ -162,7 +162,7 @@ FIXTURES = {
     "echo": memory.ECHO,
     "stub": os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "step_stub", "step_stub.wasm"),
     "probe": memory.PROBE,
-    "web": os.path.join(ROOT, "seed", "entries", "local", "r", "http", "2.0.1", "reagent.wasm"),
+    "web": os.path.join(ROOT, "seed", "entries", "local", "r", "http", "2.0.2", "reagent.wasm"),
 }
 REFS = {
     "spin": "r:local.spin:0.1.0",

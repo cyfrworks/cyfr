@@ -19,7 +19,7 @@ defmodule Aqua.ModelCapabilitiesTest do
 
   alias Aqua.Models
 
-  @ref "r:local.openai:2.0.0"
+  @ref "r:local.openai:2.0.1"
   @describe Aqua.ModelChat.functions().describe
 
   setup do
@@ -256,8 +256,8 @@ defmodule Aqua.ModelCapabilitiesTest do
 
     # So is no binding at all, and another release of the brain.
     assert {:ok, _} = Models.capabilities(ctx, @ref, "m", nil, run: run)
-    # openai 2.0.1 is deliberately unshipped: only its cache key is read.
-    assert {:ok, _} = Models.capabilities(ctx, "r:local.openai:2.0.1", "m", nil, run: run)
+    # openai 2.0.2 is deliberately unshipped: only its cache key is read.
+    assert {:ok, _} = Models.capabilities(ctx, "r:local.openai:2.0.2", "m", nil, run: run)
     assert runs.() == 4
 
     # And another athanor never reads this one's entry.
