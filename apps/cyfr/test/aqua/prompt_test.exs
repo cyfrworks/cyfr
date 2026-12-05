@@ -577,6 +577,12 @@ defmodule Aqua.PromptTest do
       "- Write `params` only as that manifest lays them out, whole, and none while " <>
         "`card.read` names no version.\n"
     ]
+    @other_thread "- `card.read` reads the cards of the thread named in `thread`, else your " <>
+                    "own: your own thread's id always, and from a daily thread a workspace " <>
+                    "thread's id; naming another from a workspace thread is refused. A `next` " <>
+                    "continues only the list it came from: pass it as `cursor` with the same " <>
+                    "`thread` and the same `closed`, since anything else is refused or reads " <>
+                    "another thread. You write cards only in your own thread.\n"
     @canvas_message "A message from a canvas says what a canvas did to cards on the person's " <>
                       "screen: the person did not type it."
 
@@ -631,6 +637,7 @@ defmodule Aqua.PromptTest do
                    "answer, or else ask the person with a card, your recommendation in its words."
 
         for rule <- @two_rules, do: assert(cards =~ rule)
+        assert cards =~ @other_thread
         assert String.ends_with?(cards, @canvas_message)
         refute composed.text =~ "## Plans"
         refute composed.text =~ "plans/"
