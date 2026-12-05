@@ -125,26 +125,22 @@ defmodule Aqua.Providers.Card do
              description: "how its work stands"
            ),
            Arg.new("asks", :string,
-             nullable: true,
-             enum: ~w(one many words),
+             enum: Prima.Card.asks(),
              description:
-               "what the card asks the person: one choice, many choices or their words; null asks nothing"
+               "what the card asks the person: one choice, many choices or their words; none asks nothing; words or none clears the choices"
            ),
            Arg.new("choices", {:array, Arg.new(nil, :string)},
-             nullable: true,
              description: "the choices of a card that asks one or many"
            ),
            Arg.new("inside", :string,
-             nullable: true,
-             description: "the key or as name of the card this one sits in; null takes it out"
+             description: "the key or as name of the card this one sits in; \"\" takes it out"
            ),
            Arg.new("after", {:array, Arg.new(nil, :string)},
              description: "the keys or as names of the cards this one comes after; [] clears it"
            ),
            Arg.new("params", :json,
-             nullable: true,
              description:
-               "what the thread's canvas reads of the card beyond its fields, laid out as that canvas's manifest says; set whole, null clears it"
+               "what the thread's canvas reads of the card beyond its fields, laid out as that canvas's manifest says; set whole, {} clears it"
            )
          ]}
       )
@@ -179,9 +175,10 @@ defmodule Aqua.Providers.Card do
               [
                 Arg.new("title", :string),
                 Arg.new("text", :string),
-                Arg.new("params", :json, nullable: true)
+                Arg.new("params", :json)
               ]},
-             description: "change: the card's new title, text or params, each whole"
+             description:
+               "change: the card's new title, text or params, each whole; {} clears the params"
            )
          ]}
       )
@@ -845,7 +842,6 @@ defmodule Aqua.Providers.Card do
 
   defp field_refusal(field, :required), do: "A new card needs its #{field}"
   defp field_refusal(field, :unknown), do: "#{field} is no field this act sets"
-  defp field_refusal(field, :not_clearable), do: "A card's #{field} is never cleared"
   defp field_refusal(field, :empty), do: "The card's #{field} is empty"
   defp field_refusal(field, :too_long), do: "The card's #{field} is past its bound"
   defp field_refusal(field, :not_one_line), do: "The card's #{field} is one line"
@@ -854,6 +850,9 @@ defmodule Aqua.Providers.Card do
 
   defp field_refusal(field, :disagrees_with_asks),
     do: "The card's #{field} disagree with what it asks"
+
+  defp field_refusal("params", :invalid),
+    do: "The card's params is not valid; an empty object, {}, clears them"
 
   defp field_refusal(field, :not_found), do: "#{field} names no card of this thread"
   defp field_refusal(field, :loop), do: "#{field} would set a card inside or after itself"

@@ -142,13 +142,13 @@ defmodule Prima.CardTest do
       assert fold!(Enum.reverse(rows)) == card
     end
 
-    test "a field set to null is cleared, and asks cleared takes choices with it" do
+    test "a field set to its clearing value is cleared, and asks none takes choices with it" do
       rows = [
         first(
           "c1",
           Map.merge(@question, %{"inside" => "g1", "params" => %{"a" => 1}, "text" => "why"})
         ),
-        put("r2", "c1", 2, %{"asks" => nil, "inside" => nil, "params" => nil, "text" => ""})
+        put("r2", "c1", 2, %{"asks" => "none", "inside" => "", "params" => %{}, "text" => ""})
       ]
 
       card = fold!(rows)
@@ -157,14 +157,18 @@ defmodule Prima.CardTest do
       refute card.waits
     end
 
-    test "a question of choices becomes one asked in words only with its choices cleared beside it" do
+    test "a question of choices becomes one asked in words, its choices cleared with it" do
       card = fold!([first("c1", @question)])
 
-      assert {:error, {"choices", :disagrees_with_asks}} =
-               Card.check_put(%{"asks" => "words"}, card)
+      assert {:ok, _} = Card.check_put(%{"asks" => "words"}, card)
 
-      assert {:ok, _} = Card.check_put(%{"asks" => "words", "choices" => nil}, card)
-      assert {:error, {"choices", :not_clearable}} = Card.check_put(%{"choices" => nil}, card)
+      words = fold!([first("c1", @question), put("r2", "c1", 2, %{"asks" => "words"})])
+      assert words.fields["asks"] == "words"
+      refute Map.has_key?(words.fields, "choices")
+      assert words.waits
+
+      assert {:error, {"choices", :disagrees_with_asks}} =
+               Card.check_put(%{"asks" => "none", "choices" => ["a"]}, card)
 
       assert {:error, {"choices", :required}} =
                Card.check_put(%{"title" => "Q", "asks" => "many"}, nil)
@@ -341,7 +345,7 @@ defmodule Prima.CardTest do
       end
 
       assert {:error, {nil, :nothing_set}} = Card.check_set(%{}, :person)
-      assert {:ok, _} = Card.check_set(%{"title" => "t", "text" => "", "params" => nil}, :person)
+      assert {:ok, _} = Card.check_set(%{"title" => "t", "text" => "", "params" => %{}}, :person)
     end
   end
 
@@ -400,7 +404,7 @@ defmodule Prima.CardTest do
   end
 
   describe "params, whole" do
-    test "params of an empty list or an empty string are values, and only null clears them" do
+    test "params of an empty list or an empty string are values, and only the empty object clears them" do
       for empty <- [[], ""] do
         assert fold!([first("c1", %{"title" => "t", "params" => empty})]).fields["params"] ==
                  empty
@@ -417,7 +421,7 @@ defmodule Prima.CardTest do
       end
     end
 
-    test "a row that sets params replaces it, and null clears it" do
+    test "a row that sets params replaces it, and the empty object clears it" do
       rows = [
         first("c1", %{"title" => "t", "params" => %{"a" => 1}}),
         put("r2", "c1", 2, %{"params" => %{"b" => 2}})
@@ -425,7 +429,7 @@ defmodule Prima.CardTest do
 
       assert fold!(rows).fields["params"] == %{"b" => 2}
 
-      assert fold!(rows ++ [put("r3", "c1", 3, %{"params" => nil})]).fields
+      assert fold!(rows ++ [put("r3", "c1", 3, %{"params" => %{}})]).fields
              |> Map.has_key?("params") == false
     end
 
@@ -458,7 +462,7 @@ defmodule Prima.CardTest do
 
     test "with the middle row of three removed, the card holds the newest remaining row's value as it wrote it" do
       monday = first("c1", %{"title" => "t", "params" => %{"column" => "todo", "n" => 1.5}})
-      tuesday = put("r2", "c1", 2, %{"params" => nil})
+      tuesday = put("r2", "c1", 2, %{"params" => %{}})
       wednesday = person("r3", "c1", 3, change(%{"params" => [%{"column" => "done"}, nil]}))
 
       assert fold!([monday, tuesday]).fields |> Map.has_key?("params") == false
@@ -533,7 +537,7 @@ defmodule Prima.CardTest do
       assert Card.visible_and_waiting?(cards["q"])
 
       # The card moved out of the group.
-      cards = fold_set!([group, question, dismissal, put("q2", "q", 2, %{"inside" => nil})])
+      cards = fold_set!([group, question, dismissal, put("q2", "q", 2, %{"inside" => ""})])
       refute cards["q"].hidden
       assert Card.visible_and_waiting?(cards["q"])
 
@@ -625,14 +629,14 @@ defmodule Prima.CardTest do
         {%{"title" => String.duplicate("é", 121)}, {"title", :too_long}},
         {%{"title" => ""}, {"title", :empty}},
         {%{"title" => "two\nlines"}, {"title", :not_one_line}},
-        {%{"title" => nil}, {"title", :not_clearable}},
+        {%{"title" => nil}, {"title", :invalid}},
         {%{"text" => String.duplicate("é", 4097)}, {"text", :too_long}},
-        {%{"text" => nil}, {"text", :not_clearable}},
+        {%{"text" => nil}, {"text", :invalid}},
         {%{"kind" => String.duplicate("a", 33)}, {"kind", :too_long}},
         {%{"kind" => "Task"}, {"kind", :invalid}},
         {%{"kind" => ""}, {"kind", :empty}},
         {%{"mark" => "closed"}, {"mark", :invalid}},
-        {%{"mark" => nil}, {"mark", :not_clearable}},
+        {%{"mark" => nil}, {"mark", :invalid}},
         {%{"asks" => "two"}, {"asks", :invalid}},
         {%{"choices" => Enum.map(1..9, &"choice #{&1}"), "asks" => "many"},
          {"choices", :too_many}},
@@ -641,8 +645,10 @@ defmodule Prima.CardTest do
         {%{"choices" => [], "asks" => "one"}, {"choices", :empty}},
         {%{"choices" => ["a"], "asks" => "words"}, {"choices", :disagrees_with_asks}},
         {%{"after" => Enum.map(1..17, &"id-#{&1}")}, {"after", :too_many}},
-        {%{"after" => nil}, {"after", :not_clearable}},
-        {%{"inside" => ""}, {"inside", :invalid}},
+        {%{"after" => nil}, {"after", :invalid}},
+        {%{"asks" => nil}, {"asks", :invalid}},
+        {%{"inside" => nil}, {"inside", :invalid}},
+        {%{"params" => nil}, {"params", :invalid}},
         {%{"params" => {:tuple}}, {"params", :invalid}},
         {%{"colour" => "red"}, {"colour", :unknown}}
       ]

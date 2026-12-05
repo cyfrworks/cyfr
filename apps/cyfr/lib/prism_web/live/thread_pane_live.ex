@@ -3567,12 +3567,13 @@ defmodule PrismWeb.ThreadPaneLive do
   # size when it was.
   defp set_shown(set) when is_map(set) do
     for field <- ~w(title text params), Map.has_key?(set, field) do
+      set_to = set[field]
+
       value =
-        case {field, set[field]} do
-          {"params", nil} -> "cleared"
-          {"params", params} -> PrismWeb.DisplayHelpers.format_json(Jason.encode!(params))
-          {"text", ""} -> "cleared"
-          {_field, words} -> to_string(words)
+        cond do
+          Prima.Card.cleared?(field, set_to) -> "cleared"
+          field == "params" -> PrismWeb.DisplayHelpers.format_json(Jason.encode!(set_to))
+          true -> to_string(set_to)
         end
 
       if byte_size(value) > @cut,

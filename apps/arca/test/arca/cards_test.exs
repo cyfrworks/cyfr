@@ -761,7 +761,7 @@ defmodule Arca.CardsTest do
       [%{id: id, key: key}] =
         aqua!(actor, monday, [%{"title" => "Map", "params" => %{"a" => big}}])
 
-      aqua!(actor, tuesday, [%{"card" => on_day(key, monday), "params" => nil}])
+      aqua!(actor, tuesday, [%{"card" => on_day(key, monday), "params" => %{}}])
       aqua!(actor, wednesday, [%{"card" => on_day(key, monday), "params" => %{"b" => big}}])
 
       {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
@@ -839,7 +839,7 @@ defmodule Arca.CardsTest do
       wednesday = day!(actor)
       {:ok, _} = act(actor, wednesday, %{"card" => group, "act" => "dismiss"})
       assert %{status: nil} = first(q)
-      [_] = aqua!(actor, wednesday, [%{"card" => on_day(q_key, monday), "inside" => nil}])
+      [_] = aqua!(actor, wednesday, [%{"card" => on_day(q_key, monday), "inside" => ""}])
       assert %{hidden: false} = card(actor, monday, q)
       assert %{status: "pending"} = first(q)
     end
@@ -858,7 +858,7 @@ defmodule Arca.CardsTest do
       {:ok, _} = act(actor, day, %{"card" => group, "act" => "dismiss"})
       assert %{status: nil} = first(q)
 
-      [_] = aqua!(actor, day, [%{"card" => p_key, "inside" => nil}])
+      [_] = aqua!(actor, day, [%{"card" => p_key, "inside" => ""}])
       assert %{hidden: false, waits: true} = card(actor, day, q)
       assert %{status: "pending"} = first(q)
     end
@@ -1043,7 +1043,7 @@ defmodule Arca.CardsTest do
           %{"title" => "C", "inside" => "a"}
         ])
 
-      [_] = aqua!(actor, tuesday, [%{"card" => on_day(a_key, monday), "inside" => nil}])
+      [_] = aqua!(actor, tuesday, [%{"card" => on_day(a_key, monday), "inside" => ""}])
 
       [_] =
         aqua!(actor, wednesday, [
