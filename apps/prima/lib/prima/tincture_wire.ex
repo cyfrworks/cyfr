@@ -172,8 +172,9 @@ defmodule Prima.TinctureWire do
     * `key` — the person pressed Ctrl+Alt with the left or the right
       arrow inside the frame: `args.direction`, `previous` or `next`,
       and nothing else. The SDK sends it itself on
-      that key press, in every frame, and the shell moves to the previous
-      or the next thread, as the same keys do on its own page;
+      that key press, in every frame, and the shell's page acts as the same
+      keys pressed on it do: with a tincture active it tiles it to that
+      side, and otherwise moves to the previous or the next thread;
     * `ready`, `close` — no arguments.
 
   No verb places, sizes or raises a frame: which frame is shown is the

@@ -1141,7 +1141,54 @@ defmodule PrismWeb.ShellCanvasTest do
 
       assert %{state: :live, reference: %{version: "1.0.0"}} = canvas(view)
       refute has_element?(view, "[data-canvas-trial]")
-      assert render(view) =~ "markets 1.1.0 did not start; showing 1.0.0"
+      assert render(view) =~ "markets 1.1.0 did not start; showing markets 1.0.0"
+    end
+
+    test "a trial that does not start, with the working version refused for its grant, says the trial did not start and what is asked, never that the working version shows",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets", "1.0.0")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      canvas!(ctx, "markets", "1.1.0")
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      assert %{reference: %{version: "1.1.0"}} = trial = validation(view)
+
+      # The grant is taken back while the trial runs: the working version
+      # is refused for it as it opens.
+      owner_head!(ctx, :needs_consent)
+      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
+
+      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
+               canvas(view)
+
+      assert render(view) =~ ~s(data-kind="grant")
+      html = render(view)
+
+      assert html =~
+               "markets 1.1.0 did not start. markets 1.0.0 asks for what you have not granted it yet."
+
+      refute html =~ "did not start; showing"
+    end
+
+    test "a trial that does not start with no working version falls back: its words name the trial alone, and the line says what shows",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      shipped = seeded!(ctx)
+      canvas!(ctx, "markets", "1.1.0")
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      assert %{reference: %{version: "1.1.0"}} = trial = validation(view)
+
+      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
+
+      assert %{reason: :not_validated} = fallback(view)
+      assert %{reference: %{name: "canvas", version: ^shipped}, state: :live} = canvas(view)
+
+      html = render(view)
+      assert html =~ "markets 1.1.0 did not start."
+      refute html =~ "did not start; showing"
+      refute html =~ "canvas 1.1.0"
+
+      assert notice_text(view) =~ "new version could not be used. Showing the standard one."
     end
 
     test "a press the bridge dropped as too soon is said, for the person to press again",
@@ -1592,41 +1639,6 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "switch_canvas", %{"canvas" => "elsewhere"})
       render_hook(view, "switch_canvas", %{"direction" => "sideways"})
       assert Frames.visible_canvas(frames(view)) == "daily"
-    end
-
-    test "the thread keys pressed in a canvas or an app move as the chord does, only for an input of the person's",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      tincture!(ctx, "app-dash")
-
-      work =
-        two_canvases!(ctx, user, athanor, %{
-          "desk" => posture([app("t:local.app-dash", "window")])
-        })
-
-      view = shell!(conn)
-      main = canvas(view)
-      app = Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
-
-      key = fn frame, direction ->
-        Prima.TinctureWire.shell_message(:key, frame, %{"direction" => direction})
-      end
-
-      # With no input of the person's, nothing moves.
-      render_hook(view, "frame_verb", %{"frame" => main.id, "message" => key.(main.id, "next")})
-      assert Frames.visible_canvas(frames(view)) == "daily"
-
-      canvas_verb!(view, main.id, :key, %{"direction" => "next"})
-      assert Frames.visible_canvas(frames(view)) == work
-
-      canvas_verb!(view, canvas(view, work).id, :key, %{"direction" => "previous"})
-      assert Frames.visible_canvas(frames(view)) == "daily"
-
-      # From an app alike.
-      render_hook(view, "frame_verb", %{"frame" => app.id, "message" => key.(app.id, "next")})
-      assert Frames.visible_canvas(frames(view)) == "daily"
-
-      canvas_verb!(view, app.id, :key, %{"direction" => "next"})
-      assert Frames.visible_canvas(frames(view)) == work
     end
 
     test "a hidden canvas reads and acts on nothing; shown again, it reads its streams once more, once",
@@ -2357,6 +2369,42 @@ defmodule PrismWeb.ShellCanvasTest do
                Map.to_list(assigns(view).grant_prompts)
 
       assert render(view) =~ ~s(data-kind="grant")
+    end
+
+    test "See what it asks offers the grant of the version whose refusal shows, never a newer one decided again; pressed again while that sheet is open, it opens nothing new",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets", "1.0.0")
+      canvas!(ctx, "markets", "1.0.1")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      owner_head!(ctx, :needs_consent)
+      layout!(user, athanor, "t:local.markets")
+
+      view = shell!(conn)
+
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
+               Map.to_list(assigns(view).grant_prompts)
+
+      # Dismissed, the working version's refusal shows.
+      dismiss!(view)
+
+      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
+               refused = canvas(view)
+
+      assert assigns(view).grant_prompts == %{}
+
+      view |> element("button", "See what it asks") |> render_click()
+
+      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
+               Map.to_list(assigns(view).grant_prompts)
+
+      assert render(view) =~ ~s(data-kind="grant")
+      assert canvas(view) == refused
+      assert validation(view) == nil
+
+      render_hook(view, "grant_again", %{"frame" => refused.id})
+
+      assert [{^prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
+               Map.to_list(assigns(view).grant_prompts)
     end
 
     test "dismissing a validation's grant prompt when the working version's grant also waits shows the refusal, with no second prompt; a switch back decides it again",
@@ -3570,11 +3618,17 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(shipped.id).state == "active"
       assert Map.has_key?(assigns(view).renewals, shipped.id)
 
+      assert notice_text(view) =~ "Your canvas stopped. Showing the standard one."
+
       render_hook(view, "frame_gone", %{"frame" => shipped.id})
 
       assert assigns(view).fallbacks == kept
       assert app_frame(view, "app-dash") == dash
       assert has_element?(view, "#system-layer-desktop-notice")
+
+      # Its line no longer says the standard canvas shows.
+      assert notice_text(view) =~ "Your canvas stopped. The standard one cannot be opened."
+      refute notice_text(view) =~ "Showing"
       assert row(shipped.id).state == "revoked"
       refute Map.has_key?(assigns(view).renewals, shipped.id)
       assert {:error, _} = verify(bearer)

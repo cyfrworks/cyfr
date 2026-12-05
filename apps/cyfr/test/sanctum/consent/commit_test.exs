@@ -1161,6 +1161,41 @@ defmodule Sanctum.Consent.CommitTest do
       assert is_binary(token)
     end
 
+    test "a canvas is offered no credential slot, and a binding for it is refused at the commit",
+         %{ctx: ctx} do
+      ref = canvas!(ctx, "commit-canvas-vault")
+      entry = entry!(ctx)
+      binding = %{"need" => "@ingress", "entry_id" => entry.id}
+      {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+
+      assert plan.needs == []
+
+      # The profile flow, as a caller sends it: the commit the sheet would
+      # send, with a disclosed entry bound to the ingress slot.
+      {:ok, preview} = Commit.preview(ctx, %{ref: ref})
+
+      assert {:error, refusal} =
+               Profile.handle(ctx, %{
+                 "action" => "commit",
+                 "decisions" => %{"ref" => ref, "bindings" => [binding]},
+                 "plan_token" => plan.plan_token,
+                 "proof" => preview.proof,
+                 "commit_digest" => preview.commit_digest,
+                 "expected_consent_revision" => plan.expected_consent_revision
+               })
+
+      assert refusal =~ "unknown_need"
+
+      assert {:error, {:unknown_need, "@ingress"}} =
+               Commit.preview(ctx, %{
+                 ref: ref,
+                 bindings: [%{need: "@ingress", entry_id: entry.id}]
+               })
+
+      # Nothing was committed.
+      assert {:ok, []} = Arca.ConsentStorage.profile_entries(Sanctum.Context.actor(ctx), ref)
+    end
+
     test "a public profile is never staged for a tincture whose declaration today's rules refuse",
          %{ctx: ctx} do
       sentence =

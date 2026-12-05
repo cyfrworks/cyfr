@@ -331,7 +331,7 @@ defmodule Prism.CanvasValidationTest do
       assert has_element?(
                view,
                "#system-layer-desktop-notice",
-               "Your canvas's new version did not start."
+               "Your canvas's new version could not be used."
              )
 
       assert has_element?(view, ~s(#system-layer-desktop-notice button[phx-value-offer="retry"]))

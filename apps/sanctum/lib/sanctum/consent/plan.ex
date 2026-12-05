@@ -307,7 +307,7 @@ defmodule Sanctum.Consent.Plan do
         {ctx, sources,
          %{
            source_ref: source_ref,
-           declared: Prima.Manifest.Needs.from_manifest(manifest),
+           declared: Prima.Manifest.Needs.offered(manifest),
            rows: closure_rows
          }}
 
@@ -538,11 +538,11 @@ defmodule Sanctum.Consent.Plan do
   # need's reason, never the developer's key names — each with what can
   # meet it and what the plan suggests (`need_choice/2`). A manifest with
   # no needs block keeps the single ingress slot, which the reagent
-  # reads itself.
+  # reads itself; a canvas is offered none (`Prima.Manifest.Needs.offered/1`).
   defp need_rows(ctx, sources, {entry, manifest}) do
     newer = fn -> newer_shipped(ctx, entry) end
 
-    case Prima.Manifest.Needs.from_manifest(manifest) do
+    case Prima.Manifest.Needs.offered(manifest) do
       nil ->
         [
           %{

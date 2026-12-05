@@ -787,8 +787,12 @@ defmodule PrismWeb.ShellPromptsTest do
 
       view |> element("button", "See what it asks") |> render_click()
 
-      assert map_size(assigns(view).grant_prompts) == 1
+      assert [{prompt, _frame}] = Map.to_list(assigns(view).grant_prompts)
       assert render(view) =~ ~s(data-kind="grant")
+
+      # Pressed again for the same frame while its sheet is open: nothing new.
+      render_hook(view, "grant_again", %{"frame" => full(view, "blocked-dash").id})
+      assert [{^prompt, _frame}] = Map.to_list(assigns(view).grant_prompts)
     end
   end
 

@@ -2090,16 +2090,19 @@ defmodule Cyfr.DocsDriftTest do
       "| `cyfr.#{name}(#{args})` | the stream connection, `GET #{Prima.TinctureWire.socket_path()}` |"
 
     # Every frame's verbs; a canvas's own are the guide's canvas section's.
-    # `key` is no call: the SDK sends it itself on the person's key press.
+    # `key` is no call: the SDK sends it itself on the person's key press,
+    # and its row names the press.
     verbs =
-      for verb <- Prima.TinctureWire.verbs() -- [:key | Prima.TinctureWire.canvas_verbs()],
-          do:
-            "| `cyfr.#{verb}(#{Map.get(@sdk_verb_args, verb, "")})` | the shell's port, `#{verb}` |"
+      for verb <- Prima.TinctureWire.verbs() -- Prima.TinctureWire.canvas_verbs() do
+        call =
+          if verb == :key,
+            do: "Ctrl+Alt with the left or the right arrow, pressed in the frame",
+            else: "`cyfr.#{verb}(#{Map.get(@sdk_verb_args, verb, "")})`"
 
-    key =
-      "| Ctrl+Alt with the left or the right arrow, pressed in the frame | the shell's port, `key` |"
+        "| #{call} | the shell's port, `#{verb}` |"
+      end
 
-    ["| Call | Carried by |", "|---|---|" | requests ++ [stream] ++ verbs ++ [key]]
+    ["| Call | Carried by |", "|---|---|" | requests ++ [stream] ++ verbs]
   end
 
   # A canvas's own calls, and what `installed` carries of each tincture;

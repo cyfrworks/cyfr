@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, test} from "node:test"
 
 import Canvas from "../../js/canvas/index.js"
-import {windowChord} from "../../js/canvas/signals.js"
+import {FRAME_KEY_EVENT, windowChord} from "../../js/canvas/signals.js"
 
 const WIN = "frm_window00001"
 const OTHER = "frm_window00002"
@@ -381,6 +381,31 @@ describe("the keys", () => {
     assert.equal(press({key: "2", code: "Digit2"}), false)
     press({key: "ArrowUp"})
     assert.deepEqual(pushed, [
+      {event: "switch_canvas", payload: {direction: "previous"}},
+      {event: "switch_canvas", payload: {direction: "next"}}
+    ])
+  })
+
+  test("a frame's key acts as the same arrow pressed on the page: tiling the active app, else moving between threads", () => {
+    const key = (layer, direction) =>
+      layer.dispatch(new CustomEvent(FRAME_KEY_EVENT, {detail: {direction}}))
+
+    const w = wrapper(WIN, {box: {x: 0, y: 0, width: 400, height: 400}, active: true, canvasTileShare: "2800"})
+    const active = layerOf({wrappers: [w]})
+    const tiled = mount(active).pushed
+    key(active, "previous")
+    key(active, "next")
+    key(active, "up")
+    assert.deepEqual(tiled, [
+      {event: "frame_tile", payload: {frame: WIN, side: "left", share: 2800}},
+      {event: "frame_tile", payload: {frame: WIN, side: "right", share: 2800}}
+    ])
+
+    const none = layerOf()
+    const moved = mount(none).pushed
+    key(none, "previous")
+    key(none, "next")
+    assert.deepEqual(moved, [
       {event: "switch_canvas", payload: {direction: "previous"}},
       {event: "switch_canvas", payload: {direction: "next"}}
     ])

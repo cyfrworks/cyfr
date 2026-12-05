@@ -18,6 +18,7 @@ import {
 import {
   CREDENTIAL_CLOSED_EVENT,
   FRAME_BEARER_EVENT,
+  FRAME_KEY_EVENT,
   FRAME_STATE_EVENT,
   SHELL_STATES,
   TO_CANVAS_EVENT,
@@ -84,7 +85,10 @@ const FROM_APP_PERSON = Object.freeze(["request", "key"])
  * had not been sent. One the bridge drops is answered `cancelled` at once,
  * never `too_soon`. From an app every verb but `card` reaches the view
  * while it acts, its `request` and `key` held to the person's input as a
- * canvas's person's verb is.
+ * canvas's person's verb is. A `key` the bridge honours, from any frame,
+ * goes to no view: it is the chord of its arrow on this page, handed to the
+ * `Canvas` hook as `cyfr:frame-key` from the frame's element, so it does
+ * what the same keys pressed on the shell's page do.
  *
  * A person's verb is forwarded once per input of the person's, never from
  * a script on its own. The bridge sees no input made inside a frame, and in
@@ -377,6 +381,15 @@ const IframeBridge = {
     // One input, one verb: forwarding spends the activation that carried it.
     this._input += 1
     this._spentAt = now()
+
+    // The thread keys are the shell page's own chord, taken on this page.
+    if (message.verb === "key") {
+      this.el.dispatchEvent(
+        new CustomEvent(FRAME_KEY_EVENT, {bubbles: true, detail: {direction: message.args.direction}})
+      )
+      return
+    }
+
     this.pushEvent("frame_verb", {frame: this._frameId, message, input: this._input})
   },
 

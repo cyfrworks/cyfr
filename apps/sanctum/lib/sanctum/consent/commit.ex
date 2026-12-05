@@ -1415,9 +1415,11 @@ defmodule Sanctum.Consent.Commit do
 
   defp lent_projection(_unprojected, dep, label), do: {:error, {:selection_unbound, dep, label}}
 
+  # The needs the source is offered a binding for, as the plan offers
+  # them (`Prima.Manifest.Needs.offered/1`): a canvas is offered none.
   defp declared_needs(entry, source_ref) do
     with {:ok, manifest} <- manifest(entry, source_ref),
-         do: {:ok, Prima.Manifest.Needs.from_manifest(manifest)}
+         do: {:ok, Prima.Manifest.Needs.offered(manifest)}
   end
 
   # A manifest that does not decode is a damaged row, refused by the ref it

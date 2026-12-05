@@ -116,8 +116,9 @@ defmodule PrismWeb.ShellLive do
   The person moves between threads with `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
   each sent as `switch_canvas`, with no wrap at either end; the same keys
-  pressed inside a frame reach here as the frame's `key` verb, honoured as
-  every verb of the person's is, only for an input of theirs. A workspace
+  pressed inside a frame act as they do on the page, the frame's bridge
+  handing them to the page's chord (the frame's `key` verb, which reaches
+  no view). A workspace
   thread's address (`/a/<athanor>/workspace/<id>`, `PrismWeb.DesktopLive`)
   names its thread, which the shell's page hook sends as `switch_canvas`,
   and Aqua's panel asks for the thread a press in it reaches, or one a
@@ -789,8 +790,8 @@ defmodule PrismWeb.ShellLive do
         Frames.canvas_key?(key) ->
           {:noreply, canvas_input(socket, frame, decoded, Map.get(params, "input"))}
 
-        decoded.verb in [:request, :key] ->
-          {:noreply, app_input(socket, frame, decoded, Map.get(params, "input"))}
+        decoded.verb == :request ->
+          {:noreply, app_request(socket, frame, decoded, Map.get(params, "input"))}
 
         true ->
           {:noreply, shell_verb(socket, frame, decoded)}
@@ -818,7 +819,8 @@ defmodule PrismWeb.ShellLive do
       %{key: {:canvas, subject} = key} ->
         cond do
           Map.has_key?(socket.assigns.fallbacks, subject) ->
-            {:noreply, socket |> spend(subject) |> frames(&Frames.discard(ctx, &1, key))}
+            {:noreply,
+             socket |> spend(subject) |> frames(&Frames.discard(ctx, &1, key)) |> sync_notice()}
 
           subject == Frames.visible_canvas(frames) ->
             {:noreply, enter_fallback(socket, :gone)}
@@ -847,15 +849,22 @@ defmodule PrismWeb.ShellLive do
   def handle_event("frame_too_soon", _params, socket), do: {:noreply, socket}
 
   # A frame refused for want of its grant offers the grant again on the
-  # person's press: a canvas is decided again, as a return to its thread
-  # decides it, and asks; an app is offered its grant prompt.
+  # person's press, for the version whose refusal it shows and nothing
+  # decided again: a canvas's as its own refusal asks for it
+  # (`ask_canvas_grant/3`), an app's as its open does. A sheet already
+  # open for that grant stands and nothing more is asked (`offering?/2`).
   def handle_event("grant_again", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
     case Frames.find_frame(socket.assigns.frames, frame_id) do
-      %{state: :refused, refusal: :ungranted, key: {:canvas, subject}} ->
-        {:noreply, socket |> forget_refusal(subject, :ungranted) |> place()}
+      %{state: :refused, refusal: :ungranted, key: {:canvas, subject}, reference: reference} ->
+        case ask_canvas_grant(socket, %{id: subject}, reference) do
+          {:ok, asked} -> {:noreply, asked}
+          :error -> {:noreply, socket}
+        end
 
-      %{state: :refused, refusal: :ungranted} = frame ->
-        {:noreply, offer_grant(socket, frame)}
+      %{state: :refused, refusal: :ungranted, tincture_id: tincture_id} = frame ->
+        if offering?(socket.assigns, tincture_id),
+          do: {:noreply, socket},
+          else: {:noreply, offer_grant(socket, frame)}
 
       _live_another_or_none ->
         {:noreply, socket}
@@ -1245,7 +1254,7 @@ defmodule PrismWeb.ShellLive do
   # already honoured, or that names none, is dropped (and a press or a
   # write told it did not run). A send of acts on cards is the canvas's
   # own, no verb of the person's: no input is asked of it.
-  @person_verbs [:open, :press, :grant, :prefs, :ask, :settings, :request, :show, :key]
+  @person_verbs [:open, :press, :grant, :prefs, :ask, :settings, :request, :show]
 
   defp canvas_input(socket, frame, %{verb: verb} = decoded, input) when verb in @person_verbs do
     honoured = Map.get(socket.assigns.inputs, frame.id, 0)
@@ -1330,9 +1339,6 @@ defmodule PrismWeb.ShellLive do
 
   defp live_canvas_verb(socket, frame, %{verb: :show, args: %{"file" => file_id}}),
     do: show_file(socket, frame, file_id)
-
-  defp live_canvas_verb(socket, _frame, %{verb: :key, args: args}),
-    do: switch_followed(socket, args)
 
   defp live_canvas_verb(socket, _frame, _another_verb), do: drop_message(socket)
 
@@ -1585,26 +1591,18 @@ defmodule PrismWeb.ShellLive do
   # How long a request waits for the person before it ends undecided.
   @request_ttl_ms 300_000
 
-  # An app's request and its thread key are the person's as a canvas's
-  # verbs are: only for an input of the person's that this view has not
-  # honoured, from a frame they see. The key moves to the previous or the
-  # next thread, as the same keys do on the shell's own page.
-  defp app_input(socket, %{visible: true} = frame, decoded, input) do
+  # An app's request is the person's as a canvas's is: only for an input
+  # of the person's that this view has not honoured, from a frame they see.
+  defp app_request(socket, %{visible: true} = frame, decoded, input) do
     honoured = Map.get(socket.assigns.inputs, frame.id, 0)
 
-    cond do
-      not (is_integer(input) and input > honoured) ->
-        socket |> drop_message() |> not_run(frame, decoded)
-
-      decoded.verb == :key ->
-        socket |> update(:inputs, &Map.put(&1, frame.id, input)) |> switch_followed(decoded.args)
-
-      true ->
-        socket |> update(:inputs, &Map.put(&1, frame.id, input)) |> request(frame, decoded.args)
-    end
+    if is_integer(input) and input > honoured,
+      do:
+        socket |> update(:inputs, &Map.put(&1, frame.id, input)) |> request(frame, decoded.args),
+      else: socket |> drop_message() |> not_run(frame, decoded)
   end
 
-  defp app_input(socket, frame, decoded, _input),
+  defp app_request(socket, frame, decoded, _input),
     do: socket |> drop_message() |> not_run(frame, decoded)
 
   # A frame asked the person for one of their own acts: the Compendium
@@ -2937,7 +2935,8 @@ defmodule PrismWeb.ShellLive do
   # and the shell goes on as the answer says.
   defp validation_ended(socket, subject, event) do
     %{context: ctx, frames: frames} = socket.assigns
-    tried = tried(frames, subject)
+    trial = trial(frames, subject)
+    tried = trial && trial.version
     call = fn tool, args -> call_tool(socket, tool, args) end
     {later, next} = CanvasValidation.conclude(ctx, frames, subject, event, call)
     socket = put_frames(socket, later)
@@ -2950,33 +2949,68 @@ defmodule PrismWeb.ShellLive do
         socket
         |> decided(subject)
         |> after_activation(entry, next, tried)
-        |> did_not_start(subject, event, tried)
+        |> did_not_start(subject, event, trial)
 
       {_next, _another} ->
         decided(socket, subject)
     end
   end
 
-  # A trial that ended other than ready, on the thread shown, while that
-  # thread's canvas now holds another version: the person is told the
-  # version tried did not start and which one shows in its place.
-  defp did_not_start(socket, _subject, :ready, _tried), do: socket
+  # A trial that ended other than ready, on the thread shown: the person is
+  # told the version tried did not start, and what the thread's place
+  # holds now (`shown/2`). Each canvas is named by the frame the shell
+  # opened for it, the trial by its own, so a name and a version said
+  # together are one canvas's. In a fallback the fallback's line says what
+  # its place holds.
+  defp did_not_start(socket, _subject, :ready, _trial), do: socket
   defp did_not_start(socket, _subject, _event, nil), do: socket
 
-  defp did_not_start(socket, subject, _event, tried) do
-    case Frames.get(socket.assigns.frames, {:canvas, subject}) do
-      %{reference: %{name: name, version: version}} when version != tried ->
-        put_flash(socket, :info, "#{name} #{tried} did not start; showing #{version}")
+  defp did_not_start(socket, subject, _event, trial) do
+    said = "#{named(trial)} did not start"
 
-      _same_or_none ->
-        socket
+    line =
+      if Map.has_key?(socket.assigns.fallbacks, subject) do
+        said <> "."
+      else
+        case shown(socket.assigns.frames, subject) do
+          {:showing, ^trial} ->
+            nil
+
+          {:showing, reference} ->
+            "#{said}; showing #{named(reference)}"
+
+          {:ungranted, reference} ->
+            "#{said}. #{named(reference)} asks for what you have not granted it yet."
+
+          {:refused, reference} ->
+            "#{said}. #{named(reference)} cannot be opened."
+
+          :none ->
+            said <> "."
+        end
+      end
+
+    if line, do: put_flash(socket, :info, line), else: socket
+  end
+
+  defp named(%{name: name, version: version}), do: "#{name} #{version}"
+
+  # What thread `subject`'s place holds, by the canvas frame held there and
+  # that frame's reference: one showing, one refused for want of its grant
+  # or refused otherwise, or none.
+  defp shown(frames, subject) do
+    case Frames.get(frames, {:canvas, subject}) do
+      %{state: :refused, refusal: :ungranted, reference: reference} -> {:ungranted, reference}
+      %{state: :refused, reference: reference} -> {:refused, reference}
+      %{reference: reference} -> {:showing, reference}
+      nil -> :none
     end
   end
 
-  # The version thread `subject`'s validation frame trials, while held.
-  defp tried(frames, subject) do
+  # The reference thread `subject`'s validation frame trials, while held.
+  defp trial(frames, subject) do
     case Frames.get(frames, {:validation, subject}) do
-      %{reference: %{version: version}} -> version
+      %{reference: reference} -> reference
       nil -> nil
     end
   end
@@ -3462,6 +3496,12 @@ defmodule PrismWeb.ShellLive do
   # tries again, so a canvas that keeps dying never loops.
   defp spend(socket, subject), do: update(socket, :spent, &MapSet.put(&1, subject))
 
+  # What the fallback's place holds, as its line says it: the shipped
+  # canvas showing, waiting for its grant, or nothing.
+  defp standard({:showing, _reference}), do: :showing
+  defp standard({:ungranted, _reference}), do: :ungranted
+  defp standard(_refused_or_none), do: :none
+
   # The canvas fallen back whose notice is `notice_id`, if any.
   defp fallen_back(fallbacks, notice_id) do
     Enum.find_value(fallbacks, fn
@@ -3474,9 +3514,11 @@ defmodule PrismWeb.ShellLive do
   # fell back, and none otherwise; it is told only when that changes.
   defp sync_notice(socket) do
     notice =
-      case visible_entry(socket.assigns) do
-        %{id: id} -> Map.get(socket.assigns.fallbacks, id)
-        nil -> nil
+      with %{id: id} <- visible_entry(socket.assigns),
+           %{} = fallback <- Map.get(socket.assigns.fallbacks, id) do
+        Map.put(fallback, :standard, standard(shown(socket.assigns.frames, id)))
+      else
+        _none -> nil
       end
 
     if notice == socket.assigns.noticed do

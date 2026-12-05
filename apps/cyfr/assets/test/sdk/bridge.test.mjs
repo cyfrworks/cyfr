@@ -6,7 +6,7 @@ import {afterEach, beforeEach, describe, test} from "node:test"
 
 import IframeBridge from "../../js/hooks/iframe_bridge.js"
 import {createClient} from "../../js/sdk/client.js"
-import {FRAME_BEARER_EVENT, FRAME_STATE_EVENT} from "../../js/canvas/signals.js"
+import {FRAME_BEARER_EVENT, FRAME_KEY_EVENT, FRAME_STATE_EVENT} from "../../js/canvas/signals.js"
 import {CREDENTIAL, HANDSHAKE, PERSON_VERBS, toFrameMessage} from "../../js/sdk/wire.js"
 import {credentialOf, eventually, fixture, frameWindow} from "./support.mjs"
 
@@ -481,19 +481,28 @@ describe("a canvas's send of acts on cards", () => {
     assert.deepEqual(app.heard, [])
   })
 
-  test("an app's key is the person's: dropped with no input, forwarded with one and its ordinal", async () => {
-    const app = await frameOf({reply: {credential: LIVE.reply.credential}, app: true})
-    app.hook.lifespan = 0
-    noInput()
-    await send(app, "key", {direction: "next"})
-    assert.deepEqual(forwarded(app), [])
+  test("a key from a canvas or an app is the person's, and goes to the page's chord, never to the view", async () => {
+    for (const app of [false, true]) {
+      const frame = await frameOf(app ? {reply: {credential: LIVE.reply.credential}, app: true} : {})
+      const keys = []
+      frame.el.addEventListener(FRAME_KEY_EVENT, (event) => keys.push([event.bubbles, event.detail]))
+      frame.hook.lifespan = 0
 
-    input(app.el)
-    await send(app, "key", {direction: "next"})
-    assert.deepEqual(
-      forwarded(app).map(({message, input}) => [message.verb, message.args, typeof input]),
-      [["key", {direction: "next"}, "number"]]
-    )
+      noInput()
+      await send(frame, "key", {direction: "next"})
+      assert.deepEqual(keys, [], `no input, app ${app}`)
+
+      // Honoured, it is no event of the view's: it is heard on the frame's element.
+      input(frame.el)
+      frame.port.postMessage({v: 1, verb: "key", frame: CANVAS, args: {direction: "previous"}})
+      await eventually(() => keys.length > 0)
+      assert.deepEqual(keys, [[true, {direction: "previous"}]], `app ${app}`)
+      assert.deepEqual(
+        forwarded(frame).filter(({message}) => message.verb === "key"),
+        [],
+        `app ${app}`
+      )
+    }
   })
 
   test("every other verb keeps the guard as today: dropped with no input and inside the interval, each answered as before", async () => {
