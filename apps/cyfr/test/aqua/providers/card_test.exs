@@ -1278,6 +1278,19 @@ defmodule Aqua.Providers.CardTest do
       assert Enum.map(own, & &1.title) == ["The day's own"]
       assert read_threads(ctx, first) == [work.id]
       assert read_threads(ctx, elsewhere) == []
+
+      # A cursor continues only the list it came from: a closed list's
+      # next passed alone, its closed left out, is refused.
+      done = workspace!(ctx, daily)
+
+      for chunk <- Enum.chunk_every(1..51, 20),
+          do: cards!(ctx, done, Enum.map(chunk, &%{"title" => "Done #{&1}", "mark" => "done"}))
+
+      assert {:ok, %{next: closed_next}} =
+               read(ctx, first, %{"thread" => done.id, "closed" => true})
+
+      assert is_binary(closed_next)
+      assert {:error, {:invalid_argument, _}} = read(ctx, first, %{"cursor" => closed_next})
     end
 
     test "a page's call naming a thread that is no string is refused at the gate, before " <>
