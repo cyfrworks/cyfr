@@ -54,10 +54,12 @@ defmodule Arca.DecisionLog do
 
   The writing process has a bound of its own. The pool's disconnect
   cancels a statement still stepping inside the driver, ending the
-  writer's transaction under it, and a connection closed under such a
-  statement can crash the VM; the pool counts its deadline from the
-  checkout request, so a wait for a connection eats into it. The
-  writer's pool timeout is the lock-wait bound
+  writer's transaction under it, and closes the connection once that
+  statement has returned (the driver's close takes the lock the statement
+  holds), so the writer is answered a closed connection instead of its own
+  busy timeout and the pool opens the connection again. The pool counts
+  its deadline from the checkout request, so a wait for a connection eats
+  into it. The writer's pool timeout is the lock-wait bound
   (`Arca.Repo.busy_timeout_ms/0`) plus a 1 s margin, and the transaction
   is told that deadline as an absolute instant: the lock step in
   `Arca.Repo` waits for the turn and then the lock only as long as still
@@ -646,9 +648,11 @@ defmodule Arca.DecisionLog do
 
   defp left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
-  # The writer's pool timeout. The pool must never close a connection whose
+  # The writer's pool timeout. The pool should not act while the writer's
   # statement is still stepping inside the driver: its disconnect cancels
-  # that statement, and a close under it can crash the VM. The pool counts
+  # that statement and closes the connection once it returns, so the
+  # writer is answered a closed connection instead of its own busy timeout
+  # and the pool opens the connection again. The pool counts
   # its deadline from the checkout request, so a wait for the connection
   # eats into it: the timeout is the lock-wait bound plus a margin (never
   # `:infinity`, which would unbound the wait for a connection as well), and

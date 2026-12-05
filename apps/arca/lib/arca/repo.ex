@@ -646,13 +646,20 @@ defmodule Arca.Repo do
   # `timeout:` is under twice that keeps half of it instead, so its attempt
   # still comes. No attempt outlasts the wait: each one's wait inside the
   # driver, and each pause between them, is cut to the time left, so the
-  # step has left the driver before the pool can act. A connection closed
-  # under a statement still waiting inside the driver can crash the VM, and
-  # the pool's disconnect does not cut this wait short: its cancel ends a
-  # wait in the driver's own busy handler, and the `PRAGMA busy_timeout`
-  # here puts SQLite's own in its place on this connection, which sleeps
-  # out the quantum. So this is the guarantee the step keeps for any
-  # timeout that fits its own statements. Out of the
+  # step has left the driver before the pool can act: the caller is
+  # answered its own busy timeout and the pool keeps its connection. A pool
+  # that acts first closes the connection, which it then opens again, and
+  # the caller is answered `DBConnection.ConnectionError` instead. The close
+  # does not land under the statement: the driver's close takes the
+  # connection's lock, which a statement holds while it steps or waits, so
+  # it waits for the statement to return. Nor does the pool's disconnect
+  # cut this wait short: its cancel ends a wait in the driver's own busy
+  # handler, and the `PRAGMA busy_timeout` here puts SQLite's own in its
+  # place on this connection, which sleeps out the quantum. So the step
+  # leaves the driver one slack before the pool's deadline, and a stall
+  # longer than the slack, in the caller's own statements or the commit,
+  # lets the pool act first, which closes the connection once the statement
+  # returns and opens it again. Out of the
   # slack before the first attempt — a wait for the connection itself took
   # the time — the step raises at once and touches no lock. The pool's
   # deadline counts from the checkout request, so no fixed margin above the

@@ -120,9 +120,11 @@ config :arca, Arca.Repo,
   queue_interval: 5_000,
   journal_mode: :wal,
   # Long enough for writers to wait out contention between concurrent
-  # test fixtures, and below DBConnection's 15 s client timeout: a
-  # statement still waiting inside the driver when the client gives up
-  # has its connection closed under it, which crashes the VM.
+  # test fixtures, and below DBConnection's 15 s client timeout, so a
+  # statement waiting inside the driver is answered busy before its client
+  # gives up. A client that gives up first has the pool close the
+  # connection once the statement returns and open it again, and the
+  # statement's caller is answered `DBConnection.ConnectionError`.
   busy_timeout: 10_000
 
 # The suite's fake servers (`Cyfr.Test.HTTPStub`, a local registry) live on loopback; the
