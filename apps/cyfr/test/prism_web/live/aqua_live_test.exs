@@ -803,6 +803,7 @@ defmodule PrismWeb.AquaLiveTest do
     test "a Sign in goes ahead of the load's asks, and two run in the order pressed",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
+
       [claude, codex, agy, opencode] =
         Enum.map(~w(claude-code openai-codex antigravity opencode), &brain_row!(ctx, &1))
 
@@ -810,6 +811,7 @@ defmodule PrismWeb.AquaLiveTest do
       claude_kept = kept.(claude)
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+
       assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^claude_kept}, _fields},
                      5_000
 
@@ -3414,6 +3416,7 @@ defmodule PrismWeb.AquaLiveTest do
         ]
 
         view |> element(~s(#aqua-card-mine [data-test="list-again"])) |> render_click()
+
         lists!(
           fake,
           row,
@@ -4704,7 +4707,9 @@ defmodule PrismWeb.AquaLiveTest do
       loaded!(view, fake, [{claude, {:signed_out, @signed_out}}, {codex, {:refused, "Not now."}}])
       settled(fn -> has_element?(view, card <> " [data-test=sign-in]") end, "signed out")
       edit!(view, "openai-codex")
-      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^codex_kept}, _fields}, 5_000
+
+      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^codex_kept}, _fields},
+                     5_000
 
       view |> element(card <> " [data-test=sign-in]") |> render_click()
       refute_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 500

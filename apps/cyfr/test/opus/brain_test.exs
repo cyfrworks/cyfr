@@ -2146,6 +2146,7 @@ defmodule Opus.BrainTest do
 
       assert ask.(Map.put(listed, "account", "signed_in")) ==
                {:ok, Map.put(@listing, :account, :signed_in)}
+
       assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_in, listing: @listing}
 
       # It is the athanor's, the row's and that epoch's, and nobody else's.
