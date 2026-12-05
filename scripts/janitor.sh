@@ -78,10 +78,12 @@
 #      64 to 128 MiB of lines.
 #
 # A directory a rule has decided to remove goes with `rm -rf`; when that
-# fails, the folders in it of this user's that their owner cannot read,
-# write or enter (a Go test's read-only pack parts, a module cache) are
-# given those modes, folders only and no symlink followed, and `rm -rf`
-# runs once more. Nothing else widens what goes.
+# fails and nothing is mounted at or below it, the folders in it of this
+# user's that their owner cannot read, write or enter (a Go test's
+# read-only pack parts, a module cache) are given those modes, folders
+# only and no symlink followed, and `rm -rf` runs once more. A mount
+# below it, of another filesystem or bound from this one, keeps its
+# modes. Nothing else widens what goes.
 #
 # It prints `removed <kind> <name>`, or `would remove <kind> <name>` with
 # --dry-run, which removes nothing, and `kept <kind> <name>: <reason>` for
@@ -146,14 +148,31 @@ removed() { if $dry; then echo "would remove $1 $2"; else echo "removed $1 $2"; 
 kept() { echo "kept $1 $2: $3"; }
 failure() { echo "failed $1 $2: $3"; failed=1; }
 
-# remove_tree PATH: PATH gone, by `rm -rf`, and when that fails and PATH
-# is a directory, by `rm -rf` again once this user's folders in it are
-# open to this user to read, write and enter (the header's paragraph on removal).
+# remove_tree PATH: PATH gone, by `rm -rf`, and when that fails, PATH is
+# a directory and nothing is mounted at or below it, by `rm -rf` again
+# once this user's folders in it are open to this user to read, write and
+# enter (the header's paragraph on removal).
 remove_tree() {
   rm -rf -- "$1" 2>/dev/null && return 0
   [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  ! mount_below "$1" || return 1
   find "$1" -type d -user "$(id -u)" ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
   rm -rf -- "$1"
+}
+
+# mount_below PATH: 0 when a mount of this process's mount table lies at
+# or below PATH, or PATH cannot be resolved; mountinfo's fifth field is
+# the mount point, its space, tab, newline and backslash written in octal.
+# A bind mount from the same filesystem shares its device number, which
+# find -xdev therefore cannot tell apart.
+mount_below() {
+  local real target
+  real=$(realpath -e -- "$1") || return 0
+  while read -r _ _ _ _ target _; do
+    printf -v target '%b' "$target"
+    if [ "$target" = "$real" ] || [[ $target == "$real"/* ]]; then return 0; fi
+  done </proc/self/mountinfo
+  return 1
 }
 
 # listed KEY WHAT CMD...: CMD's standard output kept in $lists/KEY for the
