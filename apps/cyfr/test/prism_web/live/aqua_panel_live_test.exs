@@ -762,6 +762,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {panel, _html} = open_panel(desktop!(conn))
 
     assert drawn(panel, "#aqua-panel-works", "aqua-panel-work-") == [finished.id]
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "the panel lists every workspace thread not archived, the latest activity first, whatever its state or what is read; a press shows its canvas with the panel on it",
@@ -851,6 +852,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert drawn == Enum.map(listed, & &1.id)
     assert List.last(drawn) == List.last(listed).id
     refute shelved.id in drawn
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "on a workspace thread's canvas the panel shows that thread and a send lands there; Today shows today's thread and its canvas",
