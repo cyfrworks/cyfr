@@ -81,9 +81,9 @@ import {
   text,
   today,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.9.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.9.1/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.1/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -301,6 +301,8 @@ const threadOf = (binding) =>
 
 // A binding's picture heard whole, as after an open: each item at its own
 // revision, then its snapshot.
+// A time as the canvas shows one: the hour and minute in the person's locale.
+const clockOf = (iso) => new Date(iso).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"})
 const pictured = (binding, picture = binding.picture, state = bound(EMPTY, threadOf(binding))) =>
   snapshotted(
     picture.reduce((held, item) => fold(held, CARDS, item, item.revision), resynced(state, CARDS)),
@@ -1300,7 +1302,7 @@ describe("the thread's cards", () => {
     assert.match(page(), /onClick=\{\(\) => showThread\(cyfr, thread\)\}/)
   })
 
-  test("on a workspace thread: a task shows its member and the job's state, a group its count, and a job with no card shows on its own", () => {
+  test("on a workspace thread: a task shows its member, the job's state and when it was handed over and ended, a group its count, and a job with no card shows on its own", () => {
     const state = pictured(workspace)
     const view = board(state)
     assert.deepEqual(drawn(view).map((card) => card.id).sort(), [...workspace.cards].sort())
@@ -1309,11 +1311,23 @@ describe("the thread's cards", () => {
     const group = titled(view, "Ship the site")
     assert.deepEqual([group.kind, group.count], ["group", "1 of 2 done"])
     const pages = group.inside.find((card) => card.title === "Write the pages")
-    assert.deepEqual(pages.jobs.map((job) => [job.member, job.status]), [["Ada", "at work"]])
+    assert.deepEqual(pages.jobs.map((job) => [job.member, job.status, job.asked, job.ended]), [["Ada", "at work", clockOf("2026-12-05T09:06:00Z"), ""]])
     assert.equal(pages.files.length, 20)
     assert.deepEqual(group.inside.map((card) => [card.title, card.closed]), [["Write the pages", false], ["Pick the theme", true]])
 
-    assert.deepEqual(view.jobs, [{id: "req_019d2a42-0002-7c30-8d4e-6f7a8b9c0d1e", member: "Lin", title: "Count the old pages", status: "done"}])
+    assert.deepEqual(view.jobs, [
+      {
+        id: "req_019d2a42-0002-7c30-8d4e-6f7a8b9c0d1e",
+        member: "Lin",
+        title: "Count the old pages",
+        status: "done",
+        asked: clockOf("2026-12-05T09:01:00Z"),
+        ended: clockOf("2026-12-05T09:14:00Z")
+      }
+    ])
+    // Each job's times are drawn beside its state, on a card and on its own.
+    assert.equal(page().match(/<span className="muted">\{job\.status\}<\/span> <JobTimes job=\{job\} \/>/g).length, 2)
+    assert.match(page(), /\{job\.asked\}\s*\{job\.ended && ` – \$\{job\.ended\}`\}/)
     // Both questions wait, first.
     assert.deepEqual(view.open.slice(0, 2).map((card) => card.title), ["Where should it run?", "What comes over from the old blog?"])
     // A workspace thread's canvas lists no thread.
@@ -1662,10 +1676,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.9.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.9.1, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.9.0")
+    assert.equal(declared.version, "0.9.1")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

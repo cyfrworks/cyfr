@@ -35,6 +35,7 @@ import {
   type CardView,
   type Cause,
   type InstalledTincture,
+  type JobView,
   type RunRow,
   type ScheduleRow,
   type State,
@@ -214,7 +215,7 @@ function Thread({ state }: { state: State }) {
           <ul className="jobs">
             {view.jobs.map((job) => (
               <li key={job.id}>
-                <b>{job.member}</b> {job.title} <span className="muted">{job.status}</span>
+                <b>{job.member}</b> {job.title} <span className="muted">{job.status}</span> <JobTimes job={job} />
               </li>
             ))}
           </ul>
@@ -242,6 +243,16 @@ function Thread({ state }: { state: State }) {
   );
 }
 
+// When a job was handed over and, once it ended, when it ended.
+function JobTimes({ job }: { job: JobView }) {
+  return (
+    <span className="muted tabular">
+      {job.asked}
+      {job.ended && ` – ${job.ended}`}
+    </span>
+  );
+}
+
 // A card: its title, how it stands, its text, who is on it, its choices,
 // its files, the cards inside it, and Edit and Dismiss. A refused press
 // says why for a moment; an accepted one shows in the next picture.
@@ -260,7 +271,7 @@ function CardItem({ card }: { card: CardView }) {
         <ul className="jobs">
           {card.jobs.map((job) => (
             <li key={job.id}>
-              <b>{job.member}</b> <span className="muted">{job.status}</span>
+              <b>{job.member}</b> <span className="muted">{job.status}</span> <JobTimes job={job} />
             </li>
           ))}
           {card.jobsMore > 0 && <li className="muted">{card.jobsMore} more</li>}

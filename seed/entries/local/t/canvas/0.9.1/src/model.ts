@@ -614,6 +614,10 @@ export interface JobView {
   member: string;
   title: string;
   status: string;
+  // When it was handed over and when it ended, as clock times; "" for
+  // one the job does not carry, as a job still running has no end.
+  asked: string;
+  ended: string;
 }
 
 // A workspace thread as the daily thread's canvas sums it up.
@@ -734,7 +738,14 @@ export function board(state: State): Board {
 }
 
 function jobView(job: Item): JobView {
-  return { id: text(job.id), member: text(job.member), title: text(job.title), status: text(job.status) };
+  return {
+    id: text(job.id),
+    member: text(job.member),
+    title: text(job.title),
+    status: text(job.status),
+    asked: clock(typeof job.asked_at === "string" ? job.asked_at : null),
+    ended: clock(typeof job.ended_at === "string" ? job.ended_at : null),
+  };
 }
 
 // Who is at work in a thread, by name: "Ada, Lin at work"; "" for no one.
