@@ -555,10 +555,10 @@ jobs:
         working-directory: apps/cyfr/assets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Node 24, the runtime every pinned action runs on.
+      # Node 26, the LTS the builder image installs (Dockerfile.locus).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: apps/cyfr/assets/package-lock.json
       # eslint and c8 as package-lock.json pins them, with no install
@@ -573,7 +573,7 @@ jobs:
         run: test/run.sh
       # The shipped canvas ships its built dist/ beside its sources, and that
       # dist/ is what Locus's builder builds from them under their lockfile,
-      # on this job's Node 24 with a home and an npm cache of its own, as the
+      # on this job's Node 26 with a home and an npm cache of its own, as the
       # builder builds. A source edit without a rebuild fails here.
       - name: The shipped canvas is its sources' build
         working-directory: .
@@ -1273,7 +1273,7 @@ jobs:
           cache-dependency-path: apps/codex/go.sum
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: apps/codex/desktop/package-lock.json
       - name: Build the app's package
@@ -1330,7 +1330,7 @@ jobs:
           cache-dependency-path: apps/codex/go.sum
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: apps/codex/desktop/package-lock.json
       # The proofs pack with the app's esbuild (tests/desktop-proof/pack.mjs).
