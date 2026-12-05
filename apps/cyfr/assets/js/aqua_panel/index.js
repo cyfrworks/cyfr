@@ -68,6 +68,16 @@ export const AquaPanel = {
     this.onUp = (event) => this.up(event)
     this.onLost = (event) => this.cancel(event)
     this.onClick = (event) => this.click(event)
+    // Whether the person is using the panel: the pointer over it or the
+    // focus inside it. Floating on the desk and not in use, it is drawn
+    // see-through (`data-aqua-idle`).
+    this.pointerIn = false
+    this.focusIn = false
+    this.onPointerIn = () => this.using({pointerIn: true})
+    this.onPointerOut = () => this.using({pointerIn: false})
+    this.onFocusIn = () => this.using({focusIn: true})
+    this.onFocusOut = (event) =>
+      this.using({focusIn: Boolean(event.relatedTarget && this.el.contains?.(event.relatedTarget))})
     this.onOutside = (event) => {
       if (!this.menuOpen() || !event.target || !event.target.closest) return
       if (!event.target.closest("#aqua-panel-pane-menu, [data-aqua-menu-toggle]")) this.closeMenu()
@@ -110,6 +120,10 @@ export const AquaPanel = {
     this.el.addEventListener("pointercancel", this.onLost)
     this.el.addEventListener("lostpointercapture", this.onLost)
     this.el.addEventListener("click", this.onClick)
+    this.el.addEventListener("pointerenter", this.onPointerIn)
+    this.el.addEventListener("pointerleave", this.onPointerOut)
+    this.el.addEventListener("focusin", this.onFocusIn)
+    this.el.addEventListener("focusout", this.onFocusOut)
     this.handleEvent("aqua:close_menu", () => this.closeMenu())
     this.watchPalette()
   },
@@ -217,6 +231,20 @@ export const AquaPanel = {
     if (isPinned) this.el.dataset.aquaPinned = "true"
     else delete this.el.dataset.aquaPinned
     pin(isPinned ? box.w : 0)
+    this.markIdle()
+  },
+
+  using(change) {
+    Object.assign(this, change)
+    this.markIdle()
+  },
+
+  // See-through while floating on the desk and not in use; pinned or in
+  // the hand, always solid.
+  markIdle() {
+    const idle = this.posture() === "desk" && !this.isPinned() && !this.pointerIn && !this.focusIn
+    if (idle) this.el.dataset.aquaIdle = "true"
+    else delete this.el.dataset.aquaIdle
   },
 
   down(event) {

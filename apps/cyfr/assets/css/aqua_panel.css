@@ -27,7 +27,14 @@
   box-shadow:
     0 30px 80px rgb(0 0 0 / 0.65),
     0 0 0 1px color-mix(in srgb, var(--color-accent-primary) 20%, transparent);
+  transition: opacity 150ms ease-out;
 }
+
+/* Floating on the desk while the person is not using it (the pointer and
+ * the focus outside it, `data-aqua-idle`, the hook's), it is see-through;
+ * a press on it still lands on it. */
+:root { --aqua-idle-opacity: 0.8; }
+.aqua-panel[data-aqua-idle] { opacity: var(--aqua-idle-opacity); }
 
 /* The raised, translucent surface. It is drawn by a layer of its own
  * because a backdrop filter on the panel would make the panel the
