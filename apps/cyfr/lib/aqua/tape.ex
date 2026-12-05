@@ -1276,13 +1276,13 @@ defmodule Aqua.Tape do
 
   @doc """
   Whether a row is a request to a crew member: it names its addressee and
-  stands `pending`, `answered` or `expired` (`Arca.Schemas.Message`). Any
-  other message that names an addressee has no status, and an opening,
-  which has one, names none.
+  stands in one of a request's statuses
+  (`Arca.ThreadStorage.request_statuses/0`). Any other message that names
+  an addressee has no status, and an opening, which has one, names none.
   """
   @spec request?(row()) :: boolean()
   def request?(%{addressee: addressee, status: status}),
-    do: is_binary(addressee) and status in ~w(pending answered expired)
+    do: is_binary(addressee) and status in Threads.request_statuses()
 
   def request?(_row), do: false
 

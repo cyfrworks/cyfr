@@ -1563,6 +1563,31 @@ defmodule Arca.CardsTest do
              ] = [one, two, three]
     end
 
+    test "a line the person sent Aqua is no job, whether it names a card or none", %{actor: actor} do
+      workspace = workspace!(actor)
+      [%{id: card_id}] = aqua!(actor, workspace, [%{"title" => "Report"}])
+
+      for card <- [nil, card_id] do
+        {:ok, _} =
+          TurnStorage.accept_message(actor, workspace.id, %{
+            message: %{
+              author: actor.user_id,
+              sent_by: "person",
+              addressee: "aqua",
+              content: "plan the offsite",
+              card_id: card
+            }
+          })
+      end
+
+      {:ok, %{message: asked}} = ask(actor, workspace, "review the plan", card_id: card_id)
+
+      assert {:ok, %{jobs: [], jobs_more: 0, cards: [%{jobs: [%{id: id}], jobs_more: 0}]}} =
+               Cards.read(actor, workspace.id)
+
+      assert id == asked.id
+    end
+
     test "a daily thread's jobs that name no card are those of every day, its title each, " <>
            "and no workspace thread's",
          %{actor: actor} do

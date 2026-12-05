@@ -102,6 +102,9 @@ defmodule Arca.Cards do
   @as_name ~r/\A[a-z][a-z0-9-]{0,31}\z/
   # The jobs and the files each card of a read carries at most.
   @per_card 50
+  # A request to a crew member stands in one of these; a line sent to an
+  # agent names it as its addressee too, with no status, and is no request.
+  @request_statuses Message.request_statuses()
   # The keys of an entry of `card.act` beside its act's own fields: the
   # person's carries its `client_id`, a canvas's none. The acts are
   # `Prima.Card.acts/0`.
@@ -1215,7 +1218,8 @@ defmodule Arca.Cards do
         join: c in Thread,
         on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
         where: m.athanor_id == ^athanor_id and is_nil(m.card_id) and is_nil(m.card_rev),
-        where: not is_nil(m.addressee) and is_nil(m.reply_to)
+        where: not is_nil(m.addressee) and is_nil(m.reply_to),
+        where: m.status in ^@request_statuses
       )
 
     reach =
@@ -1247,8 +1251,14 @@ defmodule Arca.Cards do
 
       query =
         case which do
-          :requests -> from(m in query, where: not is_nil(m.addressee) and is_nil(m.reply_to))
-          :posts -> from(m in query, where: is_nil(m.addressee))
+          :requests ->
+            from(m in query,
+              where: not is_nil(m.addressee) and is_nil(m.reply_to),
+              where: m.status in ^@request_statuses
+            )
+
+          :posts ->
+            from(m in query, where: is_nil(m.addressee))
         end
 
       Repo.all(query)
@@ -1310,8 +1320,6 @@ defmodule Arca.Cards do
 
   defp job_state(%Message{status: "answered", resolved_by: reply}, _delivered, outcomes),
     do: Map.get(outcomes, reply) || "done"
-
-  defp job_state(%Message{}, _delivered, _outcomes), do: "asked"
 
   # The row that carried each request into its member's thread: a row of
   # a crew thread under the request's room, sent as the request was, its

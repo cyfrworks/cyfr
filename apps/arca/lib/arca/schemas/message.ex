@@ -81,6 +81,14 @@ defmodule Arca.Schemas.Message do
   @statuses ~w(pending error expired answered proposed)
 
   @doc """
+  The statuses of a request to a crew member, from `pending` to
+  `answered` or `expired`: a message naming an addressee is a request
+  only in one of them, and a line sent to an agent carries none.
+  """
+  @spec request_statuses() :: [String.t()]
+  def request_statuses, do: ~w(pending answered expired)
+
+  @doc """
   A reply's `outcome` vocabulary, the `messages_outcome_known`
   check's: `Prima.OutboxRecord.reply_outcomes/0`, which a reply's outbox
   record carries.
