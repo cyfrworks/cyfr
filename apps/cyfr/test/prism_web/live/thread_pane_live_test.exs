@@ -4703,6 +4703,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           "act" => "change",
           "set" => %{"text" => long, "params" => params},
           "canvas" => @canvas
+        },
+        %{
+          "card" => "msg_c",
+          "key" => "C3",
+          "title" => "Board",
+          "act" => "change",
+          "set" => %{"params" => %{}},
+          "canvas" => @canvas
         }
       ]
 
@@ -4735,6 +4743,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       params_html = pane |> element(drawn <> ~s( [id$="-act-1-params"])) |> render()
       whole = byte_size(PrismWeb.DisplayHelpers.format_json(Jason.encode!(params)))
       assert params_html =~ "cut, #{whole} bytes in all"
+
+      # The empty object clears a card's params, and reads so.
+      assert pane |> element(drawn <> ~s( [id$="-act-2-params"])) |> render() =~ "cleared"
       assert [_one] = Regex.scan(~r/From board/, render(pane))
       Cyfr.Test.Sandbox.end_views()
     end

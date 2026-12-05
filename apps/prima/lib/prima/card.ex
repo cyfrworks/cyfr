@@ -582,11 +582,17 @@ defmodule Prima.Card do
     if fields["asks"] in ["one", "many"], do: fields, else: Map.delete(fields, "choices")
   end
 
-  defp cleared?("asks", "none"), do: true
-  defp cleared?(field, "") when field in ["text", "inside"], do: true
-  defp cleared?("after", []), do: true
-  defp cleared?("params", params) when params == %{}, do: true
-  defp cleared?(_field, _value), do: false
+  @doc """
+  Whether `value` is the value that clears `field`: `none` for `asks`,
+  `""` for `text` and `inside`, `[]` for `after` and the empty object for
+  `params`. A field cleared reads as absent.
+  """
+  @spec cleared?(field(), term()) :: boolean()
+  def cleared?("asks", "none"), do: true
+  def cleared?(field, "") when field in ["text", "inside"], do: true
+  def cleared?("after", []), do: true
+  def cleared?("params", params) when params == %{}, do: true
+  def cleared?(_field, _value), do: false
 
   defp closing("dismissed", acc), do: acc.dismissal
   defp closing("open", _acc), do: %{}

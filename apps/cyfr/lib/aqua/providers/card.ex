@@ -851,6 +851,9 @@ defmodule Aqua.Providers.Card do
   defp field_refusal(field, :disagrees_with_asks),
     do: "The card's #{field} disagree with what it asks"
 
+  defp field_refusal("params", :invalid),
+    do: "The card's params is not valid; an empty object, {}, clears them"
+
   defp field_refusal(field, :not_found), do: "#{field} names no card of this thread"
   defp field_refusal(field, :loop), do: "#{field} would set a card inside or after itself"
   defp field_refusal(field, _invalid), do: "The card's #{field} is not valid"

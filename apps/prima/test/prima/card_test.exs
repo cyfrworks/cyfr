@@ -404,7 +404,7 @@ defmodule Prima.CardTest do
   end
 
   describe "params, whole" do
-    test "params of an empty list or an empty string are values, and only null clears them" do
+    test "params of an empty list or an empty string are values, and only the empty object clears them" do
       for empty <- [[], ""] do
         assert fold!([first("c1", %{"title" => "t", "params" => empty})]).fields["params"] ==
                  empty

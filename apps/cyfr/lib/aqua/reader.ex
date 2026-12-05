@@ -429,10 +429,12 @@ defmodule Aqua.Reader do
 
     changed =
       for field <- ~w(title text params), Map.has_key?(set, field) do
-        case {field, set[field]} do
-          {"params", params} when params == %{} -> "cleared its params"
-          {"params", params} -> "set its params to #{Jason.encode!(params)}"
-          {field, value} -> "set its #{field} to «#{value}»"
+        value = set[field]
+
+        cond do
+          field == "params" and Prima.Card.cleared?(field, value) -> "cleared its params"
+          field == "params" -> "set its params to #{Jason.encode!(value)}"
+          true -> "set its #{field} to «#{value}»"
         end
       end
 
