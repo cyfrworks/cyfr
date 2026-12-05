@@ -127,6 +127,26 @@ defmodule Aqua.Providers.NotesTest do
     Ecto.Query.from(t in Arca.Schemas.Turn, where: t.athanor_id == ^athanor_id and t.id == ^id)
   end
 
+  # A turn of `thread` running on its own root, having read `threads`.
+  defp turn_in!(ctx, thread, threads) do
+    actor = Context.actor(ctx)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "@aqua go"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    root = "exec_ws_#{System.unique_integer([:positive])}"
+
+    {1, _} =
+      Arca.Repo.update_all(turn_row(actor.athanor_id, turn.id),
+        set: [root_execution_id: root, read_threads: Arca.ThreadStorage.threads_text(threads)]
+      )
+
+    %{turn | root_execution_id: root}
+  end
+
   defp caller!(ctx, auth),
     do:
       ctx
@@ -263,11 +283,8 @@ defmodule Aqua.Providers.NotesTest do
     refute Map.has_key?(Arca.Storage.guest_scopes(), "notes")
     assert "notes" in Arca.Storage.tenant_roots()
 
-    # A workspace thread's notes are a chain's alone: its turn names the
-    # thread.
     for {name, spec} <- Tool.definition().annotations.actions do
-      planes = if name == "workspace", do: [:in_chain], else: [:external, :in_chain]
-      assert spec.planes == planes, "#{name} is not reachable from a chain"
+      assert spec.planes == [:external, :in_chain], "#{name} is not reachable from a chain"
       assert spec.consent == :interactive, "#{name} is reachable by a standing credential"
     end
   end
@@ -547,7 +564,7 @@ defmodule Aqua.Providers.NotesTest do
       assert :none = Aqua.Notes.pinned(ctx)
     end
 
-    test "a turn that lost its fence clears no page and writes no workspace notes", %{ctx: ctx} do
+    test "a turn that lost its fence clears no page", %{ctx: ctx} do
       {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "Likes ramen.")
       {:ok, %{revision: read}} = Aqua.Notes.read(ctx, "about-you")
       {:ok, daily} = Arca.Test.Days.thread(Context.actor(ctx))
@@ -561,15 +578,6 @@ defmodule Aqua.Providers.NotesTest do
                )
 
       assert {:ok, %{content: "Likes ramen."}} = Aqua.Notes.pinned(ctx)
-
-      # A workspace thread's notes are written in the transaction that
-      # takes the turn's row on its fence (`Arca.TurnStorage.write_notes/4`).
-      work = workspace!(ctx, "Fenced notes")
-      held = running!(ctx, work)
-      assert {:ok, _} = Aqua.Tape.supersede(ctx, held)
-
-      assert {:error, {:conflict, _}} = Aqua.Notes.workspace(ctx, held, "late notes")
-      assert notes_of(ctx, work) == nil
     end
   end
 
@@ -665,30 +673,6 @@ defmodule Aqua.Providers.NotesTest do
       assert {:ok, %{content: "Keep this page"}} = Aqua.Notes.pinned(ctx)
     end
 
-    test "a turn ended before its call, or after its admission, writes no workspace notes",
-         %{ctx: ctx} do
-      args = %{"action" => "workspace", "content" => "half done"}
-
-      before = workspace!(ctx, "Ended before")
-      turn = running!(ctx, before)
-      assert {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled")
-
-      assert {:error, _} =
-               in_chain(ctx, args, granting([{"notes", "workspace"}]), lineage_of(turn))
-
-      assert notes_of(ctx, before) == nil
-
-      after_admission = workspace!(ctx, "Ended after admission")
-      turn = running!(ctx, after_admission)
-      ended_on_admission!(ctx, turn, "workspace")
-
-      assert {:error, _} =
-               in_chain(ctx, args, granting([{"notes", "workspace"}]), lineage_of(turn))
-
-      assert_received :ended_on_admission
-      assert notes_of(ctx, after_admission) == nil
-    end
-
     test "a note a turn keeps is not kept once that turn ended, before its call or after its admission",
          %{ctx: ctx} do
       args = %{"action" => "keep", "name" => "late", "content" => "kept late"}
@@ -725,7 +709,7 @@ defmodule Aqua.Providers.NotesTest do
     caps = Prima.Manifest.Caps.from_manifest(manifest, &Arca.Storage.valid_guest_path?/1)
     granted = Sanctum.Consent.ShapeDerivation.expand_tools(caps.tools)
 
-    for action <- ~w(keep pin forget list read search workspace) do
+    for action <- ~w(keep pin forget list read search) do
       assert "notes.#{action}" in granted, "notes.#{action} is not in the shipped caps"
     end
 
@@ -743,143 +727,22 @@ defmodule Aqua.Providers.NotesTest do
     Compendium.AgentSource.manifest(soul)
   end
 
-  test "the annotations say forget is destructive and the workspace notes are a chain's" do
-    actions = Tool.definition().annotations.actions
-
-    # Forget is destructive; a workspace thread's notes are Aqua's to keep
-    # current, and a chain's alone.
-    assert actions["forget"].kind == :destructive
-    assert %{kind: :write, planes: [:in_chain], consent: :interactive} = actions["workspace"]
+  test "the annotations say forget is destructive" do
+    assert Tool.definition().annotations.actions["forget"].kind == :destructive
   end
 
-  describe "a workspace thread's notes" do
-    # A turn of `thread` running on its own root, having read `threads`.
-    defp turn_in!(ctx, thread, threads) do
-      actor = Context.actor(ctx)
+  # A workspace thread keeps no notes: its work stands as its cards.
+  test "notes.workspace is no action", %{ctx: ctx} do
+    refute "workspace" in Aqua.Kinds.actions_of("notes")
+    refute Map.has_key?(Tool.definition().annotations.actions, "workspace")
 
-      {:ok, %{turn: turn}} =
-        Arca.TurnStorage.accept_message(actor, thread.id, %{
-          message: %{author: actor.user_id, sent_by: "person", content: "@aqua go"},
-          turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
-        })
-
-      root = "exec_ws_#{System.unique_integer([:positive])}"
-
-      {1, _} =
-        Arca.Repo.update_all(turn_row(actor.athanor_id, turn.id),
-          set: [root_execution_id: root, read_threads: Arca.ThreadStorage.threads_text(threads)]
-        )
-
-      %{turn | root_execution_id: root}
-    end
-
-    defp workspace!(ctx, title) do
-      %Arca.Schemas.Thread{}
-      |> Arca.Schemas.Thread.changeset(%{
-        id: Prima.UUID7.generate_id("thread"),
-        athanor_id: ctx.athanor_id,
-        kind: "workspace",
-        workspace_state: "open",
-        title: title,
-        created_by: ctx.user_id
-      })
-      |> Arca.Repo.insert!()
-      |> Map.from_struct()
-    end
-
-    defp write(ctx, turn, args) do
-      call(
-        Context.enter_guest(ctx),
-        Map.merge(
-          %{
-            "action" => "workspace",
-            "thread_id" => turn.thread_id,
-            "root_execution_id" => turn.root_execution_id
-          },
-          args
-        )
-      )
-    end
-
-    defp notes_of(ctx, thread) do
-      {:ok, row} = Arca.ThreadStorage.get(Context.actor(ctx), thread.id)
-      Aqua.Notes.thread_notes(row)
-    end
-
-    test "a turn writes its own workspace thread's notes, named by the lineage, and keeps no " <>
-           "thread it read",
-         %{ctx: ctx} do
-      work = workspace!(ctx, "Fares")
-      elsewhere = workspace!(ctx, "Elsewhere")
-      turn = turn_in!(ctx, work, [elsewhere.id])
-
-      # An argument naming another thread names nothing.
-      assert {:ok, %{workspace_notes: id}} =
-               write(ctx, turn, %{"content" => "Fares rise Monday.", "thread" => elsewhere.id})
-
-      assert id == work.id
-      assert notes_of(ctx, elsewhere) == nil
-
-      assert Map.delete(notes_of(ctx, work), :kept_at) == %{
-               name: "workspace",
-               content: "Fares rise Monday.",
-               athanor_id: ctx.athanor_id,
-               kept_by: Prima.Author.agent(),
-               thread: work.id,
-               execution: turn.root_execution_id
-             }
-
-      # Whole each time; empty content clears them.
-      assert {:ok, _} = write(ctx, turn, %{"content" => "Booked."})
-      assert %{content: "Booked."} = notes_of(ctx, work)
-      assert {:ok, %{cleared_workspace_notes: _}} = write(ctx, turn, %{"content" => "  "})
-      assert notes_of(ctx, work) == nil
-
-      too_long = String.duplicate("x", Aqua.Notes.pin_max_bytes() + 1)
-      assert {:error, {:invalid_argument, _}} = write(ctx, turn, %{"content" => too_long})
-      assert notes_of(ctx, work) == nil
-    end
-
-    test "a daily thread keeps no such notes, a stale holder writes none, and a chain with no turn none",
-         %{ctx: ctx} do
-      {:ok, daily} = Arca.Test.Days.thread(Context.actor(ctx))
-      turn = turn_in!(ctx, daily, [])
-      assert {:error, {:invalid_argument, _}} = write(ctx, turn, %{"content" => "x"})
-
-      work = workspace!(ctx, "Fenced")
-      held = turn_in!(ctx, work, [])
-
-      stale = %{
-        "content" => "late",
-        "parent_execution_id" => held.root_execution_id,
-        "attempt" => "att_replaced"
-      }
-
-      assert {:error, {:conflict, _}} = write(ctx, held, stale)
-
-      assert {:error, :not_in_a_turn} =
-               write(ctx, %{held | root_execution_id: "exec_forged"}, %{"content" => "x"})
-
-      assert {:error, :not_in_a_turn} = call(ctx, %{"action" => "workspace", "content" => "x"})
-      assert notes_of(ctx, work) == nil
-    end
-
-    test "deleting the workspace thread deletes its notes with it", %{ctx: ctx} do
-      work = workspace!(ctx, "Short-lived")
-      turn = turn_in!(ctx, work, [])
-      assert {:ok, _} = write(ctx, turn, %{"content" => "Half done."})
-      assert %{content: "Half done."} = notes_of(ctx, work)
-
-      # The deletion cancels the thread's own open turn, as a queued one with
-      # no root yet: the stand-in root this fixture named has no row.
-      {1, _} =
-        Arca.Repo.update_all(turn_row(ctx.athanor_id, turn.id), set: [root_execution_id: nil])
-
-      assert {:ok, _} = Arca.ThreadStorage.delete(Context.actor(ctx), work.id)
-
-      assert {:error, :not_found} = Arca.ThreadStorage.get(Context.actor(ctx), work.id)
-      assert Enum.all?(Arca.ThreadStorage.list(Context.actor(ctx)), &is_nil(&1.notes))
-    end
+    assert {:error,
+            %Prima.Refusal{class: :invalid_argument, reason: {:unknown_action, "notes.workspace"}}} =
+             in_chain(
+               ctx,
+               %{"action" => "workspace", "content" => "half done"},
+               granting([{"notes", "workspace"}])
+             )
   end
 
   test "a standing credential cannot keep, read or forget notes", %{ctx: ctx} do

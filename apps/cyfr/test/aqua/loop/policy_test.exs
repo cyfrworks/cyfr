@@ -49,7 +49,6 @@ defmodule Aqua.Loop.PolicyTest do
     {"the browser's turn off", "browser", %{"action" => "turn_off"}},
     {"a kept note", "notes", %{"action" => "keep", "name" => "n", "content" => "c"}},
     {"the pinned page", "notes", %{"action" => "pin", "content" => "c"}},
-    {"a workspace's notes", "notes", %{"action" => "workspace", "content" => "c"}},
     {"a forgotten note", "notes", %{"action" => "forget", "name" => "n"}},
     {"a workspace opened", "workspace", %{"action" => "open", "title" => "t", "ask" => "a"}},
     {"a workspace report", "workspace",

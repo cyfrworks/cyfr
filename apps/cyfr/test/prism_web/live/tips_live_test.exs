@@ -33,7 +33,7 @@ defmodule PrismWeb.TipsLiveTest do
     PrismWeb.Vocabulary.refute_vocabulary(html)
   end
 
-  test "the canvases tip shows Aqua's page at the canvas settings and meets tincture and canvas each with its plain sentence",
+  test "the canvases tip shows Aqua's page at the canvas settings, meets tincture and canvas each with its plain sentence, and says Aqua names one workspace thread's canvas",
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
@@ -46,6 +46,8 @@ defmodule PrismWeb.TipsLiveTest do
                Prima.Glossary.sentence(word)
              )
     end
+
+    assert has_element?(view, "#tip-canvases", "names another canvas for one workspace thread")
   end
 
   test "the modes tip names the Compendium with its plain sentence", %{conn: conn} do

@@ -1703,7 +1703,7 @@ defmodule Aqua.ProgramTest do
       history = untaken(ctx, "plan the weekend") <> "\n\n" <> Aqua.Reader.canvas_sent(acts)
 
       assert post ==
-               with_facts(
+               with_open_card(
                  Map.put(posted(input, turn, "and now?"), "context", [
                    %{"type" => "text", "text" => @opening <> history}
                  ])
@@ -1725,7 +1725,7 @@ defmodule Aqua.ProgramTest do
                |> Map.put("context", [
                  %{"type" => "text", "text" => @missed <> Aqua.Reader.canvas_sent(later)}
                ])
-               |> with_facts()
+               |> with_open_card()
 
       say(fake, row, accepted(handed))
       say(fake, row, idle(asked, [handed.id]))
@@ -1743,7 +1743,7 @@ defmodule Aqua.ProgramTest do
       [input] = inputs(ctx, turn)
 
       assert post ==
-               with_facts(
+               with_open_card(
                  Map.put(posted(input, turn, "and now?"), "context", [
                    %{"type" => "text", "text" => @opening <> untaken(ctx, "plan the weekend")}
                  ])
@@ -10767,6 +10767,21 @@ defmodule Aqua.ProgramTest do
         [facts(turn_id, origin)],
         &(&1 ++ [facts(turn_id, origin)])
       )
+
+  # The post with its turn's facts after its context, the thread's one
+  # open card counted before them (`Aqua.Prompt`).
+  defp with_open_card(%{"work" => turn_id} = post) do
+    %{"text" => text} = facts = facts(turn_id)
+
+    counted = %{
+      facts
+      | "text" =>
+          "## Open cards\n\nThis thread has 1 open, 0 of them waiting on the person; " <>
+            "`card.read` lists them.\n\n---\n\n" <> text
+    }
+
+    Map.update!(post, "context", &(&1 ++ [counted]))
+  end
 
   # The driver's session opens and says hello once it stands: the open is
   # told before its session does.
