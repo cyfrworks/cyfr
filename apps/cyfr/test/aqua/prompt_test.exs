@@ -16,15 +16,6 @@ defmodule Aqua.PromptTest do
   # (`Aqua.Reader.deliver/2`).
   @mark "cyfr-PROMPTTESTMARK2Q"
 
-  # What the soul alone is told after CYFR's part (`Aqua.Prompt`).
-  @buttons "\n\n---\n\n## Choices as buttons\n\nWhen you ask the person to decide, you may " <>
-             "offer the choices as buttons: end that reply with a block and nothing after it: " <>
-             "a line of three backticks, `choices`, a space and this turn's id; the question " <>
-             "on one line, at most 200 characters; each choice on a line of its own after " <>
-             "`- `, one to eight, each different and at most 100 characters; optionally a " <>
-             "line `file: ` and the path of a file in Files the person should open first; and " <>
-             "a line of three backticks. Neither the question nor a choice holds « or »."
-
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     :ok = Sanctum.TestContext.shipped!(Sanctum.TestContext.athanor_id())
@@ -193,25 +184,31 @@ defmodule Aqua.PromptTest do
 
     # A card in the person's thread is Aqua's question, so the block is
     # told to the soul alone, on every turn of its own.
-    test "the soul alone is told how to offer its choices as buttons, on a daily and a " <>
+    test "no prompt offers choices as buttons: Aqua asks with a card, on a daily and a " <>
            "workspace turn, with a crew or none",
          %{ctx: ctx} do
-      buttons = @buttons <> "\n\n---\n\n## Runtime Context"
-
       builder = [%{"name" => "builder", "brain" => "claude", "description" => "", "avoid" => ""}]
       workspace = %{kind: :workspace, title: "Export", ask: "Export the notes."}
 
-      for crew <- [[], builder], where <- [nil, workspace] do
-        assert Prompt.compose(ctx, agent: agent(), authority: nil, crew: crew, where: where).text =~
-                 buttons
-      end
+      texts =
+        for(
+          crew <- [[], builder],
+          where <- [nil, workspace],
+          do: Prompt.compose(ctx, agent: agent(), authority: nil, crew: crew, where: where).text
+        ) ++
+          for(
+            own_tools? <- [true, false],
+            do:
+              Prompt.compose(ctx,
+                agent: %{"name" => "builder", "prompt" => nil},
+                own_tools?: own_tools?,
+                authority: nil
+              ).text
+          )
 
-      for own_tools? <- [true, false] do
-        refute Prompt.compose(ctx,
-                 agent: %{"name" => "builder", "prompt" => nil},
-                 own_tools?: own_tools?,
-                 authority: nil
-               ).text =~ "## Choices as buttons"
+      for text <- texts do
+        refute text =~ "## Choices as buttons"
+        refute text =~ "`choices`"
       end
     end
 
@@ -467,7 +464,7 @@ defmodule Aqua.PromptTest do
                crew <> "\n\n" <> part_one <> @program
 
       assert opening(ctx, [agent: agent()] ++ loader) ==
-               "You are Aqua.\n\n---\n\n" <> part_one <> @program <> @buttons
+               "You are Aqua.\n\n---\n\n" <> part_one <> @program
 
       for agent <- [member("coder"), agent()] do
         text = Prompt.compose(ctx, [agent: agent] ++ loader).text
@@ -494,10 +491,10 @@ defmodule Aqua.PromptTest do
     # of the member it runs on.
     test "the soul opens with its own prompt, then CYFR's part for its brain", %{ctx: ctx} do
       assert opening(ctx, agent: agent(), own_tools?: true, search?: true, authority: nil) ==
-               "You are Aqua.\n\n---\n\n" <> @part_one <> @program <> @search <> @buttons
+               "You are Aqua.\n\n---\n\n" <> @part_one <> @program <> @search
 
       assert opening(ctx, agent: agent(), authority: nil) ==
-               "You are Aqua.\n\n---\n\n" <> @part_one <> @buttons
+               "You are Aqua.\n\n---\n\n" <> @part_one
 
       refute Prompt.compose(ctx, agent: agent(), authority: nil).text =~ "folder"
 
@@ -1122,11 +1119,11 @@ defmodule Aqua.PromptTest do
       assert where =~ "> write the moon report\n> with a chart"
       assert where =~ "`workspace.report`"
 
-      # Done says what worked and what did not; needs_you says what is
-      # needed; a wait on something outside is said in a post.
+      # Done says what worked and what did not, and nothing else is a
+      # report; a wait on something outside is said in a post.
       [cue | _] = String.split(where, "\n\n---\n\n", parts: 2)
-      assert cue =~ "as `done`, saying what worked and what did not"
-      assert cue =~ "report `needs_you` and say what you need"
+      assert cue =~ "as `done`, saying what worked and what did not. The report lands"
+      refute cue =~ "needs_you"
       refute cue =~ "failed"
       assert cue =~ "While you wait on something outside, such as a build or a run elsewhere"
       assert cue =~ "say so in a post here"

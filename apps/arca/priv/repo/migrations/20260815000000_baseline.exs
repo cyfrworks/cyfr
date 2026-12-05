@@ -2471,7 +2471,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       known(
         "threads_workspace_outcome_known",
         "workspace_outcome",
-        ~w(done needs_you stopped error)
+        ~w(done stopped error)
       )
 
     read_mark = %{name: "threads_read_seq_counted", expr: "read_seq >= 0"}

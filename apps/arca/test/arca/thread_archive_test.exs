@@ -131,8 +131,8 @@ defmodule Arca.ThreadArchiveTest do
   end
 
   # A workspace thread that needs its person and has no other work: its
-  # opening no longer waits, and its one turn reported that its work waits
-  # on the person.
+  # opening no longer waits, and its one turn asked the person with a card
+  # and reported its own work done.
   defp needs_you!(actor, daily) do
     workspace = open!(actor, daily)
 
@@ -141,10 +141,16 @@ defmodule Arca.ThreadArchiveTest do
 
     turn = running!(actor, workspace)
 
-    {:ok, _} =
-      TurnStorage.report_workspace(actor, turn.id, "needs_you", %{
+    {:ok, [_]} =
+      Arca.Cards.put(actor, turn.id, %{
         fence: turn.fence,
-        summary: "Which date?"
+        cards: [%{"title" => "Which date?", "asks" => "words"}]
+      })
+
+    {:ok, _} =
+      TurnStorage.report_workspace(actor, turn.id, "done", %{
+        fence: turn.fence,
+        summary: "Asked which date."
       })
 
     workspace
@@ -198,7 +204,7 @@ defmodule Arca.ThreadArchiveTest do
     _running = running!(actor, daily)
     assert {:error, :working} = Threads.archive(actor, daily.id)
 
-    # Needs you by Aqua's report while a crew member still works.
+    # Needs you by Aqua's card while a crew member still works.
     waiting = needs_you!(actor, daily)
     assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(actor, waiting.id)
     {:ok, child} = Threads.crew_thread(actor, waiting.id, "planner")

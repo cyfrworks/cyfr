@@ -162,23 +162,46 @@ defmodule Arca.NudgeStorageTest do
       )
   end
 
-  # Aqua's report that its work in the workspace thread waits on the
-  # person: the thread reads `needs_you` once nothing else remains to run.
+  # Aqua's card that asks the person, and its report that its own work is
+  # done: the thread reads `needs_you` while the card waits, whatever else
+  # remains to run.
   defp needs_you!(actor, turn) do
-    {:ok, _} =
-      TurnStorage.report_workspace(actor, turn.id, "needs_you", %{
+    {:ok, [_]} =
+      Arca.Cards.put(actor, turn.id, %{
         fence: turn.fence,
-        summary: "Which date?"
+        cards: [%{"title" => "Which date?", "asks" => "words"}]
+      })
+
+    {:ok, _} =
+      TurnStorage.report_workspace(actor, turn.id, "done", %{
+        fence: turn.fence,
+        summary: "Asked which date."
       })
   end
 
-  # The person's post in a workspace thread: new work there, which ends a
-  # wait on them.
+  # The person's dismissal of each card that waits on them in a workspace
+  # thread: their post there, new work, which ends the wait on them.
   defp answer!(actor, workspace) do
-    {:ok, _} =
-      TurnStorage.accept_message(actor, workspace.id, %{
-        message: %{author: actor.user_id, sent_by: "person", content: "The first."}
-      })
+    waiting =
+      from(m in Message,
+        where: m.athanor_id == ^actor.athanor_id and m.thread_id == ^workspace.id,
+        where: m.kind == "card" and is_nil(m.card_id) and m.status == "pending",
+        select: m.id
+      )
+      |> Arca.Repo.all()
+
+    for id <- waiting do
+      {:ok, _} =
+        TurnStorage.accept_message(actor, workspace.id, %{
+          message: %{
+            author: actor.user_id,
+            sent_by: "person",
+            content: "The first.",
+            client_id: "dismiss-#{id}"
+          },
+          card: %{"card" => id, "act" => "dismiss"}
+        })
+    end
   end
 
   defp stop!(actor, workspace),

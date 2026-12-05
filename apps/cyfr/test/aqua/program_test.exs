@@ -547,15 +547,7 @@ defmodule Aqua.ProgramTest do
                    Instances.a(),
                    Aqua.Prompt.briefing(Instances.a(), true, false, true, true),
                    Aqua.Reader.mark(Instances.a(), thread.id)
-                 ) <>
-                 "\n\n---\n\n## Choices as buttons\n\nWhen you ask the person to decide, you " <>
-                 "may offer the choices as buttons: end that reply with a block and nothing " <>
-                 "after it: a line of three backticks, `choices`, a space and this turn's id; " <>
-                 "the question on one line, at most 200 characters; each choice on a line of " <>
-                 "its own after `- `, one to eight, each different and at most 100 characters; " <>
-                 "optionally a line `file: ` and the path of a file in Files the person should " <>
-                 "open first; and a line of three backticks. Neither the question nor a choice " <>
-                 "holds « or »."
+                 )
 
       refute opening =~ "## Crew member"
       assert start["config"] == %{"model" => "opus"}
@@ -909,41 +901,6 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(handed))
       say(fake, row, idle(again, [handed.id]))
       await_turn!(ctx, again.id, "completed")
-    end
-
-    test "the soul's final row on a program gives buttons, and its earlier row does not",
-         %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      :ok = claude_code!(ctx)
-      brain_row!(ctx, "claude")
-      turn = accept!(ctx, thread, row, "export the notes")
-      loop = run(ctx, turn)
-      started!(fake, row)
-      _post = sent()
-      [input] = inputs(ctx, turn)
-      say(fake, row, accepted(input))
-      say(fake, row, said(turn, "msg_1", "Let me check.\n\n" <> choices_block(turn.id)))
-      say(fake, row, said(turn, "msg_2", "Pick one.\n\n" <> choices_block(turn.id)))
-      say(fake, row, idle(turn, [input.id]))
-      assert :completed = Task.await(loop, 30_000)
-
-      assert [early, final] =
-               for(
-                 %{kind: "text", sent_by: "aqua"} = m <-
-                   Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id),
-                 do: m
-               )
-
-      assert Aqua.Choices.read(ctx, early) == :none
-
-      assert {:ok,
-              %{
-                row: final.id,
-                prose: "Pick one.",
-                question: "Which database should the export target?",
-                choices: ["PostgreSQL", "SQLite"],
-                file: nil,
-                file_state: nil
-              }} == Aqua.Choices.read(ctx, final)
     end
 
     test "a job handed under a schedule's turn is told nobody is there to answer",
@@ -1542,7 +1499,7 @@ defmodule Aqua.ProgramTest do
         sent_by: "aqua",
         kind: "report",
         workspace_id: work.id,
-        payload: %{"title" => "Tip calculator app", "outcome" => "needs_you"}
+        payload: %{"title" => "Tip calculator app", "outcome" => "done"}
       })
 
       row!(ctx, thread, "Say where it stands.", %{
@@ -1583,7 +1540,7 @@ defmodule Aqua.ProgramTest do
         "[#{person} asked, in this workspace thread \"Moon\" (#{opening.thread_id})]\n" <>
           "write it up\n\n[Post #{cited.id} of the daily thread, by #{person}]\nfull tonight",
         "[Report from the workspace thread \"Tip calculator app\" (#{work.id}): " <>
-          "needs the person]\nAll done.",
+          "done]\nAll done.",
         "[A line from the server, not the person]\nSay where it stands.",
         "[The assistant's work here was interrupted before it finished; tools may have " <>
           "partially executed. a call's outcome is unknown]"
@@ -9719,9 +9676,6 @@ defmodule Aqua.ProgramTest do
       "the killed loop to let its turn go"
     )
   end
-
-  defp choices_block(tag),
-    do: "```choices #{tag}\nWhich database should the export target?\n- PostgreSQL\n- SQLite\n```"
 
   # The turn reaches `status`, and its loop lets it go. The loop writes the
   # status before its hold stops the turn's harness (`Aqua.Loop`), so a

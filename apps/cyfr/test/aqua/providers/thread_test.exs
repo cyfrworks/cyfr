@@ -881,6 +881,60 @@ defmodule Aqua.Providers.ThreadTest do
                })
     end
 
+    test "a send names no choice: Aqua asks with a card", %{ctx: ctx, thread: thread} do
+      assert {:refused, {:invalid_argument, "Unknown field: choice"}} =
+               admission(ctx, "thread", %{
+                 "action" => "send",
+                 "thread" => thread.id,
+                 "choice" => %{"row" => "msg_any", "index" => 0}
+               })
+
+      assert Threads.messages(Sanctum.Context.actor(ctx), thread.id) == []
+    end
+
+    test "a send carrying files and no message is accepted; with neither it is refused",
+         %{ctx: ctx, thread: thread} do
+      mid = Prima.UUID7.generate_id("msg")
+      assert {:ok, %{attachments: refs}} = attach(ctx, thread, mid, "notes")
+
+      assert {:ok, %{accepted: true, message_id: ^mid}} =
+               call(ctx, %{
+                 "action" => "send",
+                 "thread" => thread.id,
+                 "id" => mid,
+                 "attachments" => refs
+               })
+
+      for args <- [%{}, %{"message" => "  "}, %{"attachments" => []}] do
+        assert call(ctx, Map.merge(%{"action" => "send", "thread" => thread.id}, args)) ==
+                 {:error, {:invalid_argument, "A send says a line or carries files."}}
+      end
+    end
+
+    test "a line retried across midnight answers its first receipt and writes once",
+         %{ctx: ctx, thread: thread} do
+      assert {:ok, %{message_id: id, thread: landed, replayed: false}} =
+               line(ctx, "hello", "snd_plain")
+
+      assert landed == thread.id
+      aged!(ctx, thread, 1)
+
+      assert {:ok, %{message_id: ^id, thread: ^landed, replayed: true}} =
+               line(ctx, "hello", "snd_plain")
+
+      assert [%{id: ^id}] = under(ctx, "snd_plain")
+    end
+
+    test "a line under a new client id after midnight lands in today's thread",
+         %{ctx: ctx, thread: thread} do
+      assert {:ok, %{thread: first}} = line(ctx, "hello", "snd_one")
+      assert first == thread.id
+      aged!(ctx, thread, 1)
+      assert {:ok, %{thread: second, replayed: false}} = line(ctx, "hello again", "snd_two")
+      assert {:ok, %{id: ^second, day: day}} = Aqua.Day.current(ctx)
+      assert second != first and day == Aqua.Day.today(ctx)
+    end
+
     test "delete removes the thread whole", %{ctx: ctx, thread: thread} do
       {:ok, _} =
         Threads.append(Sanctum.Context.actor(ctx), thread.id, %{
@@ -989,6 +1043,29 @@ defmodule Aqua.Providers.ThreadTest do
 
   # One action's own declaration, as `Prima.Operation.cast/2` applies it;
   # the tool's discovery schema merges every action into one flat object.
+  # The day turns `days` back for `thread`: what was today is that many
+  # days ago, and the next send of today makes today's thread anew.
+  defp aged!(ctx, thread, days) do
+    {1, _} =
+      Arca.Repo.update_all(
+        Ecto.Query.from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+        set: [day: Date.add(Aqua.Day.today(ctx), -days)]
+      )
+
+    thread
+  end
+
+  defp line(ctx, text, client_id),
+    do: call(ctx, %{"action" => "send", "message" => text, "client_id" => client_id})
+
+  defp under(ctx, client_id),
+    do:
+      Arca.Repo.all(
+        Ecto.Query.from(m in Arca.Schemas.Message,
+          where: m.athanor_id == ^ctx.athanor_id and m.client_id == ^client_id
+        )
+      )
+
   defp action_schema(tool, action) do
     case Enum.find(tool.operations, &(&1.action == action)) do
       nil ->

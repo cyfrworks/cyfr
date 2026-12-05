@@ -73,16 +73,14 @@ defmodule Arca.TurnStorage do
   whatever work runs; otherwise it is
   `open` while anything it accepted remains to run in it or in a crew
   thread under it; and once nothing does, how its work last ended since
-  it last took new work (`workspace_outcome`): `done` or `needs_you` as
-  Aqua reported it,
-  `stopped` by the person, `error` when Aqua could not run, or `open`
+  it last took new work (`workspace_outcome`): `done` as Aqua reported
+  it, `stopped` by the person, `error` when Aqua could not run, or `open`
   when nothing ended it. A turn that reported has no work left to run,
   a request asked of a crew member is left until its answer lands, and
   an opening until its turn starts. The writes that ask it:
 
-    * a turn's report of its work as `done` or `needs_you`
-      (`report_workspace/4`), once a turn, which records the
-      `workspace_report` and its outcome;
+    * a turn's report of its work as `done` (`report_workspace/4`),
+      once a turn, which records the `workspace_report` and its outcome;
     * a turn there that ends without a report of its own (`finish/4`):
       failed or uncertain, or cancelled because the server could neither
       resume nor start it (`:ended_by` `:recovery`), records an `error` report with
@@ -186,7 +184,7 @@ defmodule Arca.TurnStorage do
   @terminal Prima.TurnState.terminal_statuses()
   # What Aqua reports of a workspace thread's work; `error` and `stopped`
   # are the server's (the moduledoc's "Workspace threads").
-  @reported ~w(done needs_you)
+  @reported ~w(done)
   # The states in which a workspace thread waits on its person, whose wait
   # its reminders name (`waits_since`).
   @waiting ~w(needs_you error)
@@ -827,11 +825,11 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Report the work of a running turn of a workspace thread as `outcome`
-  (`done`, or `needs_you` for work that waits on its person's input)
-  under the turn's fence, with its `workspace_report` record in the same
-  transaction, under the thread's row: the thread is `outcome` once
-  nothing else it accepted remains to run (the moduledoc's "Workspace
-  threads"). `attrs`:
+  (`done`) under the turn's fence, with its `workspace_report` record in the same
+  transaction, under the thread's row: the thread's stored outcome is
+  `outcome`, which the person reads once nothing else it accepted remains
+  to run and no card of it waits; while one waits they read `needs_you`
+  (the moduledoc's "Workspace threads"). `attrs`:
   `:fence`, `:summary`, `:attachments` (`[%{"message_id",
   "stored_name"}]`, files of the thread's own posts). A turn whose fence
   moved is `{:error, :superseded}`, one that is over `{:error,
@@ -1448,7 +1446,7 @@ defmodule Arca.TurnStorage do
     do: turn_id in reported_turns(athanor_id, workspace_id)
 
   # The turns of a workspace thread whose work a report ended: Aqua's
-  # `done` or `needs_you`, or the server's `error`.
+  # `done`, or the server's `error`.
   # arca:db-raise-ok inside the caller's transaction
   defp reported_turns(athanor_id, workspace_id) do
     from(r in Arca.Schemas.OutboxRecord,
