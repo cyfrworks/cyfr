@@ -92,8 +92,9 @@ defmodule Aqua.Crew do
   And it tells Aqua what a thread's canvas sent (`card_send`, written by
   `Arca.Cards.send/3`): once the thread's batch (`Arca.Cards.batch/2`) is
   quiet, five seconds after its newest act by the database's clock (the
-  start option `:quiet`, in seconds), or at once when the acts it tells
-  hold an answer (`at_once?/1`), one message in the server's voice,
+  start option `:quiet`, in seconds), or at once when the batch holds an
+  answer anywhere (`at_once?/1`) or is the rest of one told so, one
+  message in the server's voice,
   sent as the person and under the origin of the session that sent,
   lists the acts it tells oldest first (`payload["card_send"]["acts"]`,
   each with its card's first row's id, key and title, the act, its
@@ -1230,15 +1231,18 @@ defmodule Aqua.Crew do
   # message's bound, oldest first, sent as the record's person in the
   # server's voice. Its acceptance judges the batch again under the
   # thread's lock; what it leaves is the thread's next batch, recorded by
-  # the landing and due at once.
+  # the landing and due at once. It waits on no quiet when an answer is
+  # anywhere in the batch, told in this message or a later one, or when
+  # it is the rest of a batch told so.
   defp tell(ctx, %Prima.OutboxRecord{snapshot: snapshot} = record, batch, held) do
     {told, acts} = told(batch)
+    at_once = snapshot["at_once"] == true or at_once?(Enum.map(batch, &canvas_act/1))
 
     ctx
     |> Runner.send_message(snapshot["thread_id"], Aqua.Reader.canvas_sent(acts),
       batch: %{
         rows: Enum.map(told, & &1.row.id),
-        quiet: if(at_once?(acts), do: 0, else: held.quiet),
+        quiet: if(at_once, do: 0, else: held.quiet),
         person_id: ctx.user_id,
         origin: ctx.origin
       },

@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import {
   CARDS,
   EMPTY,
-  BLANK,
-  WORDS_MAX,
   answerCard,
+  boundWords,
+  draftOf,
+  keepDraft,
   atWork,
   attentionColumn,
   board,
@@ -266,6 +267,7 @@ function JobTimes({ job }: { job: JobView }) {
 function CardItem({ card }: { card: CardView }) {
   const [said, say] = useSaid();
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [sending, setSending] = useState(false);
   const [values, setValues] = useState({ title: "", text: "" });
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", card.closed && "closed"];
   const begin = () => {
@@ -273,8 +275,10 @@ function CardItem({ card }: { card: CardView }) {
     setEdit(opened);
     setValues(opened.read);
   };
-  // Save's answer: an Edit saved, or with nothing changed, closes.
-  const saved = (reason: string | null) => {
+  // Save's answer: an Edit saved, or with nothing changed, closes; one
+  // not taken stays open with why; a Save that sent nothing does nothing.
+  const saved = (reason: string | null | undefined) => {
+    if (reason === undefined) return;
     if (reason === null) setEdit(null);
     say(reason);
   };
@@ -294,9 +298,15 @@ function CardItem({ card }: { card: CardView }) {
             onChange={(event) => setValues({ ...values, text: event.target.value })}
           />
           <div className="acts">
-            <button type="button" className="chip action" onClick={() => saveEdit(cyfr, edit, values).then(saved)}>
-              <b>Save</b>
-            </button>
+            {!sending && (
+              <button
+                type="button"
+                className="chip action"
+                onClick={() => saveEdit(cyfr, edit, values, setSending).then(saved)}
+              >
+                <b>Save</b>
+              </button>
+            )}
             <button type="button" className="chip" onClick={() => setEdit(null)}>
               Cancel
             </button>
@@ -371,10 +381,11 @@ function CardItem({ card }: { card: CardView }) {
 }
 
 // A waiting card's answer form: its choices to pick, a box for words and
-// Send, which answers with what the form holds. Keyed by the card and its
-// question, so its draft lives as long as the question.
+// Send, which answers with what the form holds. Its draft is the model's,
+// kept by card and question (`draftOf`), so a form drawn again finds it.
 function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) => void }) {
-  const [draft, setDraft] = useState<Draft>(BLANK);
+  const [draft, setShown] = useState<Draft>(() => draftOf(card));
+  const setDraft = (next: Draft) => setShown(keepDraft(card, next));
   return (
     <div className="answer-form">
       {card.choices.length > 0 && (
@@ -395,10 +406,9 @@ function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) 
       <textarea
         aria-label="Your answer in words"
         rows={2}
-        maxLength={WORDS_MAX}
         placeholder={card.asks === "words" ? "Your answer" : "Words to add, if you like"}
         value={draft.words}
-        onChange={(event) => setDraft({ ...draft, words: event.target.value })}
+        onChange={(event) => setDraft({ ...draft, words: boundWords(event.target.value) })}
       />
       <button type="button" className="chip action" onClick={() => answerCard(cyfr, card, draft).then(say)}>
         <b>Send</b>

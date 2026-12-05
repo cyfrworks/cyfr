@@ -3419,7 +3419,6 @@ defmodule Aqua.CrewTest do
       script!([reply("Noted.")])
       # A quiet of an hour and a tick far off: only the answer's own wake
       # can tell the batch within the test.
-      crew!(tick_ms: :timer.hours(1), quiet: 3_600)
 
       today = today!(ctx)
 
@@ -3429,8 +3428,15 @@ defmodule Aqua.CrewTest do
           %{"title" => "Which?", "asks" => "many", "choices" => ["A", "B", "C"]}
         ])
 
+      crew = crew!(tick_ms: :timer.hours(1), quiet: 3_600)
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
       wait_until(fn -> length(waiting(ctx, today)) == 1 end, 30_000, "the send's record")
+
+      # The dismissal's wake is in the consumer's mailbox once its send
+      # returns (a local broadcast); a call behind it returns once that
+      # drain has found the batch not quiet, so no wake but the answer's
+      # can tell it.
+      _ = :sys.get_state(crew)
       assert told(ctx, today) == []
 
       question = question!(ctx, today, asks_key)
@@ -3797,6 +3803,50 @@ defmodule Aqua.CrewTest do
       assert receipts(ctx, today) == ["applied", "applied"]
 
       assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [one.id, two.id, two.id]
+    end
+
+    test "past a message's bound, an answer in the batch's second message tells the first at " <>
+           "once, and the message after it follows at once too, no row aged",
+         %{ctx: ctx} do
+      script!([reply("One."), reply("Two."), reply("Three.")])
+      today = today!(ctx)
+
+      [%{id: long}, %{id: asks, key: asks_key}, %{id: wide}] =
+        cards!(ctx, today, [
+          %{"title" => "Long"},
+          %{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]},
+          %{"title" => "Wide"}
+        ])
+
+      question = question!(ctx, today, asks_key)
+      [first, second, third] = for glyph <- ["😀", "🌙", "🌊"], do: String.duplicate(glyph, 4096)
+
+      sent!(ctx, "daily", [%{"card" => long, "act" => "change", "set" => %{"text" => first}}])
+
+      sent!(ctx, "daily", [
+        %{"card" => long, "act" => "change", "set" => %{"text" => second}},
+        %{"card" => asks, "act" => "answer", "question" => question, "picked" => [1]},
+        %{"card" => wide, "act" => "change", "set" => %{"text" => third}}
+      ])
+
+      # Each message fits one change of 4,096 emoji; the answer rides in
+      # the second. Nothing is aged: every drain is before the quiet.
+      assert {:ok, %{"applied" => 1}} = drain(ctx), "the first message waited on its quiet"
+      assert [one] = told(ctx, today)
+      await_status(ctx, one.turn_id, "completed")
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [_one, two] = told(ctx, today)
+      await_status(ctx, two.turn_id, "completed")
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx),
+             "the rest after the answer waited on its quiet"
+
+      assert [_one, _two, three] = told(ctx, today)
+
+      acts = fn message -> Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["act"]) end
+      assert Enum.map([one, two, three], acts) == [["change"], ["change", "answer"], ["change"]]
+      assert Enum.map(Tape.payload(two)["card_send"]["acts"], & &1["labels"]) == [nil, ["B"]]
     end
 
     test "past a message's bound, a consumer whose claim lapsed commits neither post",

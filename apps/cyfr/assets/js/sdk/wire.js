@@ -232,6 +232,11 @@ const isPicked = (picked) =>
   picked.length <= MAX_PICKS &&
   [...picked].every((place) => Number.isInteger(place) && place >= 0 && place < MAX_PICKS)
 
+// An answer's words: a string of at most `MAX_WORDS` code points, counted as
+// the server counts them (Prima.Card.words_max/0), not in UTF-16 units.
+const MAX_WORDS = 4096
+const isWords = (words) => typeof words === "string" && [...words].length <= MAX_WORDS
+
 // One act on one card: exactly `card` and `act`, with an answer's `question`
 // and its `picked`, its `words` or both, or a change's `set`, one or more of
 // `CARD_SET_FIELDS`. What each value holds is the shell's to judge.
@@ -244,7 +249,7 @@ const isAct = (entry) => {
         only(entry, ["card", "act", "question", "picked", "words"]) &&
         ("picked" in entry || "words" in entry) &&
         (!("picked" in entry) || isPicked(entry.picked)) &&
-        (!("words" in entry) || typeof entry.words === "string")
+        (!("words" in entry) || isWords(entry.words))
       )
     case "dismiss":
       return sameKeys(entry, ["card", "act"])

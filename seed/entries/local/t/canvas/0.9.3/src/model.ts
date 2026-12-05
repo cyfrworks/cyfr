@@ -844,9 +844,10 @@ async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {
 }
 
 // A waiting card's answer form: the places of the choices picked and the
-// words written. Canvas.tsx keeps one per card and question (`form`), so
-// a new picture of the same question keeps it and a changed question
-// starts a fresh one.
+// words written. One is kept per card and question (`form`), here and not
+// in the form drawn, so a new picture of the same question keeps it, a
+// form drawn again under a group Aqua moved the card into finds it, and a
+// changed question starts a fresh one.
 export interface Draft {
   picked: number[];
   words: string;
@@ -854,8 +855,33 @@ export interface Draft {
 
 export const BLANK: Draft = Object.freeze({ picked: [], words: "" }) as Draft;
 
-// The most an answer's words hold, in characters, as CYFR bounds them.
+const drafts = new Map<string, Draft>();
+
+// The draft of `card`'s form, blank until the person starts one.
+export function draftOf(card: CardView): Draft {
+  return drafts.get(card.form) ?? BLANK;
+}
+
+// Keeps `draft` as `card`'s form's, and answers it.
+export function keepDraft(card: CardView, draft: Draft): Draft {
+  drafts.set(card.form, draft);
+  return draft;
+}
+
+// The most an answer's words hold, in code points, as CYFR counts them
+// (Prima.Card.words_max/0): an emoji is one, a letter with a combining
+// mark two. A textarea's maxLength counts UTF-16 units, so the box cuts
+// its words itself (`boundWords`).
 export const WORDS_MAX = 4_096;
+
+// What Send says of words past WORDS_MAX.
+export const TOO_LONG = "This answer is too long: at most 4,096 characters";
+
+// `words` as the box keeps them: cut at WORDS_MAX code points.
+export function boundWords(words: string): string {
+  const points = Array.from(words);
+  return points.length > WORDS_MAX ? points.slice(0, WORDS_MAX).join("") : words;
+}
 
 // What Send says when the form holds nothing.
 export const EMPTY_ANSWER = "Pick a choice or write an answer first";
@@ -884,10 +910,16 @@ export function answerAct(card: CardView, draft: Draft): Act | null {
 }
 
 // Answers a card with what its form holds, for the person's Send: one
-// Send, one act. A form that holds nothing sends nothing and says so.
+// Send, one act. A form that holds nothing, or words past WORDS_MAX,
+// sends nothing and says so. An answer that stands lets its draft go.
 export function answerCard(sdk: Sdk, card: CardView, draft: Draft): Promise<string | null> {
   const act = answerAct(card, draft);
-  return act === null ? Promise.resolve(EMPTY_ANSWER) : sendCard(sdk, act);
+  if (act === null) return Promise.resolve(EMPTY_ANSWER);
+  if (act.act === "answer" && Array.from(act.words ?? "").length > WORDS_MAX) return Promise.resolve(TOO_LONG);
+  return sendCard(sdk, act).then((said) => {
+    if (said === null) drafts.delete(card.form);
+    return said;
+  });
 }
 
 // Dismisses a card, for the person's press on Dismiss.
@@ -919,15 +951,27 @@ export function editAct(edit: Edit, values: { title: string; text: string }): Ac
 }
 
 // Saves an Edit, for the person's Save: the change `editAct` makes, sent
-// once while it stands or is on its way, whatever Save is pressed again;
-// nothing changed sends nothing.
-export function saveEdit(sdk: Sdk, edit: Edit, values: { title: string; text: string }): Promise<string | null> {
+// once. Its answer is null once the change stands, or when nothing
+// changed and nothing is sent, which closes Edit; the words said when it
+// was not taken, Edit staying open on the person's text to be saved
+// again; and undefined for a Save pressed while one is on its way or
+// stands, which does nothing. `sending` hears when a send is on its way,
+// so Canvas.tsx offers no Save meanwhile.
+export function saveEdit(
+  sdk: Sdk,
+  edit: Edit,
+  values: { title: string; text: string },
+  sending: (on: boolean) => void = () => {},
+): Promise<string | null | undefined> {
+  if (edit.sent) return Promise.resolve(undefined);
   const act = editAct(edit, values);
-  if (act === null || edit.sent) return Promise.resolve(null);
+  if (act === null) return Promise.resolve(null);
   edit.sent = true;
+  sending(true);
   return sendCard(sdk, act).then((said) => {
     // A refused or dropped Save may be pressed again.
     if (said !== null) edit.sent = false;
+    sending(false);
     return said;
   });
 }

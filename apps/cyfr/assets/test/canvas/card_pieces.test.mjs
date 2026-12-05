@@ -43,14 +43,15 @@ const pieces = await import(`data:text/javascript;base64,${Buffer.from(piecesSou
 const {EMPTY, KEY, KINDS, RESET, cards, drawCard, fold} = pieces
 
 // A stand-in for the page's document: elements that keep their class,
-// attributes, children and click listeners, and a click that runs them
-// unless the element is disabled.
+// attributes, children and click and input listeners, a click that runs
+// the click ones unless the element is disabled, and an input that runs
+// the input ones.
 const doc = {
   createElement: (tag) => ({
     tag,
     attributes: {},
     children: [],
-    listeners: [],
+    listeners: {click: [], input: []},
     disabled: false,
     append(...children) {
       this.children.push(...children)
@@ -59,11 +60,15 @@ const doc = {
       this.attributes[name] = String(value)
     },
     addEventListener(type, listener) {
-      assert.equal(type, "click")
-      this.listeners.push(listener)
+      assert.ok(type in this.listeners, type)
+      this.listeners[type].push(listener)
     },
     click() {
-      if (!this.disabled) for (const listener of this.listeners) listener()
+      if (!this.disabled) for (const listener of this.listeners.click) listener()
+    },
+    input(value) {
+      this.value = value
+      for (const listener of this.listeners.input) listener()
     }
   }),
   createTextNode: (text) => ({text})
@@ -276,14 +281,32 @@ describe("the card pieces", () => {
       ofClass(empty, "card-send")[0].click()
       assert.equal(ofClass(empty, "card-said")[0].textContent, "Pick a choice or write an answer first.")
 
+      // Words run to 4,096 code points, counted as CYFR counts them: the
+      // box cuts 4,097 emoji (8,194 UTF-16 units) to 4,096, which Send
+      // sends whole; words past the bound that reach Send unbounded send
+      // nothing and say why.
+      const emoji = drawCard(many, sdk.api, doc)
+      const box = ofClass(emoji, "card-words")[0]
+      box.input("😀".repeat(4097))
+      assert.equal(box.value, "😀".repeat(4096))
+      ofClass(emoji, "card-send")[0].click()
+      await eventually(() => card(0).length === 4)
+      assert.deepEqual(card(3)[0].acts, [{card: many[KEY], act: "answer", question: many.question, words: "😀".repeat(4096)}])
+      sdk.answer(card(3)[0].call)
+
+      const long = drawCard(many, sdk.api, doc)
+      ofClass(long, "card-words")[0].value = "e\u0301".repeat(2049)
+      ofClass(long, "card-send")[0].click()
+      assert.equal(ofClass(long, "card-said")[0].textContent, "This answer is too long: at most 4,096 characters.")
+
       // A question answered offers no form; Dismiss still sends.
       const answered = {...one, waits: false, answer: {picked: [one.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
       const after = drawCard(cardOf(fold(picture, answered), answered[KEY]), sdk.api, doc)
       for (const choice of ofClass(after, "card-choice")) choice.click()
       ofClass(after, "card-dismiss")[0].click()
-      await eventually(() => card(0).length === 4)
-      assert.deepEqual(card(3)[0].acts, [{card: answered[KEY], act: "dismiss"}])
-      sdk.answer(card(3)[0].call)
+      await eventually(() => card(0).length === 5)
+      assert.deepEqual(card(4)[0].acts, [{card: answered[KEY], act: "dismiss"}])
+      sdk.answer(card(4)[0].call)
 
       assert.ok(card(0).every(({acts}) => acts.every(({act}) => act !== "change")))
     } finally {

@@ -122,11 +122,13 @@
   var isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id);
   var MAX_PICKS = 8;
   var isPicked = (picked) => Array.isArray(picked) && picked.length <= MAX_PICKS && [...picked].every((place) => Number.isInteger(place) && place >= 0 && place < MAX_PICKS);
+  var MAX_WORDS = 4096;
+  var isWords = (words) => typeof words === "string" && [...words].length <= MAX_WORDS;
   var isAct = (entry) => {
     if (!isObject(entry) || !isItemId(entry.card)) return false;
     switch (entry.act) {
       case "answer":
-        return typeof entry.question === "string" && only(entry, ["card", "act", "question", "picked", "words"]) && ("picked" in entry || "words" in entry) && (!("picked" in entry) || isPicked(entry.picked)) && (!("words" in entry) || typeof entry.words === "string");
+        return typeof entry.question === "string" && only(entry, ["card", "act", "question", "picked", "words"]) && ("picked" in entry || "words" in entry) && (!("picked" in entry) || isPicked(entry.picked)) && (!("words" in entry) || isWords(entry.words));
       case "dismiss":
         return sameKeys(entry, ["card", "act"]);
       case "change":

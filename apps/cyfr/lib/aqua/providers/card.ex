@@ -185,7 +185,7 @@ defmodule Aqua.Providers.Card do
              description: "answer: the places of the choices picked, counted from 0"
            ),
            Arg.new("words", :string,
-             description: "answer: the answer's words, at most 4,096 characters"
+             description: "answer: the answer's words, at most 4,096 code points"
            ),
            Arg.new(
              "set",
@@ -936,7 +936,7 @@ defmodule Aqua.Providers.Card do
   defp field_refusal(field, :required), do: "A new card needs its #{field}"
   defp field_refusal(field, :unknown), do: "#{field} is no field this act sets"
   defp field_refusal(field, :empty), do: "The card's #{field} is empty"
-  defp field_refusal("words", :too_long), do: "An answer's words are at most 4,096 characters"
+  defp field_refusal("words", :too_long), do: "An answer's words are at most 4,096 code points"
   defp field_refusal(field, :too_long), do: "The card's #{field} is past its bound"
   defp field_refusal(field, :not_one_line), do: "The card's #{field} is one line"
   defp field_refusal(field, :too_many), do: "The card's #{field} holds too many"

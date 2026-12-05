@@ -113,6 +113,35 @@ defmodule PrismWeb.ShellCardActsTest do
     layout!(user, athanor, Keyword.get(opts, :layout, {ref, ref}))
   end
 
+  # The shape a grant of a canvas declaring `block` recorded before
+  # answer.words, when the parser read the act answer: the shape a twin
+  # declaring answer.words derives, its declaration's acts read as
+  # `block`'s.
+  defp old_shape!(ctx, %{"acts" => acts} = block) do
+    twin =
+      Map.put(block, "acts", Enum.map(acts, &if(&1 == "answer", do: "answer.words", else: &1)))
+
+    lay!(ctx, "oldtwin", %{"canvas" => twin})
+    {:ok, input} = Sanctum.Consent.ShapeDerivation.shape_input(ctx, "t:local.oldtwin")
+
+    {:ok, declaration} =
+      Prima.Manifest.Tincture.from_manifest(%{
+        "tincture" => %{"canvas" => twin, "entry" => "index.html"}
+      })
+
+    assert input.tincture_digest == Prima.Manifest.Tincture.digest(declaration)
+    old = %{declaration | desktop: %{declaration.desktop | acts: acts}}
+
+    {:ok, shape} =
+      Sanctum.Consent.ShapeDigest.compute(%{
+        input
+        | source_ref: "t:local.oldboard",
+          tincture_digest: Prima.Manifest.Tincture.digest(old)
+      })
+
+    shape
+  end
+
   # The person's layout: the daily thread's canvas and a workspace thread's,
   # with no app placed.
   defp layout!(user, athanor, {daily, workspace}) do
@@ -804,13 +833,47 @@ defmodule PrismWeb.ShellCardActsTest do
   end
 
   describe "a canvas whose version declares answer, the act answer.words replaced" do
-    test "reads as no canvas: the shell opens no frame of it and draws the picker, so nothing " <>
-           "it would send reaches a card, though its grant stands",
+    test "reads as no canvas: the shell opens no frame of it and draws the picker, and the " <>
+           "grant the person made for it before answer.words confers nothing",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
       before = cards(made)
       block = %{"data" => ["cards.changes"], "acts" => ["answer", "dismiss"]}
+      shape = old_shape!(ctx, block)
       canvas!(ctx, user, athanor, "oldboard", block)
+
+      # The person's grant as it was made before answer.words: its head's
+      # shape the old declaration's own, the act answer in it.
+      ref = "t:local.oldboard"
+
+      :ok =
+        Sanctum.Test.ConsentFixtures.seed_head!(
+          ctx,
+          %{
+            id: "prof_oldboard",
+            kind: :owner,
+            source_ref: ref,
+            label: "default",
+            status: :active
+          },
+          %{
+            id: "cons_oldboard",
+            revision: 2,
+            scope: :versionless,
+            pinned_version: "",
+            invoke_mode: :open_inert,
+            shape_digest: shape,
+            commit_digest: "sha256:commit",
+            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy(ref),
+            activation: %{ref => "sha256:act"}
+          }
+        )
+
+      assert {:ok, %{shape_digest: ^shape, revision: 2}} =
+               Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), "prof_oldboard")
+
+      assert {:error, _confers_nothing} =
+               Sanctum.Consent.TinctureGrant.fetch(person(user, athanor), "#{ref}:1.0.0")
 
       assert {:error, %Prima.Refusal{}} =
                Emissary.Web.FrameAdmission.declaration(%{

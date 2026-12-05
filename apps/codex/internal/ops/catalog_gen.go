@@ -940,7 +940,7 @@ type CardActArgsActsItem struct {
 	Question Field[string] `json:"question,omitzero"`
 	// answer: the places of the choices picked, counted from 0
 	Picked Field[[]int] `json:"picked,omitzero"`
-	// answer: the answer's words, at most 4,096 characters
+	// answer: the answer's words, at most 4,096 code points
 	Words Field[string] `json:"words,omitzero"`
 	// change: the card's new title, text or params, each whole; {} clears the params
 	Set Field[CardActArgsActsItemSet] `json:"set,omitzero"`

@@ -645,6 +645,11 @@ defmodule Arca.CardsTest do
       assert {:error, {:card, {"words", :too_long}}} =
                act(actor, day, answer.(words, %{"words" => String.duplicate("é", 4_097)}))
 
+      # Counted in code points, not graphemes: 2,049 letters with a
+      # combining acute are 2,049 graphemes and 4,098 code points.
+      assert {:error, {:card, {"words", :too_long}}} =
+               act(actor, day, answer.(words, %{"words" => String.duplicate("e\u0301", 2_049)}))
+
       assert {:ok, _} =
                act(actor, day, answer.(words, %{"words" => String.duplicate("é", 4_096)}))
 

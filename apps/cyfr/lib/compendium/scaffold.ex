@@ -705,9 +705,15 @@ defmodule Compendium.Scaffold do
   // card with what the form holds:
   // cyfr.card([{card, act: "answer", question, picked, words}]), the picks
   // by their place and the words as written, each left out when empty. A
-  // Send that holds nothing sends nothing and says so. Once answered, the
+  // Send that holds nothing, or words past 4,096 code points (the bound
+  // CYFR counts: an emoji is one, a letter with a combining mark two;
+  // a textarea's maxlength counts UTF-16 units, so the box cuts its words
+  // itself), sends nothing and says so. Once answered, the
   // picked choices carry the class `picked`, and an answer in words is
   // shown below them.
+  // The most an answer's words hold, in code points.
+  const WORDS_MAX = 4096
+
   export function choices(card, cyfr = globalThis.cyfr, doc = globalThis.document) {
     const labels = Array.isArray(card.choices) ? card.choices : []
     const answer = card.answer && typeof card.answer === "object" ? card.answer : {}
@@ -737,8 +743,11 @@ defmodule Compendium.Scaffold do
 
     const box = make(doc, "textarea", "card-words")
     box.setAttribute("aria-label", "Your answer in words")
-    box.setAttribute("maxlength", "4096")
     box.value = ""
+    box.addEventListener("input", () => {
+      const points = Array.from(box.value)
+      if (points.length > WORDS_MAX) box.value = points.slice(0, WORDS_MAX).join("")
+    })
     const said = make(doc, "p", "card-said")
     const send = make(doc, "button", "card-send", "Send")
     send.setAttribute("type", "button")
@@ -746,6 +755,10 @@ defmodule Compendium.Scaffold do
       const written = text(box.value).trim()
       if (picks.size === 0 && written === "") {
         said.textContent = "Pick a choice or write an answer first."
+        return
+      }
+      if (Array.from(written).length > WORDS_MAX) {
+        said.textContent = "This answer is too long: at most 4,096 characters."
         return
       }
       said.textContent = ""

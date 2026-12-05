@@ -89,6 +89,9 @@ defmodule Prima.Card do
   # Bytes of `params` as JSON written without whitespace.
   @params_max 4096
   @question_length 16
+  # An answer's words, in code points: the one bound the store, the cards
+  # stream, the wire's two decoders and a canvas's form all keep.
+  @words_max 4096
 
   # Characters that end a line; a title holds none.
   @line_breaks ["\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"]
@@ -184,6 +187,18 @@ defmodule Prima.Card do
   @doc "The most choices a card holds."
   @spec choices_max() :: pos_integer()
   def choices_max, do: @choices_max
+
+  @doc """
+  The most an answer's words hold, in code points: a canvas's form counts
+  them so, and the cards stream reads `answer.words` under this bound.
+  """
+  @spec words_max() :: pos_integer()
+  def words_max, do: @words_max
+
+  @doc "Whether `words`, an answer's words, are within `words_max/0` code points."
+  @spec words_fit?(String.t()) :: boolean()
+  def words_fit?(words) when is_binary(words),
+    do: words |> String.codepoints() |> length() <= @words_max
 
   @doc "The most code points a choice holds."
   @spec label_max() :: pos_integer()

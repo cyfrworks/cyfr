@@ -35,8 +35,13 @@ import {
   WIDGETS,
   BLANK,
   EMPTY_ANSWER,
+  TOO_LONG,
+  WORDS_MAX,
   answerAct,
   answerCard,
+  boundWords,
+  draftOf,
+  keepDraft,
   atWork,
   attentionColumn,
   board,
@@ -1402,6 +1407,84 @@ describe("the thread's cards", () => {
     assert.equal(EMPTY_ANSWER, "Pick a choice or write an answer first")
   })
 
+  test("a draft is the model's, by card and question: a card Aqua moves into a group while the person types keeps its picks and words, and an answer that stands lets it go", async () => {
+    const [one] = board(pictured(daily)).open
+    const item = daily.picture.find((i) => i.id === one.id)
+    const errands = daily.picture.find((i) => i.title === "Errands")
+    assert.deepEqual(draftOf(one), BLANK)
+    const started = keepDraft(one, {...pick(BLANK, one, 0), words: "after the review"})
+
+    // Aqua changes only where the card sits: under the group Errands.
+    const view = board(pictured(daily, [...daily.picture, {...item, revision: 999, inside: errands.id}]))
+    const moved = titled(view, "Errands").inside.find((card) => card.id === one.id)
+    assert.ok(moved && !view.open.some((card) => card.id === one.id))
+    assert.deepEqual(draftOf(moved), {picked: [0], words: "after the review"})
+    assert.equal(draftOf(moved), started)
+
+    // The form drawn reads its draft from the model and keeps each change
+    // there, never in a state of its own that a new mount starts blank.
+    assert.match(page(), /const \[draft, setShown\] = useState<Draft>\(\(\) => draftOf\(card\)\);\s*const setDraft = \(next: Draft\) => setShown\(keepDraft\(card, next\)\);/)
+    assert.doesNotMatch(page(), /useState<Draft>\(BLANK\)/)
+
+    const {cyfr, answers} = shell()
+    answers.card.push({outcome: "refused", reason: "conflict", at: 0}, {outcome: "accepted"})
+    assert.equal(await answerCard(cyfr, moved, draftOf(moved)), "This card has changed")
+    assert.equal(draftOf(moved), started)
+    assert.equal(await answerCard(cyfr, moved, draftOf(moved)), null)
+    assert.deepEqual(draftOf(moved), BLANK)
+  })
+
+  test("an answer's words run to 4,096 code points as CYFR counts them: 4,096 emoji are sent whole, and words past the bound are cut by the box and never sent", async () => {
+    const [one] = board(pictured(daily)).open
+    const {cyfr, calls, answers} = shell()
+    answers.card.push({outcome: "accepted"})
+    assert.equal(WORDS_MAX, 4096)
+
+    // 4,096 emoji are 8,192 UTF-16 units, which a maxLength of 4,096 cut
+    // in half; the box keeps them all and cuts the 4,097th.
+    const emoji = "😀".repeat(4096)
+    assert.equal(boundWords(emoji), emoji)
+    assert.equal(boundWords(emoji + "😀"), emoji)
+    assert.equal(boundWords("e\u0301".repeat(2049)), "e\u0301".repeat(2048))
+    assert.equal(await answerCard(cyfr, one, {picked: [], words: emoji}), null)
+    assert.deepEqual(calls.card, [[{card: one.id, act: "answer", question: one.question, words: emoji}]])
+
+    // Words past the bound that reach Send are said too long, not sent.
+    assert.equal(await answerCard(cyfr, one, {picked: [0], words: "e\u0301".repeat(2049)}), TOO_LONG)
+    assert.equal(await answerCard(cyfr, one, {picked: [], words: "a".repeat(4097)}), TOO_LONG)
+    assert.equal(calls.card.length, 1)
+    assert.equal(TOO_LONG, "This answer is too long: at most 4,096 characters")
+
+    assert.doesNotMatch(page(), /maxLength/)
+    assert.match(page(), /onChange=\{\(event\) => setDraft\(\{ \.\.\.draft, words: boundWords\(event\.target\.value\) \}\)\}/)
+  })
+
+  test("a Save pressed while one is on its way does nothing: Edit closes only on the first Save's own acceptance and stays open with why when it is refused", async () => {
+    const pages = titled(board(pictured(workspace)), "Write the pages")
+    const {cyfr, calls, answers} = shell()
+    let refuse
+    answers.card.push(new Promise((resolve) => (refuse = resolve)), {outcome: "accepted"})
+    const sending = []
+    const edit = openEdit(pages)
+    const values = {title: "Write the four pages", text: pages.text}
+
+    const first = saveEdit(cyfr, edit, values, (on) => sending.push(on))
+    assert.equal(await saveEdit(cyfr, edit, values, (on) => sending.push(on)), undefined)
+    assert.deepEqual([calls.card.length, sending], [1, [true]])
+    refuse({outcome: "refused", reason: "conflict", at: 0})
+    assert.equal(await first, "This card has changed")
+    assert.deepEqual(sending, [true, false])
+
+    // The refused Save may be pressed again, and its acceptance closes Edit.
+    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.equal(calls.card.length, 2)
+
+    // The page offers no Save while one is on its way, ignores a Save that
+    // sent nothing, and closes Edit on an acceptance alone.
+    assert.match(page(), /\{!sending && \(\s*<button\s+type="button"\s+className="chip action"\s+onClick=\{\(\) => saveEdit\(cyfr, edit, values, setSending\)\.then\(saved\)\}\s*>\s*<b>Save<\/b>/)
+    assert.match(page(), /if \(reason === undefined\) return;\s*if \(reason === null\) setEdit\(null\);\s*say\(reason\);/)
+  })
+
   test("Edit changes a card in place: Save sends only the fields changed from what Edit opened on, and the same Save twice sends one change", async () => {
     const pages = titled(board(pictured(workspace)), "Write the pages")
     const {cyfr, calls, answers} = shell()
@@ -1413,7 +1496,7 @@ describe("the thread's cards", () => {
     // so the text Aqua wrote stands.
     const values = {title: "Write the four pages", text: pages.text}
     assert.equal(await saveEdit(cyfr, edit, values), null)
-    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.equal(await saveEdit(cyfr, edit, values), undefined)
     assert.deepEqual(calls.card, [[{card: pages.id, act: "change", set: {title: "Write the four pages"}}]])
 
     // Nothing changed sends nothing; a refused Save may be pressed again.
@@ -1426,7 +1509,6 @@ describe("the thread's cards", () => {
       [{card: pages.id, act: "change", set: {text: "New text"}}]
     ])
 
-    assert.match(page(), /onClick=\{\(\) => saveEdit\(cyfr, edit, values\)\.then\(saved\)\}>\s*<b>Save<\/b>/)
     assert.match(page(), /\{!card\.closed && !edit && \(\s*<button className="chip" title="Change its title and text" onClick=\{begin\}>\s*Edit/)
     assert.doesNotMatch(page(), /openChat|Answer in the chat/)
   })

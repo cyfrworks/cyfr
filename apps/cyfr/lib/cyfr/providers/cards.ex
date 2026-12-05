@@ -474,7 +474,11 @@ defmodule Cyfr.Providers.Cards do
           "nullable" => true,
           "fields" => %{
             "picked" => %{"type" => "list", "of" => %{"type" => "string"}},
-            "words" => text,
+            "words" => %{
+              "type" => "string",
+              "max" => Prima.Card.words_max(),
+              "nullable" => true
+            },
             "at" => %{"type" => "time"}
           },
           "required" => ["picked", "words", "at"]

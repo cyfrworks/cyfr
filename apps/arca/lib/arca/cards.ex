@@ -110,9 +110,6 @@ defmodule Arca.Cards do
   # `Prima.Card.acts/0`.
   @entry_keys %{person: ~w(card act client_id), canvas: ~w(card act)}
   @act_fields %{"answer" => ~w(question picked words), "change" => ~w(set)}
-  # An answer's words, in code points: the cards stream's bound on
-  # `answer.words` (`Cyfr.Providers.Cards`).
-  @words_max 4_096
 
   @typedoc "Why one entry of a call was refused: an atom, or a field and why."
   @type reason :: atom() | Prima.Card.refusal() | {String.t(), atom()}
@@ -636,7 +633,7 @@ defmodule Arca.Cards do
       not (is_nil(words) or is_binary(words)) ->
         {:error, :invalid_act}
 
-      is_binary(words) and String.length(words) > @words_max ->
+      is_binary(words) and not Prima.Card.words_fit?(words) ->
         {:error, {"words", :too_long}}
 
       true ->
@@ -865,7 +862,8 @@ defmodule Arca.Cards do
         thread_id: thread_id,
         sent_at: at,
         person_id: Map.fetch!(attrs, :person_id),
-        origin: Map.fetch!(attrs, :origin)
+        origin: Map.fetch!(attrs, :origin),
+        at_once: Map.get(attrs, :at_once, false)
       })
 
     :ok = Arca.Outbox.put!(actor, record)
@@ -1018,7 +1016,8 @@ defmodule Arca.Cards do
   # `carried_by` on the rows it tells, and the rows of the batch it does
   # not tell, the thread's next batch, are recorded at once under a
   # `card_send` record of their own, its revision the landing's instant,
-  # for the person and origin `batch` names. An in-transaction helper.
+  # for the person and origin `batch` names, told at once when this
+  # message was (its `quiet` 0). An in-transaction helper.
   @spec carried!(Prima.Actor.t(), Thread.t(), map(), map()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
   def carried!(
@@ -1037,7 +1036,13 @@ defmodule Arca.Cards do
       |> Repo.update_all(set: [carried_by: message_id])
 
     if batch_rows(athanor_id, thread_id) != [],
-      do: put_record!(actor, thread_id, Arca.ServerMetaStorage.now!(), batch)
+      do:
+        put_record!(
+          actor,
+          thread_id,
+          Arca.ServerMetaStorage.now!(),
+          Map.put(batch, :at_once, batch.quiet == 0)
+        )
 
     :ok
   end

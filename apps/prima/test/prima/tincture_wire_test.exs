@@ -805,8 +805,20 @@ defmodule Prima.TinctureWireTest do
       answers =
         for %{"args" => %{"acts" => acts}} <- sends, %{"act" => "answer"} = act <- acts, do: act
 
-      assert answers |> Enum.map(&(Map.keys(&1) -- ~w(card act question))) |> Enum.sort() ==
+      assert answers
+             |> Enum.map(&(Map.keys(&1) -- ~w(card act question)))
+             |> Enum.uniq()
+             |> Enum.sort() ==
                [["picked"], ["picked", "words"], ["words"]]
+
+      # An answer's words run to 4,096 code points, whatever their bytes,
+      # UTF-16 units or graphemes.
+      at_bound =
+        for %{"words" => words} <- answers,
+            length(String.codepoints(words)) == Prima.Card.words_max(),
+            do: {byte_size(words), String.length(words)}
+
+      assert Enum.sort(at_bound) == [{4096, 4096}, {6144, 2048}, {16_384, 4096}]
 
       for message <- sends do
         assert {:ok, %{verb: :card, args: args}} = TinctureWire.decode_shell_message(message)
@@ -845,6 +857,9 @@ defmodule Prima.TinctureWireTest do
             "an answer by a press",
             "an answer carrying a press beside its question",
             "an answer picking a place past the eighth",
+            "an answer whose words are 4,097 code points",
+            "an answer whose words are 4,097 emoji, each one code point and two UTF-16 units",
+            "an answer whose words are 2,049 letters with a combining acute, 4,098 code points",
             "show naming an empty file id",
             "show naming a file past 512 code points",
             "show naming a file by a value that is no string"
