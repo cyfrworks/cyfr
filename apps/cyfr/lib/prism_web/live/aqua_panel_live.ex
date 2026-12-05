@@ -69,7 +69,8 @@ defmodule PrismWeb.AquaPanelLive do
   there shows its tags: a press on one narrows the list to the threads
   that carry it (`tag:`), the tag shown beside the title typed with its
   way out, and the row's edit writes its whole list through the person's
-  own action (`thread.tags`), saying a refusal under the box. A tag
+  own action (`thread.tags`), saying a refusal under the box; an edit that
+  takes away the tag the list is narrowed to widens it again. A tag
   carried only by threads behind the list's window is offered by no row
   until the title typed brings one forward. A thread of the athanor
   chosen there is reached as any thread here is; a shared one opens in
@@ -105,7 +106,8 @@ defmodule PrismWeb.AquaPanelLive do
   On the desk it moves and resizes
   (`AquaPanel`, `assets/js/aqua_panel/`, which reports each settled
   gesture as `place`) and docks to the right edge as a full-height
-  sidebar (`dock`); in the hand it is a sheet from the bottom. Ctrl+J
+  sidebar (`dock`), which the desktop and the page over it make room for;
+  in the hand it is a sheet from the bottom. Ctrl+J
   (`toggle`, from the `AquaPanelKeys` hook) opens and closes it, Escape
   from inside closes it, and a click elsewhere leaves it open.
 
@@ -660,7 +662,9 @@ defmodule PrismWeb.AquaPanelLive do
   # A thread's tags written by the person's own action (`thread.tags`),
   # the whole list as typed; the rule is the action's, and its refusal is
   # said under the box. The row shows the new list by the write's
-  # announcement, which reads the list again as any change does.
+  # announcement, which reads the list again as any change does. A list
+  # narrowed to a tag the thread no longer carries is widened again, so the
+  # thread just edited stays in it.
   def handle_event(
         "save_tags",
         %{"thread" => id, "tags" => text},
@@ -670,8 +674,12 @@ defmodule PrismWeb.AquaPanelLive do
     args = %{"thread" => id, "tags" => typed_tags(text)}
 
     case PrismWeb.Ops.call_tool(socket, "thread/tags", args) do
-      {:ok, _tagged} ->
-        {:noreply, assign(socket, :all, %{socket.assigns.all | editing: nil, refused: nil})}
+      {:ok, %{tags: tags}} ->
+        all = %{socket.assigns.all | editing: nil, refused: nil}
+
+        if all.tag in [nil | tags],
+          do: {:noreply, assign(socket, :all, all)},
+          else: {:noreply, socket |> assign(:all, all) |> change_all(%{tag: nil})}
 
       {:error, reason} ->
         refused = PrismWeb.Ops.error_message(reason)

@@ -18,7 +18,11 @@
 // with the viewport it was made in (`vw`, `vh`).
 // A gesture that does not settle (cancelled, its capture lost, the window
 // losing focus or hidden, the socket gone) ends there: the shield goes and
-// the panel stands where the last settled gesture left it. A release
+// the panel stands where the last settled gesture left it. Docked on the
+// desk, its width is also written on the page's root (`--aqua-pinned`),
+// which the desktop's area and a Dashboard page's overlay take as their
+// right inset (canvas_chrome.css), so the docked panel covers neither;
+// floating, in the hand or closed, the root carries none. A release
 // anywhere, outside the window included, settles it. In the hand it is a
 // sheet whose handle (`data-aqua-handle`) pulls it to full height or down
 // to close. Escape from inside closes it and gives focus back to its
@@ -40,6 +44,7 @@ import {area, dockResized, moved, opened, parseKept, postureFor, pulled, resized
 const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
+const PINNED = "--aqua-pinned"
 
 // What a header press leaves alone: its own controls.
 const CONTROL = "button, input, textarea, a, [data-aqua-edge]"
@@ -118,6 +123,7 @@ export const AquaPanel = {
 
   destroyed() {
     this.cancel()
+    pin(0)
     window.removeEventListener("resize", this.onResize)
     window.removeEventListener("blur", this.onBlur)
     window.removeEventListener("pointerdown", this.onOutside, true)
@@ -199,6 +205,7 @@ export const AquaPanel = {
     this.el.style.setProperty("--aqua-y", `${box.y}px`)
     this.el.style.setProperty("--aqua-w", `${box.w}px`)
     this.el.style.setProperty("--aqua-h", `${box.h}px`)
+    pin(this.posture() === "desk" && this.isDocked() ? box.w : 0)
   },
 
   down(event) {
@@ -329,6 +336,15 @@ export function isToggle(event) {
 
 function modalOpen() {
   return typeof document !== "undefined" && document.querySelector("dialog:modal") !== null
+}
+
+// The room the docked panel takes from the page's right edge: `width`
+// pixels, or none.
+function pin(width) {
+  const root = typeof document !== "undefined" && document.documentElement
+  if (!root) return
+  if (width > 0) root.style.setProperty(PINNED, `${width}px`)
+  else root.style.removeProperty(PINNED)
 }
 
 function focusIn(root, selector) {

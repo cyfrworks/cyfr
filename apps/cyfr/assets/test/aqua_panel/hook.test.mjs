@@ -147,6 +147,42 @@ describe("on the desk", () => {
     assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 400, h: 500})
   })
 
+  test("docked, the page's root carries its width, which the page ends before; floating, " +
+    "in the hand and closed, it carries none", () => {
+    const root = {}
+    globalThis.document = {
+      documentElement: {style: {setProperty: (k, v) => (root[k] = v), removeProperty: (k) => delete root[k]}},
+      getElementById: () => null,
+      addEventListener() {},
+      removeEventListener() {}
+    }
+    try {
+      const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
+      assert.deepEqual(root, {"--aqua-pinned": "400px"})
+      gesture(p, edge("w"), [880, 300], [780, 300])
+      assert.deepEqual(root, {"--aqua-pinned": "500px"})
+
+      p.el.dataset.docked = "false"
+      p.hook.updated()
+      assert.deepEqual(root, {})
+
+      p.el.dataset.docked = "true"
+      p.hook.updated()
+      assert.deepEqual(root, {"--aqua-pinned": "500px"})
+      window.innerWidth = 390
+      windowListeners.resize()
+      assert.deepEqual(root, {})
+      window.innerWidth = 1280
+      windowListeners.resize()
+      assert.deepEqual(root, {"--aqua-pinned": "500px"})
+
+      p.hook.destroyed()
+      assert.deepEqual(root, {})
+    } finally {
+      delete globalThis.document
+    }
+  })
+
   test("a smaller window brings it inside", () => {
     const p = panel({x: "800", y: "200", w: "400", h: "500"})
     window.innerWidth = 1000

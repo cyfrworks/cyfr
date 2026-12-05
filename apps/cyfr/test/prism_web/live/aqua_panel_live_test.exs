@@ -1178,6 +1178,35 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "narrowed to a tag, an edit that keeps it keeps the list narrowed; one that takes it " <>
+           "away widens the list, the thread edited in it",
+         %{conn: conn, me: me, team: team} do
+      actor = Sanctum.Context.actor(me)
+      today = today!(me)
+      moon = workspace!(me, "Moon report")
+      sun = workspace!(me, "Sun report")
+      {:ok, _} = Threads.tag_workspace(actor, moon.id, ["space"])
+      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["space"])
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      panel |> element(~s(#aqua-panel-thread-#{sun.id} [data-tag="space"])) |> render_click()
+      assert listed_ids(panel) == Enum.sort([moon.id, sun.id])
+
+      edit_tags(panel, sun, "space, solar")
+
+      assert has_element?(panel, "#aqua-panel-threads-tag", "space")
+      assert listed_ids(panel) == Enum.sort([moon.id, sun.id])
+
+      edit_tags(panel, sun, "solar")
+
+      refute has_element?(panel, "#aqua-panel-threads-tag")
+      assert listed_ids(panel) == Enum.sort([today.id, moon.id, sun.id, team.id])
+      assert tags_on(panel, sun) == ["solar"]
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a read that fails keeps the filter with the rows it read: a tag pressed or a title " <>
            "typed then changes neither",
          %{me: me} do
