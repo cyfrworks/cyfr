@@ -14,6 +14,11 @@ defmodule PrismWeb.ThreadPaneLive do
   reads and attachment writes use that context, independently of the
   host's.
 
+  The composer's Stop (`thread.stop`) stands while the pane's own turn
+  runs or waits and, on a workspace thread, while the thread is at work
+  as the person's list reads it (its state `open`, Working), so it stops
+  a crew member's work there too.
+
   The host names the thread at mount and turns the pane to another with
   `{:switch_thread, id | nil}` — the athanor's reads (the row, the
   roster, the members, the models) are made once, the thread's (its
@@ -321,6 +326,12 @@ defmodule PrismWeb.ThreadPaneLive do
   # A crew member's thread, which the person reads and never writes in.
   defp crew?(%{kind: "crew"}), do: true
   defp crew?(_thread), do: false
+
+  # A workspace thread at work, by the state the person's list reads as
+  # Working: its Stop stands while any of its work runs, a crew member's
+  # included, not only while this pane's own turn does.
+  defp working?(%{kind: "workspace", workspace_state: "open"}), do: true
+  defp working?(_thread), do: false
 
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
@@ -1272,14 +1283,22 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
-  # The thread shown, archived or taken out of the archive by new work as
-  # the person's list announces it: read again.
+  # The thread shown as the person's list announces it, read again: a
+  # workspace thread's state on every announcement, a daily thread when
+  # archived or taken out of the archive by new work. A Stop asked while
+  # the thread worked is done asking once the thread works no more.
   def handle_info(
         %ThreadListed{kind: kind, id: id, archived: archived},
         %{assigns: %{thread: %{id: id, archived_at: at} = thread}} = socket
       )
-      when kind in [:daily, :workspace] and archived != not is_nil(at) do
-    socket = assign(socket, :thread, thread_of(socket.assigns.context, id) || thread)
+      when kind == :workspace or (kind == :daily and archived != not is_nil(at)) do
+    thread = thread_of(socket.assigns.context, id) || thread
+
+    socket =
+      socket
+      |> assign(:thread, thread)
+      |> update(:cancel_requested, &(&1 and (socket.assigns.running or working?(thread))))
+
     if kind == :workspace, do: {:noreply, reread_works(socket, [id])}, else: {:noreply, socket}
   end
 
@@ -2887,7 +2906,10 @@ defmodule PrismWeb.ThreadPaneLive do
           >
             Send
           </button>
-          <.stop_button :if={@running or @paused} cancel_requested={@cancel_requested} />
+          <.stop_button
+            :if={@running or @paused or working?(@thread)}
+            cancel_requested={@cancel_requested}
+          />
         </div>
       </form>
     </section>
