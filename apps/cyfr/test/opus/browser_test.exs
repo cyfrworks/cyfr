@@ -2342,6 +2342,36 @@ defmodule Opus.BrowserTest do
       assert browser_sessions(ctx) == []
     end
 
+    # The registry forgets a stopped holder only when its one partition
+    # handles the exit, after the holder's last caller was answered:
+    # suspended here, that moment lasts the whole test.
+    test "a call right behind a refusal its holder stopped on gets the same refusal, and starts a holder in the stopped one's place",
+         %{ctx: ctx, apart: apart, apart_row: apart_row} do
+      {:ok, _} =
+        Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
+          id: apart_row.id,
+          epoch: apart_row.epoch
+        })
+
+      crew = crew!(ctx, workspace!(ctx, true))
+      partition = Process.whereis(Opus.Browser.Registry.PIDPartition0)
+      on_exit(fn -> :sys.resume(partition) end)
+      :ok = :sys.suspend(partition)
+      refused = refusal(call(ctx, crew, "open", %{"url" => "https://example.com/"}))
+      assert refused =~ "kept apart, in Aqua's second browser, which was not found"
+      stopped = holder(ctx, :apart)
+      ref = Process.monitor(stopped)
+      assert_receive {:DOWN, ^ref, :process, ^stopped, _reason}, 5_000
+      assert holder(ctx, :apart) == stopped
+
+      assert refusal(call(ctx, apart, "open", %{"url" => "https://example.com/"})) == refused
+      assert holder(ctx, :apart) not in [nil, stopped]
+
+      :ok = :sys.resume(partition)
+      refute_received {:driver, :req, _session, %{"op" => "open"}}
+      assert browser_sessions(ctx) == []
+    end
+
     test "a crew member's thread whose workspace thread opened apart was removed is refused, and the person's Chrome does not start",
          %{ctx: ctx} do
       actor = Sanctum.Context.actor(ctx)
