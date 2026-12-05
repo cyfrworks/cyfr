@@ -133,6 +133,7 @@ const Canvas = {
   destroyed() {
     this._wear(null)
     if (this._frameWatch) this._frameWatch.disconnect()
+    if (this._sizeWatch) this._sizeWatch.disconnect()
     this._windowsDestroy()
     globalThis.window?.removeEventListener("resize", this._onResize)
     globalThis.window?.removeEventListener("keydown", this._onKeydown)
@@ -145,7 +146,9 @@ const Canvas = {
   // changes the frames' container, not the hook's element, so the hook
   // watches the container and tells the canvases again, at most once a
   // frame: a canvas opened after the hook hears its posture and what
-  // covers it, and every canvas hears it again when a window settles.
+  // covers it, and every canvas hears it again when a window settles. The
+  // container's own size changes with no window resize when Aqua's panel
+  // is docked or resized beside it, so the hook watches its size too.
   _watchFrames() {
     const Observer = globalThis.MutationObserver
     const frames = this._layer.querySelector?.(`#${this._layer.id}-frames`)
@@ -157,6 +160,10 @@ const Canvas = {
       attributes: true,
       attributeFilter: ["style", "class", "data-canvas-shown", "data-canvas-place"]
     })
+    const Sized = globalThis.ResizeObserver
+    if (typeof Sized !== "function") return
+    this._sizeWatch = new Sized(() => this._relayout())
+    this._sizeWatch.observe(frames)
   },
 
   _relayout() {

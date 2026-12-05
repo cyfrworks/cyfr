@@ -6,11 +6,13 @@
  * outside the app's frame; the shield and snap preview the `Canvas` hook
  * shows while a gesture runs (js/canvas/windows.js); the shelf along the
  * bottom with its dots; the shelf's right end, the gear, the chat and
- * Aqua (PrismWeb.ShellLive); a Dashboard page's overlay over the desktop
- * (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
+ * Aqua (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
+ * overlay over it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
  * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the
  * shelf and a Dashboard page's overlay 65, the shell's chips on the shelf
- * and the buttons at its right end 66, the chat's and Aqua's panels 70.
+ * and the buttons at its right end 66, the top bar 66, the chat's and
+ * Aqua's panels 70, the top bar while one of its menus is open 71 and the
+ * drawer 72.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
  * the canvas hook sets on the page's root while that desktop is the
@@ -265,17 +267,28 @@
 :root[data-chrome-glyphs="square"] .shelf-end-button,
 :root[data-chrome-glyphs="pixel"] .shelf-end-button { border-radius: 0; }
 
+/* The desktop's area (PrismWeb.Layouts' root): under the top bar, ending
+ * before Aqua's panel while it is docked, whose width its hook writes on
+ * the root as --aqua-pinned (js/aqua_panel/); floating, the panel writes
+ * none and stands over the area. The shelf and its right end are inside
+ * it, so they end before the panel too. */
+.canvas-shell {
+  position: absolute;
+  inset: 3rem var(--aqua-pinned, 0px) 0 0;
+}
+
 /* A Dashboard page over the desktop (PrismWeb.Layouts): the apps' area,
  * from the top bar to the shelf, which stays in reach. In the hand the
- * whole area; on the desk a panel inset in it. Prism's own theme, never a
- * desktop's chrome. */
+ * whole area; on the desk a panel inset in it, ending before Aqua's docked
+ * panel as the desktop's area does. Prism's own theme, never a desktop's
+ * chrome. */
 .settings-overlay {
   position: absolute;
   inset: 3rem 0 var(--canvas-shelf-height) 0;
 }
 @media (width >= 768px) {
   .settings-overlay {
-    inset: calc(3rem + 10px) 14px calc(var(--canvas-shelf-height) + 10px) 14px;
+    inset: calc(3rem + 10px) calc(14px + var(--aqua-pinned, 0px)) calc(var(--canvas-shelf-height) + 10px) 14px;
     border-radius: 14px;
     border: 1px solid var(--color-border-default);
     box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
@@ -352,8 +365,8 @@
  * (4.75rem) and ends before the right end's room. */
 #shell:has(#canvas-shelf) #shell-devices,
 #shell:has(#canvas-shelf) #system-layer-desktop-notice { bottom: calc((var(--canvas-shelf-height) - 26px) / 2); }
-#system-layer-desktop-notice { width: min(30rem, 100vw - 4.75rem - var(--canvas-shelf-end)); }
-#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + min(30rem, 100vw - 4.75rem - var(--canvas-shelf-end))); }
+#system-layer-desktop-notice { width: min(30rem, 100vw - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end)); }
+#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + min(30rem, 100vw - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end))); }
 
 /* A desktop's own colours: the lines and the quieter surfaces drawn from
  * its four, where the console's tokens draw them otherwise. */

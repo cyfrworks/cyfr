@@ -18,7 +18,14 @@
 // with the viewport it was made in (`vw`, `vh`).
 // A gesture that does not settle (cancelled, its capture lost, the window
 // losing focus or hidden, the socket gone) ends there: the shield goes and
-// the panel stands where the last settled gesture left it. A release
+// the panel stands where the last settled gesture left it. Docked, it
+// stands docked only on the desk with room beside the page's narrowest
+// width (geometry.js `pinned`), and floats otherwise. Standing docked it
+// carries `data-aqua-pinned`, which aqua_panel.css draws it docked by, and
+// its width is written on the page's root (`--aqua-pinned`), which the
+// desktop's area, a Dashboard page and what opens over them take as their
+// right inset, so the panel covers none of them; floating, in the hand or
+// closed, the root carries none. A release
 // anywhere, outside the window included, settles it. In the hand it is a
 // sheet whose handle (`data-aqua-handle`) pulls it to full height or down
 // to close. Escape from inside closes it and gives focus back to its
@@ -35,11 +42,12 @@
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
 // sends `toggle` on Ctrl+J while no modal prompt is open.
 
-import {area, dockResized, moved, opened, parseKept, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
+import {area, dockResized, moved, opened, parseKept, pinned, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
 
 const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
+const PINNED = "--aqua-pinned"
 
 // What a header press leaves alone: its own controls.
 const CONTROL = "button, input, textarea, a, [data-aqua-edge]"
@@ -60,6 +68,16 @@ export const AquaPanel = {
     this.onUp = (event) => this.up(event)
     this.onLost = (event) => this.cancel(event)
     this.onClick = (event) => this.click(event)
+    // Whether the person is using the panel: the pointer over it or the
+    // focus inside it. Floating on the desk and not in use, it is drawn
+    // see-through (`data-aqua-idle`).
+    this.pointerIn = false
+    this.focusIn = false
+    this.onPointerIn = () => this.using({pointerIn: true})
+    this.onPointerOut = () => this.using({pointerIn: false})
+    this.onFocusIn = () => this.using({focusIn: true})
+    this.onFocusOut = (event) =>
+      this.using({focusIn: Boolean(event.relatedTarget && this.el.contains?.(event.relatedTarget))})
     this.onOutside = (event) => {
       if (!this.menuOpen() || !event.target || !event.target.closest) return
       if (!event.target.closest("#aqua-panel-pane-menu, [data-aqua-menu-toggle]")) this.closeMenu()
@@ -102,6 +120,10 @@ export const AquaPanel = {
     this.el.addEventListener("pointercancel", this.onLost)
     this.el.addEventListener("lostpointercapture", this.onLost)
     this.el.addEventListener("click", this.onClick)
+    this.el.addEventListener("pointerenter", this.onPointerIn)
+    this.el.addEventListener("pointerleave", this.onPointerOut)
+    this.el.addEventListener("focusin", this.onFocusIn)
+    this.el.addEventListener("focusout", this.onFocusOut)
     this.handleEvent("aqua:close_menu", () => this.closeMenu())
     this.watchPalette()
   },
@@ -118,6 +140,7 @@ export const AquaPanel = {
 
   destroyed() {
     this.cancel()
+    pin(0)
     window.removeEventListener("resize", this.onResize)
     window.removeEventListener("blur", this.onBlur)
     window.removeEventListener("pointerdown", this.onOutside, true)
@@ -193,12 +216,35 @@ export const AquaPanel = {
     return this.el.dataset.docked === "true"
   },
 
+  // Docked by the person and standing docked here (geometry.js `pinned`).
+  isPinned(space = this.space()) {
+    return pinned(this.isDocked(), this.posture(), space)
+  },
+
   draw(rect = null) {
     const box = rect ?? shown({rect: this.rect, docked: this.isDocked(), level: this.level}, this.posture(), this.space())
     this.el.style.setProperty("--aqua-x", `${box.x}px`)
     this.el.style.setProperty("--aqua-y", `${box.y}px`)
     this.el.style.setProperty("--aqua-w", `${box.w}px`)
     this.el.style.setProperty("--aqua-h", `${box.h}px`)
+    const isPinned = this.isPinned()
+    if (isPinned) this.el.dataset.aquaPinned = "true"
+    else delete this.el.dataset.aquaPinned
+    pin(isPinned ? box.w : 0)
+    this.markIdle()
+  },
+
+  using(change) {
+    Object.assign(this, change)
+    this.markIdle()
+  },
+
+  // See-through while floating on the desk and not in use; pinned or in
+  // the hand, always solid.
+  markIdle() {
+    const idle = this.posture() === "desk" && !this.isPinned() && !this.pointerIn && !this.focusIn
+    if (idle) this.el.dataset.aquaIdle = "true"
+    else delete this.el.dataset.aquaIdle
   },
 
   down(event) {
@@ -217,16 +263,17 @@ export const AquaPanel = {
       if (handle) kind = "pull"
     } else if (edge) {
       const which = edge.dataset.aquaEdge
-      // Docked, the panel sizes from its left edge alone.
-      if (!this.isDocked() || which === "w") kind = "resize"
-    } else if (grip && !this.isDocked() && !target.closest(CONTROL)) {
+      // Pinned, the panel sizes from its left edge alone.
+      if (!this.isPinned(space) || which === "w") kind = "resize"
+    } else if (grip && !this.isPinned(space) && !target.closest(CONTROL)) {
       kind = "drag"
     }
     if (!kind) return
 
     event.preventDefault()
-    const from = this.isDocked() ? this.rect : shown({rect: this.rect, docked: false, level: this.level}, "desk", space)
-    this.gesture = {kind, edge: edge && edge.dataset.aquaEdge, x: event.clientX, y: event.clientY, from, before: this.rect, space, id: event.pointerId}
+    const isPinned = this.isPinned(space)
+    const from = isPinned ? this.rect : shown({rect: this.rect, docked: false, level: this.level}, "desk", space)
+    this.gesture = {kind, edge: edge && edge.dataset.aquaEdge, x: event.clientX, y: event.clientY, from, before: this.rect, space, pinned: isPinned, id: event.pointerId}
     this.el.setPointerCapture(event.pointerId)
     // A release outside the panel, or outside the window, still settles it.
     window.addEventListener("pointerup", this.onUp)
@@ -296,7 +343,7 @@ export const AquaPanel = {
 
   reshaped(g, dx, dy) {
     if (g.kind === "drag") return moved(g.from, dx, dy, g.space)
-    if (this.isDocked()) return dockResized(g.from, dx, g.space)
+    if (g.pinned) return dockResized(g.from, dx, g.space)
     return resized(g.from, g.edge, dx, dy, g.space)
   }
 }
@@ -329,6 +376,15 @@ export function isToggle(event) {
 
 function modalOpen() {
   return typeof document !== "undefined" && document.querySelector("dialog:modal") !== null
+}
+
+// The room the docked panel takes from the page's right edge: `width`
+// pixels, or none.
+function pin(width) {
+  const root = typeof document !== "undefined" && document.documentElement
+  if (!root) return
+  if (width > 0) root.style.setProperty(PINNED, `${width}px`)
+  else root.style.removeProperty(PINNED)
 }
 
 function focusIn(root, selector) {

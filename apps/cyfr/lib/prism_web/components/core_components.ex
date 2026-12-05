@@ -567,13 +567,16 @@ defmodule PrismWeb.CoreComponents do
     <div
       :if={@show}
       id={@id}
-      class="fixed inset-0 z-50 flex items-center justify-center"
+      class="fixed inset-y-0 left-0 right-[var(--aqua-pinned,0px)] z-50 flex items-center justify-center"
       phx-mounted={JS.transition({"ease-out duration-200", "opacity-0", "opacity-100"}) |> JS.focus()}
       phx-keydown={@on_cancel}
       phx-key="Escape"
       tabindex="-1"
     >
-      <div class="fixed inset-0 bg-black/60" phx-click={@on_cancel} />
+      <div
+        class="fixed inset-y-0 left-0 right-[var(--aqua-pinned,0px)] bg-black/60"
+        phx-click={@on_cancel}
+      />
       <div class={[
         "relative z-10 w-full rounded-lg bg-gray-900 border border-gray-800 shadow-xl",
         @size == "wide" && "max-w-2xl max-h-[80vh] flex flex-col",

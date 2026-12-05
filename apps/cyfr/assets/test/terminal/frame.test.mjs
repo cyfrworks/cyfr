@@ -54,20 +54,25 @@ class FakeWebLinks {
 
 let fitted
 let opened
-let windowListeners
 let focused
+let sizing
 
 beforeEach(() => {
   fitted = {rows: 30, cols: 100}
   opened = []
-  windowListeners = {}
   focused = true
-  globalThis.window = {
-    addEventListener: (type, fn) => (windowListeners[type] = fn),
-    removeEventListener: (type) => delete windowListeners[type]
+  sizing = null
+  globalThis.ResizeObserver = class {
+    constructor(changed) {
+      this.changed = changed
+      this.watched = []
+      sizing = this
+    }
+    observe(el) { this.watched.push(el) }
+    disconnect() { this.watched = [] }
   }
 })
-afterEach(() => delete globalThis.window)
+afterEach(() => delete globalThis.ResizeObserver)
 
 function mount() {
   const pushed = []
@@ -183,7 +188,7 @@ describe("the terminal carries the person's keys and the program's bytes", () =>
 
     handlers.terminal_ended({session: "trm_1"})
     assert.equal(term.options.disableStdin, true)
-    assert.equal(windowListeners.resize, undefined)
+    assert.deepEqual(sizing.watched, [])
     assert.equal(Buffer.from(term.written.at(-1)).toString(), "why it failed")
     assert.notEqual(term.written.at(-1), "reset")
 
@@ -240,12 +245,14 @@ describe("the terminal carries the person's keys and the program's bytes", () =>
     assert.deepEqual(cut.map((p) => p.length), [3, 3])
   })
 
-  test("tells the program a new size only when the frame's size changed", () => {
-    const {pushed} = mount()
-    windowListeners.resize()
+  test("tells the program a new size only when the frame's own box changed size, with no " +
+    "window resize", () => {
+    const {hook, pushed} = mount()
+    assert.deepEqual(sizing.watched, [hook.el])
+    sizing.changed()
     assert.equal(pushed.length, 1)
     fitted = {rows: 40, cols: 120}
-    windowListeners.resize()
+    sizing.changed()
     assert.deepEqual(pushed[1].payload, {session: "trm_1", rows: 40, cols: 120})
   })
 
@@ -253,11 +260,11 @@ describe("the terminal carries the person's keys and the program's bytes", () =>
     assert.deepEqual([...decode(Buffer.from([0, 255, 27]).toString("base64"))], [0, 255, 27])
   })
 
-  test("a destroyed frame lets go of its terminal and the window", () => {
+  test("a destroyed frame lets go of its terminal and its box", () => {
     const {hook, term} = mount()
     hook.destroyed()
     assert.equal(term.disposed, true)
-    assert.equal(windowListeners.resize, undefined)
+    assert.deepEqual(sizing.watched, [])
   })
 })
 

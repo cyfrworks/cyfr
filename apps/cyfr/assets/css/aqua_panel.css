@@ -1,13 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 CYFR Works Inc.
  *
- * The Aqua panel (PrismWeb.AquaPanelLive): an overlay over the page that
- * takes no room from it. The `AquaPanel` hook (js/aqua_panel/) writes its
- * rectangle as four custom properties on the panel's style; the values
- * below are where it stands before the hook has drawn it. Docked, it is
- * sized from its left edge alone; in the hand it is a sheet from the
- * bottom, with a handle and no edges or dock control. The hand starts
- * under 768 CSS pixels, the width js/canvas/geometry.js names. */
+ * The Aqua panel (PrismWeb.AquaPanelLive): floating, an overlay over the
+ * page that takes no room from it; standing docked (`data-aqua-pinned`,
+ * which the `AquaPanel` hook sets), the desktop's area, a Dashboard page
+ * and what opens over them end before it (canvas_chrome.css). The hook
+ * (js/aqua_panel/) writes its rectangle as four custom properties on the
+ * panel's style; the values below are where it stands before the hook has
+ * drawn it. Docked, it is sized from its left edge alone; in the hand it
+ * is a sheet from the bottom, with a handle and no edges or dock control.
+ * The hand starts under 768 CSS pixels, the width js/canvas/geometry.js
+ * names. */
 
 .aqua-panel {
   --aqua-w: min(380px, calc(100vw - 2rem));
@@ -24,7 +27,14 @@
   box-shadow:
     0 30px 80px rgb(0 0 0 / 0.65),
     0 0 0 1px color-mix(in srgb, var(--color-accent-primary) 20%, transparent);
+  transition: opacity 150ms ease-out;
 }
+
+/* Floating on the desk while the person is not using it (the pointer and
+ * the focus outside it, `data-aqua-idle`, the hook's), it is see-through;
+ * a press on it still lands on it. */
+:root { --aqua-idle-opacity: 0.8; }
+.aqua-panel[data-aqua-idle] { opacity: var(--aqua-idle-opacity); }
 
 /* The raised, translucent surface. It is drawn by a layer of its own
  * because a backdrop filter on the panel would make the panel the
@@ -40,7 +50,7 @@
   backdrop-filter: blur(16px);
 }
 
-.aqua-panel[data-docked="true"] {
+.aqua-panel[data-aqua-pinned] {
   border-radius: 0;
   border-width: 0 0 0 1px;
   box-shadow: 0 0 60px rgb(0 0 0 / 0.5);
@@ -126,11 +136,11 @@
 .aqua-panel-edge[data-aqua-edge="nw"] { top: -4px; left: -4px; width: 14px; height: 14px; cursor: nwse-resize; }
 .aqua-panel-edge[data-aqua-edge="se"] { bottom: -4px; right: -4px; width: 14px; height: 14px; cursor: nwse-resize; }
 
-.aqua-panel[data-docked="true"] .aqua-panel-edge:not([data-aqua-edge="w"]) { display: none; }
-.aqua-panel[data-docked="true"] .aqua-panel-edge[data-aqua-edge="w"] { top: 0; bottom: 0; }
+.aqua-panel[data-aqua-pinned] .aqua-panel-edge:not([data-aqua-edge="w"]) { display: none; }
+.aqua-panel[data-aqua-pinned] .aqua-panel-edge[data-aqua-edge="w"] { top: 0; bottom: 0; }
 
 .aqua-panel [data-aqua-grip] { cursor: grab; }
-.aqua-panel[data-docked="true"] [data-aqua-grip] { cursor: auto; }
+.aqua-panel[data-aqua-pinned] [data-aqua-grip] { cursor: auto; }
 .aqua-panel[data-aqua-moving] { user-select: none; }
 
 /* The gesture's shield: fixed to the viewport (the panel is no containing
@@ -152,8 +162,7 @@
 .aqua-panel-handle { display: none; }
 
 @media (width < 768px) {
-  .aqua-panel,
-  .aqua-panel[data-docked="true"] {
+  .aqua-panel {
     --aqua-w: 100vw;
     --aqua-h: calc((100dvh - 3rem) * 0.75);
     --aqua-x: 0px;

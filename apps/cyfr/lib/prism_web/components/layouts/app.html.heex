@@ -5,7 +5,13 @@
   <% mode = Prism.Mode.mode(assigns[:ui_mode]) %>
   <% overlay? = assigns[:overlay] != false %>
   <!-- The chrome: brand, the drawer, the person — and in dev the live indicators. -->
-  <div id="chrome-top" class="pointer-events-auto relative z-[66] shrink-0">
+  <%!-- The bar draws under the chat's and Aqua's panels, so a sheet that
+        fills a phone's screen covers it whole; while one of its menus is
+        open the bar draws above them (`PrismWeb.CanvasLive`'s order). --%>
+  <div
+    id="chrome-top"
+    class="pointer-events-auto relative z-[66] has-[[data-topbar-menu]]:z-[71] shrink-0"
+  >
     {live_render(@socket, PrismWeb.TopbarLive,
       id: "topbar",
       session:

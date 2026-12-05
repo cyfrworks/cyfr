@@ -5,11 +5,12 @@
     <%!-- The person's desktop: a LiveView of its own beside the page's, so a
           move between the session's pages, which replaces the page's
           LiveView alone, never moves or reloads a frame the desktop holds.
-          It fills the screen under the top bar; the page's layer
+          It fills the screen under the top bar, ending before Aqua's panel
+          while it is docked (`.canvas-shell`); the page's layer
           (`app.html.heex`) draws the top bar and, for a Dashboard page, the
           page as an overlay over the desktop. --%>
     {live_render(desktop_conn(@conn), PrismWeb.ShellLive,
-      container: {:div, class: "absolute inset-x-0 bottom-0 top-12"},
+      container: {:div, class: "canvas-shell"},
       session: CyfrWeb.ContextGuard.view_session(@conn)
     )}
     {@inner_content}
