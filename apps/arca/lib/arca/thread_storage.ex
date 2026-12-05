@@ -103,6 +103,13 @@ defmodule Arca.ThreadStorage do
   def room_kinds, do: @room_kinds
 
   @doc """
+  The statuses a request to a crew member stands in
+  (`Arca.Schemas.Message.request_statuses/0`).
+  """
+  @spec request_statuses() :: [String.t()]
+  defdelegate request_statuses(), to: Message
+
+  @doc """
   Whether a daily or a workspace thread, as `get/2` or `list/2` answers
   it, is archived (`Arca.Schemas.Thread.archived?/1`); a crew thread never
   is.

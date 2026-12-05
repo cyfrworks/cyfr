@@ -102,10 +102,9 @@ defmodule Arca.Cards do
   @as_name ~r/\A[a-z][a-z0-9-]{0,31}\z/
   # The jobs and the files each card of a read carries at most.
   @per_card 50
-  # A request to a crew member is written `pending` and ends `answered`
-  # or `expired` (`Arca.Schemas.Message`); a line sent to an agent names
-  # it as its addressee too, with no status, and is no request.
-  @request_statuses ~w(pending answered expired)
+  # A request to a crew member stands in one of these; a line sent to an
+  # agent names it as its addressee too, with no status, and is no request.
+  @request_statuses Message.request_statuses()
   # The keys of an entry of `card.act` beside its act's own fields: the
   # person's carries its `client_id`, a canvas's none. The acts are
   # `Prima.Card.acts/0`.
