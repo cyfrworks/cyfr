@@ -17,7 +17,7 @@ func TestRemovedCommandsAreUnknown(t *testing.T) {
 		{"login"}, {"logout"}, {"open"}, {"device", "approve", "k"},
 		{"admin", "list"}, {"settings", "list"}, {"thread", "list"}, {"report", "list"},
 		{"aqua", "reset"}, {"athanor", "provision"},
-		{"mcp", "add", "x", "{}"}, {"mcp", "update", "x", "{}"}, {"mcp", "reset-home", "x"},
+		{"mcp", "add", "x", "{}"}, {"mcp", "update", "x", "{}"}, {"mcp", "reset-home", "x"}, {"mcp", "upgrade", "x"},
 		{"registry", "sync"}, {"registry", "publisher", "claim", "acme.com"}, {"registry", "publisher", "verify", "acme.com"},
 		{"push", "r:local.x:0.1.0"}, {"deprecate", "r:local.x:0.1.0"}, {"yank", "r:local.x:0.1.0"},
 		{"profile", "grant", "r:local.x"}, {"schedule", "create"}, {"webhook", "create"},

@@ -871,7 +871,7 @@ defmodule Cyfr.Boundaries do
         "apps/cyfr/lib/emissary.ex"
       ],
       into: "Opus",
-      allow: ~w(Opus Opus.Programs),
+      allow: ~w(Opus Opus.Brain Opus.Programs),
       reason:
         "Emissary follows executions, serves webhooks, keeps an outbound call's " <>
           "lease, reports health and reads an athanor's feeds for a canvas's " <>
@@ -879,7 +879,10 @@ defmodule Cyfr.Boundaries do
           "root facade; an mcp program holds its row's owner and speaks MCP over its " <>
           "sessions through the programs controller (`Opus.Programs`, its session " <>
           "client and the row definition it syncs), and the provider asks it for a " <>
-          "row's status, a person's start of it on a terminal and a kept home's reset. " <>
+          "row's status, a person's start of it on a terminal and a kept home's reset; " <>
+          "for a brain's row it asks the brain holder (`Opus.Brain`) whether a row is " <>
+          "one (`brain_row?/1`), what is known of its program (`known/3`) and for a " <>
+          "person's update of it (`update/3`). " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
           "`Keys`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
           "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>

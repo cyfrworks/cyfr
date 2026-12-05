@@ -93,22 +93,42 @@ defmodule PrismWeb.ProgramsLive do
   shows each row's name, kind and status; what it runs, its folder and its
   tools show from that width up.
 
-  `?add=<name>` opens the program form, driven, for a program brain of
-  that name: its command as the brain's definition holds it
-  (`Opus.Programs.Definition.brains/0`), none for a name CYFR ships no
-  brain of, its home kept, every field editable. Installing it defines the
-  row, once confirmed, and opens its terminal in its folder, where the
-  person signs it in as the program asks. A row of that name that exists
-  is opened, never replaced. `?add=browser` and `?add=browser-apart` are
-  Aqua's two browsers. `?name=` (the `ui.mcp_server.focus` intent)
-  expands one row.
+  A brain's row (`mcp_servers.list`'s `brain`, `Opus.Brain.brain_row?/1`)
+  shows what is known of its program, as the list reads it without asking
+  it: its Version and Sign-in, each `—` while
+  nothing is known, and its Crew, the crew members whose `"program"` is
+  the row's name (the `aqua` tool's list). Opening the page asks no
+  program anything. **Update** on such a row runs the program's own
+  updater (`mcp_servers.upgrade` with the row's id and epoch as the page
+  read them, so a row replaced or changed since runs nothing): the row
+  says `Updating…` and offers nothing else until the answer, then one
+  line, `Already the newest: <version>`, `Updated from <before> to
+  <after>`, or the refusal's own words, the updater's among them. The
+  line stays on that row until the page is opened again or the row's
+  next Update answers; an answer that did not come
+  claims no outcome, and the version shown stays the one known. After
+  **Reset folder** nothing is known of the program, so Version and
+  Sign-in read `—`.
+
+  The program form's first field, **Program**, is None or one of the
+  program brains CYFR ships (`Opus.Programs.Definition.brains/0`):
+  choosing one fills the form, driven, with its command as the brain's
+  definition holds it, its home kept, every field editable, and
+  `?add=<name>` opens the form with it chosen (a name CYFR ships no brain
+  of keeps None, under that name, with no command). Installing it defines
+  the row, once confirmed, and opens its terminal in its folder, where the
+  person signs it in as the program asks. When a row already has the
+  name, the name field is left empty and says the name is taken, so a
+  second row of one program takes a name of its own and none is
+  replaced. `?add=browser` and `?add=browser-apart` are Aqua's two
+  browsers. `?name=` (the `ui.mcp_server.focus` intent) expands one row.
 
   A definition the catalog refuses says why in its form. A server saved
   whose connect is refused, and a Test whose connect is refused, say why
   in the flash, and a definition saved with warnings shows them.
 
   Adding, replacing or removing a row, and a row's Enable, Disable, Test,
-  Refresh, Restart, hosts and Reset folder, call off the page's process
+  Refresh, Restart, hosts, Update and Reset folder, call off the page's process
   (`call/5`): a connect waits up to a
   minute, and the browser gives up on an event it waits on for 30
   seconds. The page says what it is doing until the answer comes, takes
@@ -143,8 +163,10 @@ defmodule PrismWeb.ProgramsLive do
 
   @forms ~w(config program)
 
-  # The events that call off the page's process, one at a time.
-  @calls ~w(add_server add_program save_server delete toggle_enabled test refresh restart reset_home set_hosts open)
+  # The events that call off the page's process, one at a time. While one
+  # runs, every control that sends one is drawn disabled, so a press is
+  # never dropped unseen.
+  @calls ~w(add_server add_program save_server delete toggle_enabled test refresh restart reset_home upgrade set_hosts open)
 
   # What a tool server's Edit shows for a header whose stored value is a
   # literal: `mcp_servers.get` never answers it, and saving the line as it
@@ -191,6 +213,15 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:from_aqua, false)
       # What the page is doing until a call's answer comes; nil when idle.
       |> assign(:working, nil)
+      # The row an Update or a Reset folder runs on, `{:upgrade | :reset_home,
+      # name}`, which offers nothing else meanwhile; nil when none runs.
+      |> assign(:acting, nil)
+      # Each row's last Update line, by the row's id, until the page is
+      # opened again.
+      |> assign(:lines, %{})
+      # The name the program form's chosen program would take, which a row
+      # already has; nil when it is free.
+      |> assign(:taken, nil)
 
     {:ok, socket}
   end
@@ -209,8 +240,37 @@ defmodule PrismWeb.ProgramsLive do
      |> assign(:form_error, nil)
      |> assign(:prefill, %{})
      |> assign(:install, nil)
+     |> assign(:taken, nil)
      |> assign(:adding_browser, false)
      |> assign(:editing, nil)}
+  end
+
+  # The program form's Program: a program brain CYFR ships fills the form
+  # as `?add=<name>` does; None empties it.
+  def handle_event("choose_program", %{"program" => ""}, socket) do
+    {:noreply,
+     socket
+     |> assign(:form_error, nil)
+     |> assign(:prefill, %{})
+     |> assign(:install, nil)
+     |> assign(:taken, nil)}
+  end
+
+  def handle_event("choose_program", %{"program" => name}, socket) do
+    if Opus.Programs.Definition.brain(name),
+      do: {:noreply, prefill_brain(socket, name)},
+      else: {:noreply, socket}
+  end
+
+  # What the person has typed and chosen in the program form, kept so
+  # every later render draws the form as they left it.
+  def handle_event("fill_program", params, socket) do
+    typed =
+      params
+      |> Map.take(~w(name command mark home disk_mib env))
+      |> Map.put("hosts", host_list(params))
+
+    {:noreply, assign(socket, :prefill, Map.merge(socket.assigns.prefill, typed))}
   end
 
   # The whole definition of an expanded row, in the form that holds it:
@@ -226,6 +286,7 @@ defmodule PrismWeb.ProgramsLive do
          |> assign(:show_add, form)
          |> assign(:form_error, nil)
          |> assign(:install, nil)
+         |> assign(:taken, nil)
          |> assign(:adding_browser, false)
          |> assign(:editing, %{name: name, epoch: epoch, config: read})
          |> assign(:prefill, Map.put(prefill, "name", name))}
@@ -361,9 +422,27 @@ defmodule PrismWeb.ProgramsLive do
 
   def handle_event("reset_home", %{"name" => name}, socket) do
     {:noreply,
-     call(socket, "Emptying the folder…", :reset_home, "mcp_servers/reset_home", %{
-       "name" => name
-     })}
+     socket
+     |> assign(:acting, {:reset_home, name})
+     |> call("Emptying the folder…", :reset_home, "mcp_servers/reset_home", %{"name" => name})}
+  end
+
+  # The program's own updater, for the row as the page read it: its id and
+  # epoch go with the press, and a row replaced or changed since runs
+  # nothing.
+  def handle_event("upgrade", %{"name" => name, "id" => id, "epoch" => epoch}, socket) do
+    case Integer.parse(epoch) do
+      {epoch, ""} ->
+        args = %{"name" => name, "id" => id, "epoch" => epoch}
+
+        {:noreply,
+         socket
+         |> assign(:acting, {:upgrade, name})
+         |> call("Updating #{name}…", {:upgrade, id}, "mcp_servers/upgrade", args)}
+
+      _unread ->
+        {:noreply, socket}
+    end
   end
 
   # A program's network list changes with the rest of its config as it is
@@ -481,7 +560,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_async(:call, {:ok, {tag, call, outcome}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        assign(socket, :working, nil),
+        assign(socket, working: nil, acting: nil),
         tag,
         &{:noreply, called(&1, call, outcome)}
       )
@@ -599,6 +678,16 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, :reset_home, {:error, reason}),
     do: put_flash(socket, :error, "Reset failed: #{error_message(reason)}")
 
+  # An Update's one line, on its own row.
+  defp answered(socket, {:upgrade, id}, {:ok, %{before: same, after: same}}),
+    do: update_line(socket, id, "Already the newest: #{same}")
+
+  defp answered(socket, {:upgrade, id}, {:ok, %{before: before, after: later}}),
+    do: update_line(socket, id, "Updated from #{before} to #{later}")
+
+  defp answered(socket, {:upgrade, id}, {:error, reason}),
+    do: update_line(socket, id, error_message(reason))
+
   defp answered(socket, {:set_hosts, _name}, {:ok, _}),
     do: put_flash(socket, :info, "The program's hosts are saved; its next start resolves them.")
 
@@ -664,6 +753,9 @@ defmodule PrismWeb.ProgramsLive do
 
   defp answered(socket, _adding, {:error, reason}),
     do: assign(socket, :form_error, "Failed to add: #{error_message(reason)}")
+
+  defp update_line(socket, id, line),
+    do: assign(socket, :lines, Map.put(socket.assigns.lines, id, line))
 
   # ————— defining a row —————
 
@@ -870,29 +962,27 @@ defmodule PrismWeb.ProgramsLive do
   # the command its definition holds (`Opus.Programs.Definition.brains/0`),
   # or none for a name CYFR ships no brain of, every field the person's to
   # change. It only fills a form: the person confirms the program as any
-  # program's, and a row of that name that exists is opened rather than
-  # offered again, so no suggestion replaces a row.
+  # program's. A name a row already has is left for the person to give,
+  # so no suggestion replaces a row and a second row of one program takes
+  # a name of its own.
   defp prefill_brain(socket, name) do
-    if Enum.any?(socket.assigns.servers, &(&1[:name] == name)) do
-      socket
-      |> put_flash(:info, "#{name} is already on the Programs page.")
-      |> expand_server(name)
-    else
-      brain = Opus.Programs.Definition.brain(name)
+    brain = Opus.Programs.Definition.brain(name)
+    taken? = Enum.any?(socket.assigns.servers, &(&1[:name] == name))
 
-      socket
-      |> assign(:show_add, "program")
-      |> assign(:form_error, nil)
-      |> assign(:editing, nil)
-      |> assign(:adding_browser, false)
-      |> assign(:install, %{for: (brain && brain.title) || name})
-      |> assign(:prefill, %{
-        "mark" => "driven",
-        "home" => "kept",
-        "name" => name,
-        "command" => brain && brain.command
-      })
-    end
+    socket
+    |> assign(:show_add, "program")
+    |> assign(:form_error, nil)
+    |> assign(:editing, nil)
+    |> assign(:adding_browser, false)
+    |> assign(:install, %{for: (brain && brain.title) || name})
+    |> assign(:taken, if(taken?, do: name))
+    |> assign(:prefill, %{
+      "program" => brain && brain.name,
+      "mark" => "driven",
+      "home" => "kept",
+      "name" => if(taken?, do: "", else: name),
+      "command" => brain && brain.command
+    })
   end
 
   # The program form, prefilled with the definition of Aqua's browser
@@ -909,6 +999,7 @@ defmodule PrismWeb.ProgramsLive do
     |> assign(:form_error, nil)
     |> assign(:editing, nil)
     |> assign(:install, nil)
+    |> assign(:taken, nil)
     |> assign(:adding_browser, chrome)
     |> assign(:prefill, %{
       "mark" => browser["mark"],
@@ -1030,8 +1121,47 @@ defmodule PrismWeb.ProgramsLive do
 
   defp servers(socket_or_ctx) do
     case call_tool(socket_or_ctx, "mcp_servers/list", %{}) do
-      {:ok, %{servers: list}} -> list
+      {:ok, %{servers: list}} -> with_brains(context(socket_or_ctx), list)
       _ -> []
+    end
+  end
+
+  defp context(%Sanctum.Context{} = ctx), do: ctx
+  defp context(socket), do: socket.assigns.context
+
+  # Each brain's row in `list` (`mcp_servers.list`'s `brain`) with
+  # `:brain`: its id and epoch as listed, which its Update carries, what is
+  # known of its program as listed, and its crew.
+  defp with_brains(ctx, list) do
+    crew = if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: %{}
+
+    Enum.map(list, fn
+      %{brain: true, id: id, epoch: epoch, name: name} = server ->
+        Map.put(server, :brain, %{
+          id: id,
+          epoch: epoch,
+          version: server[:version],
+          account: server[:account],
+          crew: Map.get(crew, name, [])
+        })
+
+      server ->
+        Map.delete(server, :brain)
+    end)
+  end
+
+  # The enabled crew members' names by the program each names, as the
+  # `aqua` tool lists them; none when they cannot be read.
+  defp crew(ctx) do
+    case call_tool(ctx, "aqua", %{"action" => "list", "detail" => true}) do
+      {:ok, %{guides: guides}} when is_list(guides) ->
+        guides
+        |> Enum.filter(&is_binary(&1[:program]))
+        |> Enum.sort_by(& &1.name)
+        |> Enum.group_by(& &1[:program], & &1.name)
+
+      _unread ->
+        %{}
     end
   end
 
@@ -1042,12 +1172,6 @@ defmodule PrismWeb.ProgramsLive do
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
 
-  # The program brains CYFR ships a driver for, by title: "A, B or C".
-  defp brain_titles do
-    titles = Enum.map(Opus.Programs.Definition.brains(), & &1.title)
-    Enum.join(Enum.drop(titles, -1), ", ") <> " or " <> List.last(titles)
-  end
-
   # ————— the page —————
 
   @impl true
@@ -1056,7 +1180,7 @@ defmodule PrismWeb.ProgramsLive do
       assigns
       |> assign(:placeholder_config, @placeholder_config)
       |> assign(:placeholder_env, @placeholder_env)
-      |> assign(:brain_titles, brain_titles())
+      |> assign(:brains, Opus.Programs.Definition.brains())
 
     ~H"""
     <div class="space-y-6">
@@ -1084,9 +1208,36 @@ defmodule PrismWeb.ProgramsLive do
       </div>
 
       <.card :if={@show_add == "program"}>
-        <form id="add-program" phx-submit="add_program" class="space-y-4">
+        <form
+          id="add-program"
+          phx-change="fill_program"
+          phx-submit="add_program"
+          class="space-y-4"
+        >
+          <div :if={!@editing && !@adding_browser}>
+            <label class="block text-xs text-gray-500 uppercase mb-1">Program</label>
+            <select
+              name="program"
+              phx-change="choose_program"
+              data-test="program"
+              class="w-full max-w-xs rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
+            >
+              <option value="" selected={@prefill["program"] == nil}>None</option>
+              <option
+                :for={brain <- @brains}
+                value={brain.name}
+                selected={@prefill["program"] == brain.name}
+              >
+                {brain.title}
+              </option>
+            </select>
+          </div>
           <p :if={@install} class="text-sm text-gray-300" data-test="install-from">
-            Install <span class="font-mono">{@prefill["name"]}</span>
+            Install
+            <span :if={@prefill["name"] not in [nil, ""]} class="font-mono">
+              {@prefill["name"]}
+            </span>
+            <span :if={@prefill["name"] in [nil, ""]}>a row</span>
             to run <span class="font-mono">{@install.for}</span>
             as a brain. This is the program as it will run; change anything first.
             Installing it asks you to confirm the program, then opens its terminal in the
@@ -1121,19 +1272,6 @@ defmodule PrismWeb.ProgramsLive do
             <code class="text-gray-400">npx</code>
             package. Its command fetches or runs it; CYFR ships none.
           </p>
-          <p
-            :if={!@install && !@editing && !@adding_browser}
-            data-test="add-brain-from-aqua"
-            class="text-xs text-gray-500"
-          >
-            {@brain_titles}:
-            <.link
-              navigate={PrismWeb.Focus.path(@athanor_route, "/aqua?setup=1")}
-              class="text-blue-400 hover:underline"
-            >
-              install from Aqua's setup
-            </.link>
-          </p>
           <div>
             <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
             <.input
@@ -1144,6 +1282,9 @@ defmodule PrismWeb.ProgramsLive do
               placeholder="github"
               class="max-w-xs font-mono"
             />
+            <p :if={@taken} class="text-xs text-yellow-300 mt-1" data-test="name-taken">
+              <code>{@taken}</code> is taken: name this row.
+            </p>
           </div>
           <div>
             <label class="block text-xs text-gray-500 uppercase mb-1">Command</label>
@@ -1172,7 +1313,7 @@ defmodule PrismWeb.ProgramsLive do
           </div>
           <.program_fields prefill={@prefill} />
           <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-          <.button type="submit">
+          <.button type="submit" disabled={@working != nil}>
             {cond do
               @install -> "Install"
               @editing -> "Save program"
@@ -1209,7 +1350,7 @@ defmodule PrismWeb.ProgramsLive do
             </p>
           </div>
           <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-          <.button type="submit">Save</.button>
+          <.button type="submit" disabled={@working != nil}>Save</.button>
         </form>
       </.card>
 
@@ -1243,7 +1384,7 @@ defmodule PrismWeb.ProgramsLive do
             </p>
           </div>
           <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-          <.button type="submit">Add server</.button>
+          <.button type="submit" disabled={@working != nil}>Add server</.button>
         </form>
       </.card>
 
@@ -1252,6 +1393,7 @@ defmodule PrismWeb.ProgramsLive do
         servers={@servers}
         running={@running}
         shown={shown_session(@terminal)}
+        working={@working != nil}
       />
 
       <.card>
@@ -1276,6 +1418,15 @@ defmodule PrismWeb.ProgramsLive do
                   Status
                 </th>
                 <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
+                  Version
+                </th>
+                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
+                  Sign-in
+                </th>
+                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
+                  Crew
+                </th>
+                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
                   Tools
                 </th>
               </tr>
@@ -1294,6 +1445,14 @@ defmodule PrismWeb.ProgramsLive do
                     <span class="block text-xs text-gray-500" data-test="transport">
                       {kind(server)}
                     </span>
+                    <.update_control
+                      :if={server[:brain]}
+                      name={server[:name]}
+                      brain={server[:brain]}
+                      acting={@acting}
+                      working={@working != nil}
+                      line={@lines[server[:brain].id]}
+                    />
                   </td>
                   <td class="hidden px-4 py-3 text-sm text-gray-300 md:table-cell">
                     <span class="text-gray-400 text-xs font-mono break-all">
@@ -1327,13 +1486,28 @@ defmodule PrismWeb.ProgramsLive do
                   </td>
                   <td
                     class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell"
+                    data-test="version"
+                  >
+                    {(server[:brain] && server[:brain].version) || "—"}
+                  </td>
+                  <td
+                    class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell"
+                    data-test="sign-in"
+                  >
+                    {account_words(server[:brain] && server[:brain].account)}
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-300 md:table-cell" data-test="crew">
+                    {crew_words(server[:brain] && server[:brain].crew)}
+                  </td>
+                  <td
+                    class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell"
                     data-test="tools"
                   >
                     {if driven?(server), do: "—", else: server[:tool_count] || 0}
                   </td>
                 </tr>
                 <tr :if={@expanded_name == server[:name]} class="bg-gray-900/60">
-                  <td colspan="5" class="px-4 py-4">
+                  <td colspan="8" class="px-4 py-4">
                     <div class="space-y-4">
                       <div
                         :for={warning <- (@detail && @detail[:warnings]) || []}
@@ -1365,7 +1539,7 @@ defmodule PrismWeb.ProgramsLive do
                         </dd>
                       </dl>
                       <form
-                        :if={@detail && server[:transport] == "program"}
+                        :if={@detail && server[:transport] == "program" && !acting?(@acting, server)}
                         id={"hosts-" <> server[:name]}
                         phx-submit="set_hosts"
                         class="flex flex-wrap items-end gap-2"
@@ -1380,7 +1554,7 @@ defmodule PrismWeb.ProgramsLive do
                             class="font-mono"
                           />
                         </div>
-                        <.button type="submit" variant="secondary">Save hosts</.button>
+                        <.button type="submit" variant="secondary" disabled={@working != nil}>Save hosts</.button>
                       </form>
                       <div :if={@detail && programs(@detail) != []} class="space-y-2">
                         <h4 class="text-sm font-medium text-gray-400 mb-2">Programs</h4>
@@ -1428,17 +1602,26 @@ defmodule PrismWeb.ProgramsLive do
                         </div>
                       </div>
                       <.terminal_actions
-                        :if={server[:transport] == "program"}
+                        :if={server[:transport] == "program" && !acting?(@acting, server)}
                         server={server}
                         running={sessions(@running, server[:name])}
                         shown={shown_session(@terminal)}
+                        working={@working != nil}
                       />
-                      <.home_actions server={server} />
-                      <div class="flex flex-wrap gap-2 pt-2 border-t border-gray-800">
+                      <.home_actions
+                        :if={!acting?(@acting, server)}
+                        server={server}
+                        working={@working != nil}
+                      />
+                      <div
+                        :if={!acting?(@acting, server)}
+                        class="flex flex-wrap gap-2 pt-2 border-t border-gray-800"
+                      >
                         <.button
                           variant="ghost"
                           phx-click="toggle_enabled"
                           phx-value-name={server[:name]}
+                          disabled={@working != nil}
                           phx-value-enabled={to_string(server[:enabled])}
                           data-confirm={
                             server[:enabled] == true &&
@@ -1461,6 +1644,7 @@ defmodule PrismWeb.ProgramsLive do
                           :if={server[:mark] != "driven"}
                           variant="ghost"
                           phx-click="test"
+                          disabled={@working != nil}
                           phx-value-name={server[:name]}
                         >
                           Test
@@ -1469,6 +1653,7 @@ defmodule PrismWeb.ProgramsLive do
                           :if={server[:mark] != "driven"}
                           variant="ghost"
                           phx-click="refresh"
+                          disabled={@working != nil}
                           phx-value-name={server[:name]}
                         >
                           Refresh
@@ -1477,6 +1662,7 @@ defmodule PrismWeb.ProgramsLive do
                           :if={server[:mark] == "mcp"}
                           variant="ghost"
                           phx-click="restart"
+                          disabled={@working != nil}
                           phx-value-name={server[:name]}
                         >
                           Restart
@@ -1486,6 +1672,7 @@ defmodule PrismWeb.ProgramsLive do
                           variant="ghost"
                           phx-click="delete"
                           phx-value-name={server[:name]}
+                          disabled={@working != nil}
                           data-test="remove-program"
                         >
                           Remove
@@ -1495,6 +1682,7 @@ defmodule PrismWeb.ProgramsLive do
                           variant="ghost"
                           phx-click="delete"
                           phx-value-name={server[:name]}
+                          disabled={@working != nil}
                           data-confirm={delete_question(@detail)}
                           data-test="delete-server"
                         >
@@ -1587,6 +1775,7 @@ defmodule PrismWeb.ProgramsLive do
   attr :server, :map, required: true
   attr :running, :list, required: true
   attr :shown, :string, default: nil
+  attr :working, :boolean, default: false
 
   # A program's terminal: Open with the words to follow its command, and
   # each of the person's running sessions of it, to show again or close.
@@ -1616,7 +1805,9 @@ defmodule PrismWeb.ProgramsLive do
             class="font-mono"
           />
         </div>
-        <.button type="submit" variant="ghost" data-test="open-terminal">Open</.button>
+        <.button type="submit" variant="ghost" disabled={@working} data-test="open-terminal">
+          Open
+        </.button>
       </form>
       <.session_line
         :for={session <- @running}
@@ -1674,6 +1865,7 @@ defmodule PrismWeb.ProgramsLive do
   attr :servers, :list, required: true
   attr :running, :list, required: true
   attr :shown, :string, default: nil
+  attr :working, :boolean, default: false
 
   # What of the person's holds memory now, on each machine, each named
   # holder with the Disable its row has and a line for each of its
@@ -1730,6 +1922,7 @@ defmodule PrismWeb.ProgramsLive do
                 phx-click="toggle_enabled"
                 phx-value-name={server[:name]}
                 phx-value-enabled="true"
+                disabled={@working}
                 data-confirm={disable_question(@memory, @running, server[:name])}
                 data-test="memory-disable"
               >
@@ -1856,7 +2049,58 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
+  attr :name, :string, required: true
+  attr :brain, :map, required: true
+  attr :acting, :any, default: nil
+  attr :working, :boolean, default: false
+  attr :line, :string, default: nil
+
+  # A brain's row's Update, carrying the row's id and epoch as the page
+  # read them; `Updating…` alone while it runs, then its one line.
+  defp update_control(assigns) do
+    ~H"""
+    <span class="mt-1 block text-xs" data-test="update">
+      <span :if={@acting == {:upgrade, @name}} class="text-gray-300" data-test="updating">
+        Updating…
+      </span>
+      <.button
+        :if={!acting?(@acting, %{name: @name})}
+        variant="ghost"
+        size="sm"
+        phx-click="upgrade"
+        disabled={@working}
+        phx-value-name={@name}
+        phx-value-id={@brain.id}
+        phx-value-epoch={@brain.epoch}
+        data-test="update-program"
+      >
+        Update
+      </.button>
+      <span
+        :if={@line && !acting?(@acting, %{name: @name})}
+        class="block text-gray-400"
+        data-test="update-line"
+      >
+        {@line}
+      </span>
+    </span>
+    """
+  end
+
+  # Whether an Update or a Reset folder runs on the row, which then offers
+  # nothing else.
+  defp acting?({_action, name}, %{name: name}), do: true
+  defp acting?(_acting, _server), do: false
+
+  defp account_words(:signed_in), do: "Signed in"
+  defp account_words(:signed_out), do: "Signed out"
+  defp account_words(_unknown), do: "—"
+
+  defp crew_words([_ | _] = names), do: Enum.join(names, ", ")
+  defp crew_words(_none), do: "—"
+
   attr :server, :map, required: true
+  attr :working, :boolean, default: false
 
   # Reset for a kept row, in its own folder.
   defp home_actions(assigns) do
@@ -1869,6 +2113,7 @@ defmodule PrismWeb.ProgramsLive do
       <.button
         variant="ghost"
         phx-click="reset_home"
+        disabled={@working}
         phx-value-name={@server[:name]}
         data-test="reset-folder"
         data-confirm="Empty this program's folder? Its sign-in and everything it kept there are removed."

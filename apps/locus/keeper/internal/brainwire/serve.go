@@ -107,8 +107,8 @@ type Conn struct {
 	ErrOut io.Writer
 	// Boot is this driver process's, fresh for each.
 	Boot string
-	// UpdateWait bounds the program's updater, updateWait when zero, and
-	// VersionWait its naming of its version, versionWait when zero.
+	// UpdateWait bounds the program's updater, UpdateWait when zero, and
+	// VersionWait its naming of its version, VersionWait when zero.
 	UpdateWait, VersionWait time.Duration
 
 	// The program the row's command runs (Runs), and what the driver read

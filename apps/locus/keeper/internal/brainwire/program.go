@@ -45,11 +45,13 @@ type Program struct {
 }
 
 const (
-	// versionWait bounds the program's naming of its version.
-	versionWait = time.Minute
-	// updateWait bounds the program's updater, the ten minutes a vendor's
-	// download of a few hundred megabytes is given.
-	updateWait = 10 * time.Minute
+	// VersionWait bounds the program's naming of its version (the
+	// vector's version_wait_ms).
+	VersionWait = time.Minute
+	// UpdateWait bounds the program's updater (the vector's
+	// update_wait_ms), the ten minutes a vendor's download of a few
+	// hundred megabytes is given.
+	UpdateWait = 10 * time.Minute
 	// outputKept is how much of an updater's last output is kept for its
 	// refusal, before it is cut to the wire's detail bound.
 	outputKept = 64 << 10
@@ -351,14 +353,14 @@ func (c *Conn) updateWait() time.Duration {
 	if c.UpdateWait > 0 {
 		return c.UpdateWait
 	}
-	return updateWait
+	return UpdateWait
 }
 
 func (c *Conn) versionWait() time.Duration {
 	if c.VersionWait > 0 {
 		return c.VersionWait
 	}
-	return versionWait
+	return VersionWait
 }
 
 // install runs the program's vendor's installer on the terminal, in front

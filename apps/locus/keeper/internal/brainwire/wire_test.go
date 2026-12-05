@@ -21,6 +21,8 @@ type wireVectors struct {
 	MaxIDBytes   int                 `json:"max_id_bytes"`
 	MaxList      int                 `json:"max_list"`
 	MaxDetail    int                 `json:"max_detail_bytes"`
+	VersionWait  int64               `json:"version_wait_ms"`
+	UpdateWait   int64               `json:"update_wait_ms"`
 	Config       map[string]string   `json:"config"`
 	Counts       []string            `json:"counts"`
 	Accountings  []string            `json:"accountings"`
@@ -127,8 +129,8 @@ func sorted(s []string) []string {
 func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 	v := loadWireVectors(t)
 	if v.Version != Version || v.MaxLineBytes != MaxLineBytes || v.MaxIDBytes != MaxIDBytes || v.MaxList != MaxList ||
-		v.MaxDetail != MaxDetailBytes {
-		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail)
+		v.MaxDetail != MaxDetailBytes || v.VersionWait != VersionWait.Milliseconds() || v.UpdateWait != UpdateWait.Milliseconds() {
+		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
 	}
 	config := map[string]string{}
 	for name, ft := range configTypes {

@@ -529,11 +529,11 @@ defmodule Prima.RefusalTest do
      "Aqua could not start: its program refused to start a session. Open its terminal on the " <>
        "Programs page to see why."},
     {{:harness, "Aqua", {:start_failed, :outdated, :message}}, :unavailable,
-     "Aqua could not start: its program is older than CYFR can drive. Change the version in " <>
-       "its command on the Programs page."},
+     "Aqua could not start: its program is older than CYFR can drive. Update it on the " <>
+       "Programs page."},
     {{:harness, "Aqua", {:start_failed, :unsupported, :none}}, :unavailable,
-     "Aqua could not start: this version of its program is not one CYFR can drive. Change the " <>
-       "version in its command on the Programs page."},
+     "Aqua could not start: this version of its program is not one CYFR can drive. Check its " <>
+       "command on the Programs page."},
     {{:harness, "Aqua", {:start_failed, :ended, :message}}, :unavailable,
      "Aqua could not start: its program ended while starting. Send a message to try again."},
     {{:harness, "Aqua", {:start_failed, :unrunnable, :message}}, :unavailable,

@@ -1424,7 +1424,7 @@ defmodule Opus.BrainTest do
     end
   end
 
-  describe "two paths no turn admits" do
+  describe "paths no turn admits" do
     @session "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"
 
     # A removal owed for `thread`'s session on `row`, as a forgetting
@@ -2080,13 +2080,14 @@ defmodule Opus.BrainTest do
       refute Process.alive?(pid)
     end
 
-    test "no binding writes a models or a forget, however its turn stands",
+    test "no binding writes a models, a forget or an update, however its turn stands",
          %{fake: fake, row: row, binding: binding} do
       brain = opened!(fake, row, binding)
 
       for command <- [
             %{"t" => "models", "id" => "mdl_1"},
-            %{"t" => "forget", "id" => "obx_1", "session" => @session}
+            %{"t" => "forget", "id" => "obx_1", "session" => @session},
+            %{"t" => "update", "id" => "upd_1"}
           ] do
         assert Brain.write(brain, binding, command) == {:error, :not_a_delivery}
       end
@@ -2095,7 +2096,8 @@ defmodule Opus.BrainTest do
 
       for command <- [
             %{"t" => "models", "id" => "mdl_2"},
-            %{"t" => "forget", "id" => "obx_2", "session" => @session}
+            %{"t" => "forget", "id" => "obx_2", "session" => @session},
+            %{"t" => "update", "id" => "upd_2"}
           ] do
         assert Brain.write(brain, binding, command) == {:error, :not_a_delivery}
       end
@@ -2763,6 +2765,94 @@ defmodule Opus.BrainTest do
         )
 
       assert Brain.models(ctx, row.id) == {:error, :no_driver}
+      refute_received {:session, "open", _open, _fields}
+    end
+
+    test "an update answers the versions before and after, and the version after is known",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      assert %{"t" => "update", "id" => "upd_" <> _ = id} = command = once_driver!(fake, row)
+      assert Map.keys(command) == ["id", "t"]
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.337"})
+      assert Task.await(task, 10_000) == {:ok, %{before: "2.1.323", after: "2.1.337"}}
+      assert running_sessions(fake, row) == []
+      assert Brain.known(ctx, row.id, row.epoch).version == "2.1.337"
+    end
+
+    test "an update's refusal is answered in the driver's words and changes nothing known",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      %{"id" => id} = once_driver!(fake, row)
+      words = "Claude Code's updater failed: Error: EACCES"
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      assert Brain.known(ctx, row.id, row.epoch).version == nil
+    end
+
+    test "an update's refusal longer than the wire's detail bound is cut to it, between two " <>
+           "characters",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      %{"id" => id} = once_driver!(fake, row)
+      words = "Claude Code's updater failed: " <> String.duplicate("é", Wire.max_detail_bytes())
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert {:error, {:refused, cut}} = Task.await(task, 10_000)
+      assert byte_size(cut) in (Wire.max_detail_bytes() - 1)..Wire.max_detail_bytes()
+      assert String.valid?(cut) and String.starts_with?(words, cut)
+    end
+
+    test "an update sets its deadline, a version read, the updater and a version read, and an answer after it " <>
+           "is lost, the version known staying the one before",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      %{"id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.323"})
+      assert {:ok, _same} = Task.await(task, 10_000)
+
+      # A trace session of the test's own: it reads the timer the holder
+      # sets and delivers that timer's message, so no twelve minutes are
+      # waited out.
+      session = :trace.session_create(:brain_update_deadline, self(), [])
+      on_exit(fn -> :trace.session_destroy(session) end)
+      :trace.process(session, :new_processes, true, [:call])
+      :trace.function(session, {:erlang, :send_after, :_}, true, [])
+
+      test = self()
+      spawn(fn -> send(test, {:asked, Brain.update(ctx, row.id, row.epoch)}) end)
+      %{"id" => id} = once_driver!(fake, row)
+      written_and_reading!()
+      holder = Brain.whereis(ctx.instance, ctx.athanor_id, id)
+      deadline = Wire.version_wait_ms() + Wire.update_wait_ms() + Wire.version_wait_ms()
+
+      assert_receive {:trace, ^holder, :call, {:erlang, :send_after, [ms, ^holder, due | _]}}
+                     when ms >= deadline - 5_000 and ms <= deadline,
+                     1_000
+
+      send(holder, due)
+      ends_giving_back!(holder, :normal, fake, ctx, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.337"})
+      assert_receive {:asked, {:error, :lost}}, 1_000
+      assert Brain.known(ctx, row.id, row.epoch).version == "2.1.323"
+    end
+
+    test "an update runs for no turn, no other athanor, no row at another epoch and no row " <>
+           "but a brain's",
+         %{ctx: ctx, row: row} do
+      guest = Sanctum.Context.enter_guest(ctx)
+      assert Brain.update(guest, row.id, row.epoch) == {:error, :not_interactive}
+
+      {other, _user} = person!("brain-update-other")
+      theirs = brain_row!(other, "claude-code-theirs")
+      assert Brain.update(ctx, theirs.id, theirs.epoch) == {:error, :row_not_found}
+
+      assert Brain.update(ctx, row.id, row.epoch + 1) == {:error, :row_changed}
+
+      {1, _} =
+        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+          set: [mark: "mcp"]
+        )
+
+      assert Brain.update(ctx, row.id, row.epoch) == {:error, :not_a_brain_row}
       refute_received {:session, "open", _open, _fields}
     end
   end
