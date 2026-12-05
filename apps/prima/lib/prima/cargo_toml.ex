@@ -29,7 +29,7 @@ defmodule Prima.CargoToml do
     crate-type = ["cdylib"]
 
     [dependencies]
-    wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
+    wit-bindgen = { version = "=0.64.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
     futures = "0.3.31"
 
     [profile.release]

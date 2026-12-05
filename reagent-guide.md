@@ -11,7 +11,7 @@ Build, test and run reagents for CYFR. A reagent is a small program CYFR runs fo
 | Rust with the `wasm32-wasip2` target | `rustup target add wasm32-wasip2` |
 | `wasm-tools` 1.263.0, the version CYFR validates with | `cargo install wasm-tools@1.263.0` |
 
-**Language**: Rust, built with plain Cargo for `wasm32-wasip2` and [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) 0.63.0 with its `async` feature. Rust is the one language CYFR builds reagents in.
+**Language**: Rust, built with plain Cargo for `wasm32-wasip2` and [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) 0.64.0 with its `async` feature. Rust is the one language CYFR builds reagents in.
 
 ```
 your-project/
@@ -161,7 +161,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
+wit-bindgen = { version = "=0.64.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
 futures = "0.3.31"
 serde_json = "1.0"
 

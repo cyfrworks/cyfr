@@ -53,6 +53,6 @@ a scratch directory whose path is remapped out of what rustc embeds.
 
 ```
 src/lib.rs          sha256:1964b86cd4d7b7c1f7ac9b522e52507d03418b7792108c9e039f5fe5262261af
-Cargo.lock          sha256:2d3cf0870a2747a637eed8a98a675018ea2d92ba1b9a92979d6345fbaf69247c
-question_probe.wasm sha256:d7bf65db6cad7c00f6f709ce3f9fe06dbd343f8efa82456f5e8d8e9957ba2950
+Cargo.lock          sha256:5c994a10a5433911043002a5bf1951bc29523e5202a04423008fb2cf34f56e2b
+question_probe.wasm sha256:eab57934e578e110b5eb5797790d1e5afea6ed5cf816d3d26612707c98f9683f
 ```

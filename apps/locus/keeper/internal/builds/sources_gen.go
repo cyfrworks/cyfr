@@ -23,7 +23,7 @@ const Template = "[package]\n" +
 	"crate-type = [\"cdylib\"]\n" +
 	"\n" +
 	"[dependencies]\n" +
-	"wit-bindgen = { version = \"=0.63.0\", default-features = false, features = [\"macros\", \"realloc\", \"async\", \"std\"] }\n" +
+	"wit-bindgen = { version = \"=0.64.0\", default-features = false, features = [\"macros\", \"realloc\", \"async\", \"std\"] }\n" +
 	"futures = \"0.3.31\"\n" +
 	"\n" +
 	"[profile.release]\n" +

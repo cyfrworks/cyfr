@@ -63,7 +63,7 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
 
     assert {:ok, %{status: "compiled"}} = compile(ctx)
     assert {:ok, first_lock} = Arca.get(Sanctum.Context.actor(ctx), @src ++ ["Cargo.lock"])
-    assert first_lock =~ ~s(name = "wit-bindgen"\nversion = "0.63.0"\n)
+    assert first_lock =~ ~s(name = "wit-bindgen"\nversion = "0.64.0"\n)
     refute first_lock =~ ~s(name = "smallvec")
 
     {:ok, cargo_toml} = Arca.get(Sanctum.Context.actor(ctx), @src ++ ["Cargo.toml"])
