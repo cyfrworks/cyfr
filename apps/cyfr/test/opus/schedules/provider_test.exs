@@ -279,12 +279,12 @@ defmodule Opus.Schedules.ProviderTest do
         )
 
       clear = %{"action" => "update", "schedule_id" => id, "metadata" => %{}}
-      assert {:error, _} = cast(%{clear | "metadata" => nil})
       assert {:ok, _} = cast(clear)
-
       assert {:ok, %{metadata: nil}} = Provider.handle("schedule", ctx, clear)
       {:ok, row} = Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), id)
       assert row.metadata == nil
+
+      assert {:error, _} = cast(%{clear | "metadata" => nil})
     end
 
     test "rejects invalid cron expression", %{ctx: ctx} do

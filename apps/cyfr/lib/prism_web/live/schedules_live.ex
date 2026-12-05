@@ -24,8 +24,9 @@ defmodule PrismWeb.SchedulesLive do
 
   A schedule runs its reagent under the profile it names, standing on
   the person's grant: the form picks it from the reagent's own grants
-  (`PrismWeb.ProfileSelect`), read again whenever the reagent changes, and
-  an edited schedule's profile is offered though it is no longer listed.
+  (`PrismWeb.ProfileSelect`), chosen again whenever the reagent changes,
+  the rest of the form standing; an edited schedule's own grant is offered
+  though it is no longer listed, while the form names its reagent.
   Making it on this page is the person's decision that it runs, so no
   grant asks again who may start it. A run a schedule starts records the
   `schedule` origin.
@@ -172,9 +173,12 @@ defmodule PrismWeb.SchedulesLive do
     {:noreply, assign(socket, :form, to_form(form))}
   end
 
-  # Another reagent named: the grants offered are that reagent's.
-  def handle_event("reference_change", params, socket) do
-    {:noreply, socket |> keep_form(params) |> load_profiles()}
+  # Another reagent named: the rest of the form stands, and the grant,
+  # which is the reagent's, is chosen again from that reagent's grants. The
+  # browser sends the one field.
+  def handle_event("reference_change", %{"reference" => reference}, socket) do
+    form = Map.merge(socket.assigns.form.params, %{"reference" => reference, "profile_id" => ""})
+    {:noreply, socket |> assign(:form, to_form(form)) |> load_profiles()}
   end
 
   def handle_event("create", %{"name" => name, "target" => "aqua"} = params, socket) do
@@ -538,15 +542,20 @@ defmodule PrismWeb.SchedulesLive do
         ProfileSelect.offered(socket, socket.assigns.form.params["reference"])
       )
 
-  # The grants the select offers, with the profile the form holds though
-  # it is not listed (an edited schedule's revoked grant, or one Aqua named).
-  defp profile_options(profiles, current) when is_binary(current) and current != "" do
-    if Enum.any?(profiles, &(&1.id == current)),
-      do: profiles,
-      else: [%{id: current} | profiles]
+  # The grants the select offers: the reagent's own, and an edited
+  # schedule's stored grant though it is no longer listed, while the form
+  # still names that schedule's reagent, so its other changes save without
+  # binding it again.
+  defp profile_options(profiles, %{} = editing, form) do
+    stored = f(editing, :profile_id)
+
+    if is_binary(stored) and form.params["reference"] == f(editing, :reference) and
+         not Enum.any?(profiles, &(&1.id == stored)),
+       do: [%{id: stored} | profiles],
+       else: profiles
   end
 
-  defp profile_options(profiles, _current), do: profiles
+  defp profile_options(profiles, nil, _form), do: profiles
 
   defp cron_of(socket, params) do
     case socket.assigns.cron_preset do
@@ -843,7 +852,7 @@ defmodule PrismWeb.SchedulesLive do
               <div :if={@form[:target].value != "aqua"}>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Profile</label>
                 <ProfileSelect.profile_select
-                  profiles={profile_options(@profiles, @form[:profile_id].value)}
+                  profiles={profile_options(@profiles, @editing, @form)}
                   selected={@form[:profile_id].value}
                 />
               </div>
