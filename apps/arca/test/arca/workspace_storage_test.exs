@@ -324,19 +324,17 @@ defmodule Arca.WorkspaceStorageTest do
   # A statement the adapter refuses with the threads' CHECK of each kind's
   # own fields, in its own savepoint so the case's transaction goes on:
   # each adapter raises its own error, naming the constraint.
-  defp refused_by_check!(id) do
+  defp refused_by_check!(id, set \\ [canvas: "t:local.board"]) do
     answer =
       Arca.Repo.transaction(fn ->
         try do
-          Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^id),
-            set: [canvas: "t:local.board"]
-          )
+          Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^id), set: set)
         rescue
           e -> Arca.Repo.rollback(Exception.message(e))
         end
       end)
 
-    assert {:error, message} = answer, "#{id} took a canvas"
+    assert {:error, message} = answer, "#{id} took #{inspect(set)}"
     assert message =~ "threads_kind_whole"
   end
 
@@ -359,6 +357,21 @@ defmodule Arca.WorkspaceStorageTest do
     refused_by_check!(crew.id)
     assert named(actor, daily.id).canvas == nil
     assert named(actor, crew.id).canvas == nil
+  end
+
+  test "a workspace thread carries tags, and a daily or a crew thread is refused them by the table's CHECK",
+       %{actor: actor, daily: daily} do
+    workspace = open!(actor, daily, %{tags: ["moon", "report"]})
+    assert {:ok, %{tags: ["moon", "report"]}} = Threads.get(actor, workspace.id)
+    assert {:ok, %{tags: nil}} = Threads.get(actor, open!(actor, daily).id)
+
+    {:ok, crew} = Threads.crew_thread(actor, workspace.id, "planner")
+    assert {:error, :not_a_workspace} = Threads.tag_workspace(actor, daily.id, ["moon"])
+    assert {:error, :not_a_workspace} = Threads.tag_workspace(actor, crew.id, ["moon"])
+    refused_by_check!(daily.id, tags: ["moon"])
+    refused_by_check!(crew.id, tags: ["moon"])
+
+    for id <- [daily.id, crew.id], do: assert({:ok, %{tags: nil}} = Threads.get(actor, id))
   end
 
   test "a turn names the workspace thread it runs in or one from its daily thread, under its fence, and nothing else",

@@ -37,7 +37,7 @@ defmodule Aqua.ThreadListTest do
   # Workspace threads of `actor`'s athanor as the store writes them, the
   # first `minutes_back` minutes before now and each next one a minute
   # older, in `state`, archived when `archived`.
-  defp workspaces!(actor, titles, minutes_back, state \\ "done", archived \\ false) do
+  defp workspaces!(actor, titles, minutes_back, state \\ "done", archived \\ false, tags \\ nil) do
     now = DateTime.utc_now()
 
     rows =
@@ -53,6 +53,7 @@ defmodule Aqua.ThreadListTest do
           created_by: Prima.Author.system(),
           last_message_at: at,
           archived_at: if(archived, do: now),
+          tags: tags,
           inserted_at: at,
           updated_at: at
         }
@@ -98,6 +99,7 @@ defmodule Aqua.ThreadListTest do
              id: going.id,
              kind: :workspace,
              title: "Going",
+             tags: [],
              state: "open",
              last_activity: going.last_message_at,
              waits_on_you: false,
@@ -107,11 +109,15 @@ defmodule Aqua.ThreadListTest do
 
     assert %{state: "needs_you", waits_on_you: true, archived: false} = by_id[waiting.id]
     assert %{state: "done", archived: true} = by_id[shelved.id]
-    assert %{kind: :shared, title: "Trip", state: nil, waits_on_you: false} = by_id[trip.id]
+
+    assert %{kind: :shared, title: "Trip", tags: [], state: nil, waits_on_you: false} =
+             by_id[trip.id]
+
+    assert %{tags: []} = by_id[daily.id]
 
     for entry <- listed do
       assert Enum.sort(Map.keys(entry)) ==
-               Enum.sort(~w(id kind title state last_activity waits_on_you unread archived)a)
+               Enum.sort(~w(id kind title tags state last_activity waits_on_you unread archived)a)
     end
 
     times = Enum.map(listed, & &1.last_activity)
@@ -184,6 +190,94 @@ defmodule Aqua.ThreadListTest do
 
     # No character of the text is a pattern.
     assert {:ok, []} = Aqua.threads(ada.ctx, title: "m%n")
+  end
+
+  test "a tag is found whole, past the list's window, an archived thread among them, and " <>
+         "another athanor's never; a shared thread carries none",
+       %{ada: ada, bob: bob} do
+    [moon] = workspaces!(ada.actor, ["Moon report"], 1_000, "done", false, ["space", "moon"])
+    [shelved] = workspaces!(ada.actor, ["Old notes"], 2_000, "done", true, ["moon"])
+    [_part] = workspaces!(ada.actor, ["Honeymoon"], 3_000, "done", false, ["honeymoon", "moons"])
+
+    [signs] =
+      workspaces!(ada.actor, ["Signs"], 4_000, "done", false, ["50%", "a_b", "back\\slash"])
+
+    _newer = workspaces!(ada.actor, for(n <- 1..200, do: "Newer #{n}"), 0)
+    {:ok, _sky} = SharedThreads.create(Instances.a(), ada.user.id, "moon")
+    [_bobs] = workspaces!(bob.actor, ["Moon report"], 0, "done", false, ["moon"])
+
+    {:ok, everything} = Aqua.threads(ada.ctx, title: nil)
+    refute moon.id in ids(everything)
+
+    assert {:ok, found} = Aqua.threads(ada.ctx, tag: "moon")
+    assert Enum.sort(ids(found)) == Enum.sort([moon.id, shelved.id])
+    assert %{tags: ["space", "moon"], archived: false} = Enum.find(found, &(&1.id == moon.id))
+    assert %{tags: ["moon"], archived: true} = Enum.find(found, &(&1.id == shelved.id))
+
+    # The first tag and the last, in any case, each whole; a character that
+    # is a pattern elsewhere is itself here.
+    for {tag, id} <- [
+          {"SPACE", moon.id},
+          {"50%", signs.id},
+          {"a_b", signs.id},
+          {"back\\slash", signs.id}
+        ] do
+      assert {:ok, [%{id: ^id}]} = Aqua.threads(ada.ctx, tag: tag), tag
+    end
+
+    # A part of a tag, two tags, a pattern, nothing, a NUL or text past any
+    # tag's length is no tag.
+    for text <- [
+          "moo",
+          "oon",
+          "space,moon",
+          "m%",
+          "5%",
+          "moo_",
+          "a%b",
+          "axb",
+          "back",
+          "",
+          <<0>>,
+          String.duplicate("m", 50_100)
+        ],
+        do:
+          assert({:ok, []} = Aqua.threads(ada.ctx, tag: text), inspect(String.slice(text, 0, 12)))
+  end
+
+  test "a search by tag reads no shared thread, which carries none", %{ada: ada} do
+    [moon] = workspaces!(ada.actor, ["Moon report"], 1, "done", false, ["moon"])
+    {:ok, _trip} = SharedThreads.create(Instances.a(), ada.user.id, "moon")
+    handler = "thread-list-#{System.unique_integer([:positive])}"
+    parent = self()
+
+    # The tables this process's own queries read.
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measure, meta, _config ->
+          if self() == parent, do: send(parent, {:read, meta[:source]})
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    assert {:ok, [%{id: id}]} = Aqua.threads(ada.ctx, tag: "moon")
+    assert id == moon.id
+
+    read = collect_reads([])
+    assert "threads" in read
+    refute Enum.any?(read, &(is_binary(&1) and String.starts_with?(&1, "shared_"))), inspect(read)
+  end
+
+  defp collect_reads(acc) do
+    receive do
+      {:read, source} -> collect_reads([source | acc])
+    after
+      0 -> acc
+    end
   end
 
   # The person's layout naming `keys`' canvases, written whole over the

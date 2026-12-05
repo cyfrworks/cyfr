@@ -122,7 +122,7 @@ COPY apps/codex/internal/link/ internal/link/
 RUN tags="$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")" \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags "$tags" -o /out/cyfr-link ./cmd/cyfr-link
 
-FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad AS runner
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runner
 
 # APT_REFRESH is the archive's key (scripts/apt-key.sh), which CI reads
 # when its build starts: the layer is reused while the archive holds what
