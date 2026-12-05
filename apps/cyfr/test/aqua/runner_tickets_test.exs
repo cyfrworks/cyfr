@@ -20,6 +20,7 @@ defmodule Aqua.RunnerTicketsTest do
   alias Aqua.Runner
   alias Cyfr.Instances.Gate
   alias Cyfr.Test.Instances
+  alias Cyfr.Test.RegistryHold
   alias Sanctum.Context
 
   @athanor "ath_test"
@@ -90,6 +91,25 @@ defmodule Aqua.RunnerTicketsTest do
       assert Gate.tickets(b) == base + 1
       assert :ok = Runner.quiesce(b)
       wait_until(fn -> Gate.tickets(b) == base end, 5_000, "the stopped runner's ticket")
+    end
+
+    # The registry drops a stopped runner's name on its own process, after
+    # the runner's monitors saw it go: held, that moment lasts. A turn
+    # storage cancelled there has no runner to stop, as a crew thread's
+    # retirement finds one whose turn waits on its sender.
+    test "that has just stopped is no runner to stop a cancelled turn in" do
+      a = Instances.a()
+      {:ok, runner} = Runner.ensure(a, @thread, @athanor)
+      ref = Process.monitor(runner)
+      held = RegistryHold.hold!(Aqua.RunnerRegistry)
+      send(runner, :idle)
+      assert_receive {:DOWN, ^ref, :process, ^runner, :normal}, 5_000
+      assert [{^runner, _}] = Registry.lookup(Aqua.RunnerRegistry, {a.id, @thread})
+
+      assert Runner.stop_cancelled(a, [%{turn_id: "trn_cancelled", thread_id: @thread, steps: []}]) ==
+               :ok
+
+      :ok = RegistryHold.release(held)
     end
 
     test "of a closing opening starts none and writes nothing, and answers :closing, while A's starts" do

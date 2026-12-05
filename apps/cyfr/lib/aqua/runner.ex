@@ -203,8 +203,11 @@ defmodule Aqua.Runner do
     case Registry.lookup(@registry, {instance.id, thread_id}) do
       [{pid, held}] ->
         # The runner's own opening still acts: it is the thread's, and a
-        # caller of an ended opening is told so rather than handed it.
+        # caller of an ended opening is told so rather than handed it. A
+        # stopped runner is listed until the registry's partition handles
+        # its exit: none, and the one started registers over it.
         cond do
+          not Process.alive?(pid) -> start_new(instance, thread_id, athanor_id)
           acting(held) != :ok -> replace(pid, instance, thread_id, athanor_id)
           Prima.Instance.same?(held, instance) -> {:ok, pid}
           true -> {:error, :control_plane_lost}
@@ -300,11 +303,11 @@ defmodule Aqua.Runner do
     end
   end
 
-  @doc "The runner's pid when one of `instance`'s opening is running."
+  @doc "The runner's pid when one of `instance`'s opening is running; a stopped one still listed is none."
   @spec whereis(Prima.Instance.t(), String.t()) :: pid() | nil
   def whereis(%Prima.Instance{} = instance, thread_id) do
     case Registry.lookup(@registry, {instance.id, thread_id}) do
-      [{pid, held}] -> if Prima.Instance.same?(held, instance), do: pid
+      [{pid, held}] -> if Prima.Instance.same?(held, instance) and Process.alive?(pid), do: pid
       [] -> nil
     end
   end

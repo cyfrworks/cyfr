@@ -24,6 +24,7 @@ defmodule Opus.BrowserTest do
   alias Arca.ThreadStorage, as: Threads
   alias Arca.TurnStorage
   alias Cyfr.Bus.PageCall
+  alias Cyfr.Test.RegistryHold
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Cyfr.Test.ScriptedDriver, as: Driver
   alias Opus.Programs
@@ -2339,6 +2340,34 @@ defmodule Opus.BrowserTest do
       assert refused =~ "kept apart, in Aqua's second browser, which was not found"
       refute_received {:driver, :req, _session, %{"op" => "open"}}
       refute_received {:session, "open", _open, _fields}
+      assert browser_sessions(ctx) == []
+    end
+
+    # The registry forgets a stopped holder only when its partition
+    # handles the exit, after the holder's last caller was answered: held
+    # here, that moment lasts the whole test.
+    test "a call right behind a refusal its holder stopped on gets the same refusal, and starts a holder in the stopped one's place",
+         %{ctx: ctx, apart: apart, apart_row: apart_row} do
+      {:ok, _} =
+        Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
+          id: apart_row.id,
+          epoch: apart_row.epoch
+        })
+
+      crew = crew!(ctx, workspace!(ctx, true))
+      held = RegistryHold.hold!(Opus.Browser.Registry)
+      refused = refusal(call(ctx, crew, "open", %{"url" => "https://example.com/"}))
+      assert refused =~ "kept apart, in Aqua's second browser, which was not found"
+      stopped = holder(ctx, :apart)
+      ref = Process.monitor(stopped)
+      assert_receive {:DOWN, ^ref, :process, ^stopped, _reason}, 5_000
+      assert holder(ctx, :apart) == stopped
+
+      assert refusal(call(ctx, apart, "open", %{"url" => "https://example.com/"})) == refused
+      assert holder(ctx, :apart) not in [nil, stopped]
+
+      :ok = RegistryHold.release(held)
+      refute_received {:driver, :req, _session, %{"op" => "open"}}
       assert browser_sessions(ctx) == []
     end
 

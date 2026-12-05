@@ -33,7 +33,7 @@ defmodule Aqua.RunnerTest do
   alias Aqua.{Runner, Tape}
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ThreadEvent
-  alias Cyfr.Test.{AthanorFixture, ScriptedWorker}
+  alias Cyfr.Test.{AthanorFixture, RegistryHold, ScriptedWorker}
 
   @soul "agent:local.aqua"
   @model "r:local.openai"
@@ -780,19 +780,20 @@ defmodule Aqua.RunnerTest do
 
     runner = Runner.whereis(Instances.a(), thread.id)
     ref = Process.monitor(runner)
+    # The registry drops the name after the exit, on its own process: held,
+    # the line lands while the stopped runner is still listed.
+    held = RegistryHold.hold!(Aqua.RunnerRegistry)
     send(runner, :idle)
     assert_receive {:DOWN, ^ref, :process, ^runner, :normal}, 5_000
-    # The registry drops the name after the exit, on its own process.
-    wait_until(
-      fn -> Runner.whereis(Instances.a(), thread.id) == nil end,
-      5_000,
-      "the runner's name gone"
-    )
+    assert [{^runner, _}] = Registry.lookup(Aqua.RunnerRegistry, {Instances.a().id, thread.id})
 
     assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, first)
 
     assert {:ok, %{admitted: :steer, turn_id: ^first}} =
              Runner.send_message(ctx, thread.id, "@aqua go on")
+
+    assert Runner.whereis(Instances.a(), thread.id) not in [nil, runner]
+    :ok = RegistryHold.release(held)
 
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
