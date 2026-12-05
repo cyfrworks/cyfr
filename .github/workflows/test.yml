@@ -1525,7 +1525,7 @@ jobs:
         continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.75.0
+          version: v0.77.0
           image-ref: cyfr-locus:smoke
           format: table
           exit-code: '1'
@@ -1636,7 +1636,7 @@ jobs:
         continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.75.0
+          version: v0.77.0
           image-ref: cyfr-locus:runtime
           format: table
           exit-code: '1'
@@ -2140,7 +2140,7 @@ jobs:
         if: contains(matrix.cases, 'enterprise')
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.75.0
+          version: v0.77.0
           image-ref: cyfr-enterprise:push
           format: table
           exit-code: '1'
@@ -2157,7 +2157,7 @@ jobs:
         if: contains(matrix.cases, 'scan')
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.75.0
+          version: v0.77.0
           image-ref: cyfr:push
           format: table
           exit-code: '1'
