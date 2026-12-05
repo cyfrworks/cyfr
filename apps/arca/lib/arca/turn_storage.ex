@@ -4101,45 +4101,6 @@ defmodule Arca.TurnStorage do
   def hold(%Prima.Actor{}, _turn_id, _fence),
     do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.hold/3")
 
-  @doc """
-  Write the notes of the workspace thread the turn `turn_id` runs in:
-  `notes`, the bytes `Aqua.Notes` encodes, or nil to clear them, in one
-  locking transaction and only while the caller still holds the turn at
-  `attrs[:fence]` and the turn is open. The turn names the thread, so no
-  caller names another. `{:error, :not_a_workspace}` for a turn of any
-  other kind of thread; `{:error, :superseded}` and `{:error, :not_open}`
-  as `join_read/3`.
-  """
-  @spec write_notes(Prima.Actor.t(), String.t(), String.t() | nil, map()) ::
-          :ok | {:error, term()}
-  def write_notes(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, notes, attrs)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
-             (is_binary(notes) or is_nil(notes)) and is_map(attrs) do
-    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.write_notes", fn ->
-      transaction(actor, fn ->
-        turn = own!(athanor_id, turn_id, attrs)
-
-        unless turn.status in Prima.TurnState.open_statuses(),
-          do: Arca.Repo.rollback(:not_open)
-
-        case from(c in Thread,
-               where: c.athanor_id == ^athanor_id and c.id == ^turn.thread_id,
-               where: c.kind == "workspace"
-             )
-             |> Arca.Repo.update_all(set: [notes: notes]) do
-          {1, _} -> :ok
-          {0, _} -> Arca.Repo.rollback(:not_a_workspace)
-        end
-      end)
-      |> case do
-        {:ok, :ok} -> :ok
-        {:error, reason} -> {:error, reason}
-      end
-    end)
-  end
-
-  def write_notes(%Prima.Actor{}, _turn_id, _notes, _attrs), do: {:error, :no_athanor}
-
   # ---------------------------------------------------------------------------
   # A turn's posts
   # ---------------------------------------------------------------------------

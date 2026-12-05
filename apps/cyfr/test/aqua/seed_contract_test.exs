@@ -38,6 +38,7 @@ defmodule Aqua.SeedContractTest do
     browser.screenshot browser.status browser.turn_off browser.type
     build.compile build.toolchains
     canvas.catalog canvas.versions canvas.write
+    card.put card.read
     crew.ask crew.list
     entry.create entry.inspect entry.list entry.pull entry.search entry.setup_plan
     execution.logs execution.run
@@ -47,7 +48,7 @@ defmodule Aqua.SeedContractTest do
     http.put http.read
     layout.edit layout.get
     native_search
-    notes.forget notes.keep notes.list notes.pin notes.read notes.search notes.workspace
+    notes.forget notes.keep notes.list notes.pin notes.read notes.search
     program.list program.read program.send program.start program.stop program.wait
     request_setup.open
     schedule.create
@@ -63,14 +64,14 @@ defmodule Aqua.SeedContractTest do
     system.status
     thread.events thread.post thread.search
     threads.list threads.read
-    workspace.list workspace.open workspace.report
+    workspace.canvas workspace.list workspace.open workspace.report
   )
 
   test "the shipped soul is offered exactly its shipped list" do
     {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
 
     assert soul.tools == @shipped_tools
-    assert length(soul.tools) == 98
+    assert length(soul.tools) == 100
     # The browser's switch is the person's alone: no member is offered it.
     refute "browser.turn_on" in soul.tools
   end
