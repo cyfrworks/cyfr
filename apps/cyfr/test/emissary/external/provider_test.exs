@@ -130,7 +130,7 @@ defmodule Emissary.External.ProviderTest do
         Provider.handle("mcp_servers", ctx, %{
           "action" => "create",
           "name" => "test-save",
-          "config" => %{"url" => "https://localhost:99999/mcp"}
+          "config" => %{"url" => "https://localhost:9/mcp"}
         })
 
       assert {:ok, %{name: "test-save", id: id, transport: "http", epoch: 1, warnings: []}} =
@@ -139,7 +139,7 @@ defmodule Emissary.External.ProviderTest do
       # Verify it was persisted
       assert {:ok, server} = Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "test-save")
       assert server.id == id
-      assert server.url == "https://localhost:99999/mcp"
+      assert server.url == "https://localhost:9/mcp"
     end
   end
 
@@ -162,7 +162,7 @@ defmodule Emissary.External.ProviderTest do
                Provider.handle("mcp_servers", ctx, %{
                  "action" => "create",
                  "name" => "kept",
-                 "config" => %{"url" => "https://localhost:99999/mcp"}
+                 "config" => %{"url" => "https://localhost:9/mcp"}
                })
 
       {:ok, %{id: id}} = Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "kept")
@@ -171,12 +171,12 @@ defmodule Emissary.External.ProviderTest do
                Provider.handle("mcp_servers", ctx, %{
                  "action" => "create",
                  "name" => "kept",
-                 "config" => %{"url" => "https://localhost:99998/mcp"}
+                 "config" => %{"url" => "https://localhost:8/mcp"}
                })
 
       assert message =~ "update"
 
-      assert {:ok, %{url: "https://localhost:99999/mcp"}} =
+      assert {:ok, %{url: "https://localhost:9/mcp"}} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "kept")
 
       assert {:ok, _} =
@@ -192,13 +192,13 @@ defmodule Emissary.External.ProviderTest do
                  "action" => "update",
                  "name" => "kept",
                  "epoch" => epoch,
-                 "config" => %{"url" => "https://localhost:99998/mcp", "timeout_ms" => 5_000}
+                 "config" => %{"url" => "https://localhost:8/mcp", "timeout_ms" => 5_000}
                })
 
       assert new_epoch == epoch + 1
       assert {:ok, server} = Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "kept")
       assert server.id == id
-      assert server.url == "https://localhost:99998/mcp"
+      assert server.url == "https://localhost:8/mcp"
       assert server.enabled == false
       assert Jason.decode!(server.config_json)["timeout_ms"] == 5_000
     end
@@ -209,7 +209,7 @@ defmodule Emissary.External.ProviderTest do
         Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "kept",
-          url: "https://localhost:99999/mcp"
+          url: "https://localhost:9/mcp"
         })
 
       update = fn args ->
@@ -220,7 +220,7 @@ defmodule Emissary.External.ProviderTest do
             %{
               "action" => "update",
               "name" => "kept",
-              "config" => %{"url" => "https://localhost:99997/mcp"}
+              "config" => %{"url" => "https://localhost:7/mcp"}
             },
             args
           )
@@ -236,7 +236,7 @@ defmodule Emissary.External.ProviderTest do
       assert {:error, {:conflict, message}} = update.(%{"epoch" => epoch})
       assert message =~ "changed since epoch #{epoch}"
 
-      assert {:ok, %{url: "https://localhost:99999/mcp"}} =
+      assert {:ok, %{url: "https://localhost:9/mcp"}} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "kept")
     end
 
@@ -246,7 +246,7 @@ defmodule Emissary.External.ProviderTest do
                  "action" => "update",
                  "name" => "absent",
                  "epoch" => 1,
-                 "config" => %{"url" => "https://localhost:99999/mcp"}
+                 "config" => %{"url" => "https://localhost:9/mcp"}
                })
 
       assert {:error, {:invalid_argument, "Invalid URL:" <> _}} =
@@ -949,7 +949,7 @@ defmodule Emissary.External.ProviderTest do
         "action" => "create",
         "name" => "hdr-redact",
         "config" => %{
-          "url" => "https://localhost:99999/mcp",
+          "url" => "https://localhost:9/mcp",
           "headers" => %{"x-hub" => "super-secret-literal", "x-plain" => "not-a-secret"}
         }
       })
@@ -1023,7 +1023,7 @@ defmodule Emissary.External.ProviderTest do
                    "action" => "create",
                    "name" => "hdr-literal",
                    "config" => %{
-                     "url" => "https://localhost:99999/mcp",
+                     "url" => "https://localhost:9/mcp",
                      "headers" => %{name => "literal-credential"}
                    }
                  }),
@@ -1168,7 +1168,7 @@ defmodule Emissary.External.ProviderTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "test-srv",
-        url: "https://localhost:99999/mcp"
+        url: "https://localhost:9/mcp"
       })
 
       # Will fail to connect but should return a status result, not a not_found error
@@ -1242,7 +1242,7 @@ defmodule Emissary.External.ProviderTest do
     Provider.handle("mcp_servers", ctx, %{
       "action" => "create",
       "name" => name,
-      "config" => %{"url" => "https://localhost:99999/mcp"}
+      "config" => %{"url" => "https://localhost:9/mcp"}
     })
   end
 end

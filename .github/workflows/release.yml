@@ -660,9 +660,12 @@ jobs:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
 
-      # Its default, cosign v3.1.5, reads the log entry back when Rekor
-      # answers 409 to the retry of a write whose answer was lost.
+      # The cosign scripts/cosign.sh pins, named since the installer's own
+      # default is older. Since v3.1.5 cosign reads the log entry back when
+      # Rekor answers 409 to the retry of a write whose answer was lost.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
 
       # By exact name: cyfr is a prefix of cyfr-enterprise and cyfr-locus.
       # Outside the checkout, so GoReleaser finds the tree as the tag left

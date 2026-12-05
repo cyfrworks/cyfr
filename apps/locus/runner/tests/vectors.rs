@@ -1310,6 +1310,19 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
 // host_api.json
 // ============================================================================
 
+// Every URL of host_api.json's urls is one `wire::is_url` takes exactly when
+// Prima.Network.parse_url/1 does: the case's url is null for one it refuses.
+#[test]
+fn host_every_url_is_taken_as_prima_takes_it() {
+    let v = fixture("host_api.json");
+    let urls = cases(&v["urls"], "urls");
+    assert!(urls.len() >= 30, "{} urls", urls.len());
+    for case in urls {
+        let text = s(&case["text"]);
+        assert_eq!(wire::is_url(text), !case["url"].is_null(), "{text:?}");
+    }
+}
+
 #[test]
 fn host_each_callbacks_class_and_timeout_are_the_vectors() {
     let v = fixture("host_api.json");
