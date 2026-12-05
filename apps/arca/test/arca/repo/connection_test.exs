@@ -215,7 +215,7 @@ defmodule Arca.Repo.ConnectionTest do
     test "whose supervisor ends while its start waits on the file takes the start's opening with it",
          %{target: target} do
       # A file another connection holds exclusively: the start's opening of
-      # it waits in SQLite's busy handler, up to the busy timeout.
+      # it waits, attempting it again and again.
       {:ok, holder} = Exqlite.Sqlite3.open(target.database)
       on_exit(fn -> Exqlite.Sqlite3.close(holder) end)
       :ok = Exqlite.Sqlite3.execute(holder, "BEGIN EXCLUSIVE")
@@ -258,6 +258,15 @@ defmodule Arca.Repo.ConnectionTest do
       # Killed with its supervisor, not ended on its own once its wait on
       # the file has passed.
       assert_receive {:DOWN, ^watched, :process, ^opening, :killed}, 5_000
+
+      # The holder lets go at once: a start that waited inside the driver
+      # would take the file when its sleep there ended, at most 50 ms on;
+      # a killed start's last driver call answers busy at once.
+      :ok = Exqlite.Sqlite3.close(holder)
+      # sleep-ok: an absence, three times the driver's longest busy sleep (50 ms)
+      Process.sleep(150)
+      assert File.ls!(Path.dirname(target.database)) == ["cyfr.db"]
+      assert File.stat!(target.database).size == 0
     end
   end
 
