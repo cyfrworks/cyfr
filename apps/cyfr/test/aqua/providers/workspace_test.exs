@@ -1769,8 +1769,7 @@ defmodule Aqua.Providers.WorkspaceTest do
             [String.duplicate("m", 33)],
             Enum.map(1..9, &"tag#{&1}"),
             "moon",
-            [42],
-            nil
+            [42]
           ] do
         assert {:error, {:invalid_argument, _}} =
                  name(ctx, lineage, %{
@@ -1784,6 +1783,13 @@ defmodule Aqua.Providers.WorkspaceTest do
                  open(ctx, daily, %{"title" => "Sun report", "tags" => tags}),
                "#{inspect(tags)} opened a thread"
       end
+
+      assert {:error, {:invalid_argument, _}} =
+               name(ctx, lineage, %{
+                 "workspace" => workspace.id,
+                 "tags" => nil,
+                 "title" => "Renamed"
+               })
 
       assert tagged(ctx, workspace.id) == %{title: "Moon report", canvas: nil, tags: ["moon"]}
       refute_received {:named, _, _}
