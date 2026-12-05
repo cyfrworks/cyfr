@@ -149,7 +149,7 @@ def main(image):
                and stages[:2] == ["preparing", "compiling"] and "output" in stages and "validating" in stages,
                "its answer streams the build's progress before the one terminal line", stages)
         lock = output_file(answer, "Cargo.lock") or ""
-        expect('name = "wit-bindgen"\nversion = "0.63.0"\n' in lock, "the build resolves and returns its Cargo.lock", brief(answer))
+        expect('name = "wit-bindgen"\nversion = "0.64.0"\n' in lock, "the build resolves and returns its Cargo.lock", brief(answer))
 
         widened = manifest.replace("[dependencies]\n", '[dependencies]\nsmallvec = "1"\n', 1)
         status, answer = stack.build({**sources, "Cargo.toml": widened, "Cargo.lock": lock}, "rust", "reagent")

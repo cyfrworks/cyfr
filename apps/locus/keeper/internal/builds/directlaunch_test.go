@@ -347,7 +347,7 @@ impl exports::api::Guest for Echo {
 	// A Component Model binary's preamble: the WASM magic and the
 	// component layer.
 	if !slices.Equal(paths, want) || !strings.HasPrefix(wasm, "\x00asm\x0d\x00\x01\x00") ||
-		!strings.Contains(files[builderprotocol.ReagentLockfile], "name = \"wit-bindgen\"\nversion = \"0.63.0\"\n") {
+		!strings.Contains(files[builderprotocol.ReagentLockfile], "name = \"wit-bindgen\"\nversion = \"0.64.0\"\n") {
 		t.Fatalf("built %v, a WASM of %d bytes", paths, len(wasm))
 	}
 	for path, text := range wits {
