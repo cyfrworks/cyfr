@@ -1447,6 +1447,11 @@ defmodule Emissary.External.Provider do
 
             %{
               name: server.name,
+              # The row as read, which an act on that row names (`upgrade`),
+              # and whether a brain runs in it (`Opus.Brain.brain_row?/1`).
+              id: server.id,
+              epoch: server.epoch,
+              brain: Opus.Brain.brain_row?(server),
               transport: server.transport,
               mark: server.mark,
               url: server.url,

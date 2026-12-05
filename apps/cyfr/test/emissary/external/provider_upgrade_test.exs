@@ -68,6 +68,9 @@ defmodule Emissary.External.ProviderUpgradeTest do
     })
   end
 
+  defp upgrade_list(ctx),
+    do: Sanctum.Gate.call_external("mcp_servers", ctx, %{"action" => "list"})
+
   # The driver of the press's own process: its session opened in `row`'s
   # folder, its hello written, the one command it is sent read back.
   defp driver!(fake, row) do
@@ -115,6 +118,19 @@ defmodule Emissary.External.ProviderUpgradeTest do
              upgrade(member, row.name, row.id, row.epoch)
 
     refute_ran()
+  end
+
+  test "the list names each row's id and epoch, which a press carries, and whether a brain " <>
+         "runs in it",
+       %{ctx: ctx} do
+    brain = row!(ctx, "claude-code")
+    relay = row!(ctx, "relay", "mcp")
+    assert {:ok, %{servers: servers}} = upgrade_list(ctx)
+
+    assert Map.new(servers, &{&1.name, Map.take(&1, [:id, :epoch, :brain])}) == %{
+             "claude-code" => %{id: brain.id, epoch: brain.epoch, brain: true},
+             "relay" => %{id: relay.id, epoch: relay.epoch, brain: false}
+           }
   end
 
   test "a row of the caller's own that is no brain's is refused before any driver runs",

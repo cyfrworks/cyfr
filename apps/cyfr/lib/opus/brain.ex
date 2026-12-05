@@ -675,6 +675,15 @@ defmodule Opus.Brain do
   end
 
   @doc """
+  Whether `row`, a server row, is a row a brain runs in, enabled or not:
+  a driven program with a kept folder, not Aqua's browser, whose command
+  starts with a driver CYFR ships. Only such a row is discovered,
+  updated or started as a brain.
+  """
+  @spec brain_row?(map()) :: boolean()
+  def brain_row?(row), do: brain_kind(row) == :ok
+
+  @doc """
   Update the program of the brain's row `row_id`, as it stood at `epoch`,
   with its own updater, for a person at a screen (moduledoc, "Paths no
   turn admits"): `{:ok, %{before: before, after: after}}`, the versions
@@ -826,10 +835,15 @@ defmodule Opus.Brain do
     end
   end
 
-  # A brain's row: a driven program with a kept folder, not the browser,
-  # whose command starts with a driver, enabled. A row whose command is
-  # the bare harness runs no driver, so nothing would answer the wire.
+  # A brain's row, enabled.
   defp brain_row(row) do
+    with :ok <- brain_kind(row), do: if(row.enabled == true, do: :ok, else: {:error, :disabled})
+  end
+
+  # A row a brain runs in: a driven program with a kept folder, not the
+  # browser, whose command starts with a driver. A row whose command is
+  # the bare harness runs no driver, so nothing would answer the wire.
+  defp brain_kind(row) do
     cond do
       row.transport != "program" or row.mark != "driven" or row.home != "kept" ->
         {:error, :not_a_brain_row}
@@ -839,9 +853,6 @@ defmodule Opus.Brain do
 
       Arca.McpServerStorage.driver(row) == nil ->
         {:error, :no_driver}
-
-      row.enabled != true ->
-        {:error, :disabled}
 
       true ->
         :ok

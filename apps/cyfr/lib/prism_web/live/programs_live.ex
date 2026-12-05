@@ -1117,48 +1117,29 @@ defmodule PrismWeb.ProgramsLive do
   defp context(%Sanctum.Context{} = ctx), do: ctx
   defp context(socket), do: socket.assigns.context
 
-  # Each brain's row in `list` with `:brain`: its id and epoch, which its
-  # Update carries, what is known of its program, read without asking it
-  # (`Opus.Brain.known/3`), and its crew. The list names no row's id or
-  # epoch, so they are read from the rows themselves, under the person.
+  # Each brain's row in `list` (`mcp_servers.list`'s `brain`) with
+  # `:brain`: its id and epoch as listed, which its Update carries, what is
+  # known of its program, read without asking it (`Opus.Brain.known/3`),
+  # and its crew.
   defp with_brains(ctx, list) do
-    rows =
-      case Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
-        {:ok, rows} -> Enum.filter(rows, &brain_row?/1)
-        {:error, _unread} -> []
-      end
+    crew = if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: %{}
 
-    crew = if rows == [], do: %{}, else: crew(ctx)
-    brains = Map.new(rows, &{&1.name, &1})
+    Enum.map(list, fn
+      %{brain: true, id: id, epoch: epoch, name: name} = server ->
+        known = Opus.Brain.known(ctx, id, epoch)
 
-    Enum.map(list, fn server ->
-      case brains[server[:name]] do
-        nil ->
-          server
+        Map.put(server, :brain, %{
+          id: id,
+          epoch: epoch,
+          version: known.version,
+          account: known.account,
+          crew: Map.get(crew, name, [])
+        })
 
-        row ->
-          known = Opus.Brain.known(ctx, row.id, row.epoch)
-
-          Map.put(server, :brain, %{
-            id: row.id,
-            epoch: row.epoch,
-            version: known.version,
-            account: known.account,
-            crew: Map.get(crew, row.name, [])
-          })
-      end
+      server ->
+        Map.delete(server, :brain)
     end)
   end
-
-  # A row a brain runs in, as the holder takes one (`Opus.Brain`): a
-  # driven program with a kept folder whose command names a driver CYFR
-  # ships, Aqua's browser aside. A disabled one is still a brain's row.
-  defp brain_row?(%{transport: "program", mark: "driven", home: "kept"} = row),
-    do:
-      not Opus.Programs.Definition.browser?(row) and
-        Arca.McpServerStorage.driver(row) != nil
-
-  defp brain_row?(_row), do: false
 
   # The enabled crew members' names by the program each names, as the
   # `aqua` tool lists them; none when they cannot be read.
