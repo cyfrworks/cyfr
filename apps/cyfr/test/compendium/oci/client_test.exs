@@ -1264,7 +1264,7 @@ defmodule Compendium.OCI.ClientTest do
         "type" => "https://sigstore.dev/cosign/sign/v1"
       },
       "optional" => %{
-        "GIT_VERSION" => "v3.1.4",
+        "GIT_VERSION" => "v3.1.6",
         "Subject" => "release@example.com",
         "Issuer" => "https://accounts.google.com"
       }
