@@ -89,22 +89,41 @@ defmodule Arca.Repo do
     end
   end
 
+  # A busy answer to a statement, in the driver's two spellings, and the
+  # jitter between attempts at the file: the start's opening and the
+  # write lock's.
+  @busy ["Database busy", "database is locked"]
+  @pause_ms 5..25
+  # How long the start's opening waits for a file another connection holds.
+  @opening_wait_ms 2_000
+
   # The pool's `:before_disconnect` hook is for the pool's connections: this
   # one closes before any of them opens. It runs in a task of its own:
   # exqlite's connect reads pragmas through statements it leaves to the
   # garbage collector, so the handle's close completes only when they are
   # collected, which a process's exit does at once and the repo's
   # supervisor, idle for the pool's life, would not. The task is linked to
-  # the supervisor, so a supervisor that ends while it waits takes the
-  # task with it, and nothing opens the file for a repo that is gone.
+  # the supervisor, so a supervisor that ends while the start waits takes
+  # the task with it.
+  #
+  # A kill ends the process, not a native call it is inside, so no attempt
+  # of the opening waits inside the driver: `PRAGMA busy_timeout = 0`,
+  # before any other statement, removes the driver's busy handler, an
+  # attempt on a file another connection holds answers busy at once, and
+  # the wait between attempts, up to `@opening_wait_ms`, is in Elixir,
+  # where the kill ends it. Each attempt makes the folder and opens the
+  # file again. A start killed while an attempt runs still finishes the
+  # driver call it is in, which waits for nothing: that call may make the
+  # folder, create the file, or, on a file that came free, set its journal
+  # mode. Nothing of the start runs after that call.
   defp initialized!(config) do
-    opened =
-      Task.async(fn ->
-        case config |> Keyword.delete(:before_disconnect) |> Exqlite.Connection.connect() do
-          {:ok, connection} -> Exqlite.Connection.disconnect(:normal, connection)
-          {:error, %Exqlite.Error{message: message}} -> {:error, message}
-        end
-      end)
+    config =
+      config
+      |> Keyword.delete(:before_disconnect)
+      |> Keyword.update(:custom_pragmas, [busy_timeout: 0], &[{:busy_timeout, 0} | &1])
+
+    deadline = System.monotonic_time(:millisecond) + @opening_wait_ms
+    opened = Task.async(fn -> opened(config, deadline) end)
 
     case Task.await(opened, :infinity) do
       :ok ->
@@ -112,6 +131,27 @@ defmodule Arca.Repo do
 
       {:error, message} ->
         raise "[Arca] Cannot open the database #{config[:database]}: #{message}"
+    end
+  end
+
+  # A busy attempt leaves its handle to the collector, which closes it
+  # before the next one opens another.
+  defp opened(config, deadline) do
+    case Exqlite.Connection.connect(config) do
+      {:ok, connection} ->
+        Exqlite.Connection.disconnect(:normal, connection)
+
+      {:error, %Exqlite.Error{message: message}} when message in @busy ->
+        if System.monotonic_time(:millisecond) < deadline do
+          :erlang.garbage_collect()
+          Process.sleep(Enum.random(@pause_ms))
+          opened(config, deadline)
+        else
+          {:error, message}
+        end
+
+      {:error, %Exqlite.Error{message: message}} ->
+        {:error, message}
     end
   end
 
@@ -158,11 +198,10 @@ defmodule Arca.Repo do
   end
 
   # The write lock: how long one lock-taking statement may wait inside
-  # the driver, the jitter between attempts, the option that marks a read
-  # transaction for `prepare_transaction/2`, and the one that carries a
-  # writer's kind to the lock step (`Arca.WriteTurn`).
+  # the driver, the option that marks a read transaction for
+  # `prepare_transaction/2`, and the one that carries a writer's kind to
+  # the lock step (`Arca.WriteTurn`).
   @quantum_ms 100
-  @pause_ms 5..25
   @read_only :arca_read_transaction
   @write_turn :arca_write_turn
   @turn_kinds [:audit, :control_plane]
@@ -174,8 +213,6 @@ defmodule Arca.Repo do
   # At most half the caller's own `timeout:` (`commit_slack_ms/1`).
   @commit_slack_ms 500
   @default_busy_timeout_ms 5_000
-  # A busy answer to a statement, in the driver's two spellings.
-  @busy ["Database busy", "database is locked"]
 
   @doc """
   Run `fun_or_multi` as a transaction that reads rows it is about to
