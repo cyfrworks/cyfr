@@ -91,6 +91,14 @@ defmodule Emissary.External.ProviderUpgradeTest do
 
   defp refute_ran, do: refute_received({:session, "open", _open, _fields})
 
+  # A press that must run nothing: no driver opens while it is answered,
+  # and then its answer.
+  defp runs_nothing(press) do
+    task = Task.async(press)
+    refute_receive {:session, "open", _open, _fields}, 1_000
+    Task.await(task, 10_000)
+  end
+
   test "an API key and a person without admin are refused, and nothing runs", %{ctx: ctx} do
     row = row!(ctx, "claude-code")
     key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:admin])}
@@ -148,11 +156,9 @@ defmodule Emissary.External.ProviderUpgradeTest do
     assert Task.await(task, 10_000) ==
              {:ok, %{name: "claude-code", before: "2.1.323", after: "2.1.337"}}
 
-    assert upgrade(ctx, "claude-code", theirs.id, theirs.epoch) ==
+    assert runs_nothing(fn -> upgrade(ctx, "claude-code", theirs.id, theirs.epoch) end) ==
              {:error,
               {:conflict, "claude-code changed since the page showed it; open Programs again."}}
-
-    refute_ran()
   end
 
   test "another athanor's row alone is not found, and nothing runs", %{ctx: ctx} do
@@ -177,10 +183,8 @@ defmodule Emissary.External.ProviderUpgradeTest do
         set: [epoch: shown + 1]
       )
 
-    assert upgrade(ctx, row.name, row.id, shown) ==
+    assert runs_nothing(fn -> upgrade(ctx, row.name, row.id, shown) end) ==
              {:error,
               {:conflict, "claude-code changed since the page showed it; open Programs again."}}
-
-    refute_ran()
   end
 end
