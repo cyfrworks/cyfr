@@ -127,12 +127,13 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :security_generation, :bigint,
         null: false,
-        default: 1,
-        check: athanor_generation
+        default: 1
 
       add :created_at, :utc_datetime_usec, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
+
+    check(:athanors, athanor_generation)
 
     # One athanor per slug and one per person. Default index names on
     # purpose: SQLite reports a violation by column, and ecto_sqlite3
@@ -154,7 +155,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # Tri-state on purpose: true when the provider proved the address,
       # false when it said the opposite, NULL when it said nothing.
       add :email_verified, :boolean
-      add :admission, :string, null: false, check: user_admission
+      add :admission, :string, null: false
       add :display_name, :string
       # The cyfr.run publisher namespace, once linked. Not identity.
       add :namespace, :string
@@ -170,12 +171,14 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :security_generation, :bigint,
         null: false,
-        default: 1,
-        check: user_generation
+        default: 1
 
       add :created_at, :utc_datetime_usec, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
+
+    check(:users, user_admission)
+    check(:users, user_generation)
 
     create index(:users, [:email])
     create index(:users, [:status])
@@ -190,7 +193,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # identifier, never read to decide who is admitted.
     create table(:server_allowlist, primary_key: false) do
       add :id, :string, primary_key: true, null: false
-      add :kind, :string, null: false, check: allowlist_kind
+      add :kind, :string, null: false
       add :value, :string, null: false
       add :effect, :string, null: false, default: "allow"
       add :status, :string, null: false, default: "allowed"
@@ -201,6 +204,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :created_at, :utc_datetime_usec, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
+
+    check(:server_allowlist, allowlist_kind)
 
     create unique_index(:server_allowlist, [:kind, :value])
     create index(:server_allowlist, [:status])
@@ -232,16 +237,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :code_hash, :string, null: false
       add :issued_by, :string, null: false
 
-      add :issuer_generation, :bigint,
-        null: false,
-        check: invitation_generation
+      add :issuer_generation, :bigint, null: false
 
       add :thread_id, :string
       add :name, :text
       add :expires_at, :utc_datetime_usec, null: false
-      add :redeemed_by, :string, check: Enum.at(invitation_ends, 0)
+      add :redeemed_by, :string
       add :redeemed_at, :utc_datetime_usec
-      add :revoked_at, :utc_datetime_usec, check: Enum.at(invitation_ends, 1)
+      add :revoked_at, :utc_datetime_usec
       # A private invitation's bound installation: the tunnel public key of
       # the invited person's application, 32 bytes, from birth. While the
       # invitation is redeemable the key is on the device list, and
@@ -250,6 +253,10 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:invitations, invitation_generation)
+    check(:invitations, Enum.at(invitation_ends, 0))
+    check(:invitations, Enum.at(invitation_ends, 1))
 
     create unique_index(:invitations, [:code_hash])
     create index(:invitations, [:issued_by])
@@ -436,15 +443,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :version, :string, null: false
       add :version_digest, :string, null: false
 
-      add :grant_revision, :bigint,
-        null: false,
-        check: revision_counted
+      add :grant_revision, :bigint, null: false
 
       add :frame_id, :string, null: false
       add :source_kind, :string, null: false
       add :source_id, :string, null: false
-      add :state, :string, null: false, default: "active", check: state_known
-      add :purpose, :text, null: false, default: "live", check: purpose_known
+      add :state, :string, null: false, default: "active"
+      add :purpose, :text, null: false, default: "live"
       add :deadline, :utc_datetime_usec, null: false
       # The thread the frame draws, a thread's id or `daily`; null for a
       # frame of no thread. Read back from the row at every renewal and
@@ -453,6 +458,10 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:frame_credentials, revision_counted)
+    check(:frame_credentials, state_known)
+    check(:frame_credentials, purpose_known)
 
     # A frame id names one open in its athanor.
     create unique_index(:frame_credentials, [:athanor_id, :frame_id])
@@ -516,19 +525,18 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
       add :user_id, :string, null: false
-      add :source_kind, :string, null: false, check: passkey_is_key
+      add :source_kind, :string, null: false
       add :source_id, :string, null: false
       add :device_public_key, :binary
       # An install row's tunnel public key, 32 bytes, set when the row is
       # written and never changed; its hex is the row's `source_id`.
-      add :tunnel_key, :binary, check: install_is_key
+      add :tunnel_key, :binary
 
       add :standing, :string,
         null: false,
-        default: "active",
-        check: standing_known
+        default: "active"
 
-      add :holder_kind, :string, check: holder_kind_known
+      add :holder_kind, :string
       add :display_name, :string
       # The account key the client is (`kid`) and the head it was admitted
       # under (`head`), both set or both null.
@@ -537,6 +545,11 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:paired_clients, passkey_is_key)
+    check(:paired_clients, install_is_key)
+    check(:paired_clients, standing_known)
+    check(:paired_clients, holder_kind_known)
 
     # A credential is one client in its athanor. An installation is held
     # by its key alone (below): a revoked install row, one allowed again,
@@ -663,8 +676,7 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :state, :string,
         null: false,
-        default: "active",
-        check: Enum.at(certificate_checks, 0)
+        default: "active"
 
       add :revoked_at, :utc_datetime_usec
       # The install row the certificate was issued or renewed through, or
@@ -674,6 +686,8 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:device_certificates, Enum.at(certificate_checks, 0))
 
     create unique_index(:device_certificates, [:digest])
     create index(:device_certificates, [:athanor_id, :paired_client_id])
@@ -717,14 +731,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :opener, :string, null: false
       add :asker, :text, null: false
       add :kid, :string
-      add :head, :string, check: Enum.at(confirmation_checks, 2)
+      add :head, :string
 
       add :state, :string,
         null: false,
-        default: "pending",
-        check: Enum.at(confirmation_checks, 0)
+        default: "pending"
 
-      add :proof, :string, check: Enum.at(confirmation_checks, 1)
+      add :proof, :string
       add :confirmed_client_id, :string
       add :opened_at, :utc_datetime_usec, null: false
       add :expires_at, :utc_datetime_usec, null: false
@@ -733,6 +746,10 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:pending_confirmations, Enum.at(confirmation_checks, 2))
+    check(:pending_confirmations, Enum.at(confirmation_checks, 0))
+    check(:pending_confirmations, Enum.at(confirmation_checks, 1))
 
     create index(:pending_confirmations, [:athanor_id, :user_id, :state])
 
@@ -743,10 +760,13 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:pending_confirmations, [:kid], where: "kid IS NOT NULL")
   end
 
-  # A closed vocabulary as a check, taken inside CREATE TABLE (`check:` on
-  # the column).
+  # A closed vocabulary as a check.
   defp known(name, column, values),
     do: %{name: name, expr: "#{column} IN (#{Enum.map_join(values, ", ", &"'#{&1}'")})"}
+
+  # A named check on a table just created, while it holds no row.
+  defp check(table, %{name: name, expr: expr}),
+    do: create(constraint(table, name, check: expr))
 
   # ==========================================================================
   # Server-wide facts
@@ -1018,15 +1038,17 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :athanor_id, :string, null: false
       # The seeded root (`Arca.Storage.overlay_roots/0`).
       add :root, :string, null: false
-      add :epoch, :bigint, null: false, check: epoch_positive
+      add :epoch, :bigint, null: false
 
       # The epoch up to which the projection reflects every change of the
       # root.
       add :acknowledged_epoch, :bigint,
         null: false,
-        default: 0,
-        check: acknowledged_epoch_counted
+        default: 0
     end
+
+    check(:storage_projection_roots, epoch_positive)
+    check(:storage_projection_roots, acknowledged_epoch_counted)
 
     create unique_index(:storage_projection_roots, [:athanor_id, :root])
 
@@ -1095,13 +1117,15 @@ defmodule Arca.Repo.Migrations.Baseline do
     create table(:fenced_documents, primary_key: false) do
       add :athanor_id, :string, primary_key: true, null: false
       add :key, :string, primary_key: true, null: false
-      add :revision, :bigint, null: false, check: revision_counted
+      add :revision, :bigint, null: false
       # The `storage_staging` key of the bytes this revision names.
       add :blob_key, :string, null: false
       add :digest, :string, null: false
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:fenced_documents, revision_counted)
 
     # The athanor's revision floor: the highest revision a removed
     # document of the athanor held. A create takes its revision one above
@@ -1194,13 +1218,12 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :status, :string,
         null: false,
-        default: "running",
-        check: execution_status
+        default: "running"
 
       add :error_message, :text
       # The class of the refusal the error is (`Prima.Refusal`), kept with
       # its sentence so a reader learns its cause without the sentence.
-      add :error_class, :string, check: execution_error_class
+      add :error_class, :string
       add :request_id, :string
       add :input, :text
       add :output, :text
@@ -1251,6 +1274,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       # end no runner reported.
       add :uncertain_posts, :text
     end
+
+    check(:executions, execution_status)
+    check(:executions, execution_error_class)
 
     create unique_index(:executions, [:id, :athanor_id])
     # One child per key under a parent: two identical admissions race here,
@@ -1306,9 +1332,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :attempt, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
 
-      add :athanor_generation, :bigint,
-        null: false,
-        check: attempt_generation
+      add :athanor_generation, :bigint, null: false
 
       add :execution_id,
           references(:executions,
@@ -1331,12 +1355,17 @@ defmodule Arca.Repo.Migrations.Baseline do
       # always null for a turn root.
       add :claimed_by, :string
       add :lease_until, :utc_datetime_usec, null: false
-      add :state, :string, null: false, check: attempt_state
-      add :outcome, :string, check: attempt_outcome
+      add :state, :string, null: false
+      add :outcome, :string
       add :started_at, :utc_datetime_usec, null: false
       add :ended_at, :utc_datetime_usec
-      add :ended_by, :string, check: attempt_ended_by
+      add :ended_by, :string
     end
+
+    check(:execution_attempts, attempt_generation)
+    check(:execution_attempts, attempt_state)
+    check(:execution_attempts, attempt_outcome)
+    check(:execution_attempts, attempt_ended_by)
 
     create unique_index(:execution_attempts, [:execution_id, :fence])
     create index(:execution_attempts, [:athanor_id, :state, :lease_until])
@@ -1570,7 +1599,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # first state: what a waiting question is shown and sorted since.
       add :opened_at, :utc_datetime_usec, null: false
       add :deadline, :utc_datetime_usec, null: false
-      add :state, :string, null: false, check: question_state
+      add :state, :string, null: false
       add :none_reason, :string
       # Who decided it: a person's id, or the standing answer that did, by
       # its id as text with no foreign key, so removing it keeps the record.
@@ -1578,6 +1607,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :standing_answer_id, :string
       add :decided_at, :utc_datetime_usec
     end
+
+    check(:questions, question_state)
 
     create unique_index(:questions, [:athanor_id, :attempt_id, :ask_no])
     create index(:questions, [:athanor_id, :user_id, :state])
@@ -1597,12 +1628,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :action, :string, null: false
       add :declaration_digest, :string, null: false
       add :caller, :text, null: false
-      add :effect, :string, null: false, check: answer_effect
+      add :effect, :string, null: false
       # Null for an answer that stands always.
       add :until, :utc_datetime_usec
       add :answered_at, :utc_datetime_usec, null: false
       add :question_ref, :string
     end
+
+    check(:question_answers, answer_effect)
 
     create unique_index(
              :question_answers,
@@ -1721,10 +1754,12 @@ defmodule Arca.Repo.Migrations.Baseline do
     create table(:retention_settings, primary_key: false) do
       add :athanor_id, :string, primary_key: true, null: false
       add :settings, :text, null: false
-      add :revision, :bigint, null: false, check: revision_positive
+      add :revision, :bigint, null: false
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:retention_settings, revision_positive)
   end
 
   # ==========================================================================
@@ -1802,13 +1837,15 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :oauth_scopes, :text
       add :destination, :text, null: false
       add :attach_only, :boolean, null: false, default: true
-      add :status, :string, null: false, default: "active", check: vault_status
+      add :status, :string, null: false, default: "active"
       add :payload_rev, :integer, null: false, default: 0
       add :sealed_payload, :binary
       add :last_used_at, :utc_datetime_usec
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:vault_entries, vault_status)
 
     create unique_index(:vault_entries, [:athanor_id, :id])
 
@@ -1852,15 +1889,19 @@ defmodule Arca.Repo.Migrations.Baseline do
           references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id]),
           null: false
 
-      add :audience, :string, null: false, check: share_audience
-      add :thread_id, :string, check: share_thread
+      add :audience, :string, null: false
+      add :thread_id, :string
       add :person_daily, :integer
       add :total_daily, :integer
-      add :status, :string, null: false, default: "active", check: share_status
+      add :status, :string, null: false, default: "active"
       add :created_by, :string, null: false
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:shares, share_audience)
+    check(:shares, share_thread)
+    check(:shares, share_status)
 
     create unique_index(:shares, [:athanor_id, :id])
 
@@ -1900,12 +1941,15 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :source_ref, :string, null: false
       add :kind, :string, null: false, default: "owner"
       add :label, :string, null: false, default: "default"
-      add :status, :string, null: false, default: "active", check: profile_status
-      add :revoked_by, :string, check: profile_revoked_by
+      add :status, :string, null: false, default: "active"
+      add :revoked_by, :string
       add :head_consent_id, :string
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:profiles, profile_status)
+    check(:profiles, profile_revoked_by)
 
     create unique_index(:profiles, [:athanor_id, :id])
 
@@ -1957,8 +2001,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :binding_key, :text, null: false
 
       add :vault_entry_id,
-          references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id]),
-          check: ref_names_one
+          references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id])
 
       add :share_id, :string
       add :via_label, :string
@@ -1966,12 +2009,14 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :lifetime_kind, :string,
         null: false,
-        default: "standing",
-        check: ref_lifetime
+        default: "standing"
 
       add :expires_at, :utc_datetime_usec
       add :consumed_by_root, :string
     end
+
+    check(:consent_vault_refs, ref_names_one)
+    check(:consent_vault_refs, ref_lifetime)
 
     create unique_index(:consent_vault_refs, [:consent_id, :binding_key])
     create index(:consent_vault_refs, [:vault_entry_id, :athanor_id])
@@ -2049,13 +2094,14 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :status, :string,
         null: false,
-        default: "offered",
-        check: offer_status
+        default: "offered"
 
       add :expires_at, :utc_datetime_usec, null: false
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:file_offers, offer_status)
 
     create unique_index(:file_offers, [:offer_id, :filename])
     create index(:file_offers, [:athanor_id, :sender_user_id, :status])
@@ -2076,10 +2122,9 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :status, :string,
         null: false,
-        default: "received",
-        check: receipt_status
+        default: "received"
 
-      add :attempt_path, :text, check: attempt_state
+      add :attempt_path, :text
       add :attempt_state, :string
       add :issued_paths, :text, null: false, default: "[]"
       add :ever_issued, :boolean, null: false, default: false
@@ -2088,6 +2133,9 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:file_receipts, receipt_status)
+    check(:file_receipts, attempt_state)
 
     create unique_index(:file_receipts, [:athanor_id, :offer_id, :filename])
     create index(:file_receipts, [:athanor_id, :status])
@@ -2116,12 +2164,12 @@ defmodule Arca.Repo.Migrations.Baseline do
     create table(:mcp_servers, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :name, :string, null: false
-      add :transport, :string, null: false, check: transport_check
+      add :transport, :string, null: false
       # A program's mark: `mcp`, spoken to in MCP, or `driven`.
       add :mark, :string
       # A program's home: `scratch` is scrubbed at retirement, `kept` is the
       # row's own folder, named by its id, under a uid of its own.
-      add :home, :string, null: false, default: "scratch", check: home_known
+      add :home, :string, null: false, default: "scratch"
       # A kept home's size cap.
       add :home_max_bytes, :bigint
       # A program's network list (JSON).
@@ -2140,6 +2188,9 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:mcp_servers, transport_check)
+    check(:mcp_servers, home_known)
 
     create unique_index(:mcp_servers, [:athanor_id, :name])
 
@@ -2263,7 +2314,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # replaces a later one (`Arca.CronSchedule.accept_feed_result/5`).
     create table(:cron_schedules, primary_key: false) do
       add :id, :string, primary_key: true, null: false
-      add :kind, :string, null: false, default: "schedule", check: kind_spec
+      add :kind, :string, null: false, default: "schedule"
       # Attribution: who created the schedule. The athanor owns it.
       add :user_id, :string, null: false
       # The agent whose turn made it (`Opus.Schedules.Provider`), none for
@@ -2291,23 +2342,21 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The pinned version a fire runs, resolved when the row is written.
       add :resolved_reference, :string, null: false
       add :athanor_id, :string, null: false
-      add :profile_id, :string, check: profile_bound
+      add :profile_id, :string
       # forbid | allow: whether a due occurrence may be claimed while another
       # of the same schedule is still open.
       add :concurrency, :string, null: false, default: "forbid"
 
       add :missed_runs, :string,
         null: false,
-        default: "skip",
-        check: missed_runs_known
+        default: "skip"
 
-      add :catch_up_limit, :integer, check: catch_up_limit_declared
+      add :catch_up_limit, :integer
       add :catch_up_until, :utc_datetime_usec
 
       add :catch_up_left, :integer,
         null: false,
-        default: 0,
-        check: catch_up_episode
+        default: 0
 
       add :feed_spec, :text
       add :feed_fire_seq, :integer, null: false, default: 0
@@ -2317,6 +2366,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :created_at, :utc_datetime_usec, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
+
+    check(:cron_schedules, kind_spec)
+    check(:cron_schedules, profile_bound)
+    check(:cron_schedules, missed_runs_known)
+    check(:cron_schedules, catch_up_limit_declared)
+    check(:cron_schedules, catch_up_episode)
 
     create unique_index(:cron_schedules, [:id, :athanor_id])
     create index(:cron_schedules, [:status])
@@ -2348,7 +2403,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # Claimed as a one-time schedule's one fire: its end removes the
       # schedule, while the schedule still awaits nothing else.
       add :once, :boolean, null: false, default: false
-      add :state, :string, null: false, check: occurrence_state
+      add :state, :string, null: false
       add :execution_id, :string
       add :attempts, :integer, null: false, default: 0
       add :claimed_by, :string
@@ -2359,6 +2414,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       # record copies it, so delivery never re-reads the note.
       add :note_revision_read, :integer
     end
+
+    check(:schedule_occurrences, occurrence_state)
 
     create unique_index(:schedule_occurrences, [:schedule_id, :scheduled_for])
     create index(:schedule_occurrences, [:athanor_id, :state])
@@ -2405,9 +2462,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :source_id, :string, primary_key: true, null: false
       add :source_revision, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
-      add :outcome, :string, null: false, check: receipt_outcome
+      add :outcome, :string, null: false
       add :inserted_at, :utc_datetime_usec, null: false
     end
+
+    check(:consumer_receipts, receipt_outcome)
 
     create index(:consumer_receipts, [:athanor_id, :inserted_at])
 
@@ -2486,20 +2545,20 @@ defmodule Arca.Repo.Migrations.Baseline do
       # `daily` is the person's thread of one day, `workspace` one Aqua
       # opens for a piece of work, and `crew` a child thread a crew member
       # works in, under the room thread `parent_id` names.
-      add :kind, :string, null: false, check: thread_kind
+      add :kind, :string, null: false
       # A plain string, like `active_turn_id`: this table references nothing.
       # `Arca.ThreadStorage` names a room of the same athanor only.
-      add :parent_id, :string, check: thread_whole
+      add :parent_id, :string
       # A daily thread's date, in its person's own time zone.
       add :day, :date
       # A workspace thread's: the daily thread's post that asked for it, a
       # plain string from which nothing cascades, and how its work stands.
       add :opened_from, :string
-      add :workspace_state, :string, check: workspace_state
+      add :workspace_state, :string
       # How its work last ended since it last took new work (Aqua's report,
       # the person's stop, the server's error): what it becomes once
       # nothing it accepted remains to run.
-      add :workspace_outcome, :string, check: workspace_outcome
+      add :workspace_outcome, :string
       # When it last came to wait on its person (needs you or error), or the
       # person last acted on it while it still waited, by the database's
       # clock and later than the one before it: the wait its reminders
@@ -2519,7 +2578,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :tags, {:array, :string}
       # `seq` of the last message the person has seen: one mark per thread,
       # since an athanor is one person's, moved forward only.
-      add :read_seq, :integer, null: false, default: 0, check: read_mark
+      add :read_seq, :integer, null: false, default: 0
       # The brain's own session for the thread, opaque.
       add :brain_session, :text
       # Raised each time the session is forgotten (its program home reset or
@@ -2554,6 +2613,12 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
+
+    check(:threads, thread_kind)
+    check(:threads, thread_whole)
+    check(:threads, workspace_state)
+    check(:threads, workspace_outcome)
+    check(:threads, read_mark)
 
     create unique_index(:threads, [:id, :athanor_id])
 
@@ -2618,7 +2683,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The request a reply answers.
       add :reply_to, :string
       # A reply's outcome.
-      add :outcome, :string, check: message_outcome
+      add :outcome, :string
       # The workspace thread a daily thread's pointer, report or reminder
       # names, with which it is deleted. A plain string, from which nothing
       # cascades.
@@ -2633,6 +2698,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :card_rev, :integer
       add :inserted_at, :utc_datetime_usec, null: false
     end
+
+    check(:messages, message_outcome)
 
     create unique_index(:messages, [:thread_id, :seq])
     create unique_index(:messages, [:thread_id, :client_id], where: "client_id IS NOT NULL")
@@ -2696,7 +2763,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # thread and the request.
       add :asking_thread_id, :string
       add :request_id, :string
-      add :status, :string, null: false, check: turn_status
+      add :status, :string, null: false
       add :error, :text
       add :accepted_at, :utc_datetime_usec, null: false
       add :ended_at, :utc_datetime_usec
@@ -2743,6 +2810,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       # restart.
       add :read_threads, :text, null: false, default: "[]"
     end
+
+    check(:turns, turn_status)
 
     create unique_index(:turns, [:id, :athanor_id])
     create index(:turns, [:athanor_id, :thread_id, :accepted_at])
@@ -2831,10 +2900,10 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create table(:shared_threads, primary_key: false) do
       add :id, :string, primary_key: true, null: false
-      add :kind, :string, null: false, check: kind
+      add :kind, :string, null: false
       add :pair_of, :string
-      add :title, :text, check: whole
-      add :status, :string, null: false, default: "active", check: status
+      add :title, :text
+      add :status, :string, null: false, default: "active"
       # Attribution: the person who made it. Its people hold it alike.
       add :created_by, :string, null: false
       add :created_at, :utc_datetime_usec, null: false
@@ -2843,9 +2912,13 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :security_generation, :bigint,
         null: false,
-        default: 1,
-        check: generation
+        default: 1
     end
+
+    check(:shared_threads, kind)
+    check(:shared_threads, whole)
+    check(:shared_threads, status)
+    check(:shared_threads, generation)
 
     # One active pair of two people: of two callers making it at once, one
     # writes it and the other finds it. An archived pair frees the name.
@@ -2871,20 +2944,23 @@ defmodule Arca.Repo.Migrations.Baseline do
           references(:shared_threads, type: :string, on_delete: :delete_all),
           null: false
 
-      add :user_id, :string, check: seat_whole
+      add :user_id, :string
       add :person_identifier, :string
 
       add :status, :string,
         null: false,
-        default: "active",
-        check: member_status
+        default: "active"
 
       add :added_by, :string, null: false
       add :created_at, :utc_datetime_usec, null: false
       # The person's read mark: the `seq` of the thread's newest message
       # they have had open, 0 before any.
-      add :read_seq, :integer, null: false, default: 0, check: read_counted
+      add :read_seq, :integer, null: false, default: 0
     end
+
+    check(:shared_thread_members, seat_whole)
+    check(:shared_thread_members, member_status)
+    check(:shared_thread_members, read_counted)
 
     # One seat per person per thread, and one invitation per identifier per
     # thread.
@@ -2956,12 +3032,11 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :kind, :string,
         primary_key: true,
-        null: false,
-        check: counter_kind
+        null: false
 
       add :subject, :string, primary_key: true, null: false
       add :rev, :bigint, null: false
-      add :shown, :string, null: false, check: counter_shown
+      add :shown, :string, null: false
       add :name, :string
       add :bytes, :bigint, null: false
       add :mib_ms, :bigint, null: false
@@ -2971,6 +3046,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :machine, :bigint, null: false
       add :either, :bigint, null: false
     end
+
+    check(:memory_counters, counter_kind)
+    check(:memory_counters, counter_shown)
 
     create index(:memory_counters, [:day])
     create index(:memory_counters, [:endpoint, :boot])
