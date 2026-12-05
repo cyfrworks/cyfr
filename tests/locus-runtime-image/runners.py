@@ -306,8 +306,9 @@ SERVICE_BOUND = MEMORY["answering"]
 GO_HEAP_GROWTH = 2
 # The service-bound case's measured slack, 15 MiB, from GitHub's runners
 # (amd64, the step's only machine). With the count working, its growth read
-# 25.5 to 57.4 MB in 412 readings (the Test runs of 2026-12-01 to 12-04;
-# median 32.8, p99 50.6, the highest on main's push run 46806452970). With
+# 25.5 to 57.4 MB in 323 runs of the step (the Test runs of 2026-12-01 to
+# 12-04; median 32.8, p99 50.6, the highest on main's push run 46806452970;
+# a rerun's listing carries a finished job forward, counted once here). With
 # the count admitting everything, it read 76.0 to 88.8 MB in 7 runs of the
 # step (run 47449593932, 2026-12-05). The line, 66.7 MB, stands 9.3 MB above
 # the first's highest and 9.2 MB below the second's lowest. The readings are
@@ -338,8 +339,9 @@ def service_allowance():
 
     The red side rests on Go's default collector: with the count admitting everything about 36 MB is live, below the
     line, and the case fails because the heap may double it, so a memory limit or a lower GOGC set in the service
-    needs this case measured again. Both sides are measured on GitHub's runners, where the working count grows more
-    than on a developer's host (27 to 37 MB in 41 rounds on one), so a reading taken locally does not place the line.
+    needs this case measured again. Both sides are measured on GitHub's runners, where the working count reaches
+    higher peaks than on a developer's host (27 to 37 MB in 41 rounds on one), so a reading taken locally does not
+    place the line.
     """
     held = SERVICE_BOUND + MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"]
     return GO_HEAP_GROWTH * held + SERVICE_BOUND + SERVICE_SLACK
