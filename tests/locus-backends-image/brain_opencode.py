@@ -220,7 +220,7 @@ def main():
         started = d.expect("started", "a fresh start answers started")
         expect(started.get("version") == "2.4.1", "the start names the version the program names", json.dumps(started))
         first = started["session"]
-        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "account": "signed_in"}
+        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "version": "2.4.1", "account": "signed_in"}
                and SESSION.match(first), "a new session of OpenCode's own id, holding nothing, signed in", started)
         turn = fresh_turn(d, WORK, "stp_post_1", "say hello")
         expect(turn[0] == {"t": "accepted", "id": "stp_post_1"}, "the post is accepted first", turn[0])
@@ -314,7 +314,7 @@ def main():
         d.send({"t": "start", "gen": 5, "session": first, "config": {"model": "probe/plain"}, "system": SYSTEM,
                 "tools": [FILES], "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "account": "signed_in"},
+        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "2.4.1", "account": "signed_in"},
                "the resumed session is the same, and held names none", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
         expect(said and f"session {first}, opened by resume, model probe/plain, effort default, mode build, tools tools.{RELAY}.files, "

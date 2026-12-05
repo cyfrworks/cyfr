@@ -128,7 +128,7 @@ func (c *Conn) Runs(p Program, command []string, home string) []string {
 // the program where its installer leaves it: its word as written, or as
 // the shell reads a word in the row's folder.
 func (p *Program) manages(word, home string) bool {
-	return word == p.Word || HomeWord(word, home) == HomeWord(p.Word, home)
+	return HomeWord(word, home) == HomeWord(p.Word, home)
 }
 
 // Version is the program's version as the driver read it, or "" when it
@@ -141,17 +141,14 @@ type checked struct {
 	words string
 }
 
-// check reads the program's version once, before the driver first runs
-// it, and holds it to the floor: nil when it is at or past the floor, or
-// when the program could not be started, whose start then ends as the
-// driver's own start of it says.
-func (c *Conn) check() *checked {
-	if c.program == nil || c.checkedOnce {
-		return c.refusal
-	}
-	c.checkedOnce = true
+// check reads the program's version, once, before the driver first runs
+// it, apart from the loop (aside), and holds it to the floor: its refusal
+// stays nil when the version is at or past the floor, or when the program
+// could not be started, whose start then ends as the driver's own start of
+// it says.
+func (c *Conn) check(cancel <-chan struct{}) {
 	p := c.program
-	version, started := c.readVersion(nil)
+	version, started := c.readVersion(cancel)
 	switch {
 	case !started:
 	case version == "":
@@ -161,7 +158,6 @@ func (c *Conn) check() *checked {
 	default:
 		c.version = version
 	}
-	return c.refusal
 }
 
 // readVersion runs the row's command with the program's version words and
@@ -174,7 +170,7 @@ func (c *Conn) readVersion(cancel <-chan struct{}) (string, bool) {
 	}
 	cmd := exec.Command(path, argv[1:]...)
 	cmd.Args = argv
-	out, _, err := runBounded(cmd, versionWait, cancel)
+	out, _, err := runBounded(cmd, c.versionWait(), cancel)
 	if err != nil {
 		return "", false
 	}
@@ -258,20 +254,56 @@ func lastWords(output []byte, room int) string {
 	return text[cut:]
 }
 
-// updating is an update the driver runs: its answer, once it has one, and
-// the channel whose close kills its updater.
-type updating struct {
-	answer chan *Event
-	cancel chan struct{}
+// aside is what the driver runs of its program apart from the loop, the
+// version read or the updater, while the loop goes on reading the wire:
+// `ended` closes once it has ended, the close of `cancel` kills its
+// process group, and `then` is what the loop does after, told whether it
+// was stopped.
+type aside struct {
+	ended, cancel chan struct{}
+	then          func(stopped bool) error
+}
+
+// runAside runs `work` apart from the loop (aside). The loop takes no other
+// command until it has ended, and stopAside ends it.
+func (c *Conn) runAside(work func(cancel <-chan struct{}), then func(stopped bool) error) {
+	a := &aside{ended: make(chan struct{}), cancel: make(chan struct{}), then: then}
+	c.aside = a
+	go func() {
+		work(a.cancel)
+		close(a.ended)
+	}()
+}
+
+// asideEnded hands the loop what follows the aside that has ended.
+func (c *Conn) asideEnded() error {
+	a := c.aside
+	c.aside = nil
+	return a.then(false)
+}
+
+// stopAside kills the aside's process group, when one runs, and waits for
+// its end: the driver's input ended, a TERM or a hangup came, or the driver
+// ends. An update is still answered, refused, as the driver's last line; a
+// command that waited on the version read is not.
+func (c *Conn) stopAside() {
+	a := c.aside
+	if a == nil {
+		return
+	}
+	c.aside = nil
+	close(a.cancel)
+	<-a.ended
+	_ = a.then(true)
 }
 
 // startUpdate answers `update` (the wire's comment): it runs the program's
-// own updater, apart from the loop, which goes on reading the wire, so the
-// updater is killed when the driver's input ends or it is stopped.
+// own updater aside, so the updater is killed when the driver's input ends
+// or it is stopped.
 func (c *Conn) startUpdate(id string) {
-	u := &updating{answer: make(chan *Event, 1), cancel: make(chan struct{})}
-	c.updating = u
-	go func() { u.answer <- c.update(id, u.cancel) }()
+	var answer *Event
+	c.runAside(func(cancel <-chan struct{}) { answer = c.update(id, cancel) },
+		func(bool) error { return c.Emit(answer) })
 }
 
 func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
@@ -322,15 +354,11 @@ func (c *Conn) updateWait() time.Duration {
 	return updateWait
 }
 
-// stopUpdate kills a running update's updater and writes its answer, the
-// driver's last.
-func (c *Conn) stopUpdate() {
-	if c.updating == nil {
-		return
+func (c *Conn) versionWait() time.Duration {
+	if c.VersionWait > 0 {
+		return c.VersionWait
 	}
-	close(c.updating.cancel)
-	_ = c.Emit(<-c.updating.answer)
-	c.updating = nil
+	return versionWait
 }
 
 // install runs the program's vendor's installer on the terminal, in front

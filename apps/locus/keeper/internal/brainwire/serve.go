@@ -107,8 +107,9 @@ type Conn struct {
 	ErrOut io.Writer
 	// Boot is this driver process's, fresh for each.
 	Boot string
-	// UpdateWait bounds the program's updater, updateWait when zero.
-	UpdateWait time.Duration
+	// UpdateWait bounds the program's updater, updateWait when zero, and
+	// VersionWait its naming of its version, versionWait when zero.
+	UpdateWait, VersionWait time.Duration
 
 	// The program the row's command runs (Runs), and what the driver read
 	// of it: none for a driver bound to no program, which reads nothing.
@@ -119,7 +120,7 @@ type Conn struct {
 	checkedOnce bool
 	version     string
 	refusal     *checked
-	updating    *updating
+	aside       *aside
 }
 
 // NewConn writes the wire's events to out, for the driver `name`.
@@ -221,22 +222,21 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		if p := d.Process(); p != nil {
 			lines, exited = p.Lines, p.Done
 		}
-		var updated chan *Event
-		if c.updating != nil {
-			updated = c.updating.answer
+		var asideEnded chan struct{}
+		if c.aside != nil {
+			asideEnded = c.aside.ended
 		}
 		var err error
 		select {
 		case line, ok := <-commands:
 			if !ok {
-				c.stopUpdate()
+				c.stopAside()
 				d.Close()
 				return 0
 			}
 			err = c.command(d, line)
-		case answer := <-updated:
-			c.updating = nil
-			err = c.Emit(answer)
+		case <-asideEnded:
+			err = c.asideEnded()
 		case line := <-lines:
 			err = d.Line(line)
 		case <-exited:
@@ -246,7 +246,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		case handed := <-d.Inbox():
 			err = handed()
 		case <-stop:
-			c.stopUpdate()
+			c.stopAside()
 			d.Close()
 			return 0
 		}
@@ -259,7 +259,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 			// The holder reads the end's Why before the process ends, and
 			// before its harness is closed, however long that takes; an
 			// output that no longer takes it ends the driver the same.
-			c.stopUpdate()
+			c.stopAside()
 			_ = c.Emit(NewEvent("ending").Set("why", end.why.code))
 			d.Close()
 			return end.status
@@ -303,14 +303,31 @@ func (c *Conn) command(d Driver, line []byte) error {
 	if err != nil {
 		return Fail(2, WhyBroken, fmt.Sprintf("a command the wire does not read (%v)", err))
 	}
-	if c.updating != nil {
-		return Fail(2, WhyBroken, "a command before the update was answered")
+	if c.aside != nil {
+		return Fail(2, WhyBroken, "a command before the last was answered")
 	}
 	if t == "update" {
 		c.startUpdate(Str(members, "id"))
 		return nil
 	}
-	if refusal := c.check(); refusal != nil {
+	if c.program != nil && !c.checkedOnce {
+		c.checkedOnce = true
+		c.runAside(c.check, func(stopped bool) error {
+			if stopped {
+				return nil
+			}
+			return c.checked(d, t, members)
+		})
+		return nil
+	}
+	return c.checked(d, t, members)
+}
+
+// checked hands the driver a command once the program's version has been
+// held to its floor: a version below it, or none read, ends a start and
+// refuses any other command with the floor's words.
+func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) error {
+	if refusal := c.refusal; refusal != nil {
 		if t == "start" {
 			return Fail(1, refusal.why, refusal.words)
 		}

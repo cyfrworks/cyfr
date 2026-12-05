@@ -185,6 +185,12 @@ func (s *wireSession) until(t string) []map[string]any {
 func (s *wireSession) end() int {
 	s.t.Helper()
 	_ = s.in.Close()
+	return s.exit()
+}
+
+// exit is the driver's status once it has ended by itself.
+func (s *wireSession) exit() int {
+	s.t.Helper()
 	select {
 	case status := <-s.done:
 		return status

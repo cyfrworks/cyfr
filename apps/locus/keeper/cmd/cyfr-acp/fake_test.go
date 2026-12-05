@@ -82,8 +82,9 @@ import (
 // -32000; FAKE_NEW_FAIL answers session/new -32603 in words naming a
 // sign-in; FAKE_RESUME_OTHER answers a resume -32603 in other words;
 // FAKE_RESUME_MISSING answers a resume as of a missing session even where
-// it has one; FAKE_LOAD_OTHER answers a load -32603; FAKE_VERSION,
-// FAKE_NO_RESUME and FAKE_NO_LOAD change initialize's answer, and
+// it has one; FAKE_LOAD_OTHER answers a load -32603; FAKE_VERSION is the
+// version it names to `--version`; FAKE_NO_RESUME and FAKE_NO_LOAD change
+// initialize's answer, and
 // FAKE_NO_APPEND drops its systemPrompt place; FAKE_MODE is the session's
 // mode; FAKE_NO_LIST never lists; FAKE_STEER_FAIL answers a second prompt
 // -32603 at once, and FAKE_CONFIRM_LATE confirms a steer only after the

@@ -484,3 +484,86 @@ func TestAProgramWordInTheRowsFolderIsUpdatedAsTheShellHandsItOn(t *testing.T) {
 		t.Fatalf("a row whose shell read its `~/` is managed: %v", got)
 	}
 }
+
+// hangingOnItsVersion is a stand-in program that never names its version:
+// it starts a child of its own, writes the child's pid to its home's
+// `child`, and waits.
+const hangingOnItsVersion = `#!/bin/sh
+sleep 1000 & echo $! > "$HOME/child"; wait
+`
+
+func putHanging(t *testing.T, home string) {
+	t.Helper()
+	path := filepath.Join(home, ".local", "bin", "standin")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(hangingOnItsVersion), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A program that hangs on its version words is ended at the version read's
+// bound, its process group with it, and its start is unsupported.
+func TestAProgramHangingOnItsVersionIsEndedAtTheBoundAndUnsupported(t *testing.T) {
+	home := scratchHome(t)
+	putHanging(t, home)
+	status, got, _ := served(t, program("standin", "", "", [3]int{1, 0, 0}), []string{"standin"}, home,
+		`{"t":"start","gen":1,"config":{}}`+"\n", func(c *Conn) { c.VersionWait = 300 * time.Millisecond })
+	if status != 1 || len(got) != 1 || got[0]["why"] != "unsupported" {
+		t.Fatalf("the start ends unsupported at the bound: %d %v", status, got)
+	}
+	if alive(t, home) {
+		t.Fatal("the version read's group was killed")
+	}
+}
+
+// The driver's input ending while the version is read ends the driver at
+// once, the version read's process group with it, and nothing is written.
+func TestADriverWhoseInputEndsWhileItReadsTheVersionEndsAtOnceAndLeavesNoProcess(t *testing.T) {
+	home := scratchHome(t)
+	putHanging(t, home)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	c := NewConn("cyfr-standin", outW, io.Discard)
+	d := &spawning{c: c, command: c.Runs(program("standin", "", "", [3]int{1, 0, 0}), []string{"standin"}, home)}
+	done := make(chan int, 1)
+	go func() {
+		done <- Serve(c, d, inR, nil)
+		_ = outW.Close()
+	}()
+	type ended struct {
+		status int
+		got    []map[string]any
+	}
+	read := make(chan ended, 1)
+	go func() {
+		status, got := readEvents(t, outR, done, nil)
+		read <- ended{status, got}
+	}()
+	if _, err := inW.Write([]byte(`{"t":"start","gen":1,"config":{}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) { // sleep-ok: a bounded poll for the stand-in's own file
+		if _, err := os.Stat(filepath.Join(home, "child")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the version read never started")
+		}
+	}
+	closed := time.Now()
+	_ = inW.Close()
+	var e ended
+	select {
+	case e = <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the driver did not end at once")
+	}
+	if took := time.Since(closed); e.status != 0 || len(e.got) != 0 || len(d.got) != 0 || took > 2*time.Second {
+		t.Fatalf("the driver ends at once, writing nothing and starting nothing: %d %v %v %v", e.status, e.got, d.got, took)
+	}
+	if alive(t, home) {
+		t.Fatal("the version read's group was killed")
+	}
+}

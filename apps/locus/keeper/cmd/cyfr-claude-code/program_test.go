@@ -49,7 +49,7 @@ func TestTheProgramIsHeldToTheDriversFloor(t *testing.T) {
 	s = startProgram(t)
 	s.expect("hello")
 	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-	if status := s.end(); status != 1 || s.why() != "outdated" || strings.Contains(s.output(), `"started"`) {
+	if status := s.exit(); status != 1 || s.why() != "outdated" || strings.Contains(s.output(), `"started"`) {
 		t.Fatalf("the start ends outdated: %d %s", status, s.output())
 	}
 }

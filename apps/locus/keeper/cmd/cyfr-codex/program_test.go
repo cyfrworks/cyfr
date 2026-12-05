@@ -7,6 +7,8 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -49,7 +51,7 @@ func TestTheProgramIsHeldToTheDriversFloor(t *testing.T) {
 	s = startProgram(t)
 	s.expect("hello")
 	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-	if status := s.end(); status != 1 || s.why() != "outdated" || strings.Contains(s.output(), `"started"`) {
+	if status := s.exit(); status != 1 || s.why() != "outdated" || strings.Contains(s.output(), `"started"`) {
 		t.Fatalf("the start ends outdated: %d %s", status, s.output())
 	}
 }
@@ -82,12 +84,65 @@ func TestAListingNamesCodexsDefault(t *testing.T) {
 	}
 }
 
-// Codex's installer, run to install and to update, never asks on a
-// terminal whether to start Codex, which the driver starts.
-func TestCodexsInstallerRunsWithoutItsQuestion(t *testing.T) {
-	for _, command := range []string{program.Install, program.Update} {
-		if !strings.Contains(command, `CODEX_NON_INTERACTIVE=1 sh -c "$sc"`) {
-			t.Fatalf("the installer runs with CODEX_NON_INTERACTIVE: %s", command)
-		}
+// codexInstallerStandIn is what a stand-in curl hands Codex's installer
+// command: an installer that records whether CODEX_NON_INTERACTIVE is set
+// in its environment, in `$HOME/<file>`, and puts a stand-in codex where
+// OpenAI's installer leaves it.
+const codexInstallerStandIn = `#!/bin/sh
+cat <<'SCRIPT'
+printf '%s\n' "${CODEX_NON_INTERACTIVE-unset}" >> "$HOME/saw"
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/codex" <<'CODEX'
+#!/bin/sh
+case "$1" in --version) echo "codex-cli 0.167.0" ;; *) printf '%s\n' "$*" > "$HOME/ran" ;; esac
+CODEX
+chmod 755 "$HOME/.local/bin/codex"
+SCRIPT
+`
+
+// codexHomeWithCurl is a row's folder whose PATH finds the stand-in curl
+// first, with CODEX_NON_INTERACTIVE set otherwise in the driver's own
+// environment, so only the command can set it.
+func codexHomeWithCurl(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_NON_INTERACTIVE", "0")
+	bin := filepath.Join(home, "stand-ins")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(codexInstallerStandIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+filepath.Join(home, ".local", "bin")+":/usr/bin:/bin")
+	return home
+}
+
+// Codex's installer, run to install on the terminal and again to update,
+// sees CODEX_NON_INTERACTIVE set, so it never asks on a terminal whether to
+// start Codex, which the driver starts.
+func TestCodexsInstallerSeesItsQuestionSwitchedOff(t *testing.T) {
+	home := codexHomeWithCurl(t)
+	_, tty := openPTY(t)
+	cmd := exec.Command(os.Args[0], "codex", "login", "--device-auth")
+	cmd.Env = append(os.Environ(), driverMainEnv+"=1")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the terminal installs codex and runs it: %v", err)
+	}
+	ran, _ := os.ReadFile(filepath.Join(home, "ran"))
+	if string(ran) != "login --device-auth\n" {
+		t.Fatalf("codex ran with the words once installed: %q", ran)
+	}
+	s := startDriverWith(t, home, []string{"codex"}, func(c *brainwire.Conn) { c.Runs(program, []string{"codex"}, home) })
+	s.expect("hello")
+	s.send(map[string]any{"t": "update", "id": "u1"})
+	if e := s.expect("updated"); e["before"] != "0.167.0" || e["after"] != "0.167.0" {
+		t.Fatalf("the update ran: %v", e)
+	}
+	saw, _ := os.ReadFile(filepath.Join(home, "saw"))
+	if string(saw) != "1\n1\n" {
+		t.Fatalf("the installer and the updater each saw CODEX_NON_INTERACTIVE=1: %q", saw)
 	}
 }
