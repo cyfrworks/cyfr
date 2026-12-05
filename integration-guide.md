@@ -250,7 +250,7 @@ so there is nowhere else to say it:
     "name": "execution",
     "arguments": {
       "action": "run",
-      "reference": "r:local.http:2.0.1",
+      "reference": "r:local.http:2.0.2",
       "function": "api#read",
       "args": {"url": "https://example.com"}
     },
@@ -499,7 +499,7 @@ async function runReagent(reference, fn, args = {}) {
 }
 
 // Call one of a reagent's functions with its arguments
-const result = await runReagent("r:local.http:2.0.1", "api#read", { url: "https://example.com" });
+const result = await runReagent("r:local.http:2.0.2", "api#read", { url: "https://example.com" });
 ```
 
 ### Node.js Backend with a Key
@@ -669,7 +669,7 @@ def cyfr_call(tool_name, arguments):
 # Run a reagent's function
 result = cyfr_call("execution", {
     "action": "run",
-    "reference": "r:local.http:2.0.1",
+    "reference": "r:local.http:2.0.2",
     "function": "api#read",
     "args": {"url": "https://example.com"},
 })

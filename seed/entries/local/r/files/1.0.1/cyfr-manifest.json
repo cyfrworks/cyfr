@@ -1,7 +1,7 @@
 {
   "name": "files",
   "publisher": "local",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Files in the athanor's storage: text read whole, by bytes or by lines, written, appended and edited; bytes as base64 text; listing, glob search, content grep and a directory tree.",
   "caps": {
     "storage": {

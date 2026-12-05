@@ -15,7 +15,7 @@ defmodule Prima.WasmTest do
   # A reagent built against cyfr:host: the shipped files reagent, a
   # version that never changes, built from its source as its stamp says.
   # Its exports are async, so it needs `cm-async`.
-  @reagent Path.expand("../../../../seed/entries/local/r/files/1.0.0/reagent.wasm", __DIR__)
+  @reagent Path.expand("../../../../seed/entries/local/r/files/1.0.1/reagent.wasm", __DIR__)
 
   # What it imports: the two cyfr:host interfaces it calls, and the WASI
   # interfaces Rust's standard library brings.

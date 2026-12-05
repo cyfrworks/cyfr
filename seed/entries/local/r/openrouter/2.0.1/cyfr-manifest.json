@@ -1,6 +1,6 @@
 {
   "name": "openrouter",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "publisher": "local",
   "description": "OpenRouter's models through the interface model:chat/chat@1.0.0: chat, answered whole and streamed on the run's events; describe, what this reagent can do and a model's limits; and models, the models your key reaches",
   "needs": {

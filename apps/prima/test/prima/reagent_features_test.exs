@@ -29,12 +29,12 @@ defmodule Prima.ReagentFeaturesTest do
   alias Prima.ReagentFeatures
 
   @reagent Path.expand(
-             "../../../../seed/entries/local/r/http/2.0.1/reagent.wasm",
+             "../../../../seed/entries/local/r/http/2.0.2/reagent.wasm",
              __DIR__
            )
 
   @reagent_wit Path.expand(
-                 "../../../../seed/entries/local/r/http/2.0.1/src/wit/http.wit",
+                 "../../../../seed/entries/local/r/http/2.0.2/src/wit/http.wit",
                  __DIR__
                )
 
