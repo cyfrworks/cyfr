@@ -3,11 +3,11 @@
 
 # Weekly proposals for every pinned dependency: the Dockerfiles' base
 # images and compose's caddy (by digest), the workflows' and the composite
-# action's actions (by commit), the Mix and Go modules, the runner's
-# crates, and the Rust release rust-toolchain.toml names. Minor and patch
-# updates of one ecosystem arrive as one pull request; a major update
-# arrives as a pull request of its own. Nothing here merges anything:
-# every proposal is reviewed and merged by hand.
+# action's actions (by commit), the Mix and Go modules, the npm packages,
+# the runner's crates, and the Rust release rust-toolchain.toml names.
+# Minor and patch updates of one ecosystem arrive as one pull request; a
+# major update arrives as a pull request of its own. Nothing here merges
+# anything: every proposal is reviewed and merged by hand.
 version: 2
 updates:
   - package-ecosystem: docker
@@ -68,6 +68,20 @@ updates:
       interval: weekly
     groups:
       cargo:
+        update-types: [minor, patch]
+
+  # Every npm lock but a shipped canvas's: a shipped version is immutable,
+  # so its lock moves only in a new version, built whole.
+  - package-ecosystem: npm
+    directories:
+      - /apps/codex/desktop
+      - /apps/cyfr/assets
+      - /tests/browser
+      - /tests/tincture-proof/game
+    schedule:
+      interval: weekly
+    groups:
+      npm:
         update-types: [minor, patch]
 
   - package-ecosystem: rust-toolchain
