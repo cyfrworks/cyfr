@@ -45,14 +45,13 @@ tests/wasm/question_probe/build.sh          # build and write
 tests/wasm/question_probe/build.sh --check  # build and compare
 ```
 
-`build.sh` builds with plain Cargo for `wasm32-wasip2`, `--locked`, at
-rustc 1.100.1, the toolchain the suites' Rust fixtures are built with, in
-a scratch directory whose path is remapped out of what rustc embeds.
+`build.sh` builds with `apps/cyfr/test/support/test_wasm/build-fixture.sh`,
+which says how.
 
 ## Digests
 
 ```
 src/lib.rs          sha256:1964b86cd4d7b7c1f7ac9b522e52507d03418b7792108c9e039f5fe5262261af
 Cargo.lock          sha256:d55bd21f9f9a3fc8d379d0036020d50684a90242abf614210a7c37dae93645e5
-question_probe.wasm sha256:b30f3eba17d08a22af1ddda220bdb6a3aeba2855d28c16939f5cffcd4c80369f
+question_probe.wasm sha256:1ab5fc73338a0e75c63fdd70de7059d70cca1726b9bcd2d76159cecc031ef577
 ```

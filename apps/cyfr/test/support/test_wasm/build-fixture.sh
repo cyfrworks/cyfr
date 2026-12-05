@@ -9,9 +9,9 @@
 # own Cargo.toml, or, as the builder does for a crate that carries none,
 # the canonical one (`Prima.CargoToml`, written by Prima alone, which
 # compiles without the rest of the umbrella), built with plain Cargo
-# `--locked`, and the scratch directory and the Cargo home are remapped out
-# of the paths rustc embeds, so the bytes carry nothing of where they were
-# built.
+# `--locked`, and the scratch directory, the Cargo home and the sysroot's
+# rust-src are remapped out of the paths rustc embeds, so the bytes carry
+# nothing of where they were built.
 #
 # Usage, from anywhere in the repository; each fixture's build.sh calls it
 # with its own NAME and directory:
@@ -76,7 +76,13 @@ else
     "File.write!(System.fetch_env!(\"CARGO_TOML\"), Prima.CargoToml.template())" >&2)
 fi
 
-(cd "$work" && RUSTFLAGS="--remap-path-prefix=$work=/${name//_/-} --remap-path-prefix=$cargo_home=/cargo" \
+# With the rust-src component installed, rustc names std's sources by
+# their path inside the sysroot, which is where rustup put it, in place of
+# the /rustc/<commit> path std was built under; mapping the one back to the
+# other keeps a toolchain with rust-src building what one without it builds.
+rust_src="$(rustc --print sysroot)/lib/rustlib/src/rust"
+rust_commit="$(rustc -vV | sed -n 's/^commit-hash: //p')"
+(cd "$work" && RUSTFLAGS="--remap-path-prefix=$work=/${name//_/-} --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rust_src=/rustc/$rust_commit" \
   cargo build --release --target "$target" --locked >&2)
 
 # The one component the crate's package builds, whatever its name.
