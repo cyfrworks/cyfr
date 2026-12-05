@@ -354,6 +354,16 @@ func fakeACP() int {
 			return
 		}
 		switch {
+		// An error's words are its own, whatever they name.
+		case strings.HasPrefix(words, "rpcerr:"):
+			parts := strings.SplitN(words, ":", 3)
+			var code int
+			fmt.Sscan(parts[1], &code)
+			state.Lock()
+			id := state.active
+			state.active = nil
+			state.Unlock()
+			failWith(id, code, "HARNESS-WORDS "+parts[2])
 		case strings.Contains(words, "question"):
 			call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_write", "title": "Write export.sql", "kind": "edit", "status": "pending"}
 			update(call)
@@ -694,15 +704,6 @@ func fakeACP() int {
 		case strings.HasPrefix(words, "stop:"):
 			chunk("stopping")
 			finish(map[string]any{"stopReason": strings.TrimPrefix(words, "stop:"), "usage": usage})
-		case strings.HasPrefix(words, "rpcerr:"):
-			parts := strings.SplitN(words, ":", 3)
-			var code int
-			fmt.Sscan(parts[1], &code)
-			state.Lock()
-			id := state.active
-			state.active = nil
-			state.Unlock()
-			failWith(id, code, "HARNESS-WORDS "+parts[2])
 		default:
 			reply("ok")
 		}

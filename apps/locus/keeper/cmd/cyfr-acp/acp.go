@@ -347,7 +347,8 @@ func promptUsage(raw json.RawMessage, model string, p *profile) (string, []brain
 
 // errorKind is the wire's type for a prompt's JSON-RPC error: the
 // profile's signed-out code is the account's; a message naming an
-// exhausted resource, a quota, a rate limit or a usage limit is a
+// exhausted resource, a quota or a rate limit, or OpenCode's spent free
+// allowance (FreeUsageLimitError, "Free usage limit reached"), is a
 // limit's; any other is the provider's. Only the failed prompt's own
 // error is read so.
 func errorKind(p *profile, e *rpcError) string {
@@ -355,7 +356,7 @@ func errorKind(p *profile, e *rpcError) string {
 	switch {
 	case e.Code == p.signedOut:
 		return "authentication"
-	case strings.Contains(lower, "resource_exhausted") || strings.Contains(lower, "quota") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "usage limit"):
+	case strings.Contains(lower, "resource_exhausted") || strings.Contains(lower, "quota") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "freeusagelimiterror") || strings.Contains(lower, "free usage limit reached"):
 		return "rate_limited"
 	}
 	return "provider_error"

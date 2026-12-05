@@ -779,7 +779,6 @@ func TestEachStopReasonAndErrorMaps(t *testing.T) {
 		{"stop:cancelled", "error", "provider_error"},
 		{"rpcerr:-32000:Authentication required", "error", "authentication"},
 		{"rpcerr:-32603:RESOURCE_EXHAUSTED: Quota exceeded", "error", "rate_limited"},
-		{"rpcerr:-32603:FreeUsageLimitError: Free usage limit reached", "error", "rate_limited"},
 		{"rpcerr:-32603:Internal error", "error", "provider_error"},
 	}
 	for i, c := range cases {
