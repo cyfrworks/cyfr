@@ -1095,6 +1095,37 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a workspace thread at work offers Stop while only a crew member works there, and not once it ends",
+       %{conn: conn, me: me} do
+    me = %{me | origin: :interactive}
+    actor = Sanctum.Context.actor(me)
+    workspace = workspace!(me, "Crew work")
+    {:ok, crew} = Threads.crew_thread(actor, workspace.id, "planner")
+
+    {:ok, %{turn: planner}} =
+      Arca.TurnStorage.accept_message(actor, crew.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: "plan it"},
+        turn: %{agent: "planner", requested_by: me.user_id, origin: :interactive}
+      })
+
+    # Aqua's own turn ends with its work reported while the planner's runs.
+    _post = finished!(me, workspace)
+
+    {panel, _html} = open_panel(desktop!(conn))
+    assert has_element?(panel, row_state(workspace), "Working")
+
+    pane = show!(panel, workspace.id)
+    assert has_element?(pane, ~s(button[phx-click="stop"]), "Stop")
+
+    {:ok, current} = Aqua.Tape.turn(me, planner.id)
+    {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
+
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Finished") end)
+    wait_until(fn -> not has_element?(pane, ~s(button[phx-click="stop"])) end)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "reading a workspace thread leaves today's count as it is",
        %{conn: conn, me: me} do
     workspace = workspace!(me, "Elsewhere")

@@ -831,9 +831,20 @@ defmodule PrismWeb.ShellLive do
   # this view's connected mount, which reads the layout and the list of
   # threads first. The person moves to another thread by the chord or the
   # edge strip, which name a direction, nothing past either end, and the
-  # page's address follows the thread then shown (`follow_address/1`).
-  def handle_event("switch_canvas", %{"canvas" => _named} = params, socket),
-    do: {:noreply, socket |> switch_target(params) |> switch_canvas()}
+  # page's address follows the thread then shown (`follow_address/1`). A
+  # thread the lookup refuses (no thread, archived, deleted, another
+  # athanor's) moves nothing: the person is told so, and the address
+  # follows the thread still shown.
+  def handle_event("switch_canvas", %{"canvas" => _named} = params, socket) do
+    case switch_target(socket, params) do
+      {%{assigns: %{arrangement: [_ | _]}} = socket, nil} ->
+        {:noreply,
+         socket |> put_flash(:error, "This workspace thread is not here.") |> follow_address()}
+
+      target ->
+        {:noreply, switch_canvas(target)}
+    end
+  end
 
   def handle_event("switch_canvas", params, socket) when is_map(params),
     do: {:noreply, switch_followed(socket, params)}
@@ -2640,11 +2651,16 @@ defmodule PrismWeb.ShellLive do
 
   defp tell_panel(socket, subject), do: assign(socket, :shown, subject)
 
-  # A switch the page's address did not ask for: when it shows another
-  # thread, the address follows it.
-  defp switch_followed(socket, params) do
+  # A switch the page's address did not ask for.
+  defp switch_followed(socket, params),
+    do: followed(socket, &(&1 |> switch_target(params) |> switch_canvas()))
+
+  # A change the page's address did not ask for (a switch, or the thread
+  # shown leaving the list): when it shows another thread, the address
+  # follows it.
+  defp followed(socket, change) do
     leaving = Frames.visible_canvas(socket.assigns.frames)
-    socket = socket |> switch_target(params) |> switch_canvas()
+    socket = change.(socket)
 
     if Frames.visible_canvas(socket.assigns.frames) == leaving,
       do: socket,
@@ -4073,10 +4089,11 @@ defmodule PrismWeb.ShellLive do
 
   # A thread of the person's list was announced: a workspace thread, or
   # one that left the list, has the list read whole again
-  # (`thread_announced/1`).
+  # (`thread_announced/1`), and the address follows when the thread shown
+  # left it.
   def handle_info(%Cyfr.Bus.ThreadListed{kind: kind}, socket)
       when kind in [:workspace, :removed],
-      do: {:noreply, thread_announced(socket)}
+      do: {:noreply, followed(socket, &thread_announced/1)}
 
   def handle_info(%Cyfr.Bus.ThreadListed{}, socket), do: {:noreply, socket}
 
