@@ -1142,6 +1142,44 @@ defmodule PrismWeb.AquaLiveTest do
                Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "coder"})
     end
 
+    # The model a program takes when a member names none is marked among
+    # the models it lists, and the program's default stays the empty
+    # value: a member left on it follows whatever the program takes, so no
+    # model is written for it.
+    test "a program member's model list marks the program's default, and the empty value " <>
+           "writes no model",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      :ok = member!(ctx, "claude-code")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      edit!(view, "claude-code")
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, ~s(#aqua-card-claude-code-model option[value="haiku"])) end,
+        {:default, "haiku"}
+      )
+
+      assert model_choices(view, "claude-code") == [
+               {"", "The program's default"},
+               {"default", "Default (recommended)"},
+               {"opus", "Opus"},
+               {"haiku", "Haiku (the program's default)"}
+             ]
+
+      model!(view, "claude-code", "")
+
+      assert {:ok, %{"program" => "claude-code", "brain_ref" => nil, "model" => nil}} =
+               get_agent(ctx, "claude-code")
+
+      settled(
+        fn -> has_element?(view, ~s(#aqua-card-claude-code-model option[value=""][selected])) end,
+        "the program's default chosen"
+      )
+    end
+
     # A row of the member's program's name that stands but is no brain's,
     # disabled or not one a brain runs in (a bare harness among them), is
     # never read as not installed: no install is offered over it, and the
@@ -6802,6 +6840,11 @@ defmodule PrismWeb.AquaLiveTest do
 
   defp listed(id, {:signed_out, sentence}, _row),
     do: %{"t" => "refused", "id" => id, "reason" => sentence, "account" => "signed_out"}
+
+  # The models `@listing` names, `default` the one the program takes when
+  # a start names none.
+  defp listed(id, {:default, default}, row),
+    do: Map.put(listed(id, @listing, row), "default", default)
 
   # The models `@listing` names, with the access choices `access` in place
   # of the ones the row's driver lists.

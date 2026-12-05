@@ -12,7 +12,9 @@ defmodule PrismWeb.ProgramsLiveTest do
   keeping its folder, removes a program once its removal is confirmed,
   and shows a disabled program as stopped. It prefills the program form
   for a program brain from its definition and opens the program's
-  terminal in the row's folder once the install is confirmed. A program opens on a
+  terminal in the row's folder once the install is confirmed. A brain's
+  row shows what is known of its program without asking it, and its
+  crew; its Update says what the program's own updater did. A program opens on a
   terminal the server owns for the person: the page attaches once the
   frame's hook stands, hands each write to the hook and keeps none of it,
   types and resizes, lists and closes the person's running sessions, and
@@ -507,7 +509,14 @@ defmodule PrismWeb.ProgramsLiveTest do
       )
     end
 
-    assert cells.("claude") == [{"home", "kept"}, {"status", "—"}, {"tools", "—"}]
+    assert cells.("claude") == [
+             {"home", "kept"},
+             {"status", "—"},
+             {"version", "—"},
+             {"sign-in", "—"},
+             {"crew", "—"},
+             {"tools", "—"}
+           ]
 
     assert has_element?(
              view,
@@ -515,7 +524,15 @@ defmodule PrismWeb.ProgramsLiveTest do
              "driven by a person or a crew member"
            )
 
-    assert [{"home", "scratch"}, {"status", status}, {"tools", "0"}] = cells.("piped")
+    assert [
+             {"home", "scratch"},
+             {"status", status},
+             {"version", "—"},
+             {"sign-in", "—"},
+             {"crew", "—"},
+             {"tools", "0"}
+           ] = cells.("piped")
+
     refute status in ["", "—"]
   end
 
@@ -1249,6 +1266,284 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute render(view) =~ "Reset home"
   end
 
+  describe "a brain's row" do
+    # The kept driven row of the program brain `name`, its command as the
+    # brain's definition holds it.
+    defp brain_row!(athanor, name \\ "claude-code") do
+      {:ok, row} =
+        Arca.McpServerStorage.insert(ctx(athanor), %{
+          cap: 0,
+          name: name,
+          transport: "program",
+          mark: "driven",
+          url: nil,
+          home: "kept",
+          config_json:
+            Jason.encode!(%{
+              "command" => Opus.Programs.Definition.brain(name).command,
+              "env" => %{}
+            })
+        })
+
+      row
+    end
+
+    # One thing known of the row's program, where `Opus.Brain` keeps it.
+    defp known!(athanor, row, what, value) do
+      key = Arca.Cache.Keys.brain_known(ctx(athanor), row.id, row.epoch, what)
+      Arca.Cache.put(key, value, 60_000)
+    end
+
+    defp cell(view, name, test) do
+      view
+      |> element(~s(tr[data-name="#{name}"] [data-test="#{test}"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.split()
+      |> Enum.join(" ")
+    end
+
+    defp say(fake, row, event), do: Scripted.write(fake, row.id, Jason.encode!(event))
+
+    # Plays the row's driver for the one command an Update writes: the
+    # session the holder opens in the row's folder, its hello once the
+    # session stands, and the command it then reads. Answers its id.
+    defp updating!(fake, row) do
+      kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
+      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
+      assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
+
+      say(fake, row, %{
+        "t" => "hello",
+        "v" => Opus.Brain.Wire.version(),
+        "driver" => Arca.McpServerStorage.driver(row),
+        "boot" => "b#{System.unique_integer([:positive])}"
+      })
+
+      assert_receive {:session, "send", %{"lines" => [line]}, _fields}, 5_000
+      assert %{"t" => "update", "id" => id} = Jason.decode!(line)
+      id
+    end
+
+    defp update!(view, name),
+      do:
+        view
+        |> element(~s(tr[data-name="#{name}"] [data-test="update-program"]))
+        |> render_click()
+
+    test "opening Programs shows what is known of a brain's program and asks it nothing",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :version, "2.1.337")
+      known!(athanor, row, :account, :signed_out)
+      # A start would find the service busy.
+      Scripted.refuse_once(fake, "open", "unavailable")
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      render(view)
+
+      assert cell(view, "claude-code", "version") == "2.1.337"
+      assert cell(view, "claude-code", "sign-in") == "Signed out"
+      refute_received {:session, "open", _open, _fields}
+    end
+
+    test "a brain's row with nothing known shows a dash for its version, sign-in and crew",
+         %{conn: conn, athanor: athanor} do
+      brain_row!(athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+      assert cell(view, "claude-code", "version") == "—"
+      assert cell(view, "claude-code", "sign-in") == "—"
+      assert cell(view, "claude-code", "crew") == "—"
+      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="update-program"]))
+    end
+
+    test "Crew names the members that run on the row's program, and no other row's",
+         %{conn: conn, athanor: athanor, user: user} do
+      brain_row!(athanor)
+      brain_row!(athanor, "openai-codex")
+      ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
+
+      for {name, program} <- [{"coder", "claude-code"}, {"reviewer", "claude-code"}] do
+        {:ok, _} =
+          Cyfr.Test.AquaTool.call(ctx, %{
+            "action" => "create",
+            "name" => name,
+            "title" => String.capitalize(name),
+            "program" => program
+          })
+      end
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+      assert cell(view, "claude-code", "crew") == "coder, reviewer"
+      assert cell(view, "openai-codex", "crew") == "—"
+    end
+
+    test "Update sends the row's id and epoch, offers nothing else while it runs, and says " <>
+           "what the updater did on that row",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :account, :signed_in)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      button = ~s(tr[data-name="claude-code"] [data-test="update-program"])
+      assert has_element?(view, button <> ~s([phx-value-id="#{row.id}"]))
+      assert has_element?(view, button <> ~s([phx-value-epoch="#{row.epoch}"]))
+
+      # While it runs, the row says so and offers nothing else.
+      view |> element(~s(tr[data-name="claude-code"])) |> render_click()
+      assert has_element?(view, ~s([data-test="reset-folder"]))
+      update!(view, "claude-code")
+      assert cell(view, "claude-code", "updating") == "Updating…"
+      refute has_element?(view, button)
+      refute has_element?(view, ~s([data-test="reset-folder"]))
+      refute has_element?(view, "form#open-claude-code")
+      refute has_element?(view, ~s([data-test="edit"]))
+      refute has_element?(view, ~s([data-test="remove-program"]))
+
+      id = updating!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.337"})
+      answered(view)
+      assert cell(view, "claude-code", "update-line") == "Already the newest: 2.1.337"
+      assert cell(view, "claude-code", "version") == "2.1.337"
+      assert has_element?(view, button)
+      assert has_element?(view, ~s([data-test="reset-folder"]))
+
+      update!(view, "claude-code")
+      id = updating!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.340"})
+      answered(view)
+      assert cell(view, "claude-code", "update-line") == "Updated from 2.1.337 to 2.1.340"
+      assert cell(view, "claude-code", "version") == "2.1.340"
+
+      # The updater's own words, and the version known stays.
+      update!(view, "claude-code")
+      id = updating!(fake, row)
+      words = "Claude Code's updater failed: Error: EACCES"
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      answered(view)
+      assert cell(view, "claude-code", "update-line") == words
+      assert cell(view, "claude-code", "version") == "2.1.340"
+
+      # An answer that did not come claims nothing.
+      update!(view, "claude-code")
+      _id = updating!(fake, row)
+      Scripted.end_sessions(fake, row.id)
+      answered(view)
+
+      assert cell(view, "claude-code", "update-line") ==
+               "The update's answer did not come, so whether it finished is not known. " <>
+                 "The version shows again after the program's next start."
+
+      assert cell(view, "claude-code", "version") == "2.1.340"
+      assert cell(view, "claude-code", "sign-in") == "Signed in"
+    end
+
+    test "an Update of a row changed since the page read it runs nothing and says so",
+         %{conn: conn, athanor: athanor} do
+      controller!()
+      row = brain_row!(athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+      {:ok, changed} = Arca.McpServerStorage.update(ctx(athanor), row.name, %{enabled: true})
+      assert changed.epoch != row.epoch
+
+      update!(view, "claude-code")
+      answered(view)
+
+      assert cell(view, "claude-code", "update-line") ==
+               "claude-code changed since the page showed it; open Programs again."
+
+      refute_received {:session, "open", %{"mode" => "run"}, _fields}
+    end
+
+    test "after Reset folder nothing is known of the program, and while it runs the row " <>
+           "offers nothing else",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :version, "2.1.337")
+      known!(athanor, row, :account, :signed_in)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "claude-code", "version") == "2.1.337"
+      assert cell(view, "claude-code", "sign-in") == "Signed in"
+
+      Scripted.hold(fake, "home")
+      view |> element(~s(tr[data-name="claude-code"])) |> render_click()
+      view |> element(~s([data-test="reset-folder"])) |> render_click()
+      assert_receive {:held, "home", held}, 5_000
+      refute has_element?(view, ~s([data-test="reset-folder"]))
+      refute has_element?(view, ~s(tr[data-name="claude-code"] [data-test="update-program"]))
+      send(held, :go)
+      answered(view)
+
+      assert flash(view, "info") == "The folder is empty again."
+      assert cell(view, "claude-code", "version") == "—"
+      assert cell(view, "claude-code", "sign-in") == "—"
+    end
+
+    test "Program fills the form for a program CYFR drives, and a name a row has is left " <>
+           "for the person, so one program takes a second row",
+         %{conn: conn, athanor: athanor, user: user} do
+      controller!()
+      brain = Opus.Programs.Definition.brain("claude-code")
+      first = brain_row!(athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element("button", "Add program") |> render_click()
+      program = ~s(form#add-program select[name="program"])
+      assert has_element?(view, program <> ~s( option[value=""][selected]), "None")
+
+      for %{name: name, title: title} <- Opus.Programs.Definition.brains(),
+          do: assert(has_element?(view, program <> ~s( option[value="#{name}"]), title))
+
+      view |> element(program) |> render_change(%{"program" => "claude-code"})
+
+      assert has_element?(view, program <> ~s( option[value="claude-code"][selected]))
+
+      assert has_element?(
+               view,
+               ~s(form#add-program input[name="command"][value="#{brain.command}"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(form#add-program select[name="mark"] option[value="driven"][selected])
+             )
+
+      assert has_element?(view, ~s|form#add-program input[name="name"]:not([disabled])|)
+      refute has_element?(view, ~s|form#add-program input[name="name"][value]:not([value=""])|)
+
+      assert has_element?(
+               view,
+               ~s([data-test="name-taken"]),
+               "claude-code is taken: name this row."
+             )
+
+      view |> form("form#add-program", %{"name" => "claude-code-2"}) |> render_submit()
+      answered(view)
+      confirm!(view, user, athanor, "mcp_servers.create")
+      opened_session(view)
+
+      assert {:ok, %{mark: "driven", home: "kept"} = second} =
+               Arca.McpServerStorage.get(ctx(athanor), "claude-code-2")
+
+      assert Jason.decode!(second.config_json)["command"] == brain.command
+      assert {:ok, %{id: id}} = Arca.McpServerStorage.get(ctx(athanor), "claude-code")
+      assert id == first.id
+
+      # None empties the form again.
+      view |> element("button", "Add program") |> render_click()
+      view |> element(program) |> render_change(%{"program" => "claude-code"})
+      view |> element(program) |> render_change(%{"program" => ""})
+      refute has_element?(view, ~s([data-test="name-taken"]))
+      refute has_element?(view, ~s([data-test="install-from"]))
+      refute has_element?(view, ~s|form#add-program input[name="command"][value]:not([value=""])|)
+    end
+  end
+
   test "the program form adds a kept driven program with its bounds once its definition is " <>
          "confirmed",
        %{conn: conn, athanor: athanor, user: user} do
@@ -1396,7 +1691,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   # program's addition does, then opens its terminal; a row of that name
   # that is there is opened, never offered again or replaced.
   test "an install of a program brain asks once, opens its terminal and never replaces a row " <>
-         "of its name",
+         "of its name, leaving the name for the person to give",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
     brain = Opus.Programs.Definition.brain("claude-code")
@@ -1443,12 +1738,23 @@ defmodule PrismWeb.ProgramsLiveTest do
     opened_session(view)
     assert open_confirmations(user, athanor) == []
 
-    # The row of that name is there: the install opens it, offers no form
-    # and changes nothing of it.
+    # The row of that name is there: the form leaves the name empty for
+    # the person to give, says it is taken, and changes nothing of the row.
     {view, _html} = mount_athanor(conn, "/programs?" <> query, athanor)
     render(view)
-    refute has_element?(view, "form#add-program")
-    assert flash(view, "info") == "#{brain.name} is already on the Programs page."
+
+    assert has_element?(
+             view,
+             ~s(form#add-program select[name="program"] option[value="#{brain.name}"][selected])
+           )
+
+    refute has_element?(view, ~s|form#add-program input[name="name"][value]:not([value=""])|)
+
+    assert has_element?(
+             view,
+             ~s([data-test="name-taken"]),
+             "#{brain.name} is taken: name this row."
+           )
 
     assert {:ok, %{id: ^home, epoch: ^epoch} = again} =
              Arca.McpServerStorage.get(ctx(athanor), brain.name)
@@ -1497,6 +1803,13 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(
                view,
                ~s(form#add-program select[name="home"] option[value="kept"][selected])
+             )
+
+      chosen = if command, do: name, else: ""
+
+      assert has_element?(
+               view,
+               ~s(form#add-program select[name="program"] option[value="#{chosen}"][selected])
              )
 
       assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), name)
@@ -2768,6 +3081,9 @@ defmodule PrismWeb.ProgramsLiveTest do
                {"Runs", true},
                {"Folder", true},
                {"Status", false},
+               {"Version", true},
+               {"Sign-in", true},
+               {"Crew", true},
                {"Tools", true}
              ]
 
@@ -2776,6 +3092,9 @@ defmodule PrismWeb.ProgramsLiveTest do
                {"driven by a person or a crew member", true},
                {"kept", true},
                {"—", false},
+               {"—", true},
+               {"—", true},
+               {"—", true},
                {"—", true}
              ]
 

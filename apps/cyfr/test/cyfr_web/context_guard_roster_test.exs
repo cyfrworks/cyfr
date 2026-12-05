@@ -78,7 +78,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
          {"live/registry_live.ex", :managed}
        ]},
     # A program row's call: adding one, or its Test, Refresh, Restart,
-    # hosts or Reset folder.
+    # hosts, Update or Reset folder.
     "live/programs_live.ex" => {1, [{"live/programs_live.ex", :call}]},
     # A person's disk removed, whose answer can take minutes.
     "live/settings_live.ex" => {1, [{"live/settings_live.ex", :disk_removal}]},
