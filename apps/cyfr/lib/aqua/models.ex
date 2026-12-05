@@ -275,15 +275,16 @@ defmodule Aqua.Models do
   What the program a program brain names lists, read as the person at the
   Aqua page from the harness of the row of that name (`program/2`,
   `Opus.Brain.models/2`): `{:ok, %{models: [%{id, name, efforts}], access:
-  [%{id, name}]}}`, the models its `model` may name, with the efforts the
-  `effort` option may take on each, and the access choices its `access`
-  option may take, each named in the driver's words. A name with no row, or a row that does not
+  [%{id, name}], account: account}}`, the models its `model` may name, with
+  the efforts the `effort` option may take on each, the access choices its
+  `access` option may take, each named in the driver's words, and
+  `:signed_in` when this answer said so (else nil). A name with no row, or a row that does not
   stand as a brain's, is `program/2`'s refusal, and one whose harness did
   not list them is the holder's (`{:signed_out, sentence}` only where the
   driver read it signed out, `{:refused, sentence}` among the others); a
   turn's context is refused, since only a person at a screen lists.
   """
-  @spec program_listing(Context.t(), map()) :: {:ok, Opus.Brain.listing()} | {:error, term()}
+  @spec program_listing(Context.t(), map()) :: {:ok, Opus.Brain.listed()} | {:error, term()}
   def program_listing(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     with {:ok, %{row: row_id}} <- program(ctx, name), do: Opus.Brain.models(ctx, row_id)
   end
