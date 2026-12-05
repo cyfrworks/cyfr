@@ -93,10 +93,9 @@ defmodule PrismWeb.ProgramsLive do
   shows each row's name, kind and status; what it runs, its folder and its
   tools show from that width up.
 
-  A brain's row (a driven program with a kept folder whose command names
-  one of the drivers CYFR ships, `Arca.McpServerStorage.driver/1`, Aqua's
-  browser aside) shows what is known of its program, read without asking
-  it (`Opus.Brain.known/3`): its Version and Sign-in, each `—` while
+  A brain's row (`mcp_servers.list`'s `brain`, `Opus.Brain.brain_row?/1`)
+  shows what is known of its program, as the list reads it without asking
+  it: its Version and Sign-in, each `—` while
   nothing is known, and its Crew, the crew members whose `"program"` is
   the row's name (the `aqua` tool's list). Opening the page asks no
   program anything. **Update** on such a row runs the program's own
@@ -1119,20 +1118,17 @@ defmodule PrismWeb.ProgramsLive do
 
   # Each brain's row in `list` (`mcp_servers.list`'s `brain`) with
   # `:brain`: its id and epoch as listed, which its Update carries, what is
-  # known of its program, read without asking it (`Opus.Brain.known/3`),
-  # and its crew.
+  # known of its program as listed, and its crew.
   defp with_brains(ctx, list) do
     crew = if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: %{}
 
     Enum.map(list, fn
       %{brain: true, id: id, epoch: epoch, name: name} = server ->
-        known = Opus.Brain.known(ctx, id, epoch)
-
         Map.put(server, :brain, %{
           id: id,
           epoch: epoch,
-          version: known.version,
-          account: known.account,
+          version: server[:version],
+          account: server[:account],
           crew: Map.get(crew, name, [])
         })
 

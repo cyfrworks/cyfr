@@ -1435,6 +1435,18 @@ defmodule Emissary.External.Provider do
   defp kept(%{name: name}),
     do: {:error, {:invalid_argument, "'#{name}' keeps no home: only a kept program's resets"}}
 
+  # What is known of a brain's program, as its last start or update
+  # reported it, read without asking it (`Opus.Brain.known/3`): its version
+  # and its account, each nil while nothing is known. Any other row has
+  # neither.
+  defp known(ctx, server) do
+    if Opus.Brain.brain_row?(server) do
+      Map.take(Opus.Brain.known(ctx, server.id, server.epoch), [:version, :account])
+    else
+      %{}
+    end
+  end
+
   defp handle_list(ctx) do
     case Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
       {:ok, servers} ->
@@ -1464,6 +1476,7 @@ defmodule Emissary.External.Provider do
               # someone revokes it out from under a server.
               vault_refs: vault_refs(server)
             }
+            |> Map.merge(known(ctx, server))
           end)
 
         {:ok, %{servers: server_list, count: length(server_list)}}

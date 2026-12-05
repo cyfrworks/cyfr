@@ -120,17 +120,32 @@ defmodule Emissary.External.ProviderUpgradeTest do
     refute_ran()
   end
 
-  test "the list names each row's id and epoch, which a press carries, and whether a brain " <>
-         "runs in it",
-       %{ctx: ctx} do
+  test "the list names each row's id and epoch, which a press carries, whether a brain runs " <>
+         "in it, and what is known of a brain's program",
+       %{fake: fake, ctx: ctx} do
     brain = row!(ctx, "claude-code")
     relay = row!(ctx, "relay", "mcp")
     assert {:ok, %{servers: servers}} = upgrade_list(ctx)
 
-    assert Map.new(servers, &{&1.name, Map.take(&1, [:id, :epoch, :brain])}) == %{
-             "claude-code" => %{id: brain.id, epoch: brain.epoch, brain: true},
-             "relay" => %{id: relay.id, epoch: relay.epoch, brain: false}
-           }
+    assert Map.new(servers, &{&1.name, Map.take(&1, [:id, :epoch, :brain, :version, :account])}) ==
+             %{
+               "claude-code" => %{
+                 id: brain.id,
+                 epoch: brain.epoch,
+                 brain: true,
+                 version: nil,
+                 account: nil
+               },
+               "relay" => %{id: relay.id, epoch: relay.epoch, brain: false}
+             }
+
+    task = Task.async(fn -> upgrade(ctx, brain.name, brain.id, brain.epoch) end)
+    %{"id" => id} = driver!(fake, brain)
+    say(fake, brain, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.337"})
+    assert {:ok, _updated} = Task.await(task, 10_000)
+
+    assert {:ok, %{servers: servers}} = upgrade_list(ctx)
+    assert %{version: "2.1.337"} = Enum.find(servers, &(&1.name == "claude-code"))
   end
 
   test "a row of the caller's own that is no brain's is refused before any driver runs",
