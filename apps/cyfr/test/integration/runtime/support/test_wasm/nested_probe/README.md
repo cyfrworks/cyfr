@@ -66,5 +66,5 @@ It reads crates.io for the crates `Cargo.lock` names.
 ```
 src/lib.rs        sha256:59ed73c22ceac9c86a20dd47b9693b7425271465bb005230de5b1921b482e73a
 Cargo.lock        sha256:77a9e6640f568e934f99a1c3771201f849075bb2f4065db70261eb75c2f62172
-nested_probe.wasm sha256:228daa2101b0ca930c900e28084d7cf876a3e7ef764b7850a585c5225e099acd
+nested_probe.wasm sha256:b2eae1277d6fab80f21caa99eb2a134eb3c22d7f05f804613a48332c2c54413f
 ```
