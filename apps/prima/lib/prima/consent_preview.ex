@@ -58,9 +58,10 @@ defmodule Prima.ConsentPreview do
     * `system_actions` — `actions`, the `tool.action` names.
     * `controls` — a desktop's `controls`, in the order of their ids, each
       its `label`, the `operation` (`tool.action`) the shell runs on the
-      person's tap, and, for a control with a pick, its `pick`: the
-      `stream` the choice is read from, with the feed's name as its
-      `subject` for a feed's results, and the RFC 6901 pointer `field`
+      person's tap, `fixed_args`, whether it declares arguments of its own,
+      which the preview never carries, and, for a control with a pick, its
+      `pick`: the `stream` the choice is read from, with the feed's name as
+      its `subject` for a feed's results, and the RFC 6901 pointer `field`
       into that stream's shape (`Prima.Manifest.Tincture`). One row per
       desktop that offers any control.
     * `card_acts` — `acts`, the acts on a card a canvas declares it sends,
@@ -521,8 +522,9 @@ defmodule Prima.ConsentPreview.Row do
   defp operations?(values), do: set?(values) and Enum.all?(values, &Tincture.operation_name?/1)
 
   # A desktop's controls as its declaration holds them: one to the
-  # block's bound, each a label within its bound, an operation name and an
-  # optional pick of a stream, a feed as its subject, and a pointer.
+  # block's bound, each a label within its bound, an operation name,
+  # whether it declares fixed arguments, and an optional pick of a stream,
+  # a feed as its subject, and a pointer.
   defp controls?(controls) when is_list(controls) do
     %{controls: max} = Tincture.desktop_bounds()
     length(controls) in 1..max and Enum.all?(controls, &control?/1)
@@ -530,10 +532,11 @@ defmodule Prima.ConsentPreview.Row do
 
   defp controls?(_controls), do: false
 
-  defp control?(%{"label" => label, "operation" => operation} = control) do
+  defp control?(%{"label" => label, "operation" => operation, "fixed_args" => fixed} = control)
+       when is_boolean(fixed) do
     %{label_points: points} = Tincture.desktop_bounds()
 
-    Enum.all?(Map.keys(control), &(&1 in ~w(label operation pick))) and
+    Enum.all?(Map.keys(control), &(&1 in ~w(label operation fixed_args pick))) and
       text?(label) and length(String.codepoints(label)) <= points and
       Tincture.operation_name?(operation) and
       (not Map.has_key?(control, "pick") or pick?(control["pick"]))

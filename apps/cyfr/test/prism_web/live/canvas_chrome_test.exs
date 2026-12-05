@@ -89,7 +89,7 @@ defmodule PrismWeb.CanvasChromeTest do
     {:ok, _} =
       Arca.CanvasVersions.publish(
         Sanctum.Context.actor(ctx),
-        "markets",
+        Prima.EntryRef.canvas_key("local", "markets"),
         %{Arca.CanvasVersions.empty() | working: "1.0.0"},
         0
       )
@@ -485,8 +485,8 @@ defmodule PrismWeb.CanvasChromeTest do
       {view, _html} = mount_desktop(conn)
       settled!(view, fn -> has_element?(view, "#shell-picker") end)
 
-      render_click(view, "select_tincture", %{"tincture" => "iframe_slot-dash"})
-      launch = Frames.get(frames(view), {:full, "iframe_slot-dash"})
+      render_click(view, "select_tincture", %{"tincture" => "t:local.slot-dash"})
+      launch = Frames.get(frames(view), {:full, "t:local.slot-dash"})
       assert %{visible: true} = launch
       refute has_element?(view, "#shell-picker")
 
@@ -494,13 +494,13 @@ defmodule PrismWeb.CanvasChromeTest do
       menu(view, launch, "minimise") |> render_click()
 
       assert %{id: id, visible: false, state: :frozen} =
-               Frames.get(frames(view), {:full, "iframe_slot-dash"})
+               Frames.get(frames(view), {:full, "t:local.slot-dash"})
 
       assert id == launch.id
       assert has_element?(view, "#shell-picker")
 
-      render_click(view, "select_tincture", %{"tincture" => "iframe_slot-dash"})
-      assert %{id: ^id, visible: true} = Frames.get(frames(view), {:full, "iframe_slot-dash"})
+      render_click(view, "select_tincture", %{"tincture" => "t:local.slot-dash"})
+      assert %{id: ^id, visible: true} = Frames.get(frames(view), {:full, "t:local.slot-dash"})
     end
   end
 

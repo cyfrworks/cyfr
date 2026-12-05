@@ -1622,6 +1622,28 @@ defmodule Cyfr.DocsDriftTest do
     end
   end
 
+  # `versions`, `activate` and `restore` name a canvas by its versionless
+  # reference, of any publisher: the operations say so, and so do the
+  # guide's rows and the canvas scroll.
+  test "the canvas operations that name a canvas are said to take its reference" do
+    heading = "### Canvases (`canvas` tool)"
+
+    for action <- ~w(versions activate restore) do
+      arg = Enum.find(operations("canvas")[action].args, &(&1.name == "canvas"))
+      assert arg.description =~ "reference with no version (t:local.garden)"
+
+      [args] = for [named, args | _] <- guide_table(heading), named == "`#{action}`", do: args
+
+      assert args =~ "`canvas` (its reference with no version)",
+             "integration-guide.md's canvas #{action} row does not say it takes a reference"
+    end
+
+    skill =
+      SourceTree.read(Path.join(@repo_root, "seed/aqua/scrolls/cyfr/skills/canvas/SKILL.md"))
+
+    assert skill =~ ~s|canvas(action: "versions", canvas: "t:local.|
+  end
+
   # The table of what a canvas reads has a row for each stream a canvas may
   # read, every one that declares a shape, and no other, and each row names
   # every field of its stream's shape but the delivery contract's, which

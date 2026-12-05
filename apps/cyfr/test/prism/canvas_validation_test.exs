@@ -102,7 +102,7 @@ defmodule Prism.CanvasValidationTest do
     {:ok, _} =
       Arca.CanvasVersions.publish(
         actor,
-        "markets",
+        Prima.EntryRef.canvas_key("local", "markets"),
         Map.merge(Arca.CanvasVersions.empty(), fields),
         revision
       )
@@ -110,7 +110,10 @@ defmodule Prism.CanvasValidationTest do
 
   # The versions document of markets and the revision it is at, 0 for none.
   defp stored(ctx) do
-    case Arca.CanvasVersions.get(Sanctum.Context.actor(ctx), "markets") do
+    case Arca.CanvasVersions.get(
+           Sanctum.Context.actor(ctx),
+           Prima.EntryRef.canvas_key("local", "markets")
+         ) do
       {:ok, %{document: document, revision: revision}} ->
         %{document: document, revision: revision}
 
@@ -410,7 +413,7 @@ defmodule Prism.CanvasValidationTest do
       assert html =~ ~s(data-kind="grant")
       assert html =~ "Grant markets"
 
-      assert [{_prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       view

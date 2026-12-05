@@ -120,7 +120,7 @@ defmodule Aqua.CanvasWriteTest do
              Compendium.inspect_entry(ctx, "t:local.#{@canvas}:0.1.0")
 
     assert {:ok, %{document: %{allocated: "0.1.0", working: nil}, revision: 1}} =
-             Compendium.canvas_versions(ctx, @canvas)
+             Compendium.canvas_versions(ctx, "t:local.#{@canvas}")
 
     # The result the model read back is the version, never a value.
     [result] =

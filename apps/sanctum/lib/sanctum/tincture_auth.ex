@@ -52,8 +52,9 @@ defmodule Sanctum.TinctureAuth do
   frame credential of the same form whose row's purpose is `validation`
   (`mint_validation_credential/5`), with a deadline of 60 seconds capped
   the same way. It is never suspended or resumed, and it is spent once,
-  by the activation that names its frame and the version digest it
-  trialled (`consume_validation/3`).
+  by the activation that names its frame and the tincture version it
+  trialled, publisher, name and version with its digest
+  (`consume_validation/3`).
 
   Minting and every use hold a credential to the rows its source names as
   they are now (`Sanctum.Caller.derived_standing/3`): a source logged out,
@@ -863,25 +864,35 @@ defmodule Sanctum.TinctureAuth do
   context's person: at an opening that owns its slot, from a person's
   session or key context, and only while the credential is a validation
   credential of the person's, standing and unexpired, and was minted for
-  `expected_digest`, the version the activation names
-  (`Arca.FrameCredentials.consume/3`). What is checked is checked before
-  anything is written, in one transaction.
+  `trialled`, the tincture version the activation names, its publisher,
+  name and version with its digest (`Arca.FrameCredentials.consume/3`).
+  What is checked is checked before anything is written, in one
+  transaction.
 
   `:ok` once it is spent. `:not_validated` for a frame with no such
-  credential, a wrong digest included, which spends nothing, so the right
-  digest then still succeeds. `:not_owner` at an opening that lost its slot,
+  credential, another publisher's version of the same name and digest
+  included, which spends nothing, so the version it was minted for then
+  still succeeds. `:not_owner` at an opening that lost its slot,
   `:not_primary` for a context that is not a person's session or key,
   `:no_athanor` for one with no athanor, and `:unavailable` when the store
   cannot answer; none spends anything.
   """
-  @spec consume_validation(Context.t(), String.t(), String.t()) ::
+  @spec consume_validation(
+          Context.t(),
+          String.t(),
+          %{reference: tincture_version(), version_digest: String.t()}
+        ) ::
           :ok
           | {:error, :not_validated | :not_owner | :not_primary | :no_athanor | :unavailable}
-  def consume_validation(%Context{} = ctx, frame_id, expected_digest)
-      when is_binary(frame_id) and is_binary(expected_digest) do
+  def consume_validation(
+        %Context{} = ctx,
+        frame_id,
+        %{reference: %{}, version_digest: digest} = trialled
+      )
+      when is_binary(frame_id) and is_binary(digest) do
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx) do
-      case stored(Arca.FrameCredentials.consume(Context.actor(ctx), frame_id, expected_digest)) do
+      case stored(Arca.FrameCredentials.consume(Context.actor(ctx), frame_id, trialled)) do
         {:ok, _row} -> :ok
         {:error, :not_live} -> {:error, :not_validated}
         {:error, _reason} = refusal -> refusal

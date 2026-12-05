@@ -5,11 +5,13 @@ defmodule Arca.CanvasVersionsTest do
   @moduledoc """
   The versions document of each canvas: published fenced over the revision
   the writer read, read back as the document with its revision and digest,
-  one per canvas in the actor's athanor; a publication over a newer
+  one per canvas, by its publisher and name, in the actor's athanor; a
+  publication over a newer
   revision is refused, a member that lost its slot publishes nothing, and
   stored bytes that no longer hold their digest, or that the codec did not
   write, read as corrupt. The codec is the document's canonical JSON with
-  absent fields omitted, and refuses anything else.
+  absent fields omitted, its versions in the registry's grammar, and
+  refuses anything else.
   """
 
   # Takes a slot through `Arca.ControlPlane`, which writes the suite CYFR's cached
@@ -30,7 +32,11 @@ defmodule Arca.CanvasVersionsTest do
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
     athanor = "ath_cnv_#{System.unique_integer([:positive])}"
-    {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), name: "markets", slot: hold_slot!()}
+
+    {:ok,
+     actor: Arca.Test.Actor.local(athanor_id: athanor),
+     name: Prima.EntryRef.canvas_key("local", "markets"),
+     slot: hold_slot!()}
   end
 
   # A claimant runs, and this member holds its slot.
@@ -52,7 +58,46 @@ defmodule Arca.CanvasVersionsTest do
   test "a canvas whose versions were never published is not found", %{actor: actor, name: name} do
     assert {:error, :not_found} = CanvasVersions.get(actor, name)
     assert CanvasVersions.empty() == document()
-    assert CanvasVersions.key(name) == "canvases/markets"
+    assert CanvasVersions.key(name) == "canvases/" <> name
+  end
+
+  test "two publishers' canvases of one name keep two documents, and publishing one leaves the other",
+       %{actor: actor, name: local} do
+    shared = Prima.EntryRef.canvas_key("alice", "markets")
+    {:ok, 1} = CanvasVersions.publish(actor, local, document(%{allocated: "0.1.0"}), 0)
+    {:ok, 1} = CanvasVersions.publish(actor, shared, document(%{working: "2.0.0"}), 0)
+    {:ok, 2} = CanvasVersions.publish(actor, shared, document(%{working: "2.1.0"}), 1)
+
+    assert {:ok, %{revision: 1, document: %{allocated: "0.1.0", working: nil}}} =
+             CanvasVersions.get(actor, local)
+
+    assert {:ok, %{revision: 2, document: %{working: "2.1.0"}}} =
+             CanvasVersions.get(actor, shared)
+  end
+
+  test "a canvas of the longest publisher and name is kept under a key of 73 characters",
+       %{actor: actor} do
+    publisher =
+      Enum.map_join(~w(a b c), ".", &String.duplicate(&1, 63)) <> "." <> String.duplicate("d", 61)
+
+    name = String.duplicate("n", 64)
+    assert byte_size(publisher) == 253
+    canvas = Prima.EntryRef.canvas_key(publisher, name)
+
+    assert {:ok, 1} = CanvasVersions.publish(actor, canvas, document(%{working: "1.0.0"}), 0)
+    assert {:ok, %{document: %{working: "1.0.0"}}} = CanvasVersions.get(actor, canvas)
+    assert %{key: key} = stored_row(actor, canvas)
+    assert String.length(key) == 73
+  end
+
+  test "a document's versions are the registry's, a pre-release and build metadata among them",
+       %{actor: actor, name: name} do
+    registry = document(%{working: "1.1.0-rc.1", kept: "1.0.0+build.7"})
+
+    {:ok, bytes} = CanvasVersions.encode(registry)
+    assert {:ok, ^registry} = CanvasVersions.decode(bytes)
+    assert {:ok, 1} = CanvasVersions.publish(actor, name, registry, 0)
+    assert {:ok, %{document: ^registry}} = CanvasVersions.get(actor, name)
   end
 
   test "a publication reads back as the document, its revision and its digest", %{
@@ -111,7 +156,9 @@ defmodule Arca.CanvasVersionsTest do
 
   test "each canvas has one document, and each athanor its own", %{actor: actor, name: name} do
     {:ok, 1} = CanvasVersions.publish(actor, name, document(%{allocated: "0.1.0"}), 0)
-    assert {:error, :not_found} = CanvasVersions.get(actor, "weather")
+
+    assert {:error, :not_found} =
+             CanvasVersions.get(actor, Prima.EntryRef.canvas_key("local", "weather"))
 
     elsewhere =
       Arca.Test.Actor.local(athanor_id: "ath_cnv_other_#{System.unique_integer([:positive])}")
@@ -184,7 +231,8 @@ defmodule Arca.CanvasVersionsTest do
           Map.delete(document(), :kept),
           document(%{allocated: "1.2"}),
           document(%{working: "01.2.3"}),
-          document(%{kept: "1.2.3-beta"}),
+          document(%{kept: "1.2.3-01"}),
+          document(%{kept: "1.2.3+"}),
           document(%{allocated: 7}),
           document(%{failed: %{version: "1.0.0", outcome: "ready", at: "2026-10-09T08:30:00Z"}}),
           document(%{failed: %{version: "1.0.0", outcome: "died", at: "2026-10-09T08:30:00.5Z"}}),
@@ -238,19 +286,26 @@ defmodule Arca.CanvasVersionsTest do
     end
   end
 
-  test "a name outside the entry-name grammar, a term that is no document and an actor naming no athanor are refused",
-       %{actor: actor} do
-    for bad <- [nil, "", "Markets", "a/b", "../x", "-markets", String.duplicate("m", 65)] do
-      assert {:error, :invalid_name} = CanvasVersions.get(actor, bad)
-      assert {:error, :invalid_name} = CanvasVersions.publish(actor, bad, document(), 0)
+  test "a key outside a canvas key's spelling, a term that is no document and an actor naming no athanor are refused",
+       %{actor: actor, name: name} do
+    for bad <- [
+          nil,
+          "",
+          "markets",
+          "t:local.markets",
+          String.upcase(name),
+          String.slice(name, 1..-1//1),
+          "../" <> String.slice(name, 3..-1//1)
+        ] do
+      assert {:error, :invalid_canvas} = CanvasVersions.get(actor, bad)
+      assert {:error, :invalid_canvas} = CanvasVersions.publish(actor, bad, document(), 0)
     end
 
-    assert {:error, :invalid_document} =
-             CanvasVersions.publish(actor, "markets", %{version: 1}, 0)
+    assert {:error, :invalid_document} = CanvasVersions.publish(actor, name, %{version: 1}, 0)
 
     assert {:error, :no_athanor} =
-             CanvasVersions.publish(Arca.Test.Actor.platform(), "markets", document(), 0)
+             CanvasVersions.publish(Arca.Test.Actor.platform(), name, document(), 0)
 
-    assert {:error, :no_athanor} = CanvasVersions.get(Arca.Test.Actor.platform(), "markets")
+    assert {:error, :no_athanor} = CanvasVersions.get(Arca.Test.Actor.platform(), name)
   end
 end

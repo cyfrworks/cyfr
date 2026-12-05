@@ -40,17 +40,17 @@ defmodule PrismWeb.ShellCardActsTest do
 
   # ---- what the athanor holds -----------------------------------------------
 
-  defp lay!(ctx, name, tincture) do
+  defp lay!(ctx, name, tincture, publisher \\ "local") do
     version = "1.0.0"
 
     manifest = %{
       "name" => name,
       "version" => version,
-      "publisher" => "local",
+      "publisher" => publisher,
       "tincture" => Map.put(tincture, "entry", "index.html")
     }
 
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, version,
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
@@ -72,8 +72,8 @@ defmodule PrismWeb.ShellCardActsTest do
         size: 100,
         exports: "[]",
         manifest: Jason.encode!(manifest),
-        publisher: "local",
-        publisher_id: "local|local|#{ctx.namespace}",
+        publisher: publisher,
+        publisher_id: "local|#{publisher}|#{ctx.namespace}",
         source: Compendium.Source.filesystem(),
         signature_verified: false,
         inserted_at: now,
@@ -86,28 +86,31 @@ defmodule PrismWeb.ShellCardActsTest do
     {:ok, :acknowledged} =
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
+    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:#{publisher}.#{name}")
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
-  # A canvas installed as the daily thread's, or the layout `opts[:layout]`
-  # names (`{daily, workspace}`), working unless `trial: true` leaves it to
-  # be trialled first. Its block is installed as written: no publish reads
-  # it against the catalogue.
+  # A canvas of `opts[:publisher]` (`local` unless named) installed as the
+  # daily thread's, or the layout `opts[:layout]` names
+  # (`{daily, workspace}`), working unless `trial: true` leaves it to be
+  # trialled first. Its block is installed as written: no publish reads it
+  # against the catalogue.
   defp canvas!(ctx, user, athanor, name, block, opts \\ []) do
-    lay!(ctx, name, %{"canvas" => block})
+    publisher = Keyword.get(opts, :publisher, "local")
+    lay!(ctx, name, %{"canvas" => block}, publisher)
 
     unless opts[:trial] do
       {:ok, _} =
         Arca.CanvasVersions.publish(
           Sanctum.Context.actor(ctx),
-          name,
+          Prima.EntryRef.canvas_key(publisher, name),
           Map.merge(Arca.CanvasVersions.empty(), %{working: "1.0.0"}),
           0
         )
     end
 
-    layout!(user, athanor, Keyword.get(opts, :layout, {"t:local.#{name}", "t:local.#{name}"}))
+    ref = "t:#{publisher}.#{name}"
+    layout!(user, athanor, Keyword.get(opts, :layout, {ref, ref}))
   end
 
   # The person's layout: the daily thread's canvas and a workspace thread's,
@@ -172,9 +175,9 @@ defmodule PrismWeb.ShellCardActsTest do
 
   # ---- a thread's cards -------------------------------------------------------
 
-  # Two questions Aqua put in the person's daily thread under a turn of
-  # its own, which then ends.
-  defp cards!(user, athanor) do
+  # Questions Aqua put in the person's daily thread under a turn of its
+  # own, which then ends: one a title of `titles`.
+  defp cards!(user, athanor, titles \\ ["Ship it?", "Tag it?"]) do
     actor = Sanctum.Context.actor(person(user, athanor))
     {:ok, daily} = Arca.Test.Days.thread(actor)
 
@@ -186,10 +189,10 @@ defmodule PrismWeb.ShellCardActsTest do
 
     question = %{"asks" => "one", "choices" => ["Yes", "No"]}
 
-    {:ok, [%{id: first}, %{id: second}]} =
+    {:ok, made} =
       Arca.Cards.put(actor, turn.id, %{
         fence: turn.fence,
-        cards: [Map.put(question, "title", "Ship it?"), Map.put(question, "title", "Tag it?")]
+        cards: Enum.map(titles, &Map.put(question, "title", &1))
       })
 
     {:ok, _} =
@@ -199,7 +202,7 @@ defmodule PrismWeb.ShellCardActsTest do
         fence: turn.fence
       })
 
-    %{actor: actor, thread: daily, ids: [first, second]}
+    %{actor: actor, thread: daily, ids: Enum.map(made, & &1.id)}
   end
 
   # The card `id` as its thread reads it, whole: a send refused writes
@@ -734,6 +737,72 @@ defmodule PrismWeb.ShellCardActsTest do
                Aqua.Tape.turn(person(user, athanor), message.turn_id)
 
       assert thread_id == today.id
+    end
+  end
+
+  describe "no rule by publisher" do
+    # Each canvas in turn, installed, granted and drawing the daily thread
+    # alone: two publishers' grants of one name are never held at once.
+    test "another publisher's canvas sends acts with no input as the person's own does, and Aqua is told the same but for the canvas",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      # The turns the canvases' messages open stop before the test's paths go.
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      block = %{"data" => ["cards.changes"], "acts" => @all_acts}
+
+      told =
+        for publisher <- ["local", "alice"] do
+          made = cards!(user, athanor, ["Ship it?", "Tag it?", "Note it?"])
+          [first, second, third] = made.ids
+          canvas!(ctx, user, athanor, "garden", block, publisher: publisher)
+          view = shell!(conn)
+          assert %{state: :live, reference: %{publisher: ^publisher}} = main = canvas(view)
+          handshake!(view, main.id)
+
+          acts = [
+            answer(made, first),
+            %{"card" => second, "act" => "dismiss"},
+            %{"card" => third, "act" => "change", "set" => %{"title" => "Noted?"}}
+          ]
+
+          assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
+          assert assigns(view).grant_prompts == %{}
+          assert assigns(view).requests == %{}
+          refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="request"]))
+          assert %{card: %{answer: %{picked: [0]}}} = card(made, first)
+          canvas_ref = "t:#{publisher}.garden:1.0.0"
+          assert %{card: %{dismissal: %{canvas: ^canvas_ref}}} = card(made, second)
+          assert %{card: %{fields: %{"title" => "Noted?"}}} = card(made, third)
+
+          # Once its rows are five seconds old, today's daily thread takes
+          # the canvas's message.
+          {:ok, today} = Aqua.Day.current(person(user, athanor))
+
+          Arca.Repo.update_all(
+            from(m in Arca.Schemas.Message,
+              where: m.thread_id == ^today.id and m.kind == "card",
+              where: m.sent_by == ^Prima.Author.system()
+            ),
+            set: [inserted_at: DateTime.add(DateTime.utc_now(), -5, :second)]
+          )
+
+          assert {:ok, %{"applied" => 1}} =
+                   Aqua.Crew.drain(Arca.Test.SuiteBoot.instance(), athanor.id)
+
+          [message] =
+            made.actor
+            |> rows(today)
+            |> Enum.filter(&is_map(Arca.ThreadStorage.payload(&1)["card_send"]))
+            |> Enum.take(-1)
+
+          # Each turn of the loop puts its cards on another test day.
+          message.content
+          |> String.replace(canvas_ref, "CANVAS")
+          |> String.replace(~r/Card \d{4}-\d{2}-\d{2}\//, "Card DAY/")
+        end
+
+      assert [own, theirs] = told
+      assert own =~ "CANVAS"
+      assert theirs == own
     end
   end
 

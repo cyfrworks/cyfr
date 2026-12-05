@@ -206,7 +206,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     refute html =~
              ~r/[Aa]pp( \d| not|s installed|s registered)|this app|Refresh apps|(Previous|Next) app/
 
-    flash = render_click(view, "open_report", %{"tincture" => "iframe_none"})
+    flash = render_click(view, "open_report", %{"tincture" => "t:local.none"})
     assert flash =~ "Tincture not found; refresh and try again."
 
     assert render_click(view, "refresh_tinctures", %{}) =~ "Refreshing tinctures…"
@@ -219,7 +219,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
 
     # A tincture whose grant is owed asks for it at its Launch.
     needs_consent!(ctx)
-    render_click(view, "select_tincture", %{"tincture" => "iframe_#{@tincture}"})
+    render_click(view, "select_tincture", %{"tincture" => "t:local.#{@tincture}"})
     sheet = "#system-layer-desktop-dialog .consent-sheet"
     assert has_element?(view, "#{sheet} .consent-sheet__header h3", "Grant this tincture")
 
@@ -237,7 +237,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     {view, html} = mount_desktop(conn)
     assert html =~ "Report this tincture to the registry&#39;s moderators"
 
-    render_click(view, "open_report", %{"tincture" => "iframe_#{@tincture}"})
+    render_click(view, "open_report", %{"tincture" => "t:local.#{@tincture}"})
     html = render(view)
     assert html =~ "Your report goes to the registry&#39;s moderators."
     refute html =~ "cyfr.run"

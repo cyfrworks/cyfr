@@ -45,7 +45,7 @@ defmodule Prism.FramesTest do
 
   defp card(name, frame \\ %{}) do
     %{
-      id: "iframe_#{name}",
+      id: "t:local.#{name}",
       publisher: "local",
       name: name,
       version: "1.0.0",
@@ -58,7 +58,7 @@ defmodule Prism.FramesTest do
 
   defp frame(key, placement, fields) do
     id = Keyword.get(fields, :id, "frm_" <> Base.url_encode64(:crypto.strong_rand_bytes(9)))
-    tincture_id = Keyword.get(fields, :tincture_id, "iframe_" <> String.slice(id, 4, 8))
+    tincture_id = Keyword.get(fields, :tincture_id, "t:local." <> String.slice(id, 4, 8))
 
     Map.merge(
       %{
@@ -96,16 +96,16 @@ defmodule Prism.FramesTest do
       frame(
         {:app, canvas, "t:local.#{name}"},
         placement,
-        [tincture_id: "iframe_#{name}"] ++ fields
+        [tincture_id: "t:local.#{name}"] ++ fields
       )
 
   defp launch(name, fields \\ []),
-    do: frame({:full, "iframe_#{name}"}, :full, [tincture_id: "iframe_#{name}"] ++ fields)
+    do: frame({:full, "t:local.#{name}"}, :full, [tincture_id: "t:local.#{name}"] ++ fields)
 
   # A thread's canvas or validation frame, as only the frames' open path
   # makes one; built here as the value it would hold.
   defp canvas_frame(kind, subject, fields \\ []) do
-    frame({kind, subject}, kind, [tincture_id: "iframe_canvas"] ++ fields)
+    frame({kind, subject}, kind, [tincture_id: "t:local.canvas"] ++ fields)
   end
 
   # Hold the frames, canvas-placement ones as the open path holds them,
@@ -135,11 +135,12 @@ defmodule Prism.FramesTest do
       }
 
       assert [
-               {{:app, "daily", "t:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
-               {{:app, "daily", "t:local.radio"}, {:window, @g}, 2, true, %{id: "iframe_radio"}},
-               {{:app, "daily", "t:local.notes"}, {:window, @g}, 3, false, %{id: "iframe_notes"}},
+               {{:app, "daily", "t:local.clock"}, :full, 1, false, %{id: "t:local.clock"}},
+               {{:app, "daily", "t:local.radio"}, {:window, @g}, 2, true, %{id: "t:local.radio"}},
+               {{:app, "daily", "t:local.notes"}, {:window, @g}, 3, false,
+                %{id: "t:local.notes"}},
                {{:app, "daily", "t:local.sheet"}, {:tile, :right, 2500}, 5, false,
-                %{id: "iframe_sheet"}}
+                %{id: "t:local.sheet"}}
              ] = Frames.placements(canvas, cards, "desk")
 
       # In the hand every app is full, whatever the layout stores.
@@ -173,10 +174,10 @@ defmodule Prism.FramesTest do
     end
 
     test "a layout reference resolves to the listed card by publisher and name" do
-      cards = [card("notes"), %{card("notes") | publisher: "acme", id: "iframe_acme"}]
+      cards = [card("notes"), %{card("notes") | publisher: "acme", id: "t:acme.notes"}]
 
-      assert %{id: "iframe_notes"} = Frames.resolve("t:local.notes", cards)
-      assert %{id: "iframe_acme"} = Frames.resolve("t:acme.notes", cards)
+      assert %{id: "t:local.notes"} = Frames.resolve("t:local.notes", cards)
+      assert %{id: "t:acme.notes"} = Frames.resolve("t:acme.notes", cards)
       assert Frames.resolve("t:local.missing", cards) == nil
       assert Frames.resolve("not a ref", cards) == nil
       assert Frames.resolve(nil, cards) == nil
@@ -187,12 +188,12 @@ defmodule Prism.FramesTest do
       assert Frames.canvas_of({:canvas, "daily"}) == "daily"
       assert Frames.canvas_of({:validation, "daily"}) == "daily"
       assert Frames.canvas_of({:app, @work, "t:local.x"}) == @work
-      assert Frames.canvas_of({:full, "iframe_x"}) == nil
+      assert Frames.canvas_of({:full, "t:local.x"}) == nil
 
       assert Frames.canvas_key?({:canvas, "daily"})
       assert Frames.canvas_key?({:validation, "daily"})
       refute Frames.canvas_key?({:app, "daily", "t:local.x"})
-      refute Frames.canvas_key?({:full, "iframe_x"})
+      refute Frames.canvas_key?({:full, "t:local.x"})
     end
   end
 
@@ -242,9 +243,9 @@ defmodule Prism.FramesTest do
       game = {:app, "daily", "t:local.game"}
       t = stand(t, game, minimised: false, stack: 4)
       assert shown(t) == [game]
-      assert %{tincture_id: "iframe_game"} = Frames.active(t)
+      assert %{tincture_id: "t:local.game"} = Frames.active(t)
 
-      assert shown(Frames.activate(t, {:full, "iframe_radio"})) == [{:full, "iframe_radio"}]
+      assert shown(Frames.activate(t, {:full, "t:local.radio"})) == [{:full, "t:local.radio"}]
       assert shown(stand(t, game, minimised: true)) |> Enum.member?({:canvas, "daily"})
     end
 
@@ -291,7 +292,7 @@ defmodule Prism.FramesTest do
     test "activating anything but a launch changes nothing", %{t: t} do
       assert Frames.activate(t, {:app, "daily", "t:local.notes"}) == t
       assert Frames.activate(t, {:canvas, "daily"}) == t
-      assert Frames.activate(t, {:full, "iframe_nobody"}) == t
+      assert Frames.activate(t, {:full, "t:local.nobody"}) == t
     end
 
     test "forgetting the active launch leaves the topmost full app of this canvas active",
@@ -299,8 +300,8 @@ defmodule Prism.FramesTest do
       t =
         t
         |> stand({:app, "daily", "t:local.game"}, minimised: false, stack: 4)
-        |> Frames.activate({:full, "iframe_radio"})
-        |> Frames.forget({:full, "iframe_radio"})
+        |> Frames.activate({:full, "t:local.radio"})
+        |> Frames.forget({:full, "t:local.radio"})
 
       assert %{key: {:app, "daily", "t:local.game"}} = Frames.active(t)
 
@@ -355,7 +356,7 @@ defmodule Prism.FramesTest do
           launch("b", background: true),
           launch("c", state: :refused, refusal: :refused, bearer: nil)
         ])
-        |> Frames.activate({:full, "iframe_a"})
+        |> Frames.activate({:full, "t:local.a"})
         |> Frames.visibility()
 
       assert Frames.plan(t) == [{:freeze, {:app, "daily", "t:local.notes"}}]
@@ -369,7 +370,7 @@ defmodule Prism.FramesTest do
       refused = launch("c", id: "frm_refused_frm", state: :refused)
       t = held([live, frozen, refused])
 
-      assert {:ok, %{key: {:full, "iframe_a"}}} = Frames.attribute(t, "frm_live_frame_1")
+      assert {:ok, %{key: {:full, "t:local.a"}}} = Frames.attribute(t, "frm_live_frame_1")
       assert Frames.attribute(t, "frm_frozen_frame") == :error
       assert Frames.attribute(t, "frm_refused_frm") == :error
       assert Frames.attribute(t, "frm_not_this_views") == :error
@@ -461,10 +462,10 @@ defmodule Prism.FramesTest do
           launch("a", id: "frm_subject_one", bearer: "one-bearer"),
           launch("b", id: "frm_subject_two", bearer: "two-bearer")
         ])
-        |> Frames.put_subject({:full, "iframe_a"}, subject)
+        |> Frames.put_subject({:full, "t:local.a"}, subject)
 
       # Before its handshake the subject rides it, and nothing is due.
-      refute Frames.subject_due?(Frames.get(t, {:full, "iframe_a"}))
+      refute Frames.subject_due?(Frames.get(t, {:full, "t:local.a"}))
 
       assert {:ok, %{"credential" => "one-bearer", "subject" => ^subject}, _, t} =
                Frames.handshake(t, "frm_subject_one", nil)
@@ -472,9 +473,9 @@ defmodule Prism.FramesTest do
       # Once it runs, a new subject is held on the frame for the view to
       # tell its bridge.
       other = %{"kind" => "run", "id" => "exec_other"}
-      t = Frames.put_subject(t, {:full, "iframe_a"}, other)
-      assert Frames.get(t, {:full, "iframe_a"}).subject == other
-      assert Frames.subject_due?(Frames.get(t, {:full, "iframe_a"}))
+      t = Frames.put_subject(t, {:full, "t:local.a"}, other)
+      assert Frames.get(t, {:full, "t:local.a"}).subject == other
+      assert Frames.subject_due?(Frames.get(t, {:full, "t:local.a"}))
 
       assert {:ok, reply, _, _t} = Frames.handshake(t, "frm_subject_two", nil)
       assert reply == %{"credential" => "two-bearer"}
@@ -879,7 +880,7 @@ defmodule Prism.FramesTest do
     Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
 
     %{
-      id: "iframe_#{name}",
+      id: "t:local.#{name}",
       publisher: "local",
       name: name,
       version: "1.0.0",

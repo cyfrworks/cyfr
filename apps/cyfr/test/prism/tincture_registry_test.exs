@@ -353,6 +353,34 @@ defmodule Prism.TinctureRegistryTest do
       GenServer.stop(pid)
     end
 
+    test "a tincture is listed under the publisher, name and version of the path it is installed at" do
+      # One manifest names no publisher, as a pull's archive can leave it;
+      # the other names fields the path does not.
+      lay!("ath_test", "alice", "garden", "1.0.0", %{
+        "name" => "garden",
+        "tincture" => %{"entry" => "index.html"}
+      })
+
+      lay!("ath_test", "bob", "plot", "2.0.0", %{
+        "name" => "field",
+        "version" => "9.9.9",
+        "publisher" => "carol",
+        "tincture" => %{"entry" => "index.html"}
+      })
+
+      start_supervised!({TinctureRegistry, name: :test_path_names})
+
+      listed =
+        for tincture <- TinctureRegistry.list_tinctures(:test_path_names, lookup("ath_test")),
+            do: {tincture.publisher, tincture.name, tincture.version}
+
+      assert Enum.sort(listed) == [
+               {"alice", "garden", "1.0.0"},
+               {"bob", "plot", "2.0.0"},
+               {"local", "test-dash", "1.0.0"}
+             ]
+    end
+
     test "a tincture whose athanor row is missing or archived has no route" do
       {:ok, archived} =
         Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{

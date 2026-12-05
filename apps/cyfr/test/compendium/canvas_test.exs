@@ -45,6 +45,9 @@ defmodule Compendium.CanvasTest do
 
   @name "markets"
   @reference "t:local.markets"
+  @key Prima.EntryRef.canvas_key("local", "markets")
+  # Another publisher's canvas of the same name.
+  @shared "t:alice.markets"
   @page ~S|<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"></head><body><ul id="runs"></ul><script src="app.js"></script></body></html>|
   @files %{
     "index.html" => @page,
@@ -166,13 +169,13 @@ defmodule Compendium.CanvasTest do
       %{document: document, revision: revision} = versions!(ctx)
 
       {:ok, _} =
-        CanvasVersions.publish(actor(ctx), @name, %{document | allocated: "0.9.0"}, revision)
+        CanvasVersions.publish(actor(ctx), @key, %{document | allocated: "0.9.0"}, revision)
 
       assert {:ok, %{version: "0.9.1"}} = Canvas.write(ctx, write_args())
 
       # An installed version past the document's allocation.
       %{document: document, revision: revision} = versions!(ctx)
-      {:ok, _} = CanvasVersions.publish(actor(ctx), @name, %{document | allocated: nil}, revision)
+      {:ok, _} = CanvasVersions.publish(actor(ctx), @key, %{document | allocated: nil}, revision)
       assert {:ok, %{version: "0.9.2"}} = Canvas.write(ctx, write_args())
     end
 
@@ -253,8 +256,8 @@ defmodule Compendium.CanvasTest do
       assert {:error, {:invalid_argument, _}} =
                Canvas.write(ctx, Map.delete(write_args(), "template"))
 
-      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
-      assert {:error, {:not_found, "Canvas", @name}} = Canvas.versions(ctx, @name)
+      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @key)
+      assert {:error, {:not_found, "Canvas", @reference}} = Canvas.versions(ctx, @reference)
       refute version_exists?(ctx, "0.1.0")
 
       # At both bounds at once, the files are written; the bounds are the
@@ -282,8 +285,12 @@ defmodule Compendium.CanvasTest do
 
       assert {:error, {:conflict, sentence}} = Canvas.write(ctx, write_args(name: "notes"))
       assert sentence =~ "t:local.notes"
-      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), "notes")
-      assert {:error, {:not_found, "Canvas", "notes"}} = Canvas.versions(ctx, "notes")
+
+      assert {:error, :not_found} =
+               CanvasVersions.get(actor(ctx), Prima.EntryRef.canvas_key("local", "notes"))
+
+      assert {:error, {:not_found, "Canvas", "t:local.notes"}} =
+               Canvas.versions(ctx, "t:local.notes")
     end
 
     test "a react write with no builds service is refused unavailable and allocates nothing, " <>
@@ -297,7 +304,7 @@ defmodule Compendium.CanvasTest do
 
       assert message =~ "no builds service is configured"
       assert message =~ "CYFR_LOCUS_BUILDS_KEY"
-      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
+      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @key)
       refute version_exists?(ctx, "0.1.0")
 
       assert {:ok, %{version: "0.1.0"}} = Canvas.write(ctx, write_args())
@@ -380,7 +387,7 @@ defmodule Compendium.CanvasTest do
 
       # While the build runs, nothing is allocated and nothing written.
       assert_receive {:scripted_builder, :holding, handler}, 15_000
-      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
+      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @key)
       refute version_exists?(ctx, "0.1.0")
       send(handler, :continue)
 
@@ -456,7 +463,7 @@ defmodule Compendium.CanvasTest do
       end
 
       assert ScriptedBuilder.requests() == []
-      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
+      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @key)
     end
 
     test "a path beneath a file the template adds is refused before anything is allocated",
@@ -510,7 +517,7 @@ defmodule Compendium.CanvasTest do
       for {answer, expected} <- cases do
         ScriptedBuilder.script([answer])
         expected.(Canvas.write(ctx, write_args(template: "react", files: react_page())))
-        assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
+        assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @key)
         refute version_exists?(ctx, "0.1.0")
       end
 
@@ -532,7 +539,7 @@ defmodule Compendium.CanvasTest do
       # The request went with its caller: the builder saw the connection
       # close, and nothing of the version was allocated or written.
       assert_receive {:scripted_builder, :disconnected}, 15_000
-      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
+      assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @key)
       refute version_exists?(ctx, "0.1.0")
     end
 
@@ -604,7 +611,7 @@ defmodule Compendium.CanvasTest do
 
       # A version that is no installed canvas version is not found, and
       # spends nothing.
-      assert {:error, {:not_found, "Canvas version", "markets 9.9.9"}} =
+      assert {:error, {:not_found, "Canvas version", "t:local.markets:9.9.9"}} =
                activate(ctx, "9.9.9", other.frame)
 
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, other.id)
@@ -635,7 +642,7 @@ defmodule Compendium.CanvasTest do
       {:ok, 1} =
         CanvasVersions.publish(
           actor(ctx),
-          @name,
+          @key,
           %{CanvasVersions.empty() | allocated: "0.1.8"},
           0
         )
@@ -646,7 +653,7 @@ defmodule Compendium.CanvasTest do
       assert older > newer
 
       {:ok, _} = activate(ctx, newer, trial!(ctx, newer).frame)
-      {:ok, before} = CanvasVersions.get(actor(ctx), @name)
+      {:ok, before} = CanvasVersions.get(actor(ctx), @key)
       assert %{working: ^newer, kept: nil} = before.document
 
       late = trial!(ctx, older)
@@ -654,11 +661,12 @@ defmodule Compendium.CanvasTest do
       assert {:error, {:conflict, sentence}} = activate(ctx, older, late.frame)
 
       assert sentence ==
-               "a newer version of canvas markets is working (0.1.10), so 0.1.9 is not activated"
+               "a newer version of canvas t:local.markets is working (0.1.10), so 0.1.9 is not " <>
+                 "activated"
 
       # Spent and checked, and the document is as it was, byte for byte.
       assert %FrameCredential{state: "revoked"} = Arca.Repo.get(FrameCredential, late.id)
-      assert {:ok, ^before} = CanvasVersions.get(actor(ctx), @name)
+      assert {:ok, ^before} = CanvasVersions.get(actor(ctx), @key)
 
       # A failed trial of the older version is still recorded.
       failed = trial!(ctx, older)
@@ -766,7 +774,13 @@ defmodule Compendium.CanvasTest do
       activate = Enum.find(tool.operations, &(&1.action == "activate"))
       assert Enum.map(activate.args, & &1.name) == ~w(canvas version frame outcome)
 
-      args = %{"canvas" => @name, "version" => v1, "frame" => trial.frame, "outcome" => "ready"}
+      args = %{
+        "canvas" => @reference,
+        "version" => v1,
+        "frame" => trial.frame,
+        "outcome" => "ready"
+      }
+
       gate = Sanctum.TestContext.via(ctx, :prism)
 
       assert {:ok, _} =
@@ -821,7 +835,13 @@ defmodule Compendium.CanvasTest do
       v1 = write!(ctx)
       trial = trial!(ctx, v1)
       gate = Sanctum.TestContext.via(ctx, :prism)
-      args = %{"action" => "activate", "canvas" => @name, "version" => v1, "outcome" => "ready"}
+
+      args = %{
+        "action" => "activate",
+        "canvas" => @reference,
+        "version" => v1,
+        "outcome" => "ready"
+      }
 
       # Each is refused as no frame id, after admission: the row is written.
       for frame <- [trial.bearer, "trial " <> trial.bearer <> " ended"] do
@@ -844,7 +864,7 @@ defmodule Compendium.CanvasTest do
       assert rows |> Enum.map(&Jason.decode!(&1.input)["frame"]) |> Enum.sort() ==
                ["[REDACTED]", "trial [REDACTED] ended"]
 
-      assert Enum.all?(rows, &(Jason.decode!(&1.input)["canvas"] == @name))
+      assert Enum.all?(rows, &(Jason.decode!(&1.input)["canvas"] == @reference))
 
       for row <- rows,
           value <- Map.values(Map.from_struct(row)),
@@ -873,16 +893,21 @@ defmodule Compendium.CanvasTest do
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, trial.id)
 
       for {args, sentence} <- [
-            {%{"version" => "1.0"}, "a canvas version is MAJOR.MINOR.PATCH"},
+            {%{"version" => "1.0"}, "a canvas version is a version as the registry spells one"},
+            {%{"version" => "1.0.0+"},
+             "a canvas version is a version as the registry spells one"},
             {%{"outcome" => "maybe"}, "the outcome is one of ready, not_ready, died"},
-            {%{"canvas" => "Markets"}, "a canvas's name"}
+            {%{"canvas" => @name}, "a canvas is named by its tincture's reference"},
+            {%{"canvas" => "#{@reference}:#{v1}"},
+             "a canvas is named by its tincture's reference"},
+            {%{"canvas" => "t:LOCAL.markets"}, "a canvas is named by its tincture's reference"}
           ] do
         assert {:error, {:invalid_argument, said}} =
                  Canvas.activate(
                    ctx,
                    Map.merge(
                      %{
-                       "canvas" => @name,
+                       "canvas" => @reference,
                        "version" => v1,
                        "frame" => trial.frame,
                        "outcome" => "ready"
@@ -914,27 +939,33 @@ defmodule Compendium.CanvasTest do
 
       # The grant the kept version was kept under is not today's.
       owner_profile!(ctx, :needs_consent)
-      assert {:error, :consent_required} = Canvas.restore(ctx, @name)
+      assert {:error, :consent_required} = Canvas.restore(ctx, @reference)
       assert %{document: ^before, revision: ^revision} = versions!(ctx)
 
       owner_profile!(ctx, :active)
-      assert {:ok, %{document: restored, revision: published}} = Canvas.restore(ctx, @name)
+      assert {:ok, %{document: restored, revision: published}} = Canvas.restore(ctx, @reference)
       assert %{working: ^v1, kept: ^v2} = restored
       assert published == revision + 1
       assert %{document: ^restored} = versions!(ctx)
 
       # Restoring again is the way forward to the version it replaced.
-      assert {:ok, %{document: %{working: ^v2, kept: ^v1}}} = Canvas.restore(ctx, @name)
+      assert {:ok, %{document: %{working: ^v2, kept: ^v1}}} = Canvas.restore(ctx, @reference)
     end
 
     test "a canvas with no kept version is not found", %{ctx: ctx} do
-      assert {:error, {:not_found, "Kept version of canvas", @name}} = Canvas.restore(ctx, @name)
+      assert {:error, {:not_found, "Kept version of canvas", @reference}} =
+               Canvas.restore(ctx, @reference)
 
       v1 = write!(ctx)
-      assert {:error, {:not_found, "Kept version of canvas", @name}} = Canvas.restore(ctx, @name)
+
+      assert {:error, {:not_found, "Kept version of canvas", @reference}} =
+               Canvas.restore(ctx, @reference)
 
       {:ok, _} = activate(ctx, v1, trial!(ctx, v1).frame)
-      assert {:error, {:not_found, "Kept version of canvas", @name}} = Canvas.restore(ctx, @name)
+
+      assert {:error, {:not_found, "Kept version of canvas", @reference}} =
+               Canvas.restore(ctx, @reference)
+
       assert %{document: %{working: ^v1, kept: nil}} = versions!(ctx)
 
       assert {:error, {:invalid_argument, _}} = Canvas.restore(ctx, "../markets")
@@ -956,8 +987,8 @@ defmodule Compendium.CanvasTest do
       for status <- [:active, :needs_consent] do
         owner_profile!(ctx, status)
 
-        assert {:error, {:not_found, "Canvas version", "markets " <> ^v1}} =
-                 Canvas.restore(ctx, @name)
+        assert {:error, {:not_found, "Canvas version", "t:local.markets:" <> ^v1}} =
+                 Canvas.restore(ctx, @reference)
 
         assert %{document: ^before, revision: ^revision} = versions!(ctx)
       end
@@ -976,7 +1007,7 @@ defmodule Compendium.CanvasTest do
       answers =
         race([
           fn -> activate(ctx, v3, t3.frame) end,
-          fn -> Canvas.restore(ctx, @name) end
+          fn -> Canvas.restore(ctx, @reference) end
         ])
 
       assert [{:ok, _}] = for({:ok, _} = ok <- answers, do: ok)
@@ -990,6 +1021,132 @@ defmodule Compendium.CanvasTest do
   end
 
   # ---------------------------------------------------------------------------
+  # A canvas of any publisher
+  # ---------------------------------------------------------------------------
+
+  describe "a canvas of another publisher" do
+    test "keeps a document of its own: its activation and restore leave the person's own " <>
+           "canvas of the same name as it was, and a write still writes the person's own",
+         %{ctx: ctx} do
+      v1 = write!(ctx)
+      {:ok, _} = activate(ctx, v1, trial!(ctx, v1).frame)
+      own = versions!(ctx)
+
+      shared!(ctx, "1.0.0")
+      shared!(ctx, "1.1.0")
+      owner_profile!(ctx, :active, @shared)
+
+      assert {:ok, %{canvas: @shared, activated: true}} =
+               activate_of(ctx, @shared, "1.0.0", trial_of!(ctx, @shared, "1.0.0").frame)
+
+      assert {:ok, %{document: %{working: "1.1.0", kept: "1.0.0"}}} =
+               activate_of(ctx, @shared, "1.1.0", trial_of!(ctx, @shared, "1.1.0").frame)
+
+      assert versions!(ctx) == own
+
+      assert {:ok, %{canvas: @shared, document: %{working: "1.0.0", kept: "1.1.0"}}} =
+               Canvas.restore(ctx, @shared)
+
+      assert {:ok, %{canvas: @shared, document: %{working: "1.0.0", kept: "1.1.0"}}} =
+               Canvas.versions(ctx, @shared)
+
+      assert versions!(ctx) == own
+
+      # A bare name, and a reference that names a version, name no canvas.
+      for named <- [@name, "#{@shared}:1.0.0"] do
+        assert {:error, {:invalid_argument, _}} = Canvas.versions(ctx, named)
+        assert {:error, {:invalid_argument, _}} = Canvas.restore(ctx, named)
+      end
+
+      # A write writes the person's own, and allocates in its document alone.
+      assert {:ok, %{canvas: @name, reference: "t:local.markets:" <> v2}} =
+               Canvas.write(ctx, write_args([]))
+
+      assert %{document: %{allocated: ^v2, working: ^v1}} = versions!(ctx)
+
+      assert {:ok, %{document: %{allocated: nil, working: "1.0.0"}}} =
+               Canvas.versions(ctx, @shared)
+    end
+
+    test "a validation credential is spent only by its own canvas's activation", %{ctx: ctx} do
+      install!(ctx, @name, "1.0.0", canvas_manifest("1.0.0")["tincture"])
+
+      # One name, one version and equal digests: only the publisher tells
+      # the two trials apart.
+      assert {:ok, %{"digest" => artifact, "release_digest" => digest}} =
+               Compendium.inspect_entry(ctx, "#{@reference}:1.0.0")
+
+      shared!(ctx, "1.0.0", artifact)
+      owner_profile!(ctx, :active)
+      owner_profile!(ctx, :active, @shared)
+
+      assert {:ok, %{"release_digest" => ^digest}} =
+               Compendium.inspect_entry(ctx, "#{@shared}:1.0.0")
+
+      theirs = trial_of!(ctx, @shared, "1.0.0")
+
+      assert {:error, %Prima.Refusal{class: :forbidden, reason: :not_validated}} =
+               activate(ctx, "1.0.0", theirs.frame)
+
+      assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, theirs.id)
+      assert %{document: %{working: nil}, revision: 0} = versions!(ctx)
+
+      assert {:ok, %{activated: true}} = activate_of(ctx, @shared, "1.0.0", theirs.frame)
+      assert %FrameCredential{state: "revoked"} = Arca.Repo.get(FrameCredential, theirs.id)
+      assert %{document: %{working: nil}, revision: 0} = versions!(ctx)
+    end
+  end
+
+  describe "the registry's versions" do
+    test "a pre-release activates over its release's predecessor, its release over it, and an " <>
+           "older ready after that is the conflict",
+         %{ctx: ctx} do
+      for version <- ["1.0.0", "1.1.0-rc.1", "1.1.0"],
+          do: shared!(ctx, version)
+
+      owner_profile!(ctx, :active, @shared)
+
+      for version <- ["1.0.0", "1.1.0-rc.1", "1.1.0"] do
+        assert {:ok, %{activated: true, document: %{working: ^version}}} =
+                 activate_of(ctx, @shared, version, trial_of!(ctx, @shared, version).frame)
+      end
+
+      {:ok, before} = Canvas.versions(ctx, @shared)
+      assert %{working: "1.1.0", kept: "1.1.0-rc.1"} = before.document
+
+      assert {:error, {:conflict, _}} =
+               activate_of(ctx, @shared, "1.0.0", trial_of!(ctx, @shared, "1.0.0").frame)
+
+      assert {:ok, ^before} = Canvas.versions(ctx, @shared)
+    end
+
+    test "a build of the working version's precedence is never activated over it, in either order",
+         %{ctx: ctx} do
+      for {working, candidate} <- [{"1.1.0+a", "1.1.0+b"}, {"2.1.0+b", "2.1.0+a"}] do
+        for version <- [working, candidate],
+            do: shared!(ctx, version)
+
+        owner_profile!(ctx, :active, @shared)
+
+        {:ok, _} = activate_of(ctx, @shared, working, trial_of!(ctx, @shared, working).frame)
+        {:ok, before} = Canvas.versions(ctx, @shared)
+        assert before.document.working == working
+
+        refute Prism.CanvasValidation.needed?(before.document, candidate)
+
+        late = trial_of!(ctx, @shared, candidate)
+
+        assert {:ok, %{activated: false, document: document, revision: revision}} =
+                 activate_of(ctx, @shared, candidate, late.frame)
+
+        assert {document, revision} == {before.document, before.revision}
+        assert {:ok, ^before} = Canvas.versions(ctx, @shared)
+        assert %FrameCredential{state: "revoked"} = Arca.Repo.get(FrameCredential, late.id)
+      end
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # canvas.versions and canvas.catalog
   # ---------------------------------------------------------------------------
 
@@ -999,21 +1156,28 @@ defmodule Compendium.CanvasTest do
          %{ctx: ctx} do
       install!(ctx, "weather", "1.0.0", %{"canvas" => %{}, "entry" => "index.html"})
 
-      assert {:ok, %{canvas: "weather", document: document, revision: 0}} =
-               Canvas.versions(ctx, "weather")
+      assert {:ok, %{canvas: "t:local.weather", document: document, revision: 0}} =
+               Canvas.versions(ctx, "t:local.weather")
 
       assert document == CanvasVersions.empty()
-      assert Compendium.canvas_versions(ctx, "weather") == Canvas.versions(ctx, "weather")
+
+      assert Compendium.canvas_versions(ctx, "t:local.weather") ==
+               Canvas.versions(ctx, "t:local.weather")
 
       install!(ctx, "notes", "1.0.0", %{"entry" => "index.html"})
-      assert {:error, {:not_found, "Canvas", "notes"}} = Canvas.versions(ctx, "notes")
-      assert {:error, {:not_found, "Canvas", "absent"}} = Canvas.versions(ctx, "absent")
+
+      assert {:error, {:not_found, "Canvas", "t:local.notes"}} =
+               Canvas.versions(ctx, "t:local.notes")
+
+      assert {:error, {:not_found, "Canvas", "t:local.absent"}} =
+               Canvas.versions(ctx, "t:local.absent")
+
       assert {:error, {:invalid_argument, _}} = Canvas.versions(ctx, "No Such")
 
       v1 = write!(ctx)
 
-      assert {:ok, %{canvas: @name, document: %{allocated: ^v1}, revision: 1}} =
-               Compendium.canvas_versions(ctx, @name)
+      assert {:ok, %{canvas: @reference, document: %{allocated: ^v1}, revision: 1}} =
+               Compendium.canvas_versions(ctx, @reference)
     end
   end
 
@@ -1257,7 +1421,7 @@ defmodule Compendium.CanvasTest do
   # in its versions document, then its page installed and registered.
   defp write!(ctx) do
     {document, revision} =
-      case CanvasVersions.get(actor(ctx), @name) do
+      case CanvasVersions.get(actor(ctx), @key) do
         {:ok, %{document: document, revision: revision}} -> {document, revision}
         {:error, :not_found} -> {CanvasVersions.empty(), 0}
       end
@@ -1269,7 +1433,7 @@ defmodule Compendium.CanvasTest do
       end
 
     {:ok, _} =
-      CanvasVersions.publish(actor(ctx), @name, %{document | allocated: version}, revision)
+      CanvasVersions.publish(actor(ctx), @key, %{document | allocated: version}, revision)
 
     install!(ctx, @name, version, canvas_manifest(version)["tincture"])
     owner_profile!(ctx, :active)
@@ -1311,14 +1475,63 @@ defmodule Compendium.CanvasTest do
       )
   end
 
+  # A version of another publisher's canvas, installed as a pull leaves
+  # it: its files in the athanor's tree and its registry row, of the
+  # artifact digest `artifact` when one is given, which the root's
+  # projection is told it holds.
+  defp shared!(ctx, version, artifact \\ nil) do
+    {:ok, %Prima.EntryRef{namespace: publisher, name: name}} = Prima.EntryRef.parse(@shared)
+    manifest = canvas_manifest(version)
+
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
+      manifest: manifest,
+      files: [{"index.html", "<html><head></head><body>shared</body></html>"}]
+    )
+
+    digest = artifact || "sha256:" <> Prima.Digest.sha256_hex(publisher <> name <> version)
+    {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(actor(ctx), %{
+        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: version,
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: digest,
+        release_digest: release_digest,
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: publisher,
+        publisher_id: "local|#{publisher}|#{ctx.namespace}",
+        source: Compendium.Source.filesystem(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor(ctx), "entries")
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor(ctx), "entries", token, fn -> :acknowledged end)
+
+    :ok
+  end
+
   defp versions!(ctx) do
-    {:ok, %{document: document, revision: revision}} = Canvas.versions(ctx, @name)
+    {:ok, %{document: document, revision: revision}} = Canvas.versions(ctx, @reference)
     %{document: document, revision: revision}
   end
 
-  defp activate(ctx, version, frame, outcome \\ "ready") do
+  defp activate(ctx, version, frame, outcome \\ "ready"),
+    do: activate_of(ctx, @reference, version, frame, outcome)
+
+  defp activate_of(ctx, reference, version, frame, outcome \\ "ready") do
     Canvas.activate(ctx, %{
-      "canvas" => @name,
+      "canvas" => reference,
       "version" => version,
       "frame" => frame,
       "outcome" => outcome
@@ -1328,13 +1541,17 @@ defmodule Compendium.CanvasTest do
   # A glass's trial of `version`: a hidden frame's validation credential,
   # minted for the version's release digest under the grant revision a
   # frame opens under.
-  defp trial!(ctx, version, revision \\ nil) do
+  defp trial!(ctx, version, revision \\ nil), do: trial_of!(ctx, @reference, version, revision)
+
+  defp trial_of!(ctx, reference, version, revision \\ nil) do
+    {:ok, %Prima.EntryRef{namespace: publisher, name: name}} = Prima.EntryRef.parse(reference)
+
     {:ok, %{"release_digest" => digest}} =
-      Compendium.inspect_entry(ctx, "#{@reference}:#{version}")
+      Compendium.inspect_entry(ctx, "#{reference}:#{version}")
 
     revision =
       revision ||
-        case Compendium.tincture_grant_revision(ctx, "#{@reference}:#{version}") do
+        case Compendium.tincture_grant_revision(ctx, "#{reference}:#{version}") do
           {:ok, revision} -> revision
         end
 
@@ -1343,7 +1560,7 @@ defmodule Compendium.CanvasTest do
     {:ok, %{credential: bearer, id: id}} =
       TinctureAuth.mint_validation_credential(
         ctx,
-        %{publisher: "local", name: @name, version: version},
+        %{publisher: publisher, name: name, version: version},
         digest,
         revision,
         frame
@@ -1353,21 +1570,22 @@ defmodule Compendium.CanvasTest do
   end
 
   # The canvas's one owner profile, active or waiting for the person.
-  defp owner_profile!(ctx, status) do
-    policy = ConsentFixtures.empty_policy(@reference)
+  defp owner_profile!(ctx, status, reference \\ @reference) do
+    policy = ConsentFixtures.empty_policy(reference)
+    id = binary_part(Prima.Digest.sha256_hex(reference), 0, 12)
 
     :ok =
       ConsentFixtures.seed_head!(
         ctx,
         %{
-          id: "prof_markets",
+          id: "prof_" <> id,
           kind: :owner,
-          source_ref: @reference,
+          source_ref: reference,
           label: "owner",
           status: status
         },
         %{
-          id: "cons_markets",
+          id: "cons_" <> id,
           revision: 1,
           scope: :versionless,
           pinned_version: "",
@@ -1376,7 +1594,7 @@ defmodule Compendium.CanvasTest do
           commit_digest: "sha256:commit",
           blob_digest: Prima.Digest.sha256(policy),
           resolved_policy: policy,
-          activation: %{@reference => "sha256:act"}
+          activation: %{reference => "sha256:act"}
         }
       )
   end
@@ -1392,7 +1610,7 @@ defmodule Compendium.CanvasTest do
     :ok =
       :telemetry.attach(id, [:arca, :repo, :query], &__MODULE__.held_read/4, %{
         test: self(),
-        key: CanvasVersions.key(@name)
+        key: CanvasVersions.key(@key)
       })
 
     on_exit(fn -> :telemetry.detach(id) end)

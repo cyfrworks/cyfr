@@ -298,10 +298,11 @@ defmodule Compendium do
   # ---------------------------------------------------------------------------
 
   @doc """
-  A canvas's versions document and its revision, read under the caller's
-  context (`Compendium.Canvas.versions/2`): which version a glass opens,
-  which one is kept and which validation last failed. Refusals are the
-  `canvas` tool's.
+  The versions document of the canvas `reference` names, by its canonical
+  versionless reference of any publisher, and its revision, read under
+  the caller's context (`Compendium.Canvas.versions/2`): which version a
+  frame opens, which one is kept and which validation last failed.
+  Refusals are the `canvas` tool's.
   """
   @spec canvas_versions(Context.t(), String.t()) ::
           {:ok,
@@ -311,7 +312,7 @@ defmodule Compendium do
              revision: non_neg_integer()
            }}
           | {:error, term()}
-  defdelegate canvas_versions(ctx, name), to: Compendium.Canvas, as: :versions
+  defdelegate canvas_versions(ctx, reference), to: Compendium.Canvas, as: :versions
 
   @doc """
   The call a desktop's control `id` makes when the person presses it with

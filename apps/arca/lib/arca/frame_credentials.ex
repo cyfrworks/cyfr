@@ -71,6 +71,12 @@ defmodule Arca.FrameCredentials do
           updated_at: DateTime.t()
         }
 
+  @typedoc "What a validation row is spent for: the tincture version trialled and its digest."
+  @type trialled :: %{
+          reference: %{publisher: String.t(), name: String.t(), version: String.t()},
+          version_digest: String.t()
+        }
+
   @doc """
   Record the frame credential of a frame `attrs.frame_id` opened in the
   actor's athanor: `user_id`, the tincture version it opened (`publisher`,
@@ -296,21 +302,31 @@ defmodule Arca.FrameCredentials do
   Spend the validation row of the frame `frame_id` in the actor's
   athanor, once: revoke it, under the server's live ownership, only when
   it is a `validation` row, `active`, before its deadline on the
-  database's clock, the actor's person's, and of `expected_digest`. Every
+  database's clock, the actor's person's, and minted for `expected`: the
+  tincture version's publisher, name and version and its digest. Every
   condition is read on the row inside this locking transaction, before it
   writes, so of two consumes of one row exactly one revokes it.
 
   Answers the revoked row. A row that is absent or fails any condition is
   `:not_live`, and a server that lost its slot `:not_owner`; neither
-  writes anything, so a consume with the wrong digest leaves the row to
-  one with the right one.
+  writes anything, so a consume for another version, of another
+  publisher's tincture of the same name and digest among them, leaves the
+  row to the one it was minted for.
   """
-  @spec consume(Prima.Actor.t(), String.t(), String.t()) ::
+  @spec consume(Prima.Actor.t(), String.t(), trialled()) ::
           {:ok, row()}
           | {:error, :not_live | :not_owner | :no_athanor | :database_error | :instance_closed}
-  def consume(%Prima.Actor{athanor_id: athanor_id} = actor, frame_id, expected_digest)
+  def consume(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        frame_id,
+        %{
+          reference: %{publisher: publisher, name: name, version: version},
+          version_digest: digest
+        } = expected
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(frame_id) and
-             is_binary(expected_digest) do
+             is_binary(publisher) and is_binary(name) and is_binary(version) and
+             is_binary(digest) do
     Arca.Repo.owned(actor.instance, "Arca.FrameCredentials.consume", fn ->
       # The row and the clock are read once the transaction holds the write
       # lock, so a consume that waited behind another judges the deadline
@@ -318,13 +334,13 @@ defmodule Arca.FrameCredentials do
       row = locked_frame(actor, frame_id)
       now = Arca.ServerMetaStorage.now!()
 
-      if consumable?(row, actor, expected_digest, now),
+      if consumable?(row, actor, expected, now),
         do: set_state(row, "active", "revoked"),
         else: {:error, :not_live}
     end)
   end
 
-  def consume(%Prima.Actor{}, _frame_id, _expected_digest), do: {:error, :no_athanor}
+  def consume(%Prima.Actor{}, _frame_id, _expected), do: {:error, :no_athanor}
 
   @doc false
   # The retention kind's count: revoked rows of the athanor retired before
@@ -401,17 +417,23 @@ defmodule Arca.FrameCredentials do
            purpose: "validation",
            state: "active",
            user_id: user_id,
+           publisher: publisher,
+           name: name,
+           version: version,
            version_digest: digest,
            deadline: deadline
          },
          %Prima.Actor{user_id: user_id},
-         digest,
+         %{
+           reference: %{publisher: publisher, name: name, version: version},
+           version_digest: digest
+         },
          now
        )
        when is_binary(user_id) and user_id != "",
        do: DateTime.compare(deadline, now) == :gt
 
-  defp consumable?(_row, _actor, _expected_digest, _now), do: false
+  defp consumable?(_row, _actor, _expected, _now), do: false
 
   defp move(actor, id, from, to) do
     case locked_row(actor, id) do

@@ -203,11 +203,11 @@ defmodule Compendium.Providers.CanvasTest do
       assert {:ok, %{canvas: "markets", version: "0.1.0", reference: "t:local.markets:0.1.0"}} =
                call(ctx, "write", write_args())
 
-      assert {:ok, %{canvas: "markets", document: %{allocated: "0.1.0"}, revision: 1}} =
-               call(ctx, "versions", %{"canvas" => "markets"})
+      assert {:ok, %{canvas: "t:local.markets", document: %{allocated: "0.1.0"}, revision: 1}} =
+               call(ctx, "versions", %{"canvas" => "t:local.markets"})
 
-      assert {:error, {:not_found, "Kept version of canvas", "markets"}} =
-               call(ctx, "restore", %{"canvas" => "markets"})
+      assert {:error, {:not_found, "Kept version of canvas", "t:local.markets"}} =
+               call(ctx, "restore", %{"canvas" => "t:local.markets"})
     end
 
     test "an unknown tool is refused" do
@@ -235,20 +235,20 @@ defmodule Compendium.Providers.CanvasTest do
         assert class.(call(ctx, "write", args)) == :invalid_argument
       end
 
-      assert class.(call(ctx, "versions", %{"canvas" => "absent"})) == :not_found
+      assert class.(call(ctx, "versions", %{"canvas" => "t:local.absent"})) == :not_found
 
       assert class.(
                call(ctx, "activate", %{
-                 "canvas" => "markets",
+                 "canvas" => "t:local.markets",
                  "version" => "1.0.0",
                  "frame" => "frm_never_trialled",
                  "outcome" => "ready"
                })
              ) == :not_found
 
-      assert class.(call(ctx, "restore", %{"canvas" => "absent"})) == :not_found
+      assert class.(call(ctx, "restore", %{"canvas" => "t:local.absent"})) == :not_found
 
-      assert class.(call(ctx, "activate", %{"canvas" => "markets", "outcome" => "won"})) ==
+      assert class.(call(ctx, "activate", %{"canvas" => "t:local.markets", "outcome" => "won"})) ==
                :invalid_argument
 
       # A stale document is a conflict, as a name another tincture holds is.
@@ -267,13 +267,13 @@ defmodule Compendium.Providers.CanvasTest do
 
     test "the gate answers the tool's refusal, classed with the sentence the tool wrote",
          %{ctx: ctx} do
-      assert {:error, {:not_found, "Canvas", "absent"} = absent} =
+      assert {:error, {:not_found, "Canvas", "t:local.absent"} = absent} =
                Sanctum.Gate.call_external("canvas", ctx, %{
                  "action" => "versions",
-                 "canvas" => "absent"
+                 "canvas" => "t:local.absent"
                })
 
-      assert %Prima.Refusal{class: :not_found, message: "Canvas not found: absent"} =
+      assert %Prima.Refusal{class: :not_found, message: "Canvas not found: t:local.absent"} =
                Prima.Refusal.classify(absent)
 
       assert {:error, {:invalid_argument, sentence} = unreadable} =
