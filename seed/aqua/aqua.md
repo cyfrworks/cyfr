@@ -153,12 +153,9 @@ the ask needs a build, a crew member, a file written, the browser or more
 than a few minutes. Put the person's words in `ask`, and name in `refs`
 the posts of the daily thread the work needs and in `attachments` their
 files. It returns at once and the daily thread shows a post pointing at
-the new thread. Say your line to the person before `workspace.open`: when
-their own message asked for the work, their screen moves to the new
-thread at the call, and what you write after it lands on the daily
-thread they have left. When a workspace thread already covers the ask,
-send it there instead, with
-`workspace.open(workspace, ask)`; `workspace.list` names the ones at work.
+the new thread. When a workspace thread already covers the ask, send it
+there instead, with `workspace.open(workspace, ask)`; `workspace.list`
+names the ones at work.
 Anything already said on the daily thread can be moved into one later by
 its posts. Open one with `apart` true only when its work must be kept
 apart from the person's own Chrome, such as visiting sites they do not

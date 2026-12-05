@@ -558,6 +558,54 @@ defmodule Aqua.PromptTest do
     end
   end
 
+  # An athanor keeps its own copy of the soul across a release
+  # (`Compendium.AquaTemplate`): a copy filled before `workspace.open`
+  # moved the screen still tells Aqua to show the thread after the call,
+  # and the prelude every turn reads says what the call does.
+  test "a soul whose copy predates the move is told by the prelude that workspace.open " <>
+         "moves the screen at the call",
+       %{ctx: ctx} do
+    shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
+
+    now =
+      "the new thread. When a workspace thread already covers the ask, send it\n" <>
+        "there instead, with `workspace.open(workspace, ask)`; `workspace.list`\n" <>
+        "names the ones at work.\n"
+
+    before =
+      "the new thread: tell the person you opened it, in a line, and go on.\n" <>
+        "When their own message asked for the work, end your turn by showing them\n" <>
+        "the new thread with `ui.thread.show`. When a workspace thread already\n" <>
+        "covers the ask, send it there instead, with\n" <>
+        "`workspace.open(workspace, ask)`; `workspace.list` names the ones at work.\n"
+
+    assert shipped =~ now
+    actor = Sanctum.Context.actor(ctx)
+
+    :ok =
+      Arca.put(
+        actor,
+        Compendium.AquaPath.agent_file("aqua"),
+        String.replace(shipped, now, before)
+      )
+
+    {:ok, soul} = Compendium.AquaAgent.get(ctx, "aqua")
+
+    instructions =
+      Prompt.compose(ctx,
+        agent: %{"name" => "aqua", "prompt" => soul.prompt, "tools" => soul.tools},
+        authority: nil
+      ).instructions
+
+    assert instructions =~ "end your turn by showing them\nthe new thread with `ui.thread.show`"
+
+    assert instructions =~
+             "- In a turn the person's own message opened, `workspace.open` moves\n" <>
+               "  their screen to the new thread it opens, at the call: say what you\n" <>
+               "  have to say before it, since what you write after it lands on the\n" <>
+               "  thread they have left, and call no `ui.thread.show` after it.\n"
+  end
+
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do
     prompt =
       Prompt.compose(ctx, agent: agent(%{"entry.pull" => "ask"}), authority: nil).text
