@@ -19,7 +19,7 @@ defmodule Aqua.Providers.Card do
   turn a schedule started writes and reads cards too.
 
   `put` writes one card row an entry, in the list's order, under the
-  turn's fence, every row or none (`Arca.Cards.put/3`), and answers each
+  turn's fence, every row or none (`Aqua.Tape.put_cards/3`), and answers each
   entry's card: its key, how it stands and its revision. A refused entry
   is `{:entry, index, reason}`, its place counted from 0.
 
@@ -264,15 +264,12 @@ defmodule Aqua.Providers.Card do
 
   defp put(ctx, args) do
     with {:ok, turn} <- own_turn(ctx, args) do
-      case Arca.Cards.put(Context.actor(ctx), turn.id, %{
+      case Tape.put_cards(ctx, turn, %{
              fence: turn.fence,
              cards: args["cards"],
              execution_id: turn.root_execution_id
            }) do
         {:ok, results} ->
-          # A card that waits, or no longer waits, moves its workspace
-          # thread's state, which the person's list shows.
-          Aqua.ThreadList.changed(ctx, turn.thread_id)
           {:ok, %{cards: Enum.map(results, &Map.take(&1, [:key, :stands, :revision]))}}
 
         {:error, {:entry, index, reason}} ->

@@ -222,6 +222,34 @@ defmodule Aqua.StreamsTest do
       assert heard(ada, id) == listed_as(ada, id, shown)
     end
 
+    test "a canvas's dismissal of the card a workspace thread waits on tells the list it waits " <>
+           "no longer",
+         %{ada: ada} do
+      work = workspace!(ada.actor, "Book the trip")
+      id = work.id
+      shown = %{"kind" => "workspace", "title" => "Book the trip"}
+      listen(ada)
+
+      turn = asked!(ada, work)
+      assert heard(ada, id) == listed_as(ada, id, shown)
+      _started = asks!(ada, turn, "Which account?")
+      assert heard(ada, id) == listed_as(ada, id, Map.put(shown, "waits_on_you", true))
+
+      [card] = for %{kind: "card", card_id: nil} = row <- Threads.messages(ada.actor, id), do: row
+
+      {:ok, _} =
+        Tape.send_cards(ada.ctx, id, %{
+          frame: id,
+          canvas: Prima.EntryRef.build("t", "local", "canvas", "0.9.0"),
+          acts: [%{"card" => card.id, "act" => "dismiss"}],
+          person_id: ada.user.id,
+          origin: :interactive
+        })
+
+      refute match?({:ok, %{workspace_state: "needs_you"}}, Threads.get(ada.actor, id))
+      assert heard(ada, id) == listed_as(ada, id, shown)
+    end
+
     test "a crew member's child thread is never on the list", %{ada: ada} do
       {:ok, room} = Arca.Test.Days.thread(ada.actor)
       {:ok, child} = Threads.crew_thread(ada.actor, room.id, "planner")

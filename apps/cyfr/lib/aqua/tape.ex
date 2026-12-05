@@ -1029,8 +1029,24 @@ defmodule Aqua.Tape do
   end
 
   @doc """
+  Aqua's card rows, put by `turn` under its fence (`Arca.Cards.put/3`,
+  whose `attrs` it takes). A card that comes to wait, or no longer
+  waits, moves its workspace thread's state, which the person's list
+  shows, so the thread's place there is announced after the commit.
+  """
+  @spec put_cards(Context.t(), turn(), map()) :: {:ok, [map()]} | {:error, term()}
+  def put_cards(%Context{} = ctx, turn, attrs) when is_map(attrs) do
+    with {:ok, results} <- Arca.Cards.put(Sanctum.Context.actor(ctx), turn.id, attrs) do
+      announce_lists(ctx, turn.thread_id, nil)
+      {:ok, results}
+    end
+  end
+
+  @doc """
   A canvas's send of acts on cards, landing in `thread_id`, every act or
-  none (`Arca.Cards.send/3`, whose `attrs` it takes). The send that
+  none (`Arca.Cards.send/3`, whose `attrs` it takes). An act that ends a
+  card's wait moves its workspace thread's state, so the thread's place
+  in the person's list is announced after the commit. The send that
   recorded the thread's `card_send` record wakes the crew's delivery
   consumer after its commit, which tells Aqua once the thread's sends
   are quiet; a lost wake is delivered by its tick.
@@ -1039,6 +1055,7 @@ defmodule Aqua.Tape do
           {:ok, %{rows: [row()], recorded: boolean()}} | {:error, term()}
   def send_cards(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
     with {:ok, sent} <- Arca.Cards.send(Sanctum.Context.actor(ctx), thread_id, attrs) do
+      announce_lists(ctx, thread_id, nil)
       if sent.recorded, do: wake_crew(ctx)
       {:ok, sent}
     end
