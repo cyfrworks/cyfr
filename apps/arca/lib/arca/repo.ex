@@ -238,7 +238,9 @@ defmodule Arca.Repo do
   its committed attempt's alone. `key` runs once a transaction: a `fun`
   given under a key already given there is dropped. They run in the
   order of their keys, in the writer's process, outside the transaction,
-  so one that writes opens a transaction of its own.
+  so one that writes opens a transaction of its own. They run after the
+  commit and before the transaction's call returns, so one that raises
+  makes a committed write look failed: `fun` must not raise.
 
   This is how a write deep inside its transaction says what it moved,
   however its writer reached it (`Arca.Cards.note/2`).

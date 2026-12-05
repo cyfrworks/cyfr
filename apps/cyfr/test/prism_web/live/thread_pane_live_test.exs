@@ -4936,6 +4936,54 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "an announcement heard before the rows it follows draws nothing new, and the rows " <>
+           "as they land stand post above card",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      actor = Sanctum.Context.actor(here)
+      pane = open_pane(conn, athanor, today)
+
+      # Written where no row is told to the pane: only the announcements
+      # of their commits reach it.
+      :sys.suspend(pane.pid)
+
+      {:ok, post} =
+        Threads.append(actor, today.id, %{
+          author: here.user_id,
+          sent_by: "person",
+          kind: "text",
+          content: "first"
+        })
+
+      [%{id: card}] = aqua_cards!(here, today, [%{"title" => "after"}])
+      :sys.resume(pane.pid)
+      render(pane)
+
+      refute has_element?(pane, ~s([id$="-m-#{post.id}"]))
+      refute has_element?(pane, ~s([id$="-m-#{card}"]))
+
+      landed = fn row ->
+        send(pane.pid, %Cyfr.Bus.ThreadEvent{
+          athanor_id: athanor.id,
+          thread_id: today.id,
+          kind: :message,
+          data: row
+        })
+
+        render(pane)
+      end
+
+      landed.(post)
+      assert has_element?(pane, ~s([id$="-m-#{post.id}"]))
+      refute has_element?(pane, ~s([id$="-m-#{card}"]))
+
+      html = landed.(Enum.find(Threads.messages(actor, today.id), &(&1.id == card)))
+      {at_post, _} = :binary.match(html, "-m-#{post.id}")
+      {at_card, _} = :binary.match(html, "-m-#{card}")
+      assert at_post < at_card
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a canvas's message of two canvases names each entry's canvas",
          %{conn: conn, athanor: athanor, here: here} do
       {:ok, today} = Aqua.Day.current(here)
