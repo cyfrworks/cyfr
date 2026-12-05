@@ -65,6 +65,7 @@
 //! What an answer means for its attempt is recorded when it arrives,
 //! whether or not its guest reads it (`Watcher`): its `http.request`
 //! event when its head arrives (or with `error` when it ends with none),
+//! sent from the watcher's own task in no order among the run's requests,
 //! and the relay's refusal reported to CYFR; an attached answer lost or
 //! uncertain leaves the relay in doubt, so its runner is not reused.
 //!

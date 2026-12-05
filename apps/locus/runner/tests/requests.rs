@@ -105,6 +105,16 @@ impl Ran {
             .collect()
     }
 
+    /// The `http.request` event of the run's request by `method`: the
+    /// runner promises each request its event, not its place among the
+    /// events of the run's other requests.
+    fn http_event(&self, method: &str) -> &Value {
+        self.http_events()
+            .into_iter()
+            .find(|event| event["metadata"]["method"] == method)
+            .unwrap_or_else(|| panic!("no {method} event: {:?}", self.events))
+    }
+
     /// The statuses those events name, sorted.
     fn http_statuses(&self) -> Vec<Value> {
         let mut statuses: Vec<Value> = self
@@ -458,14 +468,13 @@ fn a_pinned_request_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_as_its_he
         decode_base64(sent[1]["body"].as_str().expect("a body")).expect("base64"),
         posted
     );
-    let http = ran.http_events();
-    assert_eq!(http.len(), 2);
+    assert_eq!(ran.http_events().len(), 2);
     assert_eq!(
-        http[0]["metadata"],
+        ran.http_event("GET")["metadata"],
         json!({"entry_ref": job.reference, "method": "GET", "hostname": HOST,
                "status": 200})
     );
-    assert_eq!(http[1]["metadata"]["method"], "POST");
+    assert_eq!(ran.http_event("POST")["metadata"]["method"], "POST");
     assert!(denials(&service).is_empty());
 }
 
@@ -1743,7 +1752,7 @@ fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alo
         );
     }
     assert_eq!(
-        ran.http_events()[0]["metadata"],
+        ran.http_event("POST")["metadata"],
         json!({"entry_ref": job.reference, "method": "POST", "hostname": HOST,
                "status": 201})
     );
