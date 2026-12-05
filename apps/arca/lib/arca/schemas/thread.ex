@@ -98,7 +98,7 @@ defmodule Arca.Schemas.Thread do
 
   @kinds ~w(daily workspace crew)
   @workspace_states ~w(open needs_you done stopped error)
-  @workspace_outcomes ~w(done needs_you stopped error)
+  @workspace_outcomes ~w(done stopped error)
 
   @doc "The `kind` vocabulary, the `threads_kind_known` check's."
   @spec kinds() :: [String.t()]

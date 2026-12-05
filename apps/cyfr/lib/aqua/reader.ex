@@ -565,9 +565,8 @@ defmodule Aqua.Reader do
       "#{reported(payload)}]\n" <> (row.content || "")
   end
 
-  # The outcome as the reading model is told it: Aqua's `done` or
-  # `needs_you`, or the server's `error`.
-  defp reported(%{"outcome" => "needs_you"}), do: "needs the person"
+  # The outcome as the reading model is told it: Aqua's `done` or the
+  # server's `error`.
   defp reported(%{"outcome" => "error"}), do: "error, Aqua could not run it"
   defp reported(_payload), do: "done"
 
@@ -599,17 +598,15 @@ defmodule Aqua.Reader do
   defp person_text(row, reading) do
     cond do
       acted = card_act(row) -> acted_text(acted, row, reading)
-      pressed = Aqua.Choices.pressed(row) -> pressed_text(pressed, row, reading)
       reading.named? == true -> "#{reading.display.(row.author)}: #{row.content}"
       true -> row.content || ""
     end
   end
 
   defp spoken(row, reading) do
-    cond do
-      acted = card_act(row) -> acted_text(acted, row, reading)
-      pressed = Aqua.Choices.pressed(row) -> pressed_text(pressed, row, reading)
-      true -> row.content || ""
+    case card_act(row) do
+      nil -> row.content || ""
+      acted -> acted_text(acted, row, reading)
     end
   end
 
@@ -630,17 +627,6 @@ defmodule Aqua.Reader do
     whose = if Prima.AgentRef.soul?(reading.me), do: "your", else: "Aqua's"
 
     "[#{who} acted on #{whose} card] " <> act(acted)
-  end
-
-  # A press of a choice on Aqua's own question (`Aqua.Choices.press/2`),
-  # in the words its row carried when it was pressed, set between « and »,
-  # which neither holds (`Aqua.Choices.parse/1`).
-  defp pressed_text(%{"question" => question, "label" => label}, row, reading) do
-    who = if reading.named? == true, do: reading.display.(row.author), else: "The person"
-    whose = if Prima.AgentRef.soul?(reading.me), do: "your", else: "Aqua's"
-
-    "[#{who} pressed a choice on #{whose} question. The question: «#{question}». The " <>
-      "choice: «#{label}». A press selects that option and asks nothing beyond it.]"
   end
 
   defp age(%DateTime{} = at, now) do

@@ -58,7 +58,7 @@ defmodule Prima.OutboxRecordTest do
 
     assert OutboxRecord.source_kinds() == ~w(schedule_occurrence message turn thread)
     assert OutboxRecord.reply_outcomes() == ~w(done failed cancelled uncertain)
-    assert OutboxRecord.report_outcomes() == ~w(done needs_you error)
+    assert OutboxRecord.report_outcomes() == ~w(done error)
     assert OutboxRecord.max_report_files() == 10
     assert OutboxRecord.max_output_bytes() == 64 * 1024
     assert OutboxRecord.max_reply_bytes() == 32 * 1024
@@ -178,7 +178,7 @@ defmodule Prima.OutboxRecordTest do
       OutboxRecord.workspace_report(report(%{attachments: eleven}))
     end
 
-    for outcome <- ~w(failed cancelled) do
+    for outcome <- ~w(failed cancelled needs_you) do
       assert_raise FunctionClauseError, fn ->
         OutboxRecord.workspace_report(report(%{outcome: outcome}))
       end

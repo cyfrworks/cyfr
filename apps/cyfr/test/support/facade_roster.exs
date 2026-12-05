@@ -43,5 +43,5 @@
   ],
   "Compendium" => ["Compendium.Providers.Entry"],
   "Opus" => [],
-  "Aqua" => ["Aqua.Choices", "Aqua.Text"]
+  "Aqua" => ["Aqua.Text"]
 }

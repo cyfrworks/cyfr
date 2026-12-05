@@ -260,7 +260,7 @@ defmodule Arca.WorkspaceStorageTest do
 
     # The first turn reports its own work once.
     assert {:error, :reported} =
-             TurnStorage.report_workspace(actor, one.id, "needs_you", %{
+             TurnStorage.report_workspace(actor, one.id, "done", %{
                fence: one.fence,
                summary: "again"
              })
@@ -442,30 +442,33 @@ defmodule Arca.WorkspaceStorageTest do
   defp report_outcomes(actor),
     do: for(r <- records(actor, "workspace_report"), do: r.snapshot["outcome"])
 
-  test "Aqua reports its work done or needing the person, once a turn; failed is no outcome",
+  test "Aqua reports its work done; failed and needs_you are no outcome: a thread waits on its person only through a card",
        %{actor: actor, daily: daily} do
     {workspace, turn} = at_work!(actor, daily)
 
-    assert {:error, :illegal_transition} =
-             TurnStorage.report_workspace(actor, turn.id, "failed", %{fence: turn.fence})
+    for outcome <- ["failed", "needs_you"] do
+      assert {:error, :illegal_transition} =
+               TurnStorage.report_workspace(actor, turn.id, outcome, %{fence: turn.fence})
+    end
 
     assert records(actor, "workspace_report") == []
 
-    assert {:ok, %{workspace_state: "needs_you"}} =
-             TurnStorage.report_workspace(actor, turn.id, "needs_you", %{
+    assert {:ok, %{workspace_state: "done"}} =
+             TurnStorage.report_workspace(actor, turn.id, "done", %{
                fence: turn.fence,
-               summary: "Which account should I use?"
+               summary: "The account is set up."
              })
 
     assert [%{snapshot: snapshot}] = records(actor, "workspace_report")
-    assert %{"outcome" => "needs_you", "turn_id" => turn_id} = snapshot
+    assert %{"outcome" => "done", "turn_id" => turn_id} = snapshot
     assert turn_id == turn.id
 
-    assert {:error, :reported} =
+    # Its work ended, the thread takes no second report.
+    assert {:error, {:workspace_state, "done"}} =
              TurnStorage.report_workspace(actor, turn.id, "done", %{fence: turn.fence})
 
     {:ok, _} = ended!(actor, turn, "completed")
-    assert state(actor, workspace.id) == "needs_you"
+    assert state(actor, workspace.id) == "done"
   end
 
   for {status, by, state, reported} <- [
@@ -526,13 +529,13 @@ defmodule Arca.WorkspaceStorageTest do
     assert report_outcomes(actor) == ["error", "done"]
   end
 
-  test "Aqua's needs_you before the person's post is cleared by it; after it, it is the last word",
+  test "Aqua's report before the person's post is cleared by it; after it, it is the last word",
        %{actor: actor, daily: daily} do
     # The report first, then the person's post: new work clears it.
     {first, turn} = at_work!(actor, daily)
-    {:ok, _} = TurnStorage.report_workspace(actor, turn.id, "needs_you", %{fence: turn.fence})
+    {:ok, _} = TurnStorage.report_workspace(actor, turn.id, "done", %{fence: turn.fence})
     {:ok, _} = ended!(actor, turn, "completed")
-    assert state(actor, first.id) == "needs_you"
+    assert state(actor, first.id) == "done"
     answer = running!(actor, first)
     assert outcome(actor, first.id) == nil
     {:ok, _} = ended!(actor, answer, "completed")
@@ -550,11 +553,11 @@ defmodule Arca.WorkspaceStorageTest do
         turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
       })
 
-    {:ok, _} = TurnStorage.report_workspace(actor, turn.id, "needs_you", %{fence: turn.fence})
+    {:ok, _} = TurnStorage.report_workspace(actor, turn.id, "done", %{fence: turn.fence})
     {:ok, _} = ended!(actor, turn, "completed")
     assert state(actor, second.id) == "open"
     {:ok, _} = ended!(actor, post, "cancelled")
-    assert state(actor, second.id) == "needs_you"
+    assert state(actor, second.id) == "done"
   end
 
   test "a card that waits on its person makes the thread read needs you whatever work runs; one hidden in a dismissed group counts for nothing",

@@ -185,8 +185,8 @@ defmodule Aqua.StreamsTest do
       refute_received %ThreadListed{}
     end
 
-    test "a workspace thread waits on its person once its work is reported to need them, and " <>
-           "no longer once stopped",
+    test "a workspace thread waits on its person once a card of it asks them, stopped or " <>
+           "not, and no longer once the person dismisses the card",
          %{ada: ada} do
       work = workspace!(ada.actor, "Book the trip")
       id = work.id
@@ -196,13 +196,58 @@ defmodule Aqua.StreamsTest do
       turn = asked!(ada, work)
       assert heard(ada, id) == listed_as(ada, id, shown)
 
-      {:ok, %{workspace_state: "needs_you"}} =
-        Tape.report_workspace(ada.ctx, turn, "needs_you", %{summary: "Which account?"})
+      _started = asks!(ada, turn, "Which account?")
+      assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(ada.actor, id)
 
       assert heard(ada, id) == listed_as(ada, id, Map.put(shown, "waits_on_you", true))
 
+      # A stop ends the work, and the card still waits.
       {:ok, %{cancelled: [_asked]}} = Tape.stop_work(ada.ctx, id)
-      assert {:ok, %{workspace_state: "stopped"}} = Threads.get(ada.actor, id)
+      assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(ada.actor, id)
+      assert heard(ada, id) == listed_as(ada, id, Map.put(shown, "waits_on_you", true))
+
+      [card] = for %{kind: "card", card_id: nil} = row <- Threads.messages(ada.actor, id), do: row
+
+      {:ok, _} =
+        Tape.accept(ada.ctx, id, %{
+          message: %{
+            author: ada.user.id,
+            sent_by: "person",
+            content: "not now",
+            client_id: "dismiss-1"
+          },
+          card: %{"card" => card.id, "act" => "dismiss"}
+        })
+
+      refute match?({:ok, %{workspace_state: "needs_you"}}, Threads.get(ada.actor, id))
+      assert heard(ada, id) == listed_as(ada, id, shown)
+    end
+
+    test "a canvas's dismissal of the card a workspace thread waits on tells the list it waits " <>
+           "no longer",
+         %{ada: ada} do
+      work = workspace!(ada.actor, "Book the trip")
+      id = work.id
+      shown = %{"kind" => "workspace", "title" => "Book the trip"}
+      listen(ada)
+
+      turn = asked!(ada, work)
+      assert heard(ada, id) == listed_as(ada, id, shown)
+      _started = asks!(ada, turn, "Which account?")
+      assert heard(ada, id) == listed_as(ada, id, Map.put(shown, "waits_on_you", true))
+
+      [card] = for %{kind: "card", card_id: nil} = row <- Threads.messages(ada.actor, id), do: row
+
+      {:ok, _} =
+        Tape.send_cards(ada.ctx, id, %{
+          frame: id,
+          canvas: Prima.EntryRef.build("t", "local", "canvas", "0.9.0"),
+          acts: [%{"card" => card.id, "act" => "dismiss"}],
+          person_id: ada.user.id,
+          origin: :interactive
+        })
+
+      refute match?({:ok, %{workspace_state: "needs_you"}}, Threads.get(ada.actor, id))
       assert heard(ada, id) == listed_as(ada, id, shown)
     end
 
@@ -406,7 +451,7 @@ defmodule Aqua.StreamsTest do
       {:ok, %{id: plans, title: plans_title}} = Arca.Test.Days.thread(ada.actor)
 
       work = workspace!(ada.actor, "Book the trip", ["travel", "budget"])
-      waiting = reported!(ada, "Pick a hotel", "needs_you")
+      waiting = waiting!(ada, "Pick a hotel")
       done = reported!(ada, "Find flights", "done")
       {:ok, child} = Threads.crew_thread(ada.actor, plans, "planner")
 
@@ -752,6 +797,34 @@ defmodule Aqua.StreamsTest do
       })
 
     turn
+  end
+
+  # Aqua's card that asks the person, put by its turn's own call, the
+  # turn rooted and started as the loop starts it. Answers the turn.
+  defp asks!(person, turn, title) do
+    started = rooted!(person.ctx, turn)
+
+    {:ok, %{cards: [_]}} =
+      Aqua.Providers.Card.handle("card", Sanctum.Context.enter_guest(person.ctx), %{
+        "action" => "put",
+        "cards" => [%{"title" => title, "asks" => "words"}],
+        "thread_id" => started.thread_id,
+        "root_execution_id" => started.root_execution_id,
+        "parent_execution_id" => started.root_execution_id
+      })
+
+    started
+  end
+
+  # A workspace thread whose card waits on its person, its work done.
+  defp waiting!(person, title) do
+    work = workspace!(person.actor, title)
+    turn = asks!(person, asked!(person, work), title)
+
+    {:ok, %{workspace_state: "needs_you"}} =
+      Tape.report_workspace(person.ctx, turn, "done", %{summary: title})
+
+    work
   end
 
   # A workspace thread whose work its soul's turn reported as `outcome`,

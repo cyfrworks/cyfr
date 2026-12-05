@@ -611,12 +611,30 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   # A state the store's rule wrote, as S5's writers do.
-  defp state!(workspace, state) do
-    {1, _} =
-      Arca.Repo.update_all(
-        Ecto.Query.from(t in Arca.Schemas.Thread, where: t.id == ^workspace.id),
-        set: [workspace_state: state]
-      )
+  # The workspace thread's opening turn asks the person with a card, and
+  # ends: the thread waits on them.
+  defp asks!(me, workspace) do
+    me = %{me | origin: :interactive}
+    actor = Sanctum.Context.actor(me)
+
+    [opening | _] =
+      Enum.filter(Threads.messages(actor, workspace.id), &(&1.kind == "opening"))
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: opening.content},
+        opening_id: opening.id,
+        turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
+      })
+
+    {:ok, [_]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Which account?", "asks" => "words"}]
+      })
+
+    {:ok, current} = Aqua.Tape.turn(me, turn.id)
+    {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
   end
 
   # The desktop once it has read the person's threads, so a thread named
@@ -750,7 +768,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
        %{conn: conn, mine: mine, me: me} do
     going = workspace!(me, "Going")
     waiting = workspace!(me, "Waiting")
-    state!(waiting, "needs_you")
+    asks!(me, waiting)
     unread = workspace!(me, "Finished unread")
     _post = finished!(me, unread)
     read = workspace!(me, "Finished read")
@@ -950,7 +968,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the panel keeps one Aqua says needs the person listed as waiting on them, and one stopped or in error once it is read",
+  test "the panel keeps one with a card that waits on the person listed as waiting on them, and one stopped or in error once it is read",
        %{conn: conn, me: me} do
     me = %{me | origin: :interactive}
     actor = Sanctum.Context.actor(me)
@@ -958,8 +976,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     stopped = workspace!(me, "Halted")
     broken = workspace!(me, "Broken")
 
-    # Each one's turn posts a result, then: Aqua reports it needs the
-    # person; the person stops it; it fails with no report.
+    # Each one's turn posts a result, then: Aqua asks the person with a
+    # card; the person stops it; it fails with no report.
     turns =
       for workspace <- [waiting, stopped, broken], into: %{} do
         [opening | _] =
@@ -983,7 +1001,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       end
 
     asks = turns[waiting.id]
-    {:ok, _} = Aqua.Tape.report_workspace(me, asks, "needs_you", %{summary: "Which account?"})
+
+    {:ok, [_]} =
+      Arca.Cards.put(actor, asks.id, %{
+        fence: asks.fence,
+        cards: [%{"title" => "Which account?", "asks" => "words"}]
+      })
+
     {:ok, current} = Aqua.Tape.turn(me, asks.id)
     {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
     {:ok, _} = Aqua.Tape.stop_work(me, stopped.id)
