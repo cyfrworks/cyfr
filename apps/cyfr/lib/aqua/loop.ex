@@ -1835,7 +1835,7 @@ defmodule Aqua.Loop do
          %{purpose: purpose},
          %Call{kind: :catalog, tool: "schedule", action: "create", args: args}
        )
-       when purpose != "page" and map_get(args, "reference") != @aqua_line,
+       when purpose != "page" and :erlang.map_get("reference", args) != @aqua_line,
        do: schedule_form(state, args)
 
   defp execute(%State{} = state, step, %Call{} = call), do: dispatch_call(state, step, call)
