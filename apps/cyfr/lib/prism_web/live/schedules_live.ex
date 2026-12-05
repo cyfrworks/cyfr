@@ -36,7 +36,8 @@ defmodule PrismWeb.SchedulesLive do
   under the person's chat (`Aqua.Loop`), and the person's own Create makes
   it. The query `?new` opens the form with what it names: `name`,
   `cron_expression`, `reference`, `profile_id`, `function`, `args`,
-  `missed_runs` and `catch_up_limit`.
+  `missed_runs` and `catch_up_limit`, and the form it opened
+  closes back to the bare page.
 
   A schedule may instead hold a line for Aqua: each time it runs, Aqua is
   sent the line in the person's daily thread, under the schedule's name,
@@ -136,6 +137,7 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:editing, nil)
       |> assign(:form_error, nil)
       |> assign(:focused_id, nil)
+      |> assign(:offered, false)
 
     {:ok, socket}
   end
@@ -334,6 +336,7 @@ defmodule PrismWeb.SchedulesLive do
     socket =
       assign(socket,
         show_create: true,
+        offered: true,
         editing: nil,
         form_error: nil,
         cron_preset: preset,
@@ -398,6 +401,18 @@ defmodule PrismWeb.SchedulesLive do
       {:error, reason} ->
         refuse(socket, reason)
     end
+  end
+
+  # A form `?new` opened closes back to the bare page, so a reload after
+  # its Create shows the list rather than the same form filled again.
+  defp close_form(%{assigns: %{offered: true}} = socket) do
+    socket
+    |> assign(:offered, false)
+    |> push_patch(
+      to: PrismWeb.Focus.path(socket.assigns.athanor_route, "/schedules"),
+      replace: true
+    )
+    |> close_form()
   end
 
   defp close_form(socket) do

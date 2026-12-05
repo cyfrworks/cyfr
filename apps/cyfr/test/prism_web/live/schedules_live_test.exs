@@ -159,6 +159,9 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     view |> form("#schedule-form") |> render_submit()
 
+    # The page leaves the offer's address, so a reload makes no second one.
+    assert_patch(view, athanor_path("/schedules"))
+    refute has_element?(view, "#schedule-form")
     assert {:ok, made} = schedule(ctx, params)
     assert made.profile_id == params["profile_id"]
     assert made.cron_expression == "0 0 1 1 *"
