@@ -111,10 +111,11 @@ defmodule Arca.Repo do
   # before any other statement, removes the driver's busy handler, an
   # attempt on a file another connection holds answers busy at once, and
   # the wait between attempts, up to `@opening_wait_ms`, is in Elixir,
-  # where the kill ends it. A start killed while an attempt runs still
-  # finishes that attempt, which waits for nothing: on a file that came
-  # free it opens the file, creating it and setting its journal mode.
-  # Nothing opens the file after it.
+  # where the kill ends it. Each attempt makes the folder and opens the
+  # file again. A start killed while an attempt runs still finishes the
+  # driver call it is in, which waits for nothing: that call may make the
+  # folder, create the file, or, on a file that came free, set its journal
+  # mode. Nothing of the start runs after that call.
   defp initialized!(config) do
     config =
       config
