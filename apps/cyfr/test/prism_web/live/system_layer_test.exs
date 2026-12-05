@@ -5781,14 +5781,19 @@ defmodule PrismWeb.SystemLayerTest do
       {:ok, _} =
         Arca.CanvasVersions.publish(
           Context.actor(ctx),
-          "markets",
+          Prima.EntryRef.canvas_key("local", "markets"),
           Map.merge(Arca.CanvasVersions.empty(), fields),
           0
         )
     end
 
     defp versions(ctx) do
-      {:ok, stored} = Arca.CanvasVersions.get(Context.actor(ctx), "markets")
+      {:ok, stored} =
+        Arca.CanvasVersions.get(
+          Context.actor(ctx),
+          Prima.EntryRef.canvas_key("local", "markets")
+        )
+
       stored
     end
 
@@ -5854,15 +5859,21 @@ defmodule PrismWeb.SystemLayerTest do
       refute has_element?(view, "#system-layer-notice")
     end
 
-    test "with no kept version, or a canvas that is no local one, offers trying again alone",
+    test "with no kept version offers trying again alone, and a kept version of any publisher's " <>
+           "canvas is offered",
          %{view: view} do
-      for {fields, id} <- [{%{kept: nil}, "f-1"}, {%{tincture: "t:acme.markets"}, "f-2"}] do
+      for {fields, id, kept?} <- [
+            {%{kept: nil}, "f-1", false},
+            {%{tincture: "t:acme.markets"}, "f-2", true}
+          ] do
         fallback =
           Prism.Fallback.enter(:not_ready, Map.merge(Map.from_struct(fallback()), fields))
 
         notice(view, %{id: id, fallback: fallback})
         assert has_element?(view, ~s(#system-layer-notice button[phx-value-offer="retry"]))
-        refute has_element?(view, ~s(#system-layer-notice button[phx-value-offer="kept"]))
+
+        assert has_element?(view, ~s(#system-layer-notice button[phx-value-offer="kept"])) ==
+                 kept?
       end
     end
 
@@ -5908,7 +5919,7 @@ defmodule PrismWeb.SystemLayerTest do
       {:ok, _} =
         Arca.CanvasVersions.publish(
           Context.actor(ctx),
-          "markets",
+          Prima.EntryRef.canvas_key("local", "markets"),
           %{
             stored.document
             | failed: %{version: "1.0.1", outcome: "died", at: "2026-10-09T12:00:00Z"}
@@ -6021,7 +6032,7 @@ defmodule PrismWeb.SystemLayerTest do
       :telemetry.attach(id, [:arca, :repo, :query], &__MODULE__.held_read/4, %{
         test: self(),
         pid: pid,
-        key: Arca.CanvasVersions.key("markets")
+        key: Arca.CanvasVersions.key(Prima.EntryRef.canvas_key("local", "markets"))
       })
 
     on_exit(fn -> :telemetry.detach(id) end)

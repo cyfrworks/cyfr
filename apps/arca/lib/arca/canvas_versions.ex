@@ -8,14 +8,16 @@ defmodule Arca.CanvasVersions do
   a person's layout.
 
   A canvas's document is a fenced document,
-  `{:document, athanor_id, "canvases/<name>"}`, `name` being the canvas's
-  entry name (`Prima.EntryRef.validate_name/1`). It reads
+  `{:document, athanor_id, "canvases/<canvas_key>"}`, `canvas_key` being
+  the canvas's key (`Prima.EntryRef.canvas_key/2`): 64 lowercase hex
+  characters naming the canvas's publisher and name, so two publishers'
+  canvases of one name keep two documents. It reads
 
       %{version: 1, allocated: v | nil, working: v | nil, kept: v | nil,
         failed: %{version: v, outcome: "not_ready" | "died", at: iso8601} | nil}
 
     * `allocated` — the newest version a write allocated;
-    * `working` — the version a glass opens;
+    * `working` — the version a frame opens;
     * `kept` — the version the last activation replaced;
     * `failed` — the last validation whose candidate was not ready by its
       deadline (`not_ready`) or died (`died`): its version, its outcome
@@ -23,7 +25,9 @@ defmodule Arca.CanvasVersions do
       validation that ended ready is no failure and is never recorded
       here.
 
-  Every version is a `MAJOR.MINOR.PATCH` string (`version?/1`).
+  Every version is a version in the registry's grammar
+  (`Prima.EntryRef.validate_version/1`), a pre-release and build metadata
+  among them (`version?/1`).
 
   This module is the document's codec. The bytes are the document's
   canonical JSON (`Prima.JCS`), absent fields omitted since canonical JSON
@@ -51,10 +55,9 @@ defmodule Arca.CanvasVersions do
   @fields ~w(version allocated working kept failed)
   @failure_fields ~w(at outcome version)
 
-  @version ~r/\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\z/
   @instant ~r/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/
 
-  @typedoc "A canvas version: `MAJOR.MINOR.PATCH`."
+  @typedoc "A canvas version, in the registry's grammar."
   @type version :: String.t()
 
   @typedoc "The last validation that failed: its version, its outcome and when."
@@ -75,22 +78,23 @@ defmodule Arca.CanvasVersions do
   @typedoc "Why a publication wrote nothing."
   @type refusal ::
           FencedPublication.refusal()
-          | :invalid_name
+          | :invalid_canvas
           | :invalid_document
           | :no_athanor
           | {:storage, term()}
 
-  @doc "The fenced document key of the canvas `name`'s versions."
+  @doc "The fenced document key of the versions of the canvas whose key is `canvas_key`."
   @spec key(String.t()) :: String.t()
-  def key(name) when is_binary(name), do: @prefix <> name
+  def key(canvas_key) when is_binary(canvas_key), do: @prefix <> canvas_key
 
   @doc "The document of a canvas no write has allocated a version for."
   @spec empty() :: document()
   def empty, do: %{version: 1, allocated: nil, working: nil, kept: nil, failed: nil}
 
-  @doc "Whether `version` is a canvas version: `MAJOR.MINOR.PATCH`, with no leading zero."
+  @doc "Whether `version` is a canvas version: a version in the registry's grammar."
   @spec version?(term()) :: boolean()
-  def version?(version), do: is_binary(version) and Regex.match?(@version, version)
+  def version?(version),
+    do: is_binary(version) and Prima.EntryRef.validate_version(version) == :ok
 
   @doc """
   The canonical JSON bytes of `document`, or `{:error, :invalid_document}`
@@ -124,13 +128,14 @@ defmodule Arca.CanvasVersions do
   def decode(_bytes), do: {:error, :invalid_document}
 
   @doc """
-  The versions document of the canvas `name` in the actor's athanor, with
-  its revision and digest.
+  The versions document of the canvas whose key is `canvas_key` in the
+  actor's athanor, with its revision and digest.
 
   `{:error, :not_found}` where none was ever published (read it as
   revision 0); `:corrupt` where the stored bytes no longer read as a
   document or no longer hold the digest their reference records;
-  `:invalid_name` for a name outside the entry-name grammar;
+  `:invalid_canvas` for a key outside `Prima.EntryRef.canvas_key/2`'s
+  spelling;
   `:no_athanor` for an actor naming none; `:database_error` or
   `{:storage, reason}` when the store cannot answer; `:instance_closed`
   when the actor's CYFR is not open here.
@@ -140,14 +145,14 @@ defmodule Arca.CanvasVersions do
           | {:error,
              :not_found
              | :corrupt
-             | :invalid_name
+             | :invalid_canvas
              | :no_athanor
              | :database_error
              | :instance_closed
              | {:storage, term()}}
-  def get(%Prima.Actor{} = actor, name) do
-    with :ok <- name(name) do
-      case FencedPublication.document(actor, key(name)) do
+  def get(%Prima.Actor{} = actor, canvas_key) do
+    with :ok <- canvas_key(canvas_key) do
+      case FencedPublication.document(actor, key(canvas_key)) do
         %{revision: revision, blob_key: blob_key, digest: digest} ->
           read(actor, blob_key, revision, digest)
 
@@ -161,7 +166,8 @@ defmodule Arca.CanvasVersions do
   end
 
   @doc """
-  Publish `document` as the canvas `name`'s versions, over
+  Publish `document` as the versions of the canvas whose key is
+  `canvas_key`, over
   `revision_read`, the revision the writer read (0 for none), under this
   server's slot.
 
@@ -169,21 +175,21 @@ defmodule Arca.CanvasVersions do
   refusals of `Arca.FencedPublication.publish/5` (`:stale` for a
   publication over a newer revision, `:not_owner`, `:expired`, `:budget`,
   `:database_error`, `:instance_closed`), `{:storage, reason}` when the bytes could not be
-  staged, `:invalid_name`, `:invalid_document` or `:no_athanor`. A
+  staged, `:invalid_canvas`, `:invalid_document` or `:no_athanor`. A
   refused publication's staged bytes have their reservation ended, for
   the sweep to remove.
   """
   @spec publish(Prima.Actor.t(), String.t(), document(), non_neg_integer()) ::
           {:ok, pos_integer()} | {:error, refusal()}
-  def publish(%Prima.Actor{} = actor, name, document, revision_read)
+  def publish(%Prima.Actor{} = actor, canvas_key, document, revision_read)
       when is_integer(revision_read) and revision_read >= 0 do
-    with :ok <- name(name),
+    with :ok <- canvas_key(canvas_key),
          {:ok, bytes} <- encode(document),
          :ok <- athanor(actor),
          {:ok, slot} <- slot(actor.instance),
          {:ok, staged} <- stage(actor, bytes) do
       change = %FencedPublication.Change{
-        resource: {:document, actor.athanor_id, key(name)},
+        resource: {:document, actor.athanor_id, key(canvas_key)},
         staged: staged,
         digest: Prima.Digest.sha256(bytes)
       }
@@ -305,10 +311,11 @@ defmodule Arca.CanvasVersions do
     end
   end
 
-  defp name(name) do
-    if is_binary(name) and Prima.EntryRef.validate_name(name) == :ok,
+  # `Prima.EntryRef.canvas_key/2`'s spelling.
+  defp canvas_key(key) do
+    if is_binary(key) and Regex.match?(~r/\A[0-9a-f]{64}\z/, key),
       do: :ok,
-      else: {:error, :invalid_name}
+      else: {:error, :invalid_canvas}
   end
 
   defp athanor(%Prima.Actor{athanor_id: athanor_id})

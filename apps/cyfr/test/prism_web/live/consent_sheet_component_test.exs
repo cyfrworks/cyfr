@@ -2171,6 +2171,159 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     assert alice == bob
   end
 
+  # ---------------------------------------------------------------------------
+  # What the sheet says of every canvas
+  # ---------------------------------------------------------------------------
+
+  # The rows a grant previews for a canvas `ref` that declares `declared`:
+  # its `streams` (names, `{name, subject}` for a feed's results), its
+  # `controls` and its `acts`; with `canvas: false` the frame row of a
+  # tincture that is no canvas.
+  defp declared_rows(ref, declared) do
+    frame_values =
+      if Keyword.get(declared, :canvas, true), do: %{"placement" => "canvas"}, else: %{}
+
+    streams =
+      for stream <- Keyword.get(declared, :streams, []) do
+        case stream do
+          {name, subject} -> stream_row(ref, %{"name" => name, "subject" => subject})
+          name -> stream_row(ref, %{"name" => name})
+        end
+      end
+
+    controls =
+      case Keyword.get(declared, :controls, []) do
+        [] ->
+          []
+
+        controls ->
+          [
+            %{
+              "kind" => "controls",
+              "node" => ref,
+              "narrowed" => false,
+              "values" => %{"controls" => controls}
+            }
+          ]
+      end
+
+    acts =
+      case Keyword.get(declared, :acts, []) do
+        [] ->
+          []
+
+        acts ->
+          [
+            %{
+              "kind" => "card_acts",
+              "node" => ref,
+              "narrowed" => false,
+              "values" => %{"acts" => acts}
+            }
+          ]
+      end
+
+    [
+      %{
+        "kind" => "frame",
+        "node" => ref,
+        "narrowed" => false,
+        "values" => Map.merge(%{"capabilities" => [], "background" => false}, frame_values)
+      }
+    ] ++ streams ++ controls ++ acts
+  end
+
+  # The words of the sheet's rows for `ref` declaring `declared`, with the
+  # canvas's own reference left out so two canvases compare by what is said.
+  defp said(ref, declared) do
+    rows = declared_rows(ref, declared)
+
+    sheet(
+      %{source_ref: ref, candidates: [], needs: [], dependency_needs: [], rows: rows},
+      preview: keyed_preview(rows)
+    )
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-test="grant-rows"]))
+    |> LazyHTML.text()
+    |> String.replace(ref, "")
+    |> squish()
+  end
+
+  @control %{"label" => "Go", "operation" => "feed.press"}
+  @opens_file "It can open a file of this thread when you tap, in CYFR's own view or as a download."
+  @unseen "While it is on screen it can do so without a tap of yours. What it sends is the " <>
+            "canvas's own and is not shown to you first, and Aqua is sent a message from the " <>
+            "canvas and answers it as it answers you."
+
+  test "two canvases with one declaration draw the same sentences, whoever published them" do
+    declared = [
+      streams: ["cards.changes", {"feed.results", "vpn"}],
+      controls: [@control],
+      acts: ["answer", "dismiss"]
+    ]
+
+    assert said("t:local.sheet-garden", declared) == said("t:alice.sheet-garden", declared)
+  end
+
+  test "a canvas that declares nothing is said to be on screen, to be told how the screen " <>
+         "looks and to open a file of its thread, and nothing of cards, feeds or buttons" do
+    text = said("t:alice.sheet-bare", [])
+
+    assert text =~ "It is on screen whenever a thread it draws is shown"
+    assert text =~ "what it reads it can send out of the browser"
+    assert text =~ "the mode, the accent, the language and the time zone"
+    assert text =~ @opens_file
+    refute text =~ ~r/card|feed|button/i
+  end
+
+  test "a canvas that reads cards and declares no act draws the stream's sentence and no word " <>
+         "of acts" do
+    text = said("t:alice.sheet-reader", streams: ["cards.changes"])
+
+    assert text =~ reads_of("cards.changes")
+    refute text =~ ~r/\bacts?\b|answer|dismiss|without a tap/i
+  end
+
+  test "a canvas that declares answer alone is said to answer, not to dismiss or change, and " <>
+         "once that it acts unseen and Aqua is told" do
+    text = said("t:alice.sheet-answers", streams: ["cards.changes"], acts: ["answer"])
+
+    assert text =~ "Answers a card's question"
+    refute text =~ ~r/dismiss|changes a card/i
+    assert text =~ @unseen
+
+    every =
+      said("t:alice.sheet-all",
+        streams: ["cards.changes"],
+        acts: Prima.Manifest.Tincture.card_acts()
+      )
+
+    assert length(String.split(every, @unseen)) == 2
+  end
+
+  test "a canvas that reads a feed is said to run its actions on a tap" do
+    sentence =
+      "A tap on it can run an action of a feed it reads, with no button of its own listed here."
+
+    assert said("t:alice.sheet-feed", streams: [{"feed.results", "vpn"}]) =~ sentence
+    refute said("t:alice.sheet-runs", streams: ["runs.changes"]) =~ sentence
+  end
+
+  test "a canvas that declares a control is told its buttons' words are its own" do
+    text = said("t:alice.sheet-controls", controls: [@control])
+
+    assert text =~
+             "The words on its buttons are the canvas's own. A tap on one runs one of the " <>
+               "operations listed, some of them only once you approve."
+  end
+
+  test "the grant of a tincture that is no canvas draws none of a canvas's sentences" do
+    text = said("t:alice.sheet-app", canvas: false, streams: ["runs.changes"])
+
+    refute text =~ "It is on screen whenever"
+    refute text =~ @opens_file
+  end
+
   test "every verb of the walk is a registered profile action" do
     {:ok, tool} = Sanctum.Catalog.get_tool("profile")
 

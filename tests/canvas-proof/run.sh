@@ -306,7 +306,9 @@ answer_ask() {
       fi
       ;;
     versions)
-      ANSWER="$(console canvas/versions "{\"canvas\":\"$(asked "$ask" canvas)\"}")"
+      # The proof's canvases are the person's own, asked by name as write
+      # takes them; canvas.versions names a canvas by its reference.
+      ANSWER="$(console canvas/versions "{\"canvas\":\"t:local.$(asked "$ask" canvas)\"}")"
       ;;
     layout)
       publish_layout "$(asked "$ask" document)"

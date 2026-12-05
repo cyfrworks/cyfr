@@ -11,7 +11,8 @@ defmodule Arca.FrameCredentialsTest do
   row renewed (under ownership, before its deadline) with only its
   deadline moved; a validation row never suspended, resumed or renewed;
   a validation row consumed once, by its own person, before its deadline,
-  for its own digest and under ownership, and nothing else consumed;
+  for its own tincture version and digest and under ownership, and nothing
+  else consumed;
   read and written only in the actor's own athanor, and read by frame id
   only as its own person's; revoked by source and
   by person, across athanors only for the platform's own actor; and swept
@@ -74,6 +75,12 @@ defmodule Arca.FrameCredentialsTest do
   end
 
   @digest "sha256:" <> String.duplicate("a", 64)
+
+  # What `attrs/1`'s validation row is spent for: its version and digest.
+  @trialled %{
+    reference: %{publisher: "acme", name: "dash", version: "1.0.0"},
+    version_digest: @digest
+  }
 
   # The actor of the person the rows are minted for.
   defp person(actor, user_id \\ "usr_frc"), do: %{actor | user_id: user_id}
@@ -361,20 +368,24 @@ defmodule Arca.FrameCredentialsTest do
       row = mint!(actor, %{purpose: "validation"})
 
       assert {:ok, %{id: id, state: "revoked", purpose: "validation"} = spent} =
-               FrameCredentials.consume(person(actor), row.frame_id, @digest)
+               FrameCredentials.consume(person(actor), row.frame_id, @trialled)
 
       assert id == row.id
       assert DateTime.compare(spent.updated_at, row.updated_at) != :lt
       assert FrameCredentials.get(actor, row.id) == {:ok, spent}
 
-      assert {:error, :not_live} = FrameCredentials.consume(person(actor), row.frame_id, @digest)
+      assert {:error, :not_live} =
+               FrameCredentials.consume(person(actor), row.frame_id, @trialled)
+
       assert FrameCredentials.get(actor, row.id) == {:ok, spent}
     end
 
     test "a live row is not consumable", %{actor: actor} do
       row = mint!(actor)
 
-      assert {:error, :not_live} = FrameCredentials.consume(person(actor), row.frame_id, @digest)
+      assert {:error, :not_live} =
+               FrameCredentials.consume(person(actor), row.frame_id, @trialled)
+
       assert FrameCredentials.get(actor, row.id) == {:ok, row}
     end
 
@@ -385,7 +396,9 @@ defmodule Arca.FrameCredentialsTest do
           deadline: DateTime.add(DateTime.utc_now(), -1, :second)
         })
 
-      assert {:error, :not_live} = FrameCredentials.consume(person(actor), row.frame_id, @digest)
+      assert {:error, :not_live} =
+               FrameCredentials.consume(person(actor), row.frame_id, @trialled)
+
       assert FrameCredentials.get(actor, row.id) == {:ok, row}
     end
 
@@ -398,39 +411,53 @@ defmodule Arca.FrameCredentialsTest do
         Arca.Test.Actor.in_athanor("ath_frc_other_#{System.unique_integer([:positive])}")
 
       for stranger <- [person(actor, "usr_other"), actor, person(elsewhere)] do
-        assert {:error, :not_live} = FrameCredentials.consume(stranger, row.frame_id, @digest)
+        assert {:error, :not_live} = FrameCredentials.consume(stranger, row.frame_id, @trialled)
       end
 
       assert FrameCredentials.get(actor, row.id) == {:ok, row}
 
       {:ok, revoked} = FrameCredentials.revoke(actor, row.id)
-      assert {:error, :not_live} = FrameCredentials.consume(person(actor), row.frame_id, @digest)
+
+      assert {:error, :not_live} =
+               FrameCredentials.consume(person(actor), row.frame_id, @trialled)
+
       assert FrameCredentials.get(actor, row.id) == {:ok, revoked}
 
-      assert {:error, :not_live} = FrameCredentials.consume(person(actor), "frm_absent", @digest)
+      assert {:error, :not_live} =
+               FrameCredentials.consume(person(actor), "frm_absent", @trialled)
 
       assert {:error, :no_athanor} =
-               FrameCredentials.consume(Arca.Test.Actor.platform(), row.frame_id, @digest)
+               FrameCredentials.consume(Arca.Test.Actor.platform(), row.frame_id, @trialled)
     end
 
-    test "a wrong digest changes nothing, and the right one then spends the row", %{
-      actor: actor
-    } do
+    test "another digest, or another publisher's, name's or version's trial of the same digest, " <>
+           "changes nothing, and the row's own then spends it",
+         %{actor: actor} do
       row = mint!(actor, %{purpose: "validation"})
-      wrong = "sha256:" <> String.duplicate("b", 64)
+      reference = @trialled.reference
 
-      assert {:error, :not_live} = FrameCredentials.consume(person(actor), row.frame_id, wrong)
+      for wrong <- [
+            %{@trialled | version_digest: "sha256:" <> String.duplicate("b", 64)},
+            %{@trialled | reference: %{reference | publisher: "local"}},
+            %{@trialled | reference: %{reference | name: "board"}},
+            %{@trialled | reference: %{reference | version: "1.0.1"}}
+          ] do
+        assert {:error, :not_live} = FrameCredentials.consume(person(actor), row.frame_id, wrong)
+      end
+
       assert FrameCredentials.get(actor, row.id) == {:ok, row}
 
       assert {:ok, %{state: "revoked"}} =
-               FrameCredentials.consume(person(actor), row.frame_id, @digest)
+               FrameCredentials.consume(person(actor), row.frame_id, @trialled)
     end
 
     test "a stale owner spends nothing", %{actor: actor, slot: slot} do
       row = mint!(actor, %{purpose: "validation"})
       take_over!(slot)
 
-      assert {:error, :not_owner} = FrameCredentials.consume(person(actor), row.frame_id, @digest)
+      assert {:error, :not_owner} =
+               FrameCredentials.consume(person(actor), row.frame_id, @trialled)
+
       assert FrameCredentials.get(actor, row.id) == {:ok, row}
     end
   end

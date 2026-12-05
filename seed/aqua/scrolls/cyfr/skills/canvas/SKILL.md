@@ -98,8 +98,10 @@ streams.
    each version written after it. Drop the version:
    `t:local.weather:0.1.0` is named as `{"daily": "t:local.weather"}`.
 
-`canvas(action: "versions", canvas: "...")` answers which version is
-working, which is kept, and which validation last failed.
+`canvas(action: "versions", canvas: "t:local.weather")` answers which
+version is working, which is kept, and which validation last failed. It
+names the canvas by its reference with no version, of any publisher:
+`t:alice.garden` is another canvas than `t:local.garden`.
 
 ### The page
 

@@ -8,12 +8,17 @@ defmodule Compendium.Canvas do
   versions document and the catalog of what a canvas may read. The
   `canvas` tool (`Compendium.Providers.Canvas`) is their one door.
 
-  A canvas is the tincture `t:local.<name>` that declares the
-  `tincture.canvas` block (`Prima.Manifest.Tincture.canvas?/1`). Which
-  of its versions a glass opens is its versions document
-  (`Arca.CanvasVersions`), one fenced document per canvas in its athanor:
-  every change here publishes it at the revision it read, and a document
-  published since answers `conflict` with nothing merged.
+  A canvas is a tincture of any publisher that declares the
+  `tincture.canvas` block (`Prima.Manifest.Tincture.canvas?/1`), named by
+  its canonical versionless reference (`t:alice.garden`); `write/2`
+  writes only the person's own, `t:local.<name>`. Which of its versions a
+  frame opens is its versions document (`Arca.CanvasVersions`), one
+  fenced document per canvas in its athanor under the canvas's key, so
+  two publishers' canvases of one name keep two documents: every change
+  here publishes it at the revision it read, and a document published
+  since answers `conflict` with nothing merged. A version is one the
+  registry publishes, in its grammar, and which is newer is
+  `Compendium.Semver`'s order.
 
     * `write/2` holds the canvas's files and declaration to their rules
       and, for a React canvas, builds it, before anything is written; then
@@ -25,11 +30,12 @@ defmodule Compendium.Canvas do
       `conflict`, and no version's files are ever replaced; a failure after
       the allocation leaves a version number unused.
     * `activate/2` spends the validation credential of the frame a
-      candidate version was trialled in, whatever the trial's outcome.
+      candidate version was trialled in, minted for that canvas's
+      publisher, name and version, whatever the trial's outcome.
       `ready` activates the version once its tincture's grant is current
       (`Compendium.tincture_grant_revision/2`), keeping the version it
-      replaces. `ready` changes nothing for the version already working,
-      and for a version older than the working one it publishes nothing
+      replaces. `ready` changes nothing for a version of the working
+      one's precedence, and for an older version it publishes nothing
       and answers `conflict`. Any other outcome records the failure and
       nothing else.
     * `restore/2` makes the kept version the working one again, while it
@@ -189,14 +195,18 @@ defmodule Compendium.Canvas do
           Enum.join(@desktop_keys, ", ")}}
 
   @doc """
-  Activate, or record the failure of, the canvas version a glass trialled:
-  `args` names the `"canvas"`, its `"version"`, the `"frame"` id it was
-  trialled in and the trial's `"outcome"` (#{Enum.join(@outcomes, ", ")}).
+  Activate, or record the failure of, the canvas version a frame
+  trialled: `args` names the `"canvas"` by its canonical versionless
+  reference, its `"version"` in the registry's grammar, the `"frame"` id
+  it was trialled in and the trial's `"outcome"`
+  (#{Enum.join(@outcomes, ", ")}).
 
   The version must be an installed canvas version of that canvas
   (`not_found` otherwise). The frame's validation credential for that
-  version is spent first, for every outcome, and nothing is activated
-  without it: `forbidden` (`not_validated`) for a frame holding none,
+  canvas's publisher, name and version, at its release digest, is spent
+  first, for every outcome, and nothing is activated without it: a
+  credential minted for another canvas's trial is not spent and
+  activates nothing. `forbidden` (`not_validated`) for a frame holding none,
   `not_owner` on a member that lost its slot, `forbidden`
   (`not_primary`) from a frame's own context. For `ready` the version's
   tincture grant is then checked as a frame's opening checks it, though
@@ -204,29 +214,30 @@ defmodule Compendium.Canvas do
   for the person. Then the document is published at the revision read,
   `working` the version and `kept` the one it replaces, the failure
   cleared; or, for any other outcome, `failed` the version, the outcome
-  and now, and nothing else. `ready` for the version already working
-  publishes nothing and answers the document as it stands, so the kept
-  version stays the way back. `ready` for a version older than the
-  working one, in version order, publishes nothing and answers
-  `conflict`: a newer version of the canvas is working, and `working` and
-  `kept` stay as they were.
+  and now, and nothing else. `ready` for a version of the working one's
+  precedence, the working version itself or another build of it,
+  publishes nothing and answers the document as it stands, so the
+  working build stays and the kept version stays the way back. `ready`
+  for a version older than the working one, in version order, publishes
+  nothing and answers `conflict`: a newer version of the canvas is
+  working, and `working` and `kept` stay as they were.
 
   Answers `%{canvas, version, activated, revision, document}`.
   """
   @spec activate(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def activate(%Context{} = ctx, args) when is_map(args) do
-    with {:ok, name} <- name(Map.get(args, "canvas")),
+    with {:ok, canvas} <- canvas(Map.get(args, "canvas")),
          {:ok, version} <- version(Map.get(args, "version")),
          {:ok, frame} <- frame(Map.get(args, "frame")),
          {:ok, outcome} <- outcome(Map.get(args, "outcome")),
-         {:ok, digest} <- release_digest(ctx, name, version),
-         :ok <- consume(ctx, frame, digest),
-         :ok <- granted(ctx, name, version, outcome),
-         {:ok, stored, revision} <- document(ctx, name),
-         {:ok, document, published} <- trial(ctx, name, stored, revision, version, outcome) do
+         {:ok, digest} <- release_digest(ctx, canvas, version),
+         :ok <- consume(ctx, frame, canvas, version, digest),
+         :ok <- granted(ctx, canvas, version, outcome),
+         {:ok, stored, revision} <- document(ctx, canvas),
+         {:ok, document, published} <- trial(ctx, canvas, stored, revision, version, outcome) do
       {:ok,
        %{
-         canvas: name,
+         canvas: canvas.reference,
          version: version,
          activated: outcome == "ready",
          revision: published,
@@ -239,8 +250,9 @@ defmodule Compendium.Canvas do
     do: {:error, {:invalid_argument, "activate takes canvas, version, frame and outcome"}}
 
   @doc """
-  Make the canvas `name`'s kept version its working one again, and keep
-  the version it replaces. A canvas with no kept version, or whose kept
+  Make the kept version of the canvas `reference` names, by its canonical
+  versionless reference, its working one again, and keep the version it
+  replaces. A canvas with no kept version, or whose kept
   version is no longer an installed canvas version, is `not_found`.
   The kept version opens under today's grant, never the grant it was
   kept under: the check is activation's, `consent_required` while the
@@ -250,31 +262,34 @@ defmodule Compendium.Canvas do
   Answers `%{canvas, revision, document}`.
   """
   @spec restore(Context.t(), term()) :: {:ok, map()} | {:error, term()}
-  def restore(%Context{} = ctx, name) do
-    with {:ok, name} <- name(name),
-         {:ok, stored, revision} <- document(ctx, name),
-         {:ok, kept} <- kept(stored, name),
-         {:ok, installed} <- installed(ctx, name),
-         :ok <- still_installed(installed, name, kept),
-         :ok <- granted(ctx, name, kept, "ready"),
+  def restore(%Context{} = ctx, reference) do
+    with {:ok, canvas} <- canvas(reference),
+         {:ok, stored, revision} <- document(ctx, canvas),
+         {:ok, kept} <- kept(stored, canvas),
+         {:ok, installed} <- installed(ctx, canvas),
+         :ok <- still_installed(installed, canvas, kept),
+         :ok <- granted(ctx, canvas, kept, "ready"),
          restored = %{stored | working: kept, kept: stored.working},
-         {:ok, published} <- publish(ctx, name, restored, revision) do
-      {:ok, %{canvas: name, revision: published, document: restored}}
+         {:ok, published} <- publish(ctx, canvas, restored, revision) do
+      {:ok, %{canvas: canvas.reference, revision: published, document: restored}}
     end
   end
 
   @doc """
-  The canvas `name`'s versions document and the revision it was read at.
-  A canvas installed with no document yet answers the empty document at
-  revision 0; a name with no installed canvas version is `not_found`.
+  The versions document of the canvas `reference` names, by its
+  canonical versionless reference, and the revision it was read at. A
+  canvas installed with no document yet answers the empty document at
+  revision 0; a reference with no installed canvas version is
+  `not_found`; a bare name, or a reference that names a version, is
+  `invalid_argument`.
   """
   @spec versions(Context.t(), term()) :: {:ok, versions()} | {:error, term()}
-  def versions(%Context{} = ctx, name) do
-    with {:ok, name} <- name(name),
-         {:ok, installed} <- installed(ctx, name),
-         :ok <- some_canvas(name, installed),
-         {:ok, stored, revision} <- document(ctx, name) do
-      {:ok, %{canvas: name, document: stored, revision: revision}}
+  def versions(%Context{} = ctx, reference) do
+    with {:ok, canvas} <- canvas(reference),
+         {:ok, installed} <- installed(ctx, canvas),
+         :ok <- some_canvas(canvas, installed),
+         {:ok, stored, revision} <- document(ctx, canvas) do
+      {:ok, %{canvas: canvas.reference, document: stored, revision: revision}}
     end
   end
 
@@ -377,6 +392,37 @@ defmodule Compendium.Canvas do
   end
 
   defp name(_name), do: {:error, {:invalid_argument, "a canvas's name is an entry's name"}}
+
+  # A canvas is named by its tincture's versionless reference in its
+  # canonical spelling, of any publisher: its publisher, name and key.
+  defp canvas(reference) when is_binary(reference) do
+    with {:ok, %Prima.EntryRef{kind: @kind, version: nil} = parsed} <-
+           Prima.EntryRef.parse(reference),
+         true <- Prima.EntryRef.to_string(parsed) == reference,
+         :ok <- Prima.EntryRef.validate_namespace(parsed.namespace),
+         :ok <- Prima.EntryRef.validate_name(parsed.name) do
+      {:ok, canvas(parsed.namespace, parsed.name)}
+    else
+      _ -> not_a_reference()
+    end
+  end
+
+  defp canvas(_reference), do: not_a_reference()
+
+  defp canvas(publisher, name),
+    do: %{
+      reference: Prima.EntryRef.build(@kind, publisher, name),
+      publisher: publisher,
+      name: name,
+      key: Prima.EntryRef.canvas_key(publisher, name)
+    }
+
+  defp not_a_reference,
+    do:
+      {:error,
+       {:invalid_argument,
+        "a canvas is named by its tincture's reference with no version, " <>
+          "spelt as t:<publisher>.<name>"}}
 
   defp template(template) do
     case Enum.find(Compendium.tincture_canvas_templates(), &(&1.name == template)) do
@@ -513,7 +559,8 @@ defmodule Compendium.Canvas do
   defp version(version) do
     if CanvasVersions.version?(version),
       do: {:ok, version},
-      else: {:error, {:invalid_argument, "a canvas version is MAJOR.MINOR.PATCH"}}
+      else:
+        {:error, {:invalid_argument, "a canvas version is a version as the registry spells one"}}
   end
 
   # The frame id is named, never echoed: a caller that put a bearer here
@@ -594,14 +641,14 @@ defmodule Compendium.Canvas do
   # Installed and shipped versions
   # ---------------------------------------------------------------------------
 
-  # Every installed version of `t:local.<name>`, once the entry
+  # Every installed version of the canvas's tincture, once the entry
   # projection reflects the tree, and whether it is a canvas.
-  defp installed(ctx, name) do
+  defp installed(ctx, canvas) do
     with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
          {:ok, rows} <-
            Arca.EntryStorage.list_entries(Context.actor(ctx),
-             name: name,
-             publisher: EntryPath.default_publisher(),
+             name: canvas.name,
+             publisher: canvas.publisher,
              kind: @kind,
              limit: :none
            ) do
@@ -625,44 +672,51 @@ defmodule Compendium.Canvas do
   # a build is asked for, and again at the allocation, which reads the
   # versions afresh.
   defp canvas_name(ctx, name) do
-    with {:ok, installed} <- installed(ctx, name),
-         :ok <- canvas_only(name, installed),
+    canvas = own(name)
+
+    with {:ok, installed} <- installed(ctx, canvas),
+         :ok <- canvas_only(canvas, installed),
          do: {:ok, installed}
   end
 
   # The next version, published as allocated at the revision read.
   defp allocate(ctx, name) do
+    canvas = own(name)
+
     with {:ok, installed} <- canvas_name(ctx, name),
          {:ok, shipped} <- shipped(ctx.instance, name),
-         {:ok, stored, revision} <- document(ctx, name),
+         {:ok, stored, revision} <- document(ctx, canvas),
          version = next_version([stored.allocated | Enum.map(installed, & &1.version) ++ shipped]),
-         {:ok, _published} <- publish(ctx, name, %{stored | allocated: version}, revision) do
+         {:ok, _published} <- publish(ctx, canvas, %{stored | allocated: version}, revision) do
       {:ok, version}
     end
   end
 
-  defp canvas_only(name, installed) do
+  # The person's own canvas `name`, the one `write/2` writes.
+  defp own(name), do: canvas(EntryPath.default_publisher(), name)
+
+  defp canvas_only(canvas, installed) do
     if Enum.all?(installed, & &1.canvas?),
       do: :ok,
       else:
         {:error,
          {:conflict,
-          "#{reference(name)} is installed as a tincture that is not a canvas; " <>
+          "#{canvas.reference} is installed as a tincture that is not a canvas; " <>
             "a canvas takes a name of its own"}}
   end
 
-  defp some_canvas(name, installed) do
+  defp some_canvas(canvas, installed) do
     if Enum.any?(installed, & &1.canvas?),
       do: :ok,
-      else: {:error, {:not_found, "Canvas", name}}
+      else: {:error, {:not_found, "Canvas", canvas.reference}}
   end
 
   # A kept version is restored only while it is an installed canvas
   # version.
-  defp still_installed(installed, name, kept) do
+  defp still_installed(installed, canvas, kept) do
     if Enum.any?(installed, &(&1.version == kept and &1.canvas?)),
       do: :ok,
-      else: not_a_canvas_version(name, kept)
+      else: not_a_canvas_version(canvas, kept)
   end
 
   defp shipped(instance, name) do
@@ -691,33 +745,40 @@ defmodule Compendium.Canvas do
 
   # The installed canvas version's release digest: what its validation
   # credential was minted for.
-  defp release_digest(ctx, name, version) do
-    case Compendium.Entry.inspect_entry(ctx, reference(name, version)) do
+  defp release_digest(ctx, canvas, version) do
+    case Compendium.Entry.inspect_entry(ctx, pinned(canvas, version)) do
       {:ok, %{"release_digest" => "sha256:" <> _ = digest} = entry} ->
         if canvas_manifest?(entry["manifest"]),
           do: {:ok, digest},
-          else: not_a_canvas_version(name, version)
+          else: not_a_canvas_version(canvas, version)
 
       {:ok, _unreleased} ->
-        not_a_canvas_version(name, version)
+        not_a_canvas_version(canvas, version)
 
       {:error, {:not_found, _}} ->
-        not_a_canvas_version(name, version)
+        not_a_canvas_version(canvas, version)
 
       {:error, reason} ->
         unavailable("The Compendium", reason)
     end
   end
 
-  defp not_a_canvas_version(name, version),
-    do: {:error, {:not_found, "Canvas version", "#{name} #{version}"}}
+  defp not_a_canvas_version(canvas, version),
+    do: {:error, {:not_found, "Canvas version", pinned(canvas, version)}}
 
   # ---------------------------------------------------------------------------
   # Activation
   # ---------------------------------------------------------------------------
 
-  defp consume(ctx, frame, digest) do
-    case Sanctum.TinctureAuth.consume_validation(ctx, frame, digest) do
+  # The credential is spent only when it was minted for this canvas's
+  # trial: its publisher, name and version, at the release digest.
+  defp consume(ctx, frame, canvas, version, digest) do
+    trialled = %{
+      reference: %{publisher: canvas.publisher, name: canvas.name, version: version},
+      version_digest: digest
+    }
+
+    case Sanctum.TinctureAuth.consume_validation(ctx, frame, trialled) do
       :ok ->
         :ok
 
@@ -748,8 +809,8 @@ defmodule Compendium.Canvas do
   # Only `ready` activates, and a version activates only under the grant
   # its tincture holds now, held to that version: one that reads more than
   # the grant names waits for the person as one with no grant does.
-  defp granted(ctx, name, version, "ready") do
-    case Compendium.tincture_grant_revision(ctx, reference(name, version)) do
+  defp granted(ctx, canvas, version, "ready") do
+    case Compendium.tincture_grant_revision(ctx, pinned(canvas, version)) do
       {:ok, _revision} -> :ok
       {:error, :ungranted} -> {:error, :consent_required}
       {:error, :unavailable} -> {:error, {:unavailable, "Consent"}}
@@ -757,13 +818,15 @@ defmodule Compendium.Canvas do
     end
   end
 
-  defp granted(_ctx, _name, _version, _outcome), do: :ok
+  defp granted(_ctx, _canvas, _version, _outcome), do: :ok
 
-  # `ready` for the version already working changes nothing: publishing it
-  # would make the working version its own kept one and lose the way back.
-  # `ready` for a version older than the working one, in version order, is
-  # a late report, and never moves the canvas back past what is working.
-  defp trial(ctx, name, %{working: working} = stored, revision, version, "ready")
+  # `ready` for a version of the working one's precedence changes nothing:
+  # publishing the working version would make it its own kept one and lose
+  # the way back, and another build of it is no newer, so the working build
+  # stays. `ready` for a version older than the working one, in version
+  # order, is a late report, and never moves the canvas back past what is
+  # working.
+  defp trial(ctx, canvas, %{working: working} = stored, revision, version, "ready")
        when is_binary(working) do
     case Compendium.Semver.compare(version, working) do
       :eq ->
@@ -772,21 +835,21 @@ defmodule Compendium.Canvas do
       :lt ->
         {:error,
          {:conflict,
-          "a newer version of canvas #{name} is working (#{working}), " <>
+          "a newer version of canvas #{canvas.reference} is working (#{working}), " <>
             "so #{version} is not activated"}}
 
       :gt ->
-        published_trial(ctx, name, stored, revision, version, "ready")
+        published_trial(ctx, canvas, stored, revision, version, "ready")
     end
   end
 
-  defp trial(ctx, name, stored, revision, version, outcome),
-    do: published_trial(ctx, name, stored, revision, version, outcome)
+  defp trial(ctx, canvas, stored, revision, version, outcome),
+    do: published_trial(ctx, canvas, stored, revision, version, outcome)
 
-  defp published_trial(ctx, name, stored, revision, version, outcome) do
+  defp published_trial(ctx, canvas, stored, revision, version, outcome) do
     document = after_trial(stored, version, outcome)
 
-    with {:ok, published} <- publish(ctx, name, document, revision) do
+    with {:ok, published} <- publish(ctx, canvas, document, revision) do
       {:ok, document, published}
     end
   end
@@ -799,23 +862,25 @@ defmodule Compendium.Canvas do
     %{stored | failed: %{version: version, outcome: outcome, at: at}}
   end
 
-  defp kept(%{kept: nil}, name), do: {:error, {:not_found, "Kept version of canvas", name}}
-  defp kept(%{kept: kept}, _name), do: {:ok, kept}
+  defp kept(%{kept: nil}, canvas),
+    do: {:error, {:not_found, "Kept version of canvas", canvas.reference}}
+
+  defp kept(%{kept: kept}, _canvas), do: {:ok, kept}
 
   # ---------------------------------------------------------------------------
   # The versions document
   # ---------------------------------------------------------------------------
 
-  defp document(ctx, name) do
-    case CanvasVersions.get(Context.actor(ctx), name) do
+  defp document(ctx, canvas) do
+    case CanvasVersions.get(Context.actor(ctx), canvas.key) do
       {:ok, %{document: document, revision: revision}} -> {:ok, document, revision}
       {:error, :not_found} -> {:ok, CanvasVersions.empty(), 0}
       {:error, reason} -> {:error, refusal(reason)}
     end
   end
 
-  defp publish(ctx, name, document, revision) do
-    case CanvasVersions.publish(Context.actor(ctx), name, document, revision) do
+  defp publish(ctx, canvas, document, revision) do
+    case CanvasVersions.publish(Context.actor(ctx), canvas.key, document, revision) do
       {:ok, published} -> {:ok, published}
       {:error, reason} -> {:error, refusal(reason)}
     end
@@ -921,6 +986,9 @@ defmodule Compendium.Canvas do
 
   defp reference(name, version),
     do: Prima.EntryRef.build(@kind, EntryPath.default_publisher(), name, version)
+
+  defp pinned(canvas, version),
+    do: Prima.EntryRef.build(@kind, canvas.publisher, canvas.name, version)
 
   defp invalid(sentence), do: {:error, {:invalid_argument, sentence}}
 

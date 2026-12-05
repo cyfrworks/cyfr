@@ -37,11 +37,11 @@ defmodule Aqua.Providers.Card do
   always holding one; `next` is the `cursor` that reads on from there.
   Every list also names the thread's `canvas` (`Aqua.ThreadList.canvas/2`)
   pinned to the version a screen opens, its versions document's working
-  one (`Compendium.canvas_versions/2`), so the manifest Aqua reads for the
-  cards' `params` is that version's; while none works yet, or for a
-  canvas of another publisher, which keeps no versions document, it is
-  pinned to its newest installed version, the one a first trial runs. A
-  canvas not installed is named with no version.
+  one (`Compendium.canvas_versions/2`, of that canvas's own reference,
+  whatever its publisher), so the manifest Aqua reads for the cards'
+  `params` is that version's; while none works yet it is pinned to its
+  newest installed version, the one a first trial runs. A canvas not
+  installed is named with no version.
 
   Every answer of `read` names `read_threads`, which its declaration
   hands the loop (`read_threads/2`): every thread that holds a row of a
@@ -310,7 +310,7 @@ defmodule Aqua.Providers.Card do
   defp canvas(ctx, thread_id) do
     with {:ok, ref} <- Aqua.ThreadList.canvas(ctx, thread_id),
          {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <- Prima.EntryRef.parse(ref) do
-      case working(ctx, publisher, name) do
+      case working(ctx, ref) do
         {:ok, version} -> inspected(ctx, Prima.EntryRef.build("t", publisher, name, version), ref)
         :none -> newest(ctx, ref)
         {:error, _} = unread -> unread
@@ -321,16 +321,12 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  defp working(ctx, publisher, name) do
-    if Prima.EntryPath.local_publisher?(publisher) do
-      case Compendium.canvas_versions(ctx, name) do
-        {:ok, %{document: %{working: version}}} when is_binary(version) -> {:ok, version}
-        {:ok, _none_works} -> :none
-        {:error, {:not_found, _what, _name}} -> :none
-        {:error, _} = unread -> unread
-      end
-    else
-      :none
+  defp working(ctx, ref) do
+    case Compendium.canvas_versions(ctx, ref) do
+      {:ok, %{document: %{working: version}}} when is_binary(version) -> {:ok, version}
+      {:ok, _none_works} -> :none
+      {:error, {:not_found, _what, _ref}} -> :none
+      {:error, _} = unread -> unread
     end
   end
 

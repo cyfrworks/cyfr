@@ -6,8 +6,8 @@ defmodule Prism.FallbackTest do
   The fallback as data: it begins for a reason over one thread's canvas,
   the tincture that canvas is and the version its versions document
   keeps. It offers opening the canvas again, and the kept version while
-  there is one; choosing the kept version asks to restore the canvas by its
-  entry name.
+  there is one, whoever published the canvas; choosing the kept version
+  asks to restore the canvas by its versionless reference.
   """
 
   use ExUnit.Case, async: true
@@ -54,20 +54,22 @@ defmodule Prism.FallbackTest do
            ]
   end
 
-  test "with no kept version, or a canvas that is no local canvas, only trying again is offered" do
-    for fields <- [%{kept: nil}, %{tincture: "t:acme.markets"}] do
-      fallback = Fallback.enter(:not_validated, canvas(fields))
+  test "with no kept version only trying again is offered" do
+    fallback = Fallback.enter(:not_validated, canvas(%{kept: nil}))
 
-      assert Fallback.offers(fallback) == [%{offer: :retry, version: nil}]
-      assert Fallback.choose(fallback, :kept) == {:error, :not_offered}
-    end
+    assert Fallback.offers(fallback) == [%{offer: :retry, version: nil}]
+    assert Fallback.choose(fallback, :kept) == {:error, :not_offered}
   end
 
   test "choosing answers what the way back asks for, and nothing it does not offer" do
     fallback = Fallback.enter(:not_ready, canvas())
 
     assert Fallback.choose(fallback, :retry) == :retry
-    assert Fallback.choose(fallback, :kept) == {:restore, "markets"}
+    assert Fallback.choose(fallback, :kept) == {:restore, "t:local.markets"}
+
+    shared = Fallback.enter(:gone, canvas(%{tincture: "t:acme.markets"}))
+    assert Fallback.offers(shared) == Fallback.offers(fallback)
+    assert Fallback.choose(shared, :kept) == {:restore, "t:acme.markets"}
     assert Fallback.choose(fallback, :shipped) == {:error, :not_offered}
     assert Fallback.choose(fallback, "retry") == {:error, :not_offered}
   end

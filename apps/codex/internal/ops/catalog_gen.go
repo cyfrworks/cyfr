@@ -819,9 +819,9 @@ func (args BuildValidateArgs) MarshalJSON() ([]byte, error) {
 
 // CanvasActivateArgs carries arguments for canvas.activate.
 type CanvasActivateArgs struct {
-	// activate: the canvas's name
+	// activate: the canvas, its tincture's reference with no version (t:local.garden)
 	Canvas string `json:"canvas"`
-	// activate: the version the device trialled
+	// activate: the version the device trialled, as the registry spells it
 	Version string `json:"version"`
 	// activate: the id of the frame the version was trialled in
 	Frame string `json:"frame"`
@@ -853,7 +853,7 @@ func (args CanvasCatalogArgs) MarshalJSON() ([]byte, error) {
 
 // CanvasRestoreArgs carries arguments for canvas.restore.
 type CanvasRestoreArgs struct {
-	// restore: the canvas's name
+	// restore: the canvas, its tincture's reference with no version (t:local.garden)
 	Canvas string `json:"canvas"`
 }
 
@@ -868,7 +868,7 @@ func (args CanvasRestoreArgs) MarshalJSON() ([]byte, error) {
 
 // CanvasVersionsArgs carries arguments for canvas.versions.
 type CanvasVersionsArgs struct {
-	// versions: the canvas's name
+	// versions: the canvas, its tincture's reference with no version (t:local.garden)
 	Canvas string `json:"canvas"`
 }
 

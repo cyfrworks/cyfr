@@ -3,15 +3,16 @@
 
 defmodule Compendium.Providers.Canvas do
   @moduledoc """
-  The `canvas` tool: a person's canvases, each a tincture that declares
-  the `tincture.canvas` block, read and written through
-  `Compendium.Canvas`.
+  The `canvas` tool: the canvases installed in an athanor, each a
+  tincture of any publisher that declares the `tincture.canvas` block,
+  named by its versionless reference (`t:alice.garden`), read and written
+  through `Compendium.Canvas`; `write` writes the person's own.
 
     * `catalog` answers what a canvas may read: every canvas-readable
       stream with its subject grammar, shape, filter and whether it
       refreshes. Shapes, never values.
     * `versions` answers a canvas's versions document (which version a
-      glass opens, which one is kept, which validation last failed) and
+      frame opens, which one is kept, which validation last failed) and
       its revision.
     * `write` writes a new canvas version whole, its page's files on the
       vanilla or the React template and the parts of its canvas block it
@@ -20,7 +21,7 @@ defmodule Compendium.Providers.Canvas do
       when it is React, after allocating its version number, and
       registers it. It never edits a version, opens no stream and
       activates nothing.
-    * `activate` reports a glass's trial of a version under its frame's
+    * `activate` reports a frame's trial of a version under its
       validation credential, which it spends; only `ready` activates, and
       only under the canvas's current grant. Prism calls it, from outside
       any chain.
@@ -62,7 +63,8 @@ defmodule Compendium.Providers.Canvas do
           [
             Arg.new("canvas", :string,
               required: true,
-              description: "versions: the canvas's name"
+              description:
+                "versions: the canvas, its tincture's reference with no version (t:local.garden)"
             )
           ],
           kind: :read,
@@ -142,11 +144,12 @@ defmodule Compendium.Providers.Canvas do
           [
             Arg.new("canvas", :string,
               required: true,
-              description: "activate: the canvas's name"
+              description:
+                "activate: the canvas, its tincture's reference with no version (t:local.garden)"
             ),
             Arg.new("version", :string,
               required: true,
-              description: "activate: the version the device trialled"
+              description: "activate: the version the device trialled, as the registry spells it"
             ),
             Arg.new("frame", :string,
               required: true,
@@ -166,7 +169,11 @@ defmodule Compendium.Providers.Canvas do
           "restore",
           "Restore a canvas's kept version",
           [
-            Arg.new("canvas", :string, required: true, description: "restore: the canvas's name")
+            Arg.new("canvas", :string,
+              required: true,
+              description:
+                "restore: the canvas, its tincture's reference with no version (t:local.garden)"
+            )
           ],
           kind: :write,
           planes: [:external]

@@ -1190,16 +1190,18 @@ defmodule Aqua.Providers.CardTest do
       })
   end
 
-  # A local canvas's versions document, as activation and restore write it.
-  defp versions!(ctx, name, fields) do
+  # A canvas's versions document, as activation and restore write it.
+  defp versions!(ctx, name, fields, publisher \\ "local") do
+    key = Prima.EntryRef.canvas_key(publisher, name)
+
     {document, revision} =
-      case Arca.CanvasVersions.get(actor(ctx), name) do
+      case Arca.CanvasVersions.get(actor(ctx), key) do
         {:ok, %{document: document, revision: revision}} -> {document, revision}
         {:error, :not_found} -> {Arca.CanvasVersions.empty(), 0}
       end
 
     {:ok, _} =
-      Arca.CanvasVersions.publish(actor(ctx), name, Map.merge(document, fields), revision)
+      Arca.CanvasVersions.publish(actor(ctx), key, Map.merge(document, fields), revision)
   end
 
   # The person's layout naming `keys`' canvases, written whole over the
@@ -1342,15 +1344,19 @@ defmodule Aqua.Providers.CardTest do
       assert named(ctx, turn) == board
     end
 
-    test "a canvas of another publisher keeps no versions document and is pinned to its newest " <>
-           "installed version",
+    test "two publishers' canvases of one name are each pinned to their own working version",
          %{ctx: ctx, room: room} do
-      canvas!(ctx, "local", "board", ["1.0.0"])
-      versions!(ctx, "board", %{allocated: "1.0.0", working: "1.0.0"})
+      ours = canvas!(ctx, "local", "board", ["1.0.0", "1.1.0"])
+      versions!(ctx, "board", %{allocated: "1.1.0", working: "1.0.0"})
       theirs = canvas!(ctx, "acme", "board", ["3.0.0", "3.1.0"])
-      layout!(ctx, %{"daily" => theirs})
+      versions!(ctx, "board", %{working: "3.0.0"}, "acme")
 
-      assert named(ctx, running!(ctx, room)) == "t:acme.board:3.1.0"
+      layout!(ctx, %{"daily" => theirs})
+      turn = running!(ctx, room)
+      assert named(ctx, turn) == "t:acme.board:3.0.0"
+
+      layout!(ctx, %{"daily" => ours})
+      assert named(ctx, turn) == "t:local.board:1.0.0"
     end
   end
 end

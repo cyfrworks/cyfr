@@ -8,10 +8,12 @@ defmodule Prism.CanvasValidation do
   holds (`Prism.Frames`), with no process of its own, so the shell's end
   ends a validation too.
 
-    * **Whether to validate** (`needed?/2`): when a glass is to show a
+    * **Whether to validate** (`needed?/2`): when a screen is to show a
       canvas, its newest installed version is validated only when it is
-      not the working version, not the kept one and not the recorded
-      failure. A restore therefore holds until a newer version is written.
+      of the precedence of none of the working version, the kept one and
+      the recorded failure, so another build of one of them is never
+      trialled. A restore therefore holds until a newer version is
+      written.
     * **The trial** (`open/4`): the version opens in a hidden, inert frame
       under a validation credential
       (`Sanctum.TinctureAuth.mint_validation_credential/5`) and the
@@ -80,12 +82,17 @@ defmodule Prism.CanvasValidation do
 
   @doc """
   Whether `newest`, a canvas's newest installed version, is validated
-  before the canvas opens: it is not `document`'s working version, not its
-  kept version and not its recorded failure.
+  before the canvas opens: in version order it equals none of
+  `document`'s working version, its kept version and its recorded
+  failure. Build metadata alone does not order versions, so another build
+  of one of them is not validated.
   """
   @spec needed?(Arca.CanvasVersions.document(), String.t()) :: boolean()
-  def needed?(%{working: working, kept: kept, failed: failed}, newest) when is_binary(newest),
-    do: newest not in [working, kept, failed_version(failed)]
+  def needed?(%{working: working, kept: kept, failed: failed}, newest) when is_binary(newest) do
+    [working, kept, failed_version(failed)]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.all?(&(Prima.Semver.compare(newest, &1) != :eq))
+  end
 
   defp failed_version(%{version: version}), do: version
   defp failed_version(nil), do: nil
@@ -156,7 +163,11 @@ defmodule Prism.CanvasValidation do
       %{bearer: bearer} when event == :deadline and is_binary(bearer) ->
         {cancel(ctx, frames, subject), {:show_working, :else_fallback}}
 
-      %{id: frame_id, credential_id: credential, reference: %{name: name, version: version}} ->
+      %{
+        id: frame_id,
+        credential_id: credential,
+        reference: %{publisher: publisher, name: name, version: version}
+      } ->
         # Forgotten first, so nothing more of it is attributed and the next
         # render removes it; its credential stays live for the activation's
         # consume, and is revoked whatever the activation answered.
@@ -164,7 +175,7 @@ defmodule Prism.CanvasValidation do
 
         answer =
           call.("canvas/activate", %{
-            "canvas" => name,
+            "canvas" => Prima.EntryRef.build("t", publisher, name),
             "version" => version,
             "frame" => frame_id,
             "outcome" => outcome(event)

@@ -13,7 +13,11 @@ defmodule PrismWeb.ConsentSheetComponent do
   card included, and never a sentence the preview carries. A stream's row
   carries the one line of what it reads that the stream's declaration
   holds (`Prima.Provider.Stream`), read from the catalogue by its name,
-  the same whoever published the tincture. Before a preview is read it draws the plan's
+  the same whoever published the tincture. Above the rows, a canvas's
+  grant says what every canvas can do, and what a canvas that declares a
+  feed can do on a tap; on its controls' row and on its acts' row it says
+  what those rows permit. Each sentence follows from the canvas's own
+  declaration and is the same for every publisher. Before a preview is read it draws the plan's
   rows, the ask. A plan whose closure is unresolved is drawn as that,
   naming what is missing, or the dependency stored damaged, with no rows
   and nothing to commit. Beneath the rows, before the person confirms,
@@ -1447,6 +1451,29 @@ defmodule PrismWeb.ConsentSheetComponent do
             {if @approving?, do: "You are approving", else: "This #{@word} asks for"}
           </h4>
           <p :if={@shown == []} class="consent-sheet__empty">Nothing beyond its own limits.</p>
+          <div
+            :for={canvas <- canvases(@shown)}
+            class="consent-sheet__canvas space-y-1"
+            role="note"
+            data-test="canvas-sentences"
+            data-node={canvas.node}
+          >
+            <p>
+              It is on screen whenever a thread it draws is shown, and what it
+              reads it can send out of the browser. Like every canvas it is told
+              which apps are installed and which are open, how the screen looks
+              (the mode, the accent, the language and the time zone) and your
+              display name.
+            </p>
+            <p data-test="canvas-opens-file">
+              It can open a file of this thread when you tap, in CYFR's own view
+              or as a download.
+            </p>
+            <p :if={canvas.feeds?} data-test="canvas-feed">
+              A tap on it can run an action of a feed it reads, with no button of
+              its own listed here.
+            </p>
+          </div>
           <p :if={entry_writes?(@shown)} class="consent-sheet__warning" role="note">
             Can rewrite this athanor's own (local) entries — a rewritten entry
             re-registers on the next scan and runs at the same version.
@@ -2387,6 +2414,10 @@ defmodule PrismWeb.ConsentSheetComponent do
           at <span class="font-mono">{control["pick"]["field"]}</span>
         </span>
       </div>
+      <p class="consent-sheet__warning" role="note" data-test="controls-words">
+        The words on its buttons are the canvas's own. A tap on one runs one of
+        the operations listed, some of them only once you approve.
+      </p>
     </div>
     """
   end
@@ -2398,6 +2429,11 @@ defmodule PrismWeb.ConsentSheetComponent do
     <div class="consent-sheet__row" data-row="card_acts" data-node={@row["node"]}>
       <.node_line row={@row} />
       <div :for={act <- @row["values"]["acts"]} data-act={act}>{act_sentence(act)}</div>
+      <p class="consent-sheet__warning" role="note" data-test="card-acts-unseen">
+        While it is on screen it can do so without a tap of yours. What it sends
+        is the canvas's own and is not shown to you first, and Aqua is sent a
+        message from the canvas and answers it as it answers you.
+      </p>
     </div>
     """
   end
@@ -2968,6 +3004,24 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp subject_label("*"), do: "— any subject"
   defp subject_label(subject) when is_binary(subject), do: "— for #{subject}"
   defp subject_label(_none), do: "— its own"
+
+  # Each canvas among the rows, by the node its frame row names, and
+  # whether it reads a feed's results, which a tap on it can act on.
+  defp canvases(shown) do
+    rows = Enum.flat_map(shown, fn {_kind, rows} -> rows end)
+    feeds = Prima.Manifest.Tincture.feed_results()
+
+    for %{"kind" => "frame", "node" => node, "values" => %{"placement" => "canvas"}} <- rows do
+      %{
+        node: node,
+        feeds?:
+          Enum.any?(
+            rows,
+            &match?(%{"kind" => "streams", "node" => ^node, "values" => %{"name" => ^feeds}}, &1)
+          )
+      }
+    end
+  end
 
   # A canvas is read by what it reads: its streams are the rows below.
   defp placement_label("canvas"), do: "Can be a canvas, which reads the streams listed here"

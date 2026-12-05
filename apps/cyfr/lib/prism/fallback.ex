@@ -4,7 +4,8 @@
 defmodule Prism.Fallback do
   @moduledoc """
   The fallback: the shipped canvas (`t:local.canvas`) shown in the
-  place of a canvas of the person's that did not start or stopped, while
+  place of a thread's canvas, of any publisher, that did not start or
+  stopped, while
   every window, tile and the assistant stay as they are. Plain data and
   functions; it holds no process and stops nothing itself.
 
@@ -26,7 +27,8 @@ defmodule Prism.Fallback do
       `canvas.restore` of the canvas, under today's grant.
 
   `choose/2` answers what a choice asks for: `:retry`, or `{:restore,
-  name}` (the canvas's entry name, which `canvas.restore` takes).
+  reference}` (the canvas's versionless reference, which `canvas.restore`
+  takes).
   """
 
   @reasons [:not_ready, :gone, :not_validated]
@@ -82,31 +84,24 @@ defmodule Prism.Fallback do
   @spec offers(t()) :: [offered()]
   def offers(%__MODULE__{} = fallback) do
     [%{offer: :retry, version: nil}] ++
-      if(is_binary(fallback.kept) and is_binary(name(fallback)),
+      if(is_binary(fallback.kept),
         do: [%{offer: :kept, version: fallback.kept}],
         else: []
       )
   end
 
   @doc """
-  What choosing `offer` asks for: `:retry`, or `{:restore, name}`, the
-  canvas's entry name for `canvas.restore`. An offer `offers/1` does
-  not make is `{:error, :not_offered}`.
+  What choosing `offer` asks for: `:retry`, or `{:restore, reference}`,
+  the canvas's versionless reference for `canvas.restore`. An offer
+  `offers/1` does not make is `{:error, :not_offered}`.
   """
-  @spec choose(t(), term()) :: :retry | {:restore, String.t()} | {:error, :not_offered}
+  @spec choose(t(), term()) ::
+          :retry | {:restore, Prima.Layout.ref()} | {:error, :not_offered}
   def choose(%__MODULE__{} = fallback, offer) do
     cond do
       not Enum.any?(offers(fallback), &(&1.offer == offer)) -> {:error, :not_offered}
-      offer == :kept -> {:restore, name(fallback)}
+      offer == :kept -> {:restore, fallback.tincture}
       true -> :retry
-    end
-  end
-
-  # A canvas is a local tincture, named by its entry name.
-  defp name(%__MODULE__{tincture: tincture}) do
-    case Prima.EntryRef.parse(tincture) do
-      {:ok, %Prima.EntryRef{kind: "t", namespace: "local", name: name}} -> name
-      _other -> nil
     end
   end
 end

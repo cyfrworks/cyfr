@@ -2053,8 +2053,12 @@ defmodule PrismWeb.SystemLayer do
 
   defp restore(socket, %{fallback: fallback} = notice) do
     case Fallback.choose(fallback, :kept) do
-      {:restore, name} ->
-        restored(socket, notice, Ops.call_tool(socket, "canvas/restore", %{"canvas" => name}))
+      {:restore, reference} ->
+        restored(
+          socket,
+          notice,
+          Ops.call_tool(socket, "canvas/restore", %{"canvas" => reference})
+        )
 
       {:error, :not_offered} ->
         socket

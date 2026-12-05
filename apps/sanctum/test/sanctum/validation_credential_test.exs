@@ -29,6 +29,10 @@ defmodule Sanctum.ValidationCredentialTest do
   @other_digest "sha256:" <> String.duplicate("f", 64)
   @tincture %{publisher: "acme", name: "canvas", version: "1.0.3"}
 
+  # What a validation credential of `@tincture` at `@digest` is spent for.
+  @trialled %{reference: @tincture, version_digest: @digest}
+  @other_trialled %{reference: @tincture, version_digest: @other_digest}
+
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     Arca.Cache.init()
@@ -171,14 +175,14 @@ defmodule Sanctum.ValidationCredentialTest do
       assert {:ok, %{state: "revoked"}} = TinctureAuth.revoke_frame(ctx, id)
       assert {:error, :revoked} = establish(bearer)
       assert {:error, :validation} = TinctureAuth.resume_frame(ctx, id)
-      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, frame, @digest)
+      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, frame, @trialled)
     end
   end
 
   describe "consuming" do
-    test "a consume with the wrong digest changes nothing and the right one then succeeds", %{
-      source: ctx
-    } do
+    test "a consume with the wrong digest, or for another publisher's version of the same digest, " <>
+           "changes nothing and the right one then succeeds",
+         %{source: ctx} do
       frame = frame_id()
 
       {:ok, %{credential: bearer, id: id}} =
@@ -186,22 +190,23 @@ defmodule Sanctum.ValidationCredentialTest do
 
       before = Arca.Repo.get(FrameCredential, id)
 
-      assert {:error, :not_validated} =
-               TinctureAuth.consume_validation(ctx, frame, @other_digest)
+      for wrong <- [@other_trialled, %{@trialled | reference: %{@tincture | publisher: "local"}}] do
+        assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, frame, wrong)
+      end
 
       assert Arca.Repo.get(FrameCredential, id) == before
 
       assert {:ok, %{mode: :validation}} =
                TinctureAuth.verify_frame_credential(ctx.instance, bearer, entry: :loopback)
 
-      assert :ok = TinctureAuth.consume_validation(ctx, frame, @digest)
+      assert :ok = TinctureAuth.consume_validation(ctx, frame, @trialled)
       assert %FrameCredential{state: "revoked"} = Arca.Repo.get(FrameCredential, id)
 
       assert {:error, :revoked} =
                TinctureAuth.verify_frame_credential(ctx.instance, bearer, entry: :loopback)
 
       # Spent once: the same consume again spends nothing.
-      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, frame, @digest)
+      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, frame, @trialled)
     end
 
     test "a live credential, another person's or an expired one is not consumed", %{
@@ -210,7 +215,7 @@ defmodule Sanctum.ValidationCredentialTest do
       live = frame_id()
       {:ok, %{id: live_id}} = TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, live)
 
-      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, live, @digest)
+      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, live, @trialled)
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, live_id)
 
       mine = frame_id()
@@ -219,9 +224,9 @@ defmodule Sanctum.ValidationCredentialTest do
         TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, mine)
 
       {_session, theirs} = session_ctx!(person!("github|https://github.com|validation-other"))
-      assert {:error, :not_validated} = TinctureAuth.consume_validation(theirs, mine, @digest)
+      assert {:error, :not_validated} = TinctureAuth.consume_validation(theirs, mine, @trialled)
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, mine_id)
-      assert :ok = TinctureAuth.consume_validation(ctx, mine, @digest)
+      assert :ok = TinctureAuth.consume_validation(ctx, mine, @trialled)
 
       expired = frame_id()
 
@@ -233,7 +238,7 @@ defmodule Sanctum.ValidationCredentialTest do
           set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
         )
 
-      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, expired, @digest)
+      assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, expired, @trialled)
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, expired_id)
     end
 
@@ -245,7 +250,7 @@ defmodule Sanctum.ValidationCredentialTest do
 
       {:ok, framed} = establish(bearer)
 
-      assert {:error, :not_primary} = TinctureAuth.consume_validation(framed, frame, @digest)
+      assert {:error, :not_primary} = TinctureAuth.consume_validation(framed, frame, @trialled)
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, id)
     end
 
@@ -262,7 +267,7 @@ defmodule Sanctum.ValidationCredentialTest do
       :ok = Arca.Test.Lease.take_over!(slot, ctx.instance)
 
       assert Arca.ControlPlane.held?(ctx.instance)
-      assert {:error, :not_owner} = TinctureAuth.consume_validation(ctx, frame, @digest)
+      assert {:error, :not_owner} = TinctureAuth.consume_validation(ctx, frame, @trialled)
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, id)
     end
 
@@ -281,12 +286,12 @@ defmodule Sanctum.ValidationCredentialTest do
           refusals = [
             TinctureAuth.suspend_frame(ctx, id),
             TinctureAuth.resume_frame(ctx, id),
-            TinctureAuth.consume_validation(ctx, frame, @other_digest),
-            TinctureAuth.consume_validation(ctx, "frm_never_opened", @digest)
+            TinctureAuth.consume_validation(ctx, frame, @other_trialled),
+            TinctureAuth.consume_validation(ctx, "frm_never_opened", @trialled)
           ]
 
           {:ok, _framed} = establish(bearer)
-          assert :ok = TinctureAuth.consume_validation(ctx, frame, @digest)
+          assert :ok = TinctureAuth.consume_validation(ctx, frame, @trialled)
           {bearer, refusals ++ [establish(bearer)]}
         end)
 
@@ -407,6 +412,10 @@ defmodule Sanctum.ValidationCredentialRaceTest do
   alias Sanctum.TinctureAuth
 
   @digest "sha256:" <> String.duplicate("e", 64)
+  @trialled %{
+    reference: %{publisher: "acme", name: "canvas", version: "1.0.3"},
+    version_digest: @digest
+  }
 
   setup do
     athanor = "ath_vcred_race_#{System.unique_integer([:positive])}"
@@ -455,7 +464,7 @@ defmodule Sanctum.ValidationCredentialRaceTest do
 
     consume = fn ->
       Task.async(fn ->
-        unboxed(fn -> TinctureAuth.consume_validation(ctx, frame, @digest) end)
+        unboxed(fn -> TinctureAuth.consume_validation(ctx, frame, @trialled) end)
       end)
     end
 
