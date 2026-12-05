@@ -620,18 +620,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert told.(%{input: 7, output: 2}) =~ "Tokens 7 in · 2 out"
   end
 
-  test "the line a stopped turn leaves says who stopped it, as it lands and as the thread " <>
-         "draws it on open, as the server's and never as the person's",
+  test "the line a stopped turn leaves says who stopped it, and a turn the restart carried " <>
+         "on that it restarted, as it lands and as the thread draws it on open, as the " <>
+         "server's and never as the person's",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     pane = open_pane(conn, athanor, thread)
-    other = "usr_" <> Ecto.UUID.generate()
-    named = PrismWeb.People.label(other, Arca.Test.SuiteBoot.instance())
+    other = Arca.Test.Shares.person!(%{display_name: "Ada Lovelace"})
 
     lines =
       for {payload, said} <- [
             {%{"stopped_by" => here.user_id}, "You stopped this turn."},
-            {%{"stopped_by" => other}, "#{named} stopped this turn."},
-            {%{"restarted" => true}, "CYFR stopped this turn when it restarted."},
+            {%{"stopped_by" => other.id}, "Ada Lovelace stopped this turn."},
+            {%{"restarted" => true}, "CYFR restarted during this turn."},
             {%{}, "a call's outcome is unknown"}
           ] do
         {:ok, row} =
@@ -4551,64 +4551,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert %{"picked" => [], "words" => "Because."} = said
       assert has_element?(pane, card_el(many, "answer"), "Chose «Mon», «Wed»")
       assert has_element?(pane, card_el(words, "answer"), "Because.")
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    test "a Send with nothing picked and nothing typed says so, and sends nothing",
-         %{conn: conn, athanor: athanor, here: here} do
-      {:ok, today} = Aqua.Day.current(here)
-
-      [%{id: many}] =
-        aqua_cards!(here, today, [
-          %{"title" => "Which days?", "asks" => "many", "choices" => ["Mon", "Tue"]}
-        ])
-
-      pane = open_pane(conn, athanor, today)
-      html = pane |> form(reply_el(many), %{"words" => "  "}) |> render_submit()
-
-      assert html =~ "Pick a choice or write an answer."
-      assert acts(here, today) == []
-      assert card_now(here, today, many).waits
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    test "the chat's copy of a card lists the files on it, each a link to the file",
-         %{conn: conn, athanor: athanor, here: here} do
-      {:ok, today} = Aqua.Day.current(here)
-      [%{id: id}] = aqua_cards!(here, today, [%{"title" => "Venues"}])
-
-      {:ok, %{message: post}} =
-        Arca.TurnStorage.accept_message(Sanctum.Context.actor(here), today.id, %{
-          message: %{
-            author: "aqua",
-            sent_by: "aqua",
-            content: "the shortlist",
-            card_id: id,
-            payload: %{
-              "attachments" => [
-                %{
-                  "filename" => "venues.md",
-                  "stored_name" => "0-venues.md",
-                  "media_type" => "text/markdown",
-                  "size" => 4
-                }
-              ]
-            }
-          }
-        })
-
-      pane = open_pane(conn, athanor, today)
-
-      [href] =
-        pane
-        |> element(card_el(id, "files"))
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query("a[download]")
-        |> LazyHTML.attribute("href")
-
-      assert href =~ "/attachments/#{post.id}/0-venues.md"
-      assert has_element?(pane, card_el(id, "files"), "venues.md")
       Cyfr.Test.Sandbox.end_views()
     end
 

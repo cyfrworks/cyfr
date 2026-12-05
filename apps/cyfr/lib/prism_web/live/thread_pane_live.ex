@@ -18,7 +18,8 @@ defmodule PrismWeb.ThreadPaneLive do
   something: while a turn of the thread runs, waits or is queued and, on
   a workspace thread, while work remains in it or in a crew thread under
   it (`Aqua.at_work?/2`), so it stops a crew member's work
-  there too. The line a stopped turn leaves says who stopped it.
+  there too. The line a stopped turn leaves says who stopped it; a turn
+  the server took over when it restarted says only that it restarted.
 
   The host names the thread at mount and turns the pane to another with
   `{:switch_thread, id | nil}` — the athanor's reads (the row, the
@@ -571,7 +572,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp cards_of(ctx, thread_id) do
-    case Arca.Cards.read(Sanctum.Context.actor(ctx), thread_id) do
+    case Arca.Cards.read(Sanctum.Context.actor(ctx), thread_id, per_card: 0) do
       {:ok, %{cards: entries}} -> Map.new(entries, &{&1.card.id, &1})
       {:error, _unread} -> %{}
     end
@@ -605,10 +606,10 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A card as drawn: how it reads now, its key as named from the thread
-  # read, the files on it, and the cards inside it.
-  defp view(%{card: card, key: key, files: files}, children) do
+  # read, and the cards inside it.
+  defp view(%{card: card, key: key}, children) do
     members = for entry <- Map.get(children, card.id, []), do: view(entry, children)
-    %{card: card, key: key, files: files, members: members}
+    %{card: card, key: key, members: members}
   end
 
   defp holds?(%{card: %{id: id}}, id), do: true
@@ -1005,7 +1006,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> then(&if(words == "", do: &1, else: Map.put(&1, "words", words)))
 
     if picked == [] and words == "",
-      do: {:noreply, put_flash(socket, :error, "Pick a choice or write an answer.")},
+      do: {:noreply, socket},
       else: card_act(socket, entry)
   end
 
@@ -2531,7 +2532,6 @@ defmodule PrismWeb.ThreadPaneLive do
                     id={@dom <> "-card-" <> msg.id}
                     view={msg.shown_card.view}
                     editing={@editing}
-                    athanor_route={@athanor_route}
                   />
                 <% Map.has_key?(msg, :shown_change) -> %>
                   <p id={@dom <> "-change-" <> msg.id} class="px-1 text-xs text-gray-500">
@@ -2791,7 +2791,6 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-opened-" <> @opened_card.id}
           view={@opened_card.view}
           editing={@editing}
-          athanor_route={@athanor_route}
         />
       </div>
 
@@ -3309,13 +3308,11 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :id, :string, required: true
   attr :view, :map, required: true
   attr :editing, :any, default: nil
-  attr :athanor_route, :any, required: true
 
   # A card as it reads now: its key, its title and text, how it stands, a
-  # group's count, its answer, the files on it; while it is open and not
-  # hidden, Edit and Dismiss; while it waits, its choices and a box for
-  # the person's own words; and the cards inside it. A hidden card offers
-  # nothing.
+  # group's count, its answer; while it is open and not hidden, Edit and
+  # Dismiss; while it waits, its choices and a box for the person's own
+  # words; and the cards inside it. A hidden card offers nothing.
   defp thread_card(assigns) do
     card = assigns.view.card
     open? = card.stands == "open" and not card.hidden
@@ -3392,16 +3389,6 @@ defmodule PrismWeb.ThreadPaneLive do
         class="whitespace-pre-wrap text-xs text-gray-400 [overflow-wrap:anywhere]"
         phx-no-format
       >{answered(@card.answer.labels, @card.answer.words)}</p>
-      <div :if={@view.files != []} id={@id <> "-files"} class="flex flex-wrap gap-1">
-        <a
-          :for={file <- @view.files}
-          href={attachment_path(@athanor_route, file.post, file.stored_name)}
-          download={file.name}
-          class="inline-flex min-h-6 items-center rounded bg-black/20 px-1.5 py-0.5 text-xs hover:bg-black/40 underline-offset-2 hover:underline [overflow-wrap:anywhere]"
-        >
-          📎 {file.name || file.stored_name}
-        </a>
-      </div>
       <div :if={@asks == "one"} class="flex flex-wrap gap-2">
         <button
           :for={{label, at} <- @choices}
@@ -3417,13 +3404,11 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
       <%!-- The answer's form is its question's: a question that changes
             draws a new one, so words typed under the old one are not sent
-            under the new. Until then the browser keeps what the person
-            ticked and typed, which no redraw while they answer touches. --%>
+            under the new. --%>
       <form
         :if={@asks}
         id={@id <> "-reply-" <> @card.question}
         phx-submit="card_answer"
-        phx-update="ignore"
         class="space-y-1.5"
       >
         <input type="hidden" name="card" value={@card.id} />
@@ -3488,7 +3473,6 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@id <> "-member-" <> member.card.id}
           view={member}
           editing={@editing}
-          athanor_route={@athanor_route}
         />
       </div>
     </div>
@@ -3617,18 +3601,18 @@ defmodule PrismWeb.ThreadPaneLive do
     |> Enum.join()
   end
 
-  # The person's act on a card shows what they did; any other row its
-  # text.
-  # The line a stopped turn leaves, by who stopped it: the person looking,
-  # another person, or the server as it restarted. A row that names none
-  # is drawn in its own words.
+  # The line a stopped turn leaves, by who stopped it: the person looking
+  # or another person. Recovery leaves its line only on a turn it takes
+  # over and carries on (`Aqua.Runner.RecoveryTable`), so that line says
+  # the restart happened, never that the turn stopped. A row that names
+  # none is drawn in its own words.
   defp shown_content(%{kind: "turn_aborted"} = row, members, ctx) do
     case Threads.payload(row) do
       %{"stopped_by" => user_id} when is_binary(user_id) ->
         stopped_by(members, user_id, ctx)
 
       %{"restarted" => true} ->
-        "CYFR stopped this turn when it restarted."
+        "CYFR restarted during this turn."
 
       _other ->
         row.content
@@ -3642,6 +3626,8 @@ defmodule PrismWeb.ThreadPaneLive do
   defp stopped_by(members, user_id, ctx),
     do: "#{label_for(members, user_id, ctx)} stopped this turn."
 
+  # The person's act on a card shows what they did; any other row its
+  # text.
   defp shown_content(%{kind: "text", sent_by: "person"} = row) do
     case Threads.payload(row) do
       %{"card" => %{"act" => _} = act} = payload -> did(act, payload["card_as_read"] || %{})

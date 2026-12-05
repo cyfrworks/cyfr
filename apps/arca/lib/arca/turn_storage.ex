@@ -1071,7 +1071,8 @@ defmodule Arca.TurnStorage do
           )
   end
 
-  # The open turns of a workspace thread and of the crew threads under it.
+  # The open turns of a workspace thread and of the crew threads under it:
+  # what the person's stop there cancels, and what `at_work?/2` reads.
   defp work_turns(athanor_id, workspace_id) do
     from(t in Turn,
       join: c in Thread,
@@ -1085,17 +1086,18 @@ defmodule Arca.TurnStorage do
   # The requests of a workspace thread still waiting for a crew member's
   # answer (`Arca.ThreadStorage.pending_requests/2`'s; a reply answers
   # one and is none), and its openings still
-  # waiting for their turn, ended by the person's stop. Answers how many.
+  # waiting for their turn (`waiting/2`, which `at_work?/2` reads too),
+  # ended by the person's stop. Answers how many.
   # arca:db-raise-ok inside the caller's transaction
-  defp expire_waiting!(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id) do
-    expire!(
-      actor,
-      from(m in Message,
-        where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
-        where:
-          (m.kind == "opening" and is_nil(m.turn_id) and is_nil(m.status)) or
-            (not is_nil(m.addressee) and m.status == "pending" and is_nil(m.reply_to))
-      )
+  defp expire_waiting!(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id),
+    do: expire!(actor, waiting(athanor_id, workspace_id))
+
+  defp waiting(athanor_id, workspace_id) do
+    from(m in Message,
+      where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
+      where:
+        (m.kind == "opening" and is_nil(m.turn_id) and is_nil(m.status)) or
+          (not is_nil(m.addressee) and m.status == "pending" and is_nil(m.reply_to))
     )
   end
 
@@ -1309,18 +1311,22 @@ defmodule Arca.TurnStorage do
   end
 
   @doc """
-  Whether work remains in the workspace thread `workspace_id` or in a
-  crew thread under it, read on its own by the one rule's reading
-  (`work_remains?/2`): what the person's stop there ends (`stop_work/3`).
-  Any other thread, or none, is false.
+  Whether the person's stop in the workspace thread `workspace_id` would
+  end anything (`stop_work/3`): an open turn of it or of a crew thread
+  under it, or a request or opening still waiting there, read by the
+  same selections the stop ends. Any other thread, or none, is false.
   """
   @spec at_work?(Prima.Actor.t(), String.t()) :: boolean() | {:error, term()}
   def at_work?(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.at_work?", fn ->
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: workspace_id) do
-        %Thread{kind: "workspace"} = workspace -> work!(athanor_id, workspace)
-        _other_or_none -> false
+        %Thread{kind: "workspace"} ->
+          Arca.Repo.exists?(work_turns(athanor_id, workspace_id)) or
+            Arca.Repo.exists?(waiting(athanor_id, workspace_id))
+
+        _other_or_none ->
+          false
       end
     end)
     |> Arca.Data.project()
