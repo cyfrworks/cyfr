@@ -1465,7 +1465,3 @@ with **Apache 2.0** as the Future License
 grants each version an additional Apache 2.0 license two years after it is
 made available. The ordinary release and the public images carry none of
 it; the `cyfr_enterprise` release carries it with both licences' notices.
-
-Versions published while Sanctum (`apps/sanctum/`) was FSL-1.1-Apache-2.0
-stay licensed as they were issued, each also available under Apache 2.0
-two years after it was made available.
