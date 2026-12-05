@@ -906,6 +906,7 @@ defmodule PrismWeb.TopbarLive do
 
       <div
         :if={@open}
+        data-topbar-menu
         phx-click-away="close_popover"
         class="absolute right-0 top-full mt-2 w-72 rounded-lg border border-gray-700 bg-gray-900 shadow-xl p-3 z-40"
       >

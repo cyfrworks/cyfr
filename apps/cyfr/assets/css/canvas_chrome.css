@@ -10,8 +10,9 @@
  * overlay over it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
  * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the
  * shelf and a Dashboard page's overlay 65, the shell's chips on the shelf
- * and the buttons at its right end 66, the chat's and Aqua's panels 70,
- * the top bar 71 and the drawer 72.
+ * and the buttons at its right end 66, the top bar 66, the chat's and
+ * Aqua's panels 70, the top bar while one of its menus is open 71 and the
+ * drawer 72.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
  * the canvas hook sets on the page's root while that desktop is the
