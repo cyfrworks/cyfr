@@ -55,8 +55,8 @@ const COVERING = ["window"]
  *
  * The keys are heard here, on the shell's own page, never in a frame: the
  * window chords (`windowChord`), Ctrl+Alt with an arrow, M or W acting on
- * the active app, with 1 to 8 showing that dot's thread, and with no
- * active app the arrows moving to the previous or the next thread as
+ * the active app, and with no active app the arrows moving to the
+ * previous or the next thread as
  * `switch_canvas` (`previous` or `next`). A horizontal swipe on the shelf
  * moves too, leftward `next` and rightward `previous`. A frame's keys and pointer stay in the frame's
  * document and never reach it.

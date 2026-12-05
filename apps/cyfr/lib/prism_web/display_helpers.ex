@@ -73,8 +73,8 @@ defmodule PrismWeb.DisplayHelpers do
   @doc """
   A workspace thread's state as a person reads it, from the state the
   store keeps (`Aqua.workspace/2`'s `state`): the one wording of it in the
-  console, which the workspace layer, its cards on the daily thread and
-  the panel's list share. A state it does not know reads as none.
+  console, which a workspace thread's cards on the daily thread and the
+  panel's list share. A state it does not know reads as none.
   """
   @spec work_state(String.t() | nil) :: String.t() | nil
   def work_state("open"), do: "Working"

@@ -29,11 +29,19 @@ defmodule Prism.Arrangement do
       names a default), above every other; one placed and minimised is
       restored, and one shown is raised.
 
+  A gesture naming `:browser` is made on a workspace thread's browser
+  view (the arrangement's `browser`), which stands as a window above the
+  apps' windows and nowhere else: a move or a resize places it at the
+  geometry, a minimise and a restore hide it and bring it back, and one
+  not placed yet stands where `browser/1` says. Its tile, full, close,
+  open and raise are refused (`:window`), and so is any gesture on it in a
+  document with no browser view, the layout (`:not_placed`).
+
   `apply/3` answers the document with the gesture made, or a refusal: an
   app the thread does not place (`:not_placed`), a placement gesture in
-  the hand, where every app is full (`:hand`), or a document its own
-  grammar refuses (`{:invalid, sentence}`) — every bound is
-  `Prima.Layout`'s, so a
+  the hand, where every app is full (`:hand`), a browser view's placement
+  other than a window (`:window`), or a document its own grammar refuses
+  (`{:invalid, sentence}`) — every bound is `Prima.Layout`'s, so a
   geometry, a share or a side outside it is refused there. A gesture
   renumbers the posture's apps `0..n-1` in stacking order, the app it
   raises or opens last (every gesture but a minimise and a close raises
@@ -48,18 +56,22 @@ defmodule Prism.Arrangement do
   @default_tile_share 3000
   @window %{w: 4000, h: 6000}
   @cascade 300
+  @browser_window %{x: 5800, y: 600, w: 4000, h: 6000}
 
-  @typedoc "A gesture on one app."
+  @typedoc "What a gesture names: an app by its reference, or the browser view."
+  @type target :: Layout.ref() | :browser
+
+  @typedoc "A gesture on one app, or on the browser view."
   @type t ::
-          {:move, Layout.ref(), Layout.geometry()}
-          | {:resize, Layout.ref(), Layout.geometry() | pos_integer()}
-          | {:tile, Layout.ref(), Layout.side(), pos_integer()}
-          | {:full, Layout.ref()}
-          | {:minimise, Layout.ref()}
-          | {:restore, Layout.ref()}
-          | {:raise, Layout.ref()}
-          | {:close, Layout.ref()}
-          | {:open, Layout.ref(), Layout.app()}
+          {:move, target(), Layout.geometry()}
+          | {:resize, target(), Layout.geometry() | pos_integer()}
+          | {:tile, target(), Layout.side(), pos_integer()}
+          | {:full, target()}
+          | {:minimise, target()}
+          | {:restore, target()}
+          | {:raise, target()}
+          | {:close, target()}
+          | {:open, target(), Layout.app()}
 
   @typedoc """
   The document a gesture is made on: the layout, whose `postures` hold the
@@ -68,10 +80,10 @@ defmodule Prism.Arrangement do
   @type document :: Layout.t() | Layout.thread_arrangement()
 
   @typedoc "Why a gesture was refused."
-  @type refusal :: :not_placed | :hand | {:invalid, String.t()}
+  @type refusal :: :not_placed | :hand | :window | {:invalid, String.t()}
 
-  @doc "The app a gesture names."
-  @spec ref(t()) :: Layout.ref()
+  @doc "The app, or the browser view, a gesture names."
+  @spec ref(t()) :: target()
   def ref(gesture), do: elem(gesture, 1)
 
   @doc """
@@ -79,6 +91,17 @@ defmodule Prism.Arrangement do
   The document a refusal leaves is the one given.
   """
   @spec apply(document(), Layout.posture_name(), t()) :: {:ok, document()} | {:error, refusal()}
+  def apply(document, posture, gesture) when elem(gesture, 1) == :browser do
+    with :ok <- posture_allows(posture, gesture),
+         %{browser: placed} <- document,
+         {:ok, placed} <- browser_made(placed, gesture) do
+      checked(%{document | browser: placed})
+    else
+      %{} -> {:error, :not_placed}
+      {:error, _refused} = refused -> refused
+    end
+  end
+
   def apply(%{postures: postures} = document, posture, gesture) do
     with :ok <- posture_allows(posture, gesture),
          apps = get_in(postures, [posture, :apps]) || [],
@@ -113,7 +136,40 @@ defmodule Prism.Arrangement do
     app(ref, :window, %{geometry: Map.merge(@window, %{x: 1000 + step, y: 800 + step})})
   end
 
+  @doc """
+  Where a workspace thread's browser view stands: the placement its
+  arrangement keeps, or a window at the right of the canvas when it keeps
+  none.
+  """
+  @spec browser(Layout.thread_arrangement()) :: Layout.browser()
+  def browser(%{browser: %{} = placed}), do: placed
+  def browser(%{browser: nil}), do: browser_window(@browser_window, false)
+
   # ---- the gestures ----------------------------------------------------------
+
+  # The browser view's placement with a gesture made: a window only.
+  defp browser_made(placed, {kind, :browser, %{} = geometry}) when kind in [:move, :resize],
+    do: {:ok, browser_window(geometry, minimised?(placed))}
+
+  defp browser_made(placed, {:minimise, :browser}), do: {:ok, browser_shown(placed, true)}
+  defp browser_made(placed, {:restore, :browser}), do: {:ok, browser_shown(placed, false)}
+  defp browser_made(_placed, _gesture), do: {:error, :window}
+
+  defp browser_shown(nil, minimised), do: browser_window(@browser_window, minimised)
+  defp browser_shown(placed, minimised), do: %{placed | minimised: minimised}
+
+  defp browser_window(geometry, minimised),
+    do: %{
+      placement: :window,
+      order: 0,
+      geometry: geometry,
+      side: nil,
+      share: nil,
+      minimised: minimised
+    }
+
+  defp minimised?(%{minimised: minimised}), do: minimised
+  defp minimised?(nil), do: false
 
   defp made(apps, {:open, ref, app}) do
     case find(apps, ref) do

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// A workspace thread's window in Aqua's browser, live
-// (PrismWeb.WorkspaceLive.BrowserLive). Nothing streams until the person
-// presses a [data-browser-watch] button, which asks with the size the
-// window is drawn at. Each image comes as "browser_image", JPEG in base64,
+// A workspace thread's window in Aqua's browser, live, in its window on
+// the thread's canvas (PrismWeb.ShellLive.BrowserLive). Nothing streams
+// until the person presses a [data-browser-watch] button, which asks with
+// the size the window is drawn at. Each image comes as "browser_image", JPEG in base64,
 // and is drawn on the canvas, never through an address, before the hook
 // says it drew it ("browser_drawn", naming the image's watch), so the next
 // comes only then. The person's pointer, wheel and keys on the canvas go

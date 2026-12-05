@@ -78,9 +78,8 @@ export function bearerSignal(payload) {
 // ArrowRight tile the active window at that side (`{act: "tile", side}`),
 // ArrowUp makes it full (`{act: "full"}`), ArrowDown makes it a window
 // (`{act: "window"}`), M minimises it and W closes it (`{act:
-// "minimise"}`, `{act: "close"}`), and 1 to 8 show that canvas (`{act:
-// "canvas", index}`, from 0). Null for anything else. The keys are read
-// by `code`, so a layout or Alt's own characters do not change them.
+// "minimise"}`, `{act: "close"}`). Null for anything else. The keys are
+// read by `code`, so a layout or Alt's own characters do not change them.
 export function windowChord(event) {
   if (!chord(event)) return null
   switch (event.key) {
@@ -95,8 +94,6 @@ export function windowChord(event) {
   }
   if (event.code === "KeyM") return {act: "minimise"}
   if (event.code === "KeyW") return {act: "close"}
-  const digit = /^Digit([1-8])$/.exec(typeof event.code === "string" ? event.code : "")
-  if (digit) return {act: "canvas", index: Number(digit[1]) - 1}
   return null
 }
 

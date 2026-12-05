@@ -206,6 +206,64 @@ defmodule Prism.ArrangementTest do
     end
   end
 
+  describe "Aqua's browser view on a workspace thread's arrangement" do
+    setup do
+      {:ok, arrangement} =
+        Layout.validate_thread_arrangement(%{
+          "postures" => %{"desk" => %{"tinctures" => [window(@a, 0)]}}
+        })
+
+      {:ok, arrangement: arrangement}
+    end
+
+    test "stands at its default window until a gesture places it, and the apps are left as they are",
+         %{arrangement: arrangement} do
+      assert arrangement.browser == nil
+
+      assert %{placement: :window, minimised: false, geometry: default} =
+               Arrangement.browser(arrangement)
+
+      assert {:ok, moved} = Arrangement.apply(arrangement, "desk", {:move, :browser, @window})
+      assert %{placement: :window, geometry: @window, minimised: false} = moved.browser
+      assert Arrangement.browser(moved) == moved.browser
+      assert moved.postures == arrangement.postures
+
+      assert {:ok, minimised} = Arrangement.apply(arrangement, "desk", {:minimise, :browser})
+      assert %{geometry: ^default, minimised: true} = minimised.browser
+
+      assert {:ok, restored} = Arrangement.apply(minimised, "desk", {:restore, :browser})
+      assert %{geometry: ^default, minimised: false} = restored.browser
+
+      # A resize keeps it minimised as it stood.
+      assert {:ok, resized} = Arrangement.apply(minimised, "desk", {:resize, :browser, @window})
+      assert %{geometry: @window, minimised: true} = resized.browser
+    end
+
+    test "is a window alone, refused in the hand, held to the layout's bounds and absent from the layout",
+         %{arrangement: arrangement} do
+      for gesture <- [
+            {:tile, :browser, :left, 2000},
+            {:full, :browser},
+            {:close, :browser},
+            {:raise, :browser}
+          ] do
+        assert {:error, :window} = Arrangement.apply(arrangement, "desk", gesture)
+      end
+
+      assert {:error, :hand} = Arrangement.apply(arrangement, "hand", {:move, :browser, @window})
+
+      assert {:error, {:invalid, _sentence}} =
+               Arrangement.apply(
+                 arrangement,
+                 "desk",
+                 {:move, :browser, %{x: 0, y: 0, w: 0, h: 100}}
+               )
+
+      assert {:error, :not_placed} =
+               Arrangement.apply(layout(), "desk", {:move, :browser, @window})
+    end
+  end
+
   describe "a refusal changes nothing" do
     setup do
       {:ok, layout: layout([window(@a, 0), tile(@b, 1)], [window(@a, 0)])}

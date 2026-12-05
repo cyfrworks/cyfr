@@ -1,7 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  CARDS,
   EMPTY,
+  answerCard,
+  atWork,
   attentionColumn,
+  board,
+  dismissCard,
+  openChat,
+  showFile,
+  showThread,
   causes,
   deliveryNote,
   firstSteps,
@@ -24,12 +32,14 @@ import {
   takeStep,
   today,
   week,
+  type CardView,
   type Cause,
   type InstalledTincture,
   type RunRow,
   type ScheduleRow,
   type State,
   type Status,
+  type Summary,
   SENTENCES,
 } from "./model";
 
@@ -39,12 +49,16 @@ const ROWS = 8;
 // them as the hand does.
 const TWO_COLUMNS_PX = 860;
 
-// Each section's heading, by its widget.
+// Each section's heading, by its widget, and the thread's sections, which
+// are always shown.
 const TITLES: Record<string, string> = {
   attention: "Needs attention",
   runs: "Recent runs",
   tinctures: "Tinctures",
   schedules: "Schedules",
+  cards: "Cards",
+  jobs: "Jobs",
+  threads: "Threads",
 };
 
 export default function Canvas() {
@@ -66,17 +80,14 @@ export default function Canvas() {
   }, []);
 
   const stacked = state.posture === "hand" || width < TWO_COLUMNS_PX;
-  const day = today(state, now);
   const attention = <Attention state={state} />;
 
   return (
     <main className={stacked ? "stacked" : "desk"}>
-      <header className="today">
-        <h1>{day.date}</h1>
-        <p>{day.sentence}</p>
-      </header>
+      <Heading state={state} now={now} />
       <Hidden state={state} />
       <FirstSteps state={state} />
+      <Thread state={state} />
       {stacked ? (
         <div className="column">
           {attention}
@@ -146,6 +157,177 @@ function Desk({ state, attention, now }: { state: State; attention: ReactNode; n
         {attention}
       </div>
     </div>
+  );
+}
+
+// The daily thread's canvas says the day; a workspace thread's says its
+// title and how it stands.
+function Heading({ state, now }: { state: State; now: Date }) {
+  if (state.thread?.kind === "workspace") {
+    const view = board(state);
+    const said = [view.status, view.count, atWork(view.atWork)];
+    return (
+      <header className="today">
+        <h1>{view.title}</h1>
+        <p>{said.filter(Boolean).join(" · ")}</p>
+      </header>
+    );
+  }
+  const day = today(state, now);
+  return (
+    <header className="today">
+      <h1>{day.date}</h1>
+      <p>{day.sentence}</p>
+    </header>
+  );
+}
+
+// The thread's cards; the jobs that name none; and on the daily thread
+// each workspace thread, a press showing it.
+function Thread({ state }: { state: State }) {
+  const view = board(state);
+  const refusal = state.refusals[CARDS];
+  return (
+    <>
+      <Section widget="cards" fixed state={state} count={`${view.openCount} open`} refusal={refusal} streams={[CARDS]}>
+        {view.open.length === 0 && view.closed.length === 0 ? (
+          <p className="empty">No cards yet. Aqua writes them here as you talk.</p>
+        ) : (
+          <div className="items">
+            {view.open.map((card) => (
+              <CardItem key={card.id} card={card} />
+            ))}
+          </div>
+        )}
+        {view.openMore > 0 && <p className="more">{view.openMore} more open</p>}
+        {view.closed.length > 0 && (
+          <div className="items closed" aria-label="Closed cards">
+            {view.closed.map((card) => (
+              <CardItem key={card.id} card={card} />
+            ))}
+          </div>
+        )}
+        {view.closedMore > 0 && <p className="more">{view.closedMore} more closed</p>}
+      </Section>
+      {(view.jobs.length > 0 || view.jobsMore > 0) && (
+        <Section widget="jobs" fixed state={state} count={String(view.jobs.length + view.jobsMore)} refusal={refusal} streams={[CARDS]}>
+          <ul className="jobs">
+            {view.jobs.map((job) => (
+              <li key={job.id}>
+                <b>{job.member}</b> {job.title} <span className="muted">{job.status}</span>
+              </li>
+            ))}
+          </ul>
+          {view.jobsMore > 0 && <p className="more">{view.jobsMore} more</p>}
+        </Section>
+      )}
+      {state.thread?.kind === "daily" && (
+        <Section
+          widget="threads"
+          fixed
+          state={state}
+          count={String(view.threads.length + view.threadsMore)}
+          refusal={refusal}
+          streams={[CARDS]}
+        >
+          {view.threads.length === 0 ? (
+            <p className="empty">No workspace threads. Ask Aqua to start one for a piece of work.</p>
+          ) : (
+            view.threads.map((thread) => <ThreadRow key={thread.id} thread={thread} />)
+          )}
+          {view.threadsMore > 0 && <p className="more">{view.threadsMore} more</p>}
+        </Section>
+      )}
+    </>
+  );
+}
+
+// A card: its title, how it stands, its text, who is on it, its choices,
+// its files, the cards inside it, and Edit and Dismiss. A refused press
+// says why for a moment; an accepted one shows in the next picture.
+function CardItem({ card }: { card: CardView }) {
+  const [said, say] = useSaid();
+  const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", card.closed && "closed"];
+  return (
+    <article className={classes.filter(Boolean).join(" ")}>
+      <header>
+        <span className="title">{card.title}</span>
+        {card.mark && <span className={card.waits ? "mark waits" : "mark"}>{card.mark}</span>}
+        {card.count && <span className="muted tabular">{card.count}</span>}
+      </header>
+      {card.text && <p className="text">{card.text}</p>}
+      {card.jobs.length > 0 && (
+        <ul className="jobs">
+          {card.jobs.map((job) => (
+            <li key={job.id}>
+              <b>{job.member}</b> <span className="muted">{job.status}</span>
+            </li>
+          ))}
+          {card.jobsMore > 0 && <li className="muted">{card.jobsMore} more</li>}
+        </ul>
+      )}
+      {(card.choices.length > 0 || card.words) && (
+        <div className="chips">
+          {card.choices.map(({ label, press, picked }, index) =>
+            press !== null ? (
+              <button key={index} className="chip action" onClick={() => answerCard(cyfr, card, press).then(say)}>
+                <b>{label}</b>
+              </button>
+            ) : (
+              <span key={index} className={picked ? "chip picked" : "chip"}>
+                {label}
+              </span>
+            )
+          )}
+          {card.words && <span className="answer">{card.words}</span>}
+        </div>
+      )}
+      {card.files.length > 0 && (
+        <ul className="files">
+          {card.files.map((file) => (
+            <li key={file.id}>
+              <button className="link" title={`Open ${file.name}`} onClick={() => showFile(cyfr, file)}>
+                {file.name}
+              </button>
+            </li>
+          ))}
+          {card.filesMore > 0 && <li className="muted">{card.filesMore} more</li>}
+        </ul>
+      )}
+      {card.inside.length > 0 && (
+        <div className="inside">
+          {card.inside.map((inner) => (
+            <CardItem key={inner.id} card={inner} />
+          ))}
+        </div>
+      )}
+      <footer className="acts">
+        {card.inChat && (
+          <button className="chip action" onClick={() => openChat(cyfr, card)}>
+            <b>Answer in the chat</b>
+          </button>
+        )}
+        <button className="chip" title="Change its words in the chat" onClick={() => openChat(cyfr, card)}>
+          Edit
+        </button>
+        <button className="chip" onClick={() => dismissCard(cyfr, card).then(say)}>
+          Dismiss
+        </button>
+        {said !== null && <span className="reason bad">{said}</span>}
+      </footer>
+    </article>
+  );
+}
+
+// A workspace thread on the daily thread's canvas; a press shows it.
+function ThreadRow({ thread }: { thread: Summary }) {
+  const said = [thread.count, atWork(thread.atWork)];
+  return (
+    <button className="thread" title={`Show ${thread.title}`} onClick={() => showThread(cyfr, thread)}>
+      <span className="title">{thread.title}</span>
+      {thread.status && <span className={thread.waits ? "mark waits" : "mark"}>{thread.status}</span>}
+      <span className="muted">{said.filter(Boolean).join(" · ")}</span>
+    </button>
   );
 }
 
@@ -451,6 +633,7 @@ function Schedule({ row }: { row: ScheduleRow }) {
 // place of the content.
 function Section({
   widget,
+  fixed = false,
   state,
   count,
   refusal,
@@ -458,6 +641,8 @@ function Section({
   children,
 }: {
   widget: string;
+  // A section the person cannot hide.
+  fixed?: boolean;
   state: State;
   count?: string;
   refusal?: string;
@@ -465,15 +650,17 @@ function Section({
   streams?: string[];
   children: ReactNode;
 }) {
-  if (!isShown(state.prefs, widget)) return null;
+  if (!fixed && !isShown(state.prefs, widget)) return null;
   const note = deliveryNote(state, streams);
   return (
     <section className="card">
       <h2>
         {TITLES[widget]} {count && <span className="count">{count}</span>}
-        <button className="hide" title={`Hide ${TITLES[widget]}`} onClick={() => showWidget(cyfr, widget, false)}>
-          Hide
-        </button>
+        {!fixed && (
+          <button className="hide" title={`Hide ${TITLES[widget]}`} onClick={() => showWidget(cyfr, widget, false)}>
+            Hide
+          </button>
+        )}
       </h2>
       {refusal ? (
         <p className="refusal">{refusal}</p>

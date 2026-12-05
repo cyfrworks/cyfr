@@ -720,7 +720,6 @@
 5.8	apps/cyfr/test/prism_web/live/topbar_live_test.exs
 33.3	apps/cyfr/test/prism_web/live/vault_live_test.exs
 4.2	apps/cyfr/test/prism_web/live/webhooks_live_test.exs
-30.9	apps/cyfr/test/prism_web/live/workspace_live_test.exs
 2.1	apps/cyfr/test/prism_web/live_event_catchall_test.exs
 0.0	apps/cyfr/test/prism_web/memory_words_test.exs
 0.1	apps/cyfr/test/prism_web/model_catalog_test.exs

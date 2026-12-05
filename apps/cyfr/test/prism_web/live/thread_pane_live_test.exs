@@ -226,7 +226,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert has_element?(pane, ~s(button[phx-click="paste"]), "Paste to Plans")
   end
 
-  test "a workspace thread's pointer and report are cards with its state as it is now and Open, which opens its layer; a deleted one takes them away",
+  test "a workspace thread's pointer and report are cards with its state as it is now and Open, which shows its canvas with the panel on it; a deleted one takes them away",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
 
@@ -281,7 +281,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     kept!(actor, report)
     [pointer] = Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
-    {panel, pane} = panel_pane(conn, thread)
+    {desktop, _html} = mount_desktop(conn)
+    panel = child!(desktop, "aqua-panel")
+    send(panel.pid, {:open, thread.id})
+    render(panel)
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), thread.id)
 
     card = fn msg -> ~s([id$="-m-#{msg.id}"]) end
 
@@ -332,11 +336,17 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       end)
     end
 
-    # Open opens the workspace thread at its layer, and the panel gives way.
+    # Open shows the workspace thread's canvas, the page's address naming
+    # it, and the panel turns to the thread.
     pane |> element(~s(#{card.(pointer)} button[phx-click="open_thread"])) |> render_click()
-    assert_push_event(panel, "navigate", %{to: to})
-    assert to == PrismWeb.WorkspaceLive.address(route(athanor), workspace.id)
-    refute has_element?(panel, "#aqua-panel-sheet")
+    assert_push_event(desktop, "navigate", %{to: to, replace: true})
+    assert to == PrismWeb.DesktopLive.thread_path(route(athanor), workspace.id)
+
+    assert Prism.Frames.visible_canvas(:sys.get_state(desktop.pid).socket.assigns.frames) ==
+             workspace.id
+
+    on_thread!(pane, workspace.id)
+    assert has_element?(panel, "#aqua-panel-sheet")
 
     # Deleted, its pointer and reports go from a pane that shows them.
     {_panel, pane} = panel_pane(conn, thread)
@@ -3031,8 +3041,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "deleting a crew thread from a workspace pane returns that pane to its room",
-         %{conn: conn, athanor: athanor, here: here, thread: daily} do
+    test "deleting a crew thread from a workspace thread's pane returns that pane to its room",
+         %{conn: conn, here: here, thread: daily} do
       actor = Sanctum.Context.actor(here)
 
       {:ok, %{workspace: room}} =
@@ -3054,9 +3064,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       member!(here, "explorer")
       {:ok, child} = Threads.crew_thread(actor, room.id, "explorer")
-      {:ok, view, _} = live(conn, PrismWeb.WorkspaceLive.address(route(athanor), room.id))
-      pane = on_thread!(child!(view, "workspace-pane"), room.id)
-      pane |> element("#workspace-pane-crew-#{child.id}") |> render_click()
+      {_panel, pane} = panel_pane(conn, room)
+      pane |> element("#aqua-panel-pane-crew-#{child.id}") |> render_click()
       on_thread!(pane, child.id)
       pane |> element(@delete) |> render_click()
       assert {:error, :not_found} = Threads.get(actor, child.id)
