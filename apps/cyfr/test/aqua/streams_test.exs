@@ -69,7 +69,7 @@ defmodule Aqua.StreamsTest do
       assert threads.refresh == {ThreadList, :listed}
 
       assert threads.projection ==
-               ~w(kind id title people last_activity waits_on_you unread archived revision at)
+               ~w(kind id title tags people last_activity waits_on_you unread archived revision at)
 
       assert {threads.key, threads.removal, threads.reread, threads.stale_after} ==
                {"id", "removed", [], 900}
@@ -81,7 +81,7 @@ defmodule Aqua.StreamsTest do
       refute Prima.Provider.Stream.admits?(threads, nil)
 
       # A removal carries its kind and id alone.
-      for field <- ~w(title people last_activity waits_on_you unread archived),
+      for field <- ~w(title tags people last_activity waits_on_you unread archived),
           do: assert(threads.shape["fields"][field]["nullable"], field)
 
       assert threads.shape["fields"]["unread"] == %{"type" => "integer", "nullable" => true}
@@ -137,6 +137,7 @@ defmodule Aqua.StreamsTest do
                "kind" => "removed",
                "id" => id,
                "title" => nil,
+               "tags" => nil,
                "people" => nil,
                "last_activity" => nil,
                "waits_on_you" => nil,
@@ -203,6 +204,29 @@ defmodule Aqua.StreamsTest do
       {:ok, %{cancelled: [_asked]}} = Tape.stop_work(ada.ctx, id)
       assert {:ok, %{workspace_state: "stopped"}} = Threads.get(ada.actor, id)
       assert heard(ada, id) == listed_as(ada, id, shown)
+    end
+
+    test "a workspace thread's tags reach the list once a change of them commits, its tags in " <>
+           "their order, and a daily thread carries none",
+         %{ada: ada} do
+      work = workspace!(ada.actor, "Book the trip")
+      id = work.id
+      listen(ada)
+
+      assert {:ok, _} =
+               call(ada.ctx, %{"action" => "tags", "thread" => id, "tags" => ["trip", "Budget"]})
+
+      assert heard(ada, id) ==
+               listed_as(ada, id, %{
+                 "kind" => "workspace",
+                 "title" => "Book the trip",
+                 "tags" => ["trip", "budget"]
+               })
+
+      refute_receive %ThreadListed{id: ^id}, 300
+
+      {:ok, %{id: today}} = call(ada.ctx, %{"action" => "today"})
+      assert %{"kind" => "daily", "tags" => []} = heard(ada, today)
     end
 
     test "a crew member's child thread is never on the list", %{ada: ada} do
@@ -311,13 +335,16 @@ defmodule Aqua.StreamsTest do
   @wire Path.expand("../../../../tests/fixtures/tincture_wire.json", __DIR__)
 
   describe "the wire's thread events" do
-    test "are a shared thread's and a daily thread's payloads, read back whole as a canvas reads them",
+    test "are a shared thread's, a daily thread's and a workspace thread's payloads, read back whole as a canvas reads them",
          %{ada: ada} do
       vectors = @wire |> File.read!() |> Jason.decode!()
       events = for %{"event" => event} <- vectors["stream_events"]["threads.changes"], do: event
 
-      assert [%{"kind" => "shared", "unread" => shared}, %{"kind" => "daily", "unread" => daily}] =
-               events
+      assert [
+               %{"kind" => "shared", "unread" => shared, "tags" => nil},
+               %{"kind" => "daily", "unread" => daily, "tags" => []},
+               %{"kind" => "workspace", "tags" => [_ | _]}
+             ] = events
 
       assert is_integer(shared) and shared > 0
       assert is_integer(daily) and daily >= 0
@@ -332,6 +359,7 @@ defmodule Aqua.StreamsTest do
           ThreadListed.new(actor, String.to_existing_atom(event["kind"]),
             id: event["id"],
             title: event["title"],
+            tags: event["tags"],
             people: event["people"],
             last_activity: last_activity,
             unread: event["unread"],
@@ -376,7 +404,7 @@ defmodule Aqua.StreamsTest do
 
       {:ok, %{id: plans, title: plans_title}} = Arca.Test.Days.thread(ada.actor)
 
-      work = workspace!(ada.actor, "Book the trip")
+      work = workspace!(ada.actor, "Book the trip", ["travel", "budget"])
       waiting = reported!(ada, "Pick a hotel", "needs_you")
       done = reported!(ada, "Find flights", "done")
       {:ok, child} = Threads.crew_thread(ada.actor, plans, "planner")
@@ -415,7 +443,11 @@ defmodule Aqua.StreamsTest do
                  "title" => "Pick a hotel",
                  "waits_on_you" => true
                }),
-               listed_as(ada, work.id, %{"kind" => "workspace", "title" => "Book the trip"}),
+               listed_as(ada, work.id, %{
+                 "kind" => "workspace",
+                 "title" => "Book the trip",
+                 "tags" => ["travel", "budget"]
+               }),
                listed_as(ada, plans, %{"kind" => "daily", "title" => plans_title})
              ]
 
@@ -693,7 +725,7 @@ defmodule Aqua.StreamsTest do
 
   # A workspace thread of the athanor, as Aqua opens one for a piece of
   # work, its last activity after every thread made before it.
-  defp workspace!(actor, title) do
+  defp workspace!(actor, title, tags \\ nil) do
     %Arca.Schemas.Thread{}
     |> Arca.Schemas.Thread.changeset(%{
       id: Prima.UUID7.generate_id("thread"),
@@ -701,6 +733,7 @@ defmodule Aqua.StreamsTest do
       kind: "workspace",
       workspace_state: "open",
       title: title,
+      tags: tags,
       created_by: Prima.Author.system()
     })
     |> Arca.Repo.insert!()
@@ -732,13 +765,14 @@ defmodule Aqua.StreamsTest do
 
   # A thread of the person's athanor as their list carries it to a canvas:
   # `fields` over a thread that waits on no one, every post seen, not
-  # archived, its last activity as its row stores it.
+  # archived, carrying no tags, its last activity as its row stores it.
   defp listed_as(person, id, fields) do
     {:ok, thread} = Threads.get(person.actor, id)
 
     Map.merge(
       %{
         "id" => id,
+        "tags" => [],
         "people" => [person.user.display_name],
         "last_activity" => DateTime.to_iso8601(thread.last_message_at || thread.inserted_at),
         "waits_on_you" => false,

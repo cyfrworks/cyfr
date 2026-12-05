@@ -1659,6 +1659,163 @@ defmodule Aqua.Providers.WorkspaceTest do
     end
   end
 
+  # The thread's row as a naming may change it, its tags among it.
+  defp tagged(ctx, id), do: Map.take(thread(ctx, id), [:title, :canvas, :tags])
+
+  describe "a workspace thread's tags" do
+    test "an open writes a new thread's tags, in lower case, a repeat once, in their order, and " <>
+           "one without writes none; a further ask changes none; both answers and the list carry them",
+         %{ctx: ctx, daily: daily} do
+      assert {:ok, %{workspace: moon, tags: ["moon", "astronomy"]}} =
+               open(ctx, daily, %{"tags" => ["Moon", " astronomy ", "moon"]})
+
+      assert thread(ctx, moon).tags == ["moon", "astronomy"]
+
+      assert {:ok, %{workspace: sun, tags: []}} = open(ctx, daily, %{"title" => "Sun report"})
+      assert thread(ctx, sun).tags == nil
+
+      # Aqua's own turn opens one the same way.
+      assert {:ok, %{workspace: stars, tags: ["stars"]}} =
+               Workspace.handle(
+                 "workspace",
+                 Sanctum.Context.enter_guest(ctx),
+                 Map.merge(
+                   %{
+                     "action" => "open",
+                     "title" => "Stars",
+                     "ask" => "map them",
+                     "tags" => ["Stars"]
+                   },
+                   lineage!(turn!(ctx, daily.id, "map the stars"))
+                 )
+               )
+
+      assert thread(ctx, stars).tags == ["stars"]
+
+      assert {:ok, %{workspace: ^moon, tags: ["moon", "astronomy"]}} =
+               open(ctx, daily, %{
+                 "title" => nil,
+                 "workspace" => moon,
+                 "ask" => "and more",
+                 "tags" => ["other"]
+               })
+
+      assert thread(ctx, moon).tags == ["moon", "astronomy"]
+
+      assert {:ok, %{workspaces: listed}} =
+               Workspace.handle("workspace", ctx, %{"action" => "list"})
+
+      assert Map.new(listed, &{&1.workspace, &1.tags}) == %{
+               moon => ["moon", "astronomy"],
+               sun => [],
+               stars => ["stars"]
+             }
+    end
+
+    test "canvas with tags alone changes them and leaves the title and the canvas; null leaves " <>
+           "them and an empty list clears them; each change is announced once",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      workspace = open!(ctx, daily, %{"tags" => ["moon"]})
+      lineage = lineage!(turn!(ctx, daily.id))
+      args = %{"workspace" => workspace.id}
+      {:ok, _} = name(ctx, lineage, Map.put(args, "canvas", board))
+      hear_named(ctx, workspace.id)
+
+      assert {:ok, %{title: "Moon report", canvas: ^board, tags: ["report", "moon"]}} =
+               name(ctx, lineage, Map.put(args, "tags", ["Report", "moon"]))
+
+      assert tagged(ctx, workspace.id) ==
+               %{title: "Moon report", canvas: board, tags: ["report", "moon"]}
+
+      assert_received {:named, false, _}
+      refute_received {:named, _, _}
+
+      assert {:ok, %{title: "Moon notes", tags: ["report", "moon"]}} =
+               name(ctx, lineage, Map.merge(args, %{"title" => "Moon notes", "tags" => nil}))
+
+      assert tagged(ctx, workspace.id) ==
+               %{title: "Moon notes", canvas: board, tags: ["report", "moon"]}
+
+      assert {:ok, %{tags: []}} = name(ctx, lineage, Map.put(args, "tags", []))
+      assert tagged(ctx, workspace.id) == %{title: "Moon notes", canvas: board, tags: nil}
+    end
+
+    test "a tag of two lines, with a comma, blank or of 33 characters, a ninth tag or tags that " <>
+           "are no list of text are refused, and nothing is written or announced",
+         %{ctx: ctx, daily: daily} do
+      workspace = open!(ctx, daily, %{"tags" => ["moon"]})
+      lineage = lineage!(turn!(ctx, daily.id))
+      hear_named(ctx, workspace.id)
+
+      for tags <- [
+            ["two\nlines"],
+            ["moon, sun"],
+            [""],
+            ["   "],
+            [String.duplicate("m", 33)],
+            Enum.map(1..9, &"tag#{&1}"),
+            "moon",
+            [42]
+          ] do
+        assert {:error, {:invalid_argument, _}} =
+                 name(ctx, lineage, %{
+                   "workspace" => workspace.id,
+                   "tags" => tags,
+                   "title" => "Renamed"
+                 }),
+               "#{inspect(tags)} was written"
+
+        assert {:error, {:invalid_argument, _}} =
+                 open(ctx, daily, %{"title" => "Sun report", "tags" => tags}),
+               "#{inspect(tags)} opened a thread"
+      end
+
+      assert tagged(ctx, workspace.id) == %{title: "Moon report", canvas: nil, tags: ["moon"]}
+      refute_received {:named, _, _}
+      assert [_moon] = elem(Workspace.records(ctx), 1)
+
+      # Thirty-two characters and eight tags are taken.
+      eight = [String.duplicate("m", 32) | Enum.map(2..8, &"tag#{&1}")]
+
+      assert {:ok, %{tags: ^eight}} =
+               name(ctx, lineage, %{"workspace" => workspace.id, "tags" => eight})
+    end
+
+    test "a turn of one workspace thread tags no other; a crew member's turn, a page's call, a " <>
+           "reagent's call and the person's own session tag nothing",
+         %{ctx: ctx, daily: daily} do
+      moon = open!(ctx, daily)
+      sun = open!(ctx, daily, %{"title" => "Sun report", "tags" => ["sun"]})
+      args = %{"workspace" => sun.id, "tags" => ["renamed"]}
+
+      assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(work!(ctx, moon)), args)
+
+      {:ok, child} = Threads.crew_thread(actor(ctx), sun.id, "planner")
+
+      {:ok, %{turn: member}} =
+        TurnStorage.accept_message(actor(ctx), child.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "plan it"},
+          turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(member), args)
+
+      from_daily = lineage!(turn!(ctx, daily.id))
+
+      assert {:error, {:invalid_argument, _}} =
+               name(ctx, Map.put(from_daily, "called_by_page", true), args)
+
+      assert {:error, {:invalid_argument, _}} =
+               name(ctx, Map.put(from_daily, "parent_execution_id", "exe_reagent"), args)
+
+      assert {:error, :not_in_a_turn} =
+               Workspace.handle("workspace", ctx, Map.put(args, "action", "canvas"))
+
+      assert thread(ctx, sun.id).tags == ["sun"]
+    end
+  end
+
   describe "the records a view reads" do
     test "a workspace thread is listed whatever its state, a finished one after its posts are seen too",
          %{ctx: ctx, daily: daily} do

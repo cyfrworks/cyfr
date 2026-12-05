@@ -609,11 +609,12 @@
     ],
     "threads.changes": [
       {
-        "why": "a shared thread: its title, its people by the names a reader outside CYFR may see, when it last moved, how many messages someone else posted after the person last had it open; its revision and at, when the change was told",
+        "why": "a shared thread: its title, no tags, its people by the names a reader outside CYFR may see, when it last moved, how many messages someone else posted after the person last had it open; its revision and at, when the change was told",
         "event": {
           "kind": "shared",
           "id": "sth_vector_shared",
           "title": "Weekend plans",
+          "tags": null,
           "people": [
             "Ada",
             "Bob"
@@ -627,11 +628,12 @@
         }
       },
       {
-        "why": "a daily thread, the person's with their Aqua: titled with its date, and its unread the posts past its read mark the person did not send",
+        "why": "a daily thread, the person's with their Aqua: titled with its date, with no tags, and its unread the posts past its read mark the person did not send",
         "event": {
           "kind": "daily",
           "id": "thread_vector_daily",
           "title": "2026-11-09",
+          "tags": [],
           "people": [
             "Ada"
           ],
@@ -641,6 +643,27 @@
           "archived": false,
           "revision": 1794216600000002,
           "at": "2026-11-09T09:30:00.000002Z"
+        }
+      },
+      {
+        "why": "a workspace thread, one Aqua opened for a piece of work: its title and its tags in their order, archived and still listed behind the Archived filter",
+        "event": {
+          "kind": "workspace",
+          "id": "thread_vector_workspace",
+          "title": "Book the trip",
+          "tags": [
+            "travel",
+            "budget"
+          ],
+          "people": [
+            "Ada"
+          ],
+          "last_activity": "2026-11-09T09:00:00.000001Z",
+          "unread": 0,
+          "waits_on_you": false,
+          "archived": true,
+          "revision": 1794214800000002,
+          "at": "2026-11-09T09:00:00.000002Z"
         }
       }
     ]

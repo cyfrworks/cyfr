@@ -19,7 +19,9 @@ defmodule Aqua.ThreadList do
   `unread` counts the messages unread to the person. A title asked for
   is matched as `thread.search` folds text (`Arca.ThreadStorage.list/2`'s
   `:title`), over every thread of the athanor before the list's window,
-  and a shared thread's title the same way.
+  and a shared thread's title the same way; a tag asked for is matched
+  whole by the store the same way (`:tag`), and a shared thread, which
+  carries none, is not listed for it.
 
   `changed/2` follows the writes that move a listed thread's row as the
   list shows it: its creation, a message accepted into it, a turn's end,
@@ -51,7 +53,8 @@ defmodule Aqua.ThreadList do
 
   @typedoc """
   A thread as a view lists it: its kind, its title (a daily thread's is
-  its date), a workspace thread's `state` (nil for the others), its last
+  its date), a workspace thread's tags (none for the others) and its
+  `state` (nil for the others), its last
   activity, whether it waits on the person, how many of its posts they
   have not seen and whether it is archived.
   """
@@ -59,6 +62,7 @@ defmodule Aqua.ThreadList do
           id: String.t(),
           kind: :daily | :workspace | :shared,
           title: String.t() | nil,
+          tags: [String.t()],
           state: String.t() | nil,
           last_activity: DateTime.t(),
           waits_on_you: boolean(),
@@ -82,7 +86,10 @@ defmodule Aqua.ThreadList do
   #{@title_max} characters, matched by the store over every thread of
   theirs, the oldest included, ASCII letters folded to lower case and
   every other character as itself (`Arca.ThreadStorage.list/2`'s
-  `:title`); nil lists the windows the refresh reads. `kind: :workspace`
+  `:title`); nil lists the windows the refresh reads. `tag:` is one tag
+  a workspace thread carries, matched whole by the store over every
+  thread of theirs before the window, archived ones among them, ASCII
+  letters folded to lower case (`:tag`); nil asks for none. `kind: :workspace`
   and `archived: false` ask for those threads as such, before the
   window: the unarchived workspace threads are the latest of their own,
   whatever other threads are newer.
@@ -197,8 +204,9 @@ defmodule Aqua.ThreadList do
     title = opts |> Keyword.get(:title) |> bounded()
     kind = Keyword.get(opts, :kind)
     kinds = if kind == :workspace, do: ["workspace"], else: @listed
+    tag = Keyword.get(opts, :tag)
     windows = if Keyword.get(opts, :archived) == false, do: [false], else: [false, true]
-    query = [kind: kinds, title: title]
+    query = [kind: kinds, title: title, tag: tag]
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
@@ -206,6 +214,7 @@ defmodule Aqua.ThreadList do
          {:ok, items} <- items(actor, Users.public_name(ctx.instance, person), threads) do
       shared =
         for listing <- shared,
+            is_nil(tag),
             titled?(listing.title, title),
             do: {ThreadListed.new(actor, :shared, listing), nil}
 
@@ -244,6 +253,7 @@ defmodule Aqua.ThreadList do
       id: item.id,
       kind: item.kind,
       title: item.title,
+      tags: item.tags || [],
       state: state,
       last_activity: item.last_activity,
       waits_on_you: item.waits_on_you,

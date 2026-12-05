@@ -55,6 +55,10 @@ defmodule Arca.Schemas.Thread do
   browser's placement, written whole over the revision its writer read.
   Neither writer carries the other's value. Both go with the row.
 
+  A workspace thread may carry `tags`, free words its Aqua and its person
+  write, in their order (`Tags`); a thread with none, and every thread of
+  another kind, reads nil. No list of tags is kept anywhere else.
+
   `read_seq` is the `seq` of the last message the person has seen; an
   athanor is one person's, so one mark per thread, moved forward only.
   `brain_session` is the brain's own opaque session for the thread, and
@@ -91,6 +95,39 @@ defmodule Arca.Schemas.Thread do
 
   use Ecto.Schema
   import Ecto.Changeset
+
+  defmodule Tags do
+    @moduledoc """
+    A workspace thread's tags as the row stores them: one text, the tags
+    joined by commas in their order, which no tag holds
+    (`Aqua.Crew.parse_tags/2`), so a tag is matched whole between two
+    commas (`Arca.ThreadStorage.list/2`'s `:tag`). An empty list is stored
+    as null.
+    """
+    use Ecto.Type
+
+    @impl true
+    def type, do: :string
+
+    @impl true
+    def cast(tags) when is_list(tags) do
+      if Enum.all?(tags, &(is_binary(&1) and &1 != "" and not String.contains?(&1, ","))),
+        do: {:ok, tags},
+        else: :error
+    end
+
+    def cast(_tags), do: :error
+
+    @impl true
+    def load(text) when is_binary(text), do: {:ok, String.split(text, ",", trim: true)}
+
+    @impl true
+    def dump([]), do: {:ok, nil}
+
+    def dump(tags) do
+      with {:ok, tags} <- cast(tags), do: {:ok, Enum.join(tags, ",")}
+    end
+  end
 
   @primary_key {:id, :string, autogenerate: false}
 
@@ -138,6 +175,7 @@ defmodule Arca.Schemas.Thread do
     field :notes, :string
     field :arrangement, :string
     field :canvas, :string
+    field :tags, Tags
     field :read_seq, :integer, default: 0
     field :brain_session, :string
     field :brain_generation, :integer, default: 0
@@ -162,6 +200,7 @@ defmodule Arca.Schemas.Thread do
     :opened_from,
     :workspace_state,
     :workspace_outcome,
+    :tags,
     :title,
     :created_by,
     :agent,
@@ -214,6 +253,11 @@ defmodule Arca.Schemas.Thread do
     |> then(fn cs ->
       if kind != "workspace" and get_field(cs, :canvas) != nil,
         do: add_error(cs, :canvas, "only a workspace thread names a canvas"),
+        else: cs
+    end)
+    |> then(fn cs ->
+      if kind != "workspace" and get_field(cs, :tags) not in [nil, []],
+        do: add_error(cs, :tags, "only a workspace thread carries tags"),
         else: cs
     end)
   end

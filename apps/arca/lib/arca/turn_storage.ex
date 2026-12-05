@@ -662,7 +662,8 @@ defmodule Arca.TurnStorage do
   - `:workspace_id` — an existing workspace thread to send the ask to,
     which is new work there whatever its state; absent for a new
     one, made with `:id` (minted by the caller, which may have files to
-    store under it), `:title` and `:opened_from` (the asking post).
+    store under it), `:title`, `:tags` (none when absent) and
+    `:opened_from` (the asking post).
   - `:turn` — `%{id, fence}` of the daily thread's turn that opens it, a
     turn of `:daily_id` that must still be open and hold that fence
     (`{:error, :superseded}`, `{:error, :not_open}`); absent when the
@@ -742,6 +743,7 @@ defmodule Arca.TurnStorage do
              id: Map.fetch!(attrs, :id),
              kind: "workspace",
              title: Map.fetch!(attrs, :title),
+             tags: Map.get(attrs, :tags),
              workspace_state: "open",
              opened_from: Map.get(attrs, :opened_from)
            }), refs}

@@ -6,7 +6,8 @@ defmodule Cyfr.Bus.ThreadListed do
   One thread in one person's list of threads, on that person's own
   `Cyfr.Bus.threads/2` topic, for the stream a canvas reads
   (`threads.changes`): the kind is `daily` or `workspace`, a thread of the
-  person's athanor, or `shared`, with the thread's `title`, the display
+  person's athanor, or `shared`, with the thread's `title`, for a thread
+  of the athanor its `tags` (a workspace thread's, none for a daily one), the display
   names of its `people`, its `last_activity`, whether it `waits_on_you`,
   how many of its posts are `unread` to the person and, for a thread of
   the athanor, whether it is `archived` (behind the list's Archived
@@ -20,7 +21,7 @@ defmodule Cyfr.Bus.ThreadListed do
   alias Cyfr.Bus.Payload
 
   @kinds [:daily, :workspace, :shared, :removed]
-  @fields [:id, :title, :people, :last_activity, :waits_on_you, :unread, :archived]
+  @fields [:id, :title, :tags, :people, :last_activity, :waits_on_you, :unread, :archived]
 
   @enforce_keys [:athanor_id, :kind]
   defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
@@ -35,6 +36,7 @@ defmodule Cyfr.Bus.ThreadListed do
           at: DateTime.t(),
           id: String.t() | nil,
           title: String.t() | nil,
+          tags: [String.t()] | nil,
           people: [String.t()] | nil,
           last_activity: DateTime.t() | nil,
           waits_on_you: boolean() | nil,
