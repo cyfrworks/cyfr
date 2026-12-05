@@ -80,14 +80,6 @@ version of an FSL file, effective on the **second anniversary of the date
 that version was made available**. Each release of the hosting application
 is also available under Apache 2.0 two years later.
 
-## Earlier versions
-
-Versions of CYFR published while `apps/sanctum/` was FSL-1.1-Apache-2.0
-stay licensed as they were issued: their Sanctum files are FSL, and each
-such version becomes available under Apache 2.0 on the second anniversary
-of its own release. Versions published after the change are Apache-2.0
-throughout their core.
-
 ## Common questions
 
 **Can I deploy CYFR for my team or my company?** The core, yes, under

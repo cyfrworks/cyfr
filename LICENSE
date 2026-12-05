@@ -23,11 +23,6 @@ live in the `LICENSES/` directory.
 * `LICENSES/FSL-1.1-Apache-2.0.txt` — the canonical, unmodified
   Functional Source License 1.1 with Apache 2.0 as the future license.
 
-Versions of CYFR published while `apps/sanctum/` was FSL-1.1-Apache-2.0
-stay licensed as they were issued; the FSL grants each of them an
-additional Apache 2.0 license two years after that version was made
-available.
-
 See `FAIR_SOURCE.md` and the `README.md` "License" section for the
 practical implications.
 
