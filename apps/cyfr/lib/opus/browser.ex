@@ -731,12 +731,15 @@ defmodule Opus.Browser do
   end
 
   # The person's holder of `chrome` in `instance`: one of another opening
-  # of the same CYFR is none, and another CYFR's is under another key.
+  # of the same CYFR is none, and another CYFR's is under another key. A
+  # stopped holder is none too: the registry lists it until its partition
+  # handles the exit, after the holder's last callers were answered, and a
+  # start registers over the dead entry.
   defp lookup(instance, athanor_id, user_id, chrome) do
     if Process.whereis(@registry) do
       case Registry.lookup(@registry, registry_key(instance, {athanor_id, user_id, chrome})) do
         [{pid, %Prima.Instance{} = registered}] ->
-          if Prima.Instance.same?(registered, instance), do: pid
+          if Prima.Instance.same?(registered, instance) and Process.alive?(pid), do: pid
 
         _none_or_another ->
           nil
