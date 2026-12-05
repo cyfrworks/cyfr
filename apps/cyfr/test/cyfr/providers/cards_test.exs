@@ -367,6 +367,15 @@ defmodule Cyfr.Providers.CardsTest do
                "stale_after" => stream.stale_after
              }
 
+      # The vector's two days are replaced in one pass: on the day after
+      # the vector's, yesterday's card is named from the vector's own day.
+      keys =
+        for %{"kind" => "card"} = item <-
+              vector(Date.add(@vector_day, 1))["bindings"]["daily"]["picture"],
+            do: item["card_key"]
+
+      assert (Date.to_iso8601(@vector_day) <> "/C3") in keys
+
       rows = vector_rows!(actor, vector, day)
 
       for {binding, subject} <- [{"workspace", rows.workspace.id}, {"daily", "daily"}] do

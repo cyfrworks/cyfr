@@ -330,6 +330,8 @@ defmodule Cyfr.BusPayloadTest do
             fn -> Execution.new(@actor, :exploded) end,
             fn -> Webhooks.new(@actor, :deleted) end,
             fn -> Notify.new(@actor, :not_a_kind) end,
+            fn -> Cards.new(@actor, :card, id: "daily") end,
+            fn -> Cards.new(@actor, :reset, []) end,
             fn -> Notify.platform(:not_a_kind) end,
             fn -> Session.new(:minted) end,
             fn -> ThreadEvent.new(@actor, "t", :message_updated, %{}) end,
