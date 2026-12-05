@@ -50,7 +50,13 @@ defmodule Opus.GuestStorage do
   (`Arca.Usage.scope_usage/2`) and admit the visible delta: an append its
   suffix, a write its bytes less those of the file it replaces. Only a
   write or append that adds a visible file counts against a file limit,
-  so a file at the limit can still be replaced or extended.
+  so a file at the limit can still be replaced or extended. Both read and
+  then write without a lock, as the athanor byte cap does
+  (`Sanctum.Tenancy.Caps`): writes in flight at once each read the same
+  usage and can together pass the quota or the ceiling. Once they have
+  landed the usage reads them, so the next write is refused, unless a
+  usage walk that overlapped them cached what it read before they landed
+  (`Arca.Usage`).
 
   ## Guest objects
 
