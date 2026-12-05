@@ -42,7 +42,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 merge="$root/scripts/ci/merge-image.sh"
 same="$root/scripts/ci/scanned-is-pushed.sh"
 store="$root/scripts/ci/containerd-image-store.sh"
-registry_image=registry:3@sha256:ddf754342cfc8acc51a56d5d0ab6af06826461864460636d8bd5c546dab2a7b8
+registry_image=registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
 tmp=${TMPDIR:-/tmp}
 scratch=$(mktemp -d "${tmp%/}/cyfr-ci-publish-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
