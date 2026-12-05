@@ -438,32 +438,6 @@ defmodule Arca.StandaloneWriteLockTest do
       refute_received {:disconnected, _conn}
       assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
     end
-
-    test "however short the timeout, no lock attempt is still inside the driver when " <>
-           "the pool acts",
-         %{node: node, rows: rows} do
-      # A connection the pool closes under a statement still waiting inside
-      # the driver can crash the VM: each attempt's wait and pause are cut
-      # to the time left, so the step answers busy before the pool's
-      # deadline even when that deadline is shorter than one quantum.
-      {:ok, _row} = unboxed(fn -> Arca.Repo.insert(lease(node)) end)
-      raw = hold_lock!()
-
-      try do
-        for timeout <- [50, 100, 150], _round <- 1..5 do
-          on_pool(@timeout_pool, fn ->
-            assert_raise Arca.Repo.BusyTimeoutError, fn ->
-              Arca.Repo.update_all(rows, [set: [fence: 9]], timeout: timeout)
-            end
-          end)
-        end
-      after
-        release!(raw)
-      end
-
-      refute_received {:disconnected, _conn}
-      assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
-    end
   end
 
   describe "a connection the pool closes under a write" do

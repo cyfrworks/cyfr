@@ -218,9 +218,10 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # SQLite's lock wait is a connection's, fixed as the pool connects it. The
   # suite's 20 s outlasts DBConnection's 15 s client timeout, and a pool
   # that closes a connection whose statement is still inside the driver
-  # crashes the VM; the measurement runs with the production 5 s
-  # (`Arca.Repo`'s default) by restarting the repo under it, and restarts
-  # it under the suite's value when it is done. The record names the value.
+  # fails that statement's caller; the measurement runs with the
+  # production 5 s (`Arca.Repo`'s default) by restarting the repo under
+  # it, and restarts it under the suite's value when it is done. The record
+  # names the value.
   @production_busy_timeout_ms 5_000
 
   defp production_busy_timeout!, do: repo_busy_timeout!(@production_busy_timeout_ms)

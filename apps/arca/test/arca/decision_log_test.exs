@@ -608,7 +608,8 @@ defmodule Arca.DecisionLogBudgetTest do
   # a write that outlived its caller's answer. They are waited out before
   # the test ends, because the ownership switch in `on_exit` checks every
   # connection in, and a connection taken back while its statement steps
-  # inside the driver is the VM crash the writer's own bound avoids.
+  # inside the driver is closed under the writer, as the writer's own bound
+  # avoids.
   defp writers(caller) do
     for pid <- Process.list(),
         pid != caller,
