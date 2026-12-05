@@ -8,8 +8,6 @@ description: "Write a canvas, one page of the person's screen, from the shapes o
 A canvas is a tincture whose manifest carries the `tincture.canvas`
 block: one page of the person's screen, written in HTML, CSS and
 JavaScript on the `vanilla` template or in React on the `react` template.
-The first time you name a canvas to the person, say what it is in this
-sentence: "A canvas is the tincture beneath the others: what fills your screen." And what a tincture is: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it."
 The Tincture Guide's "Tincture or Canvas" and "The canvas declaration" give
 every key of the block, its bounds and the chrome grammar; the write
 takes the keys as its arguments. CYFR puts its SDK,

@@ -275,9 +275,10 @@ defmodule Cyfr.Test.SeedBundleTest do
   end
 
   # Aqua says each of CYFR's words to the person with its one plain
-  # sentence (`Prima.Glossary`): the soul a scroll's, the canvas scroll a
-  # canvas's and a tincture's.
-  test "Aqua's soul and the canvas scroll carry the glossary's sentences" do
+  # sentence (`Prima.Glossary`): the soul a scroll's. A canvas is written
+  # at the person's own ask, so the canvas scroll has Aqua say no sentence
+  # after it.
+  test "Aqua's soul carries the glossary's scroll sentence, and the canvas scroll none" do
     seed = Path.expand("../../../../seed/aqua", __DIR__)
     soul = File.read!(Path.join(seed, "aqua.md"))
     canvas = File.read!(Path.join(seed, "scrolls/cyfr/skills/canvas/SKILL.md"))
@@ -286,10 +287,8 @@ defmodule Cyfr.Test.SeedBundleTest do
              "The first time you name a scroll to the person, say what it is\nin this sentence: " <>
                "\"#{Prima.Glossary.sentence(:scroll)}\""
 
-    assert canvas =~
-             "The first time you name a canvas to the person, say what it is in this\nsentence: " <>
-               "\"#{Prima.Glossary.sentence(:canvas)}\" And what a tincture is: " <>
-               "\"#{Prima.Glossary.sentence(:tincture)}\""
+    for word <- [:canvas, :tincture],
+        do: refute(canvas =~ Prima.Glossary.sentence(word), "#{word}")
 
     refute canvas =~ ~r/\bapps?\b(?!\.js)/
   end

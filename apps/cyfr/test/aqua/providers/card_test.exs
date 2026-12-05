@@ -643,6 +643,17 @@ defmodule Aqua.Providers.CardTest do
                read(ctx, turn, %{"card" => key})
     end
 
+    # Every program's model reads the bounds of a card's choices before it
+    # writes, in the argument's description: some drop a schema's bounds.
+    test "card.put's choices say the bounds a card holds them to" do
+      choices =
+        Card.definition().input_schema["properties"]["cards"]["items"]["properties"]["choices"]
+
+      assert choices["description"] =~
+               "at most #{Prima.Card.choices_max()}, each at most #{Prima.Card.label_max()} " <>
+                 "characters"
+    end
+
     test "a page stops short of 200,000 rendered bytes, its cursor goes on from there, and one big card is a page",
          %{ctx: ctx, room: room} do
       # A value nested deep: some 1,800 bytes written plain, over a million

@@ -362,7 +362,7 @@ defmodule Aqua.SeatTest do
                "\n\n---\n\n" <>
                Aqua.Reader.deliver(
                  Instances.a(),
-                 Aqua.Prompt.briefing(Instances.a(), false, false, false, true),
+                 Aqua.Prompt.briefing(Instances.a(), false, false, false, true, true),
                  Aqua.Reader.mark(Instances.a(), room.id)
                )
 

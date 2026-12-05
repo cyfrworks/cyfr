@@ -39,8 +39,8 @@ defmodule Aqua.Providers.Workspace do
       tincture whose manifest carries the canvas block, named without a
       version, whose grant the person is asked for when the thread is
       shown; the title held to the open's rule (`Aqua.Crew.parse_title/2`),
-      a title left out or null left as it is and a blank one refused; the
-      tags held to their rule, left out or null left as they are and an
+      a title left out left as it is and a blank one refused; the
+      tags held to their rule, left out left as they are and an
       empty list clearing them. A
       thread whose row names no canvas draws the person's default for
       workspace threads. It answers the thread, its title, its tags and
@@ -117,8 +117,7 @@ defmodule Aqua.Providers.Workspace do
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "open: a new workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma",
-              false
+              "open: a new workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma"
             ),
             Arg.new("ask", :string,
               required: true,
@@ -192,13 +191,11 @@ defmodule Aqua.Providers.Workspace do
             ),
             Arg.new("title", :string,
               description:
-                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters; left out or null, the title stays",
-              max: Aqua.Crew.title_max(),
-              nullable: true
+                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters; left out, the title stays",
+              max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out or null, the tags stay, and an empty list clears them",
-              true
+              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and an empty list clears them"
             )
           ],
           kind: :write,
@@ -219,13 +216,10 @@ defmodule Aqua.Providers.Workspace do
 
   # A workspace thread's tags, as an action takes them, bounded by their
   # rule alone (`Aqua.Crew.parse_tags/2`), which measures them as kept.
-  defp tags_arg(description, nullable) do
+  defp tags_arg(description) do
     alias Prima.Arg
 
-    Arg.new("tags", {:array, Arg.new(nil, :string)},
-      description: description,
-      nullable: nullable
-    )
+    Arg.new("tags", {:array, Arg.new(nil, :string)}, description: description)
   end
 
   @impl true
@@ -611,7 +605,7 @@ defmodule Aqua.Providers.Workspace do
     end
   end
 
-  defp named_title(%{"title" => title}) when not is_nil(title) do
+  defp named_title(%{"title" => title}) do
     case Aqua.Crew.parse_title(title, "workspace.canvas") do
       {:ok, nil} ->
         {:error, {:invalid_argument, "workspace.canvas takes a 'title' that is not blank"}}
