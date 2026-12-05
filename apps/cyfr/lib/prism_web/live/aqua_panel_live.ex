@@ -652,14 +652,15 @@ defmodule PrismWeb.AquaPanelLive do
 
   # A thread's tags written by the person's own action (`thread.tags`),
   # the whole list as typed; the rule is the action's, and its refusal is
-  # said under the box.
+  # said under the box. The row shows the new list by the write's
+  # announcement, which reads the list again as any change does.
   def handle_event("save_tags", %{"thread" => id} = params, %{assigns: %{all: %{}}} = socket)
       when is_binary(id) do
     args = %{"thread" => id, "tags" => typed_tags(params["tags"])}
 
     case PrismWeb.Ops.call_tool(socket, "thread/tags", args) do
       {:ok, _tagged} ->
-        {:noreply, change_all(socket, %{editing: nil, refused: nil})}
+        {:noreply, assign(socket, :all, %{socket.assigns.all | editing: nil, refused: nil})}
 
       {:error, reason} ->
         refused = PrismWeb.Ops.error_message(reason)
