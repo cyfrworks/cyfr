@@ -102,7 +102,7 @@ defmodule Aqua.Prompt do
   @typedoc "Where a turn is, for its prompt's \"Where you are\"."
   @type where ::
           %{kind: :daily}
-          | %{kind: :workspace, title: String.t(), ask: String.t()}
+          | %{kind: :workspace, title: String.t(), tags: [String.t()], ask: String.t()}
 
   @typedoc "How many of a thread's cards are open, and how many of them wait on the person."
   @type cards :: %{open: non_neg_integer(), waiting: non_neg_integer()}
@@ -117,7 +117,9 @@ defmodule Aqua.Prompt do
   @cards "\n\n---\n\n## Cards\n\n" <>
            "Write the work as cards as the talk goes, with `card.put`: a task, a question, a " <>
            "note, or a group with cards inside it, made by one call. Ask the person with a " <>
-           "card that asks: its choices or their words, and your recommendation in its text. " <>
+           "card that asks, never in your reply: its choices or their words, and your " <>
+           "recommendation in its text. A change to an answered card's title, text, asks or " <>
+           "choices asks the person again, so leave them as they stand. " <>
            "Hand a card to a crew member with `crew.ask` naming it in `card`, post a result " <>
            "to its card with `thread.post` naming it in `card`, and close a card with its " <>
            "`mark` when its work is accepted. When a member's reply asks the person, answer " <>
@@ -392,18 +394,18 @@ defmodule Aqua.Prompt do
 
   @doc """
   Where a turn of `thread` is, for its prompt's "Where you are": the
-  person's daily thread, or a workspace thread with its title and the ask
-  of its first opening, read as the thread stands; nil for a crew
+  person's daily thread, or a workspace thread with its title, its tags
+  and the ask of its first opening, read as the thread stands; nil for a crew
   member's thread, and for a workspace thread whose opening cannot be
   read.
   """
   @spec where(Context.t(), map()) :: where() | nil
   def where(%Context{}, %{kind: "daily"}), do: %{kind: :daily}
 
-  def where(%Context{} = ctx, %{kind: "workspace", id: thread_id, title: title}) do
+  def where(%Context{} = ctx, %{kind: "workspace", id: thread_id, title: title} = thread) do
     case Arca.ThreadStorage.messages(Context.actor(ctx), thread_id, limit: 1) do
       [%{kind: "opening", content: ask}] ->
-        %{kind: :workspace, title: title, ask: ask || ""}
+        %{kind: :workspace, title: title, tags: Map.get(thread, :tags) || [], ask: ask || ""}
 
       _ ->
         nil
@@ -426,11 +428,13 @@ defmodule Aqua.Prompt do
     ]
   end
 
-  defp where(%{kind: :workspace, title: title, ask: ask}) do
+  defp where(%{kind: :workspace, title: title, tags: tags, ask: ask}) do
     [
       "\n\n---\n\n## Where you are\n\nYou are working the workspace thread \"",
       title,
-      "\", which the person's daily thread opened for one piece of work. ",
+      "\"",
+      tagged(tags),
+      ", which the person's daily thread opened for one piece of work. ",
       Reader.asked(ask),
       "\n\nDo the work here and post what you make with `thread.post`. When it is done, " <>
         "report it with `workspace.report` as `done`, saying what worked and what did not. " <>
@@ -447,6 +451,11 @@ defmodule Aqua.Prompt do
         "publisher, a dot and its name."
     ]
   end
+
+  # The thread's tags as they stand, which the person may have changed
+  # since the session began.
+  defp tagged([]), do: []
+  defp tagged(tags), do: [", tagged ", Enum.join(tags, ", ")]
 
   # Who the soul may hand a job to, and what it does with a member's reply
   # that asks the person: the crew index, one line a member.

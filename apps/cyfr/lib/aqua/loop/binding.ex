@@ -187,7 +187,8 @@ defmodule Aqua.Loop.Binding do
     end
   end
 
-  defp unencodable(:nil_not_permitted), do: "is null; leave it out or give it a value"
+  defp unencodable(:nil_not_permitted),
+    do: "is null; leave it out, or give it a value: to clear it, the one its description names"
 
   defp unencodable(:float_not_permitted),
     do: "is a decimal number; give a whole number, or the number as text"

@@ -1564,8 +1564,8 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert named(ctx, sun.id) == %{title: "Sun report", canvas: nil}
     end
 
-    test "a title alone, a canvas alone or both are written; a title left out or null stays; " <>
-           "a blank, a two-line or a 65-character title, or neither field, is refused and writes nothing",
+    test "a title alone, a canvas alone or both are written; a title left out stays; " <>
+           "a null, blank, two-line or 65-character title, or neither field, is refused and writes nothing",
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
       workspace = open!(ctx, daily)
@@ -1578,9 +1578,6 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: nil}
 
       assert {:ok, _} = name(ctx, lineage, Map.put(args, "canvas", board))
-      assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: board}
-
-      assert {:ok, _} = name(ctx, lineage, Map.merge(args, %{"canvas" => board, "title" => nil}))
       assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: board}
 
       tracker = tincture!(ctx, "tracker", %{"canvas" => %{}, "entry" => "index.html"})
@@ -1597,6 +1594,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       for refused <- [
             %{},
             %{"title" => nil},
+            %{"title" => nil, "canvas" => board},
             %{"title" => ""},
             %{"title" => "   "},
             %{"title" => "", "canvas" => board},
@@ -1727,8 +1725,8 @@ defmodule Aqua.Providers.WorkspaceTest do
              }
     end
 
-    test "canvas with tags alone changes them and leaves the title and the canvas; null leaves " <>
-           "them and an empty list clears them; each change is announced once",
+    test "canvas with tags alone changes them and leaves the title and the canvas; left out " <>
+           "they stay and an empty list clears them; each change is announced once",
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
       workspace = open!(ctx, daily, %{"tags" => ["moon"]})
@@ -1747,7 +1745,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       refute_received {:named, _, _}
 
       assert {:ok, %{title: "Moon notes", tags: ["report", "moon"]}} =
-               name(ctx, lineage, Map.merge(args, %{"title" => "Moon notes", "tags" => nil}))
+               name(ctx, lineage, Map.put(args, "title", "Moon notes"))
 
       assert tagged(ctx, workspace.id) ==
                %{title: "Moon notes", canvas: board, tags: ["report", "moon"]}
@@ -1771,7 +1769,8 @@ defmodule Aqua.Providers.WorkspaceTest do
             [String.duplicate("m", 33)],
             Enum.map(1..9, &"tag#{&1}"),
             "moon",
-            [42]
+            [42],
+            nil
           ] do
         assert {:error, {:invalid_argument, _}} =
                  name(ctx, lineage, %{
