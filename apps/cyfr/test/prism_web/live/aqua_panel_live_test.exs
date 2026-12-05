@@ -1113,6 +1113,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert tags_on(panel, sun) == ["solar", "space"]
       assert {:ok, %{tags: ["solar", "space"]}} = Threads.get(actor, sun.id)
 
+      # Written through the gate: one admitted decision of the person's.
+      user_id = me.user_id
+
+      assert [%{admission: "admitted"}] =
+               Arca.Repo.all(
+                 Ecto.Query.from(d in Arca.Schemas.DecisionLog,
+                   where: d.tool == "thread" and d.action == "tags" and d.user_id == ^user_id
+                 )
+               )
+
       # Nine tags are past the action's rule: it says so, under the box.
       edit_tags(panel, sun, Enum.map_join(1..9, ",", &"t#{&1}"))
 
