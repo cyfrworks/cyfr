@@ -63,8 +63,10 @@ const flushedKept = brainwire.MaxList
 // its start and end carry. Its detail is the input it last showed, what it
 // runs, and at its end the change it shows, what it did.
 type ownCall struct {
-	id        string
-	name      string
+	id   string
+	name string
+	// kind is the program's ACP kind of the tool, as it last named one.
+	kind      string
 	seen      int
 	input     json.RawMessage
 	arguments []any
@@ -82,6 +84,20 @@ type ownCall struct {
 // acpKinds are the tool kinds ACP names; any other is shown as other.
 var acpKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true,
 	"execute": true, "think": true, "fetch": true, "switch_mode": true, "other": true}
+
+// ownKinds are the wire's kinds of ACP's own (`own.kind`): a kind not
+// named here, `think`, `switch_mode` and `other` among them, is other.
+var ownKinds = map[string]string{"read": brainwire.KindRead, "edit": brainwire.KindEdit, "delete": brainwire.KindEdit,
+	"move": brainwire.KindEdit, "search": brainwire.KindSearch, "execute": brainwire.KindRun, "fetch": brainwire.KindFetch}
+
+// ownKind is what a call's run does as the wire names it: an MCP call's
+// is other, whatever kind the program gave it.
+func ownKind(call *ownCall) string {
+	if kind, ok := ownKinds[call.kind]; ok && !strings.HasPrefix(call.name, "mcp:") {
+		return kind
+	}
+	return brainwire.KindOther
+}
 
 // mcpPart is a server's or a tool's name as an own call shows it.
 var mcpPart = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -123,7 +139,7 @@ func (d *driver) ownUpdate(callID, status, kind, name string, rawInput, content 
 	}
 	call, seen := d.own[callID]
 	if !seen {
-		call = &ownCall{id: callID, name: d.ownName(kind, name, rawInput), seen: len(d.own), waits: kind == "" || d.p.stubKinds[kind]}
+		call = &ownCall{id: callID, name: d.ownName(kind, name, rawInput), kind: kind, seen: len(d.own), waits: kind == "" || d.p.stubKinds[kind]}
 		d.own[callID] = call
 	} else if call.waits && !call.cyfr && len(rawInput) > 0 {
 		// A call first announced with less than its input (Cursor's, empty)
@@ -140,6 +156,9 @@ func (d *driver) ownUpdate(callID, status, kind, name string, rawInput, content 
 	}
 	if !call.ours && d.cyfrs(name, rawInput) {
 		call.ours, call.input = true, nil
+	}
+	if kind != "" {
+		call.kind = kind
 	}
 	if !call.named && d.named(name, kind, rawInput) {
 		call.named = true
@@ -319,7 +338,7 @@ func (d *driver) claim(arguments json.RawMessage) {
 // startOwn shows a call's start, with what its input shows it runs.
 func (d *driver) startOwn(call *ownCall) error {
 	call.started = true
-	return d.c.Emit(d.event("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("phase", "start").
+	return d.c.Emit(d.event("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("kind", ownKind(call)).Set("phase", "start").
 		SetOptional("detail", d.detail(call, "start", nil)))
 }
 
@@ -334,7 +353,7 @@ func (d *driver) showOwn(call *ownCall, made []brainwire.Change) error {
 			return err
 		}
 	}
-	return d.c.Emit(d.event("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("phase", "end").
+	return d.c.Emit(d.event("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("kind", ownKind(call)).Set("phase", "end").
 		SetOptional("detail", d.detail(call, "end", made)))
 }
 

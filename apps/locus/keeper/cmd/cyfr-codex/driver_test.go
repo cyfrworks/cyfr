@@ -87,12 +87,15 @@ func startDriverIn(t *testing.T, home string) *wireSession {
 }
 
 // startDriverWith runs the driver with `command` its harness's.
-func startDriverWith(t *testing.T, home string, command []string) *wireSession {
+func startDriverWith(t *testing.T, home string, command []string, set ...func(*brainwire.Conn)) *wireSession {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &wireSession{t: t, in: inW, events: make(chan map[string]any, 1024), done: make(chan int, 1), stderr: &lockedBuffer{}, home: home}
 	c := brainwire.NewConn(driverName, outW, s.stderr)
+	for _, f := range set {
+		f(c)
+	}
 	d := newDriver(command, c, home)
 	stop := make(chan os.Signal)
 	go func() {
@@ -182,6 +185,12 @@ func (s *wireSession) until(t string) []map[string]any {
 func (s *wireSession) end() int {
 	s.t.Helper()
 	_ = s.in.Close()
+	return s.exit()
+}
+
+// exit is the driver's status once it has ended by itself.
+func (s *wireSession) exit() int {
+	s.t.Helper()
 	select {
 	case status := <-s.done:
 		return status

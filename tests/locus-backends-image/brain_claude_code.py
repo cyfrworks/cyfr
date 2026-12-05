@@ -212,6 +212,7 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "fake-haiku", "effort": "high", "harness_tools": ["Bash", "Read"]},
                 "system": SYSTEM})
         started = d.expect("started", "a fresh start answers started")
+        expect(started.get("version") == "2.1.323", "the start names the version the program names", json.dumps(started))
         session = started["session"]
         expect(started["fresh"] is True and started["held"] == [] and len(session) == 36, "a new session holding nothing",
                started)
@@ -292,7 +293,7 @@ def main():
         d.send({"t": "start", "gen": 4, "session": session, "config": {"model": "fake-opus"}, "system": SYSTEM,
                 "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": session, "fresh": False, "held": ["stp_post_1"]},
+        expect(resumed == {"t": "started", "session": session, "fresh": False, "held": ["stp_post_1"], "version": "2.1.323"},
                "the resumed session is the same, and held names the post its transcript holds", resumed)
         d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2", "tools": []})
         d.expect("accepted", "the resumed session's work is accepted")

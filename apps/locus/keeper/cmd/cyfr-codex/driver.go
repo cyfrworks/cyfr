@@ -303,14 +303,16 @@ func (d *driver) models(id string) error {
 }
 
 // listed answers a listing: each model as Codex names it, with the efforts
-// that model takes, in the listing's order, and what was read of the
-// account for it.
+// that model takes, in the listing's order, the one Codex marks its
+// default, and what was read of the account for it.
 func (d *driver) listed(id string, listing []json.RawMessage, account string) error {
 	models := []brainwire.Model{}
+	var byDefault string
 	for _, raw := range listing {
 		var entry struct {
 			ID          string `json:"id"`
 			DisplayName string `json:"displayName"`
+			IsDefault   bool   `json:"isDefault"`
 			Efforts     []struct {
 				Effort string `json:"reasoningEffort"`
 			} `json:"supportedReasoningEfforts"`
@@ -323,9 +325,12 @@ func (d *driver) listed(id string, listing []json.RawMessage, account string) er
 			efforts = append(efforts, level.Effort)
 		}
 		models = brainwire.AppendModel(models, entry.ID, entry.DisplayName, efforts)
+		if entry.IsDefault && byDefault == "" && brainwire.IsID(entry.ID) {
+			byDefault = entry.ID
+		}
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices).
-		SetOptional("account", account))
+		SetOptional("account", account).SetOptional("default", byDefault))
 }
 
 // ---------------------------------------------------------------------------
@@ -570,7 +575,7 @@ func (d *driver) startStep(s *starting, m rpc) error {
 			held, _ = heldPosts(d.home, d.session, s.pending)
 		}
 		return d.c.Emit(brainwire.NewEvent("started").Set("session", d.session).Set("fresh", !s.resume).Set("held", held).
-			SetOptional("account", s.account))
+			SetOptional("account", s.account).SetOptional("version", d.c.Version()))
 	}
 	return nil
 }
@@ -675,7 +680,7 @@ func (d *driver) notification(method string, params json.RawMessage) error {
 		case ownTools[n.Item.Type]:
 			d.own[n.Item.ID] = n.Item.Type
 			return d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", work).Set("call", brainwire.CallID(n.Item.ID)).
-				Set("name", n.Item.Type).Set("phase", "start").SetOptional("detail", n.Item.started()))
+				Set("name", n.Item.Type).Set("kind", ownKind(n.Item.Type)).Set("phase", "start").SetOptional("detail", n.Item.started()))
 		}
 	case "item/agentMessage/delta":
 		if n.Delta != "" {
@@ -691,7 +696,7 @@ func (d *driver) notification(method string, params json.RawMessage) error {
 			if name, ok := d.own[n.Item.ID]; ok {
 				delete(d.own, n.Item.ID)
 				return d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", work).Set("call", brainwire.CallID(n.Item.ID)).
-					Set("name", name).Set("phase", "end").SetOptional("detail", n.Item.ended()))
+					Set("name", name).Set("kind", ownKind(name)).Set("phase", "end").SetOptional("detail", n.Item.ended()))
 			}
 		}
 	case "thread/tokenUsage/updated":

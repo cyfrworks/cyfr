@@ -18,6 +18,9 @@ defmodule Aqua.Steps do
   was: a reagent's run, a step that shows something, or a call of a
   tool.
 
+  A program brain's own tool, of which no step is kept, is worded by the
+  kind its driver read it as (`own_sentence/1`).
+
   A step a page in Aqua's browser called (purpose `page`,
   `Aqua.PageCalls`) is worded as the page's: "The page ran a reagent".
   """
@@ -119,6 +122,16 @@ defmodule Aqua.Steps do
     {"notes", "search"} => "Searched the notes"
   }
 
+  # A program brain's own tool by its kind (`Opus.Brain.Wire.kinds/0`);
+  # `other` reads as a call of a tool.
+  @own %{
+    "read" => "Read a file",
+    "edit" => "Changed a file",
+    "run" => "Ran a command",
+    "search" => "Searched",
+    "fetch" => "Read from the web"
+  }
+
   # The tools whose every action reads one way, whatever the action.
   @by_tool %{
     "http" => "Sent a request on the web",
@@ -134,6 +147,13 @@ defmodule Aqua.Steps do
   def sentence(tool, action) do
     Map.get(@sentences, {tool, action}) || Map.get(@by_tool, tool) || "Used a tool"
   end
+
+  @doc """
+  The sentence of a program brain's own tool of `kind`, one of
+  `Opus.Brain.Wire.kinds/0`: `other` reads as a call of a tool.
+  """
+  @spec own_sentence(String.t()) :: String.t()
+  def own_sentence(kind), do: Map.get(@own, kind) || sentence(nil, nil)
 
   @doc """
   The sentence of a step of `purpose` that calls `action` of `tool`: a

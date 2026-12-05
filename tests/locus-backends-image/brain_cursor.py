@@ -204,8 +204,9 @@ def main():
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": MODEL, "access": "full-access"}, "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started, before any listing")
+        expect(started.get("version") == "2026.11.22-e9042b2", "the start names the version the program names", json.dumps(started))
         first = started["session"]
-        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "account": "signed_in"}
+        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "version": "2026.11.22-e9042b2", "account": "signed_in"}
                and uuid.UUID(first), "a new UUID session, holding nothing, signed in", started)
         turn = fresh_turn(d, WORK, "stp_post_1", "say hello")
         expect(turn[0] == {"t": "accepted", "id": "stp_post_1"}, "the post is accepted first", turn[0])
@@ -292,7 +293,7 @@ def main():
         d.send({"t": "start", "gen": 5, "session": first, "config": {}, "system": SYSTEM,
                 "tools": [FILES], "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "account": "signed_in"},
+        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "2026.11.22-e9042b2", "account": "signed_in"},
                "the session goes on by its load, and held names none", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
         expect(said and f"session {first}, opened by load, model default[], mode agent, tools {RELAY}:files, "

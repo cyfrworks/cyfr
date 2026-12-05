@@ -96,7 +96,10 @@ defmodule Aqua.Harness do
           | {:text, map()}
           | {:ask, [map()]}
           | {:usage, [map()]}
-          | {:activity, {:own, String.t(), String.t()} | :idle | :session_ended}
+          | {:activity,
+             {:own, String.t(), String.t(), String.t(), String.t(), String.t() | nil}
+             | :idle
+             | :session_ended}
           | {:end, finish()}
 
   @callback open(work()) :: {:ok, handle(), facts()} | {:admit, map()} | {:end, finish()}

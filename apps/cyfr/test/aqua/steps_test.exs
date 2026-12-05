@@ -75,6 +75,17 @@ defmodule Aqua.StepsTest do
     assert Steps.sentence(nil, nil) == "Used a tool"
   end
 
+  test "a program's own tool reads as its kind, each kind the wire names, and other as a tool's use" do
+    assert Map.new(Opus.Brain.Wire.kinds(), &{&1, Steps.own_sentence(&1)}) == %{
+             "read" => "Read a file",
+             "edit" => "Changed a file",
+             "run" => "Ran a command",
+             "search" => "Searched",
+             "fetch" => "Read from the web",
+             "other" => "Used a tool"
+           }
+  end
+
   # The shipped soul's file, whose tools every athanor's Aqua and crew are
   # offered until a person changes them.
   @soul Path.expand("../../../../seed/aqua/aqua.md", __DIR__)

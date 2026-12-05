@@ -56,8 +56,7 @@ exactly its members.
   sign-in reaches a line of the driver's.
 - On a terminal, the driver runs the program's command unchanged: the
   program's own words, not the wire, are what the terminal shows.
-- The image holds cyfr-antigravity as cyfr-acp under its name, and cyfr-fetch,
-  which refuses a command line it does not read with status 2.
+- The image holds cyfr-antigravity as cyfr-acp under its name.
 
 Prerequisites: harness.py's. Usage: tests/locus-backends-image/brain_antigravity.py IMAGE
 """
@@ -193,10 +192,6 @@ def main():
         linked = stack.exec('cmp /opt/cyfr/bin/cyfr-acp /opt/cyfr/bin/cyfr-antigravity && echo same')
         expect(linked.stdout.strip() == "same", "the image holds cyfr-antigravity as cyfr-acp under Antigravity's name",
                linked.stdout + linked.stderr)
-        fetch = stack.exec('/opt/cyfr/bin/cyfr-fetch agy; echo "status=$?"')
-        expect(fetch.stdout.strip() == "status=2" and "usage: cyfr-fetch NAME VERSION" in fetch.stderr,
-               "the image holds cyfr-fetch, which refuses a command line it does not read with status 2",
-               fetch.stdout + fetch.stderr)
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
         status, synced, _ = c.sync(OWNER, [PROGRAM, LOADING, probe(home="kept")])
@@ -224,8 +219,9 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash", "effort": "medium", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
+        expect(started.get("version") == "1.5.16", "the start names the version the program names", json.dumps(started))
         first = started["session"]
-        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "account": "signed_in"}
+        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "version": "1.5.16", "account": "signed_in"}
                and len(first) == 36, "a new session holding nothing, signed in", started)
         turn = fresh_turn(d, WORK, "stp_post_1", "say hello")
         expect(turn[0] == {"t": "accepted", "id": "stp_post_1"}, "the post is accepted first", turn[0])
@@ -324,7 +320,7 @@ def main():
         d.send({"t": "start", "gen": 5, "session": first, "config": {"model": "gemini-4-neon"}, "system": SYSTEM,
                 "tools": [FILES], "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "account": "signed_in"},
+        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.16", "account": "signed_in"},
                "the resumed session is the same, and held names none, since agy returns no prompt's id", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
         expect(said and f"session {first}, opened by resume, model gemini-4-neon, effort high, mode default, tools mcp_cyfr_files, "
@@ -339,7 +335,7 @@ def main():
         d.expect("hello", "a process of the loading row says hello")
         d.send({"t": "start", "gen": 6, "session": first, "config": {}, "system": SYSTEM, "tools": [FILES]})
         loaded = d.expect("started", "a resume agy answers by loading answers started")
-        expect(loaded == {"t": "started", "session": first, "fresh": False, "held": [], "account": "signed_in"},
+        expect(loaded == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.16", "account": "signed_in"},
                "the loaded session is the same, holding none", loaded)
         turn = fresh_turn(d, "trn_brain_3", "stp_post_8", "say hello")
         said = [e["text"] for e in turn if e["t"] == "said"]

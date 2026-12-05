@@ -228,6 +228,7 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "fake-mini", "effort": "xhigh", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
+        expect(started.get("version") == "0.169.0", "the start names the version the program names", json.dumps(started))
         thread = started["session"]
         expect(started["fresh"] is True and started["held"] == [] and len(thread) == 36, "a new thread holding nothing",
                started)
@@ -310,7 +311,7 @@ def main():
         d.send({"t": "start", "gen": 4, "session": thread, "config": {"model": "fake-sol"}, "system": SYSTEM,
                 "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": thread, "fresh": False, "held": ["stp_post_1"],
+        expect(resumed == {"t": "started", "session": thread, "fresh": False, "held": ["stp_post_1"], "version": "0.169.0",
                            "account": "signed_in"},
                "the resumed thread is the same, and held names the post its rollout holds", resumed)
         d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2", "tools": []})

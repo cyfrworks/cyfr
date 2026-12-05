@@ -206,61 +206,40 @@ defmodule Opus.Programs.Definition do
 
   # The program brains CYFR ships a driver for: the row's name, the title a
   # person reads, and the command its install form is prefilled with, the
-  # driver first and the harness at the version its driver was probed
-  # against. `Arca.McpServerStorage.driver/1` is the one list of driver
-  # words; a test holds each command to it.
+  # driver first and then the program where its vendor's installer leaves
+  # it, which the driver installs on the row's terminal.
+  # `Arca.McpServerStorage.driver/1` is the one list of driver words; a
+  # test holds each command to it.
   @brains [
     %{
       name: "claude-code",
       title: "Claude Code",
       sign_in: :required,
-      command: "cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323"
+      command: "cyfr-claude-code claude"
     },
     %{
       name: "openai-codex",
       title: "OpenAI Codex",
       sign_in: :required,
-      command: "cyfr-codex npx -y @openai/codex@0.169.0"
+      command: "cyfr-codex codex"
     },
-    # Antigravity is no npm package: `cyfr-fetch` fetches Google's release of
-    # it at its version, checked against its SHA-512, into the row's folder.
     %{
       name: "antigravity",
       title: "Antigravity",
       sign_in: :required,
-      command:
-        "cyfr-antigravity cyfr-fetch agy 1.5.16 " <>
-          "amd64=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.16-5250855658717184/linux-x64/cli_linux_x64.tar.gz" <>
-          "#3dee9f26e298156db673f6ce2a0f5dfed5b30006e04ceb9809c68070e7b717587b33a3da0f8bc2eda45af81a50bc8b14c82b28ae5832bcfe3e7fd49397117b31 " <>
-          "arm64=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.16-5250855658717184/linux-arm/cli_linux_arm64.tar.gz" <>
-          "#23c193151499a4986fd5fa0d8132665cc8ffbad6cc0b3ff4fd53a2cb68abb76b149a992b836d53063443cd89add335f14d8134fb02abdcecbf6e1eaef6c53d33"
+      command: "cyfr-antigravity agy"
     },
-    # OpenCode's npm package fetches every Linux build of it; `cyfr-fetch`
-    # fetches the one release archive for the machine instead.
     %{
       name: "opencode",
       title: "OpenCode",
       sign_in: :optional,
-      command:
-        "cyfr-opencode cyfr-fetch opencode 2.4.1 " <>
-          "amd64=https://github.com/anomalyco/opencode/releases/download/v2.4.1/opencode-linux-x64.tar.gz" <>
-          "#c691f7840dd3429952c6508b0bad427f1e8611f2038b339c4ba3a78dfadcbca27eeb492e76d30d06733e3a37a8eea944e90ccff960b5f5a5d3aa43674873b2b9 " <>
-          "arm64=https://github.com/anomalyco/opencode/releases/download/v2.4.1/opencode-linux-arm64.tar.gz" <>
-          "#2b72b08a1a2f8a8784d6c272b551578ff98bc6c67ff44c137e70aaeceece50a9dce2810c084405ecfcb61b7b7e8754d1f0450e7030107741ccda6655d25e5582"
+      command: "cyfr-opencode ~/.opencode/bin/opencode"
     },
-    # Cursor's agent is no npm package: `cyfr-fetch` fetches Cursor's own
-    # archive of it, a tree run by its `cursor-agent`, and the program is
-    # told not to replace itself, since the row pins its version.
     %{
       name: "cursor",
       title: "Cursor",
       sign_in: :required,
-      command:
-        "cyfr-cursor cyfr-fetch cursor-agent 2026.11.22-e9042b2 --tree=cursor-agent " <>
-          "amd64=https://downloads.cursor.com/lab/2026.11.22-e9042b2/linux/x64/agent-cli-package.tar.gz" <>
-          "#7990c25fd56ffabe6ab3fd5c79029954d0bcb65483eed94be9b6318279826d54a6514ecbd52461b2267805b4c52d2a847cd67a7017337dd4d07499f19296801b " <>
-          "arm64=https://downloads.cursor.com/lab/2026.11.22-e9042b2/linux/arm64/agent-cli-package.tar.gz" <>
-          "#9ac0796d77a5fef5daeb849c6be9dfeba4cbd5eb6f62f5f247e14e7a98eed6e66e755c51e5504fd450e8e2958f0346b77d6bf323a015d2b1eb23cd3fd0c50b24 -- --disable-auto-update"
+      command: "cyfr-cursor cursor-agent"
     }
   ]
 

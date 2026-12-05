@@ -496,7 +496,7 @@ func (d *driver) controlResponse(l harnessLine) error {
 			held = heldPosts(d.home, s.session, s.pending)
 		}
 		return d.c.Emit(brainwire.NewEvent("started").Set("session", s.session).Set("fresh", !s.resume).Set("held", held).
-			SetOptional("account", account(s.answer)))
+			SetOptional("account", account(s.answer)).SetOptional("version", d.c.Version()))
 	}
 	if a, ok := d.awaiting[answer.RequestID]; ok {
 		id := a.id
@@ -606,7 +606,26 @@ func (d *driver) streamEvent(raw json.RawMessage) error {
 // whole files (`tool_use_result`), so an end says nothing more.
 func (d *driver) startOwn(id, name string, input json.RawMessage) error {
 	return d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("call", brainwire.CallID(id)).
-		Set("name", name).Set("phase", "start").SetOptional("detail", brainwire.InputDetail(input, "command", "file_path")))
+		Set("name", name).Set("kind", ownKind(name)).Set("phase", "start").SetOptional("detail", brainwire.InputDetail(input, "command", "file_path")))
+}
+
+// ownKinds are the wire's kinds of Claude Code's own tools, by name
+// (`own.kind`); any other, an MCP server's included, is other.
+var ownKinds = map[string]string{
+	"Read": brainwire.KindRead, "NotebookRead": brainwire.KindRead,
+	"Edit": brainwire.KindEdit, "MultiEdit": brainwire.KindEdit, "Write": brainwire.KindEdit, "NotebookEdit": brainwire.KindEdit,
+	"Bash": brainwire.KindRun, "BashOutput": brainwire.KindRun, "KillShell": brainwire.KindRun,
+	"Grep": brainwire.KindSearch, "Glob": brainwire.KindSearch, "LS": brainwire.KindSearch,
+	"WebFetch": brainwire.KindFetch, "WebSearch": brainwire.KindFetch,
+}
+
+// ownKind is what a run of Claude Code's tool `name` does as the wire
+// names it.
+func ownKind(name string) string {
+	if kind, ok := ownKinds[name]; ok {
+		return kind
+	}
+	return brainwire.KindOther
 }
 
 // messageID is a native message's id, or the driver's own name for one
@@ -683,7 +702,7 @@ func (d *driver) toolResults(raw json.RawMessage) error {
 		}
 		delete(d.own, block.ToolUseID)
 		if err := d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("call", brainwire.CallID(block.ToolUseID)).
-			Set("name", name).Set("phase", "end")); err != nil {
+			Set("name", name).Set("kind", ownKind(name)).Set("phase", "end")); err != nil {
 			return err
 		}
 	}

@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 9, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 10, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 9
+  @version 10
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -52,6 +52,9 @@ defmodule Opus.Brain.Wire do
   @accountings ~w(complete partial unavailable)
   @stops ~w(end_turn limit error)
   @phases ~w(start end)
+  # What a run of the program's own tool does, as its driver reads the
+  # tool: `other` for one it does not know.
+  @kinds ~w(read edit run search fetch other)
   @accounts ~w(signed_in signed_out)
   @error_types ~w(invalid_request authentication rate_limited overloaded provider_error unknown_model)
   @media_types %{
@@ -83,14 +86,21 @@ defmodule Opus.Brain.Wire do
       {~w(t id ask content is_error), [],
        %{"id" => :id, "ask" => :id, "content" => :string, "is_error" => :boolean}},
     "models" => {~w(t id), [], %{"id" => :id}},
-    "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}}
+    "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
+    "update" => {~w(t id), [], %{"id" => :id}}
   }
 
   @events %{
     "hello" => {~w(t v driver boot), [], %{"v" => :count, "driver" => :id, "boot" => :id}},
     "started" =>
-      {~w(t session fresh held), ~w(account),
-       %{"session" => :id, "fresh" => :boolean, "held" => :ids, "account" => :account}},
+      {~w(t session fresh held), ~w(account version),
+       %{
+         "session" => :id,
+         "fresh" => :boolean,
+         "held" => :ids,
+         "account" => :account,
+         "version" => :id
+       }},
     "gone" => {~w(t), [], %{}},
     "accepted" => {~w(t id), [], %{"id" => :id}},
     "later" => {~w(t id), [], %{"id" => :id}},
@@ -104,12 +114,13 @@ defmodule Opus.Brain.Wire do
       {~w(t gen message text), ~w(work),
        %{"gen" => :count, "work" => :id, "message" => :id, "text" => :string}},
     "own" =>
-      {~w(t gen call name phase), ~w(work detail),
+      {~w(t gen call name kind phase), ~w(work detail),
        %{
          "gen" => :count,
          "work" => :id,
          "call" => :id,
          "name" => :string,
+         "kind" => :kind,
          "phase" => :phase,
          "detail" => :detail
        }},
@@ -133,9 +144,16 @@ defmodule Opus.Brain.Wire do
       {~w(t gen type message), ~w(work),
        %{"gen" => :count, "work" => :id, "type" => :error_type, "message" => :string}},
     "models" =>
-      {~w(t id models access), ~w(account),
-       %{"id" => :id, "models" => :models, "access" => :choices, "account" => :signed_in}},
+      {~w(t id models access), ~w(account default),
+       %{
+         "id" => :id,
+         "models" => :models,
+         "access" => :choices,
+         "account" => :signed_in,
+         "default" => :id
+       }},
     "forgot" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
+    "updated" => {~w(t id before after), [], %{"id" => :id, "before" => :id, "after" => :id}},
     "ending" => {~w(t why), [], %{"why" => :why}}
   }
 
@@ -196,6 +214,13 @@ defmodule Opus.Brain.Wire do
   @doc "The phases an `own` event names."
   @spec phases() :: [String.t()]
   def phases, do: @phases
+
+  @doc """
+  What an `own` event says a run of the program's own tool does, as its
+  driver reads the tool: `other` for one it does not know.
+  """
+  @spec kinds() :: [String.t()]
+  def kinds, do: @kinds
 
   @doc "What an event may say of the program's account, as its driver read it."
   @spec accounts() :: [String.t()]
@@ -451,6 +476,7 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:choices, value), do: list?(value, &choice?/1)
   defp of_type?(:model_counts, value), do: list?(value, &model_counts?/1)
   defp of_type?(:phase, value), do: value in @phases
+  defp of_type?(:kind, value), do: value in @kinds
   defp of_type?(:error_type, value), do: value in @error_types
   defp of_type?(:accounting, value), do: value in @accountings
   defp of_type?(:stop, value), do: value in @stops

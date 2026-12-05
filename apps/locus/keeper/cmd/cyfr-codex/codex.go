@@ -25,8 +25,7 @@ import (
 // to the thread as its dynamic tools, held until CYFR answers it and then
 // answered by its request's id; the approvals, which are allowed; and
 // `currentTime/read`. Every other request is refused. These shapes are
-// Codex 0.167.0's, held on 0.169.0, the version a brain row pins, against
-// its own schema (`codex app-server generate-json-schema`) and the binary.
+// Codex 0.167.0's, held on 0.169.0, against its own schema (`codex app-server generate-json-schema`) and the binary.
 
 // appServer is the harness's command line's own argument.
 const appServer = "app-server"
@@ -57,6 +56,19 @@ const subAgentCall = "collabAgentToolCall"
 var ownTools = map[string]bool{
 	"commandExecution": true, "fileChange": true, "mcpToolCall": true, "webSearch": true,
 	"imageView": true, "imageGeneration": true, subAgentCall: true,
+}
+
+// ownKinds are the wire's kinds of Codex's own tools, by item type
+// (`own.kind`); any other is other.
+var ownKinds = map[string]string{"commandExecution": brainwire.KindRun, "fileChange": brainwire.KindEdit,
+	"webSearch": brainwire.KindFetch, "imageView": brainwire.KindRead}
+
+// ownKind is what a run of the item type `t` does as the wire names it.
+func ownKind(t string) string {
+	if kind, ok := ownKinds[t]; ok {
+		return kind
+	}
+	return brainwire.KindOther
 }
 
 // mediaTypes are the images Codex takes as input (by data URL); it takes no

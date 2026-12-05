@@ -218,9 +218,10 @@ defmodule Arca.Cache.Keys do
 
   @doc """
   One thing known of the program in an athanor's row at one epoch: what
-  its driver last read of the account (`:account`), or last listed
-  (`:listing`). `Opus.Brain` is the one writer. The row's next epoch is
-  another program's definition, of which nothing is known.
+  its driver last read of the account (`:account`), last listed
+  (`:listing`), or last read of the program's version (`:version`).
+  `Opus.Brain` is the one writer. The row's next epoch is another
+  program's definition, of which nothing is known.
   """
   def brain_known(
         %Prima.Actor{instance: %Prima.Instance{id: id}, athanor_id: athanor_id},
@@ -228,11 +229,26 @@ defmodule Arca.Cache.Keys do
         epoch,
         what
       )
-      when is_binary(athanor_id) and athanor_id != "" and what in [:account, :listing],
+      when is_binary(athanor_id) and athanor_id != "" and what in [:account, :listing, :version],
       do: {id, {:brain_known, athanor_id, row_id, epoch, what}}
 
   def brain_known(%Prima.Actor{}, _row_id, _epoch, _what),
     do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.brain_known/4")
+
+  @doc """
+  Match spec shape for everything known of the program in an athanor's
+  row (`brain_known/4`), at every epoch: what a reset of its folder
+  forgets.
+  """
+  def match_brain_known(
+        %Prima.Actor{instance: %Prima.Instance{id: id}, athanor_id: athanor_id},
+        row_id
+      )
+      when is_binary(athanor_id) and athanor_id != "",
+      do: {id, {:brain_known, athanor_id, row_id, :_, :_}}
+
+  def match_brain_known(%Prima.Actor{}, _row_id),
+    do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.match_brain_known/2")
 
   @doc """
   An established caller memo — `Sanctum.Caller`'s short-TTL cache of one

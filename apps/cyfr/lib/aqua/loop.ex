@@ -3012,22 +3012,23 @@ defmodule Aqua.Loop do
   # turn waits on it or on a call (`Aqua.Harness.Program`): its own tools as they
   # start and end, and the native turn's end and the session's, after
   # either of which none of them runs.
-  defp native(%State{} = state, {:own, call, name, phase, detail}),
-    do: own_activity(state, call, name, phase, detail)
+  defp native(%State{} = state, {:own, call, name, kind, phase, detail}),
+    do: own_activity(state, call, name, kind, phase, detail)
 
   defp native(%State{} = state, :idle), do: settle_own(state)
   defp native(%State{} = state, :session_ended), do: settle_own(state)
 
   # A program brain's own tool, by the name its attendant gives, running
   # from its start to the end of the same run, its `call`: an entry of the
-  # same list, worded as a tool no step names, since none is kept of it
-  # (`Aqua.Harness.Program`), with what the harness said the run does and
-  # then what it changed. An end of no run still shown running is late,
-  # after the native turn that ran it ended, and shows nothing.
-  defp own_activity(%State{} = state, call, name, "start", detail) do
+  # same list, worded by the kind its driver read it as, since no step is
+  # kept of it (`Aqua.Harness.Program`, `Aqua.Steps.own_sentence/1`), with
+  # what the harness said the run does and then what it changed. An end of
+  # no run still shown running is late, after the native turn that ran it
+  # ended, and shows nothing.
+  defp own_activity(%State{} = state, call, name, kind, "start", detail) do
     entry = %{
       tool: name,
-      sentence: Aqua.Steps.sentence(nil, nil, nil),
+      sentence: Aqua.Steps.own_sentence(kind),
       status: :running,
       details: List.wrap(detail)
     }
@@ -3036,7 +3037,7 @@ defmodule Aqua.Loop do
     shown(state, state.activity ++ [entry])
   end
 
-  defp own_activity(%State{own: own} = state, call, _name, "end", detail)
+  defp own_activity(%State{own: own} = state, call, _name, _kind, "end", detail)
        when is_map_key(own, call) do
     {place, own} = Map.pop!(own, call)
 
@@ -3048,7 +3049,7 @@ defmodule Aqua.Loop do
     shown(%{state | own: own}, activity)
   end
 
-  defp own_activity(%State{} = state, _call, _name, "end", _detail), do: state
+  defp own_activity(%State{} = state, _call, _name, _kind, "end", _detail), do: state
 
   # The program brain's native turn or its session ended: none of its own
   # tools runs any more, and each still shown running is done.

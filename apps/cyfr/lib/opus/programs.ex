@@ -382,7 +382,9 @@ defmodule Opus.Programs do
   Reset (`:reset`) or retire (`:retire`) the kept home of `instance`'s
   athanor's program row `row_id`. Answers `:ok` once the box acknowledged it; a retire that could
   not be sent is answered with the reason and stays pending, sent again on
-  every tick until it lands.
+  every tick until it lands. A reset the box acknowledged also forgets
+  what is known of the row's program, its account, listing and version
+  at every epoch (`Opus.Brain.forget_known/3`).
 
   Whatever the box answered, the brain session kept on each thread the
   home reaches is forgotten, so its next message starts a new session
@@ -404,6 +406,8 @@ defmodule Opus.Programs do
         {:home, instance, athanor_id, row_id, op},
         Box.control_timeout_ms()
       )
+
+    if op == :reset and answer == :ok, do: Opus.Brain.forget_known(instance, athanor_id, row_id)
 
     case {answer, forget_sessions(instance, athanor_id, row_id)} do
       {:ok, {:error, _unanswered}} -> {:error, {:unavailable, "Threads"}}

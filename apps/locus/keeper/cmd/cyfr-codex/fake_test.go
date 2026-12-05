@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -71,6 +72,12 @@ const stderrCanary = "FAKE-STDERR-CANARY Codex writes this to its stderr"
 
 func fakeCodex() int {
 	args := os.Args[1:]
+	if len(args) > 0 && args[len(args)-1] == "--version" {
+		// It names its version as the program does, the one FAKE_VERSION
+		// names or the driver's floor.
+		fmt.Printf("codex-cli %s\n", cmp.Or(os.Getenv("FAKE_VERSION"), "0.167.0"))
+		return 0
+	}
 	if len(args) == 0 || args[len(args)-1] != appServer {
 		fmt.Fprintln(os.Stderr, "fake-codex: not started as app-server:", args)
 		return 2

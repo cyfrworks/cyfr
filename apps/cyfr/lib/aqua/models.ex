@@ -275,10 +275,12 @@ defmodule Aqua.Models do
   What the program a program brain names lists, read as the person at the
   Aqua page from the harness of the row of that name (`program/2`,
   `Opus.Brain.models/2`): `{:ok, %{models: [%{id, name, efforts}], access:
-  [%{id, name}], account: account}}`, the models its `model` may name, with
-  the efforts the `effort` option may take on each, the access choices its
-  `access` option may take, each named in the driver's words, and
-  `:signed_in` when this answer said so (else nil). A name with no row, or a row that does not
+  [%{id, name}], default: default, account: account}}`, the models its
+  `model` may name, with the efforts the `effort` option may take on each,
+  the access choices its `access` option may take, each named in the
+  driver's words, the model the program takes when a start names none
+  (nil when its driver named none), and `:signed_in` when this answer said
+  so (else nil). A name with no row, or a row that does not
   stand as a brain's, is `program/2`'s refusal, and one whose harness did
   not list them is the holder's (`{:signed_out, sentence}` only where the
   driver read it signed out, `{:refused, sentence}` among the others); a
@@ -292,7 +294,8 @@ defmodule Aqua.Models do
   @doc """
   What is known of the program `agent` names, at its row's epoch
   (`Opus.Brain.known/3`): whether it is signed in or out, only as its own
-  driver said it, and what it last listed. It never asks the program.
+  driver said it, what it last listed and the version its last start
+  named. It never asks the program.
   Nothing is known of a name whose row does not stand (`program/2`), or of
   an agent that names no program.
   """
@@ -300,11 +303,11 @@ defmodule Aqua.Models do
   def known_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case program(ctx, name) do
       {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.known(ctx, row_id, epoch)
-      {:error, _not_standing} -> %{account: nil, listing: nil}
+      {:error, _not_standing} -> %{account: nil, listing: nil, version: nil}
     end
   end
 
-  def known_program(%Context{}, _agent), do: %{account: nil, listing: nil}
+  def known_program(%Context{}, _agent), do: %{account: nil, listing: nil, version: nil}
 
   # One call of a brain through the catalog as the caller: `{:ok, result}`
   # with the result's JSON form when its run completed, else CYFR's error.

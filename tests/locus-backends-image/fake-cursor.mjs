@@ -42,6 +42,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
+// Its version, named as cursor-agent names it, which the driver reads before it
+// runs the program.
+if (process.argv.at(-1) === '--version') {
+  process.stdout.write('2026.11.22-e9042b2\n');
+  process.exit(0);
+}
+
 const home = process.env.HOME;
 const config = path.join(home, '.cursor');
 fs.mkdirSync(config, { recursive: true });

@@ -1800,8 +1800,7 @@ jobs:
       # second session of the same home whose socket is its own, a resume
       # that holds the session and one agy answers by loading, gone, forget
       # of one session alone, nothing of stderr, the folder, the tier or the
-      # sign-in on the wire, the program unchanged on a terminal, and
-      # cyfr-fetch in the image.
+      # sign-in on the wire, and the program unchanged on a terminal.
       - name: Antigravity's brain driver
         run: python3 tests/locus-backends-image/brain_antigravity.py cyfr-locus:backends
 

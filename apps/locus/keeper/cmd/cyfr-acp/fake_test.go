@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -81,8 +82,9 @@ import (
 // -32000; FAKE_NEW_FAIL answers session/new -32603 in words naming a
 // sign-in; FAKE_RESUME_OTHER answers a resume -32603 in other words;
 // FAKE_RESUME_MISSING answers a resume as of a missing session even where
-// it has one; FAKE_LOAD_OTHER answers a load -32603; FAKE_VERSION,
-// FAKE_NO_RESUME and FAKE_NO_LOAD change initialize's answer, and
+// it has one; FAKE_LOAD_OTHER answers a load -32603; FAKE_VERSION is the
+// version it names to `--version`; FAKE_NO_RESUME and FAKE_NO_LOAD change
+// initialize's answer, and
 // FAKE_NO_APPEND drops its systemPrompt place; FAKE_MODE is the session's
 // mode; FAKE_NO_LIST never lists; FAKE_STEER_FAIL answers a second prompt
 // -32603 at once, and FAKE_CONFIRM_LATE confirms a steer only after the
@@ -130,7 +132,25 @@ var fakeBigText = strings.Repeat("€", 1000)
 // fakeQuestion is a stand-in's question asked in its reply, with its choices.
 const fakeQuestion = "Which database should the export target?\n\n- [1] PostgreSQL\n- [2] SQLite"
 
+// fakeVersion names the stand-in's version as its program does, the
+// version FAKE_VERSION names or the one each was probed at.
+func fakeVersion() int {
+	version := os.Getenv("FAKE_VERSION")
+	switch {
+	case os.Getenv("FAKE_CURSOR") != "":
+		fmt.Println(cmp.Or(version, "2026.11.22-e9042b2"))
+	case os.Getenv("FAKE_OPENCODE") != "":
+		fmt.Println("opencode v" + cmp.Or(version, "2.4.1"))
+	default:
+		fmt.Println(cmp.Or(version, "1.5.16"))
+	}
+	return 0
+}
+
 func fakeACP() int {
+	if args := os.Args[1:]; len(args) > 0 && args[len(args)-1] == "--version" {
+		return fakeVersion()
+	}
 	if os.Getenv("FAKE_CURSOR") != "" {
 		return fakeCursor()
 	}
@@ -741,9 +761,6 @@ func fakeACP() int {
 				answer(m.ID, "ready")
 			case m.Method == "initialize" && oc:
 				version := "2.4.1"
-				if v := os.Getenv("FAKE_VERSION"); v != "" {
-					version = v
-				}
 				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true,
 					"mcpCapabilities":     map[string]any{"http": true, "sse": false},
 					"promptCapabilities":  map[string]any{"embeddedContext": true, "image": true},
@@ -753,9 +770,6 @@ func fakeACP() int {
 					"agentInfo":   map[string]any{"name": "OpenCode", "version": version}})
 			case m.Method == "initialize":
 				version := "1.5.16"
-				if v := os.Getenv("FAKE_VERSION"); v != "" {
-					version = v
-				}
 				sessionCaps := map[string]any{"close": map[string]any{}, "load": map[string]any{}, "list": map[string]any{}}
 				if os.Getenv("FAKE_NO_RESUME") == "" {
 					sessionCaps["resume"] = map[string]any{}

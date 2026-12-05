@@ -100,10 +100,7 @@ defmodule Aqua do
   defdelegate program_listing(ctx, agent), to: Models
 
   @doc "What is known of an agent's program, never asking it. See `Aqua.Models.known_program/2`."
-  @spec known_program(Context.t(), map()) :: %{
-          account: :signed_in | :signed_out | nil,
-          listing: map() | nil
-        }
+  @spec known_program(Context.t(), map()) :: Opus.Brain.known()
   defdelegate known_program(ctx, agent), to: Models
 
   @doc """

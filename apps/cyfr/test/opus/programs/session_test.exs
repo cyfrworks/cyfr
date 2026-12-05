@@ -50,7 +50,7 @@ defmodule Opus.Programs.SessionTest do
 
   # A row whose driver loads the athanor's packs (Claude Code's), held by
   # the test process: its grant and the program its sync defined.
-  defp held(ctx, command \\ "cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323") do
+  defp held(ctx, command \\ "cyfr-claude-code claude") do
     {:ok, row} =
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,

@@ -42,7 +42,8 @@ defmodule Opus.BrainTest do
       %{id: "opus", name: "Opus", efforts: ["low", "high"]},
       %{id: "haiku", name: "Haiku", efforts: []}
     ],
-    access: [%{id: "default", name: "Default mode"}]
+    access: [%{id: "default", name: "Default mode"}],
+    default: nil
   }
 
   setup tags do
@@ -99,7 +100,7 @@ defmodule Opus.BrainTest do
         home: "kept",
         config_json:
           Jason.encode!(%{
-            "command" => "cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323",
+            "command" => "cyfr-claude-code claude",
             "env" => %{}
           })
       })
@@ -549,6 +550,25 @@ defmodule Opus.BrainTest do
       assert {"boot-one", [{seq, %{"t" => "refused"}}]} = batch(brain)
       :ok = Brain.read_on(brain, "boot-one", seq)
       assert known.() == :signed_out
+    end
+
+    test "a start's version is known, and a start that names none leaves it",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      version = fn -> Brain.known(ctx, row.id, row.epoch).version end
+      assert version.() == nil
+
+      for {says, known} <- [
+            {%{"version" => "2.1.323"}, "2.1.323"},
+            {%{}, "2.1.323"},
+            {%{"version" => "2.1.337"}, "2.1.337"}
+          ] do
+        brain = opened!(fake, row, binding)
+        assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
+        assert %{"t" => "start"} = sent()
+        harness_started!(fake, row, brain, "boot-one", says)
+        assert version.() == known, inspect(says)
+        :ok = Brain.close(brain)
+      end
     end
 
     for before <- [nil, :signed_out, :signed_in] do
@@ -1793,8 +1813,7 @@ defmodule Opus.BrainTest do
       {1, _} =
         Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^codex.id),
           set: [
-            config_json:
-              Jason.encode!(%{"command" => "cyfr-codex npx -y @openai/codex", "env" => %{}})
+            config_json: Jason.encode!(%{"command" => "cyfr-codex codex", "env" => %{}})
           ]
         )
 
@@ -2104,13 +2123,43 @@ defmodule Opus.BrainTest do
       assert running_sessions(fake, row) == []
       # What it listed is known, and an answer that names no account says
       # nothing of it.
-      assert Brain.known(ctx, row.id, row.epoch) == %{account: nil, listing: @listing}
+      assert Brain.known(ctx, row.id, row.epoch) == %{
+               account: nil,
+               listing: @listing,
+               version: nil
+             }
 
       task = Task.async(fn -> Brain.models(ctx, row.id) end)
       %{"id" => id} = once_driver!(fake, row)
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => "not listed"})
       assert Task.await(task, 10_000) == {:error, {:refused, "not listed"}}
-      assert Brain.known(ctx, row.id, row.epoch) == %{account: nil, listing: @listing}
+
+      assert Brain.known(ctx, row.id, row.epoch) == %{
+               account: nil,
+               listing: @listing,
+               version: nil
+             }
+    end
+
+    test "a listing names the model the program takes by default, and is known with it",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"id" => id} = once_driver!(fake, row)
+
+      say(fake, row, %{
+        "t" => "models",
+        "id" => id,
+        "models" => [
+          %{"id" => "opus", "name" => "Opus", "efforts" => ["low", "high"]},
+          %{"id" => "haiku", "name" => "Haiku", "efforts" => []}
+        ],
+        "access" => [%{"id" => "default", "name" => "Default mode"}],
+        "default" => "opus"
+      })
+
+      listing = %{@listing | default: "opus"}
+      assert Task.await(task, 10_000) == {:ok, Map.put(listing, :account, nil)}
+      assert Brain.known(ctx, row.id, row.epoch).listing == listing
     end
 
     test "a listing's account alone says signed out and signed in, for that row at that epoch",
@@ -2136,22 +2185,41 @@ defmodule Opus.BrainTest do
       assert ask.(Map.put(refused, "account", "signed_out")) ==
                {:error, {:signed_out, "Sign it in."}}
 
-      assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_out, listing: nil}
+      assert Brain.known(ctx, row.id, row.epoch) == %{
+               account: :signed_out,
+               listing: nil,
+               version: nil
+             }
 
       # A refusal and a listing that name no account clear nothing.
       assert ask.(refused) == {:error, {:refused, "Sign it in."}}
-      assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_out, listing: nil}
+
+      assert Brain.known(ctx, row.id, row.epoch) == %{
+               account: :signed_out,
+               listing: nil,
+               version: nil
+             }
+
       assert ask.(listed) == {:ok, Map.put(@listing, :account, nil)}
-      assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_out, listing: @listing}
+
+      assert Brain.known(ctx, row.id, row.epoch) == %{
+               account: :signed_out,
+               listing: @listing,
+               version: nil
+             }
 
       assert ask.(Map.put(listed, "account", "signed_in")) ==
                {:ok, Map.put(@listing, :account, :signed_in)}
 
-      assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_in, listing: @listing}
+      assert Brain.known(ctx, row.id, row.epoch) == %{
+               account: :signed_in,
+               listing: @listing,
+               version: nil
+             }
 
       # It is the athanor's, the row's and that epoch's, and nobody else's.
       {other, _user} = person!("brain-knows-nothing")
-      nothing = %{account: nil, listing: nil}
+      nothing = %{account: nil, listing: nil, version: nil}
       assert Brain.known(other, row.id, row.epoch) == nothing
       assert Brain.known(ctx, row.id, row.epoch + 1) == nothing
       assert Brain.known(ctx, "mcp_another", row.epoch) == nothing
@@ -2162,7 +2230,12 @@ defmodule Opus.BrainTest do
       day = :timer.hours(24)
       assert (until - System.monotonic_time(:millisecond)) in (day - 60_000)..day
       :ok = Arca.Cache.invalidate(key)
-      assert Brain.known(ctx, row.id, row.epoch) == %{account: nil, listing: @listing}
+
+      assert Brain.known(ctx, row.id, row.epoch) == %{
+               account: nil,
+               listing: @listing,
+               version: nil
+             }
     end
 
     test "a discovery whose caller dies ends, its session closed, its owner and claim given back",

@@ -306,7 +306,7 @@ defmodule Arca.McpServerStorageTest do
            "is refused with nothing written",
          %{actor: actor} do
       config = fn command -> Jason.encode!(%{"command" => command, "env" => %{}}) end
-      claude = "cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323"
+      claude = "cyfr-claude-code claude"
 
       program = fn name, home, command ->
         {:ok, row} =
@@ -326,7 +326,7 @@ defmodule Arca.McpServerStorageTest do
       kept = program.("kept", "kept", claude)
 
       for {why, updates} <- [
-            {"another driver", %{config_json: config.("cyfr-codex npx -y @openai/codex")}},
+            {"another driver", %{config_json: config.("cyfr-codex codex")}},
             {"no driver", %{config_json: config.("npx -y @anthropic-ai/claude-code@2.1.323")}},
             {"no command", %{config_json: "{}"}},
             {"another transport",
@@ -359,7 +359,7 @@ defmodule Arca.McpServerStorageTest do
                McpServerStorage.update(actor, "bare", %{config_json: config.(claude)})
 
       _scratch = program.("scratch", "scratch", claude)
-      codex = config.("cyfr-codex npx -y @openai/codex")
+      codex = config.("cyfr-codex codex")
       assert {:ok, %{epoch: 2}} = McpServerStorage.update(actor, "scratch", %{config_json: codex})
     end
   end

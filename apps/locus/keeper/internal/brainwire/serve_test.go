@@ -83,7 +83,7 @@ func TestADriverWithNoHarnessEndsUnrunnable(t *testing.T) {
 	}
 	stdin, stdout := os.Stdin, os.Stdout
 	os.Stdin, os.Stdout = inR, outW
-	status := Main("cyfr-test", nil, nil)
+	status := Main("cyfr-test", Program{}, nil, nil)
 	os.Stdin, os.Stdout = stdin, stdout
 	_ = outW.Close()
 	_ = inW.Close()
