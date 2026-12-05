@@ -529,6 +529,25 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp read_cards(socket), do: socket
 
+  # The thread's events and the announcements already in the mailbox,
+  # heard in the order they came. A write is announced at its commit and
+  # its row told by its writer after, so the post an announcement follows
+  # lands before the cards are read again, and a card written after it
+  # stands below it. The announcements among them are answered by the one
+  # read that follows.
+  defp heard(socket) do
+    receive do
+      %Cyfr.Bus.Cards{} ->
+        heard(socket)
+
+      %ThreadEvent{} = event ->
+        {:noreply, socket} = handle_info(event, socket)
+        heard(socket)
+    after
+      0 -> socket
+    end
+  end
+
   # The cards read again, and each card, group or line whose drawing moved
   # drawn again: a new one after the rows drawn, one gone taken away.
   # Called as a drawn row lands, as a turn ends and after the person's own
@@ -1311,25 +1330,6 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
-
-  # The thread's events and the announcements already in the mailbox,
-  # heard in the order they came. A write is announced at its commit and
-  # its row told by its writer after, so the post an announcement follows
-  # lands before the cards are read again, and a card written after it
-  # stands below it. The announcements among them are answered by the one
-  # read that follows.
-  defp heard(socket) do
-    receive do
-      %Cyfr.Bus.Cards{} ->
-        heard(socket)
-
-      %ThreadEvent{} = event ->
-        {:noreply, socket} = handle_info(event, socket)
-        heard(socket)
-    after
-      0 -> socket
-    end
-  end
 
   # The thread shown, archived or taken out of the archive by new work as
   # the person's list announces it: read again.
