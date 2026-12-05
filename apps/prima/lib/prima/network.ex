@@ -51,7 +51,7 @@ defmodule Prima.Network do
   A URL carrying credentials (any userinfo, even `:` alone) is refused:
   the HTTP client sends a URL's userinfo as Basic authorization, so a
   credential in a URL is a credential on the wire. The sentence names
-  none of it.
+  none of it. A URL whose port is past 65535 is refused: it names no port.
   """
   @spec parse_url(String.t()) :: {:ok, URI.t()} | {:error, :invalid_url, String.t()}
   def parse_url(url) when is_binary(url) do
@@ -59,6 +59,7 @@ defmodule Prima.Network do
 
     with :ok <- check_scheme(uri.scheme),
          :ok <- check_host(uri.host),
+         :ok <- check_port(uri.port),
          :ok <- check_userinfo(uri.userinfo),
          do: {:ok, uri}
   rescue
@@ -136,6 +137,14 @@ defmodule Prima.Network do
   defp check_host(nil), do: {:error, :invalid_url, "missing hostname"}
   defp check_host(""), do: {:error, :invalid_url, "missing hostname"}
   defp check_host(_), do: :ok
+
+  # A port is an integer in 0..65535; anything else names no port to
+  # connect to, and the URL is refused. The bound is Prima's own: Elixir
+  # 1.20.5's URI.parse/1 answers none for a port past it (or of more than
+  # six digits once its leading zeros are dropped), and an older reader
+  # answers the number, so the verdict is the same under either.
+  defp check_port(port) when is_integer(port) and port in 0..65_535, do: :ok
+  defp check_port(_), do: {:error, :invalid_url, "invalid port"}
 
   defp check_userinfo(nil), do: :ok
   defp check_userinfo(_), do: {:error, :invalid_url, "URL credentials are refused"}

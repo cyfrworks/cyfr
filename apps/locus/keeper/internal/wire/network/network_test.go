@@ -257,10 +257,12 @@ func TestTheMethodsAreTheRelaysAndADestinations(t *testing.T) {
 	}
 }
 
-// ParseURI reads an empty authority, and a scheme's default port, as
-// URI.parse/1 does (Elixir 1.20.4's answers, written here): an empty
-// authority's host is empty, an authority of userinfo alone has none, and
-// a known scheme's port is its default where the text names none.
+// ParseURI reads an empty authority, a scheme's default port and a port
+// past its bound as URI.parse/1 does (Elixir 1.20.5's answers, written
+// here): an empty authority's host is empty, an authority of userinfo
+// alone has none, a known scheme's port is its default where the text
+// names none, and a port of more than six digits once its leading zeros
+// are dropped, or past 65535, is none, with no default in its place.
 func TestParseURIReadsAnEmptyAuthorityAndADefaultPortAsURIParseDoes(t *testing.T) {
 	text := func(s string) *string { return &s }
 	for _, c := range []struct {
@@ -276,6 +278,13 @@ func TestParseURIReadsAnEmptyAuthorityAndADefaultPortAsURIParseDoes(t *testing.T
 		{"foo://x", text("x"), nil, ""},
 		{"ws://x", text("x"), text("80"), ""},
 		{"https://x:12ab", text("x"), text("12"), ""},
+		{"https://x:65535", text("x"), text("65535"), ""},
+		{"https://x:0000000000065535", text("x"), text("65535"), ""},
+		{"https://x:000", text("x"), text("0"), ""},
+		{"https://x:65536", text("x"), nil, ""},
+		{"https://x:99999", text("x"), nil, ""},
+		{"http://x:1234567/p", text("x"), nil, "/p"},
+		{"foo://x:99999", text("x"), nil, ""},
 	} {
 		u := ParseURI(c.in)
 		if !same(u.Host, c.host) || !same(u.Port, c.port) || u.Path != c.path {
