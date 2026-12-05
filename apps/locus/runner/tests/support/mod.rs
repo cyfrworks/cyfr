@@ -535,9 +535,13 @@ impl Service {
         std::fs::create_dir_all(&dir).expect("a test folder");
         let socket = dir.join("relay.sock");
         let listener = UnixListener::bind(&socket).expect("the relay socket");
-        let runner = env!("CARGO_BIN_EXE_cyfr-runner");
+        // The binary `CYFR_TEST_RUNNER_BINARY` names when it names one, as
+        // `tests/libc_imports.rs` reads it: test.yml's runner job runs the
+        // memory tests on the release binary too, the build that ships.
+        let runner = std::env::var_os("CYFR_TEST_RUNNER_BINARY")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_cyfr-runner").into());
         // Held, the runner runs under `taskset` on the processors named.
-        let program = |program: &str| match held {
+        let program = |program: &std::ffi::OsStr| match held {
             Some(cpus) => {
                 let mut command = Command::new("taskset");
                 command.arg("-c").arg(allowed_cpus(cpus)).arg(program);
@@ -547,17 +551,17 @@ impl Service {
         };
         let (mut command, ours) = match control {
             Control::Stdio => {
-                let mut command = program(runner);
+                let mut command = program(&runner);
                 command.stdin(Stdio::piped()).stdout(Stdio::piped());
                 (command, None)
             }
             Control::Descriptor3 => {
                 let (ours, theirs) = UnixStream::pair().expect("a socket pair");
-                let mut command = program("/bin/sh");
+                let mut command = program("/bin/sh".as_ref());
                 command
                     .arg("-c")
                     .arg(r#"exec "$0" 3<&0 0</dev/null"#)
-                    .arg(runner)
+                    .arg(&runner)
                     .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
                     .stdout(Stdio::null());
                 (command, Some(ours))
@@ -1423,11 +1427,48 @@ pub fn resident_kib(pid: u32) -> u64 {
 
 /// How many times each needle is in the writable memory of process `pid`
 /// (its heap, stacks and anonymous maps, its own binary's data included).
+///
+/// A page the kernel refuses to read is stepped over and the rest of its
+/// region read: a thread's stack may hold its guard page inside its own
+/// writable mapping (glibc 2.42 and later), and adjacent stacks share one
+/// mapping, so a region read only up to its first refusal would leave whole
+/// stacks unread. Only a single page may be refused, a guard; a longer run
+/// fails the scan, naming its region. A region the process unmapped since
+/// its maps were read (a thread's ending) is refused whole and is gone from
+/// its maps: it is left, counted apart. The counts go to standard error
+/// uncaptured, with glibc's version.
+///
+/// The scan holds itself to the stacks: the page of each of the process's
+/// threads' stack pointers, as a thread waiting in a call shows it, must be
+/// among the pages it read (a thread that ended meanwhile aside), and at
+/// least one thread must show one.
 pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
-    use std::io::{Seek as _, SeekFrom};
+    use std::os::unix::fs::FileExt as _;
+    // SAFETY: sysconf reads a constant of the system.
+    let page =
+        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("the page size");
+    // A waiting thread's `syscall` line ends with its stack pointer and its
+    // program counter; a running thread's reads `running`.
+    let mut stacks: Vec<(u64, bool)> = std::fs::read_dir(format!("/proc/{pid}/task"))
+        .expect("the threads")
+        .filter_map(|task| {
+            let line = std::fs::read_to_string(task.ok()?.path().join("syscall")).ok()?;
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let sp = fields.len().checked_sub(2).and_then(|at| fields.get(at))?;
+            Some((u64::from_str_radix(sp.strip_prefix("0x")?, 16).ok()?, false))
+        })
+        .collect();
     let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).expect("the maps");
-    let mut memory = std::fs::File::open(format!("/proc/{pid}/mem")).expect("the memory");
+    let memory = std::fs::File::open(format!("/proc/{pid}/mem")).expect("the memory");
     let mut found = vec![0; needles.len()];
+    // One pass over each region for every needle: a needle is compared
+    // only where the region's next two bytes are its first two.
+    let mut by_head = vec![Vec::new(); 1 << 16];
+    for (index, needle) in needles.iter().enumerate() {
+        assert!(needle.len() >= 2, "a needle of two bytes or more");
+        by_head[usize::from(u16::from_le_bytes([needle[0], needle[1]]))].push(index);
+    }
+    let (mut regions, mut guards, mut gone) = (0, 0, 0);
     for line in maps.lines() {
         let mut parts = line.split_whitespace();
         let (Some(range), Some(perms)) = (parts.next(), parts.next()) else {
@@ -1440,23 +1481,128 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
         let start = u64::from_str_radix(start, 16).expect("hex");
         let end = u64::from_str_radix(end, 16).expect("hex");
         let mut region = vec![0u8; usize::try_from(end - start).expect("a size")];
-        if memory.seek(SeekFrom::Start(start)).is_err() {
-            continue;
-        }
-        let mut read = 0;
+        let (mut read, mut refused) = (0, 0);
+        let (mut spans, mut ended) = (Vec::new(), false);
         while read < region.len() {
-            match memory.read(&mut region[read..]) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => read += n,
+            let at = start + u64::try_from(read).expect("an offset");
+            match memory.read_at(&mut region[read..], at) {
+                Ok(n) if n > 0 => {
+                    spans.push(read..read + n);
+                    read += n;
+                    refused = 0;
+                }
+                // The page at `read` cannot be read: it stays zeroes.
+                _ => {
+                    let maps =
+                        std::fs::read_to_string(format!("/proc/{pid}/maps")).expect("the maps");
+                    if !maps.lines().any(|now| now.starts_with(range)) {
+                        gone += 1;
+                        ended = true;
+                        break;
+                    }
+                    refused += 1;
+                    assert!(
+                        refused == 1,
+                        "the scan could not read {refused} pages at {at:#x} of {line}"
+                    );
+                    guards += 1;
+                    read = (read + page).min(region.len());
+                }
             }
         }
-        region.truncate(read);
-        for (count, needle) in found.iter_mut().zip(needles) {
-            *count += region
-                .windows(needle.len())
-                .filter(|window| window == needle)
-                .count();
+        regions += 1;
+        // A stack whose thread ended since its line was read is left.
+        stacks.retain_mut(|(sp, seen)| {
+            if (start..end).contains(sp) {
+                let at = usize::try_from(*sp - start).expect("an offset");
+                *seen = spans.iter().any(|span| span.contains(&at));
+                return !ended;
+            }
+            true
+        });
+        for (at, head) in region.windows(2).enumerate() {
+            for &index in &by_head[usize::from(u16::from_le_bytes([head[0], head[1]]))] {
+                if region[at..].starts_with(needles[index]) {
+                    found[index] += 1;
+                }
+            }
         }
     }
+    // SAFETY: glibc's version, a static string it owns.
+    let glibc = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+    let _ = writeln!(
+        std::io::stderr(),
+        "scan of {pid}: {regions} regions read, {guards} guard pages stepped over, {gone} regions \
+         unmapped meanwhile (glibc {})",
+        glibc.to_string_lossy()
+    );
+    assert!(
+        !stacks.is_empty() && stacks.iter().all(|(_, seen)| *seen),
+        "the scan read each waiting thread's stack: {stacks:x?}"
+    );
     found
+}
+
+/// The AES-256 key schedule of `key` as the cipher holds it: its 15
+/// encryption round keys, then the 13 decryption round keys between the
+/// first and the last (InvMixColumns of each). Two consecutive round keys
+/// give the key back, so a scan for a key looks for each.
+pub fn round_keys(key: &[u8; 32]) -> Vec<[u8; 16]> {
+    // GF(2^8)'s product, AES's polynomial.
+    let mul = |mut a: u8, mut b: u8| {
+        let mut product = 0;
+        while b != 0 {
+            if b & 1 != 0 {
+                product ^= a;
+            }
+            a = (a << 1) ^ if a & 0x80 != 0 { 0x1b } else { 0 };
+            b >>= 1;
+        }
+        product
+    };
+    // The S-box: each byte's inverse, then the affine map.
+    let sbox = |x: u8| {
+        let inverse = (1..=255).find(|&y| mul(x, y) == 1).unwrap_or(0);
+        inverse
+            ^ inverse.rotate_left(1)
+            ^ inverse.rotate_left(2)
+            ^ inverse.rotate_left(3)
+            ^ inverse.rotate_left(4)
+            ^ 0x63
+    };
+    let mut words: Vec<[u8; 4]> = key
+        .chunks(4)
+        .map(|word| word.try_into().expect("a word"))
+        .collect();
+    let mut rcon = 1;
+    for i in 8..60 {
+        let mut word = words[i - 1];
+        if i % 8 == 0 {
+            word = [
+                sbox(word[1]) ^ rcon,
+                sbox(word[2]),
+                sbox(word[3]),
+                sbox(word[0]),
+            ];
+            rcon = mul(rcon, 2);
+        } else if i % 8 == 4 {
+            word = word.map(sbox);
+        }
+        let back = words[i - 8];
+        words.push(std::array::from_fn(|j| back[j] ^ word[j]));
+    }
+    let encrypting: Vec<[u8; 16]> = words
+        .chunks(4)
+        .map(|round| std::array::from_fn(|j| round[j / 4][j % 4]))
+        .collect();
+    let inverse_mix = |round: &[u8; 16]| -> [u8; 16] {
+        std::array::from_fn(|j| {
+            let column = &round[j / 4 * 4..j / 4 * 4 + 4];
+            (0..4)
+                .map(|k| mul(column[k], [14, 11, 13, 9][(4 + k - j % 4) % 4]))
+                .fold(0, |sum, term| sum ^ term)
+        })
+    };
+    let decrypting = encrypting[1..14].iter().map(inverse_mix);
+    encrypting.iter().copied().chain(decrypting).collect()
 }
