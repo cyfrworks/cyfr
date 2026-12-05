@@ -1921,7 +1921,9 @@ defmodule PrismWeb.ShellLive do
   # whatever raised it: a canvas's request names the entry; a canvas shown
   # whose grant waits holds the reference pinned to the version it asks
   # for; an app opened holds its card's id, which is its reference.
-  defp offering?(%{grant_prompts: prompts}, entry) do
+  defp offering?(%{grant_prompts: prompts}, entry), do: offered?(prompts, entry)
+
+  defp offered?(prompts, entry) do
     Enum.any?(prompts, fn
       {_id, {{:entry, offered}, _none}} ->
         offered == entry
@@ -3473,13 +3475,25 @@ defmodule PrismWeb.ShellLive do
   # once, and answering the canvas's latest decision. While one is open
   # for the canvas and that tincture, deciding the canvas again asks
   # nothing more: that prompt stands, as the latest decision's. Confirmed,
-  # the canvas is decided again.
+  # the canvas is decided again. While a sheet something else raised (an
+  # app's request, an app's open) offers the same tincture's grant, none
+  # is asked: the canvas shows its refusal as a dismissal of its own sheet
+  # leaves it, and that sheet's confirmation decides it again
+  # (`decide_waiting/2`).
   defp ask_canvas_grant(socket, %{id: subject}, card) do
     pinned = Frames.version_ref(card)
+    prompts = socket.assigns.grant_prompts
+    others = Map.reject(prompts, &match?({_id, {{:activation, ^subject}, _pinned}}, &1))
 
-    case asking(socket.assigns.grant_prompts, subject, pinned) do
-      nil -> grant_prompt(socket, {:activation, subject}, pinned, pinned)
-      prompt_id -> {:ok, answering(socket, prompt_id, {:activation, subject})}
+    cond do
+      prompt_id = asking(prompts, subject, pinned) ->
+        {:ok, answering(socket, prompt_id, {:activation, subject})}
+
+      offered?(others, Frames.ref_of(card)) ->
+        :error
+
+      true ->
+        grant_prompt(socket, {:activation, subject}, pinned, pinned)
     end
   end
 
@@ -3641,6 +3655,41 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp prompt_outcome(socket, id, outcome) do
+    asked = granted_ref(Map.get(socket.assigns.grant_prompts, id))
+
+    socket
+    |> closed(id, outcome)
+    |> decide_waiting(outcome, asked)
+  end
+
+  # The versionless reference a grant prompt asks for, or nil for any
+  # other prompt.
+  defp granted_ref({{:entry, entry}, nil}), do: entry
+  defp granted_ref({{:activation, _subject}, pinned}), do: name_ref(pinned)
+  defp granted_ref({_key, tincture_id}) when is_binary(tincture_id), do: tincture_id
+  defp granted_ref(nil), do: nil
+
+  defp name_ref(pinned) do
+    {:ok, ref} = Prima.EntryRef.to_name_ref(pinned)
+    ref
+  end
+
+  # A grant confirmed on any sheet: the canvas shown that names its
+  # tincture and was refused for want of it is decided again, so no canvas
+  # stays refused for a grant the person holds.
+  defp decide_waiting(socket, :confirmed, ref) when is_binary(ref) do
+    with %{id: subject, tincture: tincture} <- visible_entry(socket.assigns),
+         %{} = card <- Frames.resolve(tincture, socket.assigns.canvases),
+         ^ref <- Frames.ref_of(card) do
+      socket |> forget_refusal(subject, :ungranted) |> place()
+    else
+      _another -> socket
+    end
+  end
+
+  defp decide_waiting(socket, _outcome, _ref), do: socket
+
+  defp closed(socket, id, outcome) do
     %{fallbacks: fallbacks, credential_prompts: credentials, grant_prompts: grants} =
       socket.assigns
 
@@ -4177,11 +4226,17 @@ defmodule PrismWeb.ShellLive do
   end
 
   # The athanor's tinctures changed, a version installed or removed: the
-  # listing is read again and each canvas decided again against it, as a
-  # layout publication decides it (`let_go_ungranted/1`), so a newer
-  # version of a canvas whose sheet is open replaces that sheet.
+  # listing is read again and each canvas placed again against it. A
+  # canvas's refusal for want of its grant is let go only when this change
+  # moved that canvas's own listed version (`let_go_moved/2`), so a newer
+  # version of a canvas whose sheet is open replaces that sheet, and a
+  # sheet the person dismissed is not asked again for another tincture's
+  # change.
   def handle_info(%Cyfr.Bus.Tinctures{kind: :changed}, socket) do
-    {:noreply, socket |> let_go_ungranted() |> load_tinctures()}
+    listed = listed_versions(socket)
+    socket = read_listing(socket)
+
+    {:noreply, socket |> let_go_moved(listed) |> follow_listing()}
   end
 
   def handle_info(%Cyfr.Bus.Tinctures{}, socket), do: {:noreply, socket}
@@ -4234,6 +4289,27 @@ defmodule PrismWeb.ShellLive do
     |> assign(:layout_changed, false)
     |> let_go_ungranted()
     |> read_threads()
+  end
+
+  # Each thread's canvas as the listing names it: the pinned reference of
+  # its listed version, or nil when it is not listed.
+  defp listed_versions(socket) do
+    for entry <- socket.assigns.arrangement || [], into: %{} do
+      card = Frames.resolve(entry.tincture, socket.assigns.canvases)
+      {entry.id, card && Frames.version_ref(card)}
+    end
+  end
+
+  # The refusal for want of its grant of each canvas whose listed version
+  # moved from `before` (`listed_versions/1`) let go, so the next placing
+  # decides that thread again; every other refusal stands.
+  defp let_go_moved(socket, before) do
+    now = listed_versions(socket)
+
+    for %{key: {:canvas, subject}} <- Frames.list(socket.assigns.frames),
+        Map.get(before, subject) != Map.get(now, subject),
+        reduce: socket,
+        do: (socket -> forget_refusal(socket, subject, :ungranted))
   end
 
   # Every canvas's refusal for want of its grant let go, so the next

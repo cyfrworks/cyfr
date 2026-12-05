@@ -1745,6 +1745,66 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert [{_prompt, _subject, "t:alice.garden:1.0.0"}] = asked(view)
       assert map_size(assigns(view).grant_prompts) == 1
     end
+
+    for answer <- [:confirm, :dismiss] do
+      @tag answer: answer
+      test "an app's sheet that asked first is the one sheet for a canvas then named waiting on the same grant: #{answer}",
+           %{
+             conn: conn,
+             ctx: ctx,
+             athanor: athanor,
+             person: person,
+             actor: actor,
+             user: user,
+             answer: answer
+           } do
+        app!(ctx, "notes")
+        canvas!(ctx, "board")
+        canvas!(ctx, "garden", publisher: "alice", granted: false, working: nil)
+        edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+        [thread] = workspaces!(athanor.id, ["Garden"], 1)
+        arranged!(person, thread.id, ["notes"])
+
+        view = shell!(conn)
+        show!(view, thread.id)
+        notes = app(view, thread.id, "notes")
+
+        canvas_verb!(view, notes.id, :request, %{
+          "operation" => "grant",
+          "args" => %{"ref" => "t:alice.garden"},
+          "call" => 42
+        })
+
+        settle!(view, fn -> map_size(assigns(view).grant_prompts) == 1 end)
+
+        named!(actor, user, thread.id, "t:alice.garden")
+        settle!(view, fn -> match?(%{state: :refused}, canvas(view, thread.id)) end)
+
+        assert [{_prompt, {{:entry, "t:alice.garden"}, nil}}] =
+                 Map.to_list(assigns(view).grant_prompts)
+
+        assert %{refusal: :ungranted} = canvas(view, thread.id)
+
+        case answer do
+          :confirm ->
+            confirm!(view)
+            settle!(view, fn -> match?(%{state: :live}, trial(view, thread.id)) end)
+
+            assert {:ok, _revision} =
+                     Compendium.tincture_grant_revision(person, "t:alice.garden:1.0.0")
+
+            assert canvas(view, thread.id) == nil
+            assert asked(view) == []
+
+          :dismiss ->
+            dismiss!(view)
+            _ = render(view)
+            assert %{state: :refused, refusal: :ungranted} = canvas(view, thread.id)
+            assert trial(view, thread.id) == nil
+            assert assigns(view).grant_prompts == %{}
+        end
+      end
+    end
   end
 
   describe "a shared canvas not granted or not started" do
@@ -1779,6 +1839,43 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       render_hook(view, "switch_canvas", %{"canvas" => garden})
       settle!(view, fn -> asked(view) != [] end)
       assert [{_again, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
+    end
+
+    test "a dismissed sheet stands through another tincture's install, update and removal, and is asked again for a newer version of its own canvas",
+         %{conn: conn, ctx: ctx, garden: garden} do
+      canvas!(ctx, "garden", publisher: "alice", working: nil, granted: false)
+      view = shell!(conn)
+      show!(view, garden)
+      settle!(view, fn -> asked(view) != [] end)
+      dismiss!(view)
+      assert %{state: :refused, refusal: :ungranted} = refused = canvas(view, garden)
+
+      listed = fn version ->
+        settle!(view, fn ->
+          Enum.any?(assigns(view).canvases, &(&1.name == "unrelated" and &1.version == version))
+        end)
+      end
+
+      pulled!(ctx, "bob", "unrelated", "1.0.0", %{})
+      listed.("1.0.0")
+      assert {asked(view), canvas(view, garden)} == {[], refused}
+
+      pulled!(ctx, "bob", "unrelated", "1.1.0", %{})
+      listed.("1.1.0")
+      assert {asked(view), canvas(view, garden)} == {[], refused}
+
+      assert {:ok, %{status: "deleted"}} =
+               Compendium.Providers.Entry.handle(ctx, %{
+                 "action" => "delete",
+                 "reference" => "t:bob.unrelated:1.1.0"
+               })
+
+      :ok = Compendium.ProjectionReconciler.await(ctx, "entries")
+      listed.("1.0.0")
+      assert {asked(view), canvas(view, garden)} == {[], refused}
+
+      pulled!(ctx, "alice", "garden", "1.0.1", %{"data" => ["runs.changes"]})
+      settle!(view, fn -> match?([{_, ^garden, "t:alice.garden:1.0.1"}], asked(view)) end)
     end
 
     test "a trial past its deadline before the handshake records nothing; with a working version it is trialled again when shown",
