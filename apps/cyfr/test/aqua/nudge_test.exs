@@ -684,7 +684,7 @@ defmodule Aqua.NudgeTest do
     script!([reply("It waits on you."), reply("Nothing waits on you now.")])
     decided = waiting!(ctx, "Decided wait", "needs_you")
     archived = waiting!(ctx, "Archived wait")
-    :ok = set!(decided, workspace_state: "done", workspace_outcome: "done")
+    :ok = dismissed!(ctx, decided)
     :ok = set!(archived, archived_at: DateTime.utc_now())
 
     assert tick(ctx) == %{}
@@ -697,12 +697,8 @@ defmodule Aqua.NudgeTest do
     assert named == kept.id
     await_status(ctx, post.turn_id, "completed")
 
-    :ok =
-      set!(kept,
-        workspace_state: "done",
-        workspace_outcome: "done",
-        archived_at: DateTime.utc_now()
-      )
+    :ok = dismissed!(ctx, kept)
+    :ok = set!(kept, archived_at: DateTime.utc_now())
 
     assert tick(ctx) == %{}
 
@@ -769,23 +765,74 @@ defmodule Aqua.NudgeTest do
 
   # A workspace thread of the athanor's reading `state` since `since`, its
   # wait begun past the quiet period unless named: `error` as its work last
-  # ended, or `needs_you` as a card of it that waits reads, its work done.
-  defp waiting!(ctx, title, state \\ "error", since \\ past()) do
-    id = Prima.UUID7.generate_id("thread")
-    outcome = if state == "needs_you", do: "done", else: state
+  # ended, or `needs_you` as a card Aqua put on its turn waits, the work
+  # reported done and the turn over.
+  defp waiting!(ctx, title, state \\ "error", since \\ past())
 
+  defp waiting!(ctx, title, "needs_you", since) do
+    thread = workspace!(ctx, title, "open")
+
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor(ctx), thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: title},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    {:ok, [_]} =
+      Arca.Cards.put(actor(ctx), turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Which account?", "asks" => "words"}]
+      })
+
+    {:ok, _} =
+      TurnStorage.report_workspace(actor(ctx), turn.id, "done", %{
+        fence: turn.fence,
+        summary: "Asked which account."
+      })
+
+    {:ok, current} = Tape.turn(ctx, turn.id)
+    {:ok, _} = Tape.finish(ctx, current, "completed")
+    :ok = set!(thread, waits_since: since)
+    {:ok, %{workspace_state: "needs_you"} = waiting} = Threads.get(actor(ctx), thread.id)
+    waiting
+  end
+
+  defp waiting!(ctx, title, state, since) do
+    thread = workspace!(ctx, title, state)
+    :ok = set!(thread, waits_since: since)
+    elem(Threads.get(actor(ctx), thread.id), 1)
+  end
+
+  defp workspace!(ctx, title, state) do
     Arca.Repo.insert!(%Thread{
-      id: id,
+      id: Prima.UUID7.generate_id("thread"),
       athanor_id: ctx.athanor_id,
       created_by: ctx.user_id,
       kind: "workspace",
       title: title,
       workspace_state: state,
-      workspace_outcome: outcome,
-      waits_since: since
+      workspace_outcome: if(state != "open", do: state)
     })
+  end
 
-    elem(Threads.get(actor(ctx), id), 1)
+  # The person's dismissal of each card of `thread` that waits on them:
+  # their act there, new work, which ends its wait on them.
+  defp dismissed!(ctx, thread) do
+    for %{kind: "card", card_id: nil, status: "pending"} = card <- rows(ctx, thread.id) do
+      {:ok, _} =
+        TurnStorage.accept_message(actor(ctx), thread.id, %{
+          message: %{
+            author: ctx.user_id,
+            sent_by: "person",
+            content: "Not now.",
+            client_id: "dismiss-#{card.id}"
+          },
+          card: %{"card" => card.id, "act" => "dismiss"}
+        })
+    end
+
+    {:ok, %{workspace_state: "open"}} = Threads.get(actor(ctx), thread.id)
+    :ok
   end
 
   defp set!(thread, fields) do

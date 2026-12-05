@@ -826,9 +826,10 @@ defmodule Arca.TurnStorage do
   @doc """
   Report the work of a running turn of a workspace thread as `outcome`
   (`done`) under the turn's fence, with its `workspace_report` record in the same
-  transaction, under the thread's row: the thread is `outcome` once
-  nothing else it accepted remains to run (the moduledoc's "Workspace
-  threads"). `attrs`:
+  transaction, under the thread's row: the thread's stored outcome is
+  `outcome`, which the person reads once nothing else it accepted remains
+  to run and no card of it waits; while one waits they read `needs_you`
+  (the moduledoc's "Workspace threads"). `attrs`:
   `:fence`, `:summary`, `:attachments` (`[%{"message_id",
   "stored_name"}]`, files of the thread's own posts). A turn whose fence
   moved is `{:error, :superseded}`, one that is over `{:error,

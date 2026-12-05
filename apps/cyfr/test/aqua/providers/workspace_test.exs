@@ -716,8 +716,10 @@ defmodule Aqua.Providers.WorkspaceTest do
       await_status(ctx, turn_id, "completed")
       assert thread(ctx, workspace.id).workspace_state == "needs_you"
 
-      assert [%{snapshot: %{"outcome" => "done", "turn_id" => ^turn_id}}] =
+      assert [%{snapshot: %{"outcome" => "done", "turn_id" => ^turn_id} = snapshot}] =
                records(ctx, "workspace_report")
+
+      assert snapshot["summary"] == "Asked which account the report goes to."
 
       # A post of the person's is new work, and the card still waits.
       post!(ctx, workspace, "the work account")

@@ -65,12 +65,39 @@ defmodule Aqua.ThreadListTest do
 
   defp ids(threads), do: Enum.map(threads, & &1.id)
 
+  # A card Aqua puts on a turn of `workspace`, which waits on the person,
+  # the work reported done and the turn over.
+  defp asks!(person, workspace) do
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(person.actor, workspace.id, %{
+        message: %{author: person.user.id, sent_by: "person", content: "Book the trip"},
+        turn: %{agent: "aqua", requested_by: person.user.id, origin: :interactive}
+      })
+
+    {:ok, [_]} =
+      Arca.Cards.put(person.actor, turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Which account?", "asks" => "words"}]
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.report_workspace(person.actor, turn.id, "done", %{
+        fence: turn.fence,
+        summary: "Asked which account."
+      })
+
+    {:ok, current} = Aqua.Tape.turn(person.ctx, turn.id)
+    {:ok, _} = Aqua.Tape.finish(person.ctx, current, "completed")
+    :ok
+  end
+
   test "lists the athanor's daily and workspace threads, archived ones marked, and the shared " <>
          "threads the person sits in, each a workspace thread's state",
        %{ada: ada, bob: bob} do
     {:ok, daily} = Arca.Test.Days.thread(ada.actor)
     [going] = workspaces!(ada.actor, ["Going"], 3, "open")
-    [waiting] = workspaces!(ada.actor, ["Waiting"], 4, "needs_you")
+    [waiting] = workspaces!(ada.actor, ["Waiting"], 4, "open")
+    :ok = asks!(ada, waiting)
     [shelved] = workspaces!(ada.actor, ["Shelved"], 5, "done", true)
     {:ok, child} = Threads.crew_thread(ada.actor, daily.id, "planner")
 

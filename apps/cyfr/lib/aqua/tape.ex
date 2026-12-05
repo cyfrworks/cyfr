@@ -904,9 +904,11 @@ defmodule Aqua.Tape do
   @doc """
   The person's stop of a workspace thread or a crew member's thread: its
   work ends in one transaction (`Arca.TurnStorage.stop_work/3`), a
-  workspace thread's in it and in its crew members' threads, which is
-  then `stopped`, a crew member's thread's with the requests its jobs
-  answer; each under the stamp its root's attempt stores. The runtime
+  workspace thread's in it and in its crew members' threads, a crew
+  member's thread's with the requests its jobs answer; each under the
+  stamp its root's attempt stores. A workspace thread's stored outcome is
+  then `stopped`; the person reads it `stopped`, or `needs_you` while a
+  card of it waits. The runtime
   still holding the cancelled turns, and then the descendants each turn's
   end settled, are the caller's to stop (`Aqua.Runner.stop_cancelled/2`,
   and the thread's own runner for the turns it holds). The thread's place
