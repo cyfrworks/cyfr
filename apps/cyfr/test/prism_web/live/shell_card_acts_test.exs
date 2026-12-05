@@ -726,6 +726,7 @@ defmodule PrismWeb.ShellCardActsTest do
       # What Aqua's turn reads of it: a line an act, under the canvas's
       # heading, as the crew's case reads two in the model's request.
       assert message.content == Aqua.Reader.canvas_sent(told)
+
       for title <- ["Ship it?", "Old note", "Words", "Cleared", "Held"],
           do: assert(message.content =~ "«#{title}»")
 

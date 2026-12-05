@@ -36,8 +36,12 @@ defmodule Arca.CardAnnouncementsTest do
       :telemetry.attach(
         handler,
         [:cyfr, :arca, :card, :changed],
-        fn _event, measurements, %{athanor_id: ^athanor_id} = metadata, _ ->
-          send(me, {ref, measurements, metadata})
+        fn
+          _event, measurements, %{athanor_id: ^athanor_id} = metadata, _ ->
+            send(me, {ref, measurements, metadata})
+
+          _event, _measurements, _metadata, _ ->
+            :ok
         end,
         nil
       )
@@ -296,7 +300,7 @@ defmodule Arca.CardAnnouncementsTest do
       day = day!(actor)
       flush(ref)
 
-      request = request!(actor, day, "planner", "plan it")
+      _request = request!(actor, day, "planner", "plan it")
       assert_told(ref, actor, day)
     end
 
@@ -337,7 +341,7 @@ defmodule Arca.CardAnnouncementsTest do
     test "stopped with its workspace thread: on it",
          %{actor: actor, ref: ref} do
       workspace = workspace!(actor)
-      request = request!(actor, workspace, "planner", "plan it")
+      _request = request!(actor, workspace, "planner", "plan it")
       flush(ref)
 
       {:ok, _} = TurnStorage.stop_work(actor, workspace.id, Map.put(@grant, :error, "stopped"))
@@ -366,7 +370,7 @@ defmodule Arca.CardAnnouncementsTest do
     [%{id: id}] = aqua!(actor, day, [%{"title" => "Report"}])
     flush(ref)
 
-    {:ok, %{message: post}} =
+    {:ok, %{message: _post}} =
       TurnStorage.accept_message(actor, day.id, %{
         message: %{author: "aqua", sent_by: "aqua", content: "a file", card_id: id}
       })
