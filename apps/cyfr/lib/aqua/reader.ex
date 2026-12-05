@@ -476,16 +476,37 @@ defmodule Aqua.Reader do
   defp untaken?(_row, _reading), do: false
 
   # A schedule's line, which its fire wrote for the person, names the
-  # schedule (`Aqua.ScheduleTurns`); any other line of the server's is its
-  # own (`Aqua.Nudge`).
+  # schedule (`Aqua.ScheduleTurns`); a canvas's message names the canvas
+  # (`Aqua.Crew`); any other line of the server's is its own
+  # (`Aqua.Nudge`).
   defp server_text(row) do
-    case Tape.payload(row)["schedule"] do
-      %{"id" => id, "name" => name} when is_binary(id) and is_binary(name) ->
+    case Tape.payload(row) do
+      %{"schedule" => %{"id" => id, "name" => name}} when is_binary(id) and is_binary(name) ->
         "[The schedule \"#{name}\" (#{id}) fired with its line]\n#{row.content}"
+
+      %{"card_send" => %{"acts" => [_ | _] = acts}} ->
+        canvas_sent(acts)
 
       _own ->
         "[A line from the server, not the person]\n" <> (row.content || "")
     end
+  end
+
+  @doc """
+  A canvas's message as Aqua reads it and as its row's text holds it:
+  an opening line that names each canvas that sent and says the person
+  did not type it, then one line an act in the order sent, in the one
+  wording of an act (`act/1`). `acts`: the message's
+  `payload["card_send"]["acts"]`, each with `"canvas"`, the pinned
+  reference of the canvas that sent it.
+  """
+  @spec canvas_sent([map()]) :: String.t()
+  def canvas_sent([_ | _] = acts) do
+    canvases = acts |> Enum.map(& &1["canvas"]) |> Enum.uniq()
+    which = if match?([_], canvases), do: "canvas", else: "canvases"
+
+    "[What the #{which} #{Enum.join(canvases, ", ")} sent from the person's screen; " <>
+      "the person did not type this]\n" <> Enum.map_join(acts, "\n", &act/1)
   end
 
   # A workspace thread's opening: the ask, attributed to the person who

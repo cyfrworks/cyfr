@@ -1650,6 +1650,15 @@ defmodule Cyfr.Boundaries do
           "that are posts, with the store's own projections, which read no row; the " <>
           "assistant owns every thread write."
     },
+    %{
+      from: "PrismWeb.ThreadPaneLive",
+      into: "Arca.Cards",
+      functions: [:read],
+      reason:
+        "the chat draws a thread's cards as they read now, every day's for a daily thread, " <>
+          "from the store's one read of them under the pane's actor, so it keeps no second " <>
+          "gathering or fold of a card's rows; the person's acts go through the gate."
+    },
     # --- the MCP surface's web adapters ---
     %{
       from: "Emissary.Web.ExecutionEventsController",

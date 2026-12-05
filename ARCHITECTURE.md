@@ -55,9 +55,9 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Prima: shared contracts
 
 - The actor and its CYFR (`Prima.Instance`), authority data, operation declarations, refusals and the provider, host and worker behaviours.
-- The wire shapes and signing domains more than one part implements, such as the HostAPI and the WorkerAPI; the keeper's protocol is the keeper's own.
+- The wire shapes and signing domains more than one part implements; the keeper's protocol is the keeper's own.
 - The pure network policy and the Locus role table (`Prima.LocusRoles`).
-- No persistence, no product policy and no process: its two process modules run under the applications that start them.
+- No persistence, no product policy and no process of its own.
 
 ### Arca: persistence
 
@@ -89,11 +89,11 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Aqua: the assistant
 
-- A person's daily, workspace and crew threads with the assistant, each driven by one runner, and notes (`Aqua.Notes`).
-- The crew: the soul and the members a person makes, each on a brain: a model reagent or a program Opus holds.
-- Every crew turn runs under one grant, Aqua's, so toward CYFR the crew is one caller. A model reagent's call runs under that brain's own grant; a program brain's turn starts its program by its row.
+- A person's daily, workspace and crew threads, each driven by one runner, their cards runs of their rows, and notes (`Aqua.Notes`).
+- The crew: the soul and a person's members, each on a brain: a model reagent or a program Opus holds.
+- Every crew turn runs under Aqua's grant, one caller toward CYFR; a model reagent's call under its own; a program brain's turn starts its program by its row.
 - Nothing leaves an athanor for a shared thread but what its person says aloud (`Aqua.Aloud`).
-- Opus never calls Aqua: a schedule's fire and a page's call reach it as events.
+- Opus never calls Aqua: a schedule's fire and a page's call reach it as events, a canvas's sends as one message a batch, delivered as openings are.
 
 ### Opus: execution
 
@@ -275,7 +275,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 Prism is one screen in two layers: tinctures in frames, and over them CYFR's own system layer.
 
 - **The system layer** alone presents consent, on Sanctum's preview, drawing every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, each reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks runs as the person once they approve its exact preview. A canvas's thread is its credential row's, never the frame's; there its card acts run unasked as the person, held to its granted acts and published cards, never through a control or request.
+- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, each reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks runs as the person once they approve its exact preview. A canvas's thread is its credential row's, never the frame's; there its card acts run unasked as the person, under their session's origin, held to its granted acts and published cards, never through a control or request, reaching Aqua in the server's voice.
 - **A public tincture** runs under its own profile, never a viewer's session.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation, whoever arranges the screen.
 

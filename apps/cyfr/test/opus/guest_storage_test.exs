@@ -36,7 +36,10 @@ defmodule Opus.GuestStorageTest do
     Arca.Cache.init()
 
     # The public-quota counters are keyed by athanor and scope; each test
-    # gets a fresh storage root under the same athanor id.
+    # gets a fresh storage root under the same athanor id. The counters a
+    # case sets are cleared when it ends too: the suite's other cases write
+    # under the same athanor, and a seeded ceiling would refuse their writes.
+    on_exit(fn -> Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:scope_usage)) end)
     Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:scope_usage))
 
     test_dir =

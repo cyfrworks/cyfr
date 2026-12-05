@@ -284,6 +284,11 @@ defmodule Cyfr.Test.StepBench do
       Arca.Cache.init()
       fun.()
     after
+      # The run's requests start a fill of the athanor in the background,
+      # which reads this seed and writes this storage through the run's
+      # checkout: it ends while all three still stand.
+      :ok = Cyfr.Test.Fill.ended!(self())
+
       for {key, value} <- previous do
         if value,
           do: Application.put_env(:arca, key, value),

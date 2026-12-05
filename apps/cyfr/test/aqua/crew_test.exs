@@ -3486,4 +3486,987 @@ defmodule Aqua.CrewTest do
     {:ok, activation} = Arca.ControlPlane.owner(Instances.a())
     activation
   end
+
+  describe "a canvas's message to Aqua" do
+    # A canvas's send is made where the shell's dispatcher makes it: the
+    # one operation under a context that carries the frame's thread and
+    # the canvas's reference. Each batch's rows are given their times by
+    # the test, but in the first case.
+    @canvas %{publisher: "alice", name: "board", version: "1.2.0"}
+    @canvas_ref "t:alice.board:1.2.0"
+
+    test "the consumer's own wake delivers: with its tick far off and no drain by the test, " <>
+           "one send's message lands once the quiet period it was started with has passed",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
+
+      start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 1},
+        id: :canvas_crew
+      )
+
+      today = today!(ctx)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+
+      wait_until(fn -> told(ctx, today) != [] end, 30_000, "the canvas's message")
+      assert [%{turn_id: turn_id} = message] = told(ctx, today)
+      assert [%{carried_by: carried}] = act_rows(ctx, today)
+      assert carried == message.id
+      assert receipts(ctx, today) == ["applied"]
+      await_status(ctx, turn_id, "completed")
+    end
+
+    test "due after five quiet seconds: one message lists both sends' acts oldest first, " <>
+           "names itself on their rows, receipts the record and opens Aqua's turn as the person",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+
+      [%{id: menu, key: menu_key}, %{id: asks, key: asks_key}] =
+        cards!(ctx, today, [
+          %{"title" => "Menu"},
+          %{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}
+        ])
+
+      question = question!(ctx, today, asks_key)
+
+      sent!(ctx, "daily", [
+        %{"card" => menu, "act" => "change", "set" => %{"title" => "Dinner menu"}}
+      ])
+
+      sent!(ctx, "daily", [
+        %{"card" => asks, "act" => "answer", "press" => Prima.Card.press(asks, question, 1)}
+      ])
+
+      :ok = aged!(ctx, today, 3)
+      assert {:ok, %{"pending" => 1}} = drain(ctx)
+      assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
+
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+
+      acts = [
+        %{
+          "card" => menu,
+          "key" => menu_key,
+          "title" => "Dinner menu",
+          "act" => "change",
+          "set" => %{"title" => "Dinner menu"},
+          "canvas" => @canvas_ref
+        },
+        %{
+          "card" => asks,
+          "key" => asks_key,
+          "title" => "Which?",
+          "act" => "answer",
+          "labels" => ["B"],
+          "canvas" => @canvas_ref
+        }
+      ]
+
+      assert Tape.payload(message)["card_send"] == %{"acts" => acts}
+      assert message.content == Aqua.Reader.canvas_sent(acts)
+      assert {message.author, message.sent_by} == {Prima.Author.system(), "person"}
+      assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [message.id, message.id]
+      assert {receipts(ctx, today), waiting(ctx, today)} == {["applied"], []}
+
+      assert {:ok, %{agent: "aqua", requested_by: requested_by, origin: "interactive"}} =
+               Tape.turn(ctx, message.turn_id)
+
+      assert requested_by == ctx.user_id
+      await_status(ctx, message.turn_id, "completed")
+      [chat] = ScriptedWorker.calls() |> Enum.filter(&(&1.input["function"] == @chat))
+      refute request_of(chat)["system"] =~ "Nobody is here to answer"
+      assert inspect(request_of(chat)["messages"]) =~ "Card #{asks_key} «Which?»: chose «B»"
+
+      assert drain(ctx) == {:ok, %{}}
+      assert Enum.map(told(ctx, today), & &1.id) == [message.id]
+    end
+
+    test "a workspace thread's batch opens Aqua's turn there; a thread whose work was done is " <>
+           "open again, and after a turn with no report the nudge takes it after its quiet period",
+         %{ctx: ctx, room: room} do
+      script!([
+        call("r1", "workspace", %{"action" => "report", "outcome" => "done", "summary" => "Done."}),
+        reply("Reported."),
+        reply("Told."),
+        reply("Noted."),
+        reply("Still at it.")
+      ])
+
+      workspace = workspace!(ctx, room)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      %{turn_id: opened} = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+      await_status(ctx, opened, "completed")
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert work_state(ctx, workspace.id) == "done"
+
+      [%{id: plan}] = cards!(ctx, workspace, [%{"title" => "Plan"}])
+      :ok = done!(ctx, workspace)
+      sent!(ctx, workspace.id, [%{"card" => plan, "act" => "dismiss"}])
+      :ok = aged!(ctx, workspace, 5)
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [%{turn_id: turn_id}] = told(ctx, workspace)
+      assert {:ok, %{thread_id: thread_id, agent: "aqua"}} = Tape.turn(ctx, turn_id)
+      assert thread_id == workspace.id
+      assert work_state(ctx, workspace.id) == "open"
+      await_status(ctx, turn_id, "completed")
+      assert work_state(ctx, workspace.id) == "open"
+
+      :ok = nudge_aged!(ctx, workspace)
+      _ticked = Aqua.Nudge.tick(Instances.a())
+      assert [_nudge] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "nudge"))
+
+      # The admission is as it was: no server's reminder in a workspace
+      # thread, and no person's post in a crew thread.
+      {:ok, schedule} =
+        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+
+      thread = %{id: workspace.id, kind: "workspace", parent_id: nil, agent: nil}
+
+      assert {:error, :not_addressable} =
+               Aqua.Runner.Admission.check(schedule, ctx.athanor_id, thread, "waits",
+                 server: true,
+                 sent_by: Prima.Author.system()
+               )
+
+      crew = %{id: "thr_crew", kind: "crew", parent_id: workspace.id, agent: "planner"}
+
+      assert {:error, :not_addressable} =
+               Aqua.Runner.Admission.check(ctx, ctx.athanor_id, crew, "hello", [])
+    end
+
+    test "a batch due while the person's own turn runs steers it", %{ctx: ctx} do
+      script!([{:hold, self()}, reply("Planned."), reply("Both.")])
+      today = today!(ctx)
+      :ok = Runner.subscribe(Instances.a(), today.id, ctx.athanor_id)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+      {:ok, %{turn_id: running}} = Runner.send_message(ctx, today.id, "plan dinner")
+      assert_receive {:scripted_probe, worker, _}, 60_000
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [%{turn_id: ^running}] = told(ctx, today)
+
+      send(worker, :continue)
+      await_status(ctx, running, "completed")
+    end
+
+    test "a batch due while a turn under the schedule origin runs waits as a turn of its own",
+         %{ctx: ctx} do
+      script!([{:hold, self()}, reply("Morning."), reply("Noted.")])
+      today = today!(ctx)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+
+      {:ok, schedule} =
+        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+
+      {:ok, %{turn_id: morning}} = Runner.send_message(schedule, today.id, "the morning line")
+      assert_receive {:scripted_probe, worker, _}, 60_000
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [%{turn_id: own}] = told(ctx, today)
+      refute own == morning
+      assert {:ok, %{status: "accepted", origin: "interactive"}} = Tape.turn(ctx, own)
+
+      send(worker, :continue)
+      await_status(ctx, own, "completed")
+    end
+
+    @tag :capture_log
+    test "a turn paused on an uncertain call is not acknowledged by a canvas's message, " <>
+           "which waits behind it",
+         %{ctx: ctx} do
+      start_supervised!(
+        {ScriptedWorker,
+         ref: [@model, "r:local.http"],
+         script: [
+           call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
+           {:crash, :before_response}
+         ]}
+      )
+
+      today = today!(ctx)
+      :ok = Runner.subscribe(Instances.a(), today.id, ctx.athanor_id)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+      {:ok, %{turn_id: paused}} = Runner.send_message(ctx, today.id, "fetch it")
+
+      assert_receive %ThreadEvent{
+                       kind: :turn_paused,
+                       data: %{turn_id: ^paused, reason: :uncertain}
+                     },
+                     60_000
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [%{turn_id: own}] = told(ctx, today)
+      refute own == paused
+
+      assert %{paused: true, paused_reason: :uncertain, turn_id: ^paused, queued: 1} =
+               Runner.state(Instances.a(), today.id, ctx.athanor_id)
+
+      assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, own)
+    end
+
+    test "a stop inside the wait: a consumer started after the send delivers at its first " <>
+           "drain past five seconds, and one started before them sets its wake",
+         %{ctx: ctx} do
+      script!([reply("Noted."), reply("Noted again.")])
+      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: plan}] =
+        cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Plan"}])
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 6)
+
+      first =
+        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1)}, id: :canvas_crew)
+
+      wait_until(fn -> length(told(ctx, today)) == 1 end, 30_000, "the first message")
+      [%{turn_id: turn_id}] = told(ctx, today)
+      await_status(ctx, turn_id, "completed")
+      :ok = stop_supervised(:canvas_crew)
+      refute Process.alive?(first)
+
+      sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 4)
+      start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1)}, id: :canvas_crew)
+      wait_until(fn -> length(told(ctx, today)) == 2 end, 30_000, "the second message")
+      assert Enum.map(act_rows(ctx, today), &is_binary(&1.carried_by)) == [true, true]
+    end
+
+    test "a canvas that never pauses: no message while each drain finds a row younger than " <>
+           "five seconds, one record throughout, each card its newest value; then one message",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+      [%{id: score, key: key}] = cards!(ctx, today, [%{"title" => "Score"}])
+
+      for n <- 1..3 do
+        sent!(ctx, "daily", [%{"card" => score, "act" => "change", "set" => %{"text" => "#{n}"}}])
+        assert {:ok, %{"pending" => 1}} = drain(ctx)
+        assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
+        assert %{card: %{fields: %{"text" => text}}} = card!(ctx, today, key)
+        assert text == "#{n}"
+      end
+
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+
+      assert Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["set"]) ==
+               [%{"text" => "1"}, %{"text" => "2"}, %{"text" => "3"}]
+    end
+
+    test "past a message's bound: a batch of two messages' worth is told whole in two posts " <>
+           "in order, each within the bound and receipted under its own record, a post of the " <>
+           "person's between them",
+         %{ctx: ctx} do
+      script!([reply("One."), reply("Yours."), reply("Two.")])
+      today = today!(ctx)
+
+      [%{id: long}, %{id: other}] =
+        cards!(ctx, today, [%{"title" => "Long"}, %{"title" => "Other"}])
+
+      first = String.duplicate("😀", 4096)
+      second = String.duplicate("🌙", 4096)
+
+      sent!(ctx, "daily", [%{"card" => long, "act" => "change", "set" => %{"text" => first}}])
+
+      sent!(ctx, "daily", [
+        %{"card" => long, "act" => "change", "set" => %{"text" => second}},
+        %{"card" => other, "act" => "dismiss"}
+      ])
+
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [one] = told(ctx, today)
+      await_status(ctx, one.turn_id, "completed")
+
+      {:ok, %{message_id: yours, turn_id: yours_turn}} =
+        Runner.send_message(ctx, today.id, "and the rest?")
+
+      await_status(ctx, yours_turn, "completed")
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [%{id: one_id}, two] = told(ctx, today)
+      assert one_id == one.id
+
+      assert Enum.map(Threads.messages(actor(ctx), today.id), & &1.id)
+             |> Enum.filter(&(&1 in [one.id, yours, two.id])) == [one.id, yours, two.id]
+
+      acts = fn message -> Tape.payload(message)["card_send"]["acts"] end
+      assert Enum.map(acts.(one), &{&1["card"], &1["set"]}) == [{long, %{"text" => first}}]
+
+      assert Enum.map(acts.(two), &{&1["card"], &1["act"], &1["set"]}) == [
+               {long, "change", %{"text" => second}},
+               {other, "dismiss", nil}
+             ]
+
+      for message <- [one, two], do: assert(byte_size(message.content) <= 32 * 1024)
+      assert receipts(ctx, today) == ["applied", "applied"]
+
+      assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [one.id, two.id, two.id]
+    end
+
+    test "past a message's bound, a consumer whose claim lapsed commits neither post",
+         %{ctx: ctx} do
+      today = today!(ctx)
+
+      [%{id: long}, %{id: other}] =
+        cards!(ctx, today, [%{"title" => "Long"}, %{"title" => "Other"}])
+
+      text = String.duplicate("😀", 4096)
+      sent!(ctx, "daily", [%{"card" => long, "act" => "change", "set" => %{"text" => text}}])
+      sent!(ctx, "daily", [%{"card" => other, "act" => "change", "set" => %{"text" => text}}])
+      :ok = aged!(ctx, today, 5)
+
+      [record] = waiting(ctx, today)
+
+      # The delivery's claim lapses once the drain has written it, before
+      # the first message's acceptance; the member's slot stays held.
+      Prima.Test.Env.put_app_env(:arca, :job_claims_pause, fn
+        :after_write -> if Process.put(:lapsed, true) == nil, do: claim_lapsed!(ctx)
+        _stage -> :ok
+      end)
+
+      assert drain(ctx) == {:stopped, :lapsed}
+      assert told(ctx, today) == []
+      assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [nil, nil]
+      assert waiting(ctx, today) == [record]
+    end
+
+    test "a :batch of nil or false is no batch: the line is the person's own post",
+         %{ctx: ctx} do
+      script!([reply("Noted."), reply("Noted again.")])
+      today = today!(ctx)
+
+      for value <- [nil, false] do
+        assert {:ok, %{message_id: id, turn_id: turn_id}} =
+                 Runner.send_message(ctx, today.id, "typed by me", batch: value)
+
+        assert {value, row(ctx, id).author, row(ctx, id).sent_by} ==
+                 {value, ctx.user_id, "person"}
+
+        await_status(ctx, turn_id, "completed")
+      end
+    end
+
+    test "a send that joins while a message is told, quiet when it lands, is delivered by the " <>
+           "consumer's own wake",
+         %{ctx: ctx} do
+      script!([reply("One."), reply("Two.")])
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: plan}] =
+        cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Plan"}])
+
+      held = held_runner!(today)
+      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
+
+      crew =
+        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 1},
+          id: :canvas_crew
+        )
+
+      # The drain its start queued has ended before the first send, so that
+      # send's own notice is the one drain it hears, and the joined send,
+      # finding the record waiting, sends none: only the consumer's wake
+      # after the landing can deliver what remains.
+      :sys.get_state(crew)
+
+      # The batch read and told; the runner holds the message while a
+      # send joins, quiet before the message lands.
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      assert_receive {:asked, ^held}, 30_000
+      sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 5)
+      send(held, :go_on)
+
+      wait_until(fn -> length(told(ctx, today)) == 2 end, 30_000, "the joined send's message")
+      acts = fn message -> Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["card"]) end
+      assert Enum.map(told(ctx, today), acts) == [[menu], [plan]]
+
+      for turn_id <- Enum.uniq(Enum.map(told(ctx, today), & &1.turn_id)),
+          do: await_status(ctx, turn_id, "completed")
+    end
+
+    test "two versions of a canvas in one batch: each act names the version that sent it",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: plan}] =
+        cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Plan"}])
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}], %{@canvas | version: "1.3.0"})
+      :ok = aged!(ctx, today, 5)
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+
+      assert Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["canvas"]) ==
+               [@canvas_ref, "t:alice.board:1.3.0"]
+
+      assert message.content =~ "#{@canvas_ref}, t:alice.board:1.3.0"
+    end
+
+    test "a thread archived after its send is refused its message and stays archived, its " <>
+           "cards reading the acts; a thread deleted then makes nothing",
+         %{ctx: ctx, room: room} do
+      script!([reply("Started.")])
+      workspace = workspace!(ctx, room)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      %{turn_id: opened} = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+      await_status(ctx, opened, "completed")
+      [%{id: plan, key: key}] = cards!(ctx, workspace, [%{"title" => "Plan"}])
+
+      sent!(ctx, workspace.id, [
+        %{"card" => plan, "act" => "change", "set" => %{"title" => "Plan B"}}
+      ])
+
+      :ok = done!(ctx, workspace)
+      {:ok, _} = Threads.archive(actor(ctx), workspace.id)
+      :ok = aged!(ctx, workspace, 5)
+      [record] = waiting(ctx, workspace)
+
+      assert {:ok, %{"refused" => 1}} = drain(ctx)
+      assert {told(ctx, workspace), receipt_of(ctx, record)} == {[], "refused"}
+      assert %DateTime{} = elem(Threads.get(actor(ctx), workspace.id), 1).archived_at
+      assert %{card: %{fields: %{"title" => "Plan B"}}} = card!(ctx, workspace, key)
+
+      today = today!(ctx)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      [deleted] = waiting(ctx, today)
+      {:ok, _} = Threads.delete(actor(ctx), today.id)
+
+      assert {:ok, %{"refused" => 1}} = drain(ctx)
+      assert receipt_of(ctx, deleted) == "refused"
+      assert {:error, :not_found} = Threads.get(actor(ctx), today.id)
+
+      assert [] ==
+               Arca.Repo.all(
+                 from(m in Arca.Schemas.Message,
+                   where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^today.id
+                 )
+               )
+    end
+
+    test "a refusal that races a reopening keeps its record pending, and the batch is " <>
+           "delivered with both sends' acts",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: plan}] =
+        cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Plan"}])
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      {:ok, _} = Threads.archive(actor(ctx), today.id)
+      :ok = aged!(ctx, today, 5)
+
+      # The thread's runner refuses the message as the archived thread
+      # does, and before the consumer writes its receipt the thread is
+      # opened again and the canvas sends once more.
+      stand_in = refusing_runner!(today, :thread_archived)
+      draining = Task.async(fn -> drain(ctx) end)
+      assert_receive {:asked, ^stand_in}, 30_000
+      reopen!(ctx, today)
+      sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
+      send(stand_in, :answer)
+
+      assert {:ok, %{"pending" => 1}} = Task.await(draining, 30_000)
+      assert {receipts(ctx, today), length(waiting(ctx, today))} == {[], 1}
+
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+      assert Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["card"]) == [menu, plan]
+    end
+
+    test "a batch whose thread's queue is full stays waiting, and a send meanwhile is in what lands",
+         %{ctx: ctx} do
+      script!([{:hold, self()} | List.duplicate(reply("Done."), 12)])
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: plan}] =
+        cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Plan"}])
+
+      # A turn under the schedule origin runs, and eight lines of the
+      # person's from the command line wait behind it: none is one a
+      # canvas's message would steer.
+      {:ok, schedule} =
+        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+
+      {:ok, cli} =
+        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "programmatic")
+
+      {:ok, %{turn_id: running}} = Runner.send_message(schedule, today.id, "line 0")
+      assert_receive {:scripted_probe, worker, _}, 60_000
+
+      for n <- 1..8,
+          do: {:ok, %{admitted: :turn}} = Runner.send_message(cli, today.id, "line #{n}")
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"pending" => 1}} = drain(ctx)
+      assert told(ctx, today) == []
+
+      sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
+      send(worker, :continue)
+      await_status(ctx, running, "completed")
+
+      wait_until(
+        fn -> Runner.state(Instances.a(), today.id, ctx.athanor_id).queued < 8 end,
+        60_000,
+        "the queue to move"
+      )
+
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+      assert Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["card"]) == [menu, plan]
+    end
+
+    test "two CYFRs: a wake delivers its own CYFR's batch alone; one set before its CYFR closed " <>
+           "and opened again delivers nothing, and the batch lands once by the wake the " <>
+           "reopening's drain sets",
+         %{ctx: ctx} do
+      a = Instances.a()
+      {description, folder} = Instances.description(:c)
+      on_exit(fn -> Instances.close!(description.id, folder) end)
+      {:ok, c} = Cyfr.Instances.open(description)
+      :ok = Arca.Test.SuiteBoot.seed!(c)
+      cctx = person!(c, ctx)
+
+      # One person, athanor and thread under the same ids in both CYFRs.
+      today = today!(ctx)
+      :ok = daily!(cctx, today)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+
+      [%{id: plan}, %{id: list}] =
+        cards!(cctx, today, [%{"title" => "Plan"}, %{"title" => "List"}])
+
+      # Its wakes an hour off, so the test fires each, in the order it
+      # chooses, as its timer would (`fire!/2`).
+      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
+
+      crew =
+        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 3600},
+          id: :canvas_crew
+        )
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      sent!(cctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
+      woken!(crew, {a, ctx.athanor_id})
+      woken!(crew, {c, cctx.athanor_id})
+
+      # Both batches quiet, C's wake fires: C's is delivered there, and
+      # A's thread of the same id holds no message and its batch waits.
+      :ok = aged!(ctx, today, 7200)
+      :ok = Arca.Instance.bind(c, fn -> aged!(cctx, today, 7200) end)
+      fire!(crew, {c, cctx.athanor_id})
+      wait_until(fn -> told(cctx, today) != [] end, 30_000, "C's canvas message")
+      assert [first] = told(cctx, today)
+      assert Enum.map(Tape.payload(first)["card_send"]["acts"], & &1["card"]) == [plan]
+      assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
+
+      # A send in C not yet quiet sets a wake under C's opening, and a drain
+      # after a second send replaces it (that send found the record waiting
+      # and woke nobody, so the test sends the wake any crew record's
+      # commit sends). The first wake's message, sent before it was
+      # cancelled and heard after its replacement was set, does nothing:
+      # one timer stands, the replacement.
+      sent!(cctx, "daily", [
+        %{"card" => list, "act" => "change", "set" => %{"title" => "Lists"}}
+      ])
+
+      in_c = {c, cctx.athanor_id}
+      woken!(crew, in_c)
+      replaced = :sys.get_state(crew).wakes[in_c]
+      sent!(cctx, "daily", [%{"card" => list, "act" => "dismiss"}])
+      :ok = crew_woken!(cctx)
+
+      wait_until(
+        fn -> :sys.get_state(crew).wakes[in_c] != replaced end,
+        30_000,
+        "the replacing wake"
+      )
+
+      replacing = :sys.get_state(crew).wakes[in_c]
+      send(crew, {:timeout, replaced, {:batch_due, c, cctx.athanor_id}})
+
+      assert {:sys.get_state(crew).wakes[in_c], :erlang.read_timer(replaced)} ==
+               {replacing, false}
+
+      assert is_integer(:erlang.read_timer(replacing))
+
+      # C closed and opened again under a new activation, whose drain sets
+      # its own wake.
+      :ok = Instances.close!(c.id)
+      {:ok, again} = Cyfr.Instances.open(description)
+      woken!(crew, {again, cctx.athanor_id})
+      actx = %{cctx | instance: again}
+      :ok = Arca.Instance.bind(again, fn -> aged!(actx, today, 7200) end)
+
+      # The wake of the closed opening fires, the batch quiet: nothing.
+      fire!(crew, {c, cctx.athanor_id})
+      :sys.get_state(crew)
+      assert {length(told(actx, today)), length(waiting(actx, today))} == {1, 1}
+
+      # The reopening's wake: the batch, once.
+      fire!(crew, {again, cctx.athanor_id})
+      wait_until(fn -> length(told(actx, today)) == 2 end, 30_000, "the reopening's message")
+      first_id = first.id
+      assert [%{id: ^first_id}, second] = told(actx, today)
+
+      assert Enum.map(Tape.payload(second)["card_send"]["acts"], &{&1["card"], &1["act"]}) ==
+               [{list, "change"}, {list, "dismiss"}]
+
+      assert waiting(actx, today) == []
+      assert Arca.Instance.bind(again, fn -> receipts(actx, today) end) == ["applied", "applied"]
+
+      # A's batch, by its own wake.
+      fire!(crew, {a, ctx.athanor_id})
+      wait_until(fn -> told(ctx, today) != [] end, 30_000, "A's canvas message")
+      assert [mine] = told(ctx, today)
+      assert Enum.map(Tape.payload(mine)["card_send"]["acts"], & &1["card"]) == [menu]
+    end
+
+    test "a canvas's act is carried to no model: Aqua's request holds its message once and " <>
+           "no act row",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+      [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
+
+      sent!(ctx, "daily", [
+        %{"card" => menu, "act" => "change", "set" => %{"title" => "Soup at noon"}}
+      ])
+
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+      await_status(ctx, message.turn_id, "completed")
+
+      [chat] = ScriptedWorker.calls() |> Enum.filter(&(&1.input["function"] == @chat))
+      holding = Enum.filter(texts(request_of(chat)["messages"]), &(&1 =~ "Soup at noon"))
+      assert [text] = holding
+      assert text =~ message.content
+    end
+
+    # Today's daily thread, where a send through the daily binding lands.
+    defp today!(ctx) do
+      {:ok, today} = Aqua.Day.current(ctx)
+      today
+    end
+
+    # The person and athanor of `ctx` in `instance`, under the same ids,
+    # the person signed in there.
+    defp person!(instance, ctx) do
+      now = DateTime.utc_now()
+
+      {:ok, _person} =
+        Arca.Instance.bind(instance, fn ->
+          Arca.Test.People.mint(Prima.Actor.system(instance), %{
+            id: ctx.user_id,
+            prefs: "{}",
+            first_seen_at: now,
+            last_seen_at: now,
+            created_at: now,
+            updated_at: now
+          })
+        end)
+
+      Arca.Test.Actor.ensure_athanor_row(ctx.athanor_id,
+        instance: instance,
+        owner_user_id: ctx.user_id
+      )
+
+      :ok =
+        Arca.Athanors.set(Prima.Actor.in_athanor(instance, ctx.athanor_id),
+          provisioned_at: now,
+          updated_at: now
+        )
+
+      %{ctx | instance: instance}
+    end
+
+    # The daily thread of `like`'s day under its id, in the CYFR of `ctx`.
+    defp daily!(ctx, like) do
+      {:ok, _thread} =
+        Arca.Instance.bind(ctx.instance, fn ->
+          Arca.Repo.locking_transaction(fn ->
+            Threads.insert_thread!(actor(ctx), %{
+              id: like.id,
+              kind: "daily",
+              day: like.day,
+              title: like.title
+            })
+          end)
+        end)
+
+      {:ok, %{id: id}} = Aqua.Day.current(ctx)
+      ^id = like.id
+      :ok
+    end
+
+    # Every text part of a chat request's messages.
+    defp texts(%{"text" => text}) when is_binary(text), do: [text]
+    defp texts(map) when is_map(map), do: Enum.flat_map(Map.values(map), &texts/1)
+    defp texts(list) when is_list(list), do: Enum.flat_map(list, &texts/1)
+    defp texts(_other), do: []
+
+    # The consumer's present wake under `key` fired now, as its timer would
+    # fire it.
+    defp fire!(crew, {instance, athanor_id} = key) do
+      %{^key => timer} = :sys.get_state(crew).wakes
+      _left = :erlang.cancel_timer(timer)
+      send(crew, {:timeout, timer, {:batch_due, instance, athanor_id}})
+      :ok
+    end
+
+    # The wake the commit of a crew record sends the delivery consumer.
+    defp crew_woken!(ctx) do
+      _ =
+        Cyfr.Bus.broadcast_global(
+          ctx.instance,
+          Cyfr.Bus.crew_deliveries(),
+          Cyfr.Bus.CrewPending.new(actor(ctx))
+        )
+
+      :ok
+    end
+
+    # The consumer holds a wake under `key`, its CYFR's opening and athanor.
+    defp woken!(crew, key),
+      do:
+        wait_until(
+          fn -> Map.has_key?(:sys.get_state(crew).wakes, key) end,
+          30_000,
+          "the wake of #{inspect(elem(key, 0).id)}"
+        )
+
+    # Aqua's cards in `thread`, put under a turn of its own that then ends.
+    defp cards!(ctx, thread, entries) do
+      {:ok, %{turn: turn}} =
+        TurnStorage.accept_message(actor(ctx), thread.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "make the cards"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      {:ok, results} = Arca.Cards.put(actor(ctx), turn.id, %{fence: turn.fence, cards: entries})
+      {:ok, current} = Tape.turn(ctx, turn.id)
+      {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
+      results
+    end
+
+    defp card!(ctx, thread, key) do
+      {:ok, %{cards: [entry]}} = Arca.Cards.read(actor(ctx), thread.id, card: key)
+      entry
+    end
+
+    defp question!(ctx, thread, key), do: card!(ctx, thread, key).card.question
+
+    # A canvas's send through the gate, under the context the shell's
+    # dispatcher gives it: the frame's thread and the canvas's reference.
+    defp sent!(ctx, frame, acts, canvas \\ @canvas) do
+      assert {:ok, %{acts: [_ | _]}} =
+               Sanctum.Gate.call_external(
+                 "card",
+                 %{ctx | frame_thread: frame, frame_ref: canvas},
+                 %{"action" => "act", "acts" => acts}
+               )
+
+      :ok
+    end
+
+    # The thread's canvas act rows, by `seq`, and their time set to
+    # `seconds` ago.
+    defp act_rows(ctx, thread) do
+      Arca.Repo.all(
+        from(m in Arca.Schemas.Message,
+          where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^thread.id,
+          where: m.kind == "card" and m.sent_by == ^Prima.Author.system(),
+          order_by: [asc: m.seq]
+        )
+      )
+    end
+
+    defp aged!(ctx, thread, seconds) do
+      at = DateTime.add(DateTime.utc_now(), -seconds, :second)
+
+      from(m in Arca.Schemas.Message,
+        where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^thread.id,
+        where: m.kind == "card" and m.sent_by == ^Prima.Author.system()
+      )
+      |> Arca.Repo.update_all(set: [inserted_at: at])
+
+      :ok
+    end
+
+    # The canvas's messages of a thread, oldest first.
+    defp told(ctx, thread),
+      do: Enum.filter(rows(ctx, thread.id), &is_map(Tape.payload(&1)["card_send"]))
+
+    defp waiting(ctx, thread) do
+      {:ok, records} = Arca.Outbox.pending(actor(ctx), "crew_delivery", "card_send")
+      Enum.filter(records, &(&1.source_id == thread.id))
+    end
+
+    defp receipts(ctx, thread) do
+      from(c in Arca.Schemas.ConsumerReceipt,
+        where: c.athanor_id == ^ctx.athanor_id and c.consumer == "crew_delivery",
+        where: c.source_kind == "thread" and c.source_id == ^thread.id,
+        order_by: [asc: c.source_revision],
+        select: c.outcome
+      )
+      |> Arca.Repo.all()
+    end
+
+    defp receipt_of(ctx, record) do
+      source = Prima.OutboxRecord.source(record)
+
+      from(c in Arca.Schemas.ConsumerReceipt,
+        where: c.athanor_id == ^ctx.athanor_id and c.consumer == "crew_delivery",
+        where: c.source_kind == ^source.source_kind and c.source_id == ^source.source_id,
+        where: c.source_revision == ^source.source_revision,
+        select: c.outcome
+      )
+      |> Arca.Repo.one()
+    end
+
+    # The workspace thread's work ended done, as its report leaves it.
+    defp done!(ctx, workspace) do
+      {1, _} =
+        from(t in Arca.Schemas.Thread,
+          where: t.athanor_id == ^ctx.athanor_id and t.id == ^workspace.id
+        )
+        |> Arca.Repo.update_all(set: [workspace_state: "done", workspace_outcome: "done"])
+
+      :ok
+    end
+
+    # Every stamp of the thread's rows, turns and their steps moved back
+    # past the nudge's quiet period.
+    defp nudge_aged!(ctx, thread) do
+      past = DateTime.add(DateTime.utc_now(), -(Aqua.Nudge.quiet_seconds() + 60), :second)
+
+      turns =
+        Arca.Repo.all(
+          from(t in Arca.Schemas.Turn,
+            where: t.athanor_id == ^ctx.athanor_id and t.thread_id == ^thread.id,
+            select: t.id
+          )
+        )
+
+      for {schema, column, among, fields} <- [
+            {Arca.Schemas.Message, :thread_id, [thread.id], [:inserted_at]},
+            {Arca.Schemas.Turn, :thread_id, [thread.id], [:accepted_at, :ended_at]},
+            {Arca.Schemas.TurnStep, :turn_id, turns, [:started_at, :ended_at]}
+          ],
+          field <- fields do
+        from(r in schema,
+          where: r.athanor_id == ^ctx.athanor_id and field(r, ^column) in ^among,
+          where: not is_nil(field(r, ^field))
+        )
+        |> Arca.Repo.update_all(set: [{field, past}])
+      end
+
+      :ok
+    end
+
+    # The delivery consumer's job claim on the athanor run out on the
+    # database's clock, the member's slot held.
+    defp claim_lapsed!(ctx) do
+      from(c in Arca.Schemas.JobClaim,
+        where: c.kind == "crew_delivery" and c.key == ^ctx.athanor_id
+      )
+      |> Arca.Repo.update_all(set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)])
+
+      :ok
+    end
+
+    # A process in the thread's runner's place that tells the test the send
+    # it was asked, and once told to go on gives its place up and hands the
+    # send to the thread's own runner, answering what it answers.
+    defp held_runner!(thread) do
+      test = self()
+      key = {Instances.a().id, thread.id}
+
+      pid =
+        spawn_link(fn ->
+          {:ok, _} = Registry.register(Aqua.RunnerRegistry, key, Instances.a())
+          send(test, {:standing_in, self()})
+
+          receive do
+            {:"$gen_call", from, {:send, ctx, text, opts}} ->
+              send(test, {:asked, self()})
+
+              receive do
+                :go_on ->
+                  :ok = Registry.unregister(Aqua.RunnerRegistry, key)
+                  GenServer.reply(from, Runner.send_message(ctx, thread.id, text, opts))
+              end
+          end
+        end)
+
+      assert_receive {:standing_in, ^pid}
+      pid
+    end
+
+    # New work in an archived thread takes it out of the archive: a turn of
+    # the person's, ended.
+    defp reopen!(ctx, thread) do
+      {:ok, %{turn: turn}} =
+        TurnStorage.accept_message(actor(ctx), thread.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "back again"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      {:ok, current} = Tape.turn(ctx, turn.id)
+      {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
+      refute elem(Threads.get(actor(ctx), thread.id), 1).archived_at
+      :ok
+    end
+
+    # A process in the thread's runner's place that tells the test the send
+    # it was asked, and answers `refusal` once told to, its place given up
+    # first, so the next send starts the thread's own runner.
+    defp refusing_runner!(thread, refusal) do
+      test = self()
+      key = {Instances.a().id, thread.id}
+
+      pid =
+        spawn_link(fn ->
+          {:ok, _} = Registry.register(Aqua.RunnerRegistry, key, Instances.a())
+          send(test, {:standing_in, self()})
+
+          receive do
+            {:"$gen_call", from, {:send, _ctx, _text, _opts}} ->
+              send(test, {:asked, self()})
+
+              receive do
+                :answer ->
+                  :ok = Registry.unregister(Aqua.RunnerRegistry, key)
+                  GenServer.reply(from, {:error, refusal})
+              end
+          end
+        end)
+
+      assert_receive {:standing_in, ^pid}
+      pid
+    end
+  end
 end

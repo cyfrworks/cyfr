@@ -35,9 +35,9 @@ set -euo pipefail
 always=(.github/workflows/test.yml scripts/ci/self-test-scope.sh)
 
 # The containment library, the host queue, the run names, the stage table,
-# the shared images, the archive's key and the janitor. Their fixtures are
-# scratch repositories holding copies of these; the stage table's guard
-# reads every workflow.
+# the shared images, the archive's key, the janitor and the desktop proof's
+# launch. Their fixtures are scratch repositories holding copies of these;
+# the stage table's guard reads every workflow.
 host=(
   .github/workflows
   scripts/lib
@@ -50,6 +50,7 @@ host=(
   tests/install-screen-proof/prepare.sh tests/install-screen-proof/base-image.sh
   tests/install-screen-proof/lib.sh
   tests/browser/harness.sh
+  tests/desktop-launch-test.sh tests/desktop-proof/launch.sh
 )
 
 # The partition runner against a stand-in Mix and a toy umbrella, with its
