@@ -435,8 +435,8 @@ defmodule Compendium.CosignTest do
         "type" => "https://sigstore.dev/cosign/sign/v1"
       },
       "optional" => %{
-        "GIT_HASH" => "0e48502cf5ef34e2e60bbd3617aa19945712f705",
-        "GIT_VERSION" => "v3.1.4"
+        "GIT_HASH" => "252f10a80ba871152a12e5ee324ad1e02c85d079",
+        "GIT_VERSION" => "v3.1.6"
       }
     }
   end
