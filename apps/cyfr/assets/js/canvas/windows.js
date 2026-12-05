@@ -45,7 +45,6 @@ import {windowChord} from "./signals.js"
 
 const ACTIVE = '[data-canvas-frame][data-canvas-active="true"]'
 const CONTROL = "button, a, input, select, textarea"
-const SWITCHER = "#canvas-switcher button[data-canvas]"
 
 // A tile's share when the app gives none.
 const DEFAULT_SHARE = 5000
@@ -104,12 +103,6 @@ export const WindowGestures = {
     if (chord === null) return false
     event.preventDefault?.()
     if (!this._connected) return true
-
-    if (chord.act === "canvas") {
-      const dot = Array.from(this._layer.querySelectorAll(SWITCHER))[chord.index]
-      if (dot) this.pushEvent("switch_canvas", {canvas: dot.dataset.canvas})
-      return true
-    }
 
     const active = this._layer.querySelector(ACTIVE)
     if (!active) {

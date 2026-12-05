@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule PrismWeb.WorkspaceLive.BrowserLive do
+defmodule PrismWeb.ShellLive.BrowserLive do
   @moduledoc """
-  A workspace thread's window in Aqua's browser, shown live in the middle
-  of its layer (`PrismWeb.WorkspaceLive`), where the person may click and
-  type in it while Aqua goes on with its work (C12). A view of its own,
-  nested as the thread pane is, so the window's images come to a process
-  of its own and the guard (`CyfrWeb.ContextGuard`) runs before each of
-  them as before every event. It is CYFR's own view, not a frame: no
-  frame credential is minted for it, and the window reaches the page only
-  as images drawn on a canvas, so the page in Aqua's browser reads nothing
-  of the thread beside it.
+  A workspace thread's window in Aqua's browser, shown live in a window
+  on that thread's canvas (`PrismWeb.CanvasLive`, which the shell draws
+  it in), where the person may click and type in it while Aqua goes on
+  with its work. A view of its own, nested in the shell, which hands it
+  its CYFR in its session as it does each view it renders, so the
+  window's images come to a process of its own and the guard
+  (`CyfrWeb.ContextGuard`) runs before each of them as before every
+  event. It is CYFR's own view, not a frame: no frame credential is
+  minted for it, and the window reaches the page only as images drawn
+  on a canvas element, so the page in Aqua's browser reads nothing of
+  the thread beside it. Its root says whether it has anything to show
+  (`data-browser-shown`): the window around it stands only while it does.
 
   While the person's browser holds a window for this thread it offers to
   show it; nothing streams before they ask. Asking is `browser.watch`
@@ -24,8 +27,8 @@ defmodule PrismWeb.WorkspaceLive.BrowserLive do
   image passes straight to the page, and what the person types travels
   as an event parameter `Prima.Sanitizer.filter_parameters/0` names.
 
-  The stream ends when the person closes it, when this page goes or its
-  context no longer stands, when the browser setting goes off, when the
+  The stream ends when the person closes it, when this view goes (the
+  screen shows another thread) or its context no longer stands, when the browser setting goes off, when the
   browser stops, and when another page of the person's takes the window,
   which this page says, offering to take it back. A window Aqua has not
   opened, or closed, waits and shows as soon as Aqua opens it.
@@ -252,10 +255,10 @@ defmodule PrismWeb.WorkspaceLive.BrowserLive do
       data-stream={stream_name(@stream)}
       data-watch={watch_id(@watch)}
       data-dropped={@dropped}
+      data-browser-shown={to_string(@window? or @stream != nil)}
       class={if(@window? or @stream != nil, do: nil, else: "hidden")}
     >
       <div class="mb-2 flex items-center gap-2">
-        <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Browser</h2>
         <span class="flex-1"></span>
         <button
           :if={@stream in [:starting, :showing, :waiting]}

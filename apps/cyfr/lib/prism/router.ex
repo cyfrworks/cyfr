@@ -195,9 +195,9 @@ defmodule Prism.Router do
             live "/", DesktopLive, :index, metadata: %{auth: :browser_authenticated}
             live "/aqua", AquaLive, :index, metadata: %{auth: :browser_authenticated}
 
-            # One of the person's workspace threads, drawn as a full layer
-            # over the desktop, under Aqua's panel and the system layer.
-            live "/workspace/:id", WorkspaceLive, :show, metadata: %{auth: :browser_authenticated}
+            # One of the person's workspace threads: its canvas, which the
+            # shell shows for this address (`PrismWeb.DesktopLive`).
+            live "/workspace/:id", DesktopLive, :thread, metadata: %{auth: :browser_authenticated}
 
             live "/files", FilesLive, :index, metadata: %{auth: :browser_authenticated}
             # /activities: unified activities feed (mcp_log + execution fan-out).

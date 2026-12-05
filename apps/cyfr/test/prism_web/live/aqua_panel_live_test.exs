@@ -619,7 +619,75 @@ defmodule PrismWeb.AquaPanelLiveTest do
       )
   end
 
-  defp layer(mine, workspace), do: PrismWeb.WorkspaceLive.address(route(mine), workspace.id)
+  # The desktop once it has read the person's threads, so a thread named
+  # to it is looked up.
+  defp settled_desktop!(conn) do
+    desktop = desktop!(conn)
+
+    wait_until(
+      fn -> render(desktop) && :sys.get_state(desktop.pid).socket.assigns.arrangement != nil end,
+      5_000,
+      "the desktop to read the person's threads"
+    )
+
+    desktop
+  end
+
+  # The turn a workspace thread's opening opens, accepted and never run
+  # here.
+  defp work_turn!(me, workspace) do
+    actor = Sanctum.Context.actor(me)
+
+    [opening | _] =
+      Enum.filter(
+        Threads.messages(actor, workspace.id),
+        &(&1.kind == "opening" and is_nil(&1.turn_id))
+      )
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: opening.content},
+        opening_id: opening.id,
+        turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
+      })
+
+    turn
+  end
+
+  # Steps of `turn` as its loop leaves them, done; their ids in order.
+  defp steps!(me, turn, specs) do
+    rows =
+      for {spec, seq} <- Enum.with_index(specs, 1) do
+        Map.merge(
+          %{
+            id: Prima.UUID7.generate_id("stp"),
+            athanor_id: me.athanor_id,
+            turn_id: turn.id,
+            seq: seq,
+            kind: "tool",
+            purpose: "chat",
+            dispatch_state: "dispatched",
+            generation: 0,
+            started_at: DateTime.utc_now(),
+            tool: nil,
+            action: nil,
+            outcome: "ok"
+          },
+          spec
+        )
+      end
+
+    {_, _} = Arca.Repo.insert_all(Arca.Schemas.TurnStep, rows)
+    Enum.map(rows, & &1.id)
+  end
+
+  # A workspace thread's address, which names its canvas.
+  defp address(mine, workspace),
+    do: PrismWeb.DesktopLive.thread_path(route(mine), workspace.id)
+
+  # The thread the desktop shows.
+  defp screen(desktop),
+    do: Prism.Frames.visible_canvas(:sys.get_state(desktop.pid).socket.assigns.frames)
 
   # The state a listed workspace thread's row reads, beside its title.
   defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button > span:nth-child(2)"
@@ -678,7 +746,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert drawn(panel, "#aqua-panel-works", "aqua-panel-work-") == [finished.id]
   end
 
-  test "the panel lists every workspace thread not archived, the latest activity first, whatever its state or what is read; one opens at its layer",
+  test "the panel lists every workspace thread not archived, the latest activity first, whatever its state or what is read; a press shows its canvas with the panel on it",
        %{conn: conn, mine: mine, me: me} do
     going = workspace!(me, "Going")
     waiting = workspace!(me, "Waiting")
@@ -695,7 +763,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     for {thread, minutes} <- [{read, 1}, {going, 2}, {waiting, 3}, {unread, 4}, {shelved, 0}],
         do: active_at!(thread, minutes)
 
-    {panel, _html} = open_panel(desktop!(conn))
+    desktop = desktop!(conn)
+    {panel, _html} = open_panel(desktop)
 
     assert drawn(panel, "#aqua-panel-works", "aqua-panel-work-") ==
              Enum.map([read, going, waiting, unread], & &1.id)
@@ -721,11 +790,125 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     assert has_element?(panel, row_state(unread), "Finished")
 
-    # One opens at its layer: the page moves there and the panel gives way.
+    # A press shows its canvas, the page's address naming it, and the
+    # panel turns to it.
     panel |> element("#aqua-panel-work-#{waiting.id} button") |> render_click()
-    assert_push_event(panel, "navigate", %{to: to})
-    assert to == layer(mine, waiting)
-    refute has_element?(panel, "#aqua-panel-sheet")
+    assert_push_event(desktop, "navigate", %{to: to, replace: true})
+    assert to == address(mine, waiting)
+    assert screen(desktop) == waiting.id
+    on_thread!(child!(panel, "aqua-panel-pane"), waiting.id)
+    assert has_element?(panel, "#aqua-panel-sheet")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "the panel's list holds every workspace thread not archived, the oldest of 201 among them",
+       %{conn: conn, me: me} do
+    now = DateTime.utc_now()
+
+    rows =
+      for n <- 0..201 do
+        at = DateTime.add(now, -(n + 1) * 60, :second)
+
+        %{
+          id: Prima.UUID7.generate_id("thread"),
+          athanor_id: me.athanor_id,
+          kind: "workspace",
+          workspace_state: "done",
+          title: "Work #{n}",
+          created_by: me.user_id,
+          last_message_at: at,
+          archived_at: if(n == 201, do: now),
+          inserted_at: at,
+          updated_at: at
+        }
+      end
+
+    {202, _} = Arca.Repo.insert_all(Arca.Schemas.Thread, rows)
+    {listed, [shelved]} = Enum.split(rows, 201)
+
+    {panel, _html} = open_panel(desktop!(conn))
+    drawn = drawn(panel, "#aqua-panel-works", "aqua-panel-work-")
+
+    assert drawn == Enum.map(listed, & &1.id)
+    assert List.last(drawn) == List.last(listed).id
+    refute shelved.id in drawn
+  end
+
+  test "on a workspace thread's canvas the panel shows that thread and a send lands there; Today shows today's thread and its canvas",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Moon report")
+    desktop = settled_desktop!(conn)
+    render_hook(desktop, "switch_canvas", %{"canvas" => work.id})
+    assert screen(desktop) == work.id
+
+    {panel, _html} = open_panel(desktop)
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+
+    Cyfr.Test.ScriptedWorker.script([model_reply("on it")])
+    pane |> form("form", %{"message" => "the moon tonight"}) |> render_submit()
+
+    wait_until(
+      fn ->
+        Enum.any?(
+          Threads.messages(Sanctum.Context.actor(me), work.id),
+          &(&1.content == "the moon tonight" and &1.author == me.user_id)
+        )
+      end,
+      5_000,
+      "the send in the workspace thread"
+    )
+
+    panel |> element("#aqua-panel-today") |> render_click()
+    {:ok, today} = Aqua.Day.current(me)
+    on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+    assert screen(desktop) == "daily"
+
+    refute Enum.any?(
+             Threads.messages(Sanctum.Context.actor(me), today.id),
+             &(&1.content == "the moon tonight")
+           )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a press on a workspace thread in the list shows it on this screen and on no other",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Moon report")
+    here = settled_desktop!(conn)
+    there = settled_desktop!(conn)
+
+    {panel, _html} = open_panel(here)
+    panel |> element("#aqua-panel-work-#{work.id} button") |> render_click()
+
+    assert screen(here) == work.id
+    on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    _ = render(there)
+    assert screen(there) == "daily"
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "the steps tab lists the workspace thread's steps in Aqua's words; the daily thread has none",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Moon chart")
+    turn = work_turn!(me, work)
+
+    [wrote, read] =
+      steps!(me, turn, [%{tool: "files", action: "write"}, %{tool: "http", action: "read"}])
+
+    {panel, _html} = open_panel(desktop!(conn))
+    refute has_element?(panel, "#aqua-panel-tab-steps")
+
+    show!(panel, work.id)
+    refute has_element?(panel, "#aqua-panel-steps")
+    panel |> element("#aqua-panel-tab-steps") |> render_click()
+
+    assert has_element?(panel, "#aqua-panel-step-#{wrote}", "Wrote a file")
+    assert has_element?(panel, "#aqua-panel-step-#{read}", "Read a page on the web")
+
+    panel |> element("#aqua-panel-tab-thread") |> render_click()
+    refute has_element?(panel, "#aqua-panel-steps")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -1841,14 +2024,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a canvas's aqua setting opens the thread its ref names: an earlier day's or a crew member's, and a workspace thread at its layer",
+  test "a canvas's aqua setting opens the thread its ref names: an earlier day's or a crew member's, and a workspace thread's with its canvas shown",
        %{conn: conn, mine: mine, me: me} do
     actor = Sanctum.Context.actor(me)
     day = Aqua.today(me)
     {:ok, earlier} = Threads.daily(actor, Date.add(day, -5))
     {:ok, crew} = Threads.crew_thread(actor, earlier.id, "builder")
 
-    panel = child!(desktop!(conn), "aqua-panel")
+    desktop = desktop!(conn)
+    panel = child!(desktop, "aqua-panel")
     refute has_element?(panel, "#aqua-panel-sheet")
 
     show!(panel, earlier.id)
@@ -1861,24 +2045,27 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # Opened at a thread it names, the panel made no thread of today.
     assert {:error, :not_found} = Threads.day(actor, day)
 
-    # A workspace thread opens at its layer, and the panel gives way; a crew
-    # member's thread under one moves the page to that layer and is shown
-    # here, over it.
+    # A workspace thread is shown here and its canvas on the desktop; a
+    # crew member's thread under one shows that canvas too.
     workspace = workspace!(me, "Moon report")
     {:ok, under} = Threads.crew_thread(actor, workspace.id, "builder")
 
-    send(panel.pid, {:open, workspace.id})
-    assert_push_event(panel, "navigate", %{to: to})
-    assert to == layer(mine, workspace)
-    refute has_element?(panel, "#aqua-panel-sheet")
+    show!(panel, workspace.id)
+    assert_push_event(desktop, "navigate", %{to: to, replace: true})
+    assert to == address(mine, workspace)
+    assert screen(desktop) == workspace.id
+    assert has_element?(panel, "#aqua-panel-sheet")
 
+    render_hook(desktop, "switch_canvas", %{"canvas" => "daily"})
+    assert screen(desktop) == "daily"
     send(panel.pid, {:open, under.id})
-    assert_push_event(panel, "navigate", %{to: to})
-    assert to == layer(mine, workspace)
+    render(panel)
     on_thread!(child!(panel, "aqua-panel-pane"), under.id)
+    assert screen(desktop) == workspace.id
     assert has_element?(panel, "#aqua-panel-day-name", "builder's thread")
 
-    # An id of no thread of the person's opens today's.
+    # An id of no thread of the person's opens the thread shown, here the
+    # workspace thread, the screen staying on it.
     other = test_user()
     theirs = Sanctum.Test.People.athanor!(other.user_id)
 
@@ -1886,7 +2073,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Arca.Test.Days.thread(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), theirs.id))
 
     send(panel.pid, {:open, foreign.id})
-    on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
+    on_thread!(child!(panel, "aqua-panel-pane"), workspace.id)
+    assert screen(desktop) == workspace.id
 
     Cyfr.Test.Sandbox.end_views()
   end

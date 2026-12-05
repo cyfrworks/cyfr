@@ -113,14 +113,25 @@ defmodule PrismWeb.ShellLive do
   arrangement, read again when the shell holds it. A thread whose
   listing names another canvas is let go the same way.
 
-  The person moves between threads with the switcher, `Ctrl+Alt+ArrowLeft` and
+  The person moves between threads with `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
-  each sent as `switch_canvas`, with no wrap at either end; the switcher
-  names a thread by its subject, and a workspace thread, named or the one
-  a direction reaches, is shown only as the lookup by its id finds it
+  each sent as `switch_canvas`, with no wrap at either end. A workspace
+  thread's address (`/a/<athanor>/workspace/<id>`, `PrismWeb.DesktopLive`)
+  names its thread, which the shell's page hook sends as `switch_canvas`,
+  and Aqua's panel asks for the thread a press in it reaches
+  (`{:show_thread, subject}`). A workspace thread, named or the one a
+  direction reaches, is shown only as the lookup by its id finds it
   (`Aqua.workspace_thread/2`), never as the list held it. Naming the
   thread shown places it as it now stands. Nothing else switches the
-  screen. A switch freezes the canvas it leaves, whatever it
+  screen. After a move by a direction or the panel the page's address
+  names the thread then shown, in place of the one before it; Aqua's
+  panel is told each thread shown (`{:shown, subject}`) and follows it.
+
+  A workspace thread's canvas carries Aqua's browser view of that thread
+  (`PrismWeb.ShellLive.BrowserLive`, rendered here under the person's
+  context and the thread's id) in a window of the canvas layer, placed by
+  the thread's arrangement (`Prism.Arrangement.browser/1`) and moved,
+  resized, minimised and restored through it. A switch freezes the canvas it leaves, whatever it
   declares, and its apps unless they hold a background grant; a canvas
   once opened stays held until the shell ends, its thread runs another
   canvas or leaves the list, or it falls back, and showing it again thaws it, unless its versions now name
@@ -515,6 +526,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:room_feed, PrismWeb.RoomFeed.topic(socket.id))
       |> assign(:chat_overlay, nil)
       |> assign(:aqua_panel, nil)
+      |> assign(:shown, nil)
       |> assign(:covered, false)
       |> assign(:programs, [])
       |> assign(:programs_retry, nil)
@@ -813,11 +825,17 @@ defmodule PrismWeb.ShellLive do
 
   def handle_event("frame_gone", _params, socket), do: {:noreply, socket}
 
-  # The person moves to another thread: by the switcher, which names it,
-  # or by the chord or the edge strip, which name a direction. Nothing
-  # wraps.
-  def handle_event("switch_canvas", params, socket) when is_map(params),
+  # A workspace thread's address names its thread, which the shell's hook
+  # hands here: it is shown as the lookup admits it. The hook mounts after
+  # this view's connected mount, which reads the layout and the list of
+  # threads first. The person moves to another thread by the chord or the
+  # edge strip, which name a direction, nothing past either end, and the
+  # page's address follows the thread then shown (`follow_address/1`).
+  def handle_event("switch_canvas", %{"canvas" => _named} = params, socket),
     do: {:noreply, socket |> switch_target(params) |> switch_canvas()}
+
+  def handle_event("switch_canvas", params, socket) when is_map(params),
+    do: {:noreply, switch_followed(socket, params)}
 
   # The person's threads, by the key `threads` from a canvas address
   # (`?shell=threads&ref=<id>`, the palette's), as the `settings` of
@@ -1790,10 +1808,10 @@ defmodule PrismWeb.ShellLive do
 
   # CYFR's own overlays on the desktop, which open in place, the canvas
   # running under them: `chat` the chat, at the shared thread `ref` names
-  # when the person sits in it, and `aqua` Aqua's panel, on today's daily
-  # thread, or at the thread of the person's athanor `ref` names; the
-  # panel opens a workspace thread at its layer, over the canvas. Each
-  # overlay reads the thread under the person's own seat.
+  # when the person sits in it, and `aqua` Aqua's panel, on the thread
+  # shown, or at the thread or card of the person's athanor `ref` names,
+  # whose thread the panel asks this view to show. Each overlay reads the
+  # thread under the person's own seat.
   defp settings(%{assigns: %{chat_overlay: pid}} = socket, "chat", ref) when is_pid(pid) do
     send(pid, if(ref, do: {:open, ref}, else: :open))
     socket
@@ -2169,6 +2187,9 @@ defmodule PrismWeb.ShellLive do
   # A gesture event read into a gesture on an app of the thread shown:
   # one naming a frame names an app frame this view holds over the canvas
   # the glass shows live; one naming a reference names a listed tincture.
+  # The frame or the reference `browser` names the browser view of the
+  # workspace thread shown (`Prism.Arrangement`), which the daily thread
+  # has none of.
   defp gestured(socket, event, params) do
     with :ok <- arranging(socket),
          {:ok, subject, gesture} <- read_gesture(socket, event, params) do
@@ -2189,6 +2210,12 @@ defmodule PrismWeb.ShellLive do
       true -> :ok
     end
   end
+
+  defp read_gesture(socket, "app_restore", %{"ref" => "browser"}),
+    do: browser_gesture(socket, {:ok, {:restore, :browser}})
+
+  defp read_gesture(socket, event, %{"frame" => "browser"} = params),
+    do: browser_gesture(socket, frame_gesture(event, :browser, params))
 
   defp read_gesture(socket, "app_restore", %{"ref" => ref}) do
     subject = Frames.visible_canvas(socket.assigns.frames)
@@ -2219,6 +2246,15 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp read_gesture(_socket, _event, _params), do: {:error, :malformed}
+
+  defp browser_gesture(socket, {:ok, gesture}) do
+    case Frames.visible_canvas(socket.assigns.frames) do
+      "daily" -> {:error, :not_held}
+      subject -> {:ok, subject, gesture}
+    end
+  end
+
+  defp browser_gesture(_socket, refused), do: refused
 
   defp frame_gesture("frame_move", ref, %{"geometry" => geometry}) do
     with {:ok, geometry} <- geometry(geometry), do: {:ok, {:move, ref, geometry}}
@@ -2313,6 +2349,17 @@ defmodule PrismWeb.ShellLive do
   # `posture`.
   defp posture_apps(%{postures: postures}, posture), do: get_in(postures, [posture, :apps]) || []
   defp posture_apps(nil, _posture), do: []
+
+  # The browser view of the workspace thread shown, where its arrangement
+  # places it, once that arrangement is read; none on the daily thread.
+  defp browser_window(%{frames: frames} = assigns) do
+    with subject when subject not in [nil, "daily"] <- Frames.visible_canvas(frames),
+         %{arrangement: arrangement, base: %{}} <- Map.get(assigns.arrangements, subject) do
+      %{thread: subject, placement: Prism.Arrangement.browser(arrangement)}
+    else
+      _none -> nil
+    end
+  end
 
   # The thread arrangement `Prism.Frames.show_thread/6` places for
   # `subject`: the daily thread's apps are the layout's.
@@ -2574,6 +2621,45 @@ defmodule PrismWeb.ShellLive do
     socket
     |> frames(&Frames.show_thread(ctx, &1, subject, arrangement, cards(socket), posture))
     |> show_canvas()
+    |> tell_panel(subject)
+  end
+
+  # Aqua's panel speaks to the thread shown: it is told each thread the
+  # screen comes to show, and the one shown when it reports in.
+  defp tell_panel(%{assigns: %{shown: subject}} = socket, subject), do: socket
+
+  defp tell_panel(%{assigns: %{aqua_panel: pid}} = socket, subject) when is_pid(pid) do
+    send(pid, {:shown, subject})
+    assign(socket, :shown, subject)
+  end
+
+  defp tell_panel(socket, subject), do: assign(socket, :shown, subject)
+
+  # A switch the page's address did not ask for: when it shows another
+  # thread, the address follows it.
+  defp switch_followed(socket, params) do
+    leaving = Frames.visible_canvas(socket.assigns.frames)
+    socket = socket |> switch_target(params) |> switch_canvas()
+
+    if Frames.visible_canvas(socket.assigns.frames) == leaving,
+      do: socket,
+      else: follow_address(socket)
+  end
+
+  # The page moves to the address of the thread shown, in the current
+  # address's place, so a reload shows that thread, and a Dashboard page
+  # over the canvas closes.
+  defp follow_address(socket) do
+    case Frames.visible_canvas(socket.assigns.frames) do
+      nil ->
+        socket
+
+      subject ->
+        push_event(socket, "navigate", %{
+          to: PrismWeb.DesktopLive.thread_path(socket.assigns.athanor_route, subject),
+          replace: true
+        })
+    end
   end
 
   # A workspace thread's arrangement, read through the layout tool the
@@ -3855,13 +3941,21 @@ defmodule PrismWeb.ShellLive do
   def handle_info({:chat_overlay, pid}, socket) when is_pid(pid),
     do: {:noreply, assign(socket, :chat_overlay, pid)}
 
-  def handle_info({:aqua_panel, pid}, socket) when is_pid(pid),
-    do: {:noreply, assign(socket, :aqua_panel, pid)}
+  def handle_info({:aqua_panel, pid}, socket) when is_pid(pid) do
+    if subject = socket.assigns.shown, do: send(pid, {:shown, subject})
+    {:noreply, assign(socket, :aqua_panel, pid)}
+  end
 
   # Aqua's panel asks for a shared thread its list of threads holds: the
   # chat opens at it, read under the person's own seat.
   def handle_info({:open_chat, ref}, socket) when is_binary(ref),
     do: {:noreply, settings(socket, "chat", ref)}
+
+  # Aqua's panel asks to show a thread, `daily` or a workspace thread's
+  # id, on the person's press: shown as the lookup admits it, and the page
+  # moves to its address. This screen alone moves.
+  def handle_info({:show_thread, subject}, socket) when is_binary(subject),
+    do: {:noreply, switch_followed(socket, %{"canvas" => subject})}
 
   def handle_info({:deliver, tag, message}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &handle_info(message, &1))
@@ -4169,7 +4263,24 @@ defmodule PrismWeb.ShellLive do
         arrangement={@arrangement}
         programs={@programs}
         athanor_route={@athanor_route}
-      />
+        browser={browser_window(assigns)}
+      >
+        <:browser_view :let={thread}>
+          {live_render(@socket, PrismWeb.ShellLive.BrowserLive,
+            id: "shell-browser-" <> thread,
+            session:
+              Map.merge(
+                %{
+                  "athanor_id" => @context.athanor_id,
+                  "thread_id" => thread,
+                  "entry" => @request_entry,
+                  "peer" => @request_peer
+                },
+                CyfrWeb.ContextGuard.view_session(@instance)
+              )
+          )}
+        </:browser_view>
+      </.live_component>
 
       <%!-- The shell's own chrome: no frame draws it or reaches it. --%>
       <button

@@ -24,7 +24,8 @@ defmodule PrismWeb.CanvasLive do
   The page stacks by z-index alone, from the bottom: the canvas's frame
   (0); tiles (20); the windows shown, 30 plus each one's rank in the
   stacking order, whatever the layout's orders are (at most 32 apps, so up
-  to 61); a full app (64); the canvas's own controls, 65 to 69 (the shelf
+  to 61); a workspace thread's browser view (62); a full app (64); the
+  canvas's own controls, 65 to 69 (the shelf
   65, the shell's own chips on it and the fallback's line after them 67,
   the layout note 68, the connection notice 69); a Dashboard page's overlay
   over the desktop (65, `PrismWeb.Layouts`) and the top bar (66); the chat's
@@ -62,18 +63,27 @@ defmodule PrismWeb.CanvasLive do
   close. At a phone's width the shelf keeps room for the open apps, each
   drawn as its icon, so an app minimised there comes back with a tap.
 
+  A workspace thread's browser view (`browser`, the shell's: the thread
+  and where its arrangement places the view, `Prism.Arrangement.browser/1`)
+  is a window of CYFR's own, never a frame: the view the shell renders
+  into the `browser_view` slot (`PrismWeb.ShellLive.BrowserLive`), in a
+  wrapper that carries `data-canvas-frame="browser"` and wears the
+  chrome's title bar, with minimise as its one control, and a window's
+  edges, so the hook moves, resizes and minimises it as it does a window,
+  sending the same events naming the frame `browser`. It stands at 62,
+  above the apps' windows and under a full app, and is drawn only while
+  the view has something to show (`data-browser-shown`, read by the
+  stylesheet).
+
   The shelf (`#canvas-shelf`, along the bottom, its height
   `--canvas-shelf-height` in `canvas_chrome.css`, drawn with the
   visible canvas, and like the canvas's other
   controls above a full app and within reach) holds, from the left: room for
-  the shell's own chips, which `PrismWeb.ShellLive` draws; with more than
-  one thread, a dot per thread, the daily thread first
-  (`#canvas-switcher`, each a button carrying `data-canvas`, the thread's
-  subject, that asks the shell to show it, `switch_canvas` with
-  `canvas`, the current one pressed, named by the thread's title); the
+  the shell's own chips, which `PrismWeb.ShellLive` draws; the
   open apps of the thread shown
   (`data-canvas-shelf-app`, the active one marked, a minimised one dimmed;
-  a click raises it, `frame_raise`, or restores it, `app_restore`); and
+  a click raises it, `frame_raise`, or restores it, `app_restore`), and
+  the browser view while it is minimised; and
   room at the right end for the shell's gear, chat and Aqua
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
   reads a horizontal swipe on the shelf as a move to the next or the
@@ -95,7 +105,8 @@ defmodule PrismWeb.CanvasLive do
   (the shell's tincture cards), `arrangement` (the shell's threads in
   order, each with its subject `id`, its `title`, the canvas it runs and
   the apps its arrangement places in the posture; `nil` before the
-  shell's first read, when no dot and no waiting app is drawn).
+  shell's first read, when no waiting app is drawn), `browser` (nil on
+  the daily thread and before a workspace thread's arrangement is read).
 
   The hook sits on an empty element of its own, `#<id>-hook`, after the
   frames, which carries `data-posture`; it reads the layer as that
@@ -145,6 +156,7 @@ defmodule PrismWeb.CanvasLive do
   # their rank.
   @tile_z 20
   @window_z 30
+  @browser_z 62
 
   @impl true
   def mount(socket) do
@@ -158,7 +170,9 @@ defmodule PrismWeb.CanvasLive do
        streamed: nil,
        tinctures: [],
        programs: [],
-       athanor_route: nil
+       athanor_route: nil,
+       browser: nil,
+       browser_view: []
      )}
   end
 
@@ -247,7 +261,6 @@ defmodule PrismWeb.CanvasLive do
 
     assigns =
       assign(assigns,
-        canvases: canvases(arrangement),
         visible: visible,
         active: active,
         boxes: boxes(assigns.frames),
@@ -340,6 +353,50 @@ defmodule PrismWeb.CanvasLive do
         </div>
       </div>
 
+      <%!-- The browser view of the workspace thread shown: after the frames'
+           container, so its presence moves no frame. --%>
+      <div
+        :if={@browser}
+        id={"#{@id}-browser"}
+        data-canvas-frame="browser"
+        data-canvas-place="window"
+        data-canvas-geometry={geometry_attribute({:window, @browser.placement.geometry})}
+        data-canvas-shown={to_string(not @browser.placement.minimised)}
+        inert={@covering != nil}
+        class={[
+          "canvas-window pointer-events-auto absolute overflow-hidden",
+          @browser.placement.minimised && "hidden"
+        ]}
+        style={browser_box(@browser.placement)}
+      >
+        <div class="canvas-titlebar" data-canvas-grip="browser">
+          <span class="canvas-app-icon" aria-hidden="true">◎</span>
+          <span class="canvas-app-name">Aqua's browser</span>
+          <div class="canvas-controls" role="toolbar" aria-label="Aqua's browser controls">
+            <button
+              type="button"
+              class="canvas-ghost"
+              data-canvas-action="minimise"
+              phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
+              aria-label="Minimise"
+              title="Minimise"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11h8" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="canvas-app-body overflow-y-auto p-3">
+          {render_slot(@browser_view, @browser.thread)}
+        </div>
+        <div
+          :for={edge <- edges(:window)}
+          class="canvas-edge"
+          data-canvas-edge={edge}
+          aria-hidden="true"
+        >
+        </div>
+      </div>
+
       <%!-- The `Canvas` hook, on an empty element of its own: the page locks
            the element an event is pushed from until its reply, and a locked
            element around the frames keeps a frame the layer discards while
@@ -371,19 +428,6 @@ defmodule PrismWeb.CanvasLive do
         class="canvas-shelf pointer-events-auto"
       >
         <div class="canvas-shelf-chips" aria-hidden="true"></div>
-        <div :if={length(@canvases) > 1} id="canvas-switcher" role="group" aria-label="Threads">
-          <button
-            :for={{thread, index} <- Enum.with_index(@canvases, 1)}
-            type="button"
-            phx-click="switch_canvas"
-            phx-value-canvas={thread.id}
-            data-canvas={thread.id}
-            aria-pressed={to_string(thread.id == @visible)}
-            aria-label={thread.title}
-            title={if index <= 8, do: "#{thread.title} (Ctrl+Alt+#{index})", else: thread.title}
-            class="canvas-dot"
-          ></button>
-        </div>
         <%!-- The open apps and the running programs scroll sideways as one
              row, so neither takes the other's room and nothing reaches the
              shelf's right end. --%>
@@ -403,6 +447,19 @@ defmodule PrismWeb.CanvasLive do
             >
               <span class="canvas-app-icon" aria-hidden="true">{app.icon}</span>
               <span class="canvas-shelf-app-name truncate">{app.name}</span>
+            </button>
+            <button
+              :if={@browser && @browser.placement.minimised}
+              type="button"
+              phx-click={JS.push("app_restore", value: %{ref: "browser"})}
+              data-canvas-shelf-app="browser"
+              data-canvas-minimised="true"
+              aria-label="Aqua's browser, minimised: restore it"
+              title="Aqua's browser, minimised: restore it"
+              class="canvas-shelf-app"
+            >
+              <span class="canvas-app-icon" aria-hidden="true">◎</span>
+              <span class="canvas-shelf-app-name truncate">Aqua's browser</span>
             </button>
           </div>
           <%!-- The person's running programs, as the shell holds them from C8:
@@ -640,6 +697,12 @@ defmodule PrismWeb.CanvasLive do
 
   defp canvases(arrangement) when is_list(arrangement), do: arrangement
   defp canvases(nil), do: []
+
+  # The browser view's window, at its geometry, above the apps' windows.
+  defp browser_box(%{geometry: %{x: x, y: y, w: w, h: h}}),
+    do:
+      "left: #{percent(x)}; top: #{percent(y)}; width: #{percent(w)}; height: #{percent(h)}; " <>
+        "z-index: #{@browser_z};"
 
   # The key of the shown full frame, which covers every other layer, or nil.
   defp covering(frames) do
