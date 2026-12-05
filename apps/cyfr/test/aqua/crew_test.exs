@@ -3516,6 +3516,7 @@ defmodule Aqua.CrewTest do
       assert carried == message.id
       assert receipts(ctx, today) == ["applied"]
       await_status(ctx, turn_id, "completed")
+      stop_crew!()
     end
 
     test "due after five quiet seconds: one message lists both sends' acts oldest first, " <>
@@ -3735,7 +3736,7 @@ defmodule Aqua.CrewTest do
       wait_until(fn -> length(told(ctx, today)) == 1 end, 30_000, "the first message")
       [%{turn_id: turn_id}] = told(ctx, today)
       await_status(ctx, turn_id, "completed")
-      :ok = stop_supervised(:canvas_crew)
+      stop_crew!()
       refute Process.alive?(first)
 
       sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
@@ -3743,6 +3744,7 @@ defmodule Aqua.CrewTest do
       start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1)}, id: :canvas_crew)
       wait_until(fn -> length(told(ctx, today)) == 2 end, 30_000, "the second message")
       assert Enum.map(act_rows(ctx, today), &is_binary(&1.carried_by)) == [true, true]
+      stop_crew!()
     end
 
     test "a canvas that never pauses: no message while each drain finds a row younger than " <>
@@ -3898,6 +3900,8 @@ defmodule Aqua.CrewTest do
 
       for turn_id <- Enum.uniq(Enum.map(told(ctx, today), & &1.turn_id)),
           do: await_status(ctx, turn_id, "completed")
+
+      stop_crew!()
     end
 
     test "two versions of a canvas in one batch: each act names the version that sent it",
@@ -4142,6 +4146,7 @@ defmodule Aqua.CrewTest do
       wait_until(fn -> told(ctx, today) != [] end, 30_000, "A's canvas message")
       assert [mine] = told(ctx, today)
       assert Enum.map(Tape.payload(mine)["card_send"]["acts"], & &1["card"]) == [menu]
+      stop_crew!()
     end
 
     test "a canvas's act is carried to no model: Aqua's request holds its message once and " <>
@@ -4396,6 +4401,18 @@ defmodule Aqua.CrewTest do
       |> Arca.Repo.update_all(set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)])
 
       :ok
+    end
+
+    # The test's own consumer stopped between two of its queries. ExUnit
+    # stops the test's supervisor as the test ends, wherever the consumer
+    # has reached, and one stopped while it holds the shared connection
+    # takes the owner's checkout with it: the loop of the message it last
+    # told, and that loop's runner, then find no owner. So the test takes
+    # the connection first, which waits for the consumer's query to end,
+    # and stops it while it holds the connection
+    # (`Cyfr.Test.Sandbox.kill_between_queries/1`).
+    defp stop_crew! do
+      Arca.Repo.checkout(fn -> :ok = stop_supervised(:canvas_crew) end)
     end
 
     # A process in the thread's runner's place that tells the test the send
