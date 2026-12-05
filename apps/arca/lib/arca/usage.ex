@@ -32,7 +32,9 @@ defmodule Arca.Usage do
   **The bound is `ttl_ms/0` — five minutes.** An entry is never extended:
   `Arca.Cache.bump_existing/2` raises a total without touching its TTL, so
   every entry expires `ttl_ms/0` after the walk that made it, and the next
-  read walks the whole tree afresh.
+  read walks the whole tree afresh. A walk that overlaps a write or a
+  delete can cache what it read before that change, too low or too high,
+  and it stands for up to that `ttl_ms/0`.
 
   Nothing about this fails open by accident. An unresolved tenant is
   `{:error, :no_athanor}` and never `{:ok, 0}` — a zero would read an

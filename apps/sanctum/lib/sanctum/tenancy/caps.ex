@@ -61,10 +61,12 @@ defmodule Sanctum.Tenancy.Caps do
   A shipped copy is never refused by the cap — provisioning and a pull
   commit it exempt — but its bytes count in the total every later write
   is checked against. The check is check-then-write, deliberately
-  unlocked: concurrent writers can overshoot by at most writers × the
-  per-call size ceiling, because every successful write bumps the cached
-  total before the next check reads it — a per-athanor reservation lock
-  would serialize all tenant writes to close that sliver.
+  unlocked: writes in flight together can each pass before any lands, so
+  the cap can be passed by each of them, up to the per-call size ceiling.
+  A landed write bumps the cached total for the next check, unless a usage
+  walk that overlapped it cached a total read before it, which stands for
+  up to its TTL (`Arca.Usage`). A per-athanor reservation lock would
+  serialize all tenant writes to close that sliver.
   """
 
   @behaviour Prima.Caps
@@ -204,10 +206,11 @@ defmodule Sanctum.Tenancy.Caps do
   @impl Prima.Caps
   @spec check_storage(Prima.Actor.t(), non_neg_integer()) :: Prima.Caps.storage_decision()
   # Read-then-write without a lock (the cached total, then the caller's
-  # write): N concurrent writes can each pass before any lands, so the cap
-  # can overshoot by at most (per-tenant execution slots × max write size)
-  # — bounded and accepted, the same call Prima.RateLimiter documents for
-  # its ingress buckets.
+  # write): writes in flight together can each pass before any lands, each
+  # up to the max write size, and a usage walk that overlapped writes can
+  # cache a total read before them (`Arca.Usage`), so the cap can be passed
+  # by more than the writes in flight at once — accepted, the same call
+  # Prima.RateLimiter documents for its ingress buckets.
   def check_storage(%Prima.Actor{} = actor, incoming) when is_integer(incoming) do
     case get(actor.instance, :athanor_storage_bytes) do
       {:ok, nil} ->
