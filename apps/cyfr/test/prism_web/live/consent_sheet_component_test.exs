@@ -2115,6 +2115,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     ref = "t:local.sheet-reads"
 
     rows = [
+      stream_row(ref, %{"name" => "cards.changes"}),
       stream_row(ref, %{"name" => "feed.results", "subject" => "vpn"}),
       stream_row(ref, %{"name" => "runs.changes"}),
       stream_row(ref, %{"name" => "vault.changes"})
@@ -2127,6 +2128,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       |> Enum.map(&squish(LazyHTML.text(&1)))
 
     assert drawn == [
+             "#{ref} cards.changes — its own #{reads_of("cards.changes")}",
              "#{ref} feed.results — for vpn #{reads_of("feed.results")}",
              "#{ref} runs.changes — its own #{reads_of("runs.changes")}",
              "#{ref} vault.changes — its own #{reads_of("vault.changes")}"

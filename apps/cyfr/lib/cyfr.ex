@@ -26,6 +26,7 @@ defmodule Cyfr do
       Bus.Attention,
       Bus.Build,
       Bus.CallerInvalidated,
+      Bus.Cards,
       Bus.Entries,
       Bus.CrewActivity,
       Bus.CrewPending,

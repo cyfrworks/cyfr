@@ -176,7 +176,7 @@ describe("the card pieces", () => {
     const task = drawCard(byKind("task"), null, doc)
     assert.deepEqual(
       ofClass(task, "card-job").map(textOf),
-      byKind("task").jobs.map((job) => job.member + job.state)
+      byKind("task").jobs.map((job) => job.member + job.status)
     )
     assert.deepEqual(
       ofClass(task, "card-file").map(textOf),

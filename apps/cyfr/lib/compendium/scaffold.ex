@@ -694,7 +694,7 @@ defmodule Compendium.Scaffold do
     const jobs = card.jobs ?? []
     if (jobs.length === 0) return null
     const rows = jobs.map((job) =>
-      make(doc, "li", "card-job", make(doc, "span", "card-member", text(job.member)), make(doc, "span", "card-job-state", text(job.state)))
+      make(doc, "li", "card-job", make(doc, "span", "card-member", text(job.member)), make(doc, "span", "card-job-state", text(job.status)))
     )
     return make(doc, "ul", "card-people", ...rows, more(card.jobs_more, doc))
   }

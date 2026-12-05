@@ -166,6 +166,8 @@ defmodule Compendium.Providers.CanvasTest do
                  {name, subject, filter, {key, removal, reread, stale_after}} <- [
                    {"activity.changes", nil, nil, {"id", "ended", [], 900}},
                    {"attention.changes", person, nil, {"id", "removed", [], 300}},
+                   {"cards.changes", ~S"\A[A-Za-z0-9_-]{1,128}\z", nil,
+                    {"id", "removed", ["reset"], 900}},
                    {"entries.changes", nil, nil,
                     {"ref", "removed", ~w(installed pushed changed), 900}},
                    {"feed.results", feed, "feed", {"binding", nil, [], 900}},

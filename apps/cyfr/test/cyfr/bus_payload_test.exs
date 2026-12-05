@@ -19,6 +19,7 @@ defmodule Cyfr.BusPayloadTest do
     Attention,
     Build,
     CallerInvalidated,
+    Cards,
     Entries,
     CrewActivity,
     Execution,
@@ -154,6 +155,14 @@ defmodule Cyfr.BusPayloadTest do
         label: "r:local.x",
         since: ~U[2026-11-09 09:00:00Z],
         destination: %{kind: "page", page: "runs"}
+      ),
+      Cards.new(@actor, :card,
+        id: "msg_payload",
+        card_key: "C1",
+        title: "Write the pages",
+        params: [1, 0.5],
+        revision: 1,
+        at: ~U[2026-11-09 09:00:00Z]
       ),
       FileListed.new(@actor, :file,
         id: "data/reports/q3.csv",
@@ -478,6 +487,7 @@ defmodule Cyfr.BusPayloadTest do
             :layouts -> Bus.layouts(other, "usr_1")
             :prompts -> Bus.prompts(other, "usr_1")
             :attention -> Bus.attention(other, "usr_1")
+            :cards -> Bus.cards(other, "thr")
             :threads -> Bus.threads(other, "usr_1")
             :programs -> Bus.programs(other, "usr_1")
             _ -> apply(Bus, key, [other])

@@ -341,16 +341,13 @@ defmodule Cyfr.Telemetry.Catalog do
     # the thread, never content. The bridge reads the thread as it stands
     # and carries it to its person's `Cyfr.Bus.threads/2` ———
     [:cyfr, :arca, :thread, :named] => %{consumers: [:bridge]},
-    # ——— a card's rows changed: after the commit of Aqua's put, the
-    # person's act or a canvas's send (`Arca.Cards.announce/3`), with the
-    # athanor, the thread the rows landed in and the cards they name,
-    # never content ———
-    [:cyfr, :arca, :card, :changed] => %{
-      consumers: [:operator],
-      note:
-        "a card's change, committed: the thread its rows landed in and the cards they name, " <>
-          "kept for an operator's own attach until a bridge carries it to a stream"
-    },
+    # ——— a thread's cards, jobs, posts or summary moved, or the thread
+    # was deleted: after the commit of the write (`Arca.Cards`,
+    # `Arca.TurnStorage`, `Arca.ThreadStorage.delete/3`), with the athanor,
+    # the thread, the ids of what moved, whether its summary moved and a
+    # deleted thread's kind, never content. The bridge reads each binding
+    # it touches and carries what it shows to `Cyfr.Bus.cards/2` ———
+    [:cyfr, :arca, :card, :changed] => %{consumers: [:bridge]},
     [:cyfr, :storage_gc, :sweep] => %{
       consumers: [:operator],
       note:
