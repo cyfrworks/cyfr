@@ -175,9 +175,9 @@ defmodule PrismWeb.ShellCardActsTest do
 
   # ---- a thread's cards -------------------------------------------------------
 
-  # Two questions Aqua put in the person's daily thread under a turn of
-  # its own, which then ends.
-  defp cards!(user, athanor) do
+  # Questions Aqua put in the person's daily thread under a turn of its
+  # own, which then ends: one a title of `titles`.
+  defp cards!(user, athanor, titles \\ ["Ship it?", "Tag it?"]) do
     actor = Sanctum.Context.actor(person(user, athanor))
     {:ok, daily} = Arca.Test.Days.thread(actor)
 
@@ -189,10 +189,10 @@ defmodule PrismWeb.ShellCardActsTest do
 
     question = %{"asks" => "one", "choices" => ["Yes", "No"]}
 
-    {:ok, [%{id: first}, %{id: second}]} =
+    {:ok, made} =
       Arca.Cards.put(actor, turn.id, %{
         fence: turn.fence,
-        cards: [Map.put(question, "title", "Ship it?"), Map.put(question, "title", "Tag it?")]
+        cards: Enum.map(titles, &Map.put(question, "title", &1))
       })
 
     {:ok, _} =
@@ -202,7 +202,7 @@ defmodule PrismWeb.ShellCardActsTest do
         fence: turn.fence
       })
 
-    %{actor: actor, thread: daily, ids: [first, second]}
+    %{actor: actor, thread: daily, ids: Enum.map(made, & &1.id)}
   end
 
   # The card `id` as its thread reads it, whole: a send refused writes
@@ -751,14 +751,19 @@ defmodule PrismWeb.ShellCardActsTest do
 
       told =
         for publisher <- ["local", "alice"] do
-          made = cards!(user, athanor)
-          [first, second] = made.ids
+          made = cards!(user, athanor, ["Ship it?", "Tag it?", "Note it?"])
+          [first, second, third] = made.ids
           canvas!(ctx, user, athanor, "garden", block, publisher: publisher)
           view = shell!(conn)
           assert %{state: :live, reference: %{publisher: ^publisher}} = main = canvas(view)
           handshake!(view, main.id)
 
-          acts = [answer(made, first), %{"card" => second, "act" => "dismiss"}]
+          acts = [
+            answer(made, first),
+            %{"card" => second, "act" => "dismiss"},
+            %{"card" => third, "act" => "change", "set" => %{"title" => "Noted?"}}
+          ]
+
           assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
           assert assigns(view).grant_prompts == %{}
           assert assigns(view).requests == %{}
@@ -766,6 +771,7 @@ defmodule PrismWeb.ShellCardActsTest do
           assert %{card: %{answer: %{picked: [0]}}} = card(made, first)
           canvas_ref = "t:#{publisher}.garden:1.0.0"
           assert %{card: %{dismissal: %{canvas: ^canvas_ref}}} = card(made, second)
+          assert %{card: %{fields: %{"title" => "Noted?"}}} = card(made, third)
 
           # Once its rows are five seconds old, today's daily thread takes
           # the canvas's message.
