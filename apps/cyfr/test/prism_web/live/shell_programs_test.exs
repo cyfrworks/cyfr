@@ -96,7 +96,7 @@ defmodule PrismWeb.ShellProgramsTest do
     {:ok, _} =
       Arca.CanvasVersions.publish(
         Sanctum.Context.actor(ctx),
-        "markets",
+        Prima.EntryRef.canvas_key("local", "markets"),
         %{Arca.CanvasVersions.empty() | working: "1.0.0"},
         0
       )

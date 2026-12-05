@@ -413,7 +413,7 @@ defmodule Prism.CanvasValidationTest do
       assert html =~ ~s(data-kind="grant")
       assert html =~ "Grant markets"
 
-      assert [{_prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       view

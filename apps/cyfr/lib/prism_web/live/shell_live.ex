@@ -88,15 +88,15 @@ defmodule PrismWeb.ShellLive do
   (`Prism.Frames.show_thread/6`): the daily thread's from the layout
   (`Compendium.layout/2`), a workspace thread's from its own row, read
   through the layout tool's `get` with the thread when it is first shown.
-  A canvas whose newest installed
+  A canvas of any publisher whose newest installed
   version is not its working version, its kept version or its recorded
   failure is validated first (`Prism.CanvasValidation`): only `ready`
   activates it. When a validation ends, the shell compares again: a newer
   version written meanwhile that needs validating is validated in its
   turn, each such version once, and otherwise the working version opens.
   A grant prompt the shell raised for a canvas is withdrawn once the
-  thread is decided for another tincture, leaves the screen or falls
-  back. The shell
+  thread is decided for another tincture or another version of it,
+  leaves the screen or falls back. The shell
   reads its listing (`Prism.TinctureRegistry`) again each time it decides
   a thread's canvas with no frame held, and decides against that one read, so a
   tincture, a canvas or a version installed or removed while the shell is
@@ -2808,13 +2808,14 @@ defmodule PrismWeb.ShellLive do
 
   # What a canvas with no frame held opens: the shipped canvas, for one
   # fallen back; nothing for a tincture nobody installed; the fallback for
-  # one installed as anything but a local canvas; otherwise its versions
-  # decide whether its newest version is validated first or its working
-  # version opens. The listing is read again first (`reread_listing/1`),
-  # and every branch is decided against that one read: what is installed,
-  # and as what, is the registry's now, never the listing's from when the
-  # shell mounted. A grant prompt the canvas raised for another tincture
-  # is withdrawn first (`withdraw_moved/3`), and what earlier trials of
+  # one installed as anything but a canvas; otherwise its versions decide,
+  # whoever published it, whether its newest version is validated first
+  # or its working version opens. The listing is read again first
+  # (`reread_listing/1`), and every branch is decided against that one
+  # read: what is installed, and as what, is the registry's now, never the
+  # listing's from when the shell mounted. A grant prompt the canvas
+  # raised for another tincture or another version of it is withdrawn
+  # first (`withdraw_moved/3`), and what earlier trials of
   # the canvas were started at a validation's end is forgotten.
   defp decide(socket, entry) do
     socket =
@@ -2832,9 +2833,7 @@ defmodule PrismWeb.ShellLive do
         open_shipped(socket, entry)
 
       card = Frames.resolve(entry.tincture, socket.assigns.canvases) ->
-        if card.publisher == Prima.EntryPath.default_publisher(),
-          do: versions(socket, entry, card),
-          else: enter_fallback(socket, :not_ready)
+        versions(socket, entry, card)
 
       Frames.resolve(entry.tincture, socket.assigns.tinctures) ->
         enter_fallback(socket, :not_ready)
@@ -2844,22 +2843,32 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The card id of the tincture `decide/2` decides canvas `entry` for:
-  # the shipped canvas's for one fallen back, the listed card the thread
-  # names, or none.
+  # The pinned reference of the tincture `decide/2` decides canvas
+  # `entry` for: the shipped canvas's newest shipped version for one
+  # fallen back, the listed version of the tincture the thread names, or
+  # none. Publisher and version are both in it, so another publisher's
+  # tincture of the same name, or another version of the same one, is
+  # another tincture here.
   defp deciding_for(socket, entry) do
-    card =
-      if Map.has_key?(socket.assigns.fallbacks, entry.id),
-        do: %{id: "iframe_" <> shipped_name()},
-        else:
-          Frames.resolve(entry.tincture, socket.assigns.canvases) ||
-            Frames.resolve(entry.tincture, socket.assigns.tinctures)
+    if Map.has_key?(socket.assigns.fallbacks, entry.id) do
+      case Compendium.shipped_versions(socket.assigns.context.instance, "t", shipped_name()) do
+        {:ok, [version | _older]} ->
+          Prima.EntryRef.build("t", Prima.EntryPath.default_publisher(), shipped_name(), version)
 
-    card && card.id
+        _unreadable ->
+          nil
+      end
+    else
+      card =
+        Frames.resolve(entry.tincture, socket.assigns.canvases) ||
+          Frames.resolve(entry.tincture, socket.assigns.tinctures)
+
+      card && Frames.version_ref(card)
+    end
   end
 
   defp versions(socket, entry, card) do
-    case Compendium.canvas_versions(socket.assigns.context, card.name) do
+    case Compendium.canvas_versions(socket.assigns.context, Frames.ref_of(card)) do
       {:ok, %{document: document}} ->
         if CanvasValidation.needed?(document, card.version),
           do: validate(socket, entry, card),
@@ -2940,7 +2949,7 @@ defmodule PrismWeb.ShellLive do
         assign(socket, :showing, :none)
 
       card ->
-        versions = Compendium.canvas_versions(socket.assigns.context, card.name)
+        versions = Compendium.canvas_versions(socket.assigns.context, Frames.ref_of(card))
         trialled = Map.get(socket.assigns.trialled, entry.id, MapSet.new())
 
         if newer?(trialled, card, tried, versions),
@@ -2979,7 +2988,7 @@ defmodule PrismWeb.ShellLive do
         assign(socket, :showing, :none)
 
       card ->
-        versions = Compendium.canvas_versions(socket.assigns.context, card.name)
+        versions = Compendium.canvas_versions(socket.assigns.context, Frames.ref_of(card))
         working_of(socket, entry, card, versions, fallback, ask)
     end
   end
@@ -3245,14 +3254,13 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp outdated?(ctx, card, held) do
-    card.publisher == Prima.EntryPath.default_publisher() and
-      case Compendium.canvas_versions(ctx, card.name) do
-        {:ok, %{document: document}} ->
-          CanvasValidation.needed?(document, card.version) or document.working != held
+    case Compendium.canvas_versions(ctx, Frames.ref_of(card)) do
+      {:ok, %{document: document}} ->
+        CanvasValidation.needed?(document, card.version) or document.working != held
 
-        {:error, _unreadable} ->
-          false
-      end
+      {:error, _unreadable} ->
+        false
+    end
   end
 
   # ---- the list of threads --------------------------------------------------
@@ -3380,10 +3388,9 @@ defmodule PrismWeb.ShellLive do
   # The version the canvas's versions document keeps, read as it falls
   # back; none when it cannot be read.
   defp kept(socket, entry) do
-    with %{publisher: "local", name: name} <-
-           Frames.resolve(entry.tincture, socket.assigns.canvases),
+    with %{} = card <- Frames.resolve(entry.tincture, socket.assigns.canvases),
          {:ok, %{document: %{kept: kept}}} <-
-           Compendium.canvas_versions(socket.assigns.context, name) do
+           Compendium.canvas_versions(socket.assigns.context, Frames.ref_of(card)) do
       kept
     else
       _none -> nil
@@ -3485,32 +3492,35 @@ defmodule PrismWeb.ShellLive do
   # nothing more: that prompt stands, as the latest decision's. Confirmed,
   # the canvas is decided again.
   defp ask_canvas_grant(socket, %{id: subject}, card) do
-    case asking(socket.assigns.grant_prompts, subject, card.id) do
-      nil -> grant_prompt(socket, {:activation, subject}, card.id, Frames.version_ref(card))
+    pinned = Frames.version_ref(card)
+
+    case asking(socket.assigns.grant_prompts, subject, pinned) do
+      nil -> grant_prompt(socket, {:activation, subject}, pinned, pinned)
       prompt_id -> {:ok, answering(socket, prompt_id, {:activation, subject})}
     end
   end
 
-  # The grant prompt open for thread `subject`'s canvas and the tincture of card
-  # `tincture_id`, if any. One open for another tincture of that canvas is
-  # never taken over, since it names a grant this decision does not ask
-  # for.
-  defp asking(prompts, subject, tincture_id) do
+  # The grant prompt open for thread `subject`'s canvas and the tincture
+  # version `pinned` names, if any. One open for another tincture or
+  # another version of that canvas is never taken over, since it names a
+  # grant this decision does not ask for.
+  defp asking(prompts, subject, pinned) do
     Enum.find_value(prompts, fn
-      {prompt_id, {{:activation, ^subject}, ^tincture_id}} -> prompt_id
+      {prompt_id, {{:activation, ^subject}, ^pinned}} -> prompt_id
       _another -> nil
     end)
   end
 
-  # Thread `subject`'s canvas is decided for the tincture of card `tincture_id`,
-  # or for none: every grant prompt of the canvas for another tincture is
-  # withdrawn from the system layer, which reports nothing for it, and
-  # forgotten here, so the person never sees a prompt for a tincture no
-  # longer in front, and its answer never reaches `grant_closed/4`.
-  defp withdraw_moved(socket, subject, tincture_id) do
+  # Thread `subject`'s canvas is decided for the tincture version
+  # `pinned` names, or for none: every grant prompt of the canvas for
+  # another tincture or another version is withdrawn from the system
+  # layer, which reports nothing for it, and forgotten here, so the person
+  # never sees a prompt for a tincture no longer in front, and its answer
+  # never reaches `grant_closed/4`.
+  defp withdraw_moved(socket, subject, pinned) do
     moved =
       for {prompt_id, {{:activation, ^subject}, other}} <- socket.assigns.grant_prompts,
-          other != tincture_id,
+          other != pinned,
           do: prompt_id
 
     withdraw_prompts(socket, moved)

@@ -201,7 +201,7 @@ defmodule PrismWeb.ShellCanvasTest do
     actor = Sanctum.Context.actor(ctx)
 
     revision =
-      case Arca.CanvasVersions.get(actor, name) do
+      case Arca.CanvasVersions.get(actor, Prima.EntryRef.canvas_key("local", name)) do
         {:ok, %{revision: revision}} -> revision
         {:error, :not_found} -> 0
       end
@@ -209,14 +209,17 @@ defmodule PrismWeb.ShellCanvasTest do
     {:ok, _} =
       Arca.CanvasVersions.publish(
         actor,
-        name,
+        Prima.EntryRef.canvas_key("local", name),
         Map.merge(Arca.CanvasVersions.empty(), fields),
         revision
       )
   end
 
   defp versions(ctx, name) do
-    case Arca.CanvasVersions.get(Sanctum.Context.actor(ctx), name) do
+    case Arca.CanvasVersions.get(
+           Sanctum.Context.actor(ctx),
+           Prima.EntryRef.canvas_key("local", name)
+         ) do
       {:ok, %{document: document}} -> document
       {:error, :not_found} -> Arca.CanvasVersions.empty()
     end
@@ -2024,7 +2027,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert rows() == []
       assert render(view) =~ ~s(data-kind="grant")
 
-      assert [{_prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       # Dismissed, with no working version: the canvas shows its refusal.
@@ -2086,7 +2089,7 @@ defmodule PrismWeb.ShellCanvasTest do
         assert validation(view) == nil
         assert render(view) =~ ~s(data-kind="grant")
 
-        assert [{_prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+        assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                  Map.to_list(assigns(view).grant_prompts)
 
         # The person granted it another way, and the layout published
@@ -2140,7 +2143,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas_verb!(view, first.id, :ready)
       assert validation(view) == nil
 
-      assert [{prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       owner_head!(ctx, :active)
@@ -2213,7 +2216,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert rows() == []
       assert render(view) =~ ~s(data-kind="grant")
 
-      assert [{prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       # A layout change while the prompt is open decides the canvas again,
@@ -2230,7 +2233,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
 
-      assert [{^prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{^prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       # Dismissed, the refusal stays, and nothing is asked again.
@@ -2248,7 +2251,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :refused, refusal: :ungranted} = again = canvas(view)
       refute again.id == refused.id
 
-      assert [{another, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{another, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       refute another == prompt
@@ -2272,7 +2275,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert validation(view) == nil
       assert canvas(view) == nil
 
-      assert [{_prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       # Dismissed, the working version opens and is refused for want of the
@@ -2294,7 +2297,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert canvas(view) == nil
       assert validation(view) == nil
 
-      assert [{_prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
                Map.to_list(assigns(view).grant_prompts)
     end
 
@@ -2308,7 +2311,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       assert %{state: :refused, refusal: :ungranted} = first = canvas(view)
 
-      assert [{prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       first_id = first.id
@@ -2321,7 +2324,7 @@ defmodule PrismWeb.ShellCanvasTest do
         end
       end)
 
-      assert [{^prompt, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{^prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       view
@@ -2371,7 +2374,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       assert %{state: :refused, refusal: :ungranted, reference: %{name: "markets"}} = canvas(view)
 
-      assert [{markets, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{markets, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert render(view) =~ "Grant markets"
@@ -2384,7 +2387,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # notes-canvas is asked for once, under a prompt of its own; markets'
       # prompt is gone from the shell and from the system layer, and
       # notes-canvas's is the one drawn.
-      assert [{notes, {{:activation, "daily"}, "iframe_notes-canvas"}}] =
+      assert [{notes, {{:activation, "daily"}, "t:local.notes-canvas:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       refute notes == markets
@@ -2417,7 +2420,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       assert %{state: :refused, reference: %{name: "markets"}} = canvas(view)
 
-      assert [{markets, {{:activation, "daily"}, "iframe_markets"}}] =
+      assert [{markets, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       layout!(user, athanor, "t:local.notes-canvas")
@@ -2450,7 +2453,7 @@ defmodule PrismWeb.ShellCanvasTest do
         render_hook(view, "switch_canvas", %{"canvas" => work})
         assert %{state: :refused, refusal: :ungranted} = canvas(view, work)
 
-        assert [{markets, {{:activation, ^work}, "iframe_markets"}}] =
+        assert [{markets, {{:activation, ^work}, "t:local.markets:1.0.0"}}] =
                  Map.to_list(assigns(view).grant_prompts)
 
         assert render(view) =~ ~s(data-prompt-id="#{markets}")
@@ -2483,7 +2486,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
         render_hook(view, "switch_canvas", %{"canvas" => work})
 
-        assert [{again, {{:activation, ^work}, "iframe_markets"}}] =
+        assert [{again, {{:activation, ^work}, "t:local.markets:1.0.0"}}] =
                  Map.to_list(assigns(view).grant_prompts)
 
         refute again == markets
@@ -3775,7 +3778,12 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:ok, %{revision: ^layout_revision}} =
                Compendium.layout(person(user, athanor), "desk")
 
-      assert {:error, :not_found} = Arca.CanvasVersions.get(Sanctum.Context.actor(ctx), "canvas")
+      assert {:error, :not_found} =
+               Arca.CanvasVersions.get(
+                 Sanctum.Context.actor(ctx),
+                 Prima.EntryRef.canvas_key("local", "canvas")
+               )
+
       assert %{working: "1.0.0"} = versions(ctx, "markets")
 
       # A publication that only arranges, the canvas's tincture kept, keeps
@@ -3833,7 +3841,9 @@ defmodule PrismWeb.ShellCanvasTest do
       assert html =~ "Grant canvas"
       refute html =~ "Grant markets"
 
-      assert [{_prompt, {{:activation, "daily"}, "iframe_canvas"}}] =
+      shipped_ref = "t:local.canvas:" <> seed_manifest()["version"]
+
+      assert [{_prompt, {{:activation, "daily"}, ^shipped_ref}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       view
@@ -3847,7 +3857,13 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(live.id).state == "active"
       assert Map.has_key?(assigns(view).fallbacks, "daily")
       assert {:ok, %{revision: ^revision}} = Compendium.layout(person(user, athanor), "desk")
-      assert {:error, :not_found} = Arca.CanvasVersions.get(Sanctum.Context.actor(ctx), "canvas")
+
+      assert {:error, :not_found} =
+               Arca.CanvasVersions.get(
+                 Sanctum.Context.actor(ctx),
+                 Prima.EntryRef.canvas_key("local", "canvas")
+               )
+
       assert %{working: "1.0.0"} = versions(ctx, "markets")
     end
 

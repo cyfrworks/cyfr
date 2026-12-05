@@ -116,7 +116,7 @@ defmodule PrismWeb.ShellDesktopTest do
     actor = Sanctum.Context.actor(ctx)
 
     revision =
-      case Arca.CanvasVersions.get(actor, name) do
+      case Arca.CanvasVersions.get(actor, Prima.EntryRef.canvas_key("local", name)) do
         {:ok, %{revision: revision}} -> revision
         {:error, :not_found} -> 0
       end
@@ -124,7 +124,7 @@ defmodule PrismWeb.ShellDesktopTest do
     {:ok, _} =
       Arca.CanvasVersions.publish(
         actor,
-        name,
+        Prima.EntryRef.canvas_key("local", name),
         Map.merge(Arca.CanvasVersions.empty(), fields),
         revision
       )
