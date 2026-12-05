@@ -15,7 +15,7 @@
 //
 // It is not Tailscale, talks to no control server, and certifies no
 // Tailscale binary, the pinned one included. What it reproduces is the
-// behaviour CYFR depends on, as tailscale/tailscale v1.104.1 (the tag
+// behaviour CYFR depends on, as tailscale/tailscale v1.106.4 (the tag
 // docker-compose.yml pins) implements it:
 //
 //   - ipn/ipnlocal/serve.go, reverseProxy.ServeHTTP: an
@@ -101,7 +101,7 @@ var mutations = []string{
 func mutated(name string) bool { return mutation == name }
 
 // version is what `tailscale version` and the status report.
-const version = "1.104.1-standin"
+const version = "1.106.4-standin"
 
 // magicDNSSuffix is the proof's tailnet's MagicDNS suffix.
 const magicDNSSuffix = "proof.ts.net"
