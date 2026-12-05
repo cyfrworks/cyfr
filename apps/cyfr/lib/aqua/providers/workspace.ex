@@ -218,14 +218,13 @@ defmodule Aqua.Providers.Workspace do
     )
   end
 
-  # A workspace thread's tags, as an action takes them
-  # (`Aqua.Crew.parse_tags/2`).
+  # A workspace thread's tags, as an action takes them, bounded by their
+  # rule alone (`Aqua.Crew.parse_tags/2`), which measures them as kept.
   defp tags_arg(description, nullable) do
     alias Prima.Arg
 
-    Arg.new("tags", {:array, Arg.new(nil, :string, max: Aqua.Crew.tag_max())},
+    Arg.new("tags", {:array, Arg.new(nil, :string)},
       description: description,
-      max: Aqua.Crew.tags_max(),
       nullable: nullable
     )
   end

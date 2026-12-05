@@ -253,6 +253,7 @@ defmodule Aqua.StreamsTest do
       assert %{
                "kind" => "shared",
                "title" => "Trip",
+               "tags" => [],
                "people" => ["Ada"],
                "waits_on_you" => false
              } =
@@ -341,7 +342,7 @@ defmodule Aqua.StreamsTest do
       events = for %{"event" => event} <- vectors["stream_events"]["threads.changes"], do: event
 
       assert [
-               %{"kind" => "shared", "unread" => shared, "tags" => nil},
+               %{"kind" => "shared", "unread" => shared, "tags" => []},
                %{"kind" => "daily", "unread" => daily, "tags" => []},
                %{"kind" => "workspace", "tags" => [_ | _]}
              ] = events
@@ -433,7 +434,9 @@ defmodule Aqua.StreamsTest do
 
       [shared | own] = wired
 
-      assert %{"kind" => "shared", "title" => "Trip", "waits_on_you" => false} = shared
+      assert %{"kind" => "shared", "title" => "Trip", "tags" => [], "waits_on_you" => false} =
+               shared
+
       assert ["Ada", "Bob", "@" <> _handle] = shared["people"]
 
       assert own == [

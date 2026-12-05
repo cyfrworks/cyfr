@@ -132,9 +132,10 @@ defmodule Arca.ThreadStorage do
   the athanor, ASCII letters folded to lower case on both sides and every
   other character matched as itself, so no character of the text is a
   pattern (a daily thread's title is its date). `nil` matches every
-  title. `:tag`, one tag a workspace thread carries, matched whole by the
-  store's own query in the same way, ASCII letters folded to lower case;
-  `nil` matches every thread.
+  title. `:tag`, one tag a workspace thread carries, an element of its
+  list equal to the text whole once it is written in lower case, matched
+  by the store's own query over every thread of the athanor before its
+  order and limit; `nil` matches every thread.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -189,40 +190,33 @@ defmodule Arca.ThreadStorage do
 
   # A title holding `text`, matched by the store: ASCII letters folded to
   # lower case on both sides, by SQLite's `lower/1`, which folds ASCII
-  # alone.
-  defp titled(text),
-    do:
-      dynamic(
-        [c],
-        fragment("lower(?) LIKE ? ESCAPE '\\'", c.title, ^("%" <> like_text(text) <> "%"))
-      )
+  # alone, and `%`, `_` and `\\` escaped so no character is a pattern.
+  defp titled(text) do
+    pattern =
+      text
+      |> String.downcase(:ascii)
+      |> String.replace("\\", "\\\\")
+      |> String.replace("%", "\\%")
+      |> String.replace("_", "\\_")
 
-  # A thread carrying the tag `tag` whole: its stored tags, between commas
-  # no tag holds (`Arca.Schemas.Thread.Tags`), hold it between two, so
-  # text holding a comma, which no tag holds, matches none. The stored
-  # tags are lower case and the text is folded as a title's is, so
-  # SQLite's LIKE, which folds ASCII, and PostgreSQL's, which does not,
-  # match alike.
-  defp tagged(tag) do
-    if String.contains?(tag, ","), do: dynamic(false), else: tags_like(tag)
+    title_like("%" <> pattern <> "%")
   end
 
-  defp tags_like(tag) do
+  defp title_like(pattern),
+    do: dynamic([c], fragment("lower(?) LIKE ? ESCAPE '\\'", c.title, ^pattern))
+
+  # A thread carrying the tag `tag`: an element of its list equal to it
+  # whole, the text written in lower case as a tag is. No character of it
+  # is a pattern, and a thread with no tags carries none.
+  defp tagged(tag) do
     dynamic(
       [c],
-      fragment("',' || ? || ',' LIKE ? ESCAPE '\\'", c.tags, ^("%," <> like_text(tag) <> ",%"))
+      fragment(
+        "EXISTS (SELECT 1 FROM json_each(?) WHERE value = ?)",
+        c.tags,
+        ^String.downcase(tag)
+      )
     )
-  end
-
-  # Text matched as itself in a LIKE pattern escaped by `\\`, its ASCII
-  # letters folded to lower case: `%`, `_` and `\\` escaped, so no
-  # character is a pattern.
-  defp like_text(text) do
-    text
-    |> String.downcase(:ascii)
-    |> String.replace("\\", "\\\\")
-    |> String.replace("%", "\\%")
-    |> String.replace("_", "\\_")
   end
 
   @doc "One thread of the context's athanor."
@@ -452,7 +446,7 @@ defmodule Arca.ThreadStorage do
       day: attrs[:day],
       opened_from: attrs[:opened_from],
       workspace_state: attrs[:workspace_state],
-      tags: attrs[:tags],
+      tags: kept_tags(attrs[:tags]),
       agent: attrs[:agent],
       title: attrs.title,
       created_by: actor.user_id || @system_author
@@ -604,7 +598,12 @@ defmodule Arca.ThreadStorage do
         end
 
         workspace
-        |> Ecto.Changeset.change(Map.take(attrs, [:canvas, :title, :tags]))
+        |> Ecto.Changeset.change(
+          Map.new(Map.take(attrs, [:canvas, :title, :tags]), fn
+            {:tags, tags} -> {:tags, kept_tags(tags)}
+            named -> named
+          end)
+        )
         |> Repo.update!()
       end)
     end)
@@ -642,7 +641,7 @@ defmodule Arca.ThreadStorage do
       Repo.locking_transaction(fn ->
         case held_row(actor, id) do
           %Thread{kind: "workspace"} = workspace ->
-            workspace |> Ecto.Changeset.change(tags: tags) |> Repo.update!()
+            workspace |> Ecto.Changeset.change(tags: kept_tags(tags)) |> Repo.update!()
 
           %Thread{} ->
             Repo.rollback(:not_a_workspace)
@@ -664,6 +663,10 @@ defmodule Arca.ThreadStorage do
   end
 
   def tag_workspace(%Prima.Actor{}, _id, _tags), do: {:error, :no_athanor}
+
+  # A thread's tags as the row keeps them: none as null.
+  defp kept_tags([]), do: nil
+  defp kept_tags(tags), do: tags
 
   # A workspace thread named or tagged, told after its commit: the
   # person's list reads it again and each open shell its canvas

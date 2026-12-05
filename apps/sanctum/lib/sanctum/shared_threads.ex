@@ -86,6 +86,7 @@ defmodule Sanctum.SharedThreads do
   @type listing :: %{
           id: String.t(),
           title: String.t() | nil,
+          tags: [],
           people: [String.t()],
           last_activity: DateTime.t(),
           waits_on_you: false,
@@ -923,6 +924,7 @@ defmodule Sanctum.SharedThreads do
     %{
       id: thread.id,
       title: thread.title,
+      tags: [],
       people: Enum.map(seated, &Users.public_name(instance, &1)),
       last_activity: thread.last_message_at || thread.created_at,
       waits_on_you: false,

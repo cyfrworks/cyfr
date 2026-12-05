@@ -1782,6 +1782,45 @@ defmodule Aqua.Providers.WorkspaceTest do
                name(ctx, lineage, %{"workspace" => workspace.id, "tags" => eight})
     end
 
+    test "tags are measured as kept: 32 letters with a space either side and nine with one " <>
+           "repeat are taken through the declaration at open and at canvas",
+         %{ctx: ctx, daily: daily} do
+      padded = " " <> String.duplicate("X", 32) <> " "
+      kept_padded = [String.duplicate("x", 32)]
+      nine = ~w(a b c d e f g h A)
+      kept_nine = ~w(a b c d e f g h)
+
+      for {given, kept} <- [{[padded], kept_padded}, {nine, kept_nine}] do
+        open_args = %{
+          "action" => "open",
+          "title" => "Moon report",
+          "ask" => "write it",
+          "tags" => given
+        }
+
+        assert {:ok, cast} = Sanctum.Catalog.validate_arguments("workspace", open_args)
+
+        assert {:ok, %{workspace: id, tags: ^kept}} =
+                 Workspace.handle(
+                   "workspace",
+                   Sanctum.Context.enter_guest(ctx),
+                   Map.merge(cast, lineage!(turn!(ctx, daily.id, "open it")))
+                 )
+
+        assert thread(ctx, id).tags == kept
+
+        workspace = open!(ctx, daily, %{"tags" => ["other"]})
+
+        assert {:ok, %{tags: ^kept}} =
+                 name(ctx, lineage!(turn!(ctx, daily.id)), %{
+                   "workspace" => workspace.id,
+                   "tags" => given
+                 })
+
+        assert thread(ctx, workspace.id).tags == kept
+      end
+    end
+
     test "a turn of one workspace thread tags no other; a crew member's turn, a page's call, a " <>
            "reagent's call and the person's own session tag nothing",
          %{ctx: ctx, daily: daily} do

@@ -614,7 +614,7 @@
           "kind": "shared",
           "id": "sth_vector_shared",
           "title": "Weekend plans",
-          "tags": null,
+          "tags": [],
           "people": [
             "Ada",
             "Bob"

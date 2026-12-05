@@ -2514,9 +2514,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       # default for workspace threads. Its Aqua writes it, never the
       # arrangement's writers, so neither carries the other's value.
       add :canvas, :string
-      # A workspace thread's tags, joined by commas in their order, which no
-      # tag holds; null for none (`Arca.Schemas.Thread.Tags`).
-      add :tags, :text
+      # A workspace thread's tags, a list in their order, kept as JSON text;
+      # null for none.
+      add :tags, {:array, :string}
       # `seq` of the last message the person has seen: one mark per thread,
       # since an athanor is one person's, moved forward only.
       add :read_seq, :integer, null: false, default: 0, check: read_mark

@@ -6,8 +6,8 @@ defmodule Cyfr.Bus.ThreadListed do
   One thread in one person's list of threads, on that person's own
   `Cyfr.Bus.threads/2` topic, for the stream a canvas reads
   (`threads.changes`): the kind is `daily` or `workspace`, a thread of the
-  person's athanor, or `shared`, with the thread's `title`, for a thread
-  of the athanor its `tags` (a workspace thread's, none for a daily one), the display
+  person's athanor, or `shared`, with the thread's `title`, its `tags`
+  (a workspace thread's; an empty list for a daily or a shared one), the display
   names of its `people`, its `last_activity`, whether it `waits_on_you`,
   how many of its posts are `unread` to the person and, for a thread of
   the athanor, whether it is `archived` (behind the list's Archived

@@ -199,7 +199,7 @@ defmodule Aqua.Providers.Thread do
 
   # A removal carries its kind and id alone, so every other field is
   # nullable. A title is at most the 200 characters either store keeps;
-  # a shared thread carries no tags.
+  # a daily and a shared thread carry an empty list of tags.
   defp threads_shape do
     normalized(%{
       "type" => "object",
@@ -564,11 +564,12 @@ defmodule Aqua.Providers.Thread do
               required: true,
               description: "Thread id (all actions except today and list)"
             ),
-            Arg.new("tags", {:array, Arg.new(nil, :string, max: Aqua.Crew.tag_max())},
+            # Bounded by their rule alone (`Aqua.Crew.parse_tags/2`), which
+            # measures them as kept.
+            Arg.new("tags", {:array, Arg.new(nil, :string)},
               required: true,
               description:
-                "tags: a workspace thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; an empty list clears them",
-              max: Aqua.Crew.tags_max()
+                "tags: a workspace thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; an empty list clears them"
             )
           ],
           kind: :write,

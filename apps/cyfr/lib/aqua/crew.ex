@@ -546,18 +546,16 @@ defmodule Aqua.Crew do
     do: {:error, {:invalid_argument, "#{operation} takes 'title' as text"}}
 
   @doc """
-  A workspace thread's tags as `operation` takes them: at most
-  `tags_max/0`, each trimmed, 1 to `tag_max/0` code points of plain text
-  on one line with no comma, written in lower case, a repeat dropped and
-  their order kept; nil when absent, which leaves a thread's tags as they
-  are, and an empty list, which clears them. The one rule both Aqua's
-  writes and the person's hold tags to.
+  A workspace thread's tags as `operation` takes them, measured as they
+  are kept: each trimmed and written in lower case, 1 to `tag_max/0` code
+  points of plain text on one line with no comma, a repeat dropped and
+  their order kept, at most `tags_max/0` of them; nil when absent, which
+  leaves a thread's tags as they are, and an empty list, which clears
+  them. The one rule both Aqua's writes and the person's hold tags to;
+  no declaration bounds them before it.
   """
   @spec parse_tags(term(), String.t()) :: {:ok, [String.t()] | nil} | {:error, term()}
   def parse_tags(nil, _operation), do: {:ok, nil}
-
-  def parse_tags(tags, operation) when is_list(tags) and length(tags) > @tags_max,
-    do: {:error, {:invalid_argument, "#{operation} takes at most #{@tags_max} 'tags'"}}
 
   def parse_tags(tags, operation) when is_list(tags) do
     Enum.reduce_while(tags, {:ok, []}, fn tag, {:ok, acc} ->
@@ -567,13 +565,18 @@ defmodule Aqua.Crew do
       end
     end)
     |> case do
-      {:ok, parsed} -> {:ok, parsed |> Enum.reverse() |> Enum.uniq()}
+      {:ok, parsed} -> kept_tags(parsed |> Enum.reverse() |> Enum.uniq(), operation)
       refused -> refused
     end
   end
 
   def parse_tags(_tags, operation),
     do: {:error, {:invalid_argument, "#{operation} takes 'tags' as a list of text"}}
+
+  defp kept_tags(tags, operation) when length(tags) > @tags_max,
+    do: {:error, {:invalid_argument, "#{operation} takes at most #{@tags_max} 'tags'"}}
+
+  defp kept_tags(tags, _operation), do: {:ok, tags}
 
   defp parse_tag(tag, operation) when is_binary(tag) do
     # Measured as written, in lower case, which may hold more code points.

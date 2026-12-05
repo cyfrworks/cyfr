@@ -1165,6 +1165,22 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert tags(ctx, moon.id) == ["moon", "report"]
 
+      # Measured as kept: 32 letters with a space either side, and nine
+      # with one repeat, pass the declaration and are written as kept.
+      for {given, kept} <- [
+            {[" " <> String.duplicate("X", 32) <> " "], [String.duplicate("x", 32)]},
+            {~w(a b c d e f g h A), ~w(a b c d e f g h)}
+          ] do
+        assert {:ok, _} =
+                 Sanctum.Gate.call_external("thread", ctx, %{
+                   "action" => "tags",
+                   "thread" => moon.id,
+                   "tags" => given
+                 })
+
+        assert tags(ctx, moon.id) == kept
+      end
+
       # Its work is done, so it may be archived.
       Arca.Schemas.Thread
       |> Arca.Repo.get!(moon.id)
@@ -1196,18 +1212,18 @@ defmodule Aqua.Providers.ThreadTest do
       elsewhere = %{ctx | athanor_id: "ath_elsewhere"}
       assert {:error, {:not_found, "thread", _}} = tag(elsewhere, moon.id, ["theirs"])
 
-      for refused <- [["a, b"], ["two\nlines"], [String.duplicate("m", 33)], ["  "]],
+      for refused <- [
+            ["a, b"],
+            ["two\nlines"],
+            [String.duplicate("m", 33)],
+            ["  "],
+            Enum.map(1..9, &"t#{&1}")
+          ],
           do: assert({:error, {:invalid_argument, _}} = tag(ctx, moon.id, refused))
 
-      # The gate refuses a ninth tag and a list left out.
-      for args <- [%{"tags" => Enum.map(1..9, &"t#{&1}")}, %{}] do
-        assert {:refused, {:invalid_argument, _}} =
-                 admission(
-                   ctx,
-                   "thread",
-                   Map.merge(%{"action" => "tags", "thread" => moon.id}, args)
-                 )
-      end
+      # The gate refuses a list left out.
+      assert {:refused, {:invalid_argument, _}} =
+               admission(ctx, "thread", %{"action" => "tags", "thread" => moon.id})
 
       assert tags(ctx, moon.id) == ["moon"]
       assert tags(ctx, daily.id) == nil

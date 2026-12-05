@@ -20,8 +20,8 @@ defmodule Aqua.ThreadList do
   is matched as `thread.search` folds text (`Arca.ThreadStorage.list/2`'s
   `:title`), over every thread of the athanor before the list's window,
   and a shared thread's title the same way; a tag asked for is matched
-  whole by the store the same way (`:tag`), and a shared thread, which
-  carries none, is not listed for it.
+  whole by the store the same way (`:tag`), and the shared threads, which
+  carry none, are not read for it.
 
   `changed/2` follows the writes that move a listed thread's row as the
   list shows it: its creation, a message accepted into it, a turn's end,
@@ -210,11 +210,10 @@ defmodule Aqua.ThreadList do
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
-         {:ok, shared} <- shared(ctx.instance, user_id, kind),
+         {:ok, shared} <- shared(ctx.instance, user_id, kind, tag),
          {:ok, items} <- items(actor, Users.public_name(ctx.instance, person), threads) do
       shared =
         for listing <- shared,
-            is_nil(tag),
             titled?(listing.title, title),
             do: {ThreadListed.new(actor, :shared, listing), nil}
 
@@ -233,8 +232,10 @@ defmodule Aqua.ThreadList do
     end)
   end
 
-  defp shared(_instance, _user_id, :workspace), do: {:ok, []}
-  defp shared(instance, user_id, _kind), do: Sanctum.SharedThreads.listed(instance, user_id)
+  # A shared thread carries no tags, so a search by one reads none.
+  defp shared(_instance, _user_id, :workspace, _tag), do: {:ok, []}
+  defp shared(_instance, _user_id, _kind, tag) when is_binary(tag), do: {:ok, []}
+  defp shared(instance, user_id, _kind, nil), do: Sanctum.SharedThreads.listed(instance, user_id)
 
   defp bounded(nil), do: nil
   defp bounded(title) when is_binary(title), do: String.slice(title, 0, @title_max)
