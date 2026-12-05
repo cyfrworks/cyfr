@@ -1001,11 +1001,20 @@ fn host_authority(authority: &str) -> bool {
 }
 
 /// Whether `text` is a URL a guest's request may name
-/// (`Prima.Network.parse_url/1`): an `http` or `https` URL with a host and
-/// no user information.
+/// (`Prima.Network.parse_url/1`): an `http` or `https` URL with a host, no
+/// user information, and no port of digits alone past 65535 once its
+/// leading zeros are dropped.
 pub fn is_url(text: &str) -> bool {
     let uri = parse_uri(text);
     matches!(uri.scheme.as_deref(), Some("http" | "https"))
         && uri.host.is_some_and(|host| !host.is_empty())
         && uri.userinfo.is_none()
+        && !uri.port.is_some_and(port_past_bound)
+}
+
+/// Whether `port` is digits alone naming a number past 65535.
+fn port_past_bound(port: &str) -> bool {
+    let digits = port.trim_start_matches('0');
+    port.bytes().all(|b| b.is_ascii_digit())
+        && (digits.len() > 5 || digits.len() == 5 && digits > "65535")
 }
