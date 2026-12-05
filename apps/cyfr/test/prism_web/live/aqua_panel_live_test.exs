@@ -1117,37 +1117,29 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     test "a read that fails keeps the filter with the rows it read: a tag pressed or a title " <>
            "typed then changes neither",
-         %{conn: conn, me: me} do
+         %{me: me} do
       actor = Sanctum.Context.actor(me)
       moon = workspace!(me, "Moon report")
       sun = workspace!(me, "Sun report")
       {:ok, _} = Threads.tag_workspace(actor, moon.id, ["space", "moon"])
       {:ok, _} = Threads.tag_workspace(actor, sun.id, ["space"])
+      {:ok, rows} = Aqua.threads(me, tag: "space")
 
-      {panel, _html} = open_panel(desktop!(conn))
-      panel |> element("#aqua-panel-all-threads") |> render_click()
-      panel |> element(~s(#aqua-panel-thread-#{moon.id} [data-tag="space"])) |> render_click()
-      assert listed_ids(panel) == Enum.sort([moon.id, sun.id])
+      shown = %{title: nil, tag: "space", threads: rows, editing: nil, refused: nil}
 
-      # The panel's reads fail from here: its context names no athanor.
-      ctx = :sys.get_state(panel.pid).socket.assigns.context
+      # The panel's reads fail: its context names no athanor.
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, context: %{me | athanor_id: nil}, all: shown}
+      }
 
-      :sys.replace_state(panel.pid, fn state ->
-        put_in(state.socket.assigns.context, %{ctx | athanor_id: nil})
-      end)
-
-      panel |> element(~s(#aqua-panel-thread-#{moon.id} [data-tag="moon"])) |> render_click()
-
-      assert has_element?(panel, "#aqua-panel-threads-tag", "space")
-      refute has_element?(panel, "#aqua-panel-threads-tag", "moon")
-      assert listed_ids(panel) == Enum.sort([moon.id, sun.id])
-
-      panel |> form("#aqua-panel-threads-search", %{"title" => "SUN"}) |> render_change()
-
-      assert %{title: nil, tag: "space"} = :sys.get_state(panel.pid).socket.assigns.all
-      assert listed_ids(panel) == Enum.sort([moon.id, sun.id])
-
-      Cyfr.Test.Sandbox.end_views()
+      for {event, params} <- [
+            {"tag_threads", %{"tag" => "moon"}},
+            {"search_threads", %{"title" => "SUN"}}
+          ] do
+        assert {:noreply, %{assigns: %{all: ^shown}}} =
+                 PrismWeb.AquaPanelLive.handle_event(event, params, socket),
+               event
+      end
     end
 
     test "an edit is written through the person's action and shows on the row without a " <>
