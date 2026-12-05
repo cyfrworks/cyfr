@@ -562,7 +562,7 @@ defmodule Aqua.Providers.CardTest do
       assert {:ok, %{cards: []}} = read(ctx, turn)
 
       assert {:ok, %{cards: [%{key: ^inner, stands: "open"}]}} =
-               put(ctx, turn, [%{"card" => inner, "inside" => nil}])
+               put(ctx, turn, [%{"card" => inner, "inside" => ""}])
 
       assert {:ok, %{cards: [%{key: ^inner, waits: false}]}} = read(ctx, turn)
     end
@@ -596,7 +596,7 @@ defmodule Aqua.Providers.CardTest do
       assert %Prima.Refusal{class: :forbidden} = Prima.Refusal.classify(:cards_not_a_turn)
     end
 
-    test "params read back, are replaced whole, cleared by null, take a list and a fraction, and are listed",
+    test "params read back, are replaced whole, cleared by the empty object, take a list and a fraction, and are listed",
          %{ctx: ctx, room: room} do
       turn = running!(ctx, room)
       params = %{"column" => "doing", "at" => [1, 2.5], "tags" => ["a", "b"]}
@@ -610,8 +610,37 @@ defmodule Aqua.Providers.CardTest do
       assert {:ok, _} = put(ctx, turn, [%{"card" => key, "params" => [3, 0.25]}])
       assert {:ok, %{card: %{params: [3, 0.25]}}} = read(ctx, turn, %{"card" => key})
 
-      assert {:ok, _} = put(ctx, turn, [%{"card" => key, "params" => nil}])
+      assert {:ok, _} = put(ctx, turn, [%{"card" => key, "params" => %{}}])
       assert {:ok, %{card: %{params: nil}}} = read(ctx, turn, %{"card" => key})
+    end
+
+    # A model's call reaches the provider only through the loop's binding,
+    # which refuses a null anywhere in it: each clear is a value.
+    test "Aqua's call stops a card asking, takes it out of its group and clears its params",
+         %{ctx: ctx, room: room} do
+      turn = running!(ctx, room)
+
+      assert {:ok, %{cards: [_group, %{key: key}]}} =
+               put(ctx, turn, [
+                 %{"as" => "g", "title" => "Decisions", "kind" => "group"},
+                 %{
+                   "title" => "Which day?",
+                   "inside" => "g",
+                   "asks" => "one",
+                   "choices" => ["Monday", "Tuesday"],
+                   "params" => %{"column" => "doing"}
+                 }
+               ])
+
+      clears = %{"card" => key, "asks" => "none", "inside" => "", "params" => %{}}
+
+      assert {:ok, %{kind: :catalog, tool: "card", action: "put", args: args}} =
+               Aqua.Loop.Binding.resolve("card.put", %{"cards" => [clears]})
+
+      assert {:ok, %{cards: [%{key: ^key, stands: "open"}]}} = put(ctx, turn, args["cards"])
+
+      assert {:ok, %{card: %{asks: nil, choices: nil, inside: nil, params: nil, waits: false}}} =
+               read(ctx, turn, %{"card" => key})
     end
 
     test "a page stops short of 200,000 rendered bytes, its cursor goes on from there, and one big card is a page",

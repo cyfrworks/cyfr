@@ -944,7 +944,7 @@ type CardActArgsActsItem struct {
 	Picked Field[[]int] `json:"picked,omitzero"`
 	// answer: the person's own words
 	Words Field[string] `json:"words,omitzero"`
-	// change: the card's new title, text or params, each whole
+	// change: the card's new title, text or params, each whole; {} clears the params
 	Set Field[CardActArgsActsItemSet] `json:"set,omitzero"`
 }
 
@@ -962,7 +962,7 @@ func (args *CardActArgsActsItem) UnmarshalJSON(data []byte) error {
 type CardActArgsActsItemSet struct {
 	Title  Field[string] `json:"title,omitzero"`
 	Text   Field[string] `json:"text,omitzero"`
-	Params Field[*any]   `json:"params,omitzero"`
+	Params Field[any]    `json:"params,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.

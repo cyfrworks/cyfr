@@ -38,13 +38,13 @@ defmodule Prima.Card do
 
   Aqua writes every field; the person and a canvas change
   `title`, `text` and `params` only. Each field's bound is `check_set/2`'s.
-  A row that sets a field replaces it whole, `params` included. A field is
-  cleared by null (`asks`, `inside`, `params`), by `""` (`text`) or by
-  `[]` (`after`); `title`, `kind` and `mark` are never cleared. `choices`
-  are cleared with `asks`: a null `asks` clears them too, and a null
-  `choices` is taken only beside an `asks`, as when a question of choices
-  becomes one asked in words. A card's `choices` are read only while its
-  `asks` is `one` or `many`.
+  A row that sets a field replaces it whole, `params` included. No field
+  is ever null: a field is cleared by a value of its own, `none` for
+  `asks`, `""` for `text` and `inside`, `[]` for `after` and the empty
+  object for `params`, and reads as absent once cleared; `title`, `kind`
+  and `mark` are never cleared. `choices` have no clear of their own: a
+  row that sets `asks` to anything but `one` or `many` clears them. A
+  card's `choices` are read only while its `asks` is `one` or `many`.
 
   ## The question's identity
 
@@ -76,7 +76,7 @@ defmodule Prima.Card do
   @fields ~w(title text kind mark asks choices inside after params)
   @person_fields ~w(title text params)
   @marks ~w(open done dropped)
-  @asks ~w(one many words)
+  @asks ~w(one many words none)
   @act_types %{"answer" => :answer, "dismiss" => :dismiss, "change" => :change}
   @acts Map.keys(@act_types)
 
@@ -99,7 +99,6 @@ defmodule Prima.Card do
           :required
           | :unknown
           | :nothing_set
-          | :not_clearable
           | :invalid
           | :empty
           | :too_long
@@ -175,6 +174,10 @@ defmodule Prima.Card do
   @spec kinds() :: [String.t()]
   def kinds, do: @kinds
 
+  @doc "What a card may ask: `none` asks nothing."
+  @spec asks() :: [String.t()]
+  def asks, do: @asks
+
   @doc "The acts a person or a canvas takes on a card."
   @spec acts() :: [String.t()]
   def acts, do: @acts
@@ -224,13 +227,11 @@ defmodule Prima.Card do
     end)
   end
 
-  # A null `choices` is the clearing that goes with `asks`; `choices` set
-  # beside an `asks` that takes none are refused in the row itself.
-  defp check_choices_clear(%{"choices" => nil} = set) when not is_map_key(set, "asks"),
-    do: {:error, {"choices", :not_clearable}}
-
-  defp check_choices_clear(%{"choices" => [_ | _], "asks" => asks}) when asks in [nil, "words"],
-    do: {:error, {"choices", :disagrees_with_asks}}
+  # `choices` set beside an `asks` that takes none are refused in the row
+  # itself.
+  defp check_choices_clear(%{"choices" => _choices, "asks" => asks})
+       when asks in ["words", "none"],
+       do: {:error, {"choices", :disagrees_with_asks}}
 
   defp check_choices_clear(_set), do: :ok
 
@@ -262,17 +263,12 @@ defmodule Prima.Card do
   end
 
   defp check_field("mark", mark) when mark in @marks, do: :ok
-  defp check_field("asks", asks) when asks in @asks or is_nil(asks), do: :ok
-  defp check_field("choices", nil), do: :ok
+  defp check_field("asks", asks) when asks in @asks, do: :ok
   defp check_field("choices", choices) when is_list(choices), do: check_choices(choices)
-  defp check_field("inside", nil), do: :ok
-  defp check_field("inside", id) when is_binary(id) and id != "", do: :ok
+  defp check_field("inside", id) when is_binary(id), do: :ok
   defp check_field("after", ids) when is_list(ids), do: check_after(ids)
-  defp check_field("params", nil), do: :ok
+  defp check_field(_field, nil), do: {:error, :invalid}
   defp check_field("params", params), do: check_params(params)
-
-  defp check_field(field, nil) when field in ~w(title text kind mark after),
-    do: {:error, :not_clearable}
 
   defp check_field(_field, _value), do: {:error, :invalid}
 
@@ -343,7 +339,7 @@ defmodule Prima.Card do
 
     choices =
       cond do
-        Map.has_key?(set, "asks") and is_nil(set["asks"]) -> nil
+        Map.has_key?(set, "asks") and set["asks"] not in ["one", "many"] -> nil
         Map.has_key?(set, "choices") -> set["choices"]
         true -> current["choices"]
       end
@@ -547,11 +543,15 @@ defmodule Prima.Card do
   defp apply_role(%{type: :dismiss}, acc), do: acc
 
   defp apply_set(acc, set, row) do
-    # A null `asks` clears `choices` with it, supplied by the same row.
-    set =
-      if Map.has_key?(set, "asks") and is_nil(set["asks"]),
-        do: Map.put(set, "choices", nil),
-        else: set
+    # An `asks` that takes no pick clears `choices`, as the row's own.
+    acc =
+      if Map.has_key?(set, "asks") and set["asks"] not in ["one", "many"],
+        do: %{
+          acc
+          | fields: Map.delete(acc.fields, "choices"),
+            set_by: Map.delete(acc.set_by, "choices")
+        },
+        else: acc
 
     acc = close(acc, set, row)
 
@@ -582,9 +582,10 @@ defmodule Prima.Card do
     if fields["asks"] in ["one", "many"], do: fields, else: Map.delete(fields, "choices")
   end
 
-  defp cleared?(_field, nil), do: true
-  defp cleared?("text", ""), do: true
+  defp cleared?("asks", "none"), do: true
+  defp cleared?(field, "") when field in ["text", "inside"], do: true
   defp cleared?("after", []), do: true
+  defp cleared?("params", params) when params == %{}, do: true
   defp cleared?(_field, _value), do: false
 
   defp closing("dismissed", acc), do: acc.dismissal

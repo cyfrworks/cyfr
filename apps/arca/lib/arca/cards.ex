@@ -342,7 +342,7 @@ defmodule Arca.Cards do
           id -> {:ok, Map.put(set, field, id)}
         end
 
-      _absent_null_or_invalid ->
+      _absent_cleared_or_invalid ->
         {:ok, set}
     end
   end
@@ -377,7 +377,8 @@ defmodule Arca.Cards do
     end
   end
 
-  defp not_inside_dismissed(%{"inside" => parent}, rows) when is_binary(parent) do
+  defp not_inside_dismissed(%{"inside" => parent}, rows)
+       when is_binary(parent) and parent != "" do
     case fold_card(rows, parent) do
       %Prima.Card{stands: "dismissed"} -> {:error, {"inside", :dismissed}}
       _open_or_absent -> :ok
@@ -409,7 +410,7 @@ defmodule Arca.Cards do
     end)
   end
 
-  defp stands?(_field, cleared, _read) when cleared in [nil, []], do: true
+  defp stands?(_field, cleared, _read) when cleared in ["", []], do: true
   defp stands?("inside", parent, read), do: parent == read
   defp stands?("after", ids, read), do: Enum.all?(ids, &(&1 in List.wrap(read)))
 
