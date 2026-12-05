@@ -592,7 +592,7 @@ defmodule PrismWeb.ShellCardActsTest do
     # A send naming a card the stream does not publish, or a stale press,
     # is refused whole at that entry; a closed card's change as the
     # operation refuses it.
-    test "five acts in one send are written, accepted and sent by the stream; a send it cannot hold is refused whole",
+    test "five acts in one send are written, accepted and told by the stream, and reach Aqua as one message; a send it cannot hold is refused whole",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       # The turn the canvas's message opens stops before the test's paths go.
       Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -688,16 +688,15 @@ defmodule PrismWeb.ShellCardActsTest do
 
       assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
 
-      for id <- [ask.id, words.id, cleared.id, held.id],
-          do: assert_receive(%Cyfr.Bus.Cards{kind: :card, id: ^id})
+      assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}
+      {:ok, items} = Cyfr.Providers.Cards.picture(person(user, athanor), "daily")
+      pictured = Map.new(items, &{&1.id, &1})
 
-      gone_id = gone.id
-      assert_receive %Cyfr.Bus.Cards{kind: :removed, id: ^gone_id}
-
-      assert %{card: %{answer: %{picked: [0]}}} = card(made, ask.id)
-      assert %{card: %{fields: %{"text" => "one\ntwo\nthree"}}} = card(made, words.id)
-      assert %{card: %{fields: %{"params" => ^params}}} = card(made, held.id)
-      refute Map.has_key?(card(made, cleared.id).card.fields, "text")
+      assert %{answer: %{"picked" => ["Yes"]}, waits: false} = pictured[ask.id]
+      refute Map.has_key?(pictured, gone.id)
+      assert %{text: "one\ntwo\nthree"} = pictured[words.id]
+      assert %{params: ^params} = pictured[held.id]
+      assert %{text: ""} = pictured[cleared.id]
 
       # Once its rows are five seconds old, the thread takes one message
       # from the canvas listing the five acts.
@@ -721,10 +720,19 @@ defmodule PrismWeb.ShellCardActsTest do
                  &is_map(Arca.ThreadStorage.payload(&1)["card_send"])
                )
 
-      assert Enum.map(Arca.ThreadStorage.payload(message)["card_send"]["acts"], & &1["card"]) ==
-               Enum.map(acts, & &1["card"])
+      told = Arca.ThreadStorage.payload(message)["card_send"]["acts"]
+      assert Enum.map(told, & &1["card"]) == Enum.map(acts, & &1["card"])
 
-      assert is_binary(message.turn_id)
+      # What Aqua's turn reads of it: a line an act, under the canvas's
+      # heading, as the crew's case reads two in the model's request.
+      assert message.content == Aqua.Reader.canvas_sent(told)
+      for title <- ["Ship it?", "Old note", "Words", "Cleared", "Held"],
+          do: assert(message.content =~ "«#{title}»")
+
+      assert {:ok, %{agent: "aqua", thread_id: thread_id}} =
+               Aqua.Tape.turn(person(user, athanor), message.turn_id)
+
+      assert thread_id == today.id
     end
   end
 

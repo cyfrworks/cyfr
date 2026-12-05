@@ -1712,7 +1712,7 @@ defmodule Arca.CardsTest do
   end
 
   describe "the announcement" do
-    test "each committed change is told once, with the thread, the cards and whether the summary moved; a refusal tells nothing",
+    test "each committed change is told once, with its CYFR, athanor and thread; a refusal tells nothing",
          %{actor: actor} do
       ref = make_ref()
       me = self()
@@ -1731,23 +1731,13 @@ defmodule Arca.CardsTest do
       day = day!(actor)
       [%{id: id}] = aqua!(actor, day, [%{"title" => "Told"}])
 
-      told = %{
-        instance: actor.instance,
-        athanor_id: actor.athanor_id,
-        thread_id: day.id,
-        cards: [id],
-        jobs: [],
-        posts: [],
-        summary: true,
-        deleted: nil
-      }
+      told = %{instance: actor.instance, athanor_id: actor.athanor_id, thread_id: day.id}
 
       assert_receive {^ref, %{count: 1}, ^told}
       thread_id = day.id
 
       {:ok, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
-      dismissed = %{told | summary: false}
-      assert_receive {^ref, %{count: 1}, ^dismissed}
+      assert_receive {^ref, %{count: 1}, ^told}
 
       {:error, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
       {:error, :no_acts} = canvas(actor, day, [])

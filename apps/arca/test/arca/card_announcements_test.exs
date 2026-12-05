@@ -7,8 +7,8 @@ defmodule Arca.CardAnnouncementsTest do
   `Arca.Cards.announcing/2`): one announcement a thread, after the commit
   of every write it shows — a card's rows, a request written, delivered,
   answered or stopped, a post naming a card, a workspace thread's state
-  moving, a thread's deletion — each held whole, and nothing for a write
-  refused or rolled back.
+  moving, a thread's deletion — naming its writer's CYFR, athanor and
+  thread and nothing else, and nothing for a write refused or rolled back.
   """
 
   use ExUnit.Case, async: false
@@ -21,7 +21,6 @@ defmodule Arca.CardAnnouncementsTest do
 
   @grant %{grant: :stored, verify: &Arca.Test.Actor.admits/1}
   @canvas "t:alice.board:1.2.0"
-  @quiet %{cards: [], jobs: [], posts: [], summary: false, deleted: nil}
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -216,29 +215,20 @@ defmodule Arca.CardAnnouncementsTest do
     end
   end
 
-  defp told(actor, thread, change) do
-    Map.merge(
-      @quiet,
-      Map.merge(
-        %{instance: actor.instance, athanor_id: actor.athanor_id, thread_id: thread.id},
-        change
-      )
-    )
-  end
+  defp told(actor, thread),
+    do: %{instance: actor.instance, athanor_id: actor.athanor_id, thread_id: thread.id}
 
   # The one announcement since the last flush, whole, and no other.
-  defp assert_told(ref, actor, thread, change) do
-    expected = told(actor, thread, change)
-    count = length(expected.cards) + length(expected.jobs) + length(expected.posts)
-    assert_received {^ref, %{count: ^count}, metadata}
-    assert metadata == expected
+  defp assert_told(ref, actor, thread) do
+    assert_received {^ref, %{count: 1}, metadata}
+    assert metadata == told(actor, thread)
     refute_received {^ref, _, _}
   end
 
   # ---- card rows -----------------------------------------------------------
 
   describe "a card's rows" do
-    test "a put and a person's answer and change move the summary; a dismissal alone does not",
+    test "a put, and a person's answer, change and dismissal, each announce their thread",
          %{actor: actor, ref: ref} do
       day = day!(actor)
       flush(ref)
@@ -251,7 +241,7 @@ defmodule Arca.CardAnnouncementsTest do
           cards: [%{"title" => "Note"}, %{"title" => "Why?", "asks" => "words"}]
         })
 
-      assert_told(ref, actor, day, %{cards: Enum.sort([id, q]), summary: true})
+      assert_told(ref, actor, day)
       cancel!(actor, turn)
       flush(ref)
 
@@ -261,32 +251,32 @@ defmodule Arca.CardAnnouncementsTest do
       {:ok, _} =
         act(actor, day, %{"card" => q, "act" => "answer", "question" => question, "words" => "w"})
 
-      assert_told(ref, actor, day, %{cards: [q], summary: true})
+      assert_told(ref, actor, day)
 
       {:ok, _} = act(actor, day, %{"card" => id, "act" => "change", "set" => %{"text" => "x"}})
-      assert_told(ref, actor, day, %{cards: [id], summary: true})
+      assert_told(ref, actor, day)
 
       {:ok, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
-      assert_told(ref, actor, day, %{cards: [id]})
+      assert_told(ref, actor, day)
     end
 
-    test "a canvas's send counts by its acts", %{actor: actor, ref: ref} do
+    test "a canvas's send announces its thread", %{actor: actor, ref: ref} do
       day = day!(actor)
       [%{id: one}, %{id: two}] = aqua!(actor, day, [%{"title" => "One"}, %{"title" => "Two"}])
       flush(ref)
 
       {:ok, _} = canvas(actor, day, [%{"card" => one, "act" => "dismiss"}])
-      assert_told(ref, actor, day, %{cards: [one]})
+      assert_told(ref, actor, day)
 
       {:ok, _} =
         canvas(actor, day, [
           %{"card" => two, "act" => "change", "set" => %{"text" => "x"}}
         ])
 
-      assert_told(ref, actor, day, %{cards: [two], summary: true})
+      assert_told(ref, actor, day)
     end
 
-    test "a dismissal that moves its workspace thread's state moves the summary",
+    test "a dismissal that moves its workspace thread's state announces it once",
          %{actor: actor, ref: ref} do
       workspace = workspace!(actor)
       [%{id: q}] = aqua!(actor, workspace, [%{"title" => "Why?", "asks" => "words"}])
@@ -295,22 +285,22 @@ defmodule Arca.CardAnnouncementsTest do
 
       {:ok, _} = act(actor, workspace, %{"card" => q, "act" => "dismiss"})
       assert {:ok, %{workspace_state: "open"}} = Threads.get(actor, workspace.id)
-      assert_told(ref, actor, workspace, %{cards: [q], summary: true})
+      assert_told(ref, actor, workspace)
     end
   end
 
   # ---- jobs ----------------------------------------------------------------
 
   describe "a request" do
-    test "written: its id on its room", %{actor: actor, ref: ref} do
+    test "written: on its room", %{actor: actor, ref: ref} do
       day = day!(actor)
       flush(ref)
 
       request = request!(actor, day, "planner", "plan it")
-      assert_told(ref, actor, day, %{jobs: [request.id]})
+      assert_told(ref, actor, day)
     end
 
-    test "delivered into its member's thread: its id on the room that asked, the summary moved",
+    test "delivered into its member's thread: on the room that asked",
          %{actor: actor, ref: ref} do
       day = day!(actor)
       request = request!(actor, day, "planner", "plan it")
@@ -318,10 +308,10 @@ defmodule Arca.CardAnnouncementsTest do
       flush(ref)
 
       {:ok, _} = delivered(actor, day, child, request)
-      assert_told(ref, actor, day, %{jobs: [request.id], summary: true})
+      assert_told(ref, actor, day)
     end
 
-    test "answered: the ids it answered, the summary moved", %{actor: actor, ref: ref} do
+    test "answered: on its room", %{actor: actor, ref: ref} do
       day = day!(actor)
       first = request!(actor, day, "planner", "one")
       second = request!(actor, day, "planner", "two")
@@ -341,10 +331,10 @@ defmodule Arca.CardAnnouncementsTest do
           answers: [first.id, second.id, other.id]
         })
 
-      assert_told(ref, actor, day, %{jobs: Enum.sort([first.id, second.id]), summary: true})
+      assert_told(ref, actor, day)
     end
 
-    test "stopped with its workspace thread: its id, the summary moved",
+    test "stopped with its workspace thread: on it",
          %{actor: actor, ref: ref} do
       workspace = workspace!(actor)
       request = request!(actor, workspace, "planner", "plan it")
@@ -352,10 +342,10 @@ defmodule Arca.CardAnnouncementsTest do
 
       {:ok, _} = TurnStorage.stop_work(actor, workspace.id, Map.put(@grant, :error, "stopped"))
       assert {:ok, %{workspace_state: "stopped"}} = Threads.get(actor, workspace.id)
-      assert_told(ref, actor, workspace, %{jobs: [request.id], summary: true})
+      assert_told(ref, actor, workspace)
     end
 
-    test "stopped with its member's thread: its id on the room that asked, the summary moved",
+    test "stopped with its member's thread: on the room that asked",
          %{actor: actor, ref: ref} do
       day = day!(actor)
       request = request!(actor, day, "planner", "plan it")
@@ -365,13 +355,13 @@ defmodule Arca.CardAnnouncementsTest do
 
       {:ok, _} = TurnStorage.stop_work(actor, child.id, Map.put(@grant, :error, "stopped"))
       assert {:ok, %{status: "expired"}} = Threads.get_message(actor, request.id)
-      assert_told(ref, actor, day, %{jobs: [request.id], summary: true})
+      assert_told(ref, actor, day)
     end
   end
 
   # ---- posts, state, deletion ----------------------------------------------
 
-  test "a post naming a card: its id", %{actor: actor, ref: ref} do
+  test "a post naming a card: on its thread", %{actor: actor, ref: ref} do
     day = day!(actor)
     [%{id: id}] = aqua!(actor, day, [%{"title" => "Report"}])
     flush(ref)
@@ -381,10 +371,10 @@ defmodule Arca.CardAnnouncementsTest do
         message: %{author: "aqua", sent_by: "aqua", content: "a file", card_id: id}
       })
 
-    assert_told(ref, actor, day, %{posts: [post.id]})
+    assert_told(ref, actor, day)
   end
 
-  test "a turn's end that moves its workspace thread's state moves the summary",
+  test "a turn's end that moves its workspace thread's state: on it",
        %{actor: actor, ref: ref} do
     workspace = workspace!(actor)
     turn = turn!(actor, workspace)
@@ -392,10 +382,10 @@ defmodule Arca.CardAnnouncementsTest do
 
     cancel!(actor, turn, %{ended_by: :person})
     assert {:ok, %{workspace_state: "stopped"}} = Threads.get(actor, workspace.id)
-    assert_told(ref, actor, workspace, %{summary: true})
+    assert_told(ref, actor, workspace)
   end
 
-  test "a deleted workspace thread and a deleted daily thread are told gone, nothing else of them",
+  test "a deleted workspace thread and a deleted daily thread: each on itself",
        %{actor: actor, ref: ref} do
     workspace = workspace!(actor)
     _job = request!(actor, workspace, "planner", "plan it")
@@ -404,10 +394,10 @@ defmodule Arca.CardAnnouncementsTest do
     flush(ref)
 
     {:ok, _} = Threads.delete(actor, workspace.id, @grant)
-    assert_told(ref, actor, workspace, %{deleted: "workspace"})
+    assert_told(ref, actor, workspace)
 
     {:ok, _} = Threads.delete(actor, day.id, @grant)
-    assert_told(ref, actor, day, %{deleted: "daily"})
+    assert_told(ref, actor, day)
   end
 
   # ---- refusals ------------------------------------------------------------
@@ -428,6 +418,9 @@ defmodule Arca.CardAnnouncementsTest do
       refute_received {^ref, _, _}
     end
 
+    # No writer on this tree reaches a noted step inside a transaction it
+    # opened itself (`Arca.Cards.announcing/2`): what this proves is that
+    # one rolled back announces nothing.
     test "for a put rolled back with the transaction it ran inside", %{actor: actor, ref: ref} do
       day = day!(actor)
       turn = turn!(actor, day)
@@ -450,9 +443,58 @@ defmodule Arca.CardAnnouncementsTest do
       day = day!(actor)
       flush(ref)
 
-      :ok = Cards.note(day.id, cards: ["msg_leaked"], summary: true)
-      request = request!(actor, day, "planner", "plan it")
-      assert_told(ref, actor, day, %{jobs: [request.id]})
+      :ok = Cards.note(actor, "thread_leaked")
+      _request = request!(actor, day, "planner", "plan it")
+      assert_told(ref, actor, day)
+    end
+  end
+
+  describe "two athanors' writes in one transaction" do
+    test "each reach their own athanor's thread alone", %{actor: actor} do
+      other = Arca.Test.Actor.local(athanor_id: "ath_other")
+      Arca.Test.Actor.athanor!("ath_other")
+      mine = day!(actor)
+      theirs = day!(other)
+      turn = turn!(actor, mine)
+
+      ref = make_ref()
+      me = self()
+      handler = "card-announcements-both-#{inspect(ref)}"
+      athanors = [actor.athanor_id, other.athanor_id]
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :arca, :card, :changed],
+          fn _event, _measurements, %{athanor_id: athanor_id} = metadata, _ ->
+            if athanor_id in athanors, do: send(me, {ref, metadata})
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {:ok, :written} =
+        Cards.announcing(actor, fn ->
+          Arca.Repo.locking_transaction(fn ->
+            {:ok, [_]} =
+              Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => "Mine"}]})
+
+            _request = request!(other, theirs, "planner", "theirs")
+            :written
+          end)
+        end)
+
+      told =
+        for _ <- 1..2 do
+          assert_received {^ref, metadata}
+          metadata
+        end
+
+      refute_received {^ref, _}
+
+      assert Enum.sort_by(told, & &1.athanor_id) ==
+               Enum.sort_by([told(actor, mine), told(other, theirs)], & &1.athanor_id)
     end
   end
 end

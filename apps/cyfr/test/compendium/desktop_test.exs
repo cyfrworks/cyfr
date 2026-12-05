@@ -74,6 +74,78 @@ defmodule Compendium.DesktopTest do
              Compendium.desktop_control(ctx, desktop, "pause", elsewhere.id)
   end
 
+  test "a picked control's call takes a value cards.changes publishes for the frame's thread, " <>
+         "its kind and its answer's labels among them",
+       %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "go"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    {:ok, [%{id: id}]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Ship it?", "asks" => "one", "choices" => ["Yes", "No"]}]
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    {:ok, %{cards: [%{card: card}]}} = Arca.Cards.read(actor, daily.id)
+
+    {:ok, _} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "yes", client_id: "c-yes"},
+        card: %{
+          "card" => id,
+          "act" => "answer",
+          "press" => Prima.Card.press(id, card.question, 0)
+        }
+      })
+
+    {:ok, declaration} =
+      Tincture.from_manifest(%{
+        "tincture" => %{
+          "canvas" => %{
+            "data" => ["cards.changes"],
+            "controls" =>
+              for {control, field} <- [{"picked", "/answer/picked"}, {"kind", "/kind"}] do
+                %{
+                  "id" => control,
+                  "label" => control,
+                  "operation" => "schedule.pause",
+                  "pick" => %{
+                    "stream" => "cards.changes",
+                    "field" => field,
+                    "arg" => "schedule_id"
+                  }
+                }
+              end
+          }
+        }
+      })
+
+    ctx = %{ctx | frame_thread: "daily"}
+
+    for {control, value} <- [{"picked", "Yes"}, {"kind", "card"}],
+        do:
+          assert(
+            Compendium.desktop_control(ctx, declaration.desktop, control, value) ==
+              {:ok, {:direct, {"schedule/pause", %{"schedule_id" => value}}}}
+          )
+
+    assert {:error, {:invalid_argument, _}} =
+             Compendium.desktop_control(ctx, declaration.desktop, "picked", "No")
+  end
+
   test "a control the desktop does not declare, or one the control rule refuses, makes no call",
        %{
          ctx: ctx

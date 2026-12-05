@@ -3,11 +3,11 @@
 
 defmodule Cyfr.Providers.CardsTest do
   @moduledoc """
-  The stream `cards.changes` (`Cyfr.Providers.Cards`): a thread's cards,
-  first as the refresh answers them and then as the bridge sends each
-  write's change on its binding's topic, read against the vector
-  `tests/fixtures/cards_stream.json` and against each window and each
-  write the stream sends for.
+  The stream `cards.changes` (`Cyfr.Providers.Cards`): a thread's cards
+  as the refresh answers them, read against the vector
+  `tests/fixtures/cards_stream.json` and against each window, and the
+  `reset` the bridge puts on a binding's topic after each write, after
+  which the picture read again is right.
   """
 
   # The bus subscriptions and the telemetry the bridge handles are the
@@ -307,52 +307,19 @@ defmodule Cyfr.Providers.CardsTest do
     Enum.map(items, &read_as/1)
   end
 
-  # One process a binding's topic, which hands on what it hears tagged
-  # with the binding. The bridge sends in the writing process, so what a
-  # write sent is in each listener's mailbox ahead of any later message
-  # from the test.
-  defp listen(actor, subject) do
-    test = self()
+  # The bindings `subjects` listened to from the test's own process. The
+  # bridge sends in the writing process, so a write's resets are in the
+  # mailbox once it returns.
+  defp listen(actor, subjects),
+    do: for(s <- subjects, do: :ok = Bus.subscribe(actor, Bus.cards(actor, s)))
 
-    pid =
-      spawn_link(fn ->
-        :ok = Bus.subscribe(actor, Bus.cards(actor, subject))
-        send(test, {:listening, self()})
-        hand_on(test, subject)
-      end)
-
-    assert_receive {:listening, ^pid}
-    pid
-  end
-
-  defp hand_on(test, subject) do
+  # The resets heard since the last call, each binding's subject once a
+  # reset, in the order sent.
+  defp resets do
     receive do
-      %Bus.Cards{} = payload ->
-        send(test, {:heard, subject, payload})
-        hand_on(test, subject)
-
-      {:flush, ref} ->
-        send(test, {:flushed, ref})
-        hand_on(test, subject)
-    end
-  end
-
-  # What each binding heard since the last call, in the order sent.
-  defp heard(listeners) do
-    for pid <- listeners do
-      ref = make_ref()
-      send(pid, {:flush, ref})
-      assert_receive {:flushed, ^ref}
-    end
-
-    collect([])
-  end
-
-  defp collect(acc) do
-    receive do
-      {:heard, subject, payload} -> collect([{subject, payload} | acc])
+      %Bus.Cards{kind: :reset, id: subject} -> [subject | resets()]
     after
-      0 -> Enum.reverse(acc)
+      0 -> []
     end
   end
 
@@ -371,12 +338,12 @@ defmodule Cyfr.Providers.CardsTest do
       assert Bus.grantable?(stream.topic, true)
 
       assert {stream.key, stream.removal, stream.reread, stream.stale_after} ==
-               {"id", "removed", ["reset"], 900}
+               {"id", nil, ["reset"], 900}
 
       assert {:ok, stream.shape} == Shape.validate(stream.shape)
       assert Enum.sort(Map.keys(stream.shape["fields"])) == Enum.sort(stream.projection)
       assert Enum.sort(stream.shape["required"]) == ~w(at id kind revision)
-      assert stream.shape["fields"]["kind"]["values"] == ~w(card job file thread removed reset)
+      assert stream.shape["fields"]["kind"]["values"] == ~w(card job file thread reset)
       assert {Provider, :picture} = stream.refresh
       assert {:ok, {Provider, ^stream}} = Sanctum.Catalog.lookup_stream(@stream)
     end
@@ -387,7 +354,7 @@ defmodule Cyfr.Providers.CardsTest do
   # ---------------------------------------------------------------------------
 
   describe "the vector" do
-    test "its pictures and changes are what the provider answers for the same rows",
+    test "its pictures are what the provider answers for the same rows",
          %{ctx: ctx, actor: actor} do
       day = Date.utc_today()
       vector = vector(day)
@@ -396,15 +363,13 @@ defmodule Cyfr.Providers.CardsTest do
 
       assert vector["envelope"] == %{
                "key" => stream.key,
-               "removal" => stream.removal,
                "reread" => stream.reread,
                "stale_after" => stream.stale_after
              }
 
       rows = vector_rows!(actor, vector, day)
-      ws = rows.workspace
 
-      for {binding, subject} <- [{"workspace", ws.id}, {"daily", "daily"}] do
+      for {binding, subject} <- [{"workspace", rows.workspace.id}, {"daily", "daily"}] do
         expected = vector["bindings"][binding]
         items = picture(ctx, subject)
 
@@ -434,56 +399,6 @@ defmodule Cyfr.Providers.CardsTest do
 
         assert drawn(named) == expected["cards"]
       end
-
-      [answer, file, dismissal, retitle] = vector["bindings"]["workspace"]["changes"]
-      [summary_answer, summary_retitle, reset] = vector["bindings"]["daily"]["changes"]
-
-      threads = [ws, rows.today]
-
-      told =
-        written!(actor, threads, answer, fn ->
-          act!(actor, ws, %{"card" => rows.c4, "act" => "answer", "press" => rows.fly})
-        end)
-
-      first = sent(told, rows, %{"workspace" => answer, "daily" => summary_answer})
-
-      told = written!(actor, threads, file, fn -> post!(actor, ws, rows.c2, [rows.newest]) end)
-      [newest] = for {_, %{kind: :file, post: post}} <- told, do: post
-      rows = %{rows | names: Map.put(rows.names, newest, rows.newest_post)}
-      second = sent(told, rows, %{"workspace" => file})
-
-      told =
-        written!(actor, threads, dismissal, fn ->
-          act!(actor, ws, %{"card" => rows.c7, "act" => "dismiss"})
-        end)
-
-      third = sent(told, rows, %{"workspace" => dismissal})
-
-      turn = turn!(actor, ws)
-
-      told =
-        written!(actor, threads, retitle, fn ->
-          {:ok, _} =
-            Threads.name_workspace(actor, turn.id, ws.id, %{
-              fence: turn.fence,
-              title: "Move the blog to Fly"
-            })
-        end)
-
-      fourth = sent(told, rows, %{"workspace" => retitle, "daily" => summary_retitle})
-      cancel!(actor, turn)
-
-      told =
-        written!(actor, threads, reset, fn ->
-          {:ok, _} = Threads.delete(actor, rows.today.id, @grant)
-        end)
-
-      fifth = sent(told, rows, %{"daily" => reset})
-
-      # Revisions rise in publication order across both bindings.
-      for [earlier, later] <-
-            Enum.chunk_every([first, second, third, fourth, fifth], 2, 1, :discard),
-          do: assert(Enum.max(earlier) < Enum.min(later))
     end
   end
 
@@ -513,11 +428,7 @@ defmodule Cyfr.Providers.CardsTest do
   defp of_kind(items, kind), do: Enum.filter(items, &(&1["kind"] == kind))
   defp ids(items), do: items |> Enum.map(& &1["id"]) |> MapSet.new()
 
-  # What one binding heard, as a canvas reads it: `{kind, id}` in order.
-  defp told(heard, subject),
-    do: for({^subject, payload} <- heard, do: read_as(payload))
-
-  defp kinds(items), do: Enum.map(items, &{&1["kind"], &1["id"]})
+  defp card(items, id), do: Enum.find(items, &(&1["id"] == id))
 
   describe "each window of the first read" do
     test "230 visible open cards are handed as 200, the waiting ones among them, and open_more of 30",
@@ -602,31 +513,123 @@ defmodule Cyfr.Providers.CardsTest do
     end
   end
 
-  describe "an item leaving a window" do
-    test "a 201st open card sends the card, removed for the one displaced and open_more of 1; closing one of 201 sends the one outside",
-         %{actor: actor} do
+  describe "a write is told as a reset, and the picture read after it is right" do
+    test "a 21st file on a card: the newest twenty, and files_more of 1", %{
+      ctx: ctx,
+      actor: actor
+    } do
+      {_today, ws} = threads!(actor)
+      [task] = put!(actor, ws, [%{"title" => "Write the pages", "kind" => "task"}])
+      posts = for n <- 1..20, do: post!(actor, ws, task.id, [{"f#{n}.md", "f#{n}.md", n}])
+
+      for {post, i} <- Enum.with_index(posts),
+          do: dated!(row(post), DateTime.add(an_hour_ago(), i, :second))
+
+      listen(actor, [ws.id, "daily"])
+      newest = post!(actor, ws, task.id, [{"f21.md", "f21.md", 21}])
+
+      assert resets() == [ws.id, "daily"]
+      items = picture(ctx, ws.id)
+      files = of_kind(items, "file")
+      assert length(files) == 20
+      kept = for {post, n} <- Enum.with_index(posts, 1), n > 1, do: "#{post}/f#{n}.md"
+      assert ids(files) == MapSet.new(["#{newest}/f21.md" | kept])
+      assert card(items, task.id)["files_more"] == 1
+    end
+
+    test "a 201st open card: 200 and open_more of 1; closing one of 201: the one outside comes in",
+         %{ctx: ctx, actor: actor} do
       {_today, ws} = threads!(actor)
       cards = put!(actor, ws, for(n <- 1..200, do: %{"title" => "Note #{n}"}))
       spaced!(cards, an_hour_ago())
-      listeners = [listen(actor, ws.id)]
-      _ = heard(listeners)
+      listen(actor, [ws.id, "daily"])
 
       [newest] = put!(actor, ws, [%{"title" => "Note 201"}])
-      [oldest | _] = cards
-      told = told(heard(listeners), ws.id)
+      [oldest, second | _] = cards
+      assert resets() == [ws.id, "daily"]
+      items = picture(ctx, ws.id)
+      sent = ids(of_kind(items, "card"))
+      assert MapSet.size(sent) == 200
+      assert MapSet.member?(sent, newest.id) and not MapSet.member?(sent, oldest.id)
+      assert own(items, ws.id)["open_more"] == 1
 
-      assert {"card", newest.id} in kinds(told)
-      assert {"removed", oldest.id} in kinds(told)
-      assert own(told, ws.id)["open_more"] == 1
-
-      # Closing one inside the window lets the one outside back in.
-      [_, second | _] = cards
       put!(actor, ws, [%{"card" => second.key, "mark" => "done"}])
-      told = told(heard(listeners), ws.id)
+      assert resets() == [ws.id, "daily"]
+      items = picture(ctx, ws.id)
+      assert card(items, oldest.id)["stands"] == "open"
+      assert card(items, second.id)["stands"] == "done"
+      assert own(items, ws.id)["open_more"] == 0
+    end
 
-      assert {"card", oldest.id} in kinds(told)
-      assert Enum.find(told, &(&1["id"] == second.id))["stands"] == "done"
-      assert own(told, ws.id)["open_more"] == 0
+    test "a person's change: the card and the thread's summary as changed; a retitle: the summary's new title",
+         %{ctx: ctx, actor: actor} do
+      {_today, ws} = threads!(actor)
+      [task] = put!(actor, ws, [%{"title" => "Old words", "kind" => "task"}])
+      listen(actor, [ws.id, "daily"])
+
+      at = fn ->
+        card(picture(ctx, "daily"), ws.id)["at"] |> DateTime.from_iso8601() |> elem(1)
+      end
+
+      before = at.()
+      act!(actor, ws, %{"card" => task.id, "act" => "change", "set" => %{"title" => "New words"}})
+      assert resets() == [ws.id, "daily"]
+      assert %{"title" => "New words"} = card(picture(ctx, ws.id), task.id)
+      # The person's row is the thread's newest activity.
+      assert DateTime.after?(at.(), before)
+
+      turn = turn!(actor, ws)
+      {:ok, _} = Threads.name_workspace(actor, turn.id, ws.id, %{fence: turn.fence, title: "New"})
+      assert Enum.take(resets(), -2) == [ws.id, "daily"]
+      assert %{"title" => "New"} = card(picture(ctx, "daily"), ws.id)
+      assert %{"title" => "New"} = own(picture(ctx, ws.id), ws.id)
+    end
+
+    test "a request written, delivered, answered and stopped: the job as it stands",
+         %{ctx: ctx, actor: actor} do
+      {_today, ws} = threads!(actor)
+      [task] = put!(actor, ws, [%{"title" => "Write the pages", "kind" => "task"}])
+      listen(actor, [ws.id, "daily"])
+      status = fn job -> card(picture(ctx, ws.id), job)["status"] end
+
+      job = request!(actor, ws, "Ada", task.id, "Write the pages")
+      assert resets() == [ws.id, "daily"]
+      assert status.(job) == "asked"
+
+      deliver!(actor, ws, job, "Ada")
+      assert resets() == [ws.id, "daily"]
+      assert status.(job) == "at work"
+      assert card(picture(ctx, "daily"), ws.id)["at_work"] == ["Ada"]
+
+      answer!(actor, ws, job, "Ada")
+      assert ws.id in resets()
+      assert status.(job) == "done"
+
+      stopped = request!(actor, ws, "Lin", nil, "Count the pages")
+      _ = resets()
+      {:ok, _} = TurnStorage.stop_work(actor, ws.id, Map.put(@grant, :error, "stopped"))
+      assert ws.id in resets()
+      assert status.(stopped) == "stopped"
+    end
+
+    test "a thread's state moving, its archive and its deletion: the daily picture as it stands",
+         %{ctx: ctx, actor: actor} do
+      {today, ws} = threads!(actor)
+      _turn = turn!(actor, ws)
+      other = workspace!(actor, today, "Other")
+      listen(actor, [ws.id, "daily"])
+
+      {:ok, _} = TurnStorage.stop_work(actor, ws.id, Map.put(@grant, :error, "stopped"))
+      assert "daily" in resets()
+      assert %{"status" => "stopped"} = card(picture(ctx, "daily"), ws.id)
+
+      {:ok, _} = Threads.archive(actor, ws.id)
+      assert "daily" in resets()
+      refute card(picture(ctx, "daily"), ws.id)
+
+      {:ok, _} = Threads.delete(actor, other.id, @grant)
+      assert "daily" in resets()
+      refute card(picture(ctx, "daily"), other.id)
     end
   end
 
@@ -653,7 +656,7 @@ defmodule Cyfr.Providers.CardsTest do
   end
 
   describe "a hidden card" do
-    test "is not sent; the dismissal that hid it sends removed for it, and the deletion of its day sends reset, after which it is sent again",
+    test "is not sent; the dismissal that hid it is told as a reset, and after the deletion of its day it is sent again",
          %{ctx: ctx, actor: actor} do
       yesterday = day!(actor, Date.add(Date.utc_today(), -1))
       today = day!(actor, Date.utc_today())
@@ -664,24 +667,16 @@ defmodule Cyfr.Providers.CardsTest do
           %{"title" => "Pick up the parcel", "kind" => "task", "inside" => "g"}
         ])
 
-      assert MapSet.subset?(
-               MapSet.new([group.id, task.id]),
-               ids(picture(ctx, "daily"))
-             )
-
-      listeners = [listen(actor, "daily")]
-      _ = heard(listeners)
+      assert MapSet.subset?(MapSet.new([group.id, task.id]), ids(picture(ctx, "daily")))
+      listen(actor, ["daily"])
 
       act!(actor, today, %{"card" => group.id, "act" => "dismiss"})
-      told = told(heard(listeners), "daily")
-
-      assert {"removed", group.id} in kinds(told)
-      assert {"removed", task.id} in kinds(told)
+      assert "daily" in resets()
       sent = ids(of_kind(picture(ctx, "daily"), "card"))
       refute MapSet.member?(sent, group.id) or MapSet.member?(sent, task.id)
 
       {:ok, _} = Threads.delete(actor, today.id, @grant)
-      assert [{"reset", "daily"}] = kinds(told(heard(listeners), "daily"))
+      assert "daily" in resets()
       sent = ids(of_kind(picture(ctx, "daily"), "card"))
       assert MapSet.member?(sent, group.id) and MapSet.member?(sent, task.id)
     end
@@ -724,86 +719,80 @@ defmodule Cyfr.Providers.CardsTest do
 
       assert picture(ctx, "daily") |> of_kind("card") |> ids() == MapSet.new([after_midnight.id])
     end
+
+    test "names its cards from the thread the person's daily chat writes to today, whichever daily thread wrote last",
+         %{ctx: ctx, actor: actor} do
+      yesterday = day!(actor, Date.add(Date.utc_today(), -1))
+      today = day!(actor, Date.utc_today())
+      [new] = put!(actor, today, [%{"title" => "Pay the rent"}])
+      [old] = put!(actor, yesterday, [%{"title" => "Call the plumber"}])
+      # Yesterday's thread wrote last.
+      active!(yesterday.id, DateTime.utc_now())
+      active!(today.id, an_hour_ago())
+
+      items = picture(ctx, "daily")
+      assert card(items, new.id)["card_key"] == new.key
+      assert card(items, old.id)["card_key"] == Date.to_iso8601(yesterday.day) <> "/" <> old.key
+    end
   end
 
-  describe "each write" do
-    test "a card row sends the card, each card whose counts moved, its own item, and to the daily binding the thread's summary",
-         %{actor: actor} do
+  describe "a workspace thread's own item and its summary" do
+    test "agree on who is at work behind 21 ended jobs, and on the counts", %{
+      ctx: ctx,
+      actor: actor
+    } do
       {_today, ws} = threads!(actor)
-      [group] = put!(actor, ws, [%{"title" => "Ship the site", "kind" => "group"}])
-      listeners = [listen(actor, ws.id), listen(actor, "daily")]
-      _ = heard(listeners)
+      [task] = put!(actor, ws, [%{"title" => "Write the pages", "kind" => "task"}])
+      working = request!(actor, ws, "Ada", task.id, "Page one")
+      deliver!(actor, ws, working, "Ada")
 
-      [task] = put!(actor, ws, [%{"title" => "Write", "kind" => "task", "inside" => group.key}])
-      heard = heard(listeners)
-      told = told(heard, ws.id)
+      ended =
+        for n <- 1..21 do
+          job = request!(actor, ws, "Lin", task.id, "Page #{n}")
+          answer!(actor, ws, job, "Lin")
+          job
+        end
 
-      assert {"card", task.id} in kinds(told)
-      assert %{"done" => 0, "of" => 1} = Enum.find(told, &(&1["id"] == group.id))
-      assert own(told, ws.id)["of"] == 1
-      assert [%{"id" => id, "of" => 1}] = told(heard, "daily")
-      assert id == ws.id
+      for {job, i} <- Enum.with_index([working | ended]),
+          do: dated!(row(job), DateTime.add(an_hour_ago(), i, :second))
+
+      own = own(picture(ctx, ws.id), ws.id)
+      summary = card(picture(ctx, "daily"), ws.id)
+      assert own["at_work"] == ["Ada"]
+
+      assert Map.take(own, ~w(at_work done of status title)) ==
+               Map.take(summary, ~w(at_work done of status title))
     end
+  end
 
-    test "a person's change sends the card and the thread's summary", %{actor: actor} do
+  describe "a job" do
+    test "with no title is sent with none, whatever its request's words", %{
+      ctx: ctx,
+      actor: actor
+    } do
       {_today, ws} = threads!(actor)
-      [card] = put!(actor, ws, [%{"title" => "Old words", "kind" => "task"}])
-      listeners = [listen(actor, ws.id), listen(actor, "daily")]
-      _ = heard(listeners)
+      words = String.duplicate("a", 4_097)
 
-      act!(actor, ws, %{"card" => card.id, "act" => "change", "set" => %{"title" => "New words"}})
-      heard = heard(listeners)
+      {:ok, %{message: %{id: job}}} =
+        TurnStorage.accept_message(actor, ws.id, %{
+          message: %{
+            author: "aqua",
+            sent_by: "aqua",
+            addressee: "Ada",
+            status: "pending",
+            content: words
+          },
+          request: %{
+            member: "Ada",
+            task: words,
+            options: %{},
+            person_id: actor.user_id,
+            origin: :interactive
+          }
+        })
 
-      assert [{"card", card.id}, {"thread", ws.id}] == kinds(told(heard, ws.id))
-      assert Enum.find(told(heard, ws.id), &(&1["id"] == card.id))["title"] == "New words"
-      assert [{"thread", ws.id}] == kinds(told(heard, "daily"))
-    end
-
-    test "a request written, delivered, answered and stopped each sends the job", %{actor: actor} do
-      {_today, ws} = threads!(actor)
-      [card] = put!(actor, ws, [%{"title" => "Write the pages", "kind" => "task"}])
-      listeners = [listen(actor, ws.id), listen(actor, "daily")]
-      _ = heard(listeners)
-
-      job = request!(actor, ws, "Ada", card.id, "Write the pages")
-      assert %{"status" => "asked"} = Enum.find(told(heard(listeners), ws.id), &(&1["id"] == job))
-
-      deliver!(actor, ws, job, "Ada")
-
-      assert %{"status" => "at work"} =
-               Enum.find(told(heard(listeners), ws.id), &(&1["id"] == job))
-
-      answer!(actor, ws, job, "Ada")
-      assert %{"status" => "done"} = Enum.find(told(heard(listeners), ws.id), &(&1["id"] == job))
-
-      stopped = request!(actor, ws, "Lin", nil, "Count the pages")
-      _ = heard(listeners)
-      {:ok, _} = TurnStorage.stop_work(actor, ws.id, Map.put(@grant, :error, "stopped"))
-      told = told(heard(listeners), ws.id)
-
-      assert %{"status" => "stopped"} = Enum.find(told, &(&1["id"] == stopped))
-    end
-
-    test "a thread's state moving sends its summary; its archive and its deletion send removed for it",
-         %{actor: actor} do
-      {_today, ws} = threads!(actor)
-      # A turn at work, which the person stops.
-      _turn = turn!(actor, ws)
-      listeners = [listen(actor, ws.id), listen(actor, "daily")]
-      _ = heard(listeners)
-
-      {:ok, _} = TurnStorage.stop_work(actor, ws.id, Map.put(@grant, :error, "stopped"))
-      heard = heard(listeners)
-      assert [%{"id" => id, "status" => "stopped"}] = told(heard, "daily")
-      assert id == ws.id
-
-      {:ok, _} = Threads.archive(actor, ws.id)
-      assert [{"removed", ws.id}] == kinds(told(heard(listeners), "daily"))
-
-      other = workspace!(actor, day!(actor, Date.utc_today()), "Other")
-      _ = heard(listeners)
-      {:ok, _} = Threads.delete(actor, other.id, @grant)
-      assert [{"removed", other.id}] == kinds(told(heard(listeners), "daily"))
+      # `picture/2` holds every item to the declared shape.
+      assert %{"title" => nil, "card" => nil} = card(picture(ctx, ws.id), job)
     end
   end
 
@@ -848,118 +837,18 @@ defmodule Cyfr.Providers.CardsTest do
       |> Enum.sort_by(& &1["order"])
       |> Enum.map(& &1["id"])
 
-  # The vector, its day `today`.
+  # The vector, its day `today`: the vector's day and the day before it
+  # replaced in one pass, so neither replacement reads the other's.
   defp vector(today) do
+    days = %{
+      Date.to_iso8601(@vector_day) => Date.to_iso8601(today),
+      Date.to_iso8601(Date.add(@vector_day, -1)) => Date.to_iso8601(Date.add(today, -1))
+    }
+
     @vector
     |> File.read!()
-    |> String.replace(
-      Date.to_iso8601(Date.add(@vector_day, -1)),
-      Date.to_iso8601(Date.add(today, -1))
-    )
-    |> String.replace(Date.to_iso8601(@vector_day), Date.to_iso8601(today))
+    |> String.replace(Map.keys(days), &Map.fetch!(days, &1))
     |> Jason.decode!()
-  end
-
-  # What a write of the vector's `change` sends, read as the bridge reads
-  # it but with the rows it wrote in `threads` dated at the change's time
-  # first: each card event the write told, and the summary of a thread
-  # named, in order, read by the provider (`Provider.changes/2`) into the
-  # payloads its bindings would hear.
-  defp written!(actor, threads, change, write) do
-    marks = Map.new(threads, &{&1.id, max_seq(&1.id)})
-    ref = make_ref()
-    handler = {__MODULE__, ref}
-
-    :ok =
-      :telemetry.attach_many(
-        handler,
-        [[:cyfr, :arca, :card, :changed], [:cyfr, :arca, :thread, :named]],
-        &__MODULE__.forward/4,
-        {self(), ref}
-      )
-
-    try do
-      write.()
-    after
-      :telemetry.detach(handler)
-    end
-
-    {:ok, at, 0} = DateTime.from_iso8601(hd(change["items"])["at"])
-
-    for {thread_id, mark} <- marks,
-        do: dated!(from(m in Message, where: m.thread_id == ^thread_id and m.seq > ^mark), at)
-
-    for announced <- announcements(ref),
-        {:ok, sends} = Provider.changes(actor, announced),
-        {subject, items} <- sends,
-        item <- items,
-        do: {subject, Cyfr.Bus.Cards.new(actor, item.kind, Map.delete(item, :kind))}
-  end
-
-  @doc false
-  def forward([:cyfr, :arca, :thread, :named], _measurements, %{thread_id: id}, {test, ref}),
-    do: send(test, {ref, %{thread_id: id, summary: true}})
-
-  def forward(_card_changed, _measurements, metadata, {test, ref}),
-    do: send(test, {ref, metadata})
-
-  defp announcements(ref) do
-    receive do
-      {^ref, announced} -> [announced | announcements(ref)]
-    after
-      0 -> []
-    end
-  end
-
-  defp max_seq(thread_id),
-    do:
-      Arca.Repo.one(from(m in Message, where: m.thread_id == ^thread_id, select: max(m.seq))) || 0
-
-  # What one write sent on each binding, against the vector's change: the
-  # same items in the same order once named as the vector names them, any
-  # field the vector's item lacks null, revisions rising, and an item sent
-  # on two bindings under one revision. Answers the write's revisions.
-  defp sent(heard, rows, expected) do
-    by_binding =
-      Enum.group_by(heard, fn {subject, _} ->
-        if subject == "daily", do: "daily", else: "workspace"
-      end)
-
-    assert Enum.sort(Map.keys(by_binding)) == Enum.sort(Map.keys(expected))
-
-    for {binding, %{"items" => items}} <- expected do
-      got = for {_, payload} <- by_binding[binding], do: payload |> read_as() |> named(rows.names)
-      revisions = Enum.map(got, & &1["revision"])
-      assert revisions == Enum.sort(Enum.uniq(revisions)), "#{binding}: #{inspect(revisions)}"
-
-      assert Enum.map(got, &{&1["kind"], &1["id"]}) == Enum.map(items, &{&1["kind"], &1["id"]}),
-             binding
-
-      for {item, want} <- Enum.zip(got, items) do
-        want = timeless(want)
-        assert Map.take(timeless(item), Map.keys(want)) == want, binding
-
-        assert item
-               |> Map.drop(Map.keys(want) ++ ~w(revision at answer))
-               |> Map.values()
-               |> Enum.all?(&is_nil/1)
-      end
-    end
-
-    shared =
-      heard
-      |> Enum.group_by(fn {_, p} -> {p.kind, p.id} end, fn {_, p} -> p.revision end)
-      |> Map.values()
-
-    assert Enum.all?(shared, &(length(Enum.uniq(&1)) == 1))
-    for {_, payload} <- heard, do: payload.revision
-  end
-
-  defp timeless(item) do
-    item
-    |> Map.drop(~w(revision at))
-    |> Map.update("answer", nil, &(&1 && Map.delete(&1, "at")))
-    |> then(&if(Map.has_key?(item, "answer"), do: &1, else: Map.delete(&1, "answer")))
   end
 
   # An item as the vector names it: each id, question and file the rows
@@ -1010,7 +899,7 @@ defmodule Cyfr.Providers.CardsTest do
     ws = workspace!(actor, today, "Move the blog")
 
     # The workspace thread's seven cards, then the rows that change three.
-    [c1, c2, c3, c4, _c5, _c6, c7] =
+    [c1, c2, c3 | _] =
       ws_cards =
       put!(actor, ws, [
         %{"as" => "g", "title" => w["C1"]["title"], "kind" => "group", "text" => w["C1"]["text"]},
@@ -1147,8 +1036,6 @@ defmodule Cyfr.Providers.CardsTest do
           by_key[key]["question"],
           do: {card.question, by_key[key]["question"]}
 
-    c4_question = Enum.find_value(ws_read, &(&1.key == "C4" && &1.card.question))
-
     ids =
       Enum.zip(Enum.map(ws_cards, & &1.id), Enum.map(1..7, &w["C#{&1}"]["id"])) ++
         Enum.zip(Enum.map(today_cards, & &1.id), Enum.map(1..200, &d["C#{&1}"]["id"])) ++
@@ -1160,18 +1047,6 @@ defmodule Cyfr.Providers.CardsTest do
           {parcel, parcel_v["id"]}
         ] ++ for({f, post} <- posts, do: {post, f["post"]})
 
-    [newest | _] = Enum.at(vector["bindings"]["workspace"]["changes"], 1)["items"]
-
-    %{
-      workspace: ws,
-      today: today,
-      c2: c2.id,
-      c4: c4.id,
-      c7: c7.id,
-      fly: Prima.Card.press(c4.id, c4_question, 1),
-      newest: {newest["stored_name"], newest["name"], newest["size"]},
-      newest_post: newest["post"],
-      names: Map.new(ids ++ questions)
-    }
+    %{workspace: ws, names: Map.new(ids ++ questions)}
   end
 end
