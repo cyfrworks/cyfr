@@ -252,11 +252,10 @@ defmodule Opus.Brain do
   # A cleanup's or a discovery's deadline, from when its caller asked: all
   # of it, the hold, the open, the write and the wait for the answer.
   @once_ms 60_000
-  # An update's: the driver's bound on its program's updater, ten minutes,
-  # and on each of the two version reads around it, a minute each
-  # (`internal/brainwire/program.go`), so the driver's own refusal at its
-  # bound comes before this one.
-  @update_ms :timer.minutes(12)
+  # An update's: the driver's bounds on the version read before it, the
+  # updater and the version read after it (the wire's), so the driver's own
+  # refusal at its bound comes before this one.
+  @update_ms Wire.version_wait_ms() + Wire.update_wait_ms() + Wire.version_wait_ms()
   # The refusals of a session route that say the session is not on the
   # service any more.
   @gone [:unknown_session, :stale_boot, :epoch_ahead, :unknown_owner, :lapsed]
@@ -612,7 +611,7 @@ defmodule Opus.Brain do
 
   @doc """
   The models and access choices the driver of the brain's row
-  `row_id` lists, for a person at a screen (moduledoc, "Two paths no turn
+  `row_id` lists, for a person at a screen (moduledoc, "Paths no turn
   admits"): `{:ok, %{models: [%{id, name, efforts}], access:
   [%{id, name}], default: default, account: account}}`, each model with
   the efforts it takes and each access choice named in the driver's
@@ -723,7 +722,7 @@ defmodule Opus.Brain do
           {:ok, %{before: before, after: later}}
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
-          {:error, {:refused, reason}}
+          {:error, {:refused, detail(reason)}}
 
         {:ok, _another_answer} ->
           {:error, :unreadable}
@@ -734,6 +733,19 @@ defmodule Opus.Brain do
     end
   catch
     :exit, _ -> {:error, :unavailable}
+  end
+
+  # An update's refusal carries the updater's words, which go on to the
+  # person's page and the logs: held to the wire's detail bound here,
+  # whatever the box sent, cut between two characters.
+  defp detail(text) do
+    if byte_size(text) <= Wire.max_detail_bytes(),
+      do: text,
+      else: whole(binary_part(text, 0, Wire.max_detail_bytes()))
+  end
+
+  defp whole(cut) do
+    if String.valid?(cut), do: cut, else: whole(binary_part(cut, 0, byte_size(cut) - 1))
   end
 
   # A holder of the key is ended, and gone, before a new one starts. It

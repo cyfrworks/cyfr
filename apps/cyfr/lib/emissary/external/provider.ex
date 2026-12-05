@@ -159,8 +159,9 @@ defmodule Emissary.External.Provider do
   @spec definition() :: map()
   def definition do
     alias Prima.{Arg, Operation}
-    # The listing (names, transport, status, the vault entries a server
-    # reads) is open to any authenticated caller; a server's connection
+    # The listing (every row's name, id and epoch, transport, status and
+    # the vault entries it reads, and a brain's row's known version and
+    # sign-in) is open to any authenticated caller; a server's connection
     # config is the operator's. Neither is a chain capability: a
     # reagent uses the connected servers' TOOLS through its authority
     # grants, it never reads the wiring behind them.

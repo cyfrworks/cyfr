@@ -162,6 +162,7 @@ defmodule Cyfr.Test.ScriptedBackends do
              silent: [],
              answer_version: LocusBackends.version(),
              refuse: %{},
+             refuse_always: %{},
              reset_send: false,
              lose_close: false,
              places_held: false,
@@ -287,6 +288,12 @@ defmodule Cyfr.Test.ScriptedBackends do
   def refuse_once(%{agent: agent}, what, code, status) do
     status = status || LocusBackends.status(String.to_existing_atom(code))
     Agent.update(agent, &put_in(&1, [:refuse, what], {code, status}))
+  end
+
+  @doc "Refuse every message of `what` with `code`, as `refuse_once/4` refuses the next."
+  def refuse_always(%{agent: agent}, what, code) do
+    status = LocusBackends.status(String.to_existing_atom(code))
+    Agent.update(agent, &put_in(&1, [:refuse_always, what], {code, status}))
   end
 
   def set(%{agent: agent}, key, value), do: Agent.update(agent, &Map.put(&1, key, value))
@@ -1706,7 +1713,8 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   defp pop_refusal(agent, what) do
     Agent.get_and_update(agent, fn st ->
-      {Map.get(st.refuse, what), %{st | refuse: Map.delete(st.refuse, what)}}
+      {Map.get(st.refuse, what) || Map.get(st.refuse_always, what),
+       %{st | refuse: Map.delete(st.refuse, what)}}
     end)
   end
 

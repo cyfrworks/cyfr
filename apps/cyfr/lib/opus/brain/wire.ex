@@ -27,6 +27,10 @@ defmodule Opus.Brain.Wire do
   @max_list 1_000
   # What an own tool's `detail` holds at most: what its run does or did.
   @max_detail_bytes 2_048
+  # A driver's bounds on its program's version read and on its updater
+  # (the vector's `version_wait_ms` and `update_wait_ms`).
+  @version_wait_ms 60_000
+  @update_wait_ms 600_000
   @tool_name_bytes 1..128
   # What every harness carries of a tool whole (`carried?/1`): Claude Code
   # keeps a description's first 16,384 characters, counted as JavaScript
@@ -182,6 +186,14 @@ defmodule Opus.Brain.Wire do
   @doc "The most bytes an own tool's `detail` may hold."
   @spec max_detail_bytes() :: pos_integer()
   def max_detail_bytes, do: @max_detail_bytes
+
+  @doc "How long a driver gives its program to name its version, in milliseconds."
+  @spec version_wait_ms() :: pos_integer()
+  def version_wait_ms, do: @version_wait_ms
+
+  @doc "How long a driver gives its program's updater to end, in milliseconds."
+  @spec update_wait_ms() :: pos_integer()
+  def update_wait_ms, do: @update_wait_ms
 
   @doc """
   The messages of one direction, `:commands` or `:events`, each as its

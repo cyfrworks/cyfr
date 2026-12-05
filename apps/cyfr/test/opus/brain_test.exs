@@ -2789,7 +2789,19 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch).version == nil
     end
 
-    test "an update sets its deadline, the driver's twelve minutes, and an answer after it " <>
+    test "an update's refusal longer than the wire's detail bound is cut to it, between two " <>
+           "characters",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      %{"id" => id} = once_driver!(fake, row)
+      words = "Claude Code's updater failed: " <> String.duplicate("é", Wire.max_detail_bytes())
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert {:error, {:refused, cut}} = Task.await(task, 10_000)
+      assert byte_size(cut) in (Wire.max_detail_bytes() - 1)..Wire.max_detail_bytes()
+      assert String.valid?(cut) and String.starts_with?(words, cut)
+    end
+
+    test "an update sets its deadline, a version read, the updater and a version read, and an answer after it " <>
            "is lost, the version known staying the one before",
          %{fake: fake, ctx: ctx, row: row} do
       task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
@@ -2810,9 +2822,10 @@ defmodule Opus.BrainTest do
       %{"id" => id} = once_driver!(fake, row)
       written_and_reading!()
       holder = Brain.whereis(ctx.instance, ctx.athanor_id, id)
+      deadline = Wire.version_wait_ms() + Wire.update_wait_ms() + Wire.version_wait_ms()
 
       assert_receive {:trace, ^holder, :call, {:erlang, :send_after, [ms, ^holder, due | _]}}
-                     when ms in 715_000..720_000,
+                     when ms in (deadline - 5_000)..deadline,
                      1_000
 
       send(holder, due)

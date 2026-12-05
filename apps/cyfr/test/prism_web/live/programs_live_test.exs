@@ -1338,15 +1338,15 @@ defmodule PrismWeb.ProgramsLiveTest do
       row = brain_row!(athanor)
       known!(athanor, row, :version, "2.1.337")
       known!(athanor, row, :account, :signed_out)
-      # A start would find the service busy.
-      Scripted.refuse_once(fake, "open", "unavailable")
+      # Every start would find the service busy.
+      Scripted.refuse_always(fake, "open", "unavailable")
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      render(view)
 
       assert cell(view, "claude-code", "version") == "2.1.337"
       assert cell(view, "claude-code", "sign-in") == "Signed out"
-      refute_received {:session, "open", _open, _fields}
+      # No start, from the page's process or one it started.
+      refute_receive {:session, "open", _open, _fields}, 1_000
     end
 
     test "a brain's row with nothing known shows a dash for its version, sign-in and crew",
@@ -1440,6 +1440,36 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert cell(view, "claude-code", "version") == "2.1.340"
       assert cell(view, "claude-code", "sign-in") == "Signed in"
+    end
+
+    test "while one row's Update runs, another row's Update is drawn disabled and a press of " <>
+           "it changes nothing; when the first answers, it is offered again",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      other = brain_row!(athanor, "openai-codex")
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      button = ~s(tr[data-name="openai-codex"] [data-test="update-program"])
+      refute has_element?(view, button <> "[disabled]")
+
+      update!(view, "claude-code")
+      assert has_element?(view, button <> "[disabled]")
+
+      render_click(view, "upgrade", %{
+        "name" => other.name,
+        "id" => to_string(other.id),
+        "epoch" => to_string(other.epoch)
+      })
+
+      refute has_element?(view, ~s(tr[data-name="openai-codex"] [data-test="updating"]))
+      assert cell(view, "claude-code", "updating") == "Updating…"
+
+      id = updating!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.337"})
+      answered(view)
+      assert has_element?(view, button)
+      refute has_element?(view, button <> "[disabled]")
+      refute has_element?(view, ~s(tr[data-name="openai-codex"] [data-test="update-line"]))
     end
 
     test "an Update of a row changed since the page read it runs nothing and says so",
@@ -1544,6 +1574,24 @@ defmodule PrismWeb.ProgramsLiveTest do
     end
   end
 
+  test "the program form keeps what the person chose when the page reads its memory again",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    view |> element("button", "Add program") |> render_click()
+
+    view
+    |> form("form#add-program", %{"name" => "relay", "mark" => "driven", "home" => "kept"})
+    |> render_change()
+
+    send(view.pid, :memory)
+    render(view)
+
+    assert has_element?(view, ~s(form#add-program [name="mark"] option[value="driven"][selected]))
+    assert has_element?(view, ~s(form#add-program [name="home"] option[value="kept"][selected]))
+    assert has_element?(view, ~s(form#add-program input[name="name"][value="relay"]))
+  end
+
   test "the program form adds a kept driven program with its bounds once its definition is " <>
          "confirmed",
        %{conn: conn, athanor: athanor, user: user} do
@@ -1551,16 +1599,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     view |> element("button", "Add program") |> render_click()
 
-    # The programs Aqua runs on are installed from Aqua's setup, which the
-    # blank form names and leads to.
-    aqua = ~s(form#add-program [data-test="add-brain-from-aqua"])
-    assert has_element?(view, aqua, "Claude Code, OpenAI Codex, Antigravity, OpenCode or Cursor")
-
-    assert has_element?(
-             view,
-             aqua <> ~s( a[href="#{PrismWeb.Focus.path(athanor, "/aqua?setup=1")}"]),
-             "install from Aqua's setup"
-           )
+    # The programs Aqua runs on are the Program field's: the blank form
+    # sends no one to Aqua's setup.
+    refute has_element?(view, ~s|form#add-program a[href*="/aqua"]|)
+    refute render(view) =~ "install from Aqua's setup"
 
     # A program's folder is its own: no other program's is offered.
     refute has_element?(view, ~s(form#add-program [name="login_entry"]))
