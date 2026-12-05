@@ -1271,9 +1271,11 @@ async function stepAppOverCanvas(page, name) {
 // under a window and nothing else. Its runs stream is answered with three
 // failures a grant fixes and one unrelated failure, so the card holds both
 // kinds; a window is reported covering the card. The sections are read
-// once every injected run is drawn, since each arrives as a message of its
-// own and a section read between two would move by itself when the rest
-// arrive. On the desk the card moves to the other column and Recent runs,
+// once every injected run is drawn and Threads lists every workspace thread
+// the proof holds: each run arrives as a message of its own, and the
+// threads arrive with the cards stream's picture, which can land after the
+// runs, so a section read before the rest arrive would move by itself when
+// they do. On the desk the card moves to the other column and Recent runs,
 // Tinctures and Schedules stand exactly where they stood; in the hand every
 // section stands in one column. The answer is given on a page of its own, whose canvases' stream
 // connections pass through a route that answers their `runs.changes`
@@ -1301,6 +1303,9 @@ function attentionFailures(ws) {
 // How many run rows Recent runs draws.
 const drawnRuns = (frame) => frame.evaluate(() => document.querySelectorAll("section.card .run").length).catch(() => null);
 
+// How many workspace threads Threads lists.
+const listedThreads = (frame) => frame.evaluate(() => document.querySelectorAll("section.card .thread").length).catch(() => null);
+
 const sections = (frame) =>
   frame.evaluate(() => Object.fromEntries([...document.querySelectorAll("section.card")].map((el) => {
     const b = el.getBoundingClientRect();
@@ -1314,6 +1319,7 @@ async function stepAttentionMoves(shell, name, viewport) {
     await openShell(page);
     const start = await showCanvas(page, "start");
     await until(start.frame, drawnRuns, (n) => n >= ATTENTION_RUNS.length, "every injected run drawn");
+    await until(start.frame, listedThreads, (n) => n === threads.size - 1, "every workspace thread listed");
     const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"] && s[LAUNCHERS] && s.Schedules, "the shipped canvas's sections with Needs attention");
     const others = ["Recent runs", LAUNCHERS, "Schedules"];
 
