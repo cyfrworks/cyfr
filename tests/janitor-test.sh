@@ -349,6 +349,33 @@ PATH="$S/other-user:$PATH" janitor foreign || fail "the janitor exited $?"
 there "$S/tmp/tmp.Foreign"; lacks foreign tmp.Foreign
 rm -f "$S/tmp/tmp.Foreign"
 
+begin "rule 5: a folder mounted below an old entry keeps its modes and its files"
+# A user and mount namespace mounts a tmpfs, read-only by its own mode and
+# holding one file, below an old entry; a namespace nested in it runs the
+# janitor as this user again, without the namespace's root, so the
+# folders' modes bind it as they bind the night. Where unshare is refused
+# (Ubuntu's AppArmor restricts unprivileged user namespaces) the case is
+# skipped and says so.
+if ! unshare -U -r -m true 2>/dev/null; then
+  echo "    skipped: unshare refuses an unprivileged user and mount namespace here"
+else
+  mounted="$S/tmp/TestMounted123"
+  mkdir -p "$mounted/m"; age 8 "$mounted"
+  status=0
+  # shellcheck disable=SC2016
+  unshare -U -r -m bash -c '
+    mount -t tmpfs mounted "$1/m" && echo theirs >"$1/m/sentinel" && chmod 0555 "$1/m" || exit 70
+    status=0
+    unshare -U --map-user="$2" --map-group="$3" bash -c "cd \"\$1/repo\" && scripts/janitor.sh" _ "$4" >"$4/mounted.out" 2>&1 || status=$?
+    if [ -e "$1/m/sentinel" ]; then echo "sentinel stands" >>"$4/mounted.out"; fi
+    exit "$status"' _ "$mounted" "$(id -u)" "$(id -g)" "$S" || status=$?
+  sed 's/^/    /' "$S/mounted.out"
+  [ "$status" = 1 ] || fail "the janitor exited $status, not 1"
+  has mounted "failed directory $mounted: rm -rf failed"
+  has mounted 'sentinel stands'
+  rm -rf "$mounted"
+fi
+
 begin "rule 2: a hand tag whose containers cannot be listed is kept, and the run says so and fails"
 plant_image cyfr:hand-unlisted '' "$OLD"
 echo 'ancestor=cyfr:hand-unlisted' >"$DOCKER_STUB/ps-fail"
