@@ -19,6 +19,9 @@ defmodule PrismWeb.AquaPanelLive do
   alone, and the panel turns to it: a workspace thread of the list or of
   All threads, a card's Open in the pane, Today, and a crew member's
   thread, whose room's canvas is shown.
+  A thread Aqua's turn shows (`ui.thread.show`), which the pane hands on,
+  is asked of the shell as it is named, `daily`, `previous` or a workspace
+  thread's id, and the panel follows the screen.
 
   Today's daily thread is made through the tool a headless client asks
   (`thread.today`). Only the person opening the panel on it makes it,
@@ -713,6 +716,12 @@ defmodule PrismWeb.AquaPanelLive do
       nil -> {:noreply, socket}
     end
   end
+
+  # A thread a turn of Aqua's showed (`ui.thread.show`): `daily`,
+  # `previous` or a workspace thread's id, asked of the shell, which
+  # decides it as it decides a press; the panel follows what it shows.
+  def handle_info({:pane, _pane, {:show_thread, subject}}, socket) when is_binary(subject),
+    do: {:noreply, ask_screen(socket, subject)}
 
   # A grant the pane's turn needs: asked in the panel's own layer, under
   # the panel's context; the outcome goes back to the pane.

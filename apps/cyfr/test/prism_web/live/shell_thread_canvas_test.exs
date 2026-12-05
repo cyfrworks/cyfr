@@ -1038,6 +1038,172 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
   end
 
+  describe "a thread Aqua's turn shows" do
+    # Aqua's panel on the screen `view`, ready, and the pane it holds.
+    defp panel(view) do
+      wait_until(
+        fn ->
+          case find_live_child(view, "aqua-panel") do
+            nil -> false
+            panel -> :sys.get_state(panel.pid).socket.assigns.phase == :ready
+          end
+        end,
+        5_000,
+        "Aqua's panel to be ready"
+      )
+
+      find_live_child(view, "aqua-panel")
+    end
+
+    defp pane(view), do: find_live_child(panel(view), "aqua-panel-pane")
+
+    defp pane_thread(view),
+      do: pane(view) && :sys.get_state(pane(view).pid).socket.assigns.thread
+
+    # The panel opened on the screen, as its button opens it.
+    defp aqua!(view) do
+      send(panel(view).pid, :open)
+      followed!(view)
+    end
+
+    # The panel follows the screen: its pane is on the thread shown, a
+    # daily thread on the daily thread's canvas.
+    defp followed!(view) do
+      wait_until(
+        fn ->
+          render(view)
+          render(panel(view))
+
+          case {shown(view), pane_thread(view)} do
+            {_shown, nil} -> false
+            {"daily", %{kind: kind}} -> kind == "daily"
+            {shown, %{id: id}} -> id == shown
+          end
+        end,
+        5_000,
+        "the panel to follow the screen"
+      )
+
+      view
+    end
+
+    # Aqua's turn on the thread the pane of `view` shows names `subject`,
+    # announced there for the person as the loop announces it.
+    defp aqua_asks!(view, person, subject) do
+      Aqua.Tape.announce(person, pane_thread(view).id, :intents, %{
+        intents: [%{kind: "thread_show", thread: subject}],
+        user_id: person.user_id
+      })
+    end
+
+    # What was announced, handled down the chain: the pane, the panel, the
+    # screen, and the panel again.
+    defp heard!(view) do
+      render(pane(view))
+      render(panel(view))
+      render(view)
+      followed!(view)
+    end
+
+    test "a workspace thread the lookup admits is shown, the oldest of 201 among them; an " <>
+           "archived one, another athanor's and an id that names none leave the screen as it is",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      listed = workspaces!(athanor.id, Enum.map(1..201, &"Work #{&1}"), 1)
+      [shelved] = workspaces!(athanor.id, ["Shelved"], 300, archived: true)
+      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+      oldest = List.last(listed)
+
+      view = conn |> shell!() |> aqua!()
+      assert shown(view) == "daily"
+
+      aqua_asks!(view, person, oldest.id)
+      heard!(view)
+      assert shown(view) == oldest.id
+
+      to =
+        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), oldest.id)
+
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+
+      for id <- [shelved.id, theirs.id, "thread_none"] do
+        aqua_asks!(view, person, id)
+        heard!(view)
+        assert shown(view) == oldest.id
+      end
+    end
+
+    test "is kept nowhere: one asked with no screen open is not shown by a screen opened " <>
+           "later, a screen opened after one moved shows the daily thread, and the layout is " <>
+           "as it was",
+         %{conn: conn, athanor: athanor, person: person, actor: actor} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      {:ok, before} = Compendium.Providers.Layout.read(person)
+      {:ok, today} = Arca.ThreadStorage.daily(actor, Aqua.today(person))
+
+      Aqua.Tape.announce(person, today.id, :intents, %{
+        intents: [%{kind: "thread_show", thread: moon.id}],
+        user_id: person.user_id
+      })
+
+      view = conn |> shell!() |> aqua!()
+      assert shown(view) == "daily"
+
+      aqua_asks!(view, person, moon.id)
+      heard!(view)
+      assert shown(view) == moon.id
+
+      reloaded = shell!(conn)
+      assert shown(reloaded) == "daily"
+
+      assert {:ok, %{document: document, revision: revision}} =
+               Compendium.Providers.Layout.read(person)
+
+      assert {document, revision} == {before.document, before.revision}
+    end
+
+    test "previous is each screen's own: two screens that came to one thread from different " <>
+           "threads go back each to its own; one that showed no other stays, and so does one " <>
+           "whose previous thread was archived since",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [a, b] = workspaces!(athanor.id, ["A", "B"], 1)
+
+      # A screen that showed no other thread stays.
+      fresh = conn |> shell!() |> aqua!()
+      aqua_asks!(fresh, person, "previous")
+      heard!(fresh)
+      assert shown(fresh) == "daily"
+
+      first = conn |> shell!() |> aqua!()
+      show!(first, a.id)
+      followed!(first)
+
+      second = conn |> shell!() |> aqua!()
+      show!(second, b.id)
+      show!(second, a.id)
+      followed!(second)
+
+      # One ask on thread A reaches both screens' panes.
+      aqua_asks!(first, person, "previous")
+      heard!(first)
+      heard!(second)
+      assert shown(first) == "daily"
+      assert shown(second) == b.id
+
+      # The second's previous is A now; archived since, it is not shown.
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^a.id),
+          set: [archived_at: DateTime.utc_now()]
+        )
+
+      aqua_asks!(second, person, "previous")
+      heard!(second)
+      assert shown(second) == b.id
+    end
+  end
+
   describe "Aqua's browser view" do
     test "opens in a window on a workspace thread's canvas alone, keeps the place the person moves it to, and mints no frame credential",
          %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
