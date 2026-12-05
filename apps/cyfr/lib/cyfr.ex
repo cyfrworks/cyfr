@@ -63,6 +63,7 @@ defmodule Cyfr do
       Bus.VaultEntry,
       Bus.VaultEntryChanged,
       Bus.Webhooks,
+      Day,
       HeldTask,
       HostState,
       Instances,

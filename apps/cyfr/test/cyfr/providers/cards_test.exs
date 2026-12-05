@@ -390,7 +390,7 @@ defmodule Cyfr.Providers.CardsTest do
     test "its pictures and changes are what the provider answers for the same rows",
          %{ctx: ctx, actor: actor} do
       day = Date.utc_today()
-      vector = vector(day, vector_zone!(ctx))
+      vector = vector(day)
       [stream] = Provider.streams()
       assert vector["stream"] == stream.name
 
@@ -403,7 +403,6 @@ defmodule Cyfr.Providers.CardsTest do
 
       rows = vector_rows!(actor, vector, day)
       ws = rows.workspace
-      listeners = [listen(actor, ws.id), listen(actor, "daily")]
 
       for {binding, subject} <- [{"workspace", ws.id}, {"daily", "daily"}] do
         expected = vector["bindings"][binding]
@@ -439,34 +438,47 @@ defmodule Cyfr.Providers.CardsTest do
       [answer, file, dismissal, retitle] = vector["bindings"]["workspace"]["changes"]
       [summary_answer, summary_retitle, reset] = vector["bindings"]["daily"]["changes"]
 
-      _ = heard(listeners)
-      act!(actor, ws, %{"card" => rows.c4, "act" => "answer", "press" => rows.fly})
-      first = sent(heard(listeners), rows, %{"workspace" => answer, "daily" => summary_answer})
+      threads = [ws, rows.today]
 
-      newest = post!(actor, ws, rows.c2, [rows.newest])
+      told =
+        written!(actor, threads, answer, fn ->
+          act!(actor, ws, %{"card" => rows.c4, "act" => "answer", "press" => rows.fly})
+        end)
+
+      first = sent(told, rows, %{"workspace" => answer, "daily" => summary_answer})
+
+      told = written!(actor, threads, file, fn -> post!(actor, ws, rows.c2, [rows.newest]) end)
+      [newest] = for {_, %{kind: :file, post: post}} <- told, do: post
       rows = %{rows | names: Map.put(rows.names, newest, rows.newest_post)}
-      second = sent(heard(listeners), rows, %{"workspace" => file})
+      second = sent(told, rows, %{"workspace" => file})
 
-      act!(actor, ws, %{"card" => rows.c7, "act" => "dismiss"})
-      third = sent(heard(listeners), rows, %{"workspace" => dismissal})
+      told =
+        written!(actor, threads, dismissal, fn ->
+          act!(actor, ws, %{"card" => rows.c7, "act" => "dismiss"})
+        end)
+
+      third = sent(told, rows, %{"workspace" => dismissal})
 
       turn = turn!(actor, ws)
-      _ = heard(listeners)
 
-      {:ok, _} =
-        Threads.name_workspace(actor, turn.id, ws.id, %{
-          fence: turn.fence,
-          title: "Move the blog to Fly"
-        })
+      told =
+        written!(actor, threads, retitle, fn ->
+          {:ok, _} =
+            Threads.name_workspace(actor, turn.id, ws.id, %{
+              fence: turn.fence,
+              title: "Move the blog to Fly"
+            })
+        end)
 
-      fourth =
-        sent(heard(listeners), rows, %{"workspace" => retitle, "daily" => summary_retitle})
-
+      fourth = sent(told, rows, %{"workspace" => retitle, "daily" => summary_retitle})
       cancel!(actor, turn)
-      _ = heard(listeners)
 
-      {:ok, _} = Threads.delete(actor, rows.today.id, @grant)
-      fifth = sent(heard(listeners), rows, %{"daily" => reset})
+      told =
+        written!(actor, threads, reset, fn ->
+          {:ok, _} = Threads.delete(actor, rows.today.id, @grant)
+        end)
+
+      fifth = sent(told, rows, %{"daily" => reset})
 
       # Revisions rise in publication order across both bindings.
       for [earlier, later] <-
@@ -816,23 +828,8 @@ defmodule Cyfr.Providers.CardsTest do
       |> Enum.sort_by(& &1["order"])
       |> Enum.map(& &1["id"])
 
-  # The vector states its times as the person's clock reads them, and they
-  # run to 10:30 of its day, so each must be past for a row written now to
-  # be the newest: the person's zone is UTC from 11:00Z and twelve hours
-  # ahead before it, where today is the same date and the clock reads 12 to
-  # 22. Answers the zone's hours ahead of UTC.
-  defp vector_zone!(ctx) do
-    if DateTime.utc_now().hour >= 11 do
-      0
-    else
-      :ok = Aqua.put_reading(ctx.instance, ctx.user_id, %{"time_zone" => "Etc/GMT-12"})
-      12
-    end
-  end
-
-  # The vector, its day `today` and each of its times the instant the
-  # person's clock `ahead` hours ahead of UTC reads it.
-  defp vector(today, ahead) do
+  # The vector, its day `today`.
+  defp vector(today) do
     @vector
     |> File.read!()
     |> String.replace(
@@ -841,22 +838,62 @@ defmodule Cyfr.Providers.CardsTest do
     )
     |> String.replace(Date.to_iso8601(@vector_day), Date.to_iso8601(today))
     |> Jason.decode!()
-    |> instants(&DateTime.add(&1, -ahead, :hour))
   end
 
-  defp instants(value, shift) when is_map(value),
-    do: Map.new(value, fn {k, v} -> {k, instants(v, shift)} end)
+  # What a write of the vector's `change` sends, read as the bridge reads
+  # it but with the rows it wrote in `threads` dated at the change's time
+  # first: each card event the write told, and the summary of a thread
+  # named, in order, read by the provider (`Provider.changes/2`) into the
+  # payloads its bindings would hear.
+  defp written!(actor, threads, change, write) do
+    marks = Map.new(threads, &{&1.id, max_seq(&1.id)})
+    ref = make_ref()
+    handler = {__MODULE__, ref}
 
-  defp instants(value, shift) when is_list(value), do: Enum.map(value, &instants(&1, shift))
+    :ok =
+      :telemetry.attach_many(
+        handler,
+        [[:cyfr, :arca, :card, :changed], [:cyfr, :arca, :thread, :named]],
+        &__MODULE__.forward/4,
+        {self(), ref}
+      )
 
-  defp instants(<<_::binary-size(10), "T", _::binary>> = value, shift) do
-    case DateTime.from_iso8601(value) do
-      {:ok, at, 0} -> at |> shift.() |> DateTime.to_iso8601()
-      _other -> value
+    try do
+      write.()
+    after
+      :telemetry.detach(handler)
+    end
+
+    {:ok, at, 0} = DateTime.from_iso8601(hd(change["items"])["at"])
+
+    for {thread_id, mark} <- marks,
+        do: dated!(from(m in Message, where: m.thread_id == ^thread_id and m.seq > ^mark), at)
+
+    for announced <- announcements(ref),
+        {:ok, sends} = Provider.changes(actor, announced),
+        {subject, items} <- sends,
+        item <- items,
+        do: {subject, Cyfr.Bus.Cards.new(actor, item.kind, Map.delete(item, :kind))}
+  end
+
+  @doc false
+  def forward([:cyfr, :arca, :thread, :named], _measurements, %{thread_id: id}, {test, ref}),
+    do: send(test, {ref, %{thread_id: id, summary: true}})
+
+  def forward(_card_changed, _measurements, metadata, {test, ref}),
+    do: send(test, {ref, metadata})
+
+  defp announcements(ref) do
+    receive do
+      {^ref, announced} -> [announced | announcements(ref)]
+    after
+      0 -> []
     end
   end
 
-  defp instants(value, _shift), do: value
+  defp max_seq(thread_id),
+    do:
+      Arca.Repo.one(from(m in Message, where: m.thread_id == ^thread_id, select: max(m.seq))) || 0
 
   # What one write sent on each binding, against the vector's change: the
   # same items in the same order once named as the vector names them, any

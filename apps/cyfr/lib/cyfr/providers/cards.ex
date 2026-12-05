@@ -405,29 +405,16 @@ defmodule Cyfr.Providers.Cards do
     stamped
   end
 
-  # Which day is today for the athanor's person, as `Aqua.Day.today/1`
-  # reads it: the date now in their stored zone, or in UTC for none or
-  # one the zone database does not know; with the zone, in which a card's
-  # closing is dated.
+  # Which day is today for the athanor's person (`Cyfr.Day`), and whose
+  # date a card's closing is read as.
   defp today(actor, now) do
-    zone =
-      with {:ok, person} <- Cyfr.Providers.Threads.person(actor),
-           {:ok, user} <- Sanctum.Tenancy.Users.get(actor.instance, person),
-           zone when is_binary(zone) <- Sanctum.Tenancy.Users.prefs(user)["time_zone"],
-           {:ok, _local} <- DateTime.shift_zone(now, zone, Tz.TimeZoneDatabase) do
-        zone
-      else
-        _none -> "Etc/UTC"
+    person =
+      case Cyfr.Providers.Threads.person(actor) do
+        {:ok, person} -> person
+        _none -> nil
       end
 
-    %{date: local_date(now, zone), zone: zone}
-  end
-
-  defp local_date(at, zone) do
-    case DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase) do
-      {:ok, local} -> DateTime.to_date(local)
-      {:error, _unknown} -> DateTime.to_date(at)
-    end
+    %{instance: actor.instance, person: person, date: Cyfr.Day.date(actor.instance, person, now)}
   end
 
   # ---------------------------------------------------------------------------
@@ -599,7 +586,7 @@ defmodule Cyfr.Providers.Cards do
   defp visible?(card), do: not card.hidden and card.stands != "dismissed"
 
   defp closed_on?(%{closed_at: %DateTime{} = at}, today),
-    do: local_date(at, today.zone) == today.date
+    do: Cyfr.Day.date(today.instance, today.person, at) == today.date
 
   defp closed_on?(_card, _today), do: false
 

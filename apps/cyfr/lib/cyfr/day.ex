@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Cyfr.Day do
+  @moduledoc """
+  A person's date: the date of an instant in their time zone, the
+  `time_zone` of their preferences (`Aqua.Reading` stores it). `UTC` for
+  a person with none stored, for a stored zone the zone database does not
+  know, and for no person. Aqua's day (`Aqua.Day.today/1`) and the stream
+  of a thread's cards (`Cyfr.Providers.Cards`) read it here.
+
+  ## The zone database
+
+  Elixir knows UTC alone, and a zone's date cannot be read without its
+  rules, which change with the clocks; a schedule fires while no browser is
+  open. So the date is read with the `tz` package's database (Apache-2.0),
+  handed to the calendar call as its argument. This module and the one
+  definition of a zone (`Opus.Browser.zone?/1`) are its users: the node's
+  own `:time_zone_database` is not set, so nothing else in CYFR reads
+  zones by accident. Its data is what the package compiled in; none of its
+  updaters is started, so nothing fetches zone data at run time. A zone it
+  does not know is refused where the shell writes it (`Aqua.Reading`), and
+  one stored that it cannot resolve reads as UTC.
+  """
+
+  alias Sanctum.Tenancy.Users
+
+  @utc "UTC"
+
+  @doc "The date now for `user_id`, a person of `instance`."
+  @spec today(Prima.Instance.t(), String.t() | nil) :: Date.t()
+  def today(instance, user_id), do: date(instance, user_id, DateTime.utc_now())
+
+  @doc "The date `at` falls on for `user_id`, a person of `instance`."
+  @spec date(Prima.Instance.t(), String.t() | nil, DateTime.t()) :: Date.t()
+  def date(instance, user_id, %DateTime{} = at) do
+    case DateTime.shift_zone(at, zone_of(instance, user_id), Tz.TimeZoneDatabase) do
+      {:ok, local} -> DateTime.to_date(local)
+      {:error, _unknown} -> DateTime.to_date(at)
+    end
+  end
+
+  defp zone_of(instance, user_id) when is_binary(user_id) do
+    with {:ok, user} <- Users.get(instance, user_id),
+         zone when is_binary(zone) <- Users.prefs(user)["time_zone"] do
+      zone
+    else
+      _none -> @utc
+    end
+  end
+
+  defp zone_of(_instance, _no_person), do: @utc
+end
