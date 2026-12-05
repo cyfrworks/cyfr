@@ -3642,6 +3642,10 @@ defmodule PrismWeb.AquaLiveTest do
         has_element?(view, ~s(#aqua-card-mine-model option[value="haiku"]))
       end)
 
+      # The load's ask of Codex, one program to an ask, runs after the
+      # editor's.
+      loaded!(view, fake, [{claude, {:refused, "Not now."}}, {codex, {:refused, "Not now."}}])
+
       # Elsewhere: moved to Codex, with an effort and Codex's access saved.
       {:ok, _} =
         Cyfr.Test.AquaTool.call(ctx, %{
