@@ -147,7 +147,7 @@ outside it is refused.
 | `canvas.prefs` | `canvas`, `widgets`: at most 32 widgets, each section at most 16 `fields` of `boolean`, `integer`, `string`, `enum`; `string` `max` 1 to 256; `enum` 1 to 64 `values`; never a widget field `on`, `rect` |
 | `canvas.chrome` | a relative path to a `.css` file in the version |
 | `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of a card's `params` |
-| `canvas.acts[]` | one of `answer`, `dismiss`, `change.words`, `change.params`, each once |
+| `canvas.acts[]` | one of `answer.words`, `dismiss`, `change.words`, `change.params`, each once |
 <!-- /tincture:declaration -->
 
 A frame gets scripts and nothing else unless it declares a capability:

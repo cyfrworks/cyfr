@@ -47,8 +47,12 @@ export interface Thread {
 }
 
 // One act on one card the canvas sends: this canvas declares the answer
-// and the dismissal alone.
-export type Act = { card: string; act: "answer"; press: string } | { card: string; act: "dismiss" };
+// (`answer.words`), the dismissal and the change of a card's title and
+// text (`change.words`).
+export type Act =
+  | { card: string; act: "answer"; question: string; picked?: number[]; words?: string }
+  | { card: string; act: "dismiss" }
+  | { card: string; act: "change"; set: { title?: string; text?: string } };
 
 // A send's answer: `at` is the index of the act refused.
 export interface Sent {
@@ -261,10 +265,6 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
   };
 }
 
-// What a tap the shell dropped for coming too soon after the last one says
-// where the person tapped.
-export const TOO_SOON = "Tap again in a moment";
-
 // What a tap on a tincture's tile says when the shell opened nothing for
 // another reason: it did not take that tap, or could not open the tincture.
 export const NOT_OPENED = "Not opened: tap again";
@@ -278,13 +278,14 @@ export const NOT_INSTALLED = "It is no longer installed";
 export const NO_ANSWER = "No answer yet";
 
 // Opens a tincture, for the person's tap on its tile. Answers what the
-// tile says, or null: a tincture the shell opened shows as its window.
-// Every other answer says something, so a tap that opens nothing is never
+// tile says, or null: a tincture the shell opened shows as its window, and
+// a tap the shell dropped for coming too soon the shell itself says. Every
+// other answer says something, so a tap that opens nothing is never
 // silent.
 export async function openTincture(sdk: Sdk, tincture: InstalledTincture): Promise<string | null> {
   const answer = await sdk.open(tincture.ref);
   if (answer.outcome === "opened") return null;
-  if (answer.outcome === "cancelled" && answer.reason === "too_soon") return TOO_SOON;
+  if (answer.outcome === "cancelled" && answer.reason === "too_soon") return null;
   if (answer.outcome === "refused" && answer.reason === "not_found") return NOT_INSTALLED;
   if (answer.outcome === "refused" && answer.reason === "uncertain") return NO_ANSWER;
   return NOT_OPENED;
@@ -630,14 +631,19 @@ export interface CardView {
   mark: string;
   waits: boolean;
   closed: boolean;
-  // Its choices: each with the value a press answers it with, while it
-  // waits and asks for one choice; and whether the answer picked it.
-  choices: { label: string; press: string | null; picked: boolean }[];
+  // What it asks: "one" or "many" of its choices, "words", or "" for
+  // nothing.
+  asks: string;
+  // The identity of the question it asks as it reads now, which an answer
+  // names; "" while it waits for nothing.
+  question: string;
+  // What its answer form is keyed by: the card and its question, so a
+  // draft lives as long as the question it was written under.
+  form: string;
+  // Its choices, each with whether the answer picked it.
+  choices: { label: string; picked: boolean }[];
   // The words of its answer, when the answer has any.
   words: string;
-  // Whether it is answered in the chat: it waits and asks for several
-  // choices or for words, which the chat takes.
-  inChat: boolean;
   // "1 of 3 tasks done", for a card with tasks inside it.
   count: string | null;
   jobs: JobView[];
@@ -727,9 +733,8 @@ export function board(state: State): Board {
     const waits = card.waits === true;
     const answer = isItem(card.answer) ? card.answer : {};
     const picked = Array.isArray(answer.picked) ? answer.picked.map(text) : [];
-    const press = Array.isArray(card.press) ? card.press : [];
     const labels = Array.isArray(card.choices) ? card.choices.map(text) : [];
-    const pressable = waits && card.asks === "one";
+    const question = waits ? text(card.question) : "";
     const inside = cards.filter((inner) => inner.inside === id).map(view);
     return {
       id,
@@ -739,13 +744,11 @@ export function board(state: State): Board {
       mark: waits ? "Needs you" : STANDS[text(card.stands)] ?? "",
       waits,
       closed: card.stands === "done" || card.stands === "dropped",
-      choices: labels.map((label, index) => ({
-        label,
-        press: pressable && typeof press[index] === "string" && press[index] !== "" ? (press[index] as string) : null,
-        picked: picked.includes(label),
-      })),
+      asks: ["one", "many", "words"].includes(text(card.asks)) ? text(card.asks) : "",
+      question,
+      form: `${id}:${question}`,
+      choices: labels.map((label) => ({ label, picked: picked.includes(label) })),
       words: text(answer.words),
-      inChat: waits && card.asks !== "one",
       count: tally(card.done, card.of),
       jobs: jobs.filter((job) => job.card === id).sort(byAsked).map((job) => jobView(job, state.zone)),
       jobsMore: number(card.jobs_more),
@@ -828,6 +831,7 @@ function byAsked(a: Item, b: Item): number {
 // nothing once the act stands, since the stream's next picture shows it.
 const CARD_REFUSED = new Map([
   ["invalid_argument", "This card has changed"],
+  ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
   ["uncertain", "No answer came: the card shows what stands"],
 ]);
@@ -839,10 +843,51 @@ async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {
   return CARD_REFUSED.get(text(answer.reason)) ?? "Not sent";
 }
 
-// Answers a card with one of its choices, for the person's press: one
-// press, one act.
-export function answerCard(sdk: Sdk, card: CardView, press: string): Promise<string | null> {
-  return sendCard(sdk, { card: card.id, act: "answer", press });
+// A waiting card's answer form: the places of the choices picked and the
+// words written. Canvas.tsx keeps one per card and question (`form`), so
+// a new picture of the same question keeps it and a changed question
+// starts a fresh one.
+export interface Draft {
+  picked: number[];
+  words: string;
+}
+
+export const BLANK: Draft = Object.freeze({ picked: [], words: "" }) as Draft;
+
+// The most an answer's words hold, in characters, as CYFR bounds them.
+export const WORDS_MAX = 4_096;
+
+// What Send says when the form holds nothing.
+export const EMPTY_ANSWER = "Pick a choice or write an answer first";
+
+// `draft` with the choice at `index` picked, or let go if it was: on a
+// card that asks one, a pick takes the place of the one before it.
+export function pick(draft: Draft, card: CardView, index: number): Draft {
+  if (draft.picked.includes(index)) return { ...draft, picked: draft.picked.filter((place) => place !== index) };
+  const kept = card.asks === "one" ? [] : draft.picked;
+  return { ...draft, picked: [...kept, index].sort((a, b) => a - b) };
+}
+
+// The answer `draft` makes of `card`: its question, the places picked and
+// the words written, each left out when empty; null when it holds
+// neither.
+export function answerAct(card: CardView, draft: Draft): Act | null {
+  const words = draft.words.trim();
+  if (draft.picked.length === 0 && words === "") return null;
+  return {
+    card: card.id,
+    act: "answer",
+    question: card.question,
+    ...(draft.picked.length > 0 ? { picked: draft.picked } : {}),
+    ...(words !== "" ? { words } : {}),
+  };
+}
+
+// Answers a card with what its form holds, for the person's Send: one
+// Send, one act. A form that holds nothing sends nothing and says so.
+export function answerCard(sdk: Sdk, card: CardView, draft: Draft): Promise<string | null> {
+  const act = answerAct(card, draft);
+  return act === null ? Promise.resolve(EMPTY_ANSWER) : sendCard(sdk, act);
 }
 
 // Dismisses a card, for the person's press on Dismiss.
@@ -850,10 +895,41 @@ export function dismissCard(sdk: Sdk, card: CardView): Promise<string | null> {
   return sendCard(sdk, { card: card.id, act: "dismiss" });
 }
 
-// Opens the chat at a card, for the person's press on Edit or on a card
-// the chat answers: the person changes its words, or answers it, there.
-export function openChat(sdk: Sdk, card: CardView): void {
-  sdk.settings("aqua", card.id);
+// A card's title and text as Edit opened them, and what Save sends of
+// them. One Edit sends at most once.
+export interface Edit {
+  card: string;
+  read: { title: string; text: string };
+  sent: boolean;
+}
+
+// An Edit of `card`, for the person's press on Edit.
+export function openEdit(card: CardView): Edit {
+  return { card: card.id, read: { title: card.title, text: card.text }, sent: false };
+}
+
+// The change Save makes of `edit`: the fields the person changed from what
+// they read when Edit opened, so a change of Aqua's to the other field
+// stands; null when they changed nothing.
+export function editAct(edit: Edit, values: { title: string; text: string }): Act | null {
+  const set: { title?: string; text?: string } = {};
+  if (values.title !== edit.read.title) set.title = values.title;
+  if (values.text !== edit.read.text) set.text = values.text;
+  return Object.keys(set).length === 0 ? null : { card: edit.card, act: "change", set };
+}
+
+// Saves an Edit, for the person's Save: the change `editAct` makes, sent
+// once while it stands or is on its way, whatever Save is pressed again;
+// nothing changed sends nothing.
+export function saveEdit(sdk: Sdk, edit: Edit, values: { title: string; text: string }): Promise<string | null> {
+  const act = editAct(edit, values);
+  if (act === null || edit.sent) return Promise.resolve(null);
+  edit.sent = true;
+  return sendCard(sdk, act).then((said) => {
+    // A refused or dropped Save may be pressed again.
+    if (said !== null) edit.sent = false;
+    return said;
+  });
 }
 
 // Shows a workspace thread, for the person's press on its summary.
@@ -1066,11 +1142,12 @@ const RETRY_REFUSED = new Map([
 
 // Runs a failed run again, for the person's tap on its row: one tap, one
 // press. Answers what the row says: the new run's outcome shows as it
-// arrives on runs.changes.
-export async function retryRun(sdk: Sdk, row: RunRow): Promise<string> {
+// arrives on runs.changes, and a tap dropped as too soon the shell says,
+// so the row says nothing of it.
+export async function retryRun(sdk: Sdk, row: RunRow): Promise<string | null> {
   const answer = await sdk.press(RETRY, row.id);
   if (answer.outcome === "accepted") return "Running again";
-  if (answer.outcome === "cancelled") return answer.reason === "too_soon" ? TOO_SOON : "Nothing ran";
+  if (answer.outcome === "cancelled") return answer.reason === "too_soon" ? null : "Nothing ran";
   return RETRY_REFUSED.get(text(answer.reason)) ?? "It could not run again";
 }
 

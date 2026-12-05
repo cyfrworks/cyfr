@@ -687,14 +687,17 @@ defmodule Compendium.Tincture.RulesTest do
     test "that declares acts names the stream of its thread's cards in its data" do
       for data <- [[], ["runs.changes"]] do
         canvas_refused(
-          canvas(%{"canvas" => %{"data" => data, "acts" => ["answer"]}}),
+          canvas(%{"canvas" => %{"data" => data, "acts" => ["answer.words"]}}),
           "a canvas that declares acts names cards.changes in tincture.canvas.data: " <>
             "it acts on the cards that stream hands it"
         )
       end
 
-      assert %Tincture{desktop: %{acts: ["answer", "change.params"]}} =
-               desktop_of(%{"data" => ["cards.changes"], "acts" => ["answer", "change.params"]})
+      assert %Tincture{desktop: %{acts: ["answer.words", "change.params"]}} =
+               desktop_of(%{
+                 "data" => ["cards.changes"],
+                 "acts" => ["answer.words", "change.params"]
+               })
 
       # A canvas that declares no acts names the stream or not, as it chooses.
       assert %Tincture{desktop: %{acts: []}} = desktop_of(%{"data" => ["runs.changes"]})

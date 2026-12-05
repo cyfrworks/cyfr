@@ -2206,7 +2206,8 @@ describe("a canvas reads its thread, shows a file and sends acts on cards", () =
       "a send with an act outside the three",
       "a change that sets another field",
       "a change that sets nothing",
-      "an answer without its press"
+      "an answer without its question",
+      "an answer by a press"
     ]) {
       assert.ok(whys.includes(why), why)
     }

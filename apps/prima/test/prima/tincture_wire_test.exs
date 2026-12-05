@@ -801,6 +801,18 @@ defmodule Prima.TinctureWireTest do
       acts = for %{"args" => %{"acts" => acts}} <- sends, act <- acts, do: act["act"]
       assert acts |> Enum.uniq() |> Enum.sort() == ~w(answer change dismiss)
 
+      # An answer holds its picks, its words or both, never a press.
+      answers =
+        for %{"args" => %{"acts" => acts}} <- sends, %{"act" => "answer"} = act <- acts, do: act
+
+      assert answers |> Enum.map(&(Map.keys(&1) -- ~w(card act question))) |> Enum.sort() ==
+               [["picked"], ["picked", "words"], ["words"]]
+
+      for message <- sends do
+        assert {:ok, %{verb: :card, args: args}} = TinctureWire.decode_shell_message(message)
+        assert args == message["args"]
+      end
+
       # A file's id is `<post id>/<stored name>`, opaque to the wire: the
       # stored name keeps spaces, letters of any script and C1 controls, and
       # runs to 255 bytes.
@@ -828,7 +840,11 @@ defmodule Prima.TinctureWireTest do
             "a send with an act outside the three",
             "a change that sets another field",
             "a change that sets nothing",
-            "an answer without its press",
+            "an answer without its question",
+            "an answer with its question and neither picks nor words",
+            "an answer by a press",
+            "an answer carrying a press beside its question",
+            "an answer picking a place past the eighth",
             "show naming an empty file id",
             "show naming a file past 512 code points",
             "show naming a file by a value that is no string"

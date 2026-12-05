@@ -4,8 +4,7 @@
 defmodule Prima.Card do
   @moduledoc """
   The card grammar: a card's fields and their bounds, the fold of its rows,
-  how it stands, the counts of a set of cards, a press's value and a card's
-  key.
+  how it stands, the counts of a set of cards and a card's key.
 
   ## Rows
 
@@ -797,39 +796,8 @@ defmodule Prima.Card do
   end
 
   # ---------------------------------------------------------------------------
-  # A press and a key
+  # A key
   # ---------------------------------------------------------------------------
-
-  @doc """
-  A press's value: `<the first row's id>:<the question's identity>:<index>`.
-  """
-  @spec press(String.t(), String.t(), 0..7) :: String.t()
-  def press(card_id, question, index)
-      when is_binary(card_id) and card_id != "" and is_binary(question) and is_integer(index) and
-             index >= 0 and index < @choices_max do
-    if String.contains?(card_id, ":") or not question?(question),
-      do: raise(ArgumentError, "a press names a card's first row and a question's identity"),
-      else: "#{card_id}:#{question}:#{index}"
-  end
-
-  @doc "Reads a press's value into the card's id, the question's identity and the index."
-  @spec parse_press(term()) :: {:ok, {String.t(), String.t(), non_neg_integer()}} | :error
-  def parse_press(value) when is_binary(value) do
-    with [card_id, question, index] when card_id != "" <- String.split(value, ":"),
-         true <- question?(question),
-         true <- index =~ ~r/\A(0|[1-9][0-9]*)\z/,
-         index = String.to_integer(index),
-         true <- index < @choices_max do
-      {:ok, {card_id, question, index}}
-    else
-      _other -> :error
-    end
-  end
-
-  def parse_press(_value), do: :error
-
-  defp question?(value),
-    do: byte_size(value) == @question_length and value =~ ~r/\A[0-9a-f]+\z/
 
   @doc """
   A card's key, `C` and its first row's `seq`; with a day, the key a daily

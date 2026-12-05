@@ -938,7 +938,8 @@ defmodule Aqua.Providers.CardTest do
                  %{
                    "card" => card_id,
                    "act" => "answer",
-                   "press" => Prima.Card.press(card_id, question, 1),
+                   "question" => question,
+                   "picked" => [1],
                    "client_id" => "c-press"
                  }
                ])
@@ -1123,7 +1124,7 @@ defmodule Aqua.Providers.CardTest do
   end
 
   describe "a canvas's send, under a frame's context" do
-    test "rows in the server's voice naming the canvas, no turn; picks, words, another thread, :unbound refused",
+    test "rows in the server's voice naming the canvas, no turn; a press, an answer naming no question, another thread, :unbound refused",
          %{ctx: ctx, room: room} do
       workspace = workspace!(ctx, room)
 
@@ -1138,13 +1139,20 @@ defmodule Aqua.Providers.CardTest do
       canvas = framed(ctx, workspace.id)
       before = rows(ctx, workspace.id)
 
-      for refused <- [
-            %{"card" => asks_id, "act" => "answer", "question" => question, "picked" => [0]},
-            %{"card" => asks_id, "act" => "answer", "words" => "A please"}
-          ] do
-        assert {:error, {:entry, 1, {:invalid_argument, _}}} =
-                 act(canvas, [%{"card" => menu_id, "act" => "dismiss"}, refused])
-      end
+      # A press is no argument of an act: the gate refuses it before the
+      # provider runs.
+      press = %{"card" => asks_id, "act" => "answer", "press" => "#{asks_id}:#{question}:0"}
+
+      assert {:error, %Prima.Refusal{class: :invalid_argument, stage: :admission} = refusal} =
+               act(canvas, [%{"card" => menu_id, "act" => "dismiss"}, press])
+
+      assert refusal.message == "Unknown field: acts[1].press"
+
+      assert {:error, {:entry, 1, {:invalid_argument, _}}} =
+               act(canvas, [
+                 %{"card" => menu_id, "act" => "dismiss"},
+                 %{"card" => asks_id, "act" => "answer", "words" => "A please"}
+               ])
 
       assert {:error, {:entry, 1, {:not_found, "card", ^other_id}}} =
                act(canvas, [
@@ -1157,13 +1165,11 @@ defmodule Aqua.Providers.CardTest do
 
       assert rows(ctx, workspace.id) == before
 
-      press = Prima.Card.press(asks_id, question, 0)
-
       assert {:ok,
               %{acts: [%{card: ^menu_id, message: changed}, %{card: ^asks_id, message: answered}]}} =
                act(canvas, [
                  %{"card" => menu_id, "act" => "change", "set" => %{"title" => "Dinner menu"}},
-                 %{"card" => asks_id, "act" => "answer", "press" => press}
+                 %{"card" => asks_id, "act" => "answer", "question" => question, "picked" => [0]}
                ])
 
       for id <- [changed, answered] do

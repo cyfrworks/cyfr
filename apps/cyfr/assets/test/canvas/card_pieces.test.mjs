@@ -183,24 +183,16 @@ describe("the card pieces", () => {
     )
     assert.equal(textOf(ofClass(task, "card-text")[0]), byKind("task").text)
 
-    // A question that asks one: its choices pressable while it waits.
-    const one = drawCard(asking("one"), null, doc)
-    assert.equal(textOf(ofClass(one, "card-mark")[0]), "Needs you")
-    assert.deepEqual(
-      ofClass(one, "card-choice").map(textOf),
-      asking("one").choices
-    )
-    assert.ok(ofClass(one, "card-choice").every((choice) => !choice.disabled))
-
-    // One that asks many carries no press value: its choices are shown and
-    // none is pressable, since several are picked in the chat.
-    const many = drawCard(asking("many"), null, doc)
-    assert.equal(textOf(ofClass(many, "card-mark")[0]), "Needs you")
-    assert.deepEqual(
-      ofClass(many, "card-choice").map(textOf),
-      asking("many").choices
-    )
-    assert.ok(ofClass(many, "card-choice").every((choice) => choice.disabled))
+    // A question that asks one, and one that asks many: their choices
+    // pressable while they wait, with a words box and Send beside them.
+    for (const asks of ["one", "many"]) {
+      const drawn = drawCard(asking(asks), null, doc)
+      assert.equal(textOf(ofClass(drawn, "card-mark")[0]), "Needs you")
+      assert.deepEqual(ofClass(drawn, "card-choice").map(textOf), asking(asks).choices)
+      assert.ok(ofClass(drawn, "card-choice").every((choice) => !choice.disabled), asks)
+      assert.equal(ofClass(drawn, "card-words").length, 1, asks)
+      assert.equal(ofClass(drawn, "card-send").length, 1, asks)
+    }
   })
 
   test("read no params: each card draws the same whatever its params hold", () => {
@@ -230,48 +222,70 @@ describe("the card pieces", () => {
     }
   })
 
-  test("draw a question answered with its mark, its pick shown and no press, and a card's files past its window as how many more", () => {
+  test("draw a question answered with its mark, its pick shown and no form, and a card's files past its window as how many more", () => {
     const question = asking("one")
-    const answered = {...question, waits: false, press: [], answer: {picked: [question.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
+    const answered = {...question, waits: false, answer: {picked: [question.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
     const drawn = drawCard(answered, null, doc)
     assert.equal(ofClass(drawn, "card-mark")[0].attributes.class, "card-mark card-mark-open")
     assert.deepEqual(ofClass(drawn, "picked").map(textOf), answered.answer.picked)
     assert.ok(ofClass(drawn, "card-choice").every((choice) => choice.disabled))
+    assert.deepEqual([...ofClass(drawn, "card-words"), ...ofClass(drawn, "card-send")], [])
 
     const task = byKind("task")
     assert.ok(task.files.length > 0)
     assert.equal(textOf(ofClass(drawCard({...task, files_more: 1}, null, doc), "card-more")[0]), "and 1 more")
   })
 
-  test("send a choice and Dismiss through cyfr.card, each a list of one, and send no change", async () => {
+  test("send what the form holds and Dismiss through cyfr.card, each a list of one, and send no change", async () => {
     const sdk = await canvasSdk()
     try {
-      const question = asking("one")
-      const element = drawCard(question, sdk.api, doc)
-      ofClass(element, "card-choice")[1].click()
-      ofClass(element, "card-dismiss")[0].click()
-      await eventually(() => sdk.heard.filter(({verb}) => verb === "card").length === 2)
+      const card = sent => sdk.heard.filter(({verb}) => verb === "card").slice(sent).map(({args}) => args)
 
-      const sent = sdk.heard.filter(({verb}) => verb === "card").map(({args}) => args)
+      // A card that asks one: a second pick takes the first one's place.
+      const one = asking("one")
+      const oneDrawn = drawCard(one, sdk.api, doc)
+      ofClass(oneDrawn, "card-choice")[0].click()
+      ofClass(oneDrawn, "card-choice")[1].click()
+      ofClass(oneDrawn, "card-send")[0].click()
+      // A card that asks many: two picks and words, sent as one answer.
+      const many = asking("many")
+      const manyDrawn = drawCard(many, sdk.api, doc)
+      ofClass(manyDrawn, "card-choice")[0].click()
+      ofClass(manyDrawn, "card-choice")[2].click()
+      ofClass(manyDrawn, "card-words")[0].value = "  and the drafts  "
+      ofClass(manyDrawn, "card-send")[0].click()
+      ofClass(oneDrawn, "card-dismiss")[0].click()
+      await eventually(() => card(0).length === 3)
+
       assert.deepEqual(
-        sent.map(({acts}) => acts),
-        [[{card: question[KEY], act: "answer", press: question.press[1]}], [{card: question[KEY], act: "dismiss"}]]
+        card(0).map(({acts}) => acts),
+        [
+          [{card: one[KEY], act: "answer", question: one.question, picked: [1]}],
+          [{card: many[KEY], act: "answer", question: many.question, picked: [0, 2], words: "and the drafts"}],
+          [{card: one[KEY], act: "dismiss"}]
+        ]
       )
-      for (const {call} of sent) sdk.answer(call)
+      for (const {call} of card(0)) sdk.answer(call)
 
-      // A question answered offers no press, and one that asks many none
-      // at all; Dismiss still sends.
-      const answered = {...question, waits: false, press: [], answer: {picked: [question.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
-      for (const choice of ofClass(drawCard(asking("many"), sdk.api, doc), "card-choice")) choice.click()
+      // A Send that holds nothing sends nothing and says so; a pick let go
+      // is no pick.
+      const empty = drawCard(many, sdk.api, doc)
+      ofClass(empty, "card-choice")[1].click()
+      ofClass(empty, "card-choice")[1].click()
+      ofClass(empty, "card-words")[0].value = "   "
+      ofClass(empty, "card-send")[0].click()
+      assert.equal(ofClass(empty, "card-said")[0].textContent, "Pick a choice or write an answer first.")
+
+      // A question answered offers no form; Dismiss still sends.
+      const answered = {...one, waits: false, answer: {picked: [one.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
       const after = drawCard(cardOf(fold(picture, answered), answered[KEY]), sdk.api, doc)
       for (const choice of ofClass(after, "card-choice")) choice.click()
       ofClass(after, "card-dismiss")[0].click()
-      await eventually(() => sdk.heard.filter(({verb}) => verb === "card").length === 3)
-      const last = sdk.heard.filter(({verb}) => verb === "card").at(-1).args
-      assert.deepEqual(last.acts, [{card: answered[KEY], act: "dismiss"}])
-      sdk.answer(last.call)
+      await eventually(() => card(0).length === 4)
+      assert.deepEqual(card(3)[0].acts, [{card: answered[KEY], act: "dismiss"}])
+      sdk.answer(card(3)[0].call)
 
-      assert.ok(sdk.heard.filter(({verb}) => verb === "card").every(({args}) => args.acts.every(({act}) => act !== "change")))
+      assert.ok(card(0).every(({acts}) => acts.every(({act}) => act !== "change")))
     } finally {
       sdk.close()
     }

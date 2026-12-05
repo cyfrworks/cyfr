@@ -185,7 +185,7 @@ defmodule Prima.Manifest.Tincture do
   @tiles ~w(left right)
   @stream_keys ~w(name subject)
   @desktop_keys ~w(data feeds controls prefs chrome params acts)
-  @card_acts ~w(answer dismiss change.words change.params)
+  @card_acts ~w(answer.words dismiss change.words change.params)
   @control_keys ~w(id label operation args pick)
   @pick_keys ~w(stream subject field arg)
   @prefs_keys ~w(widgets canvas)
@@ -244,8 +244,10 @@ defmodule Prima.Manifest.Tincture do
 
   @doc """
   The acts on a card a canvas may declare in `tincture.canvas.acts`: an
-  answer, a dismissal, a change of a card's `title` or `text`
-  (`change.words`) and a change of its `params` (`change.params`).
+  answer, with its picks, its words or both, which may be words the
+  canvas sends as the person's (`answer.words`), a dismissal, a change of
+  a card's `title` or `text` (`change.words`) and a change of its
+  `params` (`change.params`).
   """
   @spec card_acts() :: [String.t()]
   def card_acts, do: @card_acts

@@ -1069,8 +1069,10 @@ export function createClient({
     /**
      * On a canvas, act on cards of the thread it draws: `acts`, a list of
      * one or more entries, each one act on one card, no card named twice:
-     * `{card, act: "answer", press}`, `press` a choice's value the card's
-     * stream publishes; `{card, act: "dismiss"}`; or `{card, act: "change",
+     * `{card, act: "answer", question, picked, words}`, `question` the
+     * card's question as its stream publishes it, with `picked`, at most
+     * eight places of its choices counted from 0, `words`, a string, or
+     * both; `{card, act: "dismiss"}`; or `{card, act: "change",
      * set}`, `set` holding one or more of `title`, `text` and `params`, each
      * the field's new value whole. The list has no count. It needs no input
      * of the person's: the canvas sends when it decides, while it is shown.
@@ -1087,7 +1089,7 @@ export function createClient({
      */
     card(acts) {
       if (!isActs(acts)) {
-        return invalid("acts are one or more answers with a press, dismissals or changes with a set, each card named once")
+        return invalid("acts are one or more answers with a question, dismissals or changes with a set, each card named once")
       }
       if (!framed) return Promise.resolve(CANCELLED)
       return awaitAnswer("card", {acts})

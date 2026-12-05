@@ -120,11 +120,13 @@
   var isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL;
   var isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null;
   var isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id);
+  var MAX_PICKS = 8;
+  var isPicked = (picked) => Array.isArray(picked) && picked.length <= MAX_PICKS && [...picked].every((place) => Number.isInteger(place) && place >= 0 && place < MAX_PICKS);
   var isAct = (entry) => {
     if (!isObject(entry) || !isItemId(entry.card)) return false;
     switch (entry.act) {
       case "answer":
-        return sameKeys(entry, ["card", "act", "press"]) && isPressValue(entry.press);
+        return typeof entry.question === "string" && only(entry, ["card", "act", "question", "picked", "words"]) && ("picked" in entry || "words" in entry) && (!("picked" in entry) || isPicked(entry.picked)) && (!("words" in entry) || typeof entry.words === "string");
       case "dismiss":
         return sameKeys(entry, ["card", "act"]);
       case "change":
@@ -1129,8 +1131,10 @@
       /**
        * On a canvas, act on cards of the thread it draws: `acts`, a list of
        * one or more entries, each one act on one card, no card named twice:
-       * `{card, act: "answer", press}`, `press` a choice's value the card's
-       * stream publishes; `{card, act: "dismiss"}`; or `{card, act: "change",
+       * `{card, act: "answer", question, picked, words}`, `question` the
+       * card's question as its stream publishes it, with `picked`, at most
+       * eight places of its choices counted from 0, `words`, a string, or
+       * both; `{card, act: "dismiss"}`; or `{card, act: "change",
        * set}`, `set` holding one or more of `title`, `text` and `params`, each
        * the field's new value whole. The list has no count. It needs no input
        * of the person's: the canvas sends when it decides, while it is shown.
@@ -1147,7 +1151,7 @@
        */
       card(acts) {
         if (!isActs(acts)) {
-          return invalid("acts are one or more answers with a press, dismissals or changes with a set, each card named once");
+          return invalid("acts are one or more answers with a question, dismissals or changes with a set, each card named once");
         }
         if (!framed) return Promise.resolve(CANCELLED);
         return awaitAnswer("card", { acts });

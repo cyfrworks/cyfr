@@ -3413,8 +3413,53 @@ defmodule Aqua.CrewTest do
       await_status(ctx, turn_id, "completed")
     end
 
-    test "due after five quiet seconds: one message lists both sends' acts oldest first, " <>
-           "names itself on their rows, receipts the record and opens Aqua's turn as the person",
+    test "an answer sent while the thread's record waits on its quiet wakes the consumer, " <>
+           "and the batch is told at once, the dismissal before it with it",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      # A quiet of an hour and a tick far off: only the answer's own wake
+      # can tell the batch within the test.
+      crew!(tick_ms: :timer.hours(1), quiet: 3_600)
+
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: asks, key: asks_key}] =
+        cards!(ctx, today, [
+          %{"title" => "Menu"},
+          %{"title" => "Which?", "asks" => "many", "choices" => ["A", "B", "C"]}
+        ])
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      wait_until(fn -> length(waiting(ctx, today)) == 1 end, 30_000, "the send's record")
+      assert told(ctx, today) == []
+
+      question = question!(ctx, today, asks_key)
+
+      sent!(ctx, "daily", [
+        %{
+          "card" => asks,
+          "act" => "answer",
+          "question" => question,
+          "picked" => [0, 2],
+          "words" => "and the rest tomorrow"
+        }
+      ])
+
+      wait_until(fn -> told(ctx, today) != [] end, 30_000, "the answer's message")
+      assert [%{turn_id: turn_id} = message] = told(ctx, today)
+
+      assert [%{"act" => "dismiss"}, %{"act" => "answer", "labels" => ["A", "C"]} = answer] =
+               Tape.payload(message)["card_send"]["acts"]
+
+      assert answer["words"] == "and the rest tomorrow"
+      assert message.content =~ "«A»" and message.content =~ "«C»"
+      assert message.content =~ "and the rest tomorrow"
+      await_status(ctx, turn_id, "completed")
+    end
+
+    test "a change alone waits five quiet seconds and an answer is due at once: one message " <>
+           "lists both sends' acts oldest first, names itself on their rows, receipts the " <>
+           "record and opens Aqua's turn as the person",
          %{ctx: ctx} do
       script!([reply("Noted.")])
       today = today!(ctx)
@@ -3440,18 +3485,21 @@ defmodule Aqua.CrewTest do
         %{"card" => menu, "act" => "change", "set" => %{"title" => "Dinner menu"}}
       ])
 
+      # A batch of a change alone is not told until it is five seconds
+      # quiet.
+      :ok = aged!(ctx, today, 3)
+      assert {:ok, %{"pending" => 1}} = drain(ctx)
+      assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
+
+      # A send holding an answer makes the batch due at once, its newest
+      # act no older than the send.
       sent!(ctx, "daily", [
-        %{"card" => asks, "act" => "answer", "press" => Prima.Card.press(asks, question, 1)},
+        %{"card" => asks, "act" => "answer", "question" => question, "picked" => [1]},
         %{"card" => old, "act" => "dismiss"},
         %{"card" => words, "act" => "change", "set" => %{"text" => "Soup first"}},
         %{"card" => layout, "act" => "change", "set" => %{"params" => %{"columns" => 3}}}
       ])
 
-      :ok = aged!(ctx, today, 3)
-      assert {:ok, %{"pending" => 1}} = drain(ctx)
-      assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
-
-      :ok = aged!(ctx, today, 5)
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = told(ctx, today)
 

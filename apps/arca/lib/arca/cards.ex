@@ -109,7 +109,10 @@ defmodule Arca.Cards do
   # person's carries its `client_id`, a canvas's none. The acts are
   # `Prima.Card.acts/0`.
   @entry_keys %{person: ~w(card act client_id), canvas: ~w(card act)}
-  @act_fields %{"answer" => ~w(press question picked words), "change" => ~w(set)}
+  @act_fields %{"answer" => ~w(question picked words), "change" => ~w(set)}
+  # An answer's words, in code points: the cards stream's bound on
+  # `answer.words` (`Cyfr.Providers.Cards`).
+  @words_max 4_096
 
   @typedoc "Why one entry of a call was refused: an atom, or a field and why."
   @type reason :: atom() | Prima.Card.refusal() | {String.t(), atom()}
@@ -614,29 +617,16 @@ defmodule Arca.Cards do
     end
   end
 
-  # An answer names its question and picks by a press's value, or, the
-  # person's alone, by `question`, `picked` and `words`, whose types are
-  # judged with its shape, after its question (`answer_types/2`). A
-  # canvas answers with a press, one published choice, and nothing else.
-  defp answer_parts(%{"press" => press} = entry, _who) do
-    with {:ok, {card_id, question, index}} <- Prima.Card.parse_press(press),
-         true <- card_id == entry["card"],
-         true <- Map.keys(entry) -- ~w(card act client_id press) == [] do
-      {:ok, question, [index], nil}
-    else
-      _invalid -> {:error, :invalid_press}
-    end
-  end
-
-  defp answer_parts(_entry, :canvas), do: {:error, :invalid_press}
-
-  defp answer_parts(%{"question" => question} = entry, :person) when is_binary(question) do
+  # An answer names its question by `question` and holds `picked`,
+  # `words` or both, whose types are judged with its shape, after its
+  # question (`answer_types/2`). The person and a canvas answer alike.
+  defp answer_parts(%{"question" => question} = entry, _who) when is_binary(question) do
     words = Map.get(entry, "words")
     words = if is_binary(words) and String.trim(words) == "", do: nil, else: words
     {:ok, question, Map.get(entry, "picked") || [], words}
   end
 
-  defp answer_parts(_entry, :person), do: {:error, :invalid_act}
+  defp answer_parts(_entry, _who), do: {:error, :invalid_act}
 
   defp answer_types(picked, words) do
     cond do
@@ -645,6 +635,9 @@ defmodule Arca.Cards do
 
       not (is_nil(words) or is_binary(words)) ->
         {:error, :invalid_act}
+
+      is_binary(words) and String.length(words) > @words_max ->
+        {:error, {"words", :too_long}}
 
       true ->
         :ok
@@ -675,7 +668,7 @@ defmodule Arca.Cards do
   `attrs`: `:frame`, the frame's binding (a thread's id, `"daily"`, or
   `:unbound`); `:canvas`, the pinned reference of the canvas whose frame
   sent it; `:acts`, each an entry as `card.act` takes one (`card`, `act`
-  and that act's fields, an answer by `press` alone); `:person_id` and
+  and that act's fields); `:person_id` and
   `:origin`, whose session sent it. A frame bound to no thread is
   `{:error, :unbound}`, one bound to another thread than `thread_id`
   `{:error, :frame_mismatch}`, and a list of no act `{:error, :no_acts}`,

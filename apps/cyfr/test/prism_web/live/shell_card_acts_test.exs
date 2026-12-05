@@ -17,7 +17,7 @@ defmodule PrismWeb.ShellCardActsTest do
 
   alias Prism.Frames
 
-  @all_acts ~w(answer dismiss change.words change.params)
+  @all_acts ~w(answer.words dismiss change.words change.params)
 
   setup %{conn: conn} do
     user = test_user()
@@ -214,16 +214,11 @@ defmodule PrismWeb.ShellCardActsTest do
 
   defp cards(made), do: Enum.map(made.ids, &card(made, &1))
 
-  # An answer that presses the card's first choice, as its stream would
-  # publish it.
+  # An answer that picks the card's first choice, under its question as
+  # its stream publishes it.
   defp answer(made, id) do
     %{card: card} = card(made, id)
-
-    %{
-      "card" => id,
-      "act" => "answer",
-      "press" => Prima.Card.press(id, Prima.Card.question(card), 0)
-    }
+    %{"card" => id, "act" => "answer", "question" => Prima.Card.question(card), "picked" => [0]}
   end
 
   # ---- the shell ------------------------------------------------------------
@@ -373,8 +368,10 @@ defmodule PrismWeb.ShellCardActsTest do
       dismiss = %{"card" => second, "act" => "dismiss"}
 
       cases = [
-        {%{"data" => ["cards.changes"], "acts" => ["answer"]},
+        {%{"data" => ["cards.changes"], "acts" => ["answer.words"]},
          [[answer(made, first), dismiss], 1]},
+        {%{"data" => ["cards.changes"], "acts" => ["dismiss", "change.words"]},
+         [[dismiss, answer(made, first)], 1]},
         {%{"data" => ["cards.changes"], "acts" => ["change.params"]},
          [[%{"card" => first, "act" => "change", "set" => %{"text" => "Now"}}], 0]},
         {%{"data" => ["cards.changes"], "acts" => ["change.words"]},
@@ -592,9 +589,9 @@ defmodule PrismWeb.ShellCardActsTest do
 
     defp rows(actor, thread), do: Arca.ThreadStorage.messages(actor, thread.id)
 
-    # A send naming a card the stream does not publish, or a stale press,
-    # is refused whole at that entry; a closed card's change as the
-    # operation refuses it.
+    # A send naming a card the stream does not publish is refused whole at
+    # that entry; a stale question and a closed card's change as the
+    # operation refuses them.
     test "five acts in one send are written, accepted and told by the stream, and reach Aqua as one message; a send it cannot hold is refused whole",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       # The turn the canvas's message opens stops before the test's paths go.
@@ -645,8 +642,8 @@ defmodule PrismWeb.ShellCardActsTest do
       [%{id: elsewhere}] = aqua!(actor, there, [%{"title" => "There"}])
 
       made = %{actor: actor, thread: daily, ids: []}
-      press = fn id, n -> Prima.Card.press(id, Prima.Card.question(card(made, id).card), n) end
-      stale_press = press.(stale.id, 0)
+      question_of = fn id -> Prima.Card.question(card(made, id).card) end
+      stale_question = question_of.(stale.id)
       aqua!(actor, daily, [%{"card" => stale.key, "choices" => ["Now", "Later"]}])
 
       canvas!(ctx, user, athanor, "board", %{"data" => ["cards.changes"], "acts" => @all_acts})
@@ -658,16 +655,32 @@ defmodule PrismWeb.ShellCardActsTest do
       # day's card it names.
       {:ok, today} = Aqua.Day.current(person(user, athanor))
       before = rows(actor, today)
-      fine = %{"card" => ask.id, "act" => "answer", "press" => press.(ask.id, 0)}
+
+      fine = %{
+        "card" => ask.id,
+        "act" => "answer",
+        "question" => question_of.(ask.id),
+        "picked" => [0]
+      }
+
+      answer = fn id, question ->
+        %{"card" => id, "act" => "answer", "question" => question, "picked" => [0]}
+      end
 
       for {bad, at} <- [
             {%{"card" => elsewhere, "act" => "dismiss"}, 1},
-            {%{"card" => inside.id, "act" => "dismiss"}, 1},
-            {%{"card" => ask.id, "act" => "answer", "press" => press.(other.id, 0)}, 1},
-            {%{"card" => stale.id, "act" => "answer", "press" => stale_press}, 1}
+            {%{"card" => inside.id, "act" => "dismiss"}, 1}
           ] do
         assert send!(view, main.id, [%{"card" => held.id, "act" => "dismiss"}, bad]) ==
                  refused(at),
+               inspect(bad)
+      end
+
+      # An answer naming another card's question, or the question as it
+      # read before it changed, is the operation's conflict.
+      for bad <- [answer.(ask.id, question_of.(other.id)), answer.(stale.id, stale_question)] do
+        assert send!(view, main.id, [%{"card" => held.id, "act" => "dismiss"}, bad]) ==
+                 %{"outcome" => "refused", "reason" => "conflict", "at" => 1},
                inspect(bad)
       end
 
@@ -737,6 +750,81 @@ defmodule PrismWeb.ShellCardActsTest do
                Aqua.Tape.turn(person(user, athanor), message.turn_id)
 
       assert thread_id == today.id
+    end
+
+    test "a canvas answers a card that asks many with two picks and words in one act, and the " <>
+           "delivery tells Aqua one message holding both labels and the words, with no quiet wait",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      actor = Sanctum.Context.actor(person(user, athanor))
+      {:ok, daily} = Arca.Test.Days.thread(actor)
+
+      [many] =
+        aqua!(actor, daily, [
+          %{
+            "title" => "What comes over?",
+            "asks" => "many",
+            "choices" => ["Pages", "Feeds", "Comments"]
+          }
+        ])
+
+      canvas!(ctx, user, athanor, "board", %{"data" => ["cards.changes"], "acts" => @all_acts})
+      view = shell!(conn)
+      main = canvas(view)
+      handshake!(view, main.id)
+      {:ok, today} = Aqua.Day.current(person(user, athanor))
+      %{card: card} = card(%{actor: actor, thread: today}, many.id)
+
+      answer = %{
+        "card" => many.id,
+        "act" => "answer",
+        "question" => Prima.Card.question(card),
+        "picked" => [0, 2],
+        "words" => "and the drafts"
+      }
+
+      assert send!(view, main.id, [answer]) == %{"outcome" => "accepted"}
+
+      assert %{card: %{answer: %{labels: ["Pages", "Comments"], words: "and the drafts"}}} =
+               card(%{actor: actor, thread: today}, many.id)
+
+      # Drained by hand at once: an answer waits on no quiet.
+      assert {:ok, %{"applied" => 1}} =
+               Aqua.Crew.drain(Arca.Test.SuiteBoot.instance(), athanor.id)
+
+      assert [message] =
+               Enum.filter(
+                 rows(actor, today),
+                 &is_map(Arca.ThreadStorage.payload(&1)["card_send"])
+               )
+
+      for said <- ["«Pages»", "«Comments»", "and the drafts"],
+          do: assert(message.content =~ said, said)
+    end
+  end
+
+  describe "a canvas whose version declares answer, the act answer.words replaced" do
+    test "reads as no canvas: the shell opens no frame of it and draws the picker, so nothing " <>
+           "it would send reaches a card, though its grant stands",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      made = cards!(user, athanor)
+      before = cards(made)
+      block = %{"data" => ["cards.changes"], "acts" => ["answer", "dismiss"]}
+      canvas!(ctx, user, athanor, "oldboard", block)
+
+      assert {:error, %Prima.Refusal{}} =
+               Emissary.Web.FrameAdmission.declaration(%{
+                 "name" => "oldboard",
+                 "version" => "1.0.0",
+                 "publisher" => "local",
+                 "tincture" => %{"canvas" => block, "entry" => "index.html"}
+               })
+
+      view = shell!(conn)
+
+      assert canvas(view) == nil
+      assert render(view) =~ ~s(id="shell-picker")
+      assert cards(made) == before
     end
   end
 

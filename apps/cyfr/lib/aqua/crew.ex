@@ -92,7 +92,8 @@ defmodule Aqua.Crew do
   And it tells Aqua what a thread's canvas sent (`card_send`, written by
   `Arca.Cards.send/3`): once the thread's batch (`Arca.Cards.batch/2`) is
   quiet, five seconds after its newest act by the database's clock (the
-  start option `:quiet`, in seconds), one message in the server's voice,
+  start option `:quiet`, in seconds), or at once when the acts it tells
+  hold an answer (`at_once?/1`), one message in the server's voice,
   sent as the person and under the origin of the session that sent,
   lists the acts it tells oldest first (`payload["card_send"]["acts"]`,
   each with its card's first row's id, key and title, the act, its
@@ -1237,7 +1238,7 @@ defmodule Aqua.Crew do
     |> Runner.send_message(snapshot["thread_id"], Aqua.Reader.canvas_sent(acts),
       batch: %{
         rows: Enum.map(told, & &1.row.id),
-        quiet: held.quiet,
+        quiet: if(at_once?(acts), do: 0, else: held.quiet),
         person_id: ctx.user_id,
         origin: ctx.origin
       },
@@ -1255,6 +1256,15 @@ defmodule Aqua.Crew do
       {:error, reason} -> refused(record, reason, held)
     end
   end
+
+  @doc """
+  Whether a canvas's acts reach Aqua at once: an answer does, since the
+  person waits on Aqua's next step; dismissals and changes alone wait
+  for their batch to be quiet. `acts` are entries as a send takes them or
+  as a message tells them, each with its `"act"`.
+  """
+  @spec at_once?([map()]) :: boolean()
+  def at_once?(acts) when is_list(acts), do: Enum.any?(acts, &match?(%{"act" => "answer"}, &1))
 
   # What the thread owes once a message landed, read again: due at once
   # while its batch holds acts, the rest past a message's bound or a send

@@ -2,12 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import {
   CARDS,
   EMPTY,
+  BLANK,
+  WORDS_MAX,
   answerCard,
   atWork,
   attentionColumn,
   board,
   dismissCard,
-  openChat,
+  openEdit,
+  pick,
+  saveEdit,
   showFile,
   showThread,
   causes,
@@ -34,6 +38,8 @@ import {
   week,
   type CardView,
   type Cause,
+  type Draft,
+  type Edit,
   type InstalledTincture,
   type JobView,
   type RunRow,
@@ -253,20 +259,59 @@ function JobTimes({ job }: { job: JobView }) {
   );
 }
 
-// A card: its title, how it stands, its text, who is on it, its choices,
-// its files, Edit and Dismiss, and the cards inside it. A refused press
-// says why for a moment; an accepted one shows in the next picture.
+// A card: its title, how it stands, its text, who is on it, its answer
+// form or its answer, its files, Edit and Dismiss, and the cards inside
+// it. Edit changes its title and text in place. A refused press says why
+// for a moment; an accepted one shows in the next picture.
 function CardItem({ card }: { card: CardView }) {
   const [said, say] = useSaid();
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const [values, setValues] = useState({ title: "", text: "" });
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", card.closed && "closed"];
+  const begin = () => {
+    const opened = openEdit(card);
+    setEdit(opened);
+    setValues(opened.read);
+  };
+  // Save's answer: an Edit saved, or with nothing changed, closes.
+  const saved = (reason: string | null) => {
+    if (reason === null) setEdit(null);
+    say(reason);
+  };
   return (
     <article className={classes.filter(Boolean).join(" ")}>
-      <header>
-        <span className="title">{card.title}</span>
-        {card.mark && <span className={card.waits ? "mark waits" : "mark"}>{card.mark}</span>}
-        {card.count && <span className="muted tabular">{card.count}</span>}
-      </header>
-      {card.text && <p className="text">{card.text}</p>}
+      {edit ? (
+        <div className="edit">
+          <input
+            aria-label="Title"
+            value={values.title}
+            onChange={(event) => setValues({ ...values, title: event.target.value })}
+          />
+          <textarea
+            aria-label="Text"
+            rows={3}
+            value={values.text}
+            onChange={(event) => setValues({ ...values, text: event.target.value })}
+          />
+          <div className="acts">
+            <button type="button" className="chip action" onClick={() => saveEdit(cyfr, edit, values).then(saved)}>
+              <b>Save</b>
+            </button>
+            <button type="button" className="chip" onClick={() => setEdit(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <header>
+            <span className="title">{card.title}</span>
+            {card.mark && <span className={card.waits ? "mark waits" : "mark"}>{card.mark}</span>}
+            {card.count && <span className="muted tabular">{card.count}</span>}
+          </header>
+          {card.text && <p className="text">{card.text}</p>}
+        </>
+      )}
       {card.jobs.length > 0 && (
         <ul className="jobs">
           {card.jobs.map((job) => (
@@ -277,21 +322,19 @@ function CardItem({ card }: { card: CardView }) {
           {card.jobsMore > 0 && <li className="muted">{card.jobsMore} more</li>}
         </ul>
       )}
-      {(card.choices.length > 0 || card.words) && (
-        <div className="chips">
-          {card.choices.map(({ label, press, picked }, index) =>
-            press !== null ? (
-              <button key={index} className="chip action" onClick={() => answerCard(cyfr, card, press).then(say)}>
-                <b>{label}</b>
-              </button>
-            ) : (
+      {card.question ? (
+        <AnswerForm key={card.form} card={card} say={say} />
+      ) : (
+        (card.choices.length > 0 || card.words) && (
+          <div className="chips">
+            {card.choices.map(({ label, picked }, index) => (
               <span key={index} className={picked ? "chip picked" : "chip"}>
                 {label}
               </span>
-            )
-          )}
-          {card.words && <span className="answer">{card.words}</span>}
-        </div>
+            ))}
+            {card.words && <span className="answer">{card.words}</span>}
+          </div>
+        )
       )}
       {card.files.length > 0 && (
         <ul className="files">
@@ -306,14 +349,11 @@ function CardItem({ card }: { card: CardView }) {
         </ul>
       )}
       <footer className="acts">
-        {card.inChat && (
-          <button className="chip action" onClick={() => openChat(cyfr, card)}>
-            <b>Answer in the chat</b>
+        {!card.closed && !edit && (
+          <button className="chip" title="Change its title and text" onClick={begin}>
+            Edit
           </button>
         )}
-        <button className="chip" title="Change its words in the chat" onClick={() => openChat(cyfr, card)}>
-          Edit
-        </button>
         <button className="chip" onClick={() => dismissCard(cyfr, card).then(say)}>
           {card.dismiss}
         </button>
@@ -327,6 +367,43 @@ function CardItem({ card }: { card: CardView }) {
         </div>
       )}
     </article>
+  );
+}
+
+// A waiting card's answer form: its choices to pick, a box for words and
+// Send, which answers with what the form holds. Keyed by the card and its
+// question, so its draft lives as long as the question.
+function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) => void }) {
+  const [draft, setDraft] = useState<Draft>(BLANK);
+  return (
+    <div className="answer-form">
+      {card.choices.length > 0 && (
+        <div className="chips">
+          {card.choices.map(({ label }, index) => (
+            <button
+              key={index}
+              type="button"
+              aria-pressed={draft.picked.includes(index)}
+              className={draft.picked.includes(index) ? "chip action picked" : "chip action"}
+              onClick={() => setDraft(pick(draft, card, index))}
+            >
+              <b>{label}</b>
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        aria-label="Your answer in words"
+        rows={2}
+        maxLength={WORDS_MAX}
+        placeholder={card.asks === "words" ? "Your answer" : "Words to add, if you like"}
+        value={draft.words}
+        onChange={(event) => setDraft({ ...draft, words: event.target.value })}
+      />
+      <button type="button" className="chip action" onClick={() => answerCard(cyfr, card, draft).then(say)}>
+        <b>Send</b>
+      </button>
+    </div>
   );
 }
 

@@ -503,8 +503,8 @@ defmodule Prima.ManifestTinctureTest do
 
     test "acts are the four acts on a card, each once, kept in the order declared" do
       for acts <- [
-            ["answer", "dismiss", "change.words", "change.params"],
-            ["change.params", "answer"],
+            ["answer.words", "dismiss", "change.words", "change.params"],
+            ["change.params", "answer.words"],
             ["dismiss"],
             []
           ] do
@@ -514,18 +514,23 @@ defmodule Prima.ManifestTinctureTest do
         assert decl.desktop.acts == acts
       end
 
-      assert Tincture.card_acts() == ["answer", "dismiss", "change.words", "change.params"]
+      assert Tincture.card_acts() == ["answer.words", "dismiss", "change.words", "change.params"]
       assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
       assert decl.desktop.acts == []
 
       for {acts, sentence} <- [
-            {["answer", "change"],
-             "tincture.canvas.acts names acts of answer, dismiss, change.words, " <>
+            {["answer.words", "change"],
+             "tincture.canvas.acts names acts of answer.words, dismiss, change.words, " <>
                "change.params, got \"change\""},
-            {["answer", nil],
-             "tincture.canvas.acts names acts of answer, dismiss, change.words, " <>
+            {["answer.words", nil],
+             "tincture.canvas.acts names acts of answer.words, dismiss, change.words, " <>
                "change.params, got nothing"},
-            {["dismiss", "answer", "dismiss"], "tincture.canvas.acts names each act once"},
+            # The act a canvas answered by a press is no act now: a canvas
+            # that answers declares answer.words.
+            {["answer", "dismiss"],
+             "tincture.canvas.acts names acts of answer.words, dismiss, change.words, " <>
+               "change.params, got \"answer\""},
+            {["dismiss", "answer.words", "dismiss"], "tincture.canvas.acts names each act once"},
             {"answer", "tincture.canvas.acts must be a list of acts"},
             {%{"answer" => true}, "tincture.canvas.acts must be a list of acts"}
           ] do
@@ -546,12 +551,12 @@ defmodule Prima.ManifestTinctureTest do
       refute Map.has_key?(Tincture.canonical(decl)["canvas"], "acts")
 
       sets = [
-        ["answer"],
+        ["answer.words"],
         ["dismiss"],
         ["change.words"],
         ["change.params"],
-        ["answer", "dismiss"],
-        ["answer", "dismiss", "change.words", "change.params"]
+        ["answer.words", "dismiss"],
+        ["answer.words", "dismiss", "change.words", "change.params"]
       ]
 
       digests = for acts <- sets, do: desktop_digest(Map.put(@desktop, "acts", acts))
@@ -559,15 +564,15 @@ defmodule Prima.ManifestTinctureTest do
       assert Enum.uniq(digests) == digests
 
       # A set is a set: its order is no part of what it declares.
-      assert desktop_digest(Map.put(@desktop, "acts", ["dismiss", "answer"])) ==
-               desktop_digest(Map.put(@desktop, "acts", ["answer", "dismiss"]))
+      assert desktop_digest(Map.put(@desktop, "acts", ["dismiss", "answer.words"])) ==
+               desktop_digest(Map.put(@desktop, "acts", ["answer.words", "dismiss"]))
 
       {:ok, decl} =
         Tincture.from_manifest(
-          manifest(desktop(Map.put(@desktop, "acts", ["dismiss", "answer"])))
+          manifest(desktop(Map.put(@desktop, "acts", ["dismiss", "answer.words"])))
         )
 
-      assert Tincture.canonical(decl)["canvas"]["acts"] == ["answer", "dismiss"]
+      assert Tincture.canonical(decl)["canvas"]["acts"] == ["answer.words", "dismiss"]
     end
 
     # Review of A1, finding 1: a refused entry that is itself falsy was

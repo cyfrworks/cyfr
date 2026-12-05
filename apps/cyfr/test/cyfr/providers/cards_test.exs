@@ -952,7 +952,7 @@ defmodule Cyfr.Providers.CardsTest do
   end
 
   # An item as the vector names it: each id, question and file the rows
-  # made replaced by the vector's, within a press value and a key too.
+  # made replaced by the vector's, within a file's id and a key too.
   defp named(value, names) when is_map(value),
     do: Map.new(value, fn {k, v} -> {k, named(v, names)} end)
 
@@ -972,7 +972,7 @@ defmodule Cyfr.Providers.CardsTest do
   defp named_text(value, names) do
     Map.get_lazy(names, value, fn ->
       value
-      |> String.split(~r{([/:])}, include_captures: true)
+      |> String.split(~r{(/)}, include_captures: true)
       |> Enum.map_join(&Map.get(names, &1, &1))
     end)
   end
