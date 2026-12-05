@@ -153,7 +153,7 @@ defmodule Aqua.StepsTest do
                 sentence: "The page showed something on the screen",
                 status: :running
               },
-              %{id: ^listed, sentence: "The page used a tool", status: :refused},
+              %{id: ^listed, sentence: "The page looked at the entries", status: :refused},
               %{id: ^launch, sentence: "The page ran a reagent", status: :done}
             ]} = Aqua.steps(ctx, thread.id)
 
@@ -177,7 +177,7 @@ defmodule Aqua.StepsTest do
     assert {:ok,
             [
               %{id: ^searched, sentence: "Searched the files", status: :done},
-              %{id: ^start, sentence: "Used a tool", status: :done}
+              %{id: ^start, sentence: "Started a program", status: :done}
             ]} = Aqua.steps(ctx, thread.id)
   end
 
