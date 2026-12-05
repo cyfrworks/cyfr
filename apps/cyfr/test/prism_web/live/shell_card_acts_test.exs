@@ -287,6 +287,8 @@ defmodule PrismWeb.ShellCardActsTest do
     args
   end
 
+  defp refused(at), do: %{"outcome" => "refused", "reason" => "invalid_argument", "at" => at}
+
   # ---- the cases ------------------------------------------------------------
 
   describe "a canvas's send of acts on cards" do
