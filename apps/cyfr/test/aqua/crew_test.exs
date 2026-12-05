@@ -3499,11 +3499,7 @@ defmodule Aqua.CrewTest do
            "one send's message lands once the quiet period it was started with has passed",
          %{ctx: ctx} do
       script!([reply("Noted.")])
-      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
-
-      start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 1},
-        id: :canvas_crew
-      )
+      crew!(tick_ms: :timer.hours(1), quiet: 1)
 
       today = today!(ctx)
       [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
@@ -3720,7 +3716,6 @@ defmodule Aqua.CrewTest do
            "drain past five seconds, and one started before them sets its wake",
          %{ctx: ctx} do
       script!([reply("Noted."), reply("Noted again.")])
-      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
       today = today!(ctx)
 
       [%{id: menu}, %{id: plan}] =
@@ -3729,18 +3724,17 @@ defmodule Aqua.CrewTest do
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
       :ok = aged!(ctx, today, 6)
 
-      first =
-        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1)}, id: :canvas_crew)
+      first = crew!(tick_ms: :timer.hours(1))
 
       wait_until(fn -> length(told(ctx, today)) == 1 end, 30_000, "the first message")
       [%{turn_id: turn_id}] = told(ctx, today)
       await_status(ctx, turn_id, "completed")
-      :ok = stop_supervised(:canvas_crew)
+      :ok = GenServer.stop(first)
       refute Process.alive?(first)
 
       sent!(ctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
       :ok = aged!(ctx, today, 4)
-      start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1)}, id: :canvas_crew)
+      crew!(tick_ms: :timer.hours(1))
       wait_until(fn -> length(told(ctx, today)) == 2 end, 30_000, "the second message")
       assert Enum.map(act_rows(ctx, today), &is_binary(&1.carried_by)) == [true, true]
     end
@@ -3871,12 +3865,7 @@ defmodule Aqua.CrewTest do
         cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Plan"}])
 
       held = held_runner!(today)
-      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
-
-      crew =
-        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 1},
-          id: :canvas_crew
-        )
+      crew = crew!(tick_ms: :timer.hours(1), quiet: 1)
 
       # The drain its start queued has ended before the first send, so that
       # send's own notice is the one drain it hears, and the joined send,
@@ -4060,12 +4049,7 @@ defmodule Aqua.CrewTest do
 
       # Its wakes an hour off, so the test fires each, in the order it
       # chooses, as its timer would (`fire!/2`).
-      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
-
-      crew =
-        start_supervised!({Crew, name: :canvas_crew, tick_ms: :timer.hours(1), quiet: 3600},
-          id: :canvas_crew
-        )
+      crew = crew!(tick_ms: :timer.hours(1), quiet: 3600)
 
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
       sent!(cctx, "daily", [%{"card" => plan, "act" => "dismiss"}])
@@ -4164,6 +4148,28 @@ defmodule Aqua.CrewTest do
       holding = Enum.filter(texts(request_of(chat)["messages"]), &(&1 =~ "Soup at noon"))
       assert [text] = holding
       assert text =~ message.content
+    end
+
+    # The case's own delivery consumer, which the suite does not start
+    # (`:crew_delivery_enabled`). It is started outside the test's
+    # supervisor and stopped between two of its messages once the case
+    # ends, before the sandbox's sweep: that supervisor's shutdown would end
+    # it wherever it stood, inside a query too (the batch read and the
+    # claim writes that follow a landing), and a process ended holding the
+    # shared connection takes the owner's checkout with it. The loop of the
+    # turn its last delivery opened, waiting for that connection, then
+    # fails, and its runner settles the turn with no owner to reach.
+    defp crew!(opts) do
+      {:ok, crew} = GenServer.start(Crew, opts, name: :canvas_crew)
+      on_exit(fn -> stop_crew(crew) end)
+      crew
+    end
+
+    # A case may have stopped its consumer itself.
+    defp stop_crew(crew) do
+      GenServer.stop(crew)
+    catch
+      :exit, {:noproc, _stop} -> :ok
     end
 
     # Today's daily thread, where a send through the daily binding lands.
