@@ -5,8 +5,8 @@ defmodule PrismWeb.TipsLive do
   @moduledoc """
   Tips: short answers to what the first screen and setup leave out, one
   card each, in every UI mode. Each card's "Show me" is a link to the
-  place it describes, a page of the athanor's or the desktop with its
-  chooser open, so a tip opens nothing a person could not open
+  place it describes, a page of the athanor's, Aqua's page at its canvas
+  settings among them, so a tip opens nothing a person could not open
   themselves. The page holds words and links only: it reads and stores
   nothing.
   """
@@ -19,7 +19,7 @@ defmodule PrismWeb.TipsLive do
   # Each tip's "Show me", by the tip's id: a path under the athanor,
   # linked through `PrismWeb.Nav.href/2`.
   @show_me [
-    {"desktop", "/?shell=canvases"},
+    {"canvases", "/aqua?canvases=1"},
     {"modes", "/settings"},
     {"people", "/settings"},
     {"keys", "/api-keys"},
@@ -48,18 +48,19 @@ defmodule PrismWeb.TipsLive do
         talks about.
       </p>
 
-      <.tip id="desktop" title="Change your desktop" athanor_route={@athanor_route}>
+      <.tip id="canvases" title="Choose your canvases" athanor_route={@athanor_route}>
         <p>
-          <strong>Desktops</strong>, on the shelf along the bottom, opens <strong>Choose your desktop</strong>: pick one and it takes the place of the one you are
-          looking at, with your open tinctures kept. Each tincture opens as a window, a tile at an
-          edge or full, and stays where you leave it.
+          Each thread opens on a canvas: the daily thread on one you choose, and each workspace
+          thread on the one Aqua named for it, or else on your default. Choose both on Aqua's page,
+          under <strong>Canvases</strong>, among every canvas installed. Each tincture opens over a
+          canvas as a window, a tile at an edge or full, and stays where you leave it.
         </p>
         <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
         <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
-          To have Aqua change it, open your Aqua from the shelf (Ctrl+J) and say what you want to
-          see. Aqua writes a new version, and your desktop checks that it starts before it shows
-          it.
+          Or ask Aqua: open your Aqua from the shelf (Ctrl+J) and say what you want to see. It
+          changes either choice, or writes a new version of a canvas, which is checked to start
+          before it shows.
         </p>
       </.tip>
 

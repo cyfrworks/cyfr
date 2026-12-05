@@ -90,9 +90,10 @@ defmodule PrismWeb.ShellCardActsTest do
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
-  # A canvas installed as a canvas of the layout's id `id`, working
-  # unless `trial: true` leaves it to be trialled first. Its block is
-  # installed as written: no publish reads it against the catalogue.
+  # A canvas installed as the daily thread's, or the layout `opts[:layout]`
+  # names (`{daily, workspace}`), working unless `trial: true` leaves it to
+  # be trialled first. Its block is installed as written: no publish reads
+  # it against the catalogue.
   defp canvas!(ctx, user, athanor, name, block, opts \\ []) do
     lay!(ctx, name, %{"canvas" => block})
 
@@ -106,21 +107,52 @@ defmodule PrismWeb.ShellCardActsTest do
         )
     end
 
-    layout!(user, athanor, Keyword.get(opts, :layout, [entry("main", "t:local.#{name}")]))
+    layout!(user, athanor, Keyword.get(opts, :layout, {"t:local.#{name}", "t:local.#{name}"}))
   end
 
-  defp entry(id, tincture), do: %{"id" => id, "tincture" => tincture, "postures" => %{}}
-
-  defp layout!(user, athanor, canvases) do
+  # The person's layout: the daily thread's canvas and a workspace thread's,
+  # with no app placed.
+  defp layout!(user, athanor, {daily, workspace}) do
     ctx = person(user, athanor)
     {:ok, %{revision: revision}} = Compendium.Providers.Layout.read(ctx)
 
     {:ok, _} =
       Compendium.Providers.Layout.handle("layout", ctx, %{
         "action" => "edit",
-        "document" => %{"version" => 3, "canvases" => canvases},
+        "document" => %{
+          "version" => 4,
+          "daily" => daily,
+          "workspace" => workspace,
+          "postures" => %{}
+        },
         "revision" => revision
       })
+  end
+
+  # A workspace thread of the person's, which runs the layout's `workspace`
+  # canvas.
+  defp workspace!(user, athanor) do
+    actor = Sanctum.Context.actor(person(user, athanor))
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Work",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: actor.user_id,
+          content: "Work",
+          payload: %{"ask" => "Work"}
+        },
+        pointer: %{author: actor.user_id, sent_by: "person", content: "Work", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: actor.user_id,
+        origin: :interactive
+      })
+
+    workspace
   end
 
   # The person's session context as the console's guard leaves it, on the
@@ -211,7 +243,7 @@ defmodule PrismWeb.ShellCardActsTest do
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
   defp frames(view), do: assigns(view).frames
-  defp canvas(view, id \\ "main"), do: Frames.get(frames(view), {:canvas, id})
+  defp canvas(view, subject \\ "daily"), do: Frames.get(frames(view), {:canvas, subject})
 
   defp handshake!(view, frame_id) do
     render_hook(view, "frame_handshake", %{"frame" => frame_id})
@@ -219,8 +251,8 @@ defmodule PrismWeb.ShellCardActsTest do
     reply
   end
 
-  # The thread the canvas frame `frame` is bound to, written on its
-  # credential's row as a mint for that thread writes it.
+  # The thread the frame `frame` is bound to, written on its credential's
+  # row as a mint for that thread writes it.
   defp bind!(frame, thread) do
     {1, _} =
       Arca.Repo.update_all(
@@ -255,12 +287,10 @@ defmodule PrismWeb.ShellCardActsTest do
     args
   end
 
-  defp refused(at), do: %{"outcome" => "refused", "reason" => "invalid_argument", "at" => at}
-
   # ---- the cases ------------------------------------------------------------
 
   describe "a canvas's send of acts on cards" do
-    test "from a frame bound to no thread is refused; from an app's frame, a validation trial's, and its thread's canvas hidden or frozen it is not run; nothing is written",
+    test "from an app's frame, a validation trial's, and its thread's canvas hidden or frozen it is not run; nothing is written",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
       before = cards(made)
@@ -270,25 +300,22 @@ defmodule PrismWeb.ShellCardActsTest do
       canvas!(ctx, user, athanor, "other", %{"data" => []})
 
       canvas!(ctx, user, athanor, "board", %{"data" => ["cards.changes"], "acts" => @all_acts},
-        layout: [entry("main", "t:local.board"), entry("work", "t:local.other")]
+        layout: {"t:local.board", "t:local.other"}
       )
 
+      work = workspace!(user, athanor)
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
 
-      # Bound to no thread: the binding is the dispatcher's first check.
-      assert send!(view, main.id, acts) == refused(0)
-
       # An app's frame, opened from the canvas.
-      bind!(main, "daily")
       verb!(view, main.id, :open, %{"ref" => "t:local.planner", "call" => 1}, 1)
-      app = Frames.get(frames(view), {:app, "main", "t:local.planner"})
+      app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
       assert send!(view, app.id, acts) == %{"outcome" => "cancelled"}
 
-      # The canvas hidden behind another, frozen there.
-      render_hook(view, "switch_canvas", %{"canvas" => "work"})
-      assert %{state: :frozen} = Frames.get(frames(view), {:canvas, "main"})
+      # The canvas hidden behind another thread's, frozen there.
+      render_hook(view, "switch_canvas", %{"canvas" => work.id})
+      assert %{state: :frozen} = Frames.get(frames(view), {:canvas, "daily"})
       assert send!(view, main.id, acts) == %{"outcome" => "cancelled"}
 
       assert cards(made) == before
@@ -304,7 +331,7 @@ defmodule PrismWeb.ShellCardActsTest do
       )
 
       view = shell!(conn)
-      assert %{state: :live} = trial = Frames.get(frames(view), {:validation, "main"})
+      assert %{state: :live} = trial = Frames.get(frames(view), {:validation, "daily"})
       bind!(trial, "daily")
 
       assert send!(view, trial.id, [answer(made, hd(made.ids))]) == %{"outcome" => "cancelled"}
@@ -319,7 +346,6 @@ defmodule PrismWeb.ShellCardActsTest do
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
-      bind!(main, "daily")
 
       assert send!(view, main.id, [answer(made, first)]) == %{"outcome" => "accepted"}
       assert send!(view, main.id, [answer(made, second)]) == %{"outcome" => "accepted"}
@@ -360,7 +386,6 @@ defmodule PrismWeb.ShellCardActsTest do
         view = shell!(conn)
         main = canvas(view)
         handshake!(view, main.id)
-        bind!(main, "daily")
 
         assert %{"at" => ^at, "outcome" => "refused", "reason" => "invalid_argument"} =
                  send!(view, main.id, acts),
@@ -391,7 +416,6 @@ defmodule PrismWeb.ShellCardActsTest do
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
-      bind!(main, "daily")
 
       for acts <- [
             [answer(made, first)],
@@ -421,7 +445,6 @@ defmodule PrismWeb.ShellCardActsTest do
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
-      bind!(main, "daily")
       # `{"x":"…"}` is eight bytes besides its string: 4,097 in all.
       past = %{"x" => String.duplicate("a", 4_089)}
       assert byte_size(Jason.encode!(past)) == 4_097
@@ -492,7 +515,6 @@ defmodule PrismWeb.ShellCardActsTest do
         view = shell!(conn)
         main = canvas(view)
         handshake!(view, main.id)
-        bind!(main, "daily")
 
         # Standing, the send is written.
         assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
@@ -507,33 +529,6 @@ defmodule PrismWeb.ShellCardActsTest do
         assert cards(made) == before
       end
     end
-
-    test "is answered invalid_argument at the first entry while bound to no thread, before and after its grant is withdrawn: the binding is checked first",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      made = cards!(user, athanor)
-      before = cards(made)
-      acts = [answer(made, hd(made.ids))]
-
-      canvas!(ctx, user, athanor, "loose-board", %{
-        "data" => ["cards.changes"],
-        "acts" => @all_acts
-      })
-
-      view = shell!(conn)
-      main = canvas(view)
-      handshake!(view, main.id)
-
-      assert send!(view, main.id, acts) ==
-               %{"outcome" => "refused", "reason" => "invalid_argument", "at" => 0}
-
-      change!(person(user, athanor), "loose-board", :withdrawn)
-      assert %{state: :live} = canvas(view)
-
-      assert send!(view, main.id, acts) ==
-               %{"outcome" => "refused", "reason" => "invalid_argument", "at" => 0}
-
-      assert cards(made) == before
-    end
   end
 
   describe "a request for card.act" do
@@ -546,9 +541,8 @@ defmodule PrismWeb.ShellCardActsTest do
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
-      bind!(main, "daily")
       verb!(view, main.id, :open, %{"ref" => "t:local.planner", "call" => 1}, 1)
-      app = Frames.get(frames(view), {:app, "main", "t:local.planner"})
+      app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
 
       for {frame, input} <- [{main, 2}, {app, 3}] do
         request = %{
@@ -654,7 +648,6 @@ defmodule PrismWeb.ShellCardActsTest do
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
-      bind!(main, "daily")
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
       # A send on the daily binding lands on today's daily thread, whichever
       # day's card it names.

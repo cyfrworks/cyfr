@@ -379,16 +379,18 @@ defmodule Compendium do
   defdelegate tincture_request_operation(operation), to: Rules, as: :request_operation
 
   @doc """
-  The caller's preferences for their canvas `canvas_id`, reduced to the
-  desktop's schema, with their revision (`Compendium.Desktop.prefs/3`).
+  The caller's preferences for the canvas whose key is `canvas_key`
+  (`Prima.EntryRef.canvas_key/2`), reduced to the schema of its canvas
+  block, with their revision (`Compendium.Desktop.prefs/3`).
   """
   @spec desktop_prefs(Context.t(), String.t(), Prima.Manifest.Tincture.Desktop.t()) ::
           {:ok, Compendium.Desktop.stored_prefs()} | {:error, term()}
-  defdelegate desktop_prefs(ctx, canvas_id, desktop), to: Compendium.Desktop, as: :prefs
+  defdelegate desktop_prefs(ctx, canvas_key, desktop), to: Compendium.Desktop, as: :prefs
 
   @doc """
-  Write the caller's preferences for their canvas `canvas_id` over the
-  revision they hold (`Compendium.Desktop.put_prefs/5`).
+  Write the caller's preferences for the canvas whose key is `canvas_key`
+  (`Prima.EntryRef.canvas_key/2`) over the revision they hold
+  (`Compendium.Desktop.put_prefs/5`).
   """
   @spec put_desktop_prefs(
           Context.t(),
@@ -397,7 +399,7 @@ defmodule Compendium do
           map(),
           non_neg_integer()
         ) :: {:ok, Compendium.Desktop.stored_prefs()} | {:error, term()}
-  defdelegate put_desktop_prefs(ctx, canvas_id, desktop, incoming, revision),
+  defdelegate put_desktop_prefs(ctx, canvas_key, desktop, incoming, revision),
     to: Compendium.Desktop,
     as: :put_prefs
 
@@ -419,10 +421,10 @@ defmodule Compendium do
   The caller's layout as the screen places it: the whole document, its
   revision and digest (the shipped default, with `shipped_default:
   true`, when the person never arranged one or their stored document
-  names a version this code does not read) and
-  `posture`'s arrangement, every canvas in the document's order as
-  `%{id, tincture, apps}`, the tinctures open over it by order, then
-  reference.
+  names a version this code does not read), whose `daily` and
+  `workspace` name the daily thread's canvas and the default for
+  workspace threads, and `posture`'s arrangement, the daily thread's
+  apps in that posture by order, then reference.
   Read under the caller's context for the person it names; an edit is
   never made here, only through the gate's `layout.edit`. Refusals are
   the `layout` tool's.
@@ -434,7 +436,7 @@ defmodule Compendium do
              revision: non_neg_integer(),
              digest: String.t(),
              shipped_default: boolean(),
-             arrangement: [Prima.Layout.arranged()]
+             arrangement: [Prima.Layout.app()]
            }}
           | {:error, term()}
   def layout(%Context{} = ctx, posture) do

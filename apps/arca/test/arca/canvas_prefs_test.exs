@@ -4,7 +4,7 @@
 defmodule Arca.CanvasPrefsTest do
   @moduledoc """
   The preferences documents: one per person per canvas in the actor's
-  athanor, written by merging what a desktop sends over the stored
+  athanor, under the canvas's key (its publisher and name), written by merging what a desktop sends over the stored
   document at the revision the writer read, and read back as stored. A
   writer at an older revision, or one that loses to a racing writer,
   merges nothing and is answered the current document projected to its
@@ -25,7 +25,7 @@ defmodule Arca.CanvasPrefsTest do
   alias Arca.PublicationContract.Faults
   alias Arca.Schemas.{Lease, FencedDocument, StorageStaging}
 
-  @canvas "main"
+  @canvas Prima.EntryRef.canvas_key("local", "canvas")
 
   @prefs %{
     "widgets" => %{
@@ -92,7 +92,67 @@ defmodule Arca.CanvasPrefsTest do
   test "preferences never written are not found, under a key naming the person and the canvas",
        %{actor: actor, user: user} do
     assert {:error, :not_found} = CanvasPrefs.get(actor, user, @canvas)
-    assert CanvasPrefs.key(user, @canvas) == "prefs/usr_prf/main"
+
+    assert CanvasPrefs.key(user, @canvas) ==
+             "prefs/usr_prf/" <> Prima.Digest.sha256_hex("t:local.canvas")
+  end
+
+  test "a canvas's document is read back for it after another canvas was used and it was again",
+       %{actor: actor, user: user} do
+    other = Prima.EntryRef.canvas_key("local", "board")
+
+    {:ok, %{revision: 1}} = write(actor, user, widget("clock", %{"seconds" => true}), 0)
+
+    {:ok, %{revision: 1}} =
+      CanvasPrefs.write(actor, user, other, widget("weather", %{}), schema(), 0)
+
+    assert {:ok, %{revision: 1, document: %{"widgets" => widgets}}} =
+             CanvasPrefs.get(actor, user, @canvas)
+
+    assert widgets == %{"clock" => %{"seconds" => true}}
+  end
+
+  test "a canvas of the same name from a second publisher has a document of its own",
+       %{actor: actor, user: user} do
+    shared = Prima.EntryRef.canvas_key("acme.example", "canvas")
+    refute shared == @canvas
+
+    {:ok, %{revision: 1}} = write(actor, user, widget("clock", %{"seconds" => true}), 0)
+    assert {:error, :not_found} = CanvasPrefs.get(actor, user, shared)
+
+    {:ok, %{revision: 1}} =
+      CanvasPrefs.write(actor, user, shared, widget("weather", %{}), schema(), 0)
+
+    assert {:ok, %{document: %{"widgets" => %{"clock" => _} = own}}} =
+             CanvasPrefs.get(actor, user, @canvas)
+
+    refute Map.has_key?(own, "weather")
+
+    assert {:ok, %{document: %{"widgets" => %{"weather" => _} = theirs}}} =
+             CanvasPrefs.get(actor, user, shared)
+
+    refute Map.has_key?(theirs, "clock")
+  end
+
+  test "the longest publisher and name keep a document under a key of at most 199 characters",
+       %{actor: actor} do
+    label = String.duplicate("p", 63)
+    publisher = Enum.join([label, label, label, String.duplicate("q", 61)], ".")
+    name = "c" <> String.duplicate("n", 63)
+    person = "usr_" <> String.duplicate("x", 124)
+
+    assert String.length(publisher) == 253 and String.length(name) == 64
+    assert String.length(person) == 128
+    assert :ok = Prima.EntryRef.validate_ref_parts(publisher, name)
+
+    canvas = Prima.EntryRef.canvas_key(publisher, name)
+    assert String.length(CanvasPrefs.key(person, canvas)) == 199
+
+    assert {:ok, %{revision: 1}} =
+             CanvasPrefs.write(actor, person, canvas, widget("clock", %{}), schema(), 0)
+
+    assert {:ok, %{revision: 1, document: %{"widgets" => %{"clock" => %{}}}}} =
+             CanvasPrefs.get(actor, person, canvas)
   end
 
   test "a write reads back as the merged document, its revision and its digest", %{
@@ -241,7 +301,9 @@ defmodule Arca.CanvasPrefsTest do
     {:ok, %{revision: 1}} = write(actor, user, widget("clock", %{"on" => true}), 0)
 
     assert {:error, :not_found} = CanvasPrefs.get(actor, "usr_someone_else", @canvas)
-    assert {:error, :not_found} = CanvasPrefs.get(actor, user, "work")
+
+    assert {:error, :not_found} =
+             CanvasPrefs.get(actor, user, Prima.EntryRef.canvas_key("local", "work"))
 
     elsewhere =
       Arca.Test.Actor.local(athanor_id: "ath_prf_other_#{System.unique_integer([:positive])}")
@@ -306,7 +368,7 @@ defmodule Arca.CanvasPrefsTest do
     assert {:error, :corrupt} = write(actor, user, widget("weather", %{}), 1)
   end
 
-  test "a person id naming nobody, a canvas id outside its grammar and an actor naming no athanor are refused",
+  test "a person id naming nobody, a canvas key outside its spelling and an actor naming no athanor are refused",
        %{actor: actor, user: user} do
     incoming = widget("clock", %{})
 
@@ -315,7 +377,17 @@ defmodule Arca.CanvasPrefsTest do
       assert {:error, :no_person} = CanvasPrefs.write(actor, bad, @canvas, incoming, schema(), 0)
     end
 
-    for bad <- [nil, "", "Home", "a/b", "-home", String.duplicate("h", 33)] do
+    too_short = String.slice(@canvas, 1..-1//1)
+
+    for bad <- [
+          nil,
+          "",
+          "main",
+          "t:local.canvas",
+          String.upcase(@canvas),
+          too_short,
+          @canvas <> "0"
+        ] do
       assert {:error, :invalid_canvas} = CanvasPrefs.get(actor, user, bad)
 
       assert {:error, :invalid_canvas} =

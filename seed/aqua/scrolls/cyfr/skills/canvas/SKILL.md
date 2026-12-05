@@ -51,8 +51,11 @@ streams.
   run's outcome from `runs.changes`, never as the press's answer.
 - Write with `canvas.write` what the person asked for, and declare only
   the streams the page opens.
-- Add a new canvas to the person's layout with `layout.edit`. It
-  rearranges their screen, so move or add one when they ask.
+- Each thread is shown on a canvas: the daily thread on the one the
+  layout's `daily` names, and each workspace thread on its own, or else
+  on the layout's `workspace`, the default. Name a canvas for either key
+  with `layout.edit` when the person asks: it changes what their screen
+  shows.
 - `feed.bind` binds a feed and `feed.remove` removes one: a feed runs
   on its own, under the person's grant of its reagent, so say in your
   reply what you bound or removed.
@@ -82,13 +85,14 @@ streams.
    `files`), `params` and `acts` are as the Tincture Guide gives them.
    Leave out every one the page does not use. Each write is the next
    version, whole; nothing is ever edited in place.
-4. For a new canvas, `layout(action: "get")` and then `layout.edit` with
-   the canvas added, from the revision `get` answered. `write` answers a
+4. When the person asks for a canvas on their daily thread, or as the
+   default for workspace threads, `layout(action: "get")` and then
+   `layout.edit` with `daily` or `workspace` naming it, from the revision
+   `get` answered, every other key as it was. `write` answers a
    `reference` pinned to the version it wrote, and the layout refuses a
    pinned reference: it names the canvas without its version and follows
    each version written after it. Drop the version:
-   `t:local.weather:0.1.0` is added as
-   `{"id": "weather", "tincture": "t:local.weather", "postures": {}}`.
+   `t:local.weather:0.1.0` is named as `{"daily": "t:local.weather"}`.
 
 `canvas(action: "versions", canvas: "...")` answers which version is
 working, which is kept, and which validation last failed.

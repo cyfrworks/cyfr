@@ -66,8 +66,11 @@ defmodule Compendium.Desktop do
   ## Preferences
 
   The document is `Prima.CanvasPrefs`', kept by `Arca.CanvasPrefs`: one
-  per person and canvas id in the athanor. `prefs/3` reads the caller's
-  own for a canvas, reduced to what the version's schema declares now;
+  per person and canvas in the athanor, under the canvas's key
+  (`Prima.EntryRef.canvas_key/2`), its publisher and name, so one document
+  serves every thread that canvas draws and every version of it. A frame
+  reads the document of the canvas it runs, the shipped canvas's when it
+  stands in as the fallback. `prefs/3` reads the caller's own for a canvas, reduced to what the version's schema declares now;
   `put_prefs/5` writes the caller's own over the revision the caller
   read, validated against the schema, and answers a stale revision with
   the current document. Only the caller's own document is ever read or
@@ -414,15 +417,16 @@ defmodule Compendium.Desktop do
   # ---- preferences -----------------------------------------------------------
 
   @doc """
-  The caller's preferences for their canvas `canvas_id`, reduced to what
+  The caller's preferences for the canvas whose key is `canvas_key`
+  (`Prima.EntryRef.canvas_key/2`), reduced to what
   `desktop`'s schema declares (`Prima.CanvasPrefs.project/2`), with the
   revision they are stored at: the empty document at revision 0 where
   none was written. A store that cannot answer is refused as it answers.
   """
   @spec prefs(Context.t(), String.t(), Tincture.Desktop.t()) ::
           {:ok, stored_prefs()} | {:error, term()}
-  def prefs(%Context{user_id: user_id} = ctx, canvas_id, %Tincture.Desktop{prefs: schema}) do
-    case Arca.CanvasPrefs.get(Context.actor(ctx), user_id, canvas_id) do
+  def prefs(%Context{user_id: user_id} = ctx, canvas_key, %Tincture.Desktop{prefs: schema}) do
+    case Arca.CanvasPrefs.get(Context.actor(ctx), user_id, canvas_key) do
       {:ok, %{document: document, revision: revision}} ->
         {:ok, %{document: Prima.CanvasPrefs.project(document, schema), revision: revision}}
 
@@ -435,8 +439,8 @@ defmodule Compendium.Desktop do
   end
 
   @doc """
-  Write `incoming` into the caller's preferences for their canvas
-  `canvas_id` over `revision`, the revision the caller holds:
+  Write `incoming` into the caller's preferences for the canvas whose key
+  is `canvas_key` over `revision`, the revision the caller holds:
   `{:ok, stored}` once written; `{:error, {:stale, stored}}` with the
   current document when another write came first, nothing merged;
   `{:error, {:invalid_argument, sentence}}` for a document the schema
@@ -446,7 +450,7 @@ defmodule Compendium.Desktop do
           {:ok, stored_prefs()} | {:error, term()}
   def put_prefs(
         %Context{user_id: user_id} = ctx,
-        canvas_id,
+        canvas_key,
         %Tincture.Desktop{prefs: schema},
         incoming,
         revision
@@ -454,7 +458,7 @@ defmodule Compendium.Desktop do
       when is_map(incoming) and is_integer(revision) and revision >= 0 do
     actor = Context.actor(ctx)
 
-    case Arca.CanvasPrefs.write(actor, user_id, canvas_id, incoming, schema, revision) do
+    case Arca.CanvasPrefs.write(actor, user_id, canvas_key, incoming, schema, revision) do
       {:ok, %{document: document, revision: written}} ->
         {:ok, %{document: document, revision: written}}
 

@@ -4,23 +4,22 @@
 defmodule Prism.Frames do
   @moduledoc """
   The shell's frames: every tincture frame one shell view creates,
-  places, freezes, discards and attributes a message to, and which of the
-  person's canvases the glass shows. A plain value held in the view's
+  places, freezes, discards and attributes a message to, and which
+  thread's canvas the glass shows. A plain value held in the view's
   assigns; it starts no process.
 
   ## Keys
 
   Each frame is held under one key, one frame per key:
 
-    * `{:canvas, id}` — the frame of the layout's canvas `id`, live, at the
-      version the shell opened (`open_canvas/4`), or of a thread's canvas,
-      `id` being its subject: `daily` for the daily thread, or a workspace
-      thread's id (`open_thread/4`);
-    * `{:validation, id}` — the hidden, inert frame a candidate version of
-      canvas `id` is trialled in (`open_validation/5`);
-    * `{:app, canvas_id, ref}` — the tincture `ref` (versionless) opened over
-      canvas `canvas_id` where the layout or the thread's arrangement places
-      it (`open_app/5`, `arrange/5`, `show_thread/6`);
+    * `{:canvas, subject}` — the live frame of a thread's canvas, at the
+      version the shell opened, `subject` being the thread's: `daily` for
+      the daily thread, or a workspace thread's id (`open_thread/4`);
+    * `{:validation, subject}` — the hidden, inert frame a candidate
+      version of that thread's canvas is trialled in (`open_validation/5`);
+    * `{:app, subject, ref}` — the tincture `ref` (versionless) opened over
+      that thread's canvas where the thread's arrangement places it
+      (`show_thread/6`);
     * `{:full, tincture_id}` — a tincture launched from the picker
       (`launch/3`).
 
@@ -94,22 +93,21 @@ defmodule Prism.Frames do
 
   ## Placements
 
-  An app stands over its canvas as the layout places it (`Prima.Layout`):
-  a `{:window, geometry}`, a `{:tile, side, share}` or `:full`, at its
-  `stack` (the layout's `order`: the stacking order of windows, the
-  left-to-right order of tiles), and `minimised` or not. In the hand
-  posture every app stands `:full`, whatever the layout stores for it, in
-  stacking order. An arrangement that places a held app anew, moved,
-  resized, raised, minimised or restored, keeps its frame: its id, its
-  credential and its page stay. Only closing an app, or a layout that no
-  longer places it, discards its frame.
+  An app stands over its thread's canvas as the thread's arrangement
+  places it (`Prima.Layout`): a `{:window, geometry}`, a
+  `{:tile, side, share}` or `:full`, at its `stack` (the arrangement's
+  `order`: the stacking order of windows, the left-to-right order of
+  tiles), and `minimised` or not. In the hand posture every app stands
+  `:full`, whatever the arrangement stores for it, in stacking order. An
+  arrangement that places a held app anew, moved, resized, raised,
+  minimised or restored, keeps its frame: its id, its credential and its
+  page stay. Only closing an app, or an arrangement that no longer places
+  it, discards its frame.
 
   ## The canvases and visibility
 
-  The visible canvas is the value's (`visible_canvas/1`): the layout's first
-  canvas at the first arrangement, kept across postures and switches, and
-  the first again when the layout drops it (`arrange/5`), or the subject
-  of the thread shown (`show_thread/6`). The active frame
+  The visible canvas is the value's (`visible_canvas/1`): the subject of
+  the thread shown (`show_thread/6`), none before the first. The active frame
   is a launch, or else the visible canvas's topmost app that is not
   minimised, when that app is `full` (`active/1`): it alone is visible.
   A window or a tile raised above a full app ends its cover: the full app
@@ -178,15 +176,10 @@ defmodule Prism.Frames do
           | {:tile, Prima.Layout.side(), pos_integer()}
 
   @typedoc """
-  The apps placed over one canvas: its `id`, a layout canvas's id or a
-  thread's subject, and its `apps` in one posture. A layout's arranged
-  canvas (`Prima.Layout.arranged/0`) is one; its other keys are not read.
+  The apps placed over one thread's canvas: its subject (`id`) and its
+  `apps` in one posture.
   """
-  @type apps_over :: %{
-          required(:id) => String.t(),
-          required(:apps) => [Prima.Layout.app()],
-          optional(atom()) => term()
-        }
+  @type apps_over :: %{id: String.t(), apps: [Prima.Layout.app()]}
 
   @typedoc "Where a frame sits."
   @type placement :: :canvas | :validation | app_placement()
@@ -339,7 +332,7 @@ defmodule Prism.Frames do
   @spec get(t(), key()) :: frame() | nil
   def get(%__MODULE__{frames: frames}, key), do: Map.get(frames, key)
 
-  @doc "The id of the canvas the glass shows, or nil when the layout has none."
+  @doc "The subject of the thread whose canvas the glass shows, or nil before the first."
   @spec visible_canvas(t()) :: String.t() | nil
   def visible_canvas(%__MODULE__{canvas: canvas}), do: canvas
 
@@ -401,7 +394,7 @@ defmodule Prism.Frames do
   def canvas_key?({:validation, id}) when is_binary(id), do: true
   def canvas_key?(_key), do: false
 
-  @doc "The canvas a key belongs to, or nil for a launch."
+  @doc "The subject of the thread a key belongs to, or nil for a launch."
   @spec canvas_of(key()) :: String.t() | nil
   def canvas_of({kind, id}) when kind in [:canvas, :validation], do: id
   def canvas_of({:app, id, _ref}), do: id
@@ -492,9 +485,8 @@ defmodule Prism.Frames do
   def resolve(_ref, _cards), do: nil
 
   @doc """
-  The frames placed over the canvas `arranged` in `posture` (one canvas of
-  `Compendium.layout/2`'s arrangement, or a thread's subject with the apps
-  of its arrangement), each with its key, its placement, its stack,
+  The frames placed over the canvas `arranged` in `posture` (a thread's
+  subject with the apps of its arrangement), each with its key, its placement, its stack,
   whether it is minimised and the card it opens: every app whose tincture
   is installed, in the arrangement's order. In the hand every app is
   `:full`.
@@ -502,10 +494,10 @@ defmodule Prism.Frames do
   @spec placements(apps_over(), [card()], Prima.Layout.posture_name()) :: [
           {key(), app_placement(), non_neg_integer(), boolean(), card()}
         ]
-  def placements(%{id: canvas_id, apps: apps}, cards, posture) do
+  def placements(%{id: subject, apps: apps}, cards, posture) do
     for %{tincture: ref, order: order, minimised: minimised} = app <- apps,
         card = resolve(ref, cards),
-        do: {{:app, canvas_id, ref}, app_placement(app, posture), order, minimised, card}
+        do: {{:app, subject, ref}, app_placement(app, posture), order, minimised, card}
   end
 
   @doc """
@@ -790,38 +782,6 @@ defmodule Prism.Frames do
   end
 
   @doc """
-  Open `card` over canvas `canvas_id` as an app at `placement`, `stack`
-  and `minimised` (`:full` in the hand), unless one is held under its key;
-  a held one is stood there, keeping its frame. Visibility is settled.
-  """
-  @spec open_app(Context.t(), t(), String.t(), card(), Prima.Layout.app()) :: t()
-  def open_app(%Context{} = ctx, %__MODULE__{} = t, canvas_id, card, app) do
-    key = {:app, canvas_id, ref_of(card)}
-    placement = app_placement(app, t.posture)
-
-    t
-    |> open(ctx, key, card, placement, app.order, app.minimised)
-    |> stand(key, placement, app.order, app.minimised)
-    |> then(&settle(ctx, &1))
-  end
-
-  @doc """
-  Open the live frame of canvas `canvas_id` for `card`, the version the
-  shell chose, unless one is held under its key, and settle visibility.
-  """
-  @spec open_canvas(Context.t(), t(), String.t(), card()) :: t()
-  def open_canvas(%Context{} = ctx, %__MODULE__{} = t, canvas_id, card) do
-    key = {:canvas, canvas_id}
-
-    if Map.has_key?(t.frames, key) do
-      t
-    else
-      frame = canvas_frame(ctx, key, card, "live", &TinctureAuth.mint_frame_credential/5)
-      settle(ctx, t |> hold(frame) |> remember_mint(frame))
-    end
-  end
-
-  @doc """
   Open the live frame of `thread`'s canvas for `card`, the version the
   shell chose of the canvas it decided for that thread, under
   `{:canvas, subject}`, unless one is held under it, and settle
@@ -849,15 +809,15 @@ defmodule Prism.Frames do
   end
 
   @doc """
-  Open the hidden, inert validation frame of canvas `canvas_id` for
-  `card`, the candidate version, under the credential `mint` makes,
+  Open the hidden, inert validation frame of thread `subject`'s canvas
+  for `card`, the candidate version, under the credential `mint` makes,
   unless one is held under its key. It is never visible, and visibility
   never freezes or thaws it.
   """
   @spec open_validation(Context.t(), t(), String.t(), card(), mint()) :: t()
-  def open_validation(%Context{} = ctx, %__MODULE__{} = t, canvas_id, card, mint)
+  def open_validation(%Context{} = ctx, %__MODULE__{} = t, subject, card, mint)
       when is_function(mint, 5) do
-    key = {:validation, canvas_id}
+    key = {:validation, subject}
 
     if Map.has_key?(t.frames, key) do
       t
@@ -868,13 +828,13 @@ defmodule Prism.Frames do
   end
 
   @doc """
-  Hold canvas `canvas_id`'s frame for `card` refused as `refusal`: it
+  Hold thread `subject`'s canvas frame for `card` refused as `refusal`: it
   holds no credential and renders the refusal. A frame held under its key
   is left as it is.
   """
   @spec refuse_canvas(t(), String.t(), card(), refusal()) :: t()
-  def refuse_canvas(%__MODULE__{} = t, canvas_id, card, refusal) do
-    key = {:canvas, canvas_id}
+  def refuse_canvas(%__MODULE__{} = t, subject, card, refusal) do
+    key = {:canvas, subject}
 
     if Map.has_key?(t.frames, key) do
       t
@@ -899,78 +859,20 @@ defmodule Prism.Frames do
   end
 
   @doc """
-  Hold the frames `arrangement` (`Compendium.layout/2`'s, one posture's
-  canvases in order) asks of the visible canvas, for the listed `cards`:
-
-    * every frame of a canvas the arrangement no longer has is discarded,
-      its validation frame included, so nothing is activated for it;
-    * the visible canvas stays visible while the arrangement has it, and is
-      the arrangement's first otherwise, or none for an empty layout;
-    * of the visible canvas's apps (`placements/3`), one the layout no
-      longer places, or places for another tincture, is discarded; one it
-      places is stood at its placement, stack and minimised as the layout
-      says, keeping its frame; one it places anew is opened, unless it is
-      minimised, which opens only when it is restored.
-
-  The frames of hidden canvases are left as they are. Visibility is
-  settled. Arranging twice for one arrangement changes nothing the second
-  time.
-  """
-  @spec arrange(
-          Context.t(),
-          t(),
-          [Prima.Layout.arranged()],
-          [card()],
-          Prima.Layout.posture_name()
-        ) :: t()
-  def arrange(%Context{} = ctx, %__MODULE__{} = t, arrangement, cards, posture)
-      when is_list(arrangement) and posture in ["desk", "hand"] do
-    t = %{t | posture: posture}
-    ids = MapSet.new(arrangement, & &1.id)
-
-    gone =
-      for %{key: key} <- list(t),
-          id = canvas_of(key),
-          not is_nil(id),
-          not MapSet.member?(ids, id),
-          do: key
-
-    t = Enum.reduce(gone, t, &drop(ctx, &2, &1))
-    t = %{t | canvas: keep_canvas(t.canvas, arrangement)}
-
-    t =
-      case Enum.find(arrangement, &(&1.id == t.canvas)) do
-        nil -> t
-        canvas -> arrange_canvas(ctx, t, canvas, cards)
-      end
-
-    settle(ctx, t)
-  end
-
-  @doc """
-  Show canvas `canvas_id` of `arrangement`: it becomes the visible canvas,
-  the frames the layout places over it are held (`arrange/5`, in the
-  value's posture), and every other canvas and its apps are hidden —
-  frozen, apps with a background grant excepted. A canvas the
-  arrangement does not have changes nothing.
-  """
-  @spec show(Context.t(), t(), String.t(), [Prima.Layout.arranged()], [card()]) :: t()
-  def show(%Context{} = ctx, %__MODULE__{} = t, canvas_id, arrangement, cards) do
-    if Enum.any?(arrangement, &(&1.id == canvas_id)),
-      do: arrange(ctx, %{t | canvas: canvas_id}, arrangement, cards, t.posture),
-      else: t
-  end
-
-  @doc """
   Show the canvas of the thread `subject` (`daily` or a workspace
   thread's id) in `posture`: it becomes the visible canvas, the apps its
   `arrangement` (`Prima.Layout.thread_arrangement/0`) places in that
-  posture are held under the subject (`arrange/5`'s rules for one
-  canvas's apps), and every other thread's canvas and its apps are hidden
-  — frozen, apps with a background grant excepted. The canvas frame
-  itself is opened by `open_thread/4`. Showing a subject again with a
-  changed arrangement places its apps anew, keeping each held one's
-  frame.
+  posture are held under the subject, and every other thread's canvas
+  and its apps are hidden — frozen, apps with a background grant
+  excepted. The canvas frame itself is opened by `open_thread/4`.
+
+  Of the subject's apps (`placements/3`), one the arrangement no longer
+  places, or places for another tincture, is discarded; one it places is
+  stood at its placement, stack and minimised as the arrangement says,
+  keeping its frame; one it places anew is opened, unless it is
+  minimised, which opens only when it is restored. Visibility is
+  settled. Showing a subject twice for one arrangement changes nothing
+  the second time.
   """
   @spec show_thread(
           Context.t(),
@@ -1006,17 +908,6 @@ defmodule Prism.Frames do
     |> then(&settle(ctx, &1))
   end
 
-  defp keep_canvas(canvas, arrangement) do
-    if Enum.any?(arrangement, &(&1.id == canvas)) do
-      canvas
-    else
-      case arrangement do
-        [%{id: first} | _] -> first
-        [] -> nil
-      end
-    end
-  end
-
   defp arrange_canvas(ctx, t, canvas, cards) do
     placed = placements(canvas, cards, t.posture)
     wanted = Map.new(placed, fn {key, _placement, _stack, _minimised, card} -> {key, card.id} end)
@@ -1038,7 +929,7 @@ defmodule Prism.Frames do
     end)
   end
 
-  # The held app under `key` stood where the layout places it: its frame,
+  # The held app under `key` stood where its arrangement places it: its frame,
   # id and credential kept.
   defp stand(t, key, placement, stack, minimised),
     do: transition(t, key, &%{&1 | placement: placement, stack: stack, minimised: minimised})

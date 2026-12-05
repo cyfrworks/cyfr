@@ -97,7 +97,8 @@ export const WindowGestures = {
   },
 
   // The keys: what windowChord reads, acting on the active app; with none,
-  // the arrows switch canvases. True when the key was the canvas's.
+  // the arrows move to the previous or the next thread. True when the key
+  // was the canvas's.
   _windowKey(event) {
     const chord = windowChord(event)
     if (chord === null) return false

@@ -186,6 +186,21 @@ defmodule Prima.EntryRef do
   end
 
   @doc """
+  A canvas's part of a fenced document's key: the bare lowercase hex
+  SHA-256 of the canvas's versionless reference as `build/3` spells it,
+  64 characters whatever the publisher, so a key that also holds a
+  person's id fits its bound. Two publishers' canvases of one name have
+  two keys.
+
+      iex> Prima.EntryRef.canvas_key("local", "canvas") ==
+      ...>   Prima.Digest.sha256_hex("t:local.canvas")
+      true
+  """
+  @spec canvas_key(String.t(), String.t()) :: String.t()
+  def canvas_key(publisher, name) when is_binary(publisher) and is_binary(name),
+    do: Prima.Digest.sha256_hex(build("t", publisher, name))
+
+  @doc """
   Parse and validate a reference whose version may be left out, which
   then names every version (`version: nil`), for a caller that resolves
   it. A versioned reference must name an entry kind; one at a name only

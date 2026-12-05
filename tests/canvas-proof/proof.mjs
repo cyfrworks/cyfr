@@ -3,12 +3,15 @@
 //
 // The canvas proof, run in the official Playwright image by run.sh against a
 // `cyfr` release holding the shipped canvas and the proof's tinctures
-// (tinctures/), the canvases written for it and the feed bound for them
-// (fixture.exs through run.sh). It establishes, in real browsers, the Prism
-// shell's canvases as they are now built: each canvas is an ordinary HTML
-// page in a sandboxed iframe, written through `canvas.write` on the vanilla
-// template or shipped as a tincture page, driven through the shell's bridge,
-// the canvas validation, the shelf's switcher and swipe, and the windows.
+// (tinctures/), the canvases written for it, the feed bound for them and
+// the workspace threads that name them (fixture.exs through run.sh). It
+// establishes, in real browsers, the Prism shell's canvases as they are now
+// built: each thread has its canvas, the daily thread the layout's and each
+// workspace thread the one its row names, an ordinary HTML page in a
+// sandboxed iframe, written through `canvas.write` on the vanilla template
+// or shipped as a tincture page, driven through the shell's bridge, the
+// canvas validation, the chord and the swipe that move between threads, and
+// the windows.
 //
 // For every browser the image ships, the fixture's person opens the shell
 // and the proof drives the steps the README names, each recorded by name
@@ -18,11 +21,12 @@
 // A browser that cannot launch fails its steps and is recorded absent, never
 // as a pass.
 //
-// The measurement (Chromium) times 20 frame opens (a switch click to the
-// shell's receipt of the live canvas frame's `ready`) and 20 validations (a
-// switch click to the shell's receipt of the validation frame's `ready`) on
-// `performance.now()` in the shell's document, read through an init script
-// (INSTRUMENT) that records the click and wraps the shell's port handlers.
+// The measurement (Chromium) times 20 frame opens (the chord that moves to
+// a thread to the shell's receipt of its live canvas frame's `ready`) and
+// 20 validations (the chord to the shell's receipt of the validation
+// frame's `ready`) on `performance.now()` in the shell's document, read
+// through an init script (INSTRUMENT) that records the chord and wraps the
+// shell's port handlers.
 // It changes no message and records nothing of a boot, bearer, argument or
 // stream payload. Each number's p95 is held to its budget (BUDGET_MS, which
 // states the two canvas budgets) for the host class the run names, at both
@@ -286,10 +290,12 @@ async function feedState(feed) {
 // ---- the instrument (the shell's document) ---------------------------------------
 //
 // An init script on the shell's page alone (a frame's document is left as
-// it is). It records performance.now() in a capture-phase click on a
-// switcher button, which runs before LiveView's handler pushes
-// `switch_canvas`, and wraps MessagePort.prototype's onmessage setter, so a
-// handler the shell's bridge sets is called through a wrapper that first
+// it is). It records performance.now() in a capture-phase keydown of the
+// chord that moves between threads (Ctrl+Alt with ArrowLeft or ArrowRight)
+// on the shell's window, which runs before the canvas hook's own keydown
+// listener pushes `switch_canvas`, and wraps MessagePort.prototype's
+// onmessage setter, so a handler the shell's bridge sets is called through
+// a wrapper that first
 // records, for each message a frame posts the shell, performance.now() with
 // the message's verb and frame, whether the shell document holds transient
 // user activation, whether the canvas's iframe is the document's active
@@ -304,7 +310,7 @@ async function feedState(feed) {
 // is `covered`): nothing else.
 const INSTRUMENT = `(() => {
   if (window.top !== window) return;
-  const marks = { clicks: [], receipts: [], loads: [], seen: 0, handed: 0, covered: [] };
+  const marks = { moves: [], receipts: [], loads: [], seen: 0, handed: 0, covered: [] };
   Object.defineProperty(window, "__canvasInstrument", { value: marks, configurable: true });
   const frameEl = (id) => {
     try { return document.querySelector('iframe[data-frame-id="' + (window.CSS ? CSS.escape(id) : id) + '"]'); }
@@ -316,10 +322,10 @@ const INSTRUMENT = `(() => {
     if (el && el.tagName === "IFRAME" && el.dataset && el.dataset.frameId)
       marks.loads.push({ at: performance.now(), frame: el.dataset.frameId, place: (el.closest("[data-canvas-place]") || { dataset: {} }).dataset.canvasPlace || null });
   }, true);
-  window.addEventListener("click", (event) => {
-    const target = event.target && event.target.closest
-      ? event.target.closest("#canvas-switcher button[data-canvas]") : null;
-    if (target) marks.clicks.push({ at: performance.now(), canvas: target.getAttribute("data-canvas") });
+  window.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft")
+      marks.moves.push({ at: performance.now(), direction: event.key === "ArrowRight" ? "next" : "previous" });
   }, true);
   window.addEventListener("cyfr:to-canvas", (event) => {
     const detail = event.detail;
@@ -375,7 +381,7 @@ const INSTRUMENT = `(() => {
 const instrument = (page) =>
   page.evaluate(() => {
     const m = window.__canvasInstrument;
-    return m ? { clicks: [...m.clicks], receipts: [...m.receipts], loads: [...m.loads], seen: m.seen, handed: m.handed, covered: [...m.covered] } : null;
+    return m ? { moves: [...m.moves], receipts: [...m.receipts], loads: [...m.loads], seen: m.seen, handed: m.handed, covered: [...m.covered] } : null;
   });
 
 // The instrument's receipts after index `from`, of `frame` and `verb`.
@@ -472,7 +478,7 @@ async function unfocusedClick(page, frame, x, y) {
 }
 
 // The bridge spends the shell page's activation on an input in its chrome
-// (a switch of canvas, a dismissal), on a frame's opening and on each verb
+// (a move between threads, a dismissal), on a frame's opening and on each verb
 // it forwards, and drops a person's verb sent within its activation
 // lifespan of that spend, too soon (`iframe_bridge.js`). The proof's own
 // clicks and verbs spend it, so a person's click in a frame waits that
@@ -598,12 +604,6 @@ async function openShell(page) {
   await page.waitForSelector(".phx-connected", { timeout: 30_000 });
 }
 
-const switcherIds = (page) =>
-  page.$$eval("#canvas-switcher button[data-canvas]", (els) => els.map((e) => e.getAttribute("data-canvas"))).catch(() => []);
-
-const visibleCanvas = (page) =>
-  page.$eval('#canvas-switcher button[aria-pressed="true"]', (b) => b.getAttribute("data-canvas")).catch(() => null);
-
 // The shown canvas frame: its frame id, state and inertness, and the
 // Playwright frame once its page has loaded.
 async function shownCanvasFrame(page) {
@@ -633,30 +633,173 @@ async function canvasFrame(page, id) {
   return { ...facts, el, frame };
 }
 
-// The canvas frames the shell held, by canvas id, as the proof saw them
-// shown: a canvas switched back to resumes the frame it held.
-const held = new Map();
+// ---- the threads ---------------------------------------------------------------
 
-// Show canvas `id` by the switcher (unless the glass shows it already) and
-// answer its live, loaded frame: the frame shown after the click, not the
-// one shown before it.
-async function showCanvas(page, id, { timeoutMs = 45_000 } = {}) {
-  const before = await shownCanvasFrame(page);
-  let switched = false;
-  if ((await visibleCanvas(page)) !== id) {
-    await lib.waitFor(async () => (await switcherIds(page)).includes(id), { timeoutMs: 30_000, what: `the switcher to list ${id}` });
-    await page.click(`#canvas-switcher button[data-canvas="${id}"]`);
-    switched = true;
+// The threads by the proof's name: `start` is the daily thread, each other
+// a workspace thread whose row names the canvas of the same name (or the
+// one `makeThread` was given). `order` is the shell's: the daily thread
+// first, then each workspace thread not archived, the newest first, as the
+// shell lists them and a new one goes first.
+const threads = new Map([["start", "daily"]]);
+let order = ["start"];
+
+const nameOf = (subject) => {
+  for (const [name, s] of threads) if (s === subject) return name;
+  return null;
+};
+
+// The thread a canvas frame draws, by its frame id, as the frame's own
+// `cyfr.thread` says it (`daily`, or the workspace thread's id): read once
+// a frame and kept, since a frame is opened for one thread.
+const frameSubjects = new Map();
+
+// The thread canvas frame `el` draws, its subject, read from its page once
+// and kept by frame id; null while its page has not taken its open.
+async function subjectOf(el, id) {
+  if (!frameSubjects.has(id)) {
+    const frame = await el.contentFrame().catch(() => null);
+    const subject = frame ? await frame.evaluate(() => (window.cyfr && window.cyfr.thread ? window.cyfr.thread.id : null)).catch(() => null) : null;
+    if (typeof subject !== "string") return null;
+    frameSubjects.set(id, subject);
   }
-  const shown = await lib.waitFor(async () => {
-    if ((await visibleCanvas(page)) !== id) return null;
-    const s = await shownCanvasFrame(page);
-    if (!s || s.state !== "live") return null;
-    if (switched && before && s.id === before.id) return null;
-    return s;
-  }, { timeoutMs, stepMs: 50, what: `canvas ${id} shown live` });
-  held.set(id, shown.id);
-  return shown;
+  return frameSubjects.get(id);
+}
+
+// Every frame the shell holds mounted, shown or not: its id, its kind and,
+// for a canvas frame, the subject of the thread it draws.
+async function heldFrames(page) {
+  const held = [];
+  for (const el of await page.$$("iframe[data-frame-id]")) {
+    const facts = await el.evaluate((e) => ({ id: e.getAttribute("data-frame-id"), kind: e.getAttribute("data-frame-kind") })).catch(() => null);
+    if (!facts) continue;
+    held.push({ ...facts, subject: facts.kind === "canvas" ? await subjectOf(el, facts.id) : null });
+  }
+  return held;
+}
+
+// The subjects of the threads the shell lists.
+const listedSubjects = (page) =>
+  page.$$eval("#canvas-switcher button[data-canvas]", (els) => els.map((e) => e.getAttribute("data-canvas"))).catch(() => []);
+
+// The shown canvas frame (shownCanvasFrame) with the thread it draws, its
+// `subject` and the proof's `name` for it; null while no canvas frame is
+// shown or its page has not taken its open.
+async function shownThread(page) {
+  const s = await shownCanvasFrame(page);
+  if (!s) return null;
+  const subject = await subjectOf(s.el, s.id);
+  if (subject === null) return null;
+  return { ...s, subject, name: nameOf(subject) };
+}
+
+// Wait until the shown canvas frame draws thread `name`, live, and answer it.
+const showing = (page, name, what, { timeoutMs = 15_000, frame = null } = {}) =>
+  lib.waitFor(async () => {
+    const s = await shownThread(page);
+    return s && s.name === name && s.state === "live" && (frame === null || s.id === frame) ? s : null;
+  }, { timeoutMs, stepMs: 50, what });
+
+const CHORD = { next: "Control+Alt+ArrowRight", previous: "Control+Alt+ArrowLeft" };
+
+// The app the keys act on, as the canvas hook finds it: with one active the
+// chord tiles it, and with none it moves between threads.
+const ACTIVE_APP = '[data-canvas-frame][data-canvas-active="true"]';
+const activeApp = (page) => page.$(ACTIVE_APP).then((el) => el !== null).catch(() => false);
+
+// A point of the shelf's own stretch, at its midline left of its right end
+// (#shelf-end, the gear, the chat and Aqua, the shell's own and no part of
+// the shelf), where no button or link is: a press there is the shelf's.
+const shelfStretch = (page) =>
+  page.evaluate(() => {
+    const shelf = document.getElementById("canvas-shelf");
+    if (!shelf) return null;
+    const box = shelf.getBoundingClientRect();
+    const end = document.getElementById("shelf-end");
+    const right = Math.min(box.x + box.width, end ? end.getBoundingClientRect().x : box.x + box.width) - 24;
+    const y = box.y + box.height / 2;
+    for (let x = right; x > box.x + 160; x -= 4) {
+      const at = document.elementFromPoint(x, y);
+      if (at && shelf.contains(at) && !at.closest("button, a, input, [role=button]")) return { x, y, left: box.x };
+    }
+    return { x: right, y, left: box.x };
+  }).catch(() => null);
+
+// The shell's page holds the focus, so a key reaches it: a frame's keys
+// stay in the frame. A frame holding it is blurred from the shell's page;
+// where the browser keeps the focus in the frame, the person clicks the
+// shelf's own stretch.
+async function shellFocus(page) {
+  const off = await page.evaluate(() => {
+    const el = document.activeElement;
+    if (el && el.tagName === "IFRAME") el.blur();
+    const now = document.activeElement;
+    return !(now && now.tagName === "IFRAME");
+  }).catch(() => false);
+  if (off) return;
+  const at = await shelfStretch(page);
+  if (at) await page.mouse.click(at.x, at.y);
+}
+
+// The chord that moves to the next or the previous thread, pressed on the
+// shell's page.
+async function chord(page, direction) {
+  await shellFocus(page);
+  await page.keyboard.press(CHORD[direction]);
+}
+
+// How a swipe is made in the browser running: a touch swipe in the hand in
+// Chromium, whose touch input the proof drives, and a pointer drag
+// otherwise.
+let swipePointer = "mouse";
+
+// One move to the next or the previous thread, as a person makes it: the
+// chord where no app is active, and a swipe on the shelf where one is,
+// which the chord would tile. Answers which.
+async function move(page, direction) {
+  if (await activeApp(page)) {
+    await swipe(page, swipePointer, direction === "next" ? "leftward" : "rightward");
+    return "swipe";
+  }
+  await chord(page, direction);
+  return "chord";
+}
+
+// One move from the thread shown toward thread `name`, over the order the
+// proof knows, and nothing waited for.
+async function moveToward(page, name) {
+  const now = await shownThread(page);
+  const from = now ? order.indexOf(now.name) : -1;
+  const to = order.indexOf(name);
+  if (from < 0 || to < 0 || from === to) throw new Error(`no move from ${now && now.name} toward ${name} over ${order.join(", ")}`);
+  return move(page, to > from ? "next" : "previous");
+}
+
+// Show thread `name` (unless it is shown already), moving one thread at a
+// time toward it over the order the proof knows and reading after each move
+// which thread the shell shows, and answer its live, loaded frame: the
+// frame shown after the moves, not the one shown before them. `moves` says
+// how each move was made.
+async function showCanvas(page, name, { timeoutMs = 45_000 } = {}) {
+  if (!threads.has(name)) throw new Error(`the proof knows no thread ${name}`);
+  const before = await shownCanvasFrame(page);
+  const deadline = Date.now() + timeoutMs;
+  const moves = [];
+  for (;;) {
+    const now = await shownThread(page);
+    if (now && now.name === name && now.state === "live" && !(moves.length && before && now.id === before.id)) {
+      return { ...now, moves };
+    }
+    if (Date.now() > deadline) throw new Error(`thread ${name} shown live: not within ${timeoutMs} ms, ${moves.length} move(s) made, ${JSON.stringify(now && { name: now.name, state: now.state })} shown`);
+    if (now && now.name !== name) {
+      moves.push(await moveToward(page, name));
+      await lib.waitFor(async () => {
+        const s = await shownCanvasFrame(page);
+        return s && s.id !== now.id ? true : null;
+      }, { timeoutMs: 10_000, stepMs: 50, what: `a move from ${now.name} toward ${name}` }).catch(() => null);
+    } else {
+      await sleep(50);
+    }
+  }
 }
 
 // The system layer's open prompt: its kind, description and offers.
@@ -760,8 +903,8 @@ async function diagnose(page) {
   const marks = await instrument(page).catch(() => null);
   return {
     url_path: await page.evaluate(() => location.pathname).catch(() => null),
-    switcher: await switcherIds(page),
-    visible: await visibleCanvas(page),
+    shown: await shownThread(page).then((t) => t && { thread: t.name, subject: t.subject, frame: t.id, state: t.state }).catch(() => null),
+    order,
     prompt: await prompt(page),
     frames,
     receipts: marks && marks.receipts.slice(-12),
@@ -769,7 +912,7 @@ async function diagnose(page) {
   };
 }
 
-// ---- layouts -------------------------------------------------------------------
+// ---- the layout and the threads' arrangements ----------------------------------
 
 const posture = (tinctures = []) => ({ desk: { tinctures }, hand: { tinctures } });
 
@@ -779,44 +922,87 @@ const windowed = [{
   geometry: { x: 5000, y: 0, w: 5000, h: 10000 },
 }];
 
-// The proof's layout: the shipped canvas `start` (canvas-full as its full
-// tincture, minimised, so it opens when the canvas asks for it), markets
-// (canvas-full as a window on the desk, the sibling the activation step
-// records a click in; in the hand every tincture is full over the whole
-// canvas, so markets has none there), the probe (canvas-full as its full
-// tincture, minimised), canvas-broken, and any canvas a step adds or puts
-// in another's place.
-function layout(extra = [], { without = [] } = {}) {
-  const full = [{ tincture: "t:local.canvas-full", placement: "full", order: 0, minimised: true }];
-  const base = [
-    { id: "start", tincture: "t:local.canvas", postures: posture(full) },
-    { id: "markets", tincture: "t:local.markets", postures: { desk: { tinctures: windowed }, hand: { tinctures: [] } } },
-    { id: "probe", tincture: "t:local.canvas-probe", postures: posture(full) },
-    { id: "broken", tincture: "t:local.canvas-broken", postures: posture() },
-  ].filter((c) => !without.includes(c.id));
-  return { version: 3, canvases: [...base, ...extra.map((e) => ({ id: e.id, tincture: e.tincture, postures: e.postures || posture() }))] };
-}
+// canvas-full as a thread's full tincture, minimised, so it opens when the
+// canvas asks for it.
+const fullMinimised = [{ tincture: "t:local.canvas-full", placement: "full", order: 0, minimised: true }];
 
-// Publish `document` and wait until the switcher lists exactly its canvases.
-async function publish(page, document) {
+// The person's layout: the shipped canvas draws the daily thread (`start`)
+// and is the default for workspace threads, and the daily thread holds
+// `apps`, canvas-full as its full tincture, minimised, unless a step says.
+const layout = (apps = fullMinimised) => ({ version: 4, daily: "t:local.canvas", workspace: "t:local.canvas", postures: posture(apps) });
+
+// The workspace threads every browser starts on, opened oldest first, so
+// the shell lists start, markets, probe and broken: canvas-broken's; the
+// probe's, canvas-full as its full tincture, minimised; and markets's,
+// canvas-full as a window on the desk, the sibling frame the activation
+// step records a click in (in the hand every tincture is full over the
+// whole canvas, so markets has none there). Any other thread is a step's,
+// which archives it once done.
+const BASE_THREADS = [
+  { name: "broken", canvas: "t:local.canvas-broken", postures: posture() },
+  { name: "probe", canvas: "t:local.canvas-probe", postures: posture(fullMinimised) },
+  { name: "markets", canvas: "t:local.markets", postures: { desk: { tinctures: windowed }, hand: { tinctures: [] } } },
+];
+
+// Publish `document` as the person's layout.
+async function publishLayout(document) {
   const answer = await ask({ op: "layout", document });
   if (!OK(answer)) throw new Error(`the layout was not published: ${JSON.stringify(answer)}`);
-  const ids = document.canvases.map((c) => c.id);
+}
+
+// Write thread `name`'s arrangement, its `postures`.
+async function arrange(name, postures) {
+  const answer = await ask({ op: "arrange", thread: threads.get(name), arrangement: { postures } });
+  if (!OK(answer)) throw new Error(`thread ${name} was not arranged: ${JSON.stringify(answer)}`);
+}
+
+// A workspace thread `name` whose row names `canvas`, opened as Aqua opens
+// one and named as Aqua names its canvas (fixture.exs `thread`), and its
+// arrangement when `postures` is given. The shell hears it and lists it
+// first after the daily thread.
+async function makeThread(name, canvas, postures = null) {
+  const made = await ask({ op: "thread", title: name, canvas });
+  if (!made || typeof made.id !== "string" || made.canvas !== canvas) throw new Error(`thread ${name} was not opened naming ${canvas}: ${JSON.stringify(made)}`);
+  threads.set(name, made.id);
+  order = ["start", name, ...order.slice(1).filter((n) => n !== name)];
+  if (postures) await arrange(name, postures);
+  return made;
+}
+
+// The person archives thread `name` (`thread.archive`), and the shell on
+// `page` lets it go: no frame it holds draws the thread and its list of
+// threads no longer names it.
+async function archiveThread(page, name) {
+  const subject = threads.get(name);
+  const answer = await ask({ op: "archive", thread: subject });
+  if (!OK(answer)) throw new Error(`thread ${name} was not archived: ${JSON.stringify(answer)}`);
+  order = order.filter((n) => n !== name);
+  threads.delete(name);
+  let left = null;
   await lib.waitFor(async () => {
-    const listed = await switcherIds(page);
-    return listed.length === ids.length && ids.every((id, i) => listed[i] === id) ? true : null;
-  }, { timeoutMs: 30_000, what: `the switcher to list ${ids.join(", ")}` });
-  for (const id of [...held.keys()]) if (!ids.includes(id)) held.delete(id);
+    const frames = (await heldFrames(page)).filter((f) => f.subject === subject).map((f) => f.id);
+    const listed = (await listedSubjects(page)).includes(subject);
+    left = { frames, listed };
+    return frames.length === 0 && !listed ? true : null;
+  }, { timeoutMs: 15_000, what: `archived thread ${name} let go by the shell` }).catch(() => {
+    throw new Error(`archived thread ${name} stayed in the shell: ${JSON.stringify(left)}`);
+  });
+}
+
+// The layout and each starting thread's arrangement as a browser starts on
+// them.
+async function resetThreads() {
+  await publishLayout(layout());
+  for (const t of BASE_THREADS) await arrange(t.name, t.postures);
 }
 
 // ---- steps ---------------------------------------------------------------------
 
-// two_canvases: the shipped canvas and a written one, each shown live, the
-// written one ending its validation on `ready`. switch: the switcher, the
-// chords and a swipe on the shelf each move the glass, the canvas left is
-// frozen, and nothing wraps.
+// two_canvases: the daily thread's shipped canvas and a workspace thread's
+// written one, each shown live, the written one ending its validation on
+// `ready`. switch: the chord and a swipe on the shelf each move between the
+// threads, the canvas left is frozen, and nothing wraps.
 async function stepTwoCanvases(page, name, viewport) {
-  const ids = await switcherIds(page);
   const start = await showCanvas(page, "start");
   const startDrawn = await until(start.frame, shippedDrawing, (d) => d.headings.includes(LAUNCHERS) && d.tiles.includes("canvas-full"), "the shipped canvas's launchers");
   const startVersions = await versions("canvas");
@@ -839,72 +1025,65 @@ async function stepTwoCanvases(page, name, viewport) {
   const startLeft = await canvasFrame(page, start.id);
 
   note("two_canvases", name,
-    ids.includes("start") && ids.includes("markets") && startVersions.working === SHIPPED_CANVAS &&
+    start.subject === "daily" && markets.subject === threads.get("markets") &&
+      startVersions.working === SHIPPED_CANVAS &&
       marketsVersions.working === "0.1.0" && validationReady.length === 1 && marketsReady.length === 1 &&
       startLeft && startLeft.state === "frozen",
     {
-      shipped: { canvas: "start", tincture: "t:local.canvas", working: startVersions.working, draws: startDrawn.headings.slice(0, 3), launchers: startDrawn.tiles },
-      written: { canvas: "markets", tincture: "t:local.markets", working: marketsVersions.working, validation_readies: validationReady.length, live_readies: marketsReady.length },
+      shipped: { thread: "the daily thread", draws: start.subject, tincture: "t:local.canvas", working: startVersions.working, headings: startDrawn.headings.slice(0, 3), launchers: startDrawn.tiles },
+      written: { thread: "markets, a workspace thread", draws: markets.subject === threads.get("markets") ? "markets" : markets.subject, tincture: "t:local.markets", working: marketsVersions.working, validation_readies: validationReady.length, live_readies: marketsReady.length, moved_by: markets.moves },
       diag: { ready_frames: readies.map((r) => r.frame), shown_id: markets.id, start_id: start.id },
-      switcher: ids,
-      start_after_switch: startLeft && { state: startLeft.state, inert: startLeft.inert },
+      start_after_move: startLeft && { state: startLeft.state, inert: startLeft.inert },
     });
 
-  // switch: by the chord, back to start (the frame it held, resumed). On
-  // the desk markets carries a window, the active tincture, which
-  // Ctrl+Alt+ArrowLeft would tile, so the chord there is Ctrl+Alt+1, the
-  // first canvas.
-  const viaSwitcher = { from: "start", to: "markets", shown: markets.id !== start.id };
-  await page.keyboard.press("Control+Alt+1");
-  const byChord = await lib.waitFor(async () => {
-    const s = await shownCanvasFrame(page);
-    return (await visibleCanvas(page)) === "start" && s && s.id === start.id && s.state === "live" ? s : null;
-  }, { timeoutMs: 15_000, what: "the chord to show start" }).then(() => true).catch(() => false);
+  // switch: by a swipe on the shelf, back to start (the frame it held,
+  // resumed): on the desk markets carries a window, the active tincture,
+  // which the chord would tile. A touch swipe in the hand, a pointer drag
+  // on the desk.
+  const pointer = viewport.posture === "hand" ? "touch" : "mouse";
+  const shownBy = (want, what, frame = null) => showing(page, want, what, { frame }).then((s) => s, () => null);
+  await swipe(page, pointer, "rightward");
+  const backBySwipe = await shownBy("start", "the swipe to show start", start.id);
   const marketsLeft = await canvasFrame(page, markets.id);
 
-  // At the first canvas, which has no active tincture, the chord leftward does
-  // nothing; rightward then shows markets, which a wrap to the last canvas
-  // would not.
-  await page.keyboard.press("Control+Alt+ArrowLeft");
-  await page.keyboard.press("Control+Alt+ArrowRight");
-  const noWrap = await lib.waitFor(async () => ((await visibleCanvas(page)) === "markets" ? true : null),
-    { timeoutMs: 15_000, what: "the chord to show markets" }).then(() => true).catch(() => false);
+  // At the daily thread, which has no active tincture and is first, the
+  // chord leftward does nothing; rightward then shows markets, which a wrap
+  // to the last thread would not.
+  await chord(page, "previous");
+  await chord(page, "next");
+  const noWrap = await shownBy("markets", "the chord to show markets", markets.id);
 
-  // By the shelf: rightward is the canvas before, leftward the next.
-  const swipeBack = await swipe(page, viewport, "rightward");
-  const bySwipeBack = await lib.waitFor(async () => ((await visibleCanvas(page)) === "start" ? true : null),
-    { timeoutMs: 15_000, what: "the swipe to show start" }).then(() => true).catch(() => false);
-  await swipe(page, viewport, "leftward");
-  const bySwipeOn = await lib.waitFor(async () => ((await visibleCanvas(page)) === "markets" ? true : null),
-    { timeoutMs: 15_000, what: "the swipe to show markets" }).then(() => true).catch(() => false);
-  const shownAfter = await shownCanvasFrame(page);
+  // By the shelf again: rightward is the thread before, leftward the next.
+  await swipe(page, pointer, "rightward");
+  const bySwipeBack = await shownBy("start", "the swipe to show start again", start.id);
+  await swipe(page, pointer, "leftward");
+  const bySwipeOn = await shownBy("markets", "the swipe to show markets", markets.id);
   const startFrozen = await canvasFrame(page, start.id);
 
   note("switch", name,
-    viaSwitcher.shown && byChord && marketsLeft && marketsLeft.state === "frozen" && marketsLeft.inert &&
-      noWrap && bySwipeBack && bySwipeOn && shownAfter && shownAfter.id === markets.id && shownAfter.state === "live" &&
+    !!backBySwipe && marketsLeft && marketsLeft.state === "frozen" && marketsLeft.inert &&
+      !!noWrap && !!bySwipeBack && !!bySwipeOn &&
       startFrozen && startFrozen.state === "frozen",
     {
-      by_switcher: viaSwitcher,
-      by_chord: { keys: "Ctrl+Alt+1", shown: byChord, frame_resumed: byChord, left_frozen: marketsLeft && { state: marketsLeft.state, inert: marketsLeft.inert } },
-      no_wrap: { at_first: "Ctrl+Alt+ArrowLeft then Ctrl+Alt+ArrowRight", shows: noWrap ? "markets" : await visibleCanvas(page) },
-      by_swipe: { pointer: swipeBack.pointer, rightward: bySwipeBack, leftward: bySwipeOn, frame_resumed: !!(shownAfter && shownAfter.id === markets.id) },
+      by_chord: { keys: "Ctrl+Alt+ArrowRight from the daily thread", shows: "markets", moved_by: markets.moves },
+      back_by_swipe: { pointer, shown: !!backBySwipe, frame_resumed: !!backBySwipe, left_frozen: marketsLeft && { state: marketsLeft.state, inert: marketsLeft.inert } },
+      no_wrap: { at_first: "Ctrl+Alt+ArrowLeft then Ctrl+Alt+ArrowRight", shows: noWrap ? "markets" : await shownThread(page).then((t) => t && t.name).catch(() => null) },
+      by_swipe: { pointer, rightward: !!bySwipeBack, leftward: !!bySwipeOn, frame_resumed: !!bySwipeOn },
       left_frozen_after_swipe: startFrozen && { state: startFrozen.state, inert: startFrozen.inert },
     });
 }
 
-// A horizontal swipe along the shelf, from the empty stretch at the left of
-// its right end, which holds the gear, the chat and Aqua (#shelf-end, the
-// shell's own and no part of the shelf): a touch swipe in the hand, a
-// pointer drag on the desk.
-async function swipe(page, viewport, direction) {
-  const box = await page.$eval("#canvas-shelf", (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
-  const end = await page.$eval("#shelf-end", (e) => e.getBoundingClientRect().x).catch(() => box.x + box.w);
-  const y = box.y + box.h / 2;
-  const right = Math.min(box.x + box.w, end) - 24;
-  const left = right - 160;
+// A horizontal swipe along the shelf, from the shelf's own stretch at the
+// left of its right end (shelfStretch): a touch swipe (`touch`, Chromium's
+// own touch input) or a pointer drag (`mouse`).
+async function swipe(page, pointer, direction) {
+  const at = await shelfStretch(page);
+  if (!at) throw new Error("the shelf could not be measured");
+  const { y } = at;
+  const right = at.x;
+  const left = Math.max(at.left + 4, right - 160);
   const [from, to] = direction === "leftward" ? [right, left] : [left, right];
-  if (viewport.posture === "hand") {
+  if (pointer === "touch") {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y }] });
     for (let i = 1; i <= 8; i++) {
@@ -921,14 +1100,16 @@ async function swipe(page, viewport, direction) {
   return { pointer: "mouse" };
 }
 
-// written_canvas: a canvas written with canvas.write is validated (ending
-// on ready), then activated, then opened live at its working version.
+// written_canvas: a canvas written with canvas.write and named for a new
+// workspace thread is validated (ending on ready), then activated, then
+// opened live at its working version on that thread.
 async function stepWrittenCanvas(page, name) {
   const canvas = "written";
   const written = await ask({ op: "write", canvas, kind: "written", desktop: {} });
   if (!OK(written)) throw new Error(`canvas.write refused the canvas: ${JSON.stringify(written)}`);
   const before = await versions(canvas);
-  await publish(page, layout([{ id: canvas, tincture: `t:local.${canvas}` }]));
+  await showCanvas(page, "start");
+  await makeThread(canvas, `t:local.${canvas}`);
   const from = (await instrument(page)).receipts.length;
   const shown = await showCanvas(page, canvas);
   const text = await until(shown.frame, rootText, (t) => t === `written ${written.ok.version}`, "the written canvas drawn at its version");
@@ -943,13 +1124,14 @@ async function stepWrittenCanvas(page, name) {
       liveReady.length === 1 && after.working === written.ok.version && after.failed === null && text === "written 0.1.0",
     {
       written: { version: written.ok.version, reference: written.ok.reference, working_before: before.working },
+      thread: { draws: shown.subject === threads.get(canvas) ? "the written thread" : shown.subject, moved_by: shown.moves },
       validated: { validation_frame_readies: validationReady.length, validation_frame_is_another: validationReady.every((r) => r.frame !== shown.id) },
       activated: { working: after.working, kept: after.kept, failed: after.failed },
       live: { draws: text, live_readies: liveReady.length },
       diag: { ready_frames: readies.map((r) => r.frame), shown_id: shown.id },
     });
   await showCanvas(page, "start");
-  await publish(page, layout());
+  await archiveThread(page, canvas);
 }
 
 // feed_chart: the feed `candles`' fixed result, drawn by the probe page as
@@ -1022,7 +1204,11 @@ async function stepAppOverCanvas(page, name) {
     near(b.full.y, b.top_bar.y + b.top_bar.height, 1) && near(b.full.y + b.full.height, b.shelf.y, 1) &&
     near(b.full.x, b.frames.x, 1) && near(b.full.width, b.frames.width, 1) && within(b.capsule, b.full);
 
-  await showCanvasAway(page, "markets");
+  // Moved to markets, the next thread, while the full frame covers the
+  // daily thread and no canvas frame is shown: the full app is the active
+  // one, so the move is a swipe on the shelf, which stays reachable over it.
+  const movedBy = await move(page, "next");
+  await showing(page, "markets", "markets shown, moved to from under the full app");
   const fullFrozen = await lib.waitFor(async () => {
     const f = await canvasFrame(page, full.id);
     return f && f.state === "frozen" && f.inert && f.shown === false ? f : null;
@@ -1030,7 +1216,7 @@ async function stepAppOverCanvas(page, name) {
   const startFrozen = await canvasFrame(page, start.id);
 
   // Back to start: its full tincture is shown again, live, over it.
-  await page.click('#canvas-switcher button[data-canvas="start"]');
+  await moveToward(page, "start");
   const fullAgain = await lib.waitFor(async () => {
     const f = await canvasFrame(page, full.id);
     return f && f.state === "live" && f.shown === true ? f : null;
@@ -1079,7 +1265,7 @@ async function stepAppOverCanvas(page, name) {
     {
       opened: { by: "the shipped canvas's launcher tile", frame_focused: focused, open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
       full_area: { fills_from_top_bar_to_shelf: fills, boxes: b },
-      on_switch: { full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
+      on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
       tapped_too_soon: { since_close_ms: sinceClose, frame_focused: soonFocused, open: soon, tile_said: said, opened: reopened },
@@ -1132,7 +1318,6 @@ async function stepAttentionMoves(shell, name, viewport) {
   await page.routeWebSocket(canvasSocket, attentionFailures);
   try {
     await openShell(page);
-    held.clear();
     const start = await showCanvas(page, "start");
     await until(start.frame, drawnRuns, (n) => n >= ATTENTION_RUNS.length, "every injected run drawn");
     const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"] && s[LAUNCHERS] && s.Schedules, "the shipped canvas's sections with Needs attention");
@@ -1151,22 +1336,19 @@ async function stepAttentionMoves(shell, name, viewport) {
     note("attention_moves", name, stayed, { covered: card, before, after });
   } finally {
     await page.close().catch(() => null);
-    held.clear();
     await openShell(shell);
-    held.clear();
   }
 }
 
 // ---- windows ---------------------------------------------------------------------
 
-// The layout as the layout tool reads it now: its revision, and markets's
-// desk tinctures.
+// Markets's arrangement as the layout tool reads it now (`layout.get` with
+// the thread): its revision and its desk tinctures.
 async function layoutRead() {
-  const answer = await ask({ op: "layout_read" });
-  if (!OK(answer)) throw new Error(`the layout could not be read: ${JSON.stringify(answer)}`);
+  const answer = await ask({ op: "arrangement", thread: threads.get("markets") });
+  if (!OK(answer)) throw new Error(`markets's arrangement could not be read: ${JSON.stringify(answer)}`);
   const doc = answer.ok.document || {};
-  const markets = (doc.canvases || []).find((c) => c.id === "markets");
-  const desk = markets && markets.postures && markets.postures.desk;
+  const desk = doc.postures && doc.postures.desk;
   return { revision: answer.ok.revision, tinctures: (desk && desk.tinctures) || [] };
 }
 
@@ -1210,8 +1392,9 @@ const near = (a, b, slack = 2) => Math.abs(a - b) <= slack;
 
 // window_drag, tile_narrows, covered_windows: markets carries canvas-full as
 // a window over its right half on the desk. Dragged by its title bar, the
-// window is written to the layout and read back through the layout tool at
-// a newer revision, at the geometry the shell draws; the canvas is told the
+// window is written to markets's arrangement and read back through the
+// layout tool (`get` with the thread) at a newer revision, at the geometry
+// the shell draws; the canvas is told the
 // window's rectangle and nothing else. Its tile control tiles it: the
 // canvas's frame narrows by the tile's width, and the canvas is told
 // nothing covers it. In the hand every tincture is full and markets places
@@ -1235,9 +1418,9 @@ async function stepWindows(page, name, viewport) {
   const frame = await page.$eval(wrapperSel, (e) => e.getAttribute("data-canvas-frame"));
   const wrapper = `[data-canvas-frame="${frame}"]`;
   const before = await layoutRead();
-  // The switcher stays above the window: nothing stands over its button.
-  const reach = await boxesOn(page, { switcher: '#canvas-switcher button[aria-pressed="true"]' }, ["switcher"]);
-  const switcherOnTop = !!reach && reach.hit.switcher === true;
+  // The shelf stays above the window: nothing stands over its gear.
+  const reach = await boxesOn(page, { gear: "#shelf-gear" }, ["gear"]);
+  const shelfOnTop = !!reach && reach.hit.gear === true;
 
   // Drag the window by its title bar, 200 pixels left and 40 down.
   const title = await boxOn(page, `${wrapper} .canvas-app-name`);
@@ -1262,8 +1445,8 @@ async function stepWindows(page, name, viewport) {
   }, { timeoutMs: 20_000, what: "the dragged window read back through the layout tool" }).catch(() => null);
 
   note("window_drag", name,
-    switcherOnTop && shieldMidDrag && read !== null && read.placement === "window" && read.geometry.x < 5000,
-    { switcher_on_top: switcherOnTop, switcher: reach && reach.boxes.switcher, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
+    shelfOnTop && shieldMidDrag && read !== null && read.placement === "window" && read.geometry.x < 5000,
+    { shelf_on_top: shelfOnTop, gear: reach && reach.boxes.gear, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
 
   // What covers the canvas: the window's rectangle, in the canvas frame's
   // own pixels, and nothing else.
@@ -1303,14 +1486,14 @@ async function stepWindows(page, name, viewport) {
     told.window !== null && Array.isArray(coveredAfterTile) && coveredAfterTile.length === 0,
     { window_over_canvas: told, beside_a_tile: coveredAfterTile });
 
-  // The shell's own write of the tile lands before the proof's layout
+  // The shell's own write of the tile lands before the proof's arrangement
   // replaces it, so no write of the shell's, retried over a newer revision,
   // tiles it again afterwards.
   await lib.waitFor(async () => {
     const now = await layoutRead();
     return now.tinctures.some((a) => a.tincture === "t:local.canvas-full" && a.placement === "tile") ? true : null;
-  }, { timeoutMs: 20_000, what: "the tile written to the layout" }).catch(() => null);
-  await publish(page, layout());
+  }, { timeoutMs: 20_000, what: "the tile written to markets's arrangement" }).catch(() => null);
+  await arrange("markets", BASE_THREADS.find((t) => t.name === "markets").postures);
 }
 
 // frame_kept: a tincture's frame is never moved or loaded again as it is
@@ -1365,19 +1548,13 @@ async function stepFrameKept(page, name, viewport) {
 
   note("frame_kept", name, seen.every((s) => s.held), { frame, loads_before: loads, after: seen });
 
-  // The shell's own writes land before the proof's layout replaces them.
+  // The shell's own writes land before the proof's arrangement replaces
+  // them.
   await lib.waitFor(async () => {
     const now = await layoutRead();
     return now.tinctures.some((a) => a.tincture === ref && a.placement === "window") ? true : null;
-  }, { timeoutMs: 20_000, what: "the window written to the layout" }).catch(() => null);
-  await publish(page, layout());
-}
-
-// Switch to `id` while a full frame covers the visible canvas: the glass
-// moves, and the switcher stays reachable.
-async function showCanvasAway(page, id) {
-  await page.click(`#canvas-switcher button[data-canvas="${id}"]`);
-  await lib.waitFor(async () => ((await visibleCanvas(page)) === id ? true : null), { timeoutMs: 15_000, what: `canvas ${id} shown` });
+  }, { timeoutMs: 20_000, what: "the window written to markets's arrangement" }).catch(() => null);
+  await arrange("markets", BASE_THREADS.find((t) => t.name === "markets").postures);
 }
 
 // hidden_canvas: a hidden canvas reads and acts on nothing. The probe is
@@ -1493,14 +1670,15 @@ async function stepValidationFailures(page, name) {
   const start = await versions("canvas-broken");
   await showCanvas(page, "start");
 
+  // Each later version is shown on a new workspace thread that names
+  // canvas-broken, the first after the daily thread, one chord from it.
   const outcomes = {};
   for (const [id, kind, feed, outcome] of [["brk1", "broken-quiet", "broken-quiet", "not_ready"], ["brk2", "broken-die", "broken-die", "died"]]) {
     const written = await ask({ op: "write", canvas: "canvas-broken", kind, desktop: { feeds: [feed] } });
     if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
-    await publish(page, layout([{ id, tincture: "t:local.canvas-broken" }], { without: ["broken"] }));
+    await makeThread(id, "t:local.canvas-broken");
     const from = (await instrument(page)).receipts.length;
-    await lib.waitFor(async () => (await switcherIds(page)).includes(id), { timeoutMs: 30_000, what: `the switcher to list ${id}` });
-    await page.click(`#canvas-switcher button[data-canvas="${id}"]`);
+    await moveToward(page, id);
     const regrant = await confirmRegrant(page, `t:local.canvas-broken:${start.working}`);
     const shown = await showCanvas(page, id);
     await until(shown.frame, rootText, (t) => t === `broken ${start.working}`, "the working version opened");
@@ -1517,8 +1695,8 @@ async function stepValidationFailures(page, name) {
       expected: outcome,
     };
     await showCanvas(page, "start");
+    await archiveThread(page, id);
   }
-  await publish(page, layout());
 
   const quiet = outcomes["broken-quiet"];
   const die = outcomes["broken-die"];
@@ -1545,11 +1723,15 @@ async function stepCrashFallback(page, name, viewport) {
   if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
   const before = await versions("canvas-broken");
   const desk = viewport.posture === "desk";
-  await publish(page, layout([{ id: "crash", tincture: "t:local.canvas-broken", postures: { desk: { tinctures: windowed }, hand: { tinctures: [] } } }], { without: ["broken"] }));
+  // The crashing version is shown on a new workspace thread that names
+  // canvas-broken, with canvas-full as its window on the desk, the first
+  // after the daily thread, one chord from it.
+  await showCanvas(page, "start");
+  await makeThread("crash", "t:local.canvas-broken", { desk: { tinctures: windowed }, hand: { tinctures: [] } });
   const start = await instrument(page);
   const from = start.receipts.length;
   const loadsFrom = start.loads.length;
-  await page.click('#canvas-switcher button[data-canvas="crash"]');
+  await moveToward(page, "crash");
   const windowBefore = desk ? await lib.waitFor(() => shownWindow(page), { timeoutMs: 30_000, what: "the crash canvas's window" }) : null;
   const aquaBefore = await aquaState(page);
   const line = await fallbackNotice(page, 40_000);
@@ -1600,7 +1782,7 @@ async function stepCrashFallback(page, name, viewport) {
   const text = await until(shown.frame, rootText, (t) => t === `broken ${before.working}`, "the kept version opened");
   const restored = await versions("canvas-broken");
   await showCanvas(page, "start");
-  await publish(page, layout());
+  await archiveThread(page, "crash");
 
   const windowKept = !desk || (!!windowBefore && !!windowAfter && windowAfter.id === windowBefore.id && windowAfter.state === "live");
   note("crash_fallback", name,
@@ -1702,15 +1884,16 @@ async function stepActivation(page, name) {
   const several = { received: severalReceived, dropped: severalDropped, forwarded: severalReceived - severalDropped };
 
   // The residual cases, recorded per browser, no drop asserted. A click
-  // elsewhere (the markets switcher button, in the shell; the sibling window
+  // elsewhere (the shelf's own stretch, in the shell; the sibling window
   // frame), then the canvas focuses itself and presses from a timer.
   const siblingBox = await page.$('[data-canvas-place="window"][data-canvas-shown="true"] iframe')
     .then((el) => el && el.boundingBox()).catch(() => null);
-  const switcherBox = await page.$('#canvas-switcher button[data-canvas="markets"]').then((el) => el && el.boundingBox()).catch(() => null);
+  const stretch = await shelfStretch(page);
+  const shelfBox = stretch && { x: stretch.x, y: stretch.y, width: 0, height: 0 };
   const recorded = {};
   for (const target of ["shell", "sibling"]) {
     for (const focus of ["none", "window", "element"]) {
-      const at = target === "shell" ? switcherBox : siblingBox;
+      const at = target === "shell" ? shelfBox : siblingBox;
       if (!at) {
         recorded[`${target}_${focus}`] = { not_recorded: target === "sibling" ? "no sibling frame beside the canvas in this posture" : "no shell control to click" };
         continue;
@@ -1726,8 +1909,8 @@ async function stepActivation(page, name) {
         forwarded: r.forwarded, dropped: r.dropped,
         active: one && one.active, active_element_is_frame: one && one.activeElementIsFrame,
       };
-      // Keep markets the shown canvas (a shell-switcher click to the current
-      // canvas is a no-op; confirm it still shows).
+      // Keep markets the shown thread (a click on the shelf's own stretch
+      // moves nothing; confirm it still shows).
       await showCanvas(page, "markets").catch(() => null);
     }
   }
@@ -1981,7 +2164,7 @@ async function stepReboundControl(page, name) {
       feed_press_naming_old: { refused: refusal !== null, not_found_naming_old: refusal === `{:not_found, "Feed", "${old.binding}"}`, refusal: refusal && refusal.slice(0, 160) },
       after_new_result: { accepted_revision: accepted.revision, new_press_names_new_binding: renewed.sent.length === 1 && renewed.sent[0].binding === fresh, forwarded, shell: renewed.shell },
       stream_reopened: {
-        how: "markets switched away and back: its feed stream closes with the suspended credential and opens again from its refresh",
+        how: "moved away from markets and back: its feed stream closes with the suspended credential and opens again from its refresh",
         why: "an open feed stream was once seen to keep its old binding after a rebind (one debug run, not proven)",
         open_finding: "on the follow-up list; its unit check: after a rebind, an open feed stream delivers the new binding's results or closes",
         shown_here: "not what an open stream does across a rebind",
@@ -2284,86 +2467,108 @@ async function stepFailedFire(page, name) {
 
 // ---- the measurement -------------------------------------------------------------
 
-function measureLayout(id) {
-  return { version: 3, canvases: [
-    { id: "start", tincture: "t:local.canvas", postures: {} },
-    { id, tincture: "t:local.measure", postures: {} },
-  ] };
-}
-
-// One frame open: the switch click's mark to the shell's receipt of that
-// live canvas frame's `ready`, with no validation frame between.
-async function sampleOpen(page, id) {
+// One frame open: the chord's mark, pressed on the daily thread, to the
+// shell's receipt of the live canvas frame's `ready` of the thread it moved
+// to, with no validation frame between; and which thread that frame draws.
+async function sampleOpen(page, name) {
   const before = await instrument(page);
   const known = new Set(before.receipts.map((r) => r.frame));
-  await page.click(`#canvas-switcher button[data-canvas="${id}"]`);
+  await chord(page, "next");
   const found = await lib.waitFor(async () => {
     const m = await instrument(page);
-    const click = m.clicks.slice(before.clicks.length).find((c) => c.canvas === id);
-    if (!click) return null;
+    const mark = m.moves.slice(before.moves.length).find((c) => c.direction === "next");
+    if (!mark) return null;
     const ready = m.receipts.slice(before.receipts.length).find((r) => r.verb === "ready" && r.kind === "canvas" && !known.has(r.frame));
-    return ready ? { click, ready, between: m.receipts.slice(before.receipts.length).filter((r) => r.at < ready.at) } : null;
-  }, { timeoutMs: SAMPLE_MS, stepMs: 25, what: `${id}'s ready` });
+    return ready ? { mark, ready, between: m.receipts.slice(before.receipts.length).filter((r) => r.at < ready.at) } : null;
+  }, { timeoutMs: SAMPLE_MS, stepMs: 25, what: `${name}'s ready` });
   const live = await canvasFrame(page, found.ready.frame);
+  const shown = await showing(page, name, `${name} shown`, { frame: found.ready.frame }).catch(() => null);
   const between = found.between.map((r) => r.verb);
   return {
-    ms: found.ready.at - found.click.at,
-    ordered: found.ready.at >= found.click.at,
+    ms: found.ready.at - found.mark.at,
+    ordered: found.ready.at >= found.mark.at,
     frame: found.ready.frame,
     place: live ? live.place : null,
+    thread: shown ? shown.name : null,
     between,
     fresh: !between.includes("failed"),
   };
 }
 
-// A sample counts only when the instrument saw a fresh live open.
-function freshOpen(id, s) {
-  if (s.place !== "canvas" || !s.fresh) throw new Error(`${id}'s ready was not a fresh live open: ${JSON.stringify({ place: s.place, between: s.between })}`);
+// A sample counts only when the instrument saw a fresh live open of the
+// sample's own thread.
+function freshOpen(name, s) {
+  if (s.place !== "canvas" || !s.fresh || s.thread !== name) throw new Error(`${name}'s ready was not a fresh live open of its thread: ${JSON.stringify({ place: s.place, between: s.between, thread: s.thread })}`);
   return s;
 }
 
-// One validation: the switch click's mark to the shell's receipt of the
-// validation frame's `ready`; the canvas then shows live.
-async function sampleValidation(page, id) {
+// One validation: the chord's mark, pressed on the daily thread, to the
+// shell's receipt of the validation frame's `ready`; the thread it moved to
+// then shows live.
+async function sampleValidation(page, name) {
   const before = await instrument(page);
-  await page.click(`#canvas-switcher button[data-canvas="${id}"]`);
+  await chord(page, "next");
   const found = await lib.waitFor(async () => {
     const m = await instrument(page);
-    const click = m.clicks.slice(before.clicks.length).find((c) => c.canvas === id);
-    if (!click) return null;
+    const mark = m.moves.slice(before.moves.length).find((c) => c.direction === "next");
+    if (!mark) return null;
     const ready = m.receipts.slice(before.receipts.length).find((r) => r.verb === "ready" && r.kind === "canvas");
-    return ready ? { click, validation: ready } : null;
-  }, { timeoutMs: SAMPLE_MS, stepMs: 25, what: `${id}'s validation ready` });
+    return ready ? { mark, validation: ready } : null;
+  }, { timeoutMs: SAMPLE_MS, stepMs: 25, what: `${name}'s validation ready` });
   const live = await lib.waitFor(async () => {
     const m = await instrument(page);
     return m.receipts.slice(before.receipts.length).find((r) => r.verb === "ready" && r.kind === "canvas" && r.frame !== found.validation.frame) || null;
-  }, { timeoutMs: SAMPLE_MS, stepMs: 25, what: `${id} live after its validation` });
-  return { ms: found.validation.at - found.click.at, ordered: found.validation.at >= found.click.at && live.at >= found.validation.at, frame: found.validation.frame, live: live.frame };
+  }, { timeoutMs: SAMPLE_MS, stepMs: 25, what: `${name} live after its validation` });
+  const shown = await showing(page, name, `${name} shown`, { frame: live.frame }).catch(() => null);
+  if (!shown) throw new Error(`the chord did not show ${name} after its validation`);
+  return { ms: found.validation.at - found.mark.at, ordered: found.validation.at >= found.mark.at && live.at >= found.validation.at, frame: found.validation.frame, live: live.frame };
 }
+
+// The measured threads each name `measure` and hold no app; each is opened
+// while the daily thread is shown, so it is the first after it, one chord
+// on, and archived once measured.
+const measured = (name) => makeThread(name, "t:local.measure");
 
 async function measurement(page) {
   const m = record.measurement;
+  // The daily thread holds no app while the samples run, and the shell is
+  // opened again, so it holds the daily thread's frame and the measured
+  // thread's and no other.
+  await publishLayout(layout([]));
+  await openShell(page);
+  const daily = await showCanvas(page, "start");
+  await lib.waitFor(async () => ((await page.$$("#canvas-shelf-apps [data-canvas-shelf-app]")).length === 0 ? true : null),
+    { timeoutMs: 20_000, what: "the daily thread holding no app" });
+  // The daily thread's own ready before any mark, lest it count as a
+  // sample's.
+  await lib.waitFor(async () => receiptsOf(await instrument(page), 0, daily.id, "ready").length >= 1 || null,
+    { timeoutMs: SAMPLE_MS, what: "the daily thread's ready" });
+  const atStart = await heldFrames(page);
+  if (atStart.length !== 1 || atStart[0].id !== daily.id || atStart[0].subject !== "daily") {
+    throw new Error(`the shell holds frames other than the daily thread's as the measurement starts: ${JSON.stringify(atStart)}`);
+  }
   // The measured canvas's first version, validated and activated, and the
   // instrument checked on one validation and one open.
-  await publish(page, measureLayout("mz"));
-  await showCanvas(page, "start");
   const handed0 = await instrument(page);
+  await measured("mz");
   const firstValidation = await sampleValidation(page, "mz");
   const working = await versions("measure");
   await showCanvas(page, "start");
-  await publish(page, measureLayout("mo"));
+  await archiveThread(page, "mz");
+  await measured("mo");
   const firstOpen = await sampleOpen(page, "mo");
   const opened = await showCanvas(page, "mo");
   const draws = await until(opened.frame, rootText, (t) => t === "measure", "the measured canvas drawn");
   const handed1 = await instrument(page);
   const dropped = await page.$$eval('iframe[data-frame-kind="canvas"]', (els) => els.map((e) => Number(e.dataset.dropped || "0")).reduce((a, b) => a + b, 0));
   m.instrument_check = {
-    validation: { click_then_ready_then_live_ready: firstValidation.ordered, ready_frame_is_not_the_live_frame: firstValidation.frame !== firstValidation.live },
+    validation: { chord_then_ready_then_live_ready: firstValidation.ordered, ready_frame_is_not_the_live_frame: firstValidation.frame !== firstValidation.live },
     open: {
-      click_then_ready: firstOpen.ordered,
+      chord_then_ready: firstOpen.ordered,
       ready_frame_place: firstOpen.place,
+      ready_frame_thread: firstOpen.thread,
       received_between: firstOpen.between,
-      fresh_live_frame_with_no_validation_between: firstOpen.place === "canvas" && firstOpen.fresh,
+      fresh_live_frame_with_no_validation_between: firstOpen.place === "canvas" && firstOpen.fresh && firstOpen.thread === "mo",
     },
     bridge_handed_every_message_on: handed1.seen === handed1.handed && handed1.seen > handed0.seen,
     bridge_dropped: dropped,
@@ -2376,6 +2581,7 @@ async function measurement(page) {
     dropped === 0 && m.instrument_check.tree_reached_prism && m.instrument_check.canvas_answers_and_opens;
   if (!instrumentOk) throw new Error(`the instrument's own check failed: ${JSON.stringify(m.instrument_check)}`);
   await showCanvas(page, "start");
+  await archiveThread(page, "mo");
 
   const open = [];
   const validation = [];
@@ -2386,39 +2592,46 @@ async function measurement(page) {
   };
   const tally = () => {
     m.counts = { open: open.length, validation: validation.length };
-    m.frame_open_ms = { ...pct(open), from: "the switch click", to: "the shell's receipt of the live canvas frame's ready" };
-    m.validation_ms = { ...pct(validation), from: "the switch click", to: "the shell's receipt of the validation frame's ready" };
+    m.frame_open_ms = { ...pct(open), from: "the chord on the daily thread", to: "the shell's receipt of the live canvas frame's ready" };
+    m.validation_ms = { ...pct(validation), from: "the chord on the daily thread", to: "the shell's receipt of the validation frame's ready" };
     m.samples_ms = { open: open.map(round), validation: validation.map(round) };
   };
   tally();
   for (let i = 1; i <= SAMPLES; i++) {
-    await publish(page, measureLayout(`open${i}`));
+    await measured(`open${i}`);
     const s = freshOpen(`open${i}`, await sampleOpen(page, `open${i}`));
     if (!s.ordered) throw new Error(`frame open ${i} has its marks out of order`);
     open.push(s.ms);
     tally();
     await showCanvas(page, "start");
+    await archiveThread(page, `open${i}`);
   }
   for (let i = 1; i <= SAMPLES; i++) {
     const written = await ask({ op: "write", canvas: "measure", kind: "measure", desktop: {} });
     if (!OK(written)) throw new Error(`canvas.write refused measure: ${JSON.stringify(written)}`);
-    await publish(page, measureLayout(`val${i}`));
+    await measured(`val${i}`);
     const s = await sampleValidation(page, `val${i}`);
     if (!s.ordered) throw new Error(`validation ${i} has its marks out of order`);
     validation.push(s.ms);
     tally();
     await showCanvas(page, "start");
+    await archiveThread(page, `val${i}`);
   }
-  await publish(page, layout());
+  await publishLayout(layout());
 }
 
 // ---- running one browser --------------------------------------------------------
 
+// After a step that failed: the shell opened again with its fallback, if
+// any, tried again, every thread a step made archived, and the layout and
+// the starting threads' arrangements as a browser starts on them.
 async function recover(page) {
   await openShell(page).catch(() => null);
   if (await notice(page)) await page.click('#system-layer-desktop-notice button[phx-value-offer="retry"]').catch(() => null);
-  await publish(page, layout()).catch(() => null);
-  held.clear();
+  for (const name of order.filter((n) => n !== "start" && !BASE_THREADS.some((t) => t.name === n))) {
+    await archiveThread(page, name).catch(() => null);
+  }
+  await resetThreads().catch(() => null);
 }
 
 async function runBrowser(name, viewport, proxy, receiver, udp, { only, measuring }) {
@@ -2430,7 +2643,7 @@ async function runBrowser(name, viewport, proxy, receiver, udp, { only, measurin
     return;
   }
   record.browsers[name] = browser.version();
-  held.clear();
+  swipePointer = name === "chromium" && viewport.posture === "hand" ? "touch" : "mouse";
   const steps = ORDER.filter((s) => browsersOf(s).includes(name) && (!only || only.includes(s)));
   const ctx = await context(browser, name, BASE, COOKIE, viewport);
   try {
@@ -2440,7 +2653,7 @@ async function runBrowser(name, viewport, proxy, receiver, udp, { only, measurin
       if (!m.text().startsWith("cyfr-proof:")) page.__log.push(redact(`${m.type()}: ${m.text()}`).slice(0, 200));
     });
     page.on("pageerror", (e) => page.__log.push(redact(`pageerror: ${e.message}`).slice(0, 200)));
-    await ask({ op: "layout", document: layout() });
+    await resetThreads();
     await openShell(page);
     for (const step of steps) {
       try {
@@ -2534,8 +2747,8 @@ function renderMd(rec) {
     "",
     `| number | samples | p50 (ms) | p95 (ms) | p95 budget (ms) | clock |`,
     `|---|---|---|---|---|---|`,
-    row("frame open: switch click to the shell's receipt of ready", "frame_open_ms", m.counts ? m.counts.open : 0),
-    row("validation: switch click to the shell's receipt of the validation ready", "validation_ms", m.counts ? m.counts.validation : 0),
+    row("frame open: the chord to the shell's receipt of ready", "frame_open_ms", m.counts ? m.counts.open : 0),
+    row("validation: the chord to the shell's receipt of the validation ready", "validation_ms", m.counts ? m.counts.validation : 0),
     ...(m.error ? ["", `The measurement did not finish: ${m.error}`] : []),
     "",
   ].join("\n");
@@ -2596,6 +2809,8 @@ async function main() {
 
   let failure = null;
   try {
+    // The starting workspace threads, once for every browser, oldest first.
+    for (const t of BASE_THREADS) await makeThread(t.name, t.canvas);
     for (const name of ALL.filter((b) => !narrowed.browsers || narrowed.browsers.includes(b))) {
       const measuring = name === "chromium" && narrowed.measure !== false;
       await runBrowser(name, viewport, proxy, receiver, udp, { only: narrowed.steps || null, measuring });

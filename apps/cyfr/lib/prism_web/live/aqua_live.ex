@@ -127,6 +127,7 @@ defmodule PrismWeb.AquaLive do
       # crew member holds, and whether its last step leads to the
       # administrator's own setup.
       |> assign(:setup_asked, false)
+      |> assign(:canvases_asked, false)
       |> assign(:setup_toggled, nil)
       |> assign(:providers, nil)
       |> assign(:ticked, MapSet.new())
@@ -160,11 +161,16 @@ defmodule PrismWeb.AquaLive do
     {:ok, socket}
   end
 
-  # `?setup=1` opens Aqua's setup.
+  # `?setup=1` opens Aqua's setup, and `?canvases=1` the canvas settings.
   @impl true
   def handle_params(params, _uri, socket) do
     asked? = params["setup"] == "1"
-    socket = assign(socket, :setup_asked, asked?)
+
+    socket =
+      socket
+      |> assign(:setup_asked, asked?)
+      |> assign(:canvases_asked, params["canvases"] == "1")
+
     {:noreply, if(asked?, do: assign(socket, :setup_toggled, nil), else: socket)}
   end
 
@@ -1737,6 +1743,7 @@ defmodule PrismWeb.AquaLive do
         module={AgentsComponent}
         id="aqua-agents"
         context={@context}
+        canvases_asked={@canvases_asked}
         left_out={soul_left_out(@stale_consents)}
         athanor={@athanor}
         provenance={@provenance}
