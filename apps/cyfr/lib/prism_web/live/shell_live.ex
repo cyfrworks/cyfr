@@ -538,15 +538,18 @@ defmodule PrismWeb.ShellLive do
     socket =
       if connected?(socket) do
         # Subscribe to archive notifications so the shell stops using
-        # a context whose athanor is no longer active, to the person's
-        # own layout topic so a layout published anywhere is read again,
-        # and to their list of threads, so a thread new, renamed, given
-        # another canvas or archived is read again.
+        # a context whose athanor is no longer active, to the athanor's
+        # tinctures so an install or a removal is listed and each canvas
+        # decided again, to the person's own layout topic so a layout
+        # published anywhere is read again, and to their list of threads,
+        # so a thread new, renamed, given another canvas or archived is
+        # read again.
         ctx = socket.assigns.context
 
         if ctx.athanor_id do
           actor = Sanctum.Context.actor(ctx)
           Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
+          Cyfr.Bus.subscribe(actor, Cyfr.Bus.tinctures(actor))
 
           if Prima.PersonId.person?(ctx.user_id) do
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, ctx.user_id))
@@ -701,8 +704,7 @@ defmodule PrismWeb.ShellLive do
 
   # Only a public app has an address to share: the server's shared
   # address (`Cyfr.RuntimeConfig.shared_address/1`) plus its path. A private one copies nothing. The
-  # card is the one pressed, by its publisher and name: two publishers'
-  # apps of one name share a card id.
+  # card is the one pressed, by its publisher and name.
   def handle_event("copy_url", %{"publisher" => publisher, "name" => name}, socket) do
     case Enum.find(socket.assigns.tinctures, &(&1.publisher == publisher and &1.name == name)) do
       %{public: true} = tincture ->
@@ -1915,21 +1917,21 @@ defmodule PrismWeb.ShellLive do
 
   defp ready?(socket, %{id: id}), do: MapSet.member?(socket.assigns.canvas_ready, id)
 
-  # Whether a grant offer for `entry` is open, whatever raised it: a
-  # canvas's request names the entry; an app opened or a canvas shown
-  # whose grant waits names its card, whose reference is the entry's.
-  defp offering?(%{grant_prompts: prompts, tinctures: cards}, entry) do
+  # Whether a grant offer for `entry`, a versionless reference, is open,
+  # whatever raised it: a canvas's request names the entry; a canvas shown
+  # whose grant waits holds the reference pinned to the version it asks
+  # for; an app opened holds its card's id, which is its reference.
+  defp offering?(%{grant_prompts: prompts}, entry) do
     Enum.any?(prompts, fn
-      {_id, {{:entry, offered}, _none}} -> offered == entry
-      {_id, {_key, tincture_id}} -> offered_ref(cards, tincture_id) == entry
-    end)
-  end
+      {_id, {{:entry, offered}, _none}} ->
+        offered == entry
 
-  defp offered_ref(cards, tincture_id) do
-    case Enum.find(cards, &(&1.id == tincture_id)) do
-      %{} = card -> Frames.ref_of(card)
-      nil -> nil
-    end
+      {_id, {{:activation, _subject}, pinned}} ->
+        Prima.EntryRef.to_name_ref(pinned) == {:ok, entry}
+
+      {_id, {_key, tincture_id}} ->
+        tincture_id == entry
+    end)
   end
 
   # Granted and complete: the entry's setup plan holds the person's
@@ -2813,18 +2815,23 @@ defmodule PrismWeb.ShellLive do
   # or its working version opens. The listing is read again first
   # (`reread_listing/1`), and every branch is decided against that one
   # read: what is installed, and as what, is the registry's now, never the
-  # listing's from when the shell mounted. A grant prompt the canvas
-  # raised for another tincture or another version of it is withdrawn
-  # first (`withdraw_moved/3`), and what earlier trials of
-  # the canvas were started at a validation's end is forgotten.
+  # listing's from when the shell mounted. What earlier trials of the
+  # canvas were started at a validation's end is forgotten. Deciding is a
+  # decision itself, so every grant prompt the canvas raised before is
+  # stale unless this decision asks for the same pinned reference again
+  # (`ask_canvas_grant/3`), which keeps that prompt as it stands; each
+  # one it does not ask for is withdrawn once it is decided
+  # (`withdraw_unasked/2`).
   defp decide(socket, entry) do
-    socket =
-      socket
-      |> reread_listing()
-      |> update(:trialled, &Map.delete(&1, entry.id))
+    socket
+    |> reread_listing()
+    |> update(:trialled, &Map.delete(&1, entry.id))
+    |> decided(entry.id)
+    |> decide_canvas(entry)
+    |> withdraw_unasked(entry.id)
+  end
 
-    socket = withdraw_moved(socket, entry.id, deciding_for(socket, entry))
-
+  defp decide_canvas(socket, entry) do
     cond do
       MapSet.member?(socket.assigns.spent, entry.id) ->
         assign(socket, :showing, :canvas)
@@ -2840,30 +2847,6 @@ defmodule PrismWeb.ShellLive do
 
       true ->
         assign(socket, :showing, :none)
-    end
-  end
-
-  # The pinned reference of the tincture `decide/2` decides canvas
-  # `entry` for: the shipped canvas's newest shipped version for one
-  # fallen back, the listed version of the tincture the thread names, or
-  # none. Publisher and version are both in it, so another publisher's
-  # tincture of the same name, or another version of the same one, is
-  # another tincture here.
-  defp deciding_for(socket, entry) do
-    if Map.has_key?(socket.assigns.fallbacks, entry.id) do
-      case Compendium.shipped_versions(socket.assigns.context.instance, "t", shipped_name()) do
-        {:ok, [version | _older]} ->
-          Prima.EntryRef.build("t", Prima.EntryPath.default_publisher(), shipped_name(), version)
-
-        _unreadable ->
-          nil
-      end
-    else
-      card =
-        Frames.resolve(entry.tincture, socket.assigns.canvases) ||
-          Frames.resolve(entry.tincture, socket.assigns.tinctures)
-
-      card && Frames.version_ref(card)
     end
   end
 
@@ -3138,7 +3121,7 @@ defmodule PrismWeb.ShellLive do
     base =
       Frames.resolve(Fallback.shipped_canvas(), socket.assigns.canvases) ||
         %{
-          id: "iframe_" <> name,
+          id: Fallback.shipped_canvas(),
           publisher: Prima.EntryPath.default_publisher(),
           name: name,
           version: nil,
@@ -3503,7 +3486,9 @@ defmodule PrismWeb.ShellLive do
   # The grant prompt open for thread `subject`'s canvas and the tincture
   # version `pinned` names, if any. One open for another tincture or
   # another version of that canvas is never taken over, since it names a
-  # grant this decision does not ask for.
+  # grant this decision does not ask for. Publisher and version are both
+  # in `pinned`, so another publisher's tincture of the same name, or
+  # another version of the same one, is another tincture here.
   defp asking(prompts, subject, pinned) do
     Enum.find_value(prompts, fn
       {prompt_id, {{:activation, ^subject}, ^pinned}} -> prompt_id
@@ -3511,19 +3496,20 @@ defmodule PrismWeb.ShellLive do
     end)
   end
 
-  # Thread `subject`'s canvas is decided for the tincture version
-  # `pinned` names, or for none: every grant prompt of the canvas for
-  # another tincture or another version is withdrawn from the system
-  # layer, which reports nothing for it, and forgotten here, so the person
-  # never sees a prompt for a tincture no longer in front, and its answer
-  # never reaches `grant_closed/4`.
-  defp withdraw_moved(socket, subject, pinned) do
-    moved =
-      for {prompt_id, {{:activation, ^subject}, other}} <- socket.assigns.grant_prompts,
-          other != pinned,
+  # Thread `subject`'s canvas decided: every grant prompt of the canvas
+  # that the decision did not ask for (`superseded?/3`), for another
+  # tincture, another version or none, is withdrawn from the system layer,
+  # which reports nothing for it, and forgotten here, so the person never
+  # sees a prompt for a tincture no longer in front, and its answer never
+  # reaches `grant_closed/4`.
+  defp withdraw_unasked(socket, subject) do
+    unasked =
+      for {prompt_id, {{:activation, ^subject}, _pinned} = prompt} <-
+            socket.assigns.grant_prompts,
+          superseded?(socket.assigns, prompt_id, prompt),
           do: prompt_id
 
-    withdraw_prompts(socket, moved)
+    withdraw_prompts(socket, unasked)
   end
 
   # A canvas's grant prompt stands only while the glass shows that canvas:
@@ -3818,12 +3804,13 @@ defmodule PrismWeb.ShellLive do
     |> assign(:current_preview_index, 0)
   end
 
-  # The card of a tincture the registry lists.
+  # The card of a tincture the registry lists. Its id is its versionless
+  # reference, so two publishers' tinctures of one name are two cards.
   defp card(ctx, t) do
-    ref = Prima.EntryRef.build("t", t.publisher, t.name)
+    ref = Frames.ref_of(t)
 
     card = %{
-      id: "iframe_#{t.name}",
+      id: ref,
       name: t.name,
       publisher: t.publisher,
       athanor_id: t.athanor_id,
@@ -4189,6 +4176,16 @@ defmodule PrismWeb.ShellLive do
      |> put_flash(:info, "Tinctures registered and refreshed")}
   end
 
+  # The athanor's tinctures changed, a version installed or removed: the
+  # listing is read again and each canvas decided again against it, as a
+  # layout publication decides it (`let_go_ungranted/1`), so a newer
+  # version of a canvas whose sheet is open replaces that sheet.
+  def handle_info(%Cyfr.Bus.Tinctures{kind: :changed}, socket) do
+    {:noreply, socket |> let_go_ungranted() |> load_tinctures()}
+  end
+
+  def handle_info(%Cyfr.Bus.Tinctures{}, socket), do: {:noreply, socket}
+
   # An archived athanor must let go of already-mounted shells — every
   # ingress gate refuses it, and a socket invoking tinctures from before
   # the archive must not be the exception.
@@ -4233,12 +4230,18 @@ defmodule PrismWeb.ShellLive do
   defp layout_taken(%{assigns: %{layout_changed: false}} = socket), do: read_threads(socket)
 
   defp layout_taken(socket) do
-    subjects = for %{key: {:canvas, subject}} <- Frames.list(socket.assigns.frames), do: subject
-    socket = assign(socket, :layout_changed, false)
-
-    subjects
-    |> Enum.reduce(socket, &forget_refusal(&2, &1, :ungranted))
+    socket
+    |> assign(:layout_changed, false)
+    |> let_go_ungranted()
     |> read_threads()
+  end
+
+  # Every canvas's refusal for want of its grant let go, so the next
+  # placing decides that thread again.
+  defp let_go_ungranted(socket) do
+    for %{key: {:canvas, subject}} <- Frames.list(socket.assigns.frames),
+        reduce: socket,
+        do: (socket -> forget_refusal(socket, subject, :ungranted))
   end
 
   # Every frame credential this view minted is revoked as it ends — the

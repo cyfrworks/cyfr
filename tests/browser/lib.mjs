@@ -720,7 +720,7 @@ export async function openApp(page, base, segment, name, { timeoutMs = 30_000 } 
 }
 
 const launchButton = (page, name) =>
-  page.locator(`button[phx-click="select_tincture"][phx-value-tincture="iframe_${name}"]`, { hasText: "Launch" });
+  page.locator(`button[phx-click="select_tincture"][phx-value-tincture="t:local.${name}"]`, { hasText: "Launch" });
 
 // Launch `name` from the picker and answer its frame's element handle and
 // Playwright frame once the frame navigated to its page.

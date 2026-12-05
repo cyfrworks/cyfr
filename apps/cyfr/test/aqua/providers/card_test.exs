@@ -1358,5 +1358,16 @@ defmodule Aqua.Providers.CardTest do
       layout!(ctx, %{"daily" => ours})
       assert named(ctx, turn) == "t:local.board:1.0.0"
     end
+
+    test "another publisher's canvas with no working version is pinned to its newest installed " <>
+           "version, whatever a namesake's document holds",
+         %{ctx: ctx, room: room} do
+      canvas!(ctx, "local", "board", ["1.0.0"])
+      versions!(ctx, "board", %{allocated: "1.0.0", working: "1.0.0"})
+      theirs = canvas!(ctx, "acme", "board", ["3.0.0", "3.1.0"])
+      layout!(ctx, %{"daily" => theirs})
+
+      assert named(ctx, running!(ctx, room)) == "t:acme.board:3.1.0"
+    end
   end
 end

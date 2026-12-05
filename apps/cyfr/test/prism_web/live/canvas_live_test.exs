@@ -376,9 +376,9 @@ defmodule PrismWeb.CanvasLiveTest do
 
     # In the order they were opened: what the layout places, then the canvas.
     assert Enum.map(Prism.Frames.list(frames(view)), & &1.tincture_id) == [
-             "iframe_slot-dash",
-             "iframe_tile-dash",
-             "iframe_markets"
+             "t:local.slot-dash",
+             "t:local.tile-dash",
+             "t:local.markets"
            ]
   end
 
@@ -465,7 +465,7 @@ defmodule PrismWeb.CanvasLiveTest do
     {view, _html} = mount_desktop(conn)
 
     assert by_key(view, {:app, "daily", "t:local.hidden-dash"}) == nil
-    refute Enum.any?(Prism.Frames.list(frames(view)), &(&1.tincture_id == "iframe_hidden-dash"))
+    refute Enum.any?(Prism.Frames.list(frames(view)), &(&1.tincture_id == "t:local.hidden-dash"))
     assert length(Regex.scan(~r/<iframe /, render(view))) == 3
   end
 
@@ -503,7 +503,7 @@ defmodule PrismWeb.CanvasLiveTest do
 
     # In the hand every app is full, whatever the layout stores for it.
     pocket = by_key(view, {:app, "daily", "t:local.icon-dash"})
-    assert %{tincture_id: "iframe_icon-dash", state: :live, placement: :full} = pocket
+    assert %{tincture_id: "t:local.icon-dash", state: :live, placement: :full} = pocket
     assert by_key(view, {:app, "daily", "t:local.slot-dash"}) == nil
     assert by_key(view, {:app, "daily", "t:local.tile-dash"}) == nil
     assert row(desk_column.id).state == "revoked"

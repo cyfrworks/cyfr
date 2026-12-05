@@ -208,7 +208,12 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:tinctures"},
       template: "tenant:<athanor_id>:bus:tinctures",
       producers: ["Cyfr.TelemetryBridge", "Compendium.ProjectionReconciler"],
-      consumers: ["PrismWeb.ActivitiesLive", "PrismWeb.TopbarLive", "Prism.TinctureRegistry"],
+      consumers: [
+        "PrismWeb.ActivitiesLive",
+        "PrismWeb.TopbarLive",
+        "Prism.TinctureRegistry",
+        "PrismWeb.ShellLive"
+      ],
       reason: "a tincture of the athanor was invoked, or its tinctures changed"
     },
     %{

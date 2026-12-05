@@ -201,8 +201,9 @@ defmodule Prism.Frames do
   @type refusal :: :unavailable | :undeclared | :unregistered | :ungranted | :refused
 
   @typedoc """
-  A tincture as the shell lists it: its card id, publisher, name,
-  version, manifest, entry, athanor segment and whether it is public.
+  A tincture as the shell lists it: its card id, which is its versionless
+  reference (`ref_of/1`), publisher, name, version, manifest, entry,
+  athanor segment and whether it is public.
   """
   @type card :: %{
           required(:id) => String.t(),

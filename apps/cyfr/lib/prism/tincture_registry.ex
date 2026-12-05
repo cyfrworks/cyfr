@@ -383,13 +383,16 @@ defmodule Prism.TinctureRegistry do
   end
 
   defp read_and_parse(ctx, manifest_segs, athanor_id) do
-    # Only a tincture's version directory counts: entries/ also holds the
-    # reagents, which are not shown here. The seed bundle is not an athanor
-    # and carries no route.
-    if tincture_path?(manifest_segs) do
+    # Only a manifest exactly at a tincture's version directory counts, as
+    # the one parser reads the path: entries/ also holds the reagents, which
+    # are not shown here, and a manifest nested below a version directory
+    # would be indexed with the wrong segments. The seed bundle is not an
+    # athanor and carries no route.
+    with {:ok, %{kind: "t", rest: [_manifest]} = path} <-
+           Compendium.parse_entry_path(manifest_segs) do
       case Arca.get(Sanctum.Context.actor(ctx), manifest_segs) do
         {:ok, raw} ->
-          parse_manifest(ctx, manifest_segs, raw, athanor_id)
+          parse_manifest(ctx, manifest_segs, path, raw, athanor_id)
 
         {:error, reason} ->
           Logger.warning(
@@ -399,27 +402,21 @@ defmodule Prism.TinctureRegistry do
           []
       end
     else
-      []
+      _ -> []
     end
   end
 
-  # A manifest exactly at a tincture's version directory — the one parser
-  # (`Compendium.parse_entry_path/1`) decides, so a manifest nested
-  # BELOW a version dir is refused instead of indexed with the wrong
-  # version segments. Tenant-relative; the athanor is the scanning
-  # context's.
-  defp tincture_path?(segs),
-    do: match?({:ok, %{kind: "t", rest: [_manifest]}}, Compendium.parse_entry_path(segs))
-
-  defp parse_manifest(ctx, manifest_segs, raw, athanor_id) do
+  # A tincture is listed under the publisher, name and version of the
+  # directory it is installed at, as the one parser
+  # (`Compendium.parse_entry_path/1`) reads them; the manifest's own fields
+  # never name it, so an entry installed under one publisher is that
+  # publisher's whatever its manifest says or omits.
+  defp parse_manifest(ctx, manifest_segs, path, raw, athanor_id) do
     with {:ok, %{} = manifest} <- Jason.decode(raw),
-         {:ok, "t"} <- Prima.Manifest.kind(manifest),
-         true <- is_binary(manifest["name"]) do
+         {:ok, "t"} <- Prima.Manifest.kind(manifest) do
       version_segs = Enum.drop(manifest_segs, -1)
       tincture_block = manifest["tincture"] || %{}
-      publisher = Prima.EntryPath.normalize_publisher(manifest["publisher"])
-      name = manifest["name"]
-      version = manifest["version"] || "0.1.0"
+      %{publisher: publisher, name: name, version: version} = path
 
       entry_result = Compendium.tincture_entry(manifest)
       icon = tincture_block["icon"] || "palette"
@@ -487,14 +484,6 @@ defmodule Prism.TinctureRegistry do
       {:error, %Jason.DecodeError{} = err} ->
         Logger.warning(
           "[TinctureRegistry] invalid JSON in #{Enum.join(manifest_segs, "/")}: #{Exception.message(err)}"
-        )
-
-        []
-
-      # A tincture whose manifest names no name.
-      false ->
-        Logger.warning(
-          "[TinctureRegistry] tincture manifest missing 'name' field: #{Enum.join(manifest_segs, "/")}"
         )
 
         []

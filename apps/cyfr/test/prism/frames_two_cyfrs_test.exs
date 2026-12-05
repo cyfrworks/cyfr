@@ -164,7 +164,7 @@ defmodule Prism.FramesTwoCyfrsTest do
     Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.board")
 
     %{
-      id: "iframe_board",
+      id: "t:local.board",
       publisher: "local",
       name: "board",
       version: "1.0.0",

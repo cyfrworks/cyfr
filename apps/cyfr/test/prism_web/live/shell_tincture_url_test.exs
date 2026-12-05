@@ -18,7 +18,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
 
   @tincture "url-dash"
   @source "t:local.url-dash"
-  @window_id "iframe_url-dash"
+  @window_id "t:local.url-dash"
 
   setup %{conn: conn} do
     user = test_user()

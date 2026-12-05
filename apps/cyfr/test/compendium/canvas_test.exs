@@ -1136,7 +1136,7 @@ defmodule Compendium.CanvasTest do
 
         late = trial_of!(ctx, @shared, candidate)
 
-        assert {:ok, %{activated: true, document: document, revision: revision}} =
+        assert {:ok, %{activated: false, document: document, revision: revision}} =
                  activate_of(ctx, @shared, candidate, late.frame)
 
         assert {document, revision} == {before.document, before.revision}

@@ -222,7 +222,9 @@ defmodule Compendium.Canvas do
   nothing and answers `conflict`: a newer version of the canvas is
   working, and `working` and `kept` stay as they were.
 
-  Answers `%{canvas, version, activated, revision, document}`.
+  Answers `%{canvas, version, activated, revision, document}`, where
+  `activated` is true only for `ready` with the version named the
+  document's working one.
   """
   @spec activate(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def activate(%Context{} = ctx, args) when is_map(args) do
@@ -239,7 +241,7 @@ defmodule Compendium.Canvas do
        %{
          canvas: canvas.reference,
          version: version,
-         activated: outcome == "ready",
+         activated: outcome == "ready" and document.working == version,
          revision: published,
          document: document
        }}

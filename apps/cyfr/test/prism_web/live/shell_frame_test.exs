@@ -137,7 +137,7 @@ defmodule PrismWeb.ShellFrameTest do
   end
 
   defp open!(view, name),
-    do: render_click(view, "select_tincture", %{"tincture" => "iframe_#{name}"})
+    do: render_click(view, "select_tincture", %{"tincture" => "t:local.#{name}"})
 
   # The iframe of the frame the shell opened for `name`, as rendered.
   defp iframe(html, name) do
@@ -157,7 +157,7 @@ defmodule PrismWeb.ShellFrameTest do
 
   defp frame(view_or_html, name) do
     %{frames: frames} = assigns(view_or_html)
-    Prism.Frames.get(frames, {:full, "iframe_#{name}"})
+    Prism.Frames.get(frames, {:full, "t:local.#{name}"})
   end
 
   defp opened(view), do: view |> assigns() |> Map.fetch!(:frames) |> Prism.Frames.list()
@@ -515,7 +515,7 @@ defmodule PrismWeb.ShellFrameTest do
       html = open!(view, "other-dash")
       assert frame(view, "stuck-dash") == nil
       refute html =~ ~s(id="#{stuck}")
-      assert Enum.map(opened(view), & &1.tincture_id) == ["iframe_other-dash"]
+      assert Enum.map(opened(view), & &1.tincture_id) == ["t:local.other-dash"]
     end
 
     test "a frame whose credential was revoked while hidden shows its refusal when shown",
@@ -808,7 +808,7 @@ defmodule PrismWeb.ShellFrameTest do
 
     test "title and close act on the frame that sent them", %{view: view, frame: frame} do
       verb!(view, frame, Prima.TinctureWire.shell_message(:title, frame, %{"title" => "Lisbon"}))
-      assert Enum.find(assigns(view).tinctures, &(&1.id == "iframe_verb-dash")).title == "Lisbon"
+      assert Enum.find(assigns(view).tinctures, &(&1.id == "t:local.verb-dash")).title == "Lisbon"
 
       verb!(view, frame, Prima.TinctureWire.shell_message(:ready, frame))
       verb!(view, frame, Prima.TinctureWire.shell_message(:close, frame))
@@ -849,7 +849,7 @@ defmodule PrismWeb.ShellFrameTest do
       render_hook(view, "frame_verb", %{"message" => %{}})
 
       assert dropped(view) == 5
-      assert Enum.map(opened(view), & &1.tincture_id) == ["iframe_verb-dash"]
+      assert Enum.map(opened(view), & &1.tincture_id) == ["t:local.verb-dash"]
       assert row(frame).state == "active"
     end
 
@@ -878,7 +878,7 @@ defmodule PrismWeb.ShellFrameTest do
 
       verb!(view, radio, %{"v" => 1, "verb" => "focus", "frame" => radio, "args" => %{}})
 
-      assert active(view) == "iframe_front-dash"
+      assert active(view) == "t:local.front-dash"
       assert dropped(view) == 1
     end
 

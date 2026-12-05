@@ -21,36 +21,36 @@ defmodule PrismWeb.ShellLiveTest do
     test "selecting a tincture sets it as active and tracks it as opened" do
       state =
         initial_state()
-        |> select_tincture("iframe_stock-dashboard")
+        |> select_tincture("t:local.stock-dashboard")
 
-      assert state.active_tincture == "iframe_stock-dashboard"
-      assert state.opened_tinctures == ["iframe_stock-dashboard"]
+      assert state.active_tincture == "t:local.stock-dashboard"
+      assert state.opened_tinctures == ["t:local.stock-dashboard"]
     end
 
     test "selecting the same tincture twice does not duplicate in opened list" do
       state =
         initial_state()
-        |> select_tincture("iframe_stock-dashboard")
-        |> select_tincture("iframe_stock-dashboard")
+        |> select_tincture("t:local.stock-dashboard")
+        |> select_tincture("t:local.stock-dashboard")
 
-      assert state.active_tincture == "iframe_stock-dashboard"
-      assert state.opened_tinctures == ["iframe_stock-dashboard"]
+      assert state.active_tincture == "t:local.stock-dashboard"
+      assert state.opened_tinctures == ["t:local.stock-dashboard"]
     end
 
     test "selecting multiple tinctures tracks all as opened" do
       state =
         initial_state()
-        |> select_tincture("iframe_stock-dashboard")
-        |> select_tincture("iframe_weather")
+        |> select_tincture("t:local.stock-dashboard")
+        |> select_tincture("t:local.weather")
 
-      assert state.active_tincture == "iframe_weather"
-      assert state.opened_tinctures == ["iframe_stock-dashboard", "iframe_weather"]
+      assert state.active_tincture == "t:local.weather"
+      assert state.opened_tinctures == ["t:local.stock-dashboard", "t:local.weather"]
     end
 
     test "selecting an unknown tincture is ignored" do
       state =
         initial_state()
-        |> select_tincture("iframe_nonexistent")
+        |> select_tincture("t:local.nonexistent")
 
       assert state.active_tincture == nil
       assert state.opened_tinctures == []
@@ -75,7 +75,7 @@ defmodule PrismWeb.ShellLiveTest do
       opened_tinctures: [],
       tinctures: [
         %{
-          id: "iframe_stock-dashboard",
+          id: "t:local.stock-dashboard",
           name: "stock-dashboard",
           publisher: "local",
           title: "Stock Dashboard",
@@ -83,7 +83,7 @@ defmodule PrismWeb.ShellLiveTest do
           url: "/t/home/local/stock-dashboard"
         },
         %{
-          id: "iframe_weather",
+          id: "t:local.weather",
           name: "weather",
           publisher: "local",
           title: "Weather",
@@ -281,7 +281,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
       })
 
     view = shell!(conn)
-    render_click(view, "select_tincture", %{"tincture" => "iframe_#{name}"})
+    render_click(view, "select_tincture", %{"tincture" => "t:local.#{name}"})
     html = render(view)
 
     assert html =~ ~s(data-kind="grant")

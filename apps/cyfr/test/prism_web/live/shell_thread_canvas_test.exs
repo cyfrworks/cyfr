@@ -230,6 +230,37 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
   end
 
+  # A canvas version installed as a pull installs it, through the
+  # registry's archive path, which commits the unit and announces the
+  # athanor's tinctures changed: `block` its canvas block. Nothing else is
+  # told of it.
+  defp pulled!(ctx, publisher, name, version, block) do
+    manifest = %{
+      "publisher" => publisher,
+      "name" => name,
+      "version" => version,
+      "tincture" => %{"entry" => "index.html", "canvas" => block}
+    }
+
+    tar = Path.join(System.tmp_dir!(), "pulled_#{System.unique_integer([:positive])}.tar")
+    on_exit(fn -> File.rm(tar) end)
+    :ok = :erl_tar.create(String.to_charlist(tar), [{~c"index.html", "<html></html>"}])
+
+    assert {:ok, _} =
+             Compendium.Registry.publish_tincture_archive(
+               ctx,
+               :zlib.gzip(File.read!(tar)),
+               %{
+                 publisher: publisher,
+                 name: name,
+                 version: version,
+                 manifest: Jason.encode!(manifest)
+               }
+             )
+
+    :ok
+  end
+
   # An app: a tincture that is no canvas, installed and granted.
   defp app!(ctx, name) do
     lay!(ctx, name, "1.0.0", %{"entry" => "index.html", "frame" => %{}}, [
@@ -1650,20 +1681,67 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       refute granted?(actor, "t:alice.garden")
 
       # A newer version installed while the sheet for the one before is
-      # open: the shell, deciding again, asks for the newer one's grant.
+      # open, and nothing else: the shell hears the install, decides
+      # again and asks for the newer one's grant.
       canvas!(ctx, "plot", publisher: "carol", working: nil, granted: false)
       edit!(person, %{"daily" => "t:carol.plot", "workspace" => "t:local.board"})
       show!(view, "daily")
       settle!(view, fn -> match?([{_, "daily", "t:carol.plot:1.0.0"}], asked(view)) end)
       [{older, "daily", _pinned}] = asked(view)
 
-      canvas!(ctx, "plot", publisher: "carol", version: "1.0.1", working: nil, granted: false)
-      edit!(person, %{"daily" => "t:carol.plot", "workspace" => "t:carol.plot"})
+      pulled!(ctx, "carol", "plot", "1.0.1", %{"data" => ["runs.changes", "schedules.changes"]})
       settle!(view, fn -> match?([{_, "daily", "t:carol.plot:1.0.1"}], asked(view)) end)
 
       [{newer, "daily", _pinned}] = asked(view)
       refute newer == older
       refute render(view) =~ ~s(data-prompt-id="#{older}")
+
+      confirm!(view)
+      assert {:ok, _revision} = Compendium.tincture_grant_revision(person, "t:carol.plot:1.0.1")
+    end
+
+    test "a namesake left installed does not keep a removed canvas: its frame goes with it",
+         %{conn: conn, ctx: ctx, person: person, actor: actor} do
+      canvas!(ctx, "garden")
+      canvas!(ctx, "garden", publisher: "alice")
+      edit!(person, %{"daily" => "t:alice.garden", "workspace" => "t:local.garden"})
+      view = shell!(conn)
+      assert %{state: :live, reference: %{publisher: "alice"}} = canvas(view, "daily")
+
+      {:ok, :deleted} =
+        Arca.Overlay.drop_unit(actor, ["entries", "alice", "t", "garden", "1.0.0"])
+
+      :ok = Arca.EntryStorage.delete_entry(actor, "garden", "1.0.0", "alice", "t")
+      reload_registry(ctx.athanor_id)
+      send(view.pid, :tinctures_refreshed)
+
+      settle!(view, fn ->
+        Enum.map(assigns(view).canvases, &{&1.publisher, &1.name}) == [{"local", "garden"}]
+      end)
+
+      assert canvas(view, "daily") == nil
+    end
+
+    test "an app and a thread's canvas waiting for one grant draw one sheet",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      app!(ctx, "notes")
+      canvas!(ctx, "garden", publisher: "alice", granted: false, working: nil)
+      [garden] = workspaces!(athanor.id, [{"Garden", "t:alice.garden"}], 1)
+      arranged!(person, garden.id, ["notes"])
+
+      view = shell!(conn)
+      show!(view, garden.id)
+      settle!(view, fn -> match?([{_, _, "t:alice.garden:1.0.0"}], asked(view)) end)
+      assert %{state: :live, visible: true} = notes = app(view, garden.id, "notes")
+
+      canvas_verb!(view, notes.id, :request, %{
+        "operation" => "grant",
+        "args" => %{"ref" => "t:alice.garden"},
+        "call" => 42
+      })
+
+      assert [{_prompt, _subject, "t:alice.garden:1.0.0"}] = asked(view)
+      assert map_size(assigns(view).grant_prompts) == 1
     end
   end
 
@@ -1800,7 +1878,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
           version: "1.0.1",
           working: nil,
           granted: false,
-          data: ["runs.changes", "mcp_servers.changes"]
+          data: ["runs.changes", "schedules.changes"]
         )
 
         view = shell!(conn)
@@ -1833,6 +1911,52 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       end
     end
 
+    for answer <- [:confirm, :dismiss] do
+      @tag answer: answer
+      test "a layout publication that changes nothing keeps the working version's standing sheet, and its press acts: #{answer}",
+           %{conn: conn, ctx: ctx, person: person, garden: garden, answer: answer} do
+        canvas!(ctx, "garden", publisher: "alice")
+
+        canvas!(ctx, "garden",
+          publisher: "alice",
+          version: "1.0.1",
+          working: nil,
+          granted: false,
+          data: ["runs.changes", "schedules.changes"]
+        )
+
+        view = shell!(conn)
+        render_hook(view, "switch_canvas", %{"canvas" => garden})
+        settle!(view, fn -> asked(view) != [] end)
+        confirm!(view)
+        settle!(view, fn -> match?(%{state: :live}, trial(view, garden)) end)
+        canvas_verb!(view, trial(view, garden).id, :failed, %{"stage" => "load"})
+        settle!(view, fn -> asked(view) != [] end)
+        assert [{standing, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
+
+        # The same settings published again: the thread is decided again
+        # and asks for the same version's grant, so the sheet stands.
+        decisions = Map.fetch!(assigns(view).decisions, garden)
+        edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+        settle!(view, fn -> Map.fetch!(assigns(view).decisions, garden) > decisions end)
+
+        assert [{^standing, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
+        assert render(view) =~ ~s(data-prompt-id="#{standing}")
+
+        case answer do
+          :confirm ->
+            confirm!(view)
+            settle!(view, fn -> match?(%{state: :live}, canvas(view, garden)) end)
+            assert %{reference: %{publisher: "alice", version: "1.0.0"}} = canvas(view, garden)
+
+          :dismiss ->
+            dismiss!(view)
+            assert %{state: :refused, refusal: :ungranted} = canvas(view, garden)
+            assert asked(view) == []
+        end
+      end
+    end
+
     test "a newer version of a changed shape whose sheet is dismissed leaves the working version open",
          %{conn: conn, ctx: ctx, garden: garden} do
       canvas!(ctx, "garden", publisher: "alice")
@@ -1842,7 +1966,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
         version: "1.0.1",
         working: nil,
         granted: false,
-        data: ["runs.changes", "mcp_servers.changes"]
+        data: ["runs.changes", "schedules.changes"]
       )
 
       view = shell!(conn)
