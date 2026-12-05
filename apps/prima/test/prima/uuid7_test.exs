@@ -10,6 +10,31 @@ defmodule Prima.UUID7Test do
   # Format Tests
   # ============================================================================
 
+  describe "id?/2" do
+    test "is true of an id generate_id/1 mints with the prefix, and of no other spelling" do
+      id = UUID7.generate_id("thread")
+      "thread_" <> uuid = id
+      <<head::binary-size(14), _version::binary-size(1), rest::binary>> = uuid
+      <<before::binary-size(19), _variant::binary-size(1), after_variant::binary>> = uuid
+
+      assert UUID7.id?(id, "thread")
+
+      for other <- [
+            "thread_" <> String.upcase(uuid),
+            "thread_" <> head <> "4" <> rest,
+            "thread_" <> before <> "c" <> after_variant,
+            "msg_" <> uuid,
+            "thread" <> uuid,
+            id <> "\n",
+            uuid,
+            nil,
+            42
+          ] do
+        refute UUID7.id?(other, "thread"), inspect(other)
+      end
+    end
+  end
+
   describe "generate/0" do
     test "returns a valid UUID string format" do
       uuid = UUID7.generate()

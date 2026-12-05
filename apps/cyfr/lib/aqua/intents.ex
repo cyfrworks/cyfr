@@ -25,9 +25,6 @@ defmodule Aqua.Intents do
 
   @allowed_overlay_states ~w(half full)
 
-  # A thread's id as the store mints one: `thread_` and a UUID v7
-  # (`Prima.UUID7.generate_id/1`).
-  @thread_id_re ~r/\Athread_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
   @thread_show_shape "ui.thread.show: 'thread' must be a workspace thread's id, " <>
                        "\"daily\" or \"previous\""
 
@@ -53,7 +50,7 @@ defmodule Aqua.Intents do
         {:ok, %{kind: "thread_show", thread: thread}}
 
       thread when is_binary(thread) ->
-        if Regex.match?(@thread_id_re, thread),
+        if Prima.UUID7.id?(thread, "thread"),
           do: {:ok, %{kind: "thread_show", thread: thread}},
           else: {:error, @thread_show_shape}
 

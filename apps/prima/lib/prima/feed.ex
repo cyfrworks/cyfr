@@ -475,7 +475,6 @@ defmodule Prima.Feed do
   alias Prima.Feed.{Action, Binding, Read}
 
   @name ~r/\A[a-z0-9][a-z0-9-]{0,47}\z/
-  @binding_id ~r/\Afeed_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
   @intervals [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60]
   @args_max_bytes 4096
   @result_max_bytes 65_536
@@ -503,7 +502,7 @@ defmodule Prima.Feed do
   `Prima.UUID7.generate_id("feed")` mints.
   """
   @spec binding_id?(term()) :: boolean()
-  def binding_id?(id), do: is_binary(id) and Regex.match?(@binding_id, id)
+  def binding_id?(id), do: Prima.UUID7.id?(id, "feed")
 
   @doc "The intervals a feed may run at, in minutes: the whole divisors of 60."
   @spec intervals() :: [pos_integer()]
