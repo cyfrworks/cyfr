@@ -624,6 +624,50 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert [_one] = Threads.list(actor(ctx), kind: "workspace")
     end
+
+    test "a new thread the person's own message asked for moves their screen to it; a further ask, " <>
+           "a schedule's turn, a page's call, a reagent's call and the person's own session move nothing",
+         %{ctx: ctx, daily: daily} do
+      :ok = Runner.subscribe(ctx.instance, daily.id, ctx.athanor_id)
+      guest = Sanctum.Context.enter_guest(ctx)
+      args = %{"action" => "open", "title" => "Moon report", "ask" => "write it"}
+
+      from = fn lineage, more ->
+        Workspace.handle("workspace", guest, Map.merge(args, Map.merge(more, lineage)))
+      end
+
+      {daily_id, user_id} = {daily.id, ctx.user_id}
+
+      own = lineage!(turn!(ctx, daily.id))
+      assert {:ok, %{workspace: moon}} = from.(own, %{})
+
+      assert_received %Cyfr.Bus.ThreadEvent{
+        kind: :intents,
+        thread_id: ^daily_id,
+        data: %{intents: [%{kind: "thread_show", thread: ^moon}], user_id: ^user_id}
+      }
+
+      # A further ask opens no thread.
+      assert {:ok, %{workspace: ^moon}} =
+               from.(own, %{"title" => nil, "workspace" => moon})
+
+      {:ok, %{turn: scheduled}} =
+        TurnStorage.accept_message(actor(ctx), daily.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "the morning brief"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :schedule}
+        })
+
+      assert {:ok, _} = from.(lineage!(scheduled), %{"title" => "Schedule's"})
+      assert {:ok, _} = from.(Map.put(own, "called_by_page", true), %{"title" => "Page's"})
+
+      assert {:ok, _} =
+               from.(Map.put(own, "parent_execution_id", "exe_reagent"), %{"title" => "Reagent's"})
+
+      assert {:ok, _} = open(ctx, daily, %{"title" => "Session's"})
+
+      assert length(Threads.list(actor(ctx), kind: "workspace")) == 5
+      refute_received %Cyfr.Bus.ThreadEvent{kind: :intents}
+    end
   end
 
   describe "posting and reporting under the turn's fence" do

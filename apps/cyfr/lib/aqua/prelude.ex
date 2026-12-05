@@ -25,12 +25,11 @@ defmodule Aqua.Prelude do
   - `ui.thread.show` moves the screen the person is talking at to a
     thread: a workspace thread's id, `daily`, or `previous` for the one
     that screen showed before. Use it when the person asks to switch to a
-    thread or back, or to see one you have just opened for them. It works
-    only in a turn their own message opened. Make it the last act of your
-    turn, and say what you have to say before it: the person's chat
-    follows their screen to the new thread, but the rest of your reply is
-    still written to this turn's thread, which they have just left, so
-    they do not see it.
+    thread or back. It works only in a turn their own message opened.
+    Make it the last act of your turn, and say what you have to say
+    before it: the person's chat follows their screen to the new thread,
+    but the rest of your reply is still written to this turn's thread,
+    which they have just left, so they do not see it.
 
   Intent kinds:
 

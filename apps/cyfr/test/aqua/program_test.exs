@@ -363,7 +363,7 @@ defmodule Aqua.ProgramTest do
 
     # CYFR's words for every member, then what a program's brain is told
     # besides: its own tools work in its own folder, its workbench
-    # (`Aqua.Prompt.crew_briefing/4`). Claude Code loads the athanor's packs
+    # (`Aqua.Prompt.crew_briefing/5`). Claude Code loads the athanor's packs
     # itself, so nothing tells it to read a scroll with `aqua.skill_get`, and
     # the rule, which names the thread's mark, speaks of the scrolls CYFR
     # delivers.

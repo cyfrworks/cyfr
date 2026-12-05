@@ -24,6 +24,8 @@ defmodule Aqua.Providers.Workspace do
       new thread, and for a further ask the one its Aqua named, if it named
       one; nil when that read fails, since the thread is open whatever it
       answers. The calling turn goes on, as `crew.ask`'s does. A thread asked again is new work there, whatever its state, and keeps its title and its tags.
+      A new thread the person's own message asked for moves their screen
+      to it at the call, as `ui.thread.show` does; a further ask moves nothing.
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
       what did not in its summary), with the files of the thread's posts
@@ -284,6 +286,8 @@ defmodule Aqua.Providers.Workspace do
 
       case Tape.open_workspace(ctx, attrs) do
         {:ok, %{workspace: workspace}} ->
+          :ok = show(ctx, from, args, target)
+
           {:ok,
            %{
              workspace: workspace.id,
@@ -303,6 +307,27 @@ defmodule Aqua.Providers.Workspace do
       {:error, reason} -> {:error, refusal(reason)}
     end
   end
+
+  # A new thread moves the person's screen to it, announced on the daily
+  # thread's topic as `ui.thread.show`'s move is, under the rule the loop
+  # keeps for that move (`Aqua.Loop`'s `may_announce`): the soul's own
+  # turn under its person, opened by the person's own message. A
+  # schedule's or a nudge's turn, a page's call, a reagent's call and the
+  # person's own session move nothing, nor does a further ask, which
+  # opens no thread.
+  defp show(ctx, %{turn: %{} = turn, daily: daily}, args, %{id: workspace_id}) do
+    with {:ok, _own} <- Arca.TurnStorage.own_turn(Context.actor(ctx), ctx.user_id, args),
+         :message <- Aqua.Loop.Turn.again(turn) do
+      Tape.announce(ctx, daily.id, :intents, %{
+        intents: [%{kind: "thread_show", thread: workspace_id}],
+        user_id: ctx.user_id
+      })
+    else
+      _unmoved -> :ok
+    end
+  end
+
+  defp show(_ctx, _from, _args, _target), do: :ok
 
   # The canvas that draws the thread an open committed.
   defp drawn(ctx, workspace_id) do
