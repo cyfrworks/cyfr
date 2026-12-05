@@ -71,7 +71,7 @@ defmodule Cyfr.App.MixProject do
       {:phoenix_pubsub, "~> 2.1"},
       # Ecto, for the errors the surfaces rescue and the sandbox the suite
       # runs on. The adapter and its driver are Arca's.
-      {:ecto_sql, "~> 3.12"},
+      {:ecto_sql, "~> 3.15"},
       # Req is used by the clients of the runtime's and the builds service's
       # wires (`Opus.WorkerClient`, `Compendium.Builds.Client`) and by
       # `Sanctum.Egress`.

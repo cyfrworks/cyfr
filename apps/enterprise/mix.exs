@@ -50,8 +50,8 @@ defmodule Enterprise.MixProject do
     [
       {:cyfr, in_umbrella: true},
       {:boundary, "~> 0.12.0", runtime: false},
-      {:ecto_sql, "~> 3.12"},
-      {:ecto_sqlite3, "~> 0.26.0"},
+      {:ecto_sql, "~> 3.15"},
+      {:ecto_sqlite3, "~> 0.27.0"},
       {:jason, "~> 1.4"}
     ]
   end
