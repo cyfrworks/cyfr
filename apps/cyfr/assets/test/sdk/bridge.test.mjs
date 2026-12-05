@@ -377,6 +377,25 @@ describe("a canvas's send of acts on cards", () => {
     )
   })
 
+  test("a person's verb dropped as too soon is told to the view once for each spend, whichever verb it was", async () => {
+    const frame = await frameOf()
+    frame.hook.lifespan = 100
+    const told = () => frame.events.filter(({event}) => event === "frame_too_soon").map(({payload}) => payload)
+
+    input(frame.el)
+    await send(frame, "press", {control: "pause-digest", call: 1})
+    assert.deepEqual(told(), [])
+
+    await send(frame, "show", shellArgs("show"))
+    await send(frame, "settings", shellArgs("settings"))
+    assert.deepEqual(told(), [{frame: CANVAS}])
+
+    await new Promise((resolve) => setTimeout(resolve, 120)) // sleep-ok: the interval of 100 ms passes
+    await send(frame, "press", {control: "pause-digest", call: 2})
+    await send(frame, "show", shellArgs("show"))
+    assert.deepEqual(told(), [{frame: CANVAS}, {frame: CANVAS}])
+  })
+
   test("a card whose call number was used already is dropped and answered nothing", async () => {
     const frame = await frameOf()
     await send(frame, "card", card(5))

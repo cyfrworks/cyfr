@@ -766,8 +766,29 @@ defmodule PrismWeb.ShellPromptsTest do
 
       assert %{state: :refused, refusal: :ungranted} = full(view, "blocked-dash")
 
-      assert render(view) =~ "asks for what you have not granted it yet"
+      assert render(view) =~
+               "This tincture asks for what you have not granted it yet, so it is not opened."
+
       assert rows() == []
+    end
+
+    test "dismissed, See what it asks offers the grant prompt again", %{conn: conn, ctx: ctx} do
+      tincture!(ctx, "blocked-dash")
+      blocked!(ctx)
+
+      view = shell!(conn)
+      open!(view, "blocked-dash")
+
+      view
+      |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
+      |> render_click()
+
+      assert assigns(view).grant_prompts == %{}
+
+      view |> element("button", "See what it asks") |> render_click()
+
+      assert map_size(assigns(view).grant_prompts) == 1
+      assert render(view) =~ ~s(data-kind="grant")
     end
   end
 

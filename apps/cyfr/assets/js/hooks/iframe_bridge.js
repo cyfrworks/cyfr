@@ -100,7 +100,9 @@ const FROM_APP_PERSON = Object.freeze(["request"])
  * document holds activation, the frame is its active element and shown,
  * live and not inert, and the last spend is past the activation's
  * lifespan; one sent within that lifespan is dropped at once, never held,
- * and the verb forwarded carries the ordinal of the input it came with
+ * and told to the view as `frame_too_soon` once for each spend, for the
+ * shell to say "Tap again in a moment" whichever frame it came from; the
+ * verb forwarded carries the ordinal of the input it came with
  * (`input`), by which the view honours one verb per input too. A person's
  * verb dropped is counted, and an open, a press of a control, a write of
  * the preferences or a request is answered `cancelled` over the port (as
@@ -179,6 +181,8 @@ const IframeBridge = {
     // the page: activation the page holds as the bridge mounts was given by
     // no input in this frame, so it starts spent.
     this._spentAt = activated() ? now() : -Infinity
+    // The spend a too-soon drop was last told to the view for: once each.
+    this._toldSoon = null
     // The highest call number the frame has numbered a press, a write or a
     // request with: a frame numbers its calls upward, so one not above it
     // was used already, pending or answered.
@@ -366,6 +370,7 @@ const IframeBridge = {
     if (now() - this._spentAt < this.lifespan) {
       this._drop()
       this._cancelled(message, "too_soon")
+      this._tooSoon()
       return
     }
 
@@ -373,6 +378,15 @@ const IframeBridge = {
     this._input += 1
     this._spentAt = now()
     this.pushEvent("frame_verb", {frame: this._frameId, message, input: this._input})
+  },
+
+  // A person's press dropped as too soon is told to the view, which says
+  // so once for the person to press again: once for each spend, so no
+  // run of verbs from the frame tells it twice.
+  _tooSoon() {
+    if (this._toldSoon === this._spentAt) return
+    this._toldSoon = this._spentAt
+    this.pushEvent("frame_too_soon", {frame: this._frameId})
   },
 
   // Whether a verb this frame posted reaches the view, which it can only

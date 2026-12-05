@@ -119,6 +119,12 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   defp assert_every_row(html, preview) do
     doc = LazyHTML.from_fragment(html)
 
+    canvas? =
+      Enum.any?(
+        preview.rows,
+        &match?(%{"kind" => "frame", "values" => %{"placement" => "canvas"}}, &1)
+      )
+
     for kind <- ConsentPreview.kinds() |> Enum.map(&Atom.to_string/1) do
       rows = Enum.filter(preview.rows, &(&1["kind"] == kind))
 
@@ -126,6 +132,9 @@ defmodule Cyfr.ConsentPreviewRenderTest do
         doc |> LazyHTML.query(~s([data-test="grant-rows"] [data-row="#{kind}"])) |> Enum.to_list()
 
       assert rows != [], "the vectors hold no #{kind} row"
+
+      # A canvas's sheet draws no limits row: nothing runs under its grant.
+      rows = if canvas? and kind == "limits", do: [], else: rows
 
       assert length(drawn) == length(rows),
              "#{kind}: #{length(rows)} rows, #{length(drawn)} drawn"

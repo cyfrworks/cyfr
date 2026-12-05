@@ -144,7 +144,8 @@ defmodule PrismWeb.ShellLive do
   ## Running programs
 
   The shelf lists the person's own running program sessions (C8,
-  `Opus.Programs`): only ever what `running/1` answers, read when the
+  `Opus.Programs`) but the one Aqua's browser runs (`by: :browser`), which
+  its window and its chip stand for: only ever what `running/1` answers, read when the
   shell mounts and again at each `Cyfr.Bus.Program` on the person's own
   `Cyfr.Bus.programs/2` topic, whose fields it never lists, so a program
   whose tab was closed still stands there until it ends. A read that
@@ -830,6 +831,36 @@ defmodule PrismWeb.ShellLive do
   end
 
   def handle_event("frame_gone", _params, socket), do: {:noreply, socket}
+
+  # A person's press in a frame came too soon after the last one spent the
+  # page's activation, and the bridge dropped it: the person is told to
+  # press again, whichever frame it was.
+  def handle_event("frame_too_soon", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
+    case Frames.find_frame(socket.assigns.frames, frame_id) do
+      nil -> {:noreply, socket}
+      _held -> {:noreply, put_flash(socket, :info, "Tap again in a moment")}
+    end
+  end
+
+  def handle_event("frame_too_soon", _params, socket), do: {:noreply, socket}
+
+  # A frame refused for want of its grant offers the grant again on the
+  # person's press: a canvas is decided again, as a return to its thread
+  # decides it, and asks; an app is offered its grant prompt.
+  def handle_event("grant_again", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
+    case Frames.find_frame(socket.assigns.frames, frame_id) do
+      %{state: :refused, refusal: :ungranted, key: {:canvas, subject}} ->
+        {:noreply, socket |> forget_refusal(subject, :ungranted) |> place()}
+
+      %{state: :refused, refusal: :ungranted} = frame ->
+        {:noreply, offer_grant(socket, frame)}
+
+      _live_another_or_none ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("grant_again", _params, socket), do: {:noreply, socket}
 
   # A workspace thread's address names its thread, which the shell's hook
   # hands here: it is shown as the lookup admits it. The hook mounts after
@@ -2903,10 +2934,29 @@ defmodule PrismWeb.ShellLive do
         socket
 
       {_next, %{id: ^subject} = entry} ->
-        socket |> decided(subject) |> after_activation(entry, next, tried)
+        socket
+        |> decided(subject)
+        |> after_activation(entry, next, tried)
+        |> did_not_start(subject, event, tried)
 
       {_next, _another} ->
         decided(socket, subject)
+    end
+  end
+
+  # A trial that ended other than ready, on the thread shown, while that
+  # thread's canvas now holds another version: the person is told the
+  # version tried did not start and which one shows in its place.
+  defp did_not_start(socket, _subject, :ready, _tried), do: socket
+  defp did_not_start(socket, _subject, _event, nil), do: socket
+
+  defp did_not_start(socket, subject, _event, tried) do
+    case Frames.get(socket.assigns.frames, {:canvas, subject}) do
+      %{reference: %{name: name, version: version}} when version != tried ->
+        put_flash(socket, :info, "#{name} #{tried} did not start; showing #{version}")
+
+      _same_or_none ->
+        socket
     end
   end
 
@@ -3763,7 +3813,8 @@ defmodule PrismWeb.ShellLive do
   defp superseded?(_assigns, _prompt_id, _prompt), do: false
 
   # The shelf's programs: what `Opus.Programs.running/1` answers of the
-  # person's own sessions, oldest first, and nothing else. A read that
+  # person's own sessions, oldest first, and nothing else, but the
+  # browser's, which Aqua's browser's own chip and window stand for. A read that
   # fails keeps what is shown and is tried again shortly, one retry
   # pending at a time; the timer ends with the shell.
   defp load_programs(socket) do
@@ -3774,6 +3825,7 @@ defmodule PrismWeb.ShellLive do
         |> assign(
           :programs,
           running
+          |> Enum.reject(&(&1.by == :browser))
           |> Enum.map(&Map.take(&1, @program_fields))
           |> Enum.sort_by(& &1.started_at, DateTime)
         )
@@ -3918,6 +3970,22 @@ defmodule PrismWeb.ShellLive do
   # full frame like everything else.
   defp picker?(%{frames: frames, showing: showing}) do
     Frames.active(frames) == nil and showing == :none
+  end
+
+  # The canvas the thread shown names when it is not installed, by its
+  # name, and its publisher's beside it unless that is the default; nil
+  # when it is installed, the thread names none or no thread is shown.
+  defp missing_canvas(assigns) do
+    with %{tincture: ref} when is_binary(ref) <- visible_entry(assigns),
+         nil <- Frames.resolve(ref, assigns.canvases),
+         nil <- Frames.resolve(ref, assigns.tinctures),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <- Prima.EntryRef.parse(ref) do
+      if publisher == Prima.EntryPath.default_publisher(),
+        do: name,
+        else: "#{name} by #{publisher}"
+    else
+      _installed_or_none -> nil
+    end
   end
 
   defp prompting?(%{
@@ -4528,6 +4596,13 @@ defmodule PrismWeb.ShellLive do
         id="shell-picker"
         class="absolute inset-0 z-10 flex h-full flex-col"
       >
+        <p
+          :if={missing_canvas(assigns)}
+          data-test="picker-missing-canvas"
+          class="px-12 pt-6 text-center text-sm text-text-muted"
+        >
+          {missing_canvas(assigns)} is not installed, so no canvas shows here.
+        </p>
         <%= if @tinctures == [] do %>
           <.picker_empty_state />
         <% else %>

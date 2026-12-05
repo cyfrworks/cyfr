@@ -762,6 +762,10 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ ~s(data-kind="grant")
       assert has_element?(view, ~s(#system-layer-dialog [data-test="grant-sheet"]))
 
+      # Focus enters at the heading (`firstFocus` in
+      # assets/js/system_layer/index.js), so the sheet opens at its top.
+      assert has_element?(view, ~s(#system-layer-dialog h2[data-focus-first][tabindex="-1"]))
+
       assert has_element?(
                view,
                ~s([data-test="grant-needs"]),

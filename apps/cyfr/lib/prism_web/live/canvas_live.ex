@@ -11,7 +11,8 @@ defmodule PrismWeb.CanvasLive do
   It reads the layout through `Compendium.layout/2` and draws the canvas
   of the thread shown filling the apps' area (the layer above the shelf;
   a hidden canvas's frame is held invisible and frozen, and a validation
-  frame is hidden and inert), narrowed by the tiles beside it; its tiles
+  frame is hidden and inert, its place saying which version is tried while
+  it is the shown thread's), narrowed by the tiles beside it; its tiles
   at their edge and share; its windows at their geometry; and the active
   `full` frame over the whole apps' area, with its capsule inside it.
   The apps' area runs from the top bar's bottom edge to the shelf's top
@@ -321,7 +322,7 @@ defmodule PrismWeb.CanvasLive do
           data-canvas-active={app_frame?(frame) && to_string(frame.id == @active)}
           data-canvas-shown={to_string(frame.visible)}
           inert={inert?(frame, @covering)}
-          class={frame_class(frame, frame.id == @active)}
+          class={frame_class(frame, frame.id == @active, @visible)}
           style={Map.get(@boxes, frame.id)}
         >
           <iframe
@@ -346,8 +347,25 @@ defmodule PrismWeb.CanvasLive do
               if(chrome?(frame), do: "canvas-app-body", else: "h-full w-full")
             ]}
           >
-            {refusal_sentence(frame.refusal)}
+            <div class="space-y-3">
+              <p>{refusal_sentence(frame.refusal, Frames.canvas_key?(frame.key))}</p>
+              <button
+                :if={frame.refusal == :ungranted}
+                type="button"
+                phx-click={JS.push("grant_again", value: %{frame: frame.id})}
+                class="rounded-md border border-white/10 px-3 py-1.5 text-text-secondary hover:bg-white/5 hover:text-text-primary"
+              >
+                See what it asks
+              </button>
+            </div>
           </div>
+          <p
+            :if={trial_shown?(frame, @visible)}
+            data-canvas-trial={frame.reference.version}
+            class="text-sm text-text-muted"
+          >
+            Trying {frame.reference.name} {frame.reference.version}…
+          </p>
           <.chrome :if={chrome?(frame)} frame={frame} card={Map.get(@cards, frame.tincture_id)} />
           <.iframe_capsule
             :if={frame.placement == :full}
@@ -750,6 +768,9 @@ defmodule PrismWeb.CanvasLive do
     end
   end
 
+  defp trial_shown?(%{key: {:validation, subject}}, subject), do: true
+  defp trial_shown?(_frame, _visible), do: false
+
   # A validation frame is always out of reach; any other frame is while a
   # full frame covers it.
   defp inert?(%{key: {:validation, _}}, _covering), do: true
@@ -908,12 +929,11 @@ defmodule PrismWeb.CanvasLive do
   # Who started a running program, in the shelf's words; a person's own
   # names nobody.
   defp starter(:aqua), do: ", started by Aqua"
-  defp starter(:browser), do: ", Aqua's browser"
   defp starter(_person), do: ""
 
-  # Only a person's own session opens on a terminal; one Aqua started or
-  # its browser's shows on the Programs page, where the person closes it.
-  defp program_path(%{by: by}) when by in [:aqua, :browser], do: "/programs"
+  # Only a person's own session opens on a terminal; one Aqua started
+  # shows on the Programs page, where the person closes it.
+  defp program_path(%{by: :aqua}), do: "/programs"
 
   defp program_path(%{session: session}),
     do: "/programs?terminal=" <> URI.encode_www_form(session)
@@ -973,7 +993,16 @@ defmodule PrismWeb.CanvasLive do
   defp share_attribute({:tile, _side, share}), do: Integer.to_string(share)
   defp share_attribute(_placement), do: nil
 
-  defp frame_class(%{key: {:validation, _}}, _active), do: "hidden"
+  # A trial runs hidden; while it is of the canvas shown, its wrapper fills
+  # the canvas's place and says what is tried.
+  defp frame_class(%{key: {:validation, _}} = frame, _active, visible) do
+    if trial_shown?(frame, visible),
+      do:
+        "pointer-events-none absolute inset-0 z-0 flex items-center justify-center bg-surface-base",
+      else: "hidden"
+  end
+
+  defp frame_class(frame, active, _visible), do: frame_class(frame, active)
 
   # A canvas fills the layer under every app, narrowed by its tiles.
   defp frame_class(%{key: {:canvas, _}, visible: visible}, _active) do
@@ -1007,6 +1036,8 @@ defmodule PrismWeb.CanvasLive do
   end
 
   # Under the chrome's title bar, or filling the wrapper.
+  defp iframe_class(%{key: {:validation, _}}), do: "hidden"
+
   defp iframe_class(frame),
     do: if(chrome?(frame), do: "canvas-app-body border-0", else: "h-full w-full border-0")
 
@@ -1083,6 +1114,11 @@ defmodule PrismWeb.CanvasLive do
   defp fallback(:right, share), do: @max_fraction - share
 
   defp percent(hundredths), do: :erlang.float_to_binary(hundredths / 100, decimals: 2) <> "%"
+
+  defp refusal_sentence(:ungranted, true),
+    do: "This canvas asks for what you have not granted it yet, so it is not shown."
+
+  defp refusal_sentence(refusal, _canvas?), do: refusal_sentence(refusal)
 
   defp refusal_sentence(:unavailable),
     do: "This tincture can't be opened right now. Try again shortly."

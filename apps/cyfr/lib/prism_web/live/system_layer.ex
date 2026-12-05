@@ -258,9 +258,11 @@ defmodule PrismWeb.SystemLayer do
   The browser half (`assets/js/system_layer/`) draws the prompt in the
   top layer after leaving fullscreen and pointer lock, moves focus into it
   and returns focus on close; Escape dismisses every prompt. Focus enters
-  at the prompt's first control, except on a question's card, where it
-  enters at the heading (`data-focus-first`), so that Enter answers
-  nothing and no choice or scrolling block is ringed as the card opens.
+  at the prompt's first control, except on a question's card and a grant's
+  sheet, where it enters at the heading (`data-focus-first`), so that
+  Enter answers nothing, no choice or scrolling block is ringed as the
+  card opens, and a sheet opens at its top, not scrolled to its first
+  control.
   While a modal prompt is open on any layer of the page, every frame is
   hidden and inert, so no frame holds the pointer or the screen over it.
   Every event the layer pushes names it (`layer`, its id), because a page
@@ -272,7 +274,9 @@ defmodule PrismWeb.SystemLayer do
   When the person's canvas falls back to the shipped one (`Prism.Fallback`),
   the view places one line in the shelf's area with `send_update(
   PrismWeb.SystemLayer, id: id, notice: %{id: id, fallback: fallback})`,
-  and takes it away with `notice: nil`. It is no prompt: it waits in no
+  and takes it away with `notice: nil`. Its sentence names the fallback's
+  reason: the canvas did not start (`:not_ready`), its new version did
+  not start (`:not_validated`), or it stopped (`:gone`). It is no prompt: it waits in no
   queue, holds no focus and hides no frame, so the windows, the tiles and
   the assistant stay usable beside it, and a prompt that arrives meanwhile
   opens at once. Its offers are the fallback's: trying again reports
@@ -3018,8 +3022,8 @@ defmodule PrismWeb.SystemLayer do
           <div class="flex items-start justify-between gap-3">
             <h2
               id={"#{@id}-title"}
-              tabindex={if @shown.kind == :question, do: "-1"}
-              data-focus-first={@shown.kind == :question}
+              tabindex={if @shown.kind in [:question, :grant], do: "-1"}
+              data-focus-first={@shown.kind in [:question, :grant]}
               class={
                 if @shown.kind == :question,
                   # A sentence of up to some four hundred characters, which a
@@ -3157,7 +3161,7 @@ defmodule PrismWeb.SystemLayer do
     assigns =
       assign(assigns,
         offers: Fallback.offers(assigns.notice.fallback),
-        sentence: "Your canvas stopped. Showing the standard one."
+        sentence: fallback_sentence(assigns.notice.fallback.reason)
       )
 
     ~H"""
@@ -3199,6 +3203,13 @@ defmodule PrismWeb.SystemLayer do
     </div>
     """
   end
+
+  defp fallback_sentence(:not_ready), do: "Your canvas did not start. Showing the standard one."
+
+  defp fallback_sentence(:not_validated),
+    do: "Your canvas's new version did not start. Showing the standard one."
+
+  defp fallback_sentence(:gone), do: "Your canvas stopped. Showing the standard one."
 
   attr :prompt, :map, required: true
   attr :may, :boolean, required: true

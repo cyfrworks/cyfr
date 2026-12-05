@@ -17,7 +17,11 @@ defmodule PrismWeb.ConsentSheetComponent do
   grant says what every canvas can do, and what a canvas that declares a
   feed can do on a tap; on its controls' row and on its acts' row it says
   what those rows permit. Each sentence follows from the canvas's own
-  declaration and is the same for every publisher. Before a preview is read it draws the plan's
+  declaration and is the same for every publisher. A canvas reaches
+  nothing of its own and nothing runs under its grant, so its sheet draws
+  no vault entries, no limits row and no word on what a reagent holds;
+  an app tincture's limits stand, since they bound the runs of the
+  reagents it calls. Before a preview is read it draws the plan's
   rows, the ask. A plan whose closure is unresolved is drawn as that,
   naming what is missing, or the dependency stored damaged, with no rows
   and nothing to commit. Beneath the rows, before the person confirms,
@@ -1304,9 +1308,12 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   @impl true
   def render(assigns) do
+    shown = shown_rows(assigns.plan, assigns.preview)
+
     assigns =
       assigns
-      |> assign(:shown, shown_rows(assigns.plan, assigns.preview))
+      |> assign(:shown, shown)
+      |> assign(:canvas?, canvases(shown) != [])
       |> assign(:approving?, approving?(assigns.preview))
       |> assign(:now, DateTime.utc_now())
       |> assign(:word, word(assigns.plan[:source_ref] || assigns.ref))
@@ -1387,7 +1394,11 @@ defmodule PrismWeb.ConsentSheetComponent do
           </div>
         </section>
 
-        <section class="consent-sheet__needs space-y-2" data-test="grant-needs">
+        <section
+          :if={not @canvas?}
+          class="consent-sheet__needs space-y-2"
+          data-test="grant-needs"
+        >
           <h4 class="font-medium">Vault entries</h4>
           <.refusal refusal={@refusal} at={:suggestion} />
           <.refusal refusal={@account_refusal} at={:account} />
@@ -1479,7 +1490,11 @@ defmodule PrismWeb.ConsentSheetComponent do
             re-registers on the next scan and runs at the same version.
           </p>
 
-          <div :for={{kind, rows} <- @shown} class="consent-sheet__kind" data-kind={kind}>
+          <div
+            :for={{kind, rows} <- drawn_kinds(@shown, @canvas?)}
+            class="consent-sheet__kind"
+            data-kind={kind}
+          >
             <h5 class="text-xs font-semibold uppercase tracking-wider text-gray-400">
               {kind_heading(kind)}
             </h5>
@@ -1528,7 +1543,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             </p>
           </div>
 
-          <p class="consent-sheet__note text-gray-400">
+          <p :if={not @canvas?} class="consent-sheet__note text-gray-400">
             Vault entries are sealed at rest. A reagent never holds a vault entry's value
             unless its row says the value is disclosed to it.
           </p>
@@ -3008,6 +3023,11 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp subject_label("*"), do: "— any subject"
   defp subject_label(subject) when is_binary(subject), do: "— for #{subject}"
   defp subject_label(_none), do: "— its own"
+
+  # A canvas's sheet draws no limits row: nothing runs under a canvas's
+  # grant, so its limits bound nothing.
+  defp drawn_kinds(shown, false), do: shown
+  defp drawn_kinds(shown, true), do: Enum.reject(shown, fn {kind, _rows} -> kind == "limits" end)
 
   # Each canvas among the rows, by the node its frame row names, and
   # whether it reads a feed's results, which a tap on it can act on.

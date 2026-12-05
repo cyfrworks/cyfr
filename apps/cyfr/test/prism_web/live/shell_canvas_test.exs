@@ -821,6 +821,24 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Frames.visible_canvas(frames(view)) == "daily"
       assert render(view) =~ ~s(id="shell-picker")
       assert rows() == []
+
+      assert has_element?(
+               view,
+               ~s(#shell-picker [data-test="picker-missing-canvas"]),
+               "no-canvas is not installed, so no canvas shows here."
+             )
+    end
+
+    test "a canvas of another publisher that is not installed is named with its publisher in the picker",
+         %{conn: conn, user: user, athanor: athanor} do
+      layout!(user, athanor, "t:alice.no-canvas")
+      view = shell!(conn)
+
+      assert has_element?(
+               view,
+               ~s(#shell-picker [data-test="picker-missing-canvas"]),
+               "no-canvas by alice is not installed, so no canvas shows here."
+             )
     end
 
     test "a canvas nobody installed is not shown: the picker is drawn and its apps still open",
@@ -1107,6 +1125,35 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.count(rows(), &(&1.purpose == "validation")) == 1
       assert %{working: "1.0.0", failed: nil} = versions(ctx, "markets")
       assert %{state: :live, reference: %{version: "1.0.0"}} = canvas(view)
+    end
+
+    test "while a version is tried its place says so; one that does not start is said not to, beside the version shown",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets", "1.0.0")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      canvas!(ctx, "markets", "1.1.0")
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      assert %{reference: %{version: "1.1.0"}} = trial = validation(view)
+      assert has_element?(view, ~s([data-canvas-trial="1.1.0"]), "Trying markets 1.1.0…")
+
+      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
+
+      assert %{state: :live, reference: %{version: "1.0.0"}} = canvas(view)
+      refute has_element?(view, "[data-canvas-trial]")
+      assert render(view) =~ "markets 1.1.0 did not start; showing 1.0.0"
+    end
+
+    test "a press the bridge dropped as too soon is said, for the person to press again",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      main = canvas(view)
+
+      render_hook(view, "frame_too_soon", %{"frame" => main.id})
+      assert render(view) =~ "Tap again in a moment"
     end
 
     test "a newer version whose trial records nothing is not trialled again when it stays the newest",
@@ -2253,6 +2300,30 @@ defmodule PrismWeb.ShellCanvasTest do
       refute another == prompt
     end
 
+    test "dismissed, the refusal says the canvas is not shown, and See what it asks opens its sheet again",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      owner_head!(ctx, :needs_consent)
+      layout!(user, athanor, "t:local.markets")
+
+      view = shell!(conn)
+      assert %{state: :refused, refusal: :ungranted} = canvas(view)
+      dismiss!(view)
+
+      assert assigns(view).grant_prompts == %{}
+
+      assert render(view) =~
+               "This canvas asks for what you have not granted it yet, so it is not shown."
+
+      view |> element("button", "See what it asks") |> render_click()
+
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
+               Map.to_list(assigns(view).grant_prompts)
+
+      assert render(view) =~ ~s(data-kind="grant")
+    end
+
     test "dismissing a validation's grant prompt when the working version's grant also waits shows the refusal, with no second prompt; a switch back decides it again",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets", "1.0.0")
@@ -3224,7 +3295,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(
                view,
                "#system-layer-desktop-notice",
-               "Your canvas stopped. Showing the standard one."
+               "Your canvas did not start. Showing the standard one."
              )
 
       assert has_element?(

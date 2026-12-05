@@ -328,7 +328,12 @@ defmodule Prism.CanvasValidationTest do
       assert %{"daily" => %{fallback: %{reason: :not_validated}}} = assigns(view).fallbacks
 
       # The notice offers trying again alone: there is no kept version.
-      assert has_element?(view, "#system-layer-desktop-notice", "Your canvas stopped.")
+      assert has_element?(
+               view,
+               "#system-layer-desktop-notice",
+               "Your canvas's new version did not start."
+             )
+
       assert has_element?(view, ~s(#system-layer-desktop-notice button[phx-value-offer="retry"]))
       refute has_element?(view, ~s(#system-layer-desktop-notice button[phx-value-offer="kept"]))
     end
