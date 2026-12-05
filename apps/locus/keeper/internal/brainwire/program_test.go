@@ -458,14 +458,29 @@ func TestOnTheTerminalAFailingInstallEndsWithItsStatusAndRunsNothing(t *testing.
 	}
 }
 
+// A program word in the row's folder is managed as written and as the
+// box's shell hands it on, `~/` read as the row's folder.
 func TestOnTheTerminalAProgramWordInTheRowsFolderIsFoundThere(t *testing.T) {
-	home := scratchHome(t)
 	word := "~/.opencode/bin/opencode"
-	if st := onTerminal(t, home, word, installerOf(".opencode/bin/opencode"), word, "auth", "login"); st != 0 {
-		t.Fatalf("the program ran: %d", st)
+	for _, written := range []string{word, "$HOME/.opencode/bin/opencode"} {
+		home := scratchHome(t)
+		as := strings.Replace(written, "$HOME", home, 1)
+		if st := onTerminal(t, home, word, installerOf(".opencode/bin/opencode"), as, "auth", "login"); st != 0 {
+			t.Fatalf("%s: the program ran: %d", written, st)
+		}
+		ran, _ := os.ReadFile(filepath.Join(home, "ran"))
+		if string(ran) != "auth login\n" {
+			t.Fatalf("%s: installed into the row's folder and run from it: %q", written, ran)
+		}
 	}
-	ran, _ := os.ReadFile(filepath.Join(home, "ran"))
-	if string(ran) != "auth login\n" {
-		t.Fatalf("installed into the row's folder and run from it: %q", ran)
+}
+
+func TestAProgramWordInTheRowsFolderIsUpdatedAsTheShellHandsItOn(t *testing.T) {
+	home := scratchHome(t)
+	put(t, home, ".opencode/bin/opencode", "2.4.1")
+	got := update(t, program("~/.opencode/bin/opencode", "", `echo 2.4.5 > "$HOME/version"`, [3]int{2, 4, 1}),
+		[]string{filepath.Join(home, ".opencode", "bin", "opencode")}, home)
+	if got["t"] != "updated" || got["before"] != "2.4.1" || got["after"] != "2.4.5" {
+		t.Fatalf("a row whose shell read its `~/` is managed: %v", got)
 	}
 }

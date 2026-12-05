@@ -90,7 +90,9 @@ func (p *Program) floor() string {
 }
 
 // HomeWord is a program word as run: one beginning with `~/` is that path
-// in the row's folder, `home`; any other is as written.
+// in the row's folder, `home`; any other is as written. The box runs a
+// row's command through its shell, which reads `~/` so already, and a
+// driver run any other way reads it the same.
 func HomeWord(word, home string) string {
 	if rest, ok := strings.CutPrefix(word, "~/"); ok {
 		return filepath.Join(home, rest)
@@ -118,8 +120,15 @@ func installEnv(home string) []string {
 // runs its vendor's updater. It answers the command as run (HomeWord).
 func (c *Conn) Runs(p Program, command []string, home string) []string {
 	run := append([]string{HomeWord(command[0], home)}, command[1:]...)
-	c.program, c.managed, c.run, c.home = &p, command[0] == p.Word, run, home
+	c.program, c.managed, c.run, c.home = &p, p.manages(command[0], home), run, home
 	return run
+}
+
+// manages says whether a row's command whose first word is `word` runs
+// the program where its installer leaves it: its word as written, or as
+// the shell reads a word in the row's folder.
+func (p *Program) manages(word, home string) bool {
+	return word == p.Word || HomeWord(word, home) == HomeWord(p.Word, home)
 }
 
 // Version is the program's version as the driver read it, or "" when it
@@ -349,7 +358,7 @@ func install(name string, p Program, home string, in io.Reader, out, errOut io.W
 func installed(name string, p Program, command []string, home string, in io.Reader, out, errOut io.Writer) (string, int) {
 	run := HomeWord(command[0], home)
 	path, err := exec.LookPath(run)
-	if err != nil && command[0] == p.Word {
+	if err != nil && p.manages(command[0], home) {
 		if st := install(name, p, home, in, out, errOut); st != 0 {
 			return "", st
 		}
