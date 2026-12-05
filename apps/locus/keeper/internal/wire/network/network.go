@@ -56,7 +56,10 @@ var defaultPort = map[string]string{
 // authority as (^(.*)@)?(\[[a-zA-Z0-9:.]*\]|[^:]*)(:(\d*))?, its
 // userinfo's . likewise, an empty userinfo none, a host its brackets
 // trimmed, an empty host none but in an empty authority, whose host is
-// empty, and an empty port the scheme's default.
+// empty, and an empty port the scheme's default. A port named by more
+// than six digits once its leading zeros are dropped, or past 65535, is
+// none, and the scheme's default does not take its place (Elixir 1.20.5's
+// bound on URI.parse/1).
 func ParseURI(text string) URI {
 	var u URI
 	rest := text
@@ -70,6 +73,7 @@ func ParseURI(text string) URI {
 			rest = text[i+1:]
 		}
 	}
+	named := false
 	if strings.HasPrefix(rest, "//") {
 		after := rest[2:]
 		end := strings.IndexAny(after, "/?#")
@@ -77,9 +81,15 @@ func ParseURI(text string) URI {
 			end = len(after)
 		}
 		u.Userinfo, u.Host, u.Port = splitAuthority(after[:end])
+		if u.Port != nil {
+			named = true
+			if len(*u.Port) > 5 || len(*u.Port) == 5 && *u.Port > "65535" {
+				u.Port = nil
+			}
+		}
 		rest = after[end:]
 	}
-	if port, known := defaultPort[u.Scheme]; known && u.Port == nil {
+	if port, known := defaultPort[u.Scheme]; known && !named {
 		u.Port = &port
 	}
 	end := strings.IndexAny(rest, "?#")
@@ -163,10 +173,10 @@ func hostLength(rest string) int {
 
 // ParseURL reads a URL a guest's request names as Prima.Network.parse_url/1
 // does: URI.parse/1's parts, an http or https scheme, a host that is not
-// empty, and no user information.
+// empty, a port, and no user information.
 func ParseURL(text string) (URI, bool) {
 	u := ParseURI(text)
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == nil || *u.Host == "" || u.Userinfo != nil {
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == nil || *u.Host == "" || u.Port == nil || u.Userinfo != nil {
 		return URI{}, false
 	}
 	return u, true

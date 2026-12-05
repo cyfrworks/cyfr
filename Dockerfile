@@ -17,7 +17,7 @@ ARG CYFR_RELEASE=cyfr
 FROM scratch AS enterprise
 
 # ---- What both releases build on ----
-FROM hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005@sha256:fd5f8520b3836b8b1e5d5e6dd890d1fda394e4e378bbc0cbc67cd618f321e29b AS builder
+FROM hexpm/elixir:1.20.5-erlang-29.1.3-debian-trixie-20261123@sha256:90396d7a201a288d2ccfc90c5f779f0487e2038bb36448b8994d3f4d64c13910 AS builder
 
 RUN apt-get update && apt-get install -y \
     build-essential \

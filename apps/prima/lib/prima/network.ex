@@ -51,7 +51,7 @@ defmodule Prima.Network do
   A URL carrying credentials (any userinfo, even `:` alone) is refused:
   the HTTP client sends a URL's userinfo as Basic authorization, so a
   credential in a URL is a credential on the wire. The sentence names
-  none of it.
+  none of it. A URL whose port is past 65535 is refused: it names no port.
   """
   @spec parse_url(String.t()) :: {:ok, URI.t()} | {:error, :invalid_url, String.t()}
   def parse_url(url) when is_binary(url) do
@@ -59,6 +59,7 @@ defmodule Prima.Network do
 
     with :ok <- check_scheme(uri.scheme),
          :ok <- check_host(uri.host),
+         :ok <- check_port(uri.port),
          :ok <- check_userinfo(uri.userinfo),
          do: {:ok, uri}
   rescue
@@ -136,6 +137,12 @@ defmodule Prima.Network do
   defp check_host(nil), do: {:error, :invalid_url, "missing hostname"}
   defp check_host(""), do: {:error, :invalid_url, "missing hostname"}
   defp check_host(_), do: :ok
+
+  # URI.parse/1 reads a port of more than six digits once its leading
+  # zeros are dropped, or past 65535, as none, and puts no default in its
+  # place: such a URL names no port to connect to.
+  defp check_port(nil), do: {:error, :invalid_url, "invalid port"}
+  defp check_port(_), do: :ok
 
   defp check_userinfo(nil), do: :ok
   defp check_userinfo(_), do: {:error, :invalid_url, "URL credentials are refused"}
