@@ -1840,6 +1840,15 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(member), args)
 
+      # A crew member's turn in the workspace thread itself, naming it.
+      {:ok, %{turn: addressed}} =
+        TurnStorage.accept_message(actor(ctx), sun.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "tag it"},
+          turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(addressed), args)
+
       from_daily = lineage!(turn!(ctx, daily.id))
 
       assert {:error, {:invalid_argument, _}} =
