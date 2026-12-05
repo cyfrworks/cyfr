@@ -132,7 +132,10 @@ defmodule Arca.ThreadStorage do
   the athanor, ASCII letters folded to lower case on both sides and every
   other character matched as itself, so no character of the text is a
   pattern (a daily thread's title is its date). `nil` matches every
-  title.
+  title. `:tag`, one tag a workspace thread carries, an element of its
+  list equal to the text whole once it is written in lower case, matched
+  by the store's own query over every thread of the athanor before its
+  order and limit; `nil` matches every thread.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -159,6 +162,12 @@ defmodule Arca.ThreadStorage do
         case Keyword.get(opts, :title) do
           nil -> query
           title when is_binary(title) -> from(c in query, where: ^titled(title))
+        end
+
+      query =
+        case Keyword.get(opts, :tag) do
+          nil -> query
+          tag when is_binary(tag) -> from(c in query, where: ^tagged(tag))
         end
 
       query =
@@ -195,6 +204,20 @@ defmodule Arca.ThreadStorage do
 
   defp title_like(pattern),
     do: dynamic([c], fragment("lower(?) LIKE ? ESCAPE '\\'", c.title, ^pattern))
+
+  # A thread carrying the tag `tag`: an element of its list equal to it
+  # whole, the text written in lower case as a tag is. No character of it
+  # is a pattern, and a thread with no tags carries none.
+  defp tagged(tag) do
+    dynamic(
+      [c],
+      fragment(
+        "EXISTS (SELECT 1 FROM json_each(?) WHERE value = ?)",
+        c.tags,
+        ^String.downcase(tag)
+      )
+    )
+  end
 
   @doc "One thread of the context's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
@@ -423,6 +446,7 @@ defmodule Arca.ThreadStorage do
       day: attrs[:day],
       opened_from: attrs[:opened_from],
       workspace_state: attrs[:workspace_state],
+      tags: kept_tags(attrs[:tags]),
       agent: attrs[:agent],
       title: attrs.title,
       created_by: actor.user_id || @system_author
@@ -537,14 +561,15 @@ defmodule Arca.ThreadStorage do
   def update(%Prima.Actor{}, _id, _attrs), do: {:error, :no_athanor}
 
   @doc """
-  Name the workspace thread `workspace_id`'s canvas, its title or both,
-  from the open turn `turn_id` under its fence, in one transaction.
+  Name the workspace thread `workspace_id`'s canvas, its title, its tags
+  or any of them, from the open turn `turn_id` under its fence, in one
+  transaction.
 
-  `attrs`: `:fence` (the turn's), and `:canvas` and `:title`, each written
-  only when its key is present; a key left out leaves that field as it
-  is. The turn must run in a daily thread of the athanor or in that
-  workspace thread itself, so a workspace thread's turn names its own
-  thread and no other (`{:error, :not_addressable}`). The fence is held
+  `attrs`: `:fence` (the turn's), and `:canvas`, `:title` and `:tags`,
+  each written only when its key is present; a key left out leaves that
+  field as it is, and an empty list of tags clears them. The turn must
+  run in a daily thread of the athanor or in that workspace thread
+  itself, so a workspace thread's turn names its own thread and no other (`{:error, :not_addressable}`). The fence is held
   first (`Arca.TurnStorage.held!/3`): `:superseded` or `:not_open` writes
   nothing. A thread of another athanor is `:not_found`, and one of
   another kind `:not_a_workspace`. Who the turn's agent is, and whether
@@ -552,7 +577,7 @@ defmodule Arca.ThreadStorage do
 
   The change is announced once after its commit
   (`[:cyfr, :arca, :thread, :named]`), where the person's list hears the
-  thread's title and each open shell reads its canvas again.
+  thread's title and tags and each open shell reads its canvas again.
   """
   @spec name_workspace(Prima.Actor.t(), String.t(), String.t(), map()) ::
           {:ok, map()}
@@ -586,19 +611,19 @@ defmodule Arca.ThreadStorage do
         end
 
         workspace
-        |> Ecto.Changeset.change(Map.take(attrs, [:canvas, :title]))
+        |> Ecto.Changeset.change(
+          Map.new(Map.take(attrs, [:canvas, :title, :tags]), fn
+            {:tags, tags} -> {:tags, kept_tags(tags)}
+            named -> named
+          end)
+        )
         |> Repo.update!()
         |> noted(actor)
       end)
     end)
     |> case do
       {:ok, %Thread{} = named} ->
-        :telemetry.execute([:cyfr, :arca, :thread, :named], %{count: 1}, %{
-          instance: actor.instance,
-          athanor_id: athanor_id,
-          thread_id: named.id
-        })
-
+        announce_named(actor, named.id)
         {:ok, named}
 
       other ->
@@ -608,6 +633,65 @@ defmodule Arca.ThreadStorage do
   end
 
   def name_workspace(%Prima.Actor{}, _turn_id, _workspace_id, _attrs), do: {:error, :no_athanor}
+
+  @doc """
+  Write the workspace thread `id`'s tags, its whole new list in its
+  order, an empty one clearing them: the person's own write, archived or
+  not, in one transaction under the thread's row. A thread of another
+  athanor is `:not_found`, and one of another kind `:not_a_workspace`.
+  The tags are the caller's to have held to their rule
+  (`Aqua.Crew.parse_tags/2`).
+
+  The change is announced once after its commit, as a naming is
+  (`[:cyfr, :arca, :thread, :named]`).
+  """
+  @spec tag_workspace(Prima.Actor.t(), String.t(), [String.t()]) ::
+          {:ok, map()}
+          | {:error,
+             :no_athanor | :not_found | :not_a_workspace | :database_error | :instance_closed}
+  def tag_workspace(%Prima.Actor{athanor_id: athanor_id} = actor, id, tags)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_list(tags) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.tag_workspace", fn ->
+      Repo.locking_transaction(fn ->
+        case held_row(actor, id) do
+          %Thread{kind: "workspace"} = workspace ->
+            workspace |> Ecto.Changeset.change(tags: kept_tags(tags)) |> Repo.update!()
+
+          %Thread{} ->
+            Repo.rollback(:not_a_workspace)
+
+          nil ->
+            Repo.rollback(:not_found)
+        end
+      end)
+    end)
+    |> case do
+      {:ok, %Thread{} = tagged} ->
+        announce_named(actor, tagged.id)
+        {:ok, tagged}
+
+      other ->
+        other
+    end
+    |> Arca.Data.project()
+  end
+
+  def tag_workspace(%Prima.Actor{}, _id, _tags), do: {:error, :no_athanor}
+
+  # A thread's tags as the row keeps them: none as null.
+  defp kept_tags([]), do: nil
+  defp kept_tags(tags), do: tags
+
+  # A workspace thread named or tagged, told after its commit: the
+  # person's list reads it again and each open shell its canvas
+  # (`Cyfr.TelemetryBridge`).
+  defp announce_named(%Prima.Actor{athanor_id: athanor_id} = actor, id) do
+    :telemetry.execute([:cyfr, :arca, :thread, :named], %{count: 1}, %{
+      instance: actor.instance,
+      athanor_id: athanor_id,
+      thread_id: id
+    })
+  end
 
   # ---------------------------------------------------------------------------
   # Child threads

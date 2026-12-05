@@ -65,7 +65,13 @@ defmodule PrismWeb.AquaPanelLive do
   control opens the whole list inside the panel: the daily, workspace and
   shared threads, an archived one marked, with a box that narrows it to
   the threads whose title holds what is typed (`Aqua.threads/2`'s
-  `title:`, matched over every thread of theirs). A thread of the athanor
+  `title:`, matched over every thread of theirs). A workspace thread's row
+  there shows its tags: a press on one narrows the list to the threads
+  that carry it (`tag:`), the tag shown beside the title typed with its
+  way out, and the row's edit writes its whole list through the person's
+  own action (`thread.tags`), saying a refusal under the box. A tag
+  carried only by threads behind the list's window is offered by no row
+  until the title typed brings one forward. A thread of the athanor
   chosen there is reached as any thread here is; a shared one opens in
   Chat, which the desktop opens at it. Both lists are read when they open
   and again, while the panel is open, when the person's list announces a
@@ -479,15 +485,9 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # All threads, open: the whole list, narrowed to the title typed, read
-  # under the panel's context; a read that fails keeps what was shown.
-  defp read_all(%{assigns: %{all: %{title: title}}} = socket) do
-    case Aqua.threads(socket.assigns.context, title: title) do
-      {:ok, threads} -> assign(socket, :all, %{title: title, threads: threads})
-      {:error, _unread} -> socket
-    end
-  end
-
+  # All threads, open: the whole list, narrowed to the title typed and the
+  # tag pressed, read again under the panel's context.
+  defp read_all(%{assigns: %{all: %{}}} = socket), do: change_all(socket, %{})
   defp read_all(socket), do: socket
 
   defp read_works_if_open(%{assigns: %{open: true}} = socket),
@@ -495,7 +495,30 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp read_works_if_open(socket), do: socket
 
-  defp show_all(socket), do: read_all(assign(socket, :all, %{title: nil, threads: []}))
+  # The list's state: the title typed, the tag pressed, the threads read,
+  # and the one thread whose tags are being edited with its refusal.
+  defp show_all(socket),
+    do:
+      read_all(
+        assign(socket, :all, %{title: nil, tag: nil, threads: [], editing: nil, refused: nil})
+      )
+
+  # The list changed by `changes` and read under the panel's context: the
+  # filter and its rows are taken together once the read answers, and a
+  # read that fails keeps the filter and the rows shown.
+  defp change_all(socket, changes) do
+    all = Map.merge(socket.assigns.all, changes)
+
+    case Aqua.threads(socket.assigns.context, title: all.title, tag: all.tag) do
+      {:ok, threads} -> assign(socket, :all, %{all | threads: threads})
+      {:error, _unread} -> socket
+    end
+  end
+
+  # The tags typed, one between each comma, a piece blank once trimmed
+  # left out as the box's own (a doubled or a trailing comma); every other
+  # piece goes as typed, for the action's rule to trim, lower and refuse.
+  defp typed_tags(text), do: text |> String.split(",") |> Enum.reject(&(String.trim(&1) == ""))
 
   # What a typed title asks: nil for nothing but spaces.
   defp asked_title(text) when is_binary(text) do
@@ -613,11 +636,52 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("all_threads", _params, socket), do: {:noreply, assign(socket, :all, nil)}
 
   def handle_event("search_threads", params, %{assigns: %{all: %{}}} = socket) do
-    title = asked_title(params["title"])
-    {:noreply, socket |> assign(:all, %{socket.assigns.all | title: title}) |> read_all()}
+    {:noreply, change_all(socket, %{title: asked_title(params["title"])})}
   end
 
   def handle_event("search_threads", _params, socket), do: {:noreply, socket}
+
+  # A tag pressed narrows the list to the threads that carry it, and its
+  # way out leaves the title typed.
+  def handle_event("tag_threads", %{"tag" => tag}, %{assigns: %{all: %{}}} = socket)
+      when is_binary(tag),
+      do: {:noreply, change_all(socket, %{tag: tag, editing: nil, refused: nil})}
+
+  def handle_event("untag_threads", _params, %{assigns: %{all: %{}}} = socket),
+    do: {:noreply, change_all(socket, %{tag: nil})}
+
+  def handle_event("edit_tags", %{"id" => id}, %{assigns: %{all: %{}}} = socket)
+      when is_binary(id),
+      do: {:noreply, assign(socket, :all, %{socket.assigns.all | editing: id, refused: nil})}
+
+  def handle_event("cancel_tags", _params, %{assigns: %{all: %{}}} = socket),
+    do: {:noreply, assign(socket, :all, %{socket.assigns.all | editing: nil, refused: nil})}
+
+  # A thread's tags written by the person's own action (`thread.tags`),
+  # the whole list as typed; the rule is the action's, and its refusal is
+  # said under the box. The row shows the new list by the write's
+  # announcement, which reads the list again as any change does.
+  def handle_event(
+        "save_tags",
+        %{"thread" => id, "tags" => text},
+        %{assigns: %{all: %{}}} = socket
+      )
+      when is_binary(id) and is_binary(text) do
+    args = %{"thread" => id, "tags" => typed_tags(text)}
+
+    case PrismWeb.Ops.call_tool(socket, "thread/tags", args) do
+      {:ok, _tagged} ->
+        {:noreply, assign(socket, :all, %{socket.assigns.all | editing: nil, refused: nil})}
+
+      {:error, reason} ->
+        refused = PrismWeb.Ops.error_message(reason)
+        {:noreply, assign(socket, :all, %{socket.assigns.all | refused: refused})}
+    end
+  end
+
+  def handle_event(event, _params, socket)
+      when event in ["tag_threads", "untag_threads", "edit_tags", "cancel_tags", "save_tags"],
+      do: {:noreply, socket}
 
   # A thread chosen from All threads, read under the panel's context: one
   # of the athanor is reached as any thread here is, and a shared one the
@@ -1141,7 +1205,7 @@ defmodule PrismWeb.AquaPanelLive do
             id="aqua-panel-threads-search"
             phx-change="search_threads"
             phx-submit="search_threads"
-            class="shrink-0 px-3 py-1"
+            class="flex shrink-0 items-center gap-1.5 px-3 py-1"
           >
             <input
               type="search"
@@ -1152,11 +1216,23 @@ defmodule PrismWeb.AquaPanelLive do
               aria-label="Find a thread by its title"
               autocomplete="off"
               phx-debounce="200"
-              class="w-full rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:border-border-focus focus-visible:outline-none"
+              class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:border-border-focus focus-visible:outline-none"
             />
+            <%!-- The tag pressed, and its way out. --%>
+            <button
+              :if={@all.tag}
+              id="aqua-panel-threads-tag"
+              type="button"
+              phx-click="untag_threads"
+              aria-label={"Clear " <> @all.tag}
+              class="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-[7px] border border-border-focus px-1.5 py-0.5 text-xs text-text-primary"
+            >
+              <span class="min-w-0 truncate">{@all.tag}</span>
+              <span aria-hidden="true">×</span>
+            </button>
           </form>
           <p :if={@all.threads == []} class="px-3 py-1 text-xs text-text-muted">
-            No thread has that title.
+            No thread found.
           </p>
           <ul class="min-h-0 overflow-y-auto py-0.5">
             <li
@@ -1184,6 +1260,66 @@ defmodule PrismWeb.AquaPanelLive do
                   {listed.unread}
                 </span>
               </button>
+              <%!-- A workspace thread's tags, each pressed to narrow the
+                    list to it, and the edit of them. --%>
+              <div
+                :if={listed.kind == :workspace and @all.editing != listed.id}
+                class="flex flex-wrap items-center gap-1 px-3 pb-0.5"
+              >
+                <button
+                  :for={tag <- listed.tags}
+                  type="button"
+                  phx-click="tag_threads"
+                  phx-value-tag={tag}
+                  data-tag={tag}
+                  aria-pressed={to_string(@all.tag == tag)}
+                  class="max-w-full truncate rounded-[7px] border border-border-default px-1.5 text-[11px] text-text-secondary hover:text-text-primary"
+                >
+                  {tag}
+                </button>
+                <button
+                  type="button"
+                  phx-click="edit_tags"
+                  phx-value-id={listed.id}
+                  data-edit-tags
+                  aria-label={"Edit the tags of " <> listed_name(listed)}
+                  class="px-0.5 text-[11px] text-text-muted hover:text-text-primary"
+                >
+                  {if listed.tags == [], do: "Add tags", else: "Edit"}
+                </button>
+              </div>
+              <form
+                :if={@all.editing == listed.id}
+                id={"aqua-panel-tags-" <> listed.id}
+                phx-submit="save_tags"
+                class="flex items-center gap-1 px-3 pb-1"
+              >
+                <input type="hidden" name="thread" value={listed.id} />
+                <input
+                  type="text"
+                  name="tags"
+                  value={Enum.join(listed.tags, ", ")}
+                  aria-label={"The tags of " <> listed_name(listed) <> ", a comma between each"}
+                  autocomplete="off"
+                  phx-mounted={JS.focus()}
+                  class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary focus-visible:border-border-focus focus-visible:outline-none"
+                />
+                <button type="submit" class="px-1 text-xs text-text-primary">Save</button>
+                <button
+                  type="button"
+                  phx-click="cancel_tags"
+                  class="px-1 text-xs text-text-secondary hover:text-text-primary"
+                >
+                  Cancel
+                </button>
+              </form>
+              <p
+                :if={@all.editing == listed.id and @all.refused}
+                role="alert"
+                class="px-3 pb-1 text-[11px] text-red-300"
+              >
+                {@all.refused}
+              </p>
             </li>
           </ul>
         </section>

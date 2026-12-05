@@ -19,7 +19,9 @@ defmodule Aqua.ThreadList do
   `unread` counts the messages unread to the person. A title asked for
   is matched as `thread.search` folds text (`Arca.ThreadStorage.list/2`'s
   `:title`), over every thread of the athanor before the list's window,
-  and a shared thread's title the same way.
+  and a shared thread's title the same way; a tag asked for is matched
+  whole by the store the same way (`:tag`), and the shared threads, which
+  carry none, are not read for it.
 
   `changed/2` follows the writes that move a listed thread's row as the
   list shows it: its creation, a message accepted into it, a turn's end,
@@ -51,7 +53,8 @@ defmodule Aqua.ThreadList do
 
   @typedoc """
   A thread as a view lists it: its kind, its title (a daily thread's is
-  its date), a workspace thread's `state` (nil for the others), its last
+  its date), a workspace thread's tags (none for the others) and its
+  `state` (nil for the others), its last
   activity, whether it waits on the person, how many of its posts they
   have not seen and whether it is archived.
   """
@@ -59,6 +62,7 @@ defmodule Aqua.ThreadList do
           id: String.t(),
           kind: :daily | :workspace | :shared,
           title: String.t() | nil,
+          tags: [String.t()],
           state: String.t() | nil,
           last_activity: DateTime.t(),
           waits_on_you: boolean(),
@@ -82,7 +86,10 @@ defmodule Aqua.ThreadList do
   #{@title_max} characters, matched by the store over every thread of
   theirs, the oldest included, ASCII letters folded to lower case and
   every other character as itself (`Arca.ThreadStorage.list/2`'s
-  `:title`); nil lists the windows the refresh reads. `kind: :workspace`
+  `:title`); nil lists the windows the refresh reads. `tag:` is one tag
+  a workspace thread carries, matched whole by the store over every
+  thread of theirs before the window, archived ones among them, ASCII
+  letters folded to lower case (`:tag`); nil asks for none. `kind: :workspace`
   and `archived: false` ask for those threads as such, every one of them,
   in no window: the list of Aqua's panel, which a press on any of them
   shows on screen.
@@ -197,12 +204,13 @@ defmodule Aqua.ThreadList do
     title = opts |> Keyword.get(:title) |> bounded()
     kind = Keyword.get(opts, :kind)
     kinds = if kind == :workspace, do: ["workspace"], else: @listed
+    tag = Keyword.get(opts, :tag)
     windows = if Keyword.get(opts, :archived) == false, do: [false], else: [false, true]
-    query = [kind: kinds, title: title] ++ whole(kind, windows)
+    query = [kind: kinds, title: title, tag: tag] ++ whole(kind, windows)
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
-         {:ok, shared} <- shared(ctx.instance, user_id, kind),
+         {:ok, shared} <- shared(ctx.instance, user_id, kind, tag),
          {:ok, items} <- items(actor, Users.public_name(ctx.instance, person), threads) do
       shared =
         for listing <- shared,
@@ -229,8 +237,10 @@ defmodule Aqua.ThreadList do
   defp whole(:workspace, [false]), do: [limit: :none]
   defp whole(_kind, _windows), do: []
 
-  defp shared(_instance, _user_id, :workspace), do: {:ok, []}
-  defp shared(instance, user_id, _kind), do: Sanctum.SharedThreads.listed(instance, user_id)
+  # A shared thread carries no tags, so a search by one reads none.
+  defp shared(_instance, _user_id, :workspace, _tag), do: {:ok, []}
+  defp shared(_instance, _user_id, _kind, tag) when is_binary(tag), do: {:ok, []}
+  defp shared(instance, user_id, _kind, nil), do: Sanctum.SharedThreads.listed(instance, user_id)
 
   defp bounded(nil), do: nil
   defp bounded(title) when is_binary(title), do: String.slice(title, 0, @title_max)
@@ -249,6 +259,7 @@ defmodule Aqua.ThreadList do
       id: item.id,
       kind: item.kind,
       title: item.title,
+      tags: item.tags || [],
       state: state,
       last_activity: item.last_activity,
       waits_on_you: item.waits_on_you,

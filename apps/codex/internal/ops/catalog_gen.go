@@ -286,6 +286,7 @@ const (
 	ThreadSearch            = "search"
 	ThreadSend              = "send"
 	ThreadStop              = "stop"
+	ThreadTags              = "tags"
 	ThreadToday             = "today"
 	TinctureInvokeProtected = "invoke_protected"
 	TinctureInvokePublic    = "invoke_public"
@@ -348,7 +349,7 @@ var Actions = map[string][]string{
 	"share":               {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
 	"shared_thread":       {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "unarchive", "withdraw"},
 	"system":              {"notify", "status"},
-	"thread":              {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "restart_for_consent", "search", "send", "stop", "today"},
+	"thread":              {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "restart_for_consent", "search", "send", "stop", "tags", "today"},
 	"tincture":            {"invoke_protected", "invoke_public"},
 	"tincture_visibility": {"get"},
 	"tools":               {"list"},
@@ -5120,6 +5121,23 @@ func (args ThreadStopArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadStop, fields: fields(args)})
 }
 
+// ThreadTagsArgs carries arguments for thread.tags.
+type ThreadTagsArgs struct {
+	// Thread id (all actions except today and list)
+	Thread string `json:"thread"`
+	// tags: a workspace thread's tags, its whole new list, at most 8 of at most 32 characters each, on one line with no comma; an empty list clears them
+	Tags []string `json:"tags"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ThreadTagsArgs) MarshalJSON() ([]byte, error) {
+	type fields ThreadTagsArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ThreadTags, fields: fields(args)})
+}
+
 // ThreadTodayArgs carries arguments for thread.today.
 type ThreadTodayArgs struct {
 }
@@ -5668,6 +5686,8 @@ func (args WorkspaceListArgs) MarshalJSON() ([]byte, error) {
 type WorkspaceOpenArgs struct {
 	// open: a short title for a new workspace thread, plain text on one line of at most 64 characters
 	Title Field[string] `json:"title,omitzero"`
+	// open: a new workspace thread's tags, short words to find it by, at most 8 of at most 32 characters each, on one line with no comma
+	Tags Field[[]string] `json:"tags,omitzero"`
 	// open: what the person asked, in their words (at most 32 KiB)
 	Ask string `json:"ask"`
 	// open: an existing workspace thread to send this ask to, in place of a title
