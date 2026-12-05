@@ -617,6 +617,14 @@ defmodule Opus.BrainTest do
       {:ok, brain: started!(fake, row, binding)}
     end
 
+    test "a completed turn cannot reopen its driver", %{binding: binding, turn: turn} do
+      set_turn(turn, status: "completed")
+      flush_opens_and_closes()
+
+      assert Brain.open(binding) == {:error, {:not_admitted, :not_running}}
+      refute_received {:session, "open", _wire, _fields}
+    end
+
     test "a binding that proves the running turn writes", %{brain: brain, binding: binding} do
       assert :ok = Brain.write(brain, binding, post(binding))
       assert %{"t" => "post"} = sent()

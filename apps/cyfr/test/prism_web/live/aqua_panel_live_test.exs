@@ -913,6 +913,43 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a closed panel reads no steps, and opened again it reads them fresh on the steps tab",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Moon chart")
+    turn = work_turn!(me, work)
+    [wrote] = steps!(me, turn, [%{tool: "files", action: "write"}])
+
+    {panel, _html} = open_panel(desktop!(conn))
+    show!(panel, work.id)
+    panel |> element("#aqua-panel-tab-steps") |> render_click()
+    assert has_element?(panel, "#aqua-panel-step-#{wrote}")
+    panel |> element("#aqua-panel-close") |> render_click()
+    shown = :sys.get_state(panel.pid).socket.assigns.steps
+
+    # A step written and told while the panel is closed is not read: the
+    # broadcast reaches the panel before the render that follows it.
+    [edited] = steps!(me, turn, [%{tool: "files", action: "edit", seq: 2}])
+    actor = Sanctum.Context.actor(me)
+
+    :ok =
+      Cyfr.Bus.broadcast(actor, Cyfr.Bus.thread(actor, work.id), %Cyfr.Bus.ThreadEvent{
+        kind: :tool_activity,
+        athanor_id: me.athanor_id,
+        thread_id: work.id
+      })
+
+    _ = render(panel)
+    assert :sys.get_state(panel.pid).socket.assigns.steps == shown
+
+    panel |> element("#aqua-panel-button") |> render_click()
+    refute has_element?(panel, "#aqua-panel-steps")
+    panel |> element("#aqua-panel-tab-steps") |> render_click()
+    assert has_element?(panel, "#aqua-panel-step-#{wrote}")
+    assert has_element?(panel, "#aqua-panel-step-#{edited}")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the panel keeps one Aqua says needs the person listed as waiting on them, and one stopped or in error once it is read",
        %{conn: conn, me: me} do
     me = %{me | origin: :interactive}
@@ -1238,6 +1275,37 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
 
     wait_until(fn -> has_element?(panel, row_state(workspace), "Finished") end)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a workspace thread at work offers Stop while only a crew member works there, and not once it ends",
+       %{conn: conn, me: me} do
+    me = %{me | origin: :interactive}
+    actor = Sanctum.Context.actor(me)
+    workspace = workspace!(me, "Crew work")
+    {:ok, crew} = Threads.crew_thread(actor, workspace.id, "planner")
+
+    {:ok, %{turn: planner}} =
+      Arca.TurnStorage.accept_message(actor, crew.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: "plan it"},
+        turn: %{agent: "planner", requested_by: me.user_id, origin: :interactive}
+      })
+
+    # Aqua's own turn ends with its work reported while the planner's runs.
+    _post = finished!(me, workspace)
+
+    {panel, _html} = open_panel(desktop!(conn))
+    assert has_element?(panel, row_state(workspace), "Working")
+
+    pane = show!(panel, workspace.id)
+    assert has_element?(pane, ~s(button[phx-click="stop"]), "Stop")
+
+    {:ok, current} = Aqua.Tape.turn(me, planner.id)
+    {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
+
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Finished") end)
+    wait_until(fn -> not has_element?(pane, ~s(button[phx-click="stop"])) end)
 
     Cyfr.Test.Sandbox.end_views()
   end

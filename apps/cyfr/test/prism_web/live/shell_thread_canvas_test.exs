@@ -411,6 +411,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
   defp frames(view), do: assigns(view).frames
+  defp flash(view), do: Phoenix.Flash.get(assigns(view).flash, :error)
   defp shown(view), do: Frames.visible_canvas(frames(view))
   defp canvas(view, subject), do: Frames.get(frames(view), {:canvas, subject})
   defp app(view, subject, name), do: Frames.get(frames(view), {:app, subject, "t:local.#{name}"})
@@ -478,8 +479,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   # shell's own context.
   defp binding(view, %{credential_id: id}),
     do: TinctureAuth.frame_binding(assigns(view).context, id)
-
-  defp frame_credentials, do: Arca.Repo.all(Arca.Schemas.FrameCredential)
 
   defp credential(%{id: frame_id}),
     do: Arca.Repo.one(from(f in Arca.Schemas.FrameCredential, where: f.frame_id == ^frame_id))
@@ -984,6 +983,59 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == moon.id
       refute theirs.id in subjects(view)
     end
+
+    test "naming one the lookup refuses (no thread, archived, deleted, another athanor's) moves nothing: the person is told so, and the address follows the thread shown",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [open, gone] = workspaces!(athanor.id, ["Open", "Gone"], 1)
+      [shelved] = workspaces!(athanor.id, ["Shelved"], 10, archived: true)
+      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+      {:ok, _} = Aqua.Tape.delete_thread(person, gone.id)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      today = PrismWeb.DesktopLive.thread_path(route, "daily")
+      here = PrismWeb.DesktopLive.thread_path(route, open.id)
+
+      # A cold open of the address: today's canvas is shown, under its own
+      # address.
+      view = shell!(conn)
+      show!(view, "thread_none")
+      assert shown(view) == "daily"
+      assert flash(view) == "This workspace thread is not here."
+      assert_push_event(view, "navigate", %{to: ^today, replace: true})
+
+      # With a workspace thread shown, it stays, under its address.
+      show!(view, open.id)
+
+      for id <- [shelved.id, theirs.id, gone.id, "thread_none"] do
+        render_hook(view, "lv:clear-flash", %{"key" => "error"})
+        show!(view, id)
+
+        assert shown(view) == open.id
+        assert flash(view) == "This workspace thread is not here."
+        assert_push_event(view, "navigate", %{to: ^here, replace: true})
+      end
+
+      refute render(view) =~ "Theirs"
+    end
+
+    test "the one shown, deleted, leaves the shell: today's canvas is shown and the address follows it",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [open] = workspaces!(athanor.id, ["Open"], 1)
+
+      today =
+        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), "daily")
+
+      view = shell!(conn)
+      show!(view, open.id)
+      assert shown(view) == open.id
+
+      {:ok, _} = Aqua.Tape.delete_thread(person, open.id)
+
+      assert_push_event(view, "navigate", %{to: ^today, replace: true}, 5_000)
+      assert shown(view) == "daily"
+      refute open.id in subjects(view)
+    end
   end
 
   describe "Aqua's browser view" do
@@ -997,18 +1049,19 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       view = shell!(conn)
       refute has_element?(view, window)
       refute find_live_child(view, "shell-browser-" <> moon.id)
+      held_before = for frame <- Frames.list(frames(view)), do: frame.id
 
       show!(view, moon.id)
       assert has_element?(view, window)
       assert find_live_child(view, "shell-browser-" <> moon.id)
 
-      # Each credential minted is a frame's the shell holds: the browser
-      # view is no frame.
+      # Each credential on the thread is a frame's the move added to
+      # this shell: the browser view is no frame.
       held = for frame <- Frames.list(frames(view)), do: frame.id
       refute Enum.any?(Frames.list(frames(view)), &match?({:app, _, "browser"}, &1.key))
+      minted = for row <- credentials_of(moon.id), do: row.frame_id
 
-      assert Enum.sort(for row <- frame_credentials(), do: row.frame_id) ==
-               Enum.sort(held)
+      assert Enum.sort(minted) == Enum.sort(held -- held_before)
 
       moved = %{"x" => 700, "y" => 800, "w" => 3000, "h" => 4000}
       render_hook(view, "frame_move", %{"frame" => "browser", "geometry" => moved})

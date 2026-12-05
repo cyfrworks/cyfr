@@ -69,7 +69,10 @@ streams.
    shape: `runs.changes`, `schedules.changes`, `schedule_runs.changes`,
    `threads.changes` (the person's own list of threads, whose subject is
    theirs and supplied for them), `attention.changes` (what waits for the
-   person, likewise theirs), `activity.changes` (the crew's jobs beginning
+   person, likewise theirs), `cards.changes` (the cards of the thread the
+   canvas draws, with their params, jobs and files, its subject supplied
+   for it, read again whole after each change, which the page hears as a
+   `resync` and the fresh picture), `activity.changes` (the crew's jobs beginning
    and ending), `entries.changes` (the installed reagents and tinctures),
    `vault.changes` (the vault's entries by name and standing, never a
    value), `files.changes` (the person's recent files and the offers

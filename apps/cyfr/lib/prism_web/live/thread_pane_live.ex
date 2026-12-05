@@ -14,6 +14,11 @@ defmodule PrismWeb.ThreadPaneLive do
   reads and attachment writes use that context, independently of the
   host's.
 
+  The composer's Stop (`thread.stop`) stands while the pane's own turn
+  runs or waits and, on a workspace thread, while the thread is at work
+  as the person's list reads it (its state `open`, Working), so it stops
+  a crew member's work there too.
+
   The host names the thread at mount and turns the pane to another with
   `{:switch_thread, id | nil}` — the athanor's reads (the row, the
   roster, the members, the models) are made once, the thread's (its
@@ -65,8 +70,8 @@ defmodule PrismWeb.ThreadPaneLive do
   none of them: it asks its host to open the thread, `{:open_thread,
   id}`. Any thread it shows is deleted from its menu (`thread.delete`), a
   room with its crew threads, once the person says yes to what goes and
-  what stays, and the deletion is told to the host, `{:deleted, id}`; the
-  host leaves a thread the person's list announces removed.
+  what stays; the host leaves a thread the person's list announces
+  removed.
 
   The pane sits beside the shared thread the chat overlay shows, when it
   shows one (`PrismWeb.RoomFeed`, the session's `room_feed` and `room`):
@@ -107,8 +112,10 @@ defmodule PrismWeb.ThreadPaneLive do
   canvas's act draws nothing of its own, and its message to Aqua is drawn
   from the acts its payload lists, labelled with the canvas. The cards
   are read again when the thread opens, as a drawn row lands, as a turn
-  ends and after the person's own act (`reread_cards/1`). The host opens
-  the chat at a card with `{:open_card, id}`: that card of the thread
+  ends, after the person's own act and as a change of the thread's cards
+  is announced (`Cyfr.Bus.cards/2`), whoever made it, a new card standing
+  no earlier than the rows landed before it (`reread_cards/2`). The host
+  opens the chat at a card with `{:open_card, id}`: that card of the thread
   shown, of any day on a daily thread, is drawn above the composer.
 
   The pane reads a thread's newest posts only, `@window` of them, and has
@@ -320,6 +327,12 @@ defmodule PrismWeb.ThreadPaneLive do
   defp crew?(%{kind: "crew"}), do: true
   defp crew?(_thread), do: false
 
+  # A workspace thread at work, by the state the person's list reads as
+  # Working: its Stop stands while any of its work runs, a crew member's
+  # included, not only while this pane's own turn does.
+  defp working?(%{kind: "workspace", workspace_state: "open"}), do: true
+  defp working?(_thread), do: false
+
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
   # knew of the last: the tape, the cards, the draft and the turn's state
@@ -343,6 +356,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:works, %{})
       |> assign(:thread_cards, %{})
       |> assign(:card_items, %{})
+      |> assign(:cards_wait, false)
       |> assign(:card_from, 0)
       |> assign(:opened_card, nil)
       |> assign(:editing, nil)
@@ -350,7 +364,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     case {connected?(socket), thread} do
       {true, %{} = thread} ->
-        follow_thread(socket.assigns.context.instance, thread.id, thread.athanor_id)
+        follow_thread(socket.assigns.context.instance, thread)
         live = Aqua.thread_state(socket.assigns.context.instance, thread.id, thread.athanor_id)
 
         # Newest window only: unbounded, this read loaded every row of a
@@ -512,9 +526,10 @@ defmodule PrismWeb.ThreadPaneLive do
   # drawn again: a new one after the rows drawn, one gone taken away.
   # Called as a drawn row lands, as a turn ends and after the person's own
   # act; whatever announces a change of a card calls it too. Called for a
-  # row that lands, `upto` its seq, a new card or line written after that
-  # row waits for a later read, so the rows stand in the order of their
-  # seq whatever order the pane heard of them.
+  # row that lands, or for an announcement, `upto` the newest row landed
+  # here, a new card or line written after that row waits for the read of
+  # a later row's landing (`:cards_wait`), so the rows stand in the order
+  # of their seq whatever order the pane heard of them.
   defp reread_cards(socket, upto \\ nil) do
     before = socket.assigns.card_items
     socket = read_cards(socket)
@@ -525,7 +540,11 @@ defmodule PrismWeb.ThreadPaneLive do
           upto && item.seq > upto,
           do: id
 
-    socket = assign(socket, :card_items, Map.drop(socket.assigns.card_items, later))
+    socket =
+      socket
+      |> assign(:card_items, Map.drop(socket.assigns.card_items, later))
+      |> assign(:cards_wait, later != [])
+
     now = socket.assigns.card_items
 
     socket =
@@ -828,23 +847,30 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp seen(socket, _seq), do: socket
 
-  defp unsubscribe_thread(%{assigns: %{thread: %{id: id, athanor_id: athanor_id}}} = socket) do
-    unfollow_thread(socket.assigns.context.instance, id, athanor_id)
+  defp unsubscribe_thread(%{assigns: %{thread: %{id: _, athanor_id: _} = thread}} = socket) do
+    unfollow_thread(socket.assigns.context.instance, thread)
     socket
   end
 
   defp unsubscribe_thread(socket), do: socket
 
-  # A thread's broadcasts: the bus topic its athanor's actor names.
-  defp follow_thread(instance, thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(instance, athanor_id)
-    Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread_id))
+  # A thread's broadcasts, and the changes of its cards (a daily thread's
+  # are every daily thread's): the bus topics its athanor's actor names.
+  defp follow_thread(instance, thread) do
+    actor = Prima.Actor.in_athanor(instance, thread.athanor_id)
+    Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+    for topic <- cards_topic(actor, thread), do: Cyfr.Bus.subscribe(actor, topic)
   end
 
-  defp unfollow_thread(instance, thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(instance, athanor_id)
-    Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread_id))
+  defp unfollow_thread(instance, thread) do
+    actor = Prima.Actor.in_athanor(instance, thread.athanor_id)
+    Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+    for topic <- cards_topic(actor, thread), do: Cyfr.Bus.unsubscribe(actor, topic)
   end
+
+  defp cards_topic(actor, %{kind: "daily"}), do: [Cyfr.Bus.cards(actor, "daily")]
+  defp cards_topic(actor, %{kind: "workspace", id: id}), do: [Cyfr.Bus.cards(actor, id)]
+  defp cards_topic(_actor, _thread), do: []
 
   defp reset_live(socket) do
     socket
@@ -1099,8 +1125,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # question. The tool refuses a thread whose turn still runs, so work the
   # pane sees running is the person's stop first (`thread.stop`). The
   # removal reaches every screen as the person's list announces it, and
-  # each host leaves the thread there, this one included; this host is
-  # also told that the deletion was its person's own here.
+  # each host leaves the thread there, this one included.
   def handle_event("delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
     stopped =
       if socket.assigns.running,
@@ -1109,7 +1134,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
     with {:ok, _} <- stopped,
          {:ok, _} <- PrismWeb.Ops.call_tool(socket, "thread/delete", %{"thread" => id}) do
-      tell_host(socket, {:deleted, id})
       {:noreply, socket}
     else
       {:error, reason} ->
@@ -1257,14 +1281,22 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
-  # The thread shown, archived or taken out of the archive by new work as
-  # the person's list announces it: read again.
+  # The thread shown as the person's list announces it, read again: a
+  # workspace thread's state on every announcement, a daily thread when
+  # archived or taken out of the archive by new work. A Stop asked while
+  # the thread worked is done asking once the thread works no more.
   def handle_info(
         %ThreadListed{kind: kind, id: id, archived: archived},
         %{assigns: %{thread: %{id: id, archived_at: at} = thread}} = socket
       )
-      when kind in [:daily, :workspace] and archived != not is_nil(at) do
-    socket = assign(socket, :thread, thread_of(socket.assigns.context, id) || thread)
+      when kind == :workspace or (kind == :daily and archived != not is_nil(at)) do
+    thread = thread_of(socket.assigns.context, id) || thread
+
+    socket =
+      socket
+      |> assign(:thread, thread)
+      |> update(:cancel_requested, &(&1 and (socket.assigns.running or working?(thread))))
+
     if kind == :workspace, do: {:noreply, reread_works(socket, [id])}, else: {:noreply, socket}
   end
 
@@ -1355,6 +1387,14 @@ defmodule PrismWeb.ThreadPaneLive do
      |> push_event("aqua:composer", %{pane: pane_id(socket), value: input})}
   end
 
+  # A card of the thread, a job or a file on one, moved: the cards read
+  # again, whoever wrote it (Aqua, the person elsewhere, a canvas), up to
+  # the newest row landed here. A write is announced at its commit and
+  # its row told after, so a card already drawn reads the new way at once
+  # and one new waits for the landing of its row or a later one.
+  def handle_info(%Cyfr.Bus.Cards{}, socket),
+    do: {:noreply, reread_cards(socket, socket.assigns.seen || 0)}
+
   # The chat overlay opened another shared thread, or none: the thread this
   # pane reads changed.
   def handle_info(%Cyfr.Bus.RoomInView{room: room}, socket),
@@ -1421,9 +1461,11 @@ defmodule PrismWeb.ThreadPaneLive do
     {row, socket} = hold_choice(socket, row)
 
     # The cards are read again up to a post that lands before it is drawn,
-    # so a card its turn wrote before it stands above it.
+    # so a card its turn wrote before it stands above it, and up to any row
+    # that lands while a card waits: a card's own rows are told by no
+    # event of their own, and its turn's next row follows them.
     socket
-    |> then(&if(drawn?(row), do: reread_cards(&1, row.seq), else: &1))
+    |> then(&if(drawn?(row) or &1.assigns.cards_wait, do: reread_cards(&1, row.seq), else: &1))
     |> hold_card(row)
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
     |> assign(:partials, Aqua.stream_landed(socket.assigns.partials, row))
@@ -2862,7 +2904,10 @@ defmodule PrismWeb.ThreadPaneLive do
           >
             Send
           </button>
-          <.stop_button :if={@running or @paused} cancel_requested={@cancel_requested} />
+          <.stop_button
+            :if={@running or @paused or working?(@thread)}
+            cancel_requested={@cancel_requested}
+          />
         </div>
       </form>
     </section>

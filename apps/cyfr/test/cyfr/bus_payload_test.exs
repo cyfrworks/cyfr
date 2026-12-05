@@ -19,6 +19,7 @@ defmodule Cyfr.BusPayloadTest do
     Attention,
     Build,
     CallerInvalidated,
+    Cards,
     Entries,
     CrewActivity,
     Execution,
@@ -155,6 +156,7 @@ defmodule Cyfr.BusPayloadTest do
         since: ~U[2026-11-09 09:00:00Z],
         destination: %{kind: "page", page: "runs"}
       ),
+      Cards.new(@actor, :reset, id: "daily", revision: 1, at: ~U[2026-11-09 09:00:00Z]),
       FileListed.new(@actor, :file,
         id: "data/reports/q3.csv",
         name: "q3.csv",
@@ -328,6 +330,8 @@ defmodule Cyfr.BusPayloadTest do
             fn -> Execution.new(@actor, :exploded) end,
             fn -> Webhooks.new(@actor, :deleted) end,
             fn -> Notify.new(@actor, :not_a_kind) end,
+            fn -> Cards.new(@actor, :card, id: "daily") end,
+            fn -> Cards.new(@actor, :reset, []) end,
             fn -> Notify.platform(:not_a_kind) end,
             fn -> Session.new(:minted) end,
             fn -> ThreadEvent.new(@actor, "t", :message_updated, %{}) end,
@@ -478,6 +482,7 @@ defmodule Cyfr.BusPayloadTest do
             :layouts -> Bus.layouts(other, "usr_1")
             :prompts -> Bus.prompts(other, "usr_1")
             :attention -> Bus.attention(other, "usr_1")
+            :cards -> Bus.cards(other, "thr")
             :threads -> Bus.threads(other, "usr_1")
             :programs -> Bus.programs(other, "usr_1")
             _ -> apply(Bus, key, [other])

@@ -46,6 +46,7 @@ defmodule Cyfr.TelemetryBridgeTest do
   # Read against a person's own athanor (their own tests below), so no case.
   @thread_archived [:cyfr, :arca, :thread, :archived]
   @thread_named [:cyfr, :arca, :thread, :named]
+  @card_changed [:cyfr, :arca, :card, :changed]
   @user "user_bridge"
   # A confirmation as the stream names it, and the secret its asker alone holds.
   @ref "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4"
@@ -306,7 +307,7 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "every roster event has its message here, and nothing else does" do
-      events = [@thread_archived, @thread_named | Enum.map(cases(), &elem(&1, 0))]
+      events = [@thread_archived, @thread_named, @card_changed | Enum.map(cases(), &elem(&1, 0))]
       assert Enum.sort(events) == Catalog.consumed_by(:bridge)
     end
   end
@@ -437,6 +438,37 @@ defmodule Cyfr.TelemetryBridgeTest do
       })
 
       refute_received %Cyfr.Bus.ThreadListed{id: "thread_gone"}
+    end
+
+    # A thread's cards moved: a reset on its own binding and on the daily
+    # binding, read from nothing, so a thread gone by then is told too.
+    test "a thread's cards moved reach its binding and the daily binding as a reset" do
+      actor = actor()
+      :ok = Bus.subscribe(actor, Bus.cards(actor, "thread_moved"))
+      :ok = Bus.subscribe(actor, Bus.cards(actor, "daily"))
+
+      :telemetry.execute(@card_changed, %{count: 1}, %{
+        instance: instance(),
+        athanor_id: actor.athanor_id,
+        thread_id: "thread_moved"
+      })
+
+      assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "thread_moved", instance: instance}, 1_000
+      assert Prima.Instance.same?(instance, instance())
+      assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 1_000
+      refute_received %Cyfr.Bus.Cards{}
+
+      # A naming and an archive reach the thread's list alone: the writes
+      # of the thread's row note its cards where they are written.
+      for event <- [@thread_named, @thread_archived] do
+        :telemetry.execute(event, %{count: 1}, %{
+          instance: instance(),
+          athanor_id: actor.athanor_id,
+          thread_id: "thread_moved"
+        })
+      end
+
+      refute_received %Cyfr.Bus.Cards{}
     end
 
     test "a root's completion and failure reach the notify topic; a child's do not" do

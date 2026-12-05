@@ -1053,7 +1053,8 @@ defmodule Compendium.CanvasTest do
       assert streams == Enum.sort_by(shaped, & &1.name)
 
       # A canvas reads exactly its crew's activity, what waits for its
-      # person, by their own id, the athanor's entries, a feed's results,
+      # person, by their own id, the cards of the thread its frame draws,
+      # the athanor's entries, a feed's results,
       # by the feed's name, the athanor's recent files and waiting offers,
       # its runs, its schedules and its schedules' runs, how its CYFR
       # stands, its person's own list of threads, by their own id, and the
@@ -1070,6 +1071,13 @@ defmodule Compendium.CanvasTest do
                  name: "attention.changes",
                  subject: ~S"\Ausr_[A-Za-z0-9_-]{1,128}\z",
                  shape: %{"type" => "object", "fields" => attention_fields},
+                 filter: nil,
+                 refresh: true
+               },
+               %{
+                 name: "cards.changes",
+                 subject: ~S"\A[A-Za-z0-9_-]{1,128}\z",
+                 shape: %{"type" => "object", "fields" => card_fields},
                  filter: nil,
                  refresh: true
                },
@@ -1162,6 +1170,9 @@ defmodule Compendium.CanvasTest do
 
       assert Enum.sort(Map.keys(feed_fields)) ==
                ~w(actions at binding feed label result revision)
+
+      assert Enum.sort(Map.keys(card_fields)) ==
+               ~w(after answer asked_at asks at at_work card card_key card_kind choices closed_at closed_more delivered_at done ended_at files_more id inside jobs_more kind made_at mark media_type member name of open_more order params post press question revision size stands status stored_name text threads_more title waits)
 
       assert Enum.sort(Map.keys(attention_fields)) ==
                ~w(at destination id kind label outcome revision since)

@@ -73,6 +73,7 @@ defmodule Cyfr.Bus do
     BoundedDispatcher,
     Build,
     CallerInvalidated,
+    Cards,
     Attention,
     Entries,
     CrewActivity,
@@ -392,7 +393,14 @@ defmodule Cyfr.Bus do
       match: {:prefix, "thread:"},
       template: "tenant:<athanor_id>:thread:<thread_id>",
       producers: ["Aqua.Tape"],
-      consumers: ["Aqua.Runner", "PrismWeb.ThreadPaneLive"],
+      # The panel reads a workspace thread's steps on it, and the shell's
+      # browser view the thread's browser.
+      consumers: [
+        "Aqua.Runner",
+        "PrismWeb.ThreadPaneLive",
+        "PrismWeb.AquaPanelLive",
+        "PrismWeb.ShellLive.BrowserLive"
+      ],
       reason: "one thread's committed rows and its runner's live state"
     },
     %{
@@ -422,6 +430,19 @@ defmodule Cyfr.Bus do
       reason:
         "what waits for one person, on that person's own topic, so no other person learns " <>
           "of it: a reference to a record its owner keeps, never a second record"
+    },
+    %{
+      key: :cards,
+      scope: :tenant,
+      struct: Cards,
+      match: {:prefix, "bus:cards:"},
+      template: "tenant:<athanor_id>:bus:cards:<thread>",
+      producers: ["Cyfr.TelemetryBridge"],
+      consumers: ["stream:cards.changes", "PrismWeb.ThreadPaneLive"],
+      reason:
+        "one thread's cards moved, on that thread's own topic (a workspace thread's id, or " <>
+          "daily for every daily thread), so a frame bound to one thread hears no other " <>
+          "thread's cards; the chat pane of that thread reads its cards again"
     },
     %{
       key: :threads,
@@ -911,6 +932,15 @@ defmodule Cyfr.Bus do
   @spec attention(Actor.t(), String.t()) :: String.t()
   def attention(actor, user_id) when is_binary(user_id) and user_id != "",
     do: prefix(actor) <> "bus:attention:" <> user_id
+
+  @doc """
+  One thread's cards (`Cyfr.Bus.Cards`): `thread` is a workspace thread's
+  id, or `daily` for the cards of every daily thread, and only what is
+  bound to that thread hears it.
+  """
+  @spec cards(Actor.t(), String.t()) :: String.t()
+  def cards(actor, thread) when is_binary(thread) and thread != "",
+    do: prefix(actor) <> "bus:cards:" <> thread
 
   @doc """
   One person's list of threads (`Cyfr.Bus.ThreadListed`): `user_id` is

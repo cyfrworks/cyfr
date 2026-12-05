@@ -29,7 +29,32 @@ export interface Sdk {
   // `prefs` is the person's preferences document for this canvas, null
   // until the canvas's open arrives.
   readonly canvas: { prefs: { document: unknown; revision: number } } | null;
+  // The thread this canvas draws, null until the canvas's open arrives.
+  readonly thread: Thread | null;
+  // Acts on cards of that thread, written together or not at all.
+  card(acts: Act[]): Promise<Sent>;
+  // A file of a card, by its item's id: CYFR's large view or a download.
+  show(file: string): void;
   ready(): void;
+}
+
+// The thread a canvas is bound to: the daily thread (`id` `daily`) or a
+// workspace thread.
+export interface Thread {
+  kind: "daily" | "workspace";
+  id: string;
+  title: string;
+}
+
+// One act on one card the canvas sends: this canvas declares the answer
+// and the dismissal alone.
+export type Act = { card: string; act: "answer"; press: string } | { card: string; act: "dismiss" };
+
+// A send's answer: `at` is the index of the act refused.
+export interface Sent {
+  outcome: "accepted" | "refused" | "cancelled";
+  reason?: string;
+  at?: number;
 }
 
 // An event of a stream: a change carries its `revision` and `at`; a
@@ -126,6 +151,11 @@ export interface State {
   // How the person's CYFR stands (`system.changes`, one whole status), or
   // null before it is read and once it is no longer granted.
   system: Item | null;
+  // The thread this canvas draws, as the SDK tells it.
+  thread: Thread | null;
+  // The picture of `cards.changes`: its cards, jobs, files and threads,
+  // by their ids.
+  cards: Map<string, Item>;
 }
 
 // A stream's state besides live (the delivery contract, `canvas.catalog`):
@@ -136,13 +166,19 @@ export interface Delivery {
   at: string | null;
 }
 
-export const STREAMS = ["runs.changes", "schedules.changes", "schedule_runs.changes", "system.changes"];
+export const CARDS = "cards.changes";
+export const STREAMS = ["runs.changes", "schedules.changes", "schedule_runs.changes", "system.changes", CARDS];
 // The field that names an item of each stream; the status names none.
 const KEYS: Record<string, string> = {
   "runs.changes": "execution_id",
   "schedules.changes": "schedule_id",
   "schedule_runs.changes": "occurrence_id",
+  [CARDS]: "id",
 };
+// The kinds of item a picture of the cards holds. When the thread's cards
+// move, the page hears a `resync` and a fresh picture, never an item of the
+// move.
+export const CARD_ITEMS = ["card", "job", "file", "thread"];
 // The sections, each a widget of the preferences document.
 export const WIDGETS = ["attention", "runs", "tinctures", "schedules"];
 // The controls the manifest declares, each picking a schedule's id.
@@ -176,6 +212,8 @@ export const EMPTY: State = {
   posture: null,
   prefs: {},
   system: null,
+  thread: null,
+  cards: new Map(),
 };
 
 // Opens the canvas's streams and hands `onChange` each new state. Calls
@@ -183,7 +221,7 @@ export const EMPTY: State = {
 // refused, or unanswered and to be tried again. Answers the function that
 // stops it all.
 export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
-  let state = canvas(EMPTY, sdk.canvas);
+  let state = bound(canvas(EMPTY, sdk.canvas), sdk.thread);
   let stopped = false;
   const change = (next: State) => {
     if (stopped) return;
@@ -195,7 +233,7 @@ export function start(sdk: Sdk, onChange: (state: State) => void): () => void {
     sdk.on("installed", (list) => change(installed(state, list))),
     sdk.on("covered", (rects) => change(covered(state, rects))),
     sdk.on("posture", (posture) => change(postured(state, posture))),
-    sdk.on("canvas", (value) => change(canvas(state, value))),
+    sdk.on("canvas", (value) => change(bound(canvas(state, value), sdk.thread))),
   ];
 
   const followers = STREAMS.map((name) =>
@@ -341,7 +379,7 @@ export const STEPS: Step[] = [
     page: "canvases",
     field: "hide_canvases",
     title: "Choose a canvas",
-    text: "Pick the canvas you want to see here.",
+    text: "Pick the canvas your threads are drawn on, on Aqua's page, or ask Aqua to change it.",
   },
 ];
 
@@ -409,11 +447,19 @@ export function canvas(state: State, value: unknown): State {
   return prefs && isItem(prefs.document) ? { ...state, prefs: prefs.document } : state;
 }
 
+// The thread the canvas draws, as the SDK holds it from the canvas's open.
+export function bound(state: State, thread: unknown): State {
+  if (!isItem(thread) || typeof thread.id !== "string") return state;
+  if (thread.kind !== "daily" && thread.kind !== "workspace") return state;
+  return { ...state, thread: { kind: thread.kind, id: thread.id, title: text(thread.title) } };
+}
+
 // One change of `stream`, whole, at `revision`: kept only above the
 // revision its item last had, an equal one being the same change heard
 // again; a removal takes the item away and keeps its revision. A change
 // that names no item is a notice, shown and never compared.
 export function fold(state: State, stream: string, item: Item, revision: number | null = null): State {
+  if (stream === CARDS && !CARD_ITEMS.includes(text(item.kind))) return state;
   const key = keyOf(stream, item);
   let next = state;
   if (key !== null) {
@@ -436,6 +482,8 @@ export function fold(state: State, stream: string, item: Item, revision: number 
       return { ...next, scheduleRuns: keepScheduleRun(next.scheduleRuns, item) };
     case "system.changes":
       return { ...next, system: item };
+    case CARDS:
+      return key === null ? next : { ...next, cards: new Map(next.cards).set(key, item) };
     default:
       return next;
   }
@@ -469,6 +517,8 @@ export function snapshotted(state: State, stream: string): State {
       return { ...next, schedules: new Map([...next.schedules].filter(([id]) => keep.has(id))) };
     case "schedule_runs.changes":
       return { ...next, scheduleRuns: next.scheduleRuns.filter(kept) };
+    case CARDS:
+      return { ...next, cards: new Map([...next.cards].filter(([id]) => keep.has(id))) };
     default:
       return next;
   }
@@ -484,6 +534,7 @@ export function delivered(state: State, stream: string, kind: Delivery["state"],
   if (stream === "schedules.changes") return { ...cleared, schedules: new Map() };
   if (stream === "schedule_runs.changes") return { ...cleared, scheduleRuns: [] };
   if (stream === "system.changes") return { ...cleared, system: null };
+  if (stream === CARDS) return { ...cleared, cards: new Map() };
   return cleared;
 }
 
@@ -520,6 +571,238 @@ export function refused(state: State, stream: string, error: unknown): State {
   const message = error instanceof Error ? error.message : "";
   const sentence = message || "This stream could not be opened.";
   return { ...state, refusals: { ...state.refusals, [stream]: sentence } };
+}
+
+// The thread's cards, as Canvas.tsx draws them.
+
+// The kinds of card drawn by a look of their own; any other is drawn plain.
+export const KINDS = ["task", "question", "note", "group"];
+
+// A card as the canvas draws it, from its item and the jobs and files
+// that name it. Its `params` are not read: this canvas declares no layout
+// for them, so it draws every card by its standard fields.
+export interface CardView {
+  id: string;
+  title: string;
+  text: string;
+  // One of KINDS, or "" for a kind drawn plain.
+  kind: string;
+  // How it stands, in the canvas's words: "Needs you" while it waits.
+  mark: string;
+  waits: boolean;
+  closed: boolean;
+  // Its choices: each with the value a press answers it with, while it
+  // waits and asks for one choice; and whether the answer picked it.
+  choices: { label: string; press: string | null; picked: boolean }[];
+  // The words of its answer, when the answer has any.
+  words: string;
+  // Whether it is answered in the chat: it waits and asks for several
+  // choices or for words, which the chat takes.
+  inChat: boolean;
+  // "1 of 3 done", for a card with cards inside it.
+  count: string | null;
+  jobs: JobView[];
+  jobsMore: number;
+  files: { id: string; name: string }[];
+  filesMore: number;
+  // The cards inside it, in its order.
+  inside: CardView[];
+}
+
+export interface JobView {
+  id: string;
+  member: string;
+  title: string;
+  status: string;
+}
+
+// A workspace thread as the daily thread's canvas sums it up.
+export interface Summary {
+  id: string;
+  title: string;
+  status: string;
+  waits: boolean;
+  // "1 of 2 done", for a thread with tasks.
+  count: string | null;
+  atWork: string[];
+}
+
+export interface Board {
+  // The bound thread's own title and how it stands, from its own item.
+  title: string;
+  status: string;
+  count: string | null;
+  atWork: string[];
+  // The cards no other card holds: open ones, those that wait first, then
+  // closed ones; each in the stream's order.
+  open: CardView[];
+  closed: CardView[];
+  // The jobs that name no card the picture holds.
+  jobs: JobView[];
+  // On the daily thread, each workspace thread, those that need the
+  // person first, as the stream sends them.
+  threads: Summary[];
+  // The thread's open cards, as the stream counts them: each card once,
+  // a group and each card inside it alike, those sent and `open_more`.
+  openCount: number;
+  // How many the stream did not send: open cards, closed ones, jobs that
+  // name no card and workspace threads.
+  openMore: number;
+  closedMore: number;
+  jobsMore: number;
+  threadsMore: number;
+}
+
+// How a card stands, and a thread, in the canvas's words.
+const STANDS: Record<string, string> = { open: "Open", done: "Done", dropped: "Dropped" };
+const THREAD_STATUS: Record<string, string> = {
+  open: "Open",
+  needs_you: "Needs you",
+  done: "Done",
+  stopped: "Stopped",
+  error: "Error",
+};
+
+// What the canvas draws of the picture it holds of its thread's cards.
+export function board(state: State): Board {
+  const items = [...state.cards.values()];
+  // The bound thread's own item, which carries the picture's counts.
+  const own: Item = (state.thread && state.cards.get(state.thread.id)) || {};
+  const cards = items.filter((item) => item.kind === "card").sort(byOrder);
+  const ids = new Set(cards.map((card) => text(card.id)));
+  const jobs = items.filter((item) => item.kind === "job");
+  const files = items.filter((item) => item.kind === "file");
+
+  const view = (card: Item): CardView => {
+    const id = text(card.id);
+    const waits = card.waits === true;
+    const answer = isItem(card.answer) ? card.answer : {};
+    const picked = Array.isArray(answer.picked) ? answer.picked.map(text) : [];
+    const press = Array.isArray(card.press) ? card.press : [];
+    const labels = Array.isArray(card.choices) ? card.choices.map(text) : [];
+    const pressable = waits && card.asks === "one";
+    return {
+      id,
+      title: text(card.title),
+      text: text(card.text),
+      kind: KINDS.includes(text(card.card_kind)) ? text(card.card_kind) : "",
+      mark: waits ? "Needs you" : STANDS[text(card.stands)] ?? "",
+      waits,
+      closed: card.stands === "done" || card.stands === "dropped",
+      choices: labels.map((label, index) => ({
+        label,
+        press: pressable && typeof press[index] === "string" && press[index] !== "" ? (press[index] as string) : null,
+        picked: picked.includes(label),
+      })),
+      words: text(answer.words),
+      inChat: waits && card.asks !== "one",
+      count: tally(card.done, card.of),
+      jobs: jobs.filter((job) => job.card === id).sort(byAsked).map(jobView),
+      jobsMore: number(card.jobs_more),
+      files: files.filter((file) => file.card === id).map((file) => ({ id: text(file.id), name: text(file.name) })),
+      filesMore: number(card.files_more),
+      inside: cards.filter((inner) => inner.inside === id).map(view),
+    };
+  };
+
+  const top = cards.filter((card) => !(typeof card.inside === "string" && ids.has(card.inside))).map(view);
+  return {
+    title: text(own.title) || state.thread?.title || "",
+    status: THREAD_STATUS[text(own.status)] ?? "",
+    count: tally(own.done, own.of),
+    atWork: Array.isArray(own.at_work) ? own.at_work.map(text).filter(Boolean) : [],
+    open: [...top.filter((card) => !card.closed && card.waits), ...top.filter((card) => !card.closed && !card.waits)],
+    closed: top.filter((card) => card.closed),
+    jobs: jobs.filter((job) => !(typeof job.card === "string" && ids.has(job.card))).sort(byAsked).map(jobView),
+    threads: items
+      .filter((item) => item.kind === "thread" && item.id !== state.thread?.id)
+      .map((item) => ({
+        id: text(item.id),
+        title: text(item.title),
+        status: THREAD_STATUS[text(item.status)] ?? "",
+        waits: item.status === "needs_you",
+        count: tally(item.done, item.of),
+        atWork: Array.isArray(item.at_work) ? item.at_work.map(text).filter(Boolean) : [],
+      }))
+      .sort((a, b) => Number(b.waits) - Number(a.waits)),
+    openCount: cards.filter((card) => card.stands === "open").length + number(own.open_more),
+    openMore: number(own.open_more),
+    closedMore: number(own.closed_more),
+    jobsMore: number(own.jobs_more),
+    threadsMore: number(own.threads_more),
+  };
+}
+
+function jobView(job: Item): JobView {
+  return { id: text(job.id), member: text(job.member), title: text(job.title), status: text(job.status) };
+}
+
+// Who is at work in a thread, by name: "Ada, Lin at work"; "" for no one.
+export function atWork(names: string[]): string {
+  return names.length > 0 ? `${names.join(", ")} at work` : "";
+}
+
+// "1 of 3 done", or null with nothing to count.
+function tally(done: unknown, of: unknown): string | null {
+  const total = number(of);
+  return total > 0 ? `${number(done)} of ${total} done` : null;
+}
+
+function number(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+// By the stream's `order`, a card's rank by when it was made.
+function byOrder(a: Item, b: Item): number {
+  const rank = (card: Item) => (typeof card.order === "number" ? card.order : Number.MAX_SAFE_INTEGER);
+  return rank(a) - rank(b) || text(a.id).localeCompare(text(b.id));
+}
+
+// The newest job first.
+function byAsked(a: Item, b: Item): number {
+  return text(b.asked_at).localeCompare(text(a.asked_at));
+}
+
+// What a card's press says where the person pressed, by the send's answer:
+// nothing once the act stands, since the stream's next picture shows it.
+const CARD_REFUSED = new Map([
+  ["invalid_argument", "This card has changed"],
+  ["not_found", "This card is gone"],
+  ["uncertain", "No answer came: the card shows what stands"],
+]);
+
+async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {
+  const answer = await sdk.card([act]);
+  if (answer.outcome === "accepted") return null;
+  if (answer.outcome === "cancelled") return "Nothing was sent";
+  return CARD_REFUSED.get(text(answer.reason)) ?? "Not sent";
+}
+
+// Answers a card with one of its choices, for the person's press: one
+// press, one act.
+export function answerCard(sdk: Sdk, card: CardView, press: string): Promise<string | null> {
+  return sendCard(sdk, { card: card.id, act: "answer", press });
+}
+
+// Dismisses a card, for the person's press on Dismiss.
+export function dismissCard(sdk: Sdk, card: CardView): Promise<string | null> {
+  return sendCard(sdk, { card: card.id, act: "dismiss" });
+}
+
+// Opens the chat at a card, for the person's press on Edit or on a card
+// the chat answers: the person changes its words, or answers it, there.
+export function openChat(sdk: Sdk, card: CardView): void {
+  sdk.settings("aqua", card.id);
+}
+
+// Shows a workspace thread, for the person's press on its summary.
+export function showThread(sdk: Sdk, thread: Summary): void {
+  sdk.settings("aqua", thread.id);
+}
+
+// Opens a card's file, for the person's press on its name.
+export function showFile(sdk: Sdk, file: { id: string }): void {
+  sdk.show(file.id);
 }
 
 // What Canvas.tsx draws.
