@@ -130,7 +130,7 @@ defmodule Opus.Programs.DiskRemovalTest do
         home: "kept",
         config_json:
           Jason.encode!(%{
-            "command" => "cyfr-claude-code npx -y @anthropic-ai/claude-code",
+            "command" => "cyfr-claude-code claude",
             "env" => %{}
           })
       })

@@ -197,7 +197,7 @@ defmodule Aqua.ModelsTest do
     ctx = Sanctum.TestContext.local()
     actor = Context.actor(ctx)
     name = "known-#{System.unique_integer([:positive])}"
-    nothing = %{account: nil, listing: nil}
+    nothing = %{account: nil, listing: nil, version: nil}
     agent = %{"program" => name}
     assert Aqua.known_program(ctx, agent) == nothing
 
@@ -214,13 +214,14 @@ defmodule Aqua.ModelsTest do
 
     assert Aqua.known_program(ctx, agent) == nothing
 
-    listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: []}
+    listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: nil}
+    known = %{account: :signed_out, listing: listing, version: "2.1.337"}
 
-    for {what, value} <- [account: :signed_out, listing: listing] do
+    for {what, value} <- known do
       :ok = Arca.Cache.put(Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, what), value)
     end
 
-    assert Aqua.known_program(ctx, agent) == %{account: :signed_out, listing: listing}
+    assert Aqua.known_program(ctx, agent) == known
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 
     {:ok, _raised} = Arca.McpServerStorage.bump_epoch(actor, row.id)

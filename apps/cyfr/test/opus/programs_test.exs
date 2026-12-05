@@ -2884,6 +2884,38 @@ defmodule Opus.ProgramsTest do
                Arca.ThreadStorage.get(actor, other.id)
     end
 
+    # What is known of a program went with its folder: a reset the box
+    # acknowledged forgets it at every epoch of the row, and a reset the
+    # box refused forgets nothing.
+    test "a reset forgets what is known of the row's program, at every epoch",
+         %{ctx: ctx, fake: fake, row: row} do
+      actor = Sanctum.Context.actor(ctx)
+      listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: "opus"}
+      known = %{account: :signed_in, listing: listing, version: "2.1.337"}
+      places = [{row.id, row.epoch}, {row.id, row.epoch + 1}, {"mcp_another", row.epoch}]
+
+      keys =
+        for {row_id, epoch} <- places,
+            {what, _value} <- known,
+            do: Arca.Cache.Keys.brain_known(actor, row_id, epoch, what)
+
+      on_exit(fn -> Enum.each(keys, &Arca.Cache.invalidate/1) end)
+
+      for {row_id, epoch} <- places, {what, value} <- known do
+        :ok = Arca.Cache.put(Arca.Cache.Keys.brain_known(actor, row_id, epoch, what), value)
+      end
+
+      Scripted.refuse_once(fake, "home", "unavailable")
+      assert {:error, _refused} = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
+      assert Opus.Brain.known(ctx, row.id, row.epoch) == known
+
+      assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
+      nothing = %{account: nil, listing: nil, version: nil}
+      assert Opus.Brain.known(ctx, row.id, row.epoch) == nothing
+      assert Opus.Brain.known(ctx, row.id, row.epoch + 1) == nothing
+      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == known
+    end
+
     test "a retire that does not land is sent again on every tick until it does",
          %{ctx: ctx, fake: fake, controller: controller} do
       Scripted.refuse_once(fake, "home", "unavailable")

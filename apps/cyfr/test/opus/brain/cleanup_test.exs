@@ -52,7 +52,7 @@ defmodule Opus.Brain.CleanupTest do
   defp brain_row!(
          actor,
          name,
-         command \\ "cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323"
+         command \\ "cyfr-claude-code claude"
        ) do
     {:ok, row} =
       Arca.McpServerStorage.insert(actor, %{

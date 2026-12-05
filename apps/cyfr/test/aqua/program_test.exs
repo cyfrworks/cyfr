@@ -2281,6 +2281,40 @@ defmodule Aqua.ProgramTest do
              ]
     end
 
+    test "the program's own tool reads as the kind its driver read it as, and other as a " <>
+           "tool's use",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      watch!(ctx, thread)
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      assert [activity!(), activity!()] == [[start_entry(:running)], [start_entry(:done)]]
+
+      sentences = %{
+        "read" => "Read a file",
+        "edit" => "Changed a file",
+        "run" => "Ran a command",
+        "search" => "Searched",
+        "fetch" => "Read from the web",
+        "other" => "Used a tool"
+      }
+
+      shown =
+        for kind <- Opus.Brain.Wire.kinds() do
+          say(fake, row, own(turn, "tool_" <> kind, "start", nil, kind))
+          %{tool: "tool_" <> ^kind, sentence: sentence} = List.last(activity!())
+          {kind, sentence}
+        end
+
+      assert Map.new(shown) == sentences
+      say(fake, row, idle(turn, [input.id]))
+      _settled = activity!()
+      assert :completed = Task.await(loop, 30_000)
+    end
+
     test "an own tool is shown while a CYFR call the program asked for still runs",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       watch!(ctx, thread)
@@ -9324,7 +9358,7 @@ defmodule Aqua.ProgramTest do
   defp brain_row!(
          ctx,
          name \\ "claude-code",
-         command \\ "cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323"
+         command \\ "cyfr-claude-code claude"
        ) do
     {:ok, row} =
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
@@ -10216,9 +10250,8 @@ defmodule Aqua.ProgramTest do
       asks: [
         {"program", "list", true, "closed", "ok", nil,
          {:outside, "program",
-          ~s({\n  "programs": [\n    {\n      "command": "cyfr-claude-code npx -y ) <>
-            ~s(@anthropic-ai/claude-code@2.1.323",\n      "id": "mcp_*",\n      ) <>
-            ~s("name": "claude-code",\n      "epoch": 1\n    }\n  ]\n})}},
+          ~s({\n  "programs": [\n    {\n      "command": "cyfr-claude-code claude",\n      ) <>
+            ~s("id": "mcp_*",\n      "name": "claude-code",\n      "epoch": 1\n    }\n  ]\n})}},
         {"vault", "list", false, "closed", "denied",
          "vault is not one of the tools this work has",
          "vault is not one of the tools this work has"}
@@ -10868,9 +10901,17 @@ defmodule Aqua.ProgramTest do
   end
 
   # An own event of `turn`'s work, of `work` when one is named, or of none
-  # (`:none`), its call one run of that tool.
-  defp own(turn, name, phase, work \\ nil) do
-    %{"t" => "own", "gen" => 0, "call" => "call_" <> name, "name" => name, "phase" => phase}
+  # (`:none`), its call one run of that tool, of `kind` (`other` unless
+  # named).
+  defp own(turn, name, phase, work \\ nil, kind \\ "other") do
+    %{
+      "t" => "own",
+      "gen" => 0,
+      "call" => "call_" <> name,
+      "name" => name,
+      "kind" => kind,
+      "phase" => phase
+    }
     |> then(&if(work == :none, do: &1, else: Map.put(&1, "work", work || turn.id)))
   end
 

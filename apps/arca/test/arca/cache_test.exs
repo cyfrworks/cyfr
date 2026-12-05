@@ -197,7 +197,8 @@ defmodule Arca.CacheTest do
         Keys.match_activation(actor),
         Keys.match_live_shape(actor),
         Keys.match_entry_meta(actor),
-        Keys.match_scope_usage(actor)
+        Keys.match_scope_usage(actor),
+        Keys.match_brain_known(actor, "row_same")
       ]
     end
 
@@ -215,7 +216,7 @@ defmodule Arca.CacheTest do
       assert Enum.map(every_key(a), &Cache.get/1) == Enum.map(every_key(a), &{:ok, {:a, &1}})
 
       # And A's rows are found by A's patterns.
-      assert length(Enum.flat_map(every_match(a), &Cache.match/1)) == 5
+      assert length(Enum.flat_map(every_match(a), &Cache.match/1)) == 6
     end
 
     test "each shape names its CYFR around the athanor's own key", %{a: a, b: b} do

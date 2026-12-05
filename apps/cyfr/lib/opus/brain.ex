@@ -150,12 +150,18 @@ defmodule Opus.Brain do
   out. That member alone sets or clears what is known of the account: an
   error of any type, an `idle`, a refusal or a start without it and a
   failed ask change nothing, so nothing is ever inferred signed out. A
-  listing that answered is known beside it, for the names a person reads.
+  listing that answered is known beside it, for the names a person reads,
+  with the model the program takes when a start names none (`default`,
+  nil where its driver named none). So is the version a session's
+  `started` names: a listing, a refusal and an answer that did not come
+  name none, and change nothing of it.
 
-  This module is the one writer of both, in `Arca.Cache` by the athanor,
-  the row and its epoch, for a day. A restart of CYFR forgets them, and
-  then nothing is known. Both are the program's word and grant nothing.
-  `known/3` reads them and asks no program.
+  This module is the one writer of all three, in `Arca.Cache` by the
+  athanor, the row and its epoch, for a day, the last report winning. A
+  restart of CYFR forgets them, and then nothing is known; so does a reset
+  of the row's folder, at every epoch (`forget_known/3`). All three are
+  the program's word and grant nothing. `known/3` reads them and asks no
+  program.
 
   ## Its end
 
@@ -273,10 +279,15 @@ defmodule Opus.Brain do
   @typedoc "A held session: its holder and its handle."
   @type brain :: {pid(), handle()}
 
-  @typedoc "What a program lists: its models, each with the efforts it takes, and its access choices."
+  @typedoc """
+  What a program lists: its models, each with the efforts it takes, its
+  access choices, and the model it takes when a start names none, nil
+  when its driver named none.
+  """
   @type listing :: %{
           models: [%{id: String.t(), name: String.t(), efforts: [String.t()]}],
-          access: [%{id: String.t(), name: String.t()}]
+          access: [%{id: String.t(), name: String.t()}],
+          default: String.t() | nil
         }
 
   @typedoc """
@@ -286,11 +297,16 @@ defmodule Opus.Brain do
   @type listed :: %{
           models: [%{id: String.t(), name: String.t(), efforts: [String.t()]}],
           access: [%{id: String.t(), name: String.t()}],
+          default: String.t() | nil,
           account: :signed_in | nil
         }
 
   @typedoc "What is known of a program (moduledoc, \"What is known of a program\")."
-  @type known :: %{account: :signed_in | :signed_out | nil, listing: listing() | nil}
+  @type known :: %{
+          account: :signed_in | :signed_out | nil,
+          listing: listing() | nil,
+          version: String.t() | nil
+        }
 
   @doc """
   The most milliseconds of a program's own silence a job runs before it
@@ -559,17 +575,34 @@ defmodule Opus.Brain do
 
     %{
       account: recalled(actor, row_id, epoch, :account),
-      listing: recalled(actor, row_id, epoch, :listing)
+      listing: recalled(actor, row_id, epoch, :listing),
+      version: recalled(actor, row_id, epoch, :version)
     }
+  end
+
+  @doc """
+  Forget what is known of the program of the row `row_id` in `instance`'s
+  athanor `athanor_id`, its account, listing and version at every epoch
+  (moduledoc, "What is known of a program"): the row's folder was reset,
+  and they went with it (`Opus.Programs.home/4`).
+  """
+  @spec forget_known(Prima.Instance.t(), String.t(), String.t()) :: :ok
+  def forget_known(%Prima.Instance{} = instance, athanor_id, row_id) do
+    instance
+    |> Prima.Actor.in_athanor(athanor_id)
+    |> Arca.Cache.Keys.match_brain_known(row_id)
+    |> Arca.Cache.delete_match()
   end
 
   @doc """
   The models and access choices the driver of the brain's row
   `row_id` lists, for a person at a screen (moduledoc, "Two paths no turn
   admits"): `{:ok, %{models: [%{id, name, efforts}], access:
-  [%{id, name}], account: account}}`, each model with the efforts it takes
-  and each access choice named in the driver's words, and `account`
-  `:signed_in` when this answer said so, else nil;
+  [%{id, name}], default: default, account: account}}`, each model with
+  the efforts it takes and each access choice named in the driver's
+  words, `default` the model the program takes when a start names none,
+  nil when the driver named none, and `account` `:signed_in` when this
+  answer said so, else nil;
   `{:error, {:signed_out, text}}` when the driver refused it and read the
   program signed out, `text` the refusal's sentence;
   `{:error,
@@ -601,7 +634,8 @@ defmodule Opus.Brain do
         {:ok, %{"t" => "models", "id" => ^id, "models" => models, "access" => access} = answer} ->
           listing = %{
             models: Enum.map(models, &%{id: &1["id"], name: &1["name"], efforts: &1["efforts"]}),
-            access: Enum.map(access, &%{id: &1["id"], name: &1["name"]})
+            access: Enum.map(access, &%{id: &1["id"], name: &1["name"]}),
+            default: answer["default"]
           }
 
           remember(owner(instance, athanor_id, row), :listing, listing)
@@ -859,10 +893,20 @@ defmodule Opus.Brain do
   # ===========================================================================
 
   # An event's account member, which only the three events that may say
-  # it carry (`Opus.Brain.Wire`); any other event changes nothing.
-  defp learn(owner, %{"account" => "signed_in"}), do: remember(owner, :account, :signed_in)
-  defp learn(owner, %{"account" => "signed_out"}), do: remember(owner, :account, :signed_out)
-  defp learn(_owner, _event), do: :ok
+  # it carry, and a `started`'s version (`Opus.Brain.Wire`); any other
+  # event changes nothing.
+  defp learn(owner, event) do
+    case event do
+      %{"account" => "signed_in"} -> remember(owner, :account, :signed_in)
+      %{"account" => "signed_out"} -> remember(owner, :account, :signed_out)
+      _no_account -> :ok
+    end
+
+    case event do
+      %{"t" => "started", "version" => version} -> remember(owner, :version, version)
+      _no_version -> :ok
+    end
+  end
 
   defp remember(owner, what, value) do
     actor = Prima.Actor.in_athanor(owner.instance, owner.athanor_id)

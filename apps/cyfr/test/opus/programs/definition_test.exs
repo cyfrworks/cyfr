@@ -340,6 +340,24 @@ defmodule Opus.Programs.DefinitionTest do
     assert Enum.all?(Definition.brains(), &(&1.sign_in in [:required, :optional]))
   end
 
+  test "each program brain's command is its driver, then its program where its vendor's " <>
+         "installer leaves it" do
+    for {name, driver, program} <- [
+          {"claude-code", "cyfr-claude-code", "claude"},
+          {"openai-codex", "cyfr-codex", "codex"},
+          {"antigravity", "cyfr-antigravity", "agy"},
+          {"opencode", "cyfr-opencode", "~/.opencode/bin/opencode"},
+          {"cursor", "cyfr-cursor", "cursor-agent"}
+        ] do
+      command = Definition.brain(name).command
+      assert command == driver <> " " <> program, name
+      row = %{transport: "program", config_json: Jason.encode!(%{"command" => command})}
+      assert Arca.McpServerStorage.driver(row) == driver, name
+    end
+
+    assert length(Definition.brains()) == 5
+  end
+
   describe "loads_packs?/1" do
     test "only Claude Code's and Codex's drivers point their program at the packs" do
       assert Definition.loads_packs?("cyfr-claude-code")

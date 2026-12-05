@@ -338,7 +338,7 @@ defmodule Aqua.HarnessTest do
         home: "kept",
         config_json:
           Jason.encode!(%{
-            "command" => "cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323",
+            "command" => "cyfr-claude-code claude",
             "env" => %{}
           })
       })

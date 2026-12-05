@@ -919,18 +919,22 @@ defmodule Aqua.Harness.Program do
   end
 
   # The open work's own tools of the program, told to the loop as they
-  # start and end, each run by its `call` and with what the harness said
-  # it runs or changed, and its native turn's end, after which none of
-  # them runs: in the order of their lines, so an end that follows the
-  # idle is as late in one read as in two. The loop keeps the one list of
-  # what runs, and nothing of them is stored.
+  # start and end, each run by its `call`, with the kind its driver read
+  # it as and what the harness said it runs or changed, and its native
+  # turn's end, after which none of them runs: in the order of their
+  # lines, so an end that follows the idle is as late in one read as in
+  # two. The loop keeps the one list of what runs, and nothing of them is
+  # stored.
   defp own(state, events) do
     Enum.reduce(events, state, fn
       %{"t" => "idle"}, state ->
         tell(state, {:activity, :idle})
 
-      %{"call" => call, "name" => name, "phase" => phase} = own, state ->
-        tell(state, {:activity, {:own, call, own_name(name), phase, shown(own["detail"])}})
+      %{"call" => call, "name" => name, "kind" => kind, "phase" => phase} = own, state ->
+        tell(
+          state,
+          {:activity, {:own, call, own_name(name), kind, phase, shown(own["detail"])}}
+        )
     end)
   end
 
