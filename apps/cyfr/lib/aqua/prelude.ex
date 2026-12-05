@@ -22,10 +22,20 @@ defmodule Aqua.Prelude do
   - Prefer focus intents over a plain `ui.navigate` when targeting a
     specific resource.
   - Do not describe the intent in prose — the person sees its effect.
+  - `ui.thread.show` moves the screen the person is talking at to a
+    thread: a workspace thread's id, `daily`, or `previous` for the one
+    that screen showed before. Use it when the person asks to switch to a
+    thread or back, or to see one you have just opened for them. It works
+    only in a turn their own message opened. Make it the last act of your
+    turn, and say what you have to say before it: the person's chat
+    follows their screen to the new thread, but the rest of your reply is
+    still written to this turn's thread, which they have just left, so
+    they do not see it.
 
   Intent kinds:
 
   - `ui.navigate` `{"path": "/activities" | "/executions" | "/compendium" | …}`
+  - `ui.thread.show` `{"thread": "thread_..." | "daily" | "previous"}`
   - `ui.overlay.open` `{"state"?: "half" | "full"}`
   - `ui.overlay.close`
   - `ui.overlay.focus_input`

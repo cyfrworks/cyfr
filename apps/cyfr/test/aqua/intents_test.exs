@@ -31,6 +31,32 @@ defmodule Aqua.IntentsTest do
     end
   end
 
+  test "ui.thread.show names daily, previous or a thread's id, and nothing else" do
+    id = Prima.UUID7.generate_id("thread")
+
+    for thread <- ["daily", "previous", id] do
+      assert Intents.validate(%{"kind" => "ui.thread.show", "thread" => thread}) ==
+               {:ok, %{kind: "thread_show", thread: thread}}
+    end
+
+    for args <- [
+          %{},
+          %{"thread" => nil},
+          %{"thread" => ""},
+          %{"thread" => "today"},
+          %{"thread" => 42},
+          %{"thread" => ["daily"]},
+          %{"thread" => "req_" <> Prima.UUID7.generate()},
+          %{"thread" => "thread_-"},
+          %{"thread" => "thread_" <> String.upcase(Prima.UUID7.generate())},
+          %{"thread" => id <> "/../x"},
+          %{"thread" => id <> "\n"}
+        ] do
+      assert {:error, "ui.thread.show: " <> _} =
+               Intents.validate(Map.put(args, "kind", "ui.thread.show"))
+    end
+  end
+
   test "no intent writes a layout" do
     for kind <- kinds(), do: refute(kind =~ "layout")
 

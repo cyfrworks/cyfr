@@ -12,7 +12,10 @@ defmodule Aqua.Intents do
   host, no dot segments — and whether the console serves it is the web
   adapter's decision (`PrismWeb.Nav.page?/1`): the engine names a page, it
   does not read the router. Resource-focus intents compute their target
-  paths.
+  paths. `ui.thread.show` names the thread a screen is to show, `daily`,
+  `previous` or a workspace thread's id, checked for shape alone: which
+  turn may ask it is the loop's (`Aqua.Loop`), and what the screen then
+  shows is its shell's.
 
   The vocabulary, exactly the kinds `validate/1` reads (any other is
   refused as unknown), moves the browser and nothing else: no
@@ -21,6 +24,9 @@ defmodule Aqua.Intents do
   """
 
   @allowed_overlay_states ~w(half full)
+
+  @thread_show_shape "ui.thread.show: 'thread' must be a workspace thread's id, " <>
+                       "\"daily\" or \"previous\""
 
   # One optional colon: an external MCP server's tool is proposed as
   # `server:tool`, the shape `kind_for/2`'s `:external` branch speaks.
@@ -35,6 +41,21 @@ defmodule Aqua.Intents do
     with {:ok, path} <- string_field(obj, "path"),
          :ok <- check_page_path(path) do
       {:ok, %{kind: "navigate", to: path}}
+    end
+  end
+
+  def validate(%{"kind" => "ui.thread.show"} = obj) do
+    case Map.get(obj, "thread") do
+      thread when thread in ["daily", "previous"] ->
+        {:ok, %{kind: "thread_show", thread: thread}}
+
+      thread when is_binary(thread) ->
+        if Prima.UUID7.id?(thread, "thread"),
+          do: {:ok, %{kind: "thread_show", thread: thread}},
+          else: {:error, @thread_show_shape}
+
+      _other ->
+        {:error, @thread_show_shape}
     end
   end
 

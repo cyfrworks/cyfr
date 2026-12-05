@@ -121,10 +121,14 @@ defmodule PrismWeb.ThreadPaneLive do
   The pane reads a thread's newest posts only, `@window` of them, and has
   no way to earlier ones, which may exist and are shown nowhere here.
 
-  What a turn asks of the browser is its sender's alone: a page the
-  assistant points at is offered as a link under the thread
-  (`<dom>-links`), never followed, so the page the person is reading
-  stays; every other intent is pushed as `aqua:intents` naming this pane.
+  What a turn asks of the browser is its sender's alone, heard by each of
+  their panes on the turn's thread: a page the assistant points at is
+  offered as a link under the thread (`<dom>-links`), never followed, so
+  the page the person is reading stays; a thread it shows
+  (`ui.thread.show`) is handed to the host, `{:show_thread, subject}`
+  with `daily`, `previous` or a workspace thread's id, whose screen
+  decides what it shows; every other intent is pushed as `aqua:intents`
+  naming this pane.
 
   The panel's own header names Aqua and the thread, so the pane draws no
   name or thread label of its own, and its model override, soul or crew
@@ -2214,7 +2218,8 @@ defmodule PrismWeb.ThreadPaneLive do
   # Navigate intents are page paths (`/activities`); the athanor this pane
   # is on is added here, so the assistant never addresses another athanor's
   # pages. A navigate never moves the page the person is reading: it is
-  # offered as a link line, theirs to take or leave. Every other intent is
+  # offered as a link line, theirs to take or leave. A thread shown is the
+  # host's to decide, as the person's own press is. Every other intent is
   # pushed, naming this pane: the client acts only on `%{pane: <its
   # section id>}`.
   defp push_intents(socket, []), do: socket
@@ -2222,6 +2227,9 @@ defmodule PrismWeb.ThreadPaneLive do
   defp push_intents(socket, intents) do
     mode = socket.assigns[:ui_mode]
     route = socket.assigns.athanor_route
+
+    {shows, intents} = Enum.split_with(intents, &(&1.kind == "thread_show"))
+    Enum.each(shows, &tell_host(socket, {:show_thread, &1.thread}))
 
     {navigates, rest} =
       intents
