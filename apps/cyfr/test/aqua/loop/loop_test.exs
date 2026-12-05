@@ -430,6 +430,58 @@ defmodule Aqua.LoopTest do
     assert %{outcome: "ok"} = Enum.find(steps, &(&1.kind == "ui"))
   end
 
+  # The person's consent binds a profile to a timer; a turn cannot give
+  # it, so its ask reaches the person as the form they press Create on.
+  test "a turn's schedule of a reagent offers its sender the filled Schedules form, and makes none",
+       %{ctx: ctx, thread: thread} do
+    ask = %{
+      "action" => "create",
+      "name" => "supplier-check",
+      "cron_expression" => "* * * * *",
+      "reference" => "r:local.http",
+      "profile_id" => "prof_x",
+      "input" => %{"function" => "api#head", "args" => %{"url" => "https://x.invalid/"}}
+    }
+
+    script!([
+      calls([
+        {"c1", "schedule", ask},
+        {"c2", "schedule", Map.put(ask, "at", "2027-01-01T09:00:00Z")}
+      ]),
+      reply("ok")
+    ])
+
+    turn = accept!(ctx, thread, "check the supplier every minute")
+    assert :completed = Task.await(run(ctx, turn), 30_000)
+    user = ctx.user_id
+
+    assert_receive %ThreadEvent{
+                     kind: :intents,
+                     data: %{intents: [%{kind: "navigate", to: to}], user_id: ^user}
+                   },
+                   5_000
+
+    assert ["/schedules", query] = String.split(to, "?")
+
+    assert URI.decode_query(query) == %{
+             "new" => "",
+             "name" => "supplier-check",
+             "cron_expression" => "* * * * *",
+             "reference" => "r:local.http",
+             "profile_id" => "prof_x",
+             "function" => "api#head",
+             "args" => ~s({"url":"https://x.invalid/"})
+           }
+
+    refute_received %ThreadEvent{kind: :intents}
+    {:ok, steps} = Tape.steps(ctx, turn)
+    [offered, refused] = Enum.filter(steps, &(&1.tool == "schedule"))
+    assert offered.outcome == "ok"
+    assert %{outcome: "error", error: error} = refused
+    assert error =~ "does not hold at"
+    assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
+  end
+
   test "a later turn reads that a file of an earlier post was deleted from Files, and runs",
        %{ctx: ctx, thread: thread} do
     id = Prima.UUID7.generate_id("msg")

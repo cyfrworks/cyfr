@@ -74,7 +74,7 @@ defmodule PrismWeb.SchedulesLiveTest do
          ctx: ctx,
          params: params
        } do
-    assert has_element?(view, "input[name=profile_id][required]")
+    assert has_element?(view, "select[name=profile_id][required]")
     render_submit(view, "create", params)
 
     assert {:ok, schedule} =
@@ -124,12 +124,55 @@ defmodule PrismWeb.SchedulesLiveTest do
   } do
     submitted = Map.delete(params, "profile_id")
     html = render_submit(view, "create", submitted)
-    assert html =~ "Please enter the profile"
+    assert html =~ "Please choose the grant this schedule runs under"
 
     assert {:error, :not_found} =
              Arca.CronSchedule.get_by_id_or_name(Sanctum.Context.actor(ctx), params["name"])
 
     assert_form(view, Map.put(submitted, "profile_id", ""))
+  end
+
+  test "the profile is picked from the named reagent's grants", %{
+    view: view,
+    params: params
+  } do
+    assert profile_options(view) == [{"", "No grant to choose"}]
+
+    render_change(view, "reference_change", Map.delete(params, "profile_id"))
+
+    assert profile_options(view) == [
+             {"", "Choose a grant"},
+             {params["profile_id"], "default (#{params["profile_id"]})"}
+           ]
+  end
+
+  # The address Aqua's schedule.create of a reagent offers (`Aqua.Loop`).
+  test "?new opens the form filled in, and its Create as rendered makes the schedule", %{
+    conn: conn,
+    ctx: ctx,
+    params: params
+  } do
+    query = %{
+      "new" => "",
+      "name" => params["name"],
+      "cron_expression" => "0 0 1 1 *",
+      "reference" => params["reference"],
+      "profile_id" => params["profile_id"],
+      "function" => params["function"],
+      "args" => params["args"]
+    }
+
+    {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(query))
+
+    assert {params["profile_id"], "default (#{params["profile_id"]})"} in profile_options(view)
+    assert {:error, :not_found} = schedule(ctx, params)
+
+    view |> form("#schedule-form") |> render_submit()
+
+    assert {:ok, made} = schedule(ctx, params)
+    assert made.profile_id == params["profile_id"]
+    assert made.cron_expression == "0 0 1 1 *"
+    assert Jason.decode!(made.input) == %{"function" => "api#run", "args" => %{"trap" => false}}
   end
 
   test "a refused profile binding keeps the form for correction", %{
@@ -154,7 +197,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       render_change(view, "target_change", %{"target" => "aqua"})
 
       assert has_element?(view, "textarea[name=line][required]")
-      refute has_element?(view, "input[name=profile_id]")
+      refute has_element?(view, "select[name=profile_id]")
       refute has_element?(view, "input[name=function]")
       refute has_element?(view, "input[name=args]")
 
@@ -759,7 +802,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       render_change(view, "target_change", %{"target" => "reagent"})
       back = Map.put(params, "target", "reagent")
       render_submit(view, "save", %{back | "profile_id" => ""})
-      assert form_error(view) =~ "Please enter the profile"
+      assert form_error(view) =~ "Please choose the grant this schedule runs under"
       {:ok, still} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
       same_but(aqua, still, [])
 
@@ -930,7 +973,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert assigns.form.params["target"] == "reagent"
       assert assigns.form.params["function"] == "api#run"
       assert assigns.form.params["args"] == ~s({"trap":true})
-      assert has_element?(view, "#schedule-form input[name=profile_id]")
+      assert has_element?(view, "#schedule-form select[name=profile_id]")
     end
 
     test "a fire, a failure, a pause and a resume between opening and Save do not make the form stale",
@@ -983,6 +1026,19 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
       same_but(before, now, [])
     end
+  end
+
+  # The profile select's options, each as its value and its text.
+  defp profile_options(view) do
+    view
+    |> element(~s(#schedule-form select[name="profile_id"]))
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("option")
+    |> Enum.map(fn option ->
+      {option |> LazyHTML.attribute("value") |> List.first(),
+       option |> LazyHTML.text() |> String.trim()}
+    end)
   end
 
   defp assert_form(view, params) do

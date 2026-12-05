@@ -51,6 +51,20 @@ defmodule Aqua.Loop do
   runs as any turn of its member. A refused call is no question, so the
   turn goes on without it.
 
+  ## A schedule of a reagent
+
+  A turn cannot bind a profile to a timer: the binding is the person's
+  consent, which nothing on the guest plane gives. So a turn's own
+  `schedule.create` of a reagent is answered here, never dispatched: the
+  Schedules page's New Schedule form, filled in with what the call asked
+  (`PrismWeb.SchedulesLive`'s `?new`), is offered to the turn's sender as
+  a `navigate` intent, the link every `ui.navigate` makes under their
+  chat, and the person's own Create makes the schedule through their
+  session. Nothing waits: a sender who is not on the thread now sees no
+  link. A call naming what the form does not hold (`at`, `metadata`,
+  `concurrency`) is refused, naming the form's fields. A line for Aqua,
+  and a page's call, are dispatched as any call.
+
   ## The turn's read threads
 
   Every way a turn reads a thread's posts joins that thread to the turn's
@@ -109,6 +123,14 @@ defmodule Aqua.Loop do
   @flush_call Aqua.Loop.Policy.flush_call()
   @flush_note_max_bytes 64 * 1024
   # The sentence a move of the screen is refused with (`may_announce/3`).
+  # A turn's schedule of a reagent: what the Schedules form holds, and the
+  # answer once it is offered (`schedule_form/2`).
+  @aqua_line Arca.CronSchedule.aqua_line()
+  @schedule_form_args ~w(name cron_expression reference profile_id input missed_runs catch_up_limit)
+  @schedule_form_offered "The New Schedule form, filled in with this, is offered to the person " <>
+                           "under the chat. Nothing is scheduled until they open it and press " <>
+                           "Create; if this thread is not open on their screen now, they see no form."
+
   @moves_refused "ui.thread.show moves the screen only in a turn the person's own message " <>
                    "opened, by its own call"
 
@@ -1808,7 +1830,52 @@ defmodule Aqua.Loop do
     end
   end
 
+  defp execute(
+         %State{} = state,
+         %{purpose: purpose},
+         %Call{kind: :catalog, tool: "schedule", action: "create", args: args}
+       )
+       when purpose != "page" and map_get(args, "reference") != @aqua_line,
+       do: schedule_form(state, args)
+
   defp execute(%State{} = state, step, %Call{} = call), do: dispatch_call(state, step, call)
+
+  # A reagent's schedule asked by the turn, offered to the sender as the
+  # form they press Create on.
+  defp schedule_form(%State{} = state, args) do
+    case Map.keys(args) -- @schedule_form_args do
+      [] ->
+        input = Map.get(args, "input")
+
+        query =
+          [
+            {"new", ""},
+            {"name", args["name"]},
+            {"cron_expression", args["cron_expression"]},
+            {"reference", args["reference"]},
+            {"profile_id", args["profile_id"]},
+            {"function", is_map(input) && input["function"]},
+            {"args", is_map(input) && is_map(input["args"]) && Jason.encode!(input["args"])},
+            {"missed_runs", args["missed_runs"]},
+            {"catch_up_limit", args["catch_up_limit"] && to_string(args["catch_up_limit"])}
+          ]
+          |> Enum.filter(fn {_key, value} -> is_binary(value) end)
+
+        path = "/schedules?" <> URI.encode_query(query, :www_form)
+
+        with {:ok, intent} <- Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path}) do
+          announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
+          {:ok, @schedule_form_offered}
+        end
+
+      unheld ->
+        {:error,
+         "schedule.create of a reagent opens the person's Schedules form, which does not hold " <>
+           Enum.join(Enum.sort(unheld), ", ") <>
+           "; ask again with " <>
+           Enum.join(@schedule_form_args, ", ") <> " alone"}
+    end
+  end
 
   # Moving a screen is the person's to ask: a turn of Aqua's own that a
   # person's message opened (`Aqua.Loop.Turn.again/1`) may, by its own
