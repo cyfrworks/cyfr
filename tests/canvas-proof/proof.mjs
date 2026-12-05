@@ -1168,6 +1168,35 @@ async function stepFeedChart(page, name) {
 // the button went down and not as it came up, the open received and
 // dropped with the shell holding activation and the frame not its active
 // element, the tile's words, nothing opened.
+// The close press of app_over_canvas as the page has it: the capsule's
+// buttons, whether the one shown is enabled and is the element at its centre
+// (where a click lands), and the shell's socket. From then on the socket's
+// logger keeps each close_active_tincture event it pushes, and its reply's
+// status and whether the reply names the full frame.
+async function closePress(page, frameId) {
+  return page.evaluate((frameId) => {
+    const pushed = new Set();
+    window.__closeSeen = [];
+    window.liveSocket.socket.logger = (kind, msg, data) => {
+      const ref = (msg.match(/\((?:[^,]*, )?(\d+)\)\s*$/) || [])[1];
+      if (kind === "push" && data && data.event === "close_active_tincture") {
+        pushed.add(ref);
+        window.__closeSeen.push({ pushed: ref });
+      } else if (kind === "receive" && pushed.has(ref)) {
+        window.__closeSeen.push({ reply: ref, status: data && data.status, names_frame: JSON.stringify(data || {}).includes(frameId) });
+      }
+    };
+    const buttons = Array.from(document.querySelectorAll('button[phx-click="close_active_tincture"]'));
+    const button = buttons.find((b) => b.getClientRects().length > 0);
+    const facts = { buttons: buttons.length, connected: window.liveSocket.isConnected() };
+    if (!button) return facts;
+    const r = button.getBoundingClientRect();
+    const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    const what = (el) => el && `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${el.getAttribute("aria-label") ? `[${el.getAttribute("aria-label")}]` : ""}`;
+    return { ...facts, disabled: button.disabled, inert: button.closest("[inert]") !== null, at_centre: at === button || button.contains(at) ? "the button" : what(at) };
+  }, frameId);
+}
+
 async function stepAppOverCanvas(page, name) {
   const start = await showCanvas(page, "start");
   await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
@@ -1215,9 +1244,23 @@ async function stepAppOverCanvas(page, name) {
     const f = await canvasFrame(page, full.id);
     return f && f.state === "live" && f.shown === true ? f : null;
   }, { timeoutMs: 15_000, what: "canvas-full shown again" });
-  await page.locator('button[phx-click="close_active_tincture"]:visible').click();
+  // A close that does not land says which of three it was: the press as
+  // the page had it, what the shell's socket sent and answered for it, and
+  // whether a second press closes the app.
+  const close = page.locator('button[phx-click="close_active_tincture"]:visible');
+  const press = await closePress(page, full.id);
+  await close.click();
   const closedAt = Date.now();
-  await lib.waitFor(async () => ((await page.$(`iframe[data-frame-id="${full.id}"]`)) ? null : true), { timeoutMs: 15_000, what: "canvas-full closed" });
+  const gone = async () => ((await page.$(`iframe[data-frame-id="${full.id}"]`)) ? null : true);
+  await lib.waitFor(gone, { timeoutMs: 15_000, what: "canvas-full closed" }).catch(async (error) => {
+    const sent = await page.evaluate(() => window.__closeSeen.splice(0)).catch(() => null);
+    const atTimeout = await diagnose(page).catch(() => null);
+    await close.click({ timeout: 5_000 }).catch(() => null);
+    const second = await lib.waitFor(gone, { timeoutMs: 5_000, what: "a second press" }).then(() => "closed", () => "stayed");
+    const secondSent = await page.evaluate(() => window.__closeSeen.splice(0)).catch(() => null);
+    error.facts = { press, sent, shell_at_timeout: atTimeout, second_press: second, second_sent: secondSent };
+    throw error;
+  });
   const startBack = await showCanvas(page, "start");
 
   // The tile tapped again at once: too soon after the close's press. The
@@ -2660,7 +2703,7 @@ async function runBrowser(name, viewport, proxy, receiver, udp, { only, measurin
         await STEP_FNS[step](page, name, { proxy, receiver, udp, viewport });
       } catch (error) {
         const shell = await diagnose(page).catch(() => null);
-        note(step, name, false, { error: redact(error.message).slice(0, 400), shell });
+        note(step, name, false, { error: redact(error.message).slice(0, 400), shell, ...(error.facts ? { close: error.facts } : {}) });
         await recover(page);
       }
     }
