@@ -385,23 +385,29 @@ fixture() {
 # ---------------------------------------------------------------------------
 
 # The person's athanor reads filled (Sanctum.Provisioning.status/1, the
-# product's own readiness) within 120 s, under the session TOKEN.
+# product's own readiness) within 120 s, under the session TOKEN. Only the
+# old side asks it; the call is bound to the release's one open CYFR as
+# the release fixture binds its commands, a shape the old side shares
+# since it carries this tree's schema.
 fill_ready() {
   local fill
-  fill="$(docker exec -u app "$cyfr_id" /app/bin/cyfr rpc "{:ok, ctx} = Sanctum.Caller.establish({:session, \"$TOKEN\"}, entry: :loopback)
-    deadline = System.monotonic_time(:millisecond) + 120_000
-    settle = fn settle ->
-      case Sanctum.Provisioning.status(ctx) do
-        :filling ->
-          if System.monotonic_time(:millisecond) < deadline,
-            do: (Process.sleep(250); settle.(settle)),
-            else: :filling
-        other -> other
+  fill="$(docker exec -u app "$cyfr_id" /app/bin/cyfr rpc "[instance] = Cyfr.Instances.open_instances()
+    Arca.Instance.bind(instance, fn ->
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, \"$TOKEN\"}, entry: :loopback)
+      deadline = System.monotonic_time(:millisecond) + 120_000
+      settle = fn settle ->
+        case Sanctum.Provisioning.status(ctx) do
+          :filling ->
+            if System.monotonic_time(:millisecond) < deadline,
+              do: (Process.sleep(250); settle.(settle)),
+              else: :filling
+          other -> other
+        end
       end
-    end
-    IO.puts(\"FILL=#{settle.(settle)}\")
-    # arca:unscoped-ok: the proof reads why its own person's fill failed.
-    IO.puts(\"WHY=#{inspect(Arca.Repo.get(Arca.Schemas.Athanor, ctx.athanor_id).provisioning_failure)}\")")"
+      IO.puts(\"FILL=#{settle.(settle)}\")
+      # arca:unscoped-ok: the proof reads why its own person's fill failed.
+      IO.puts(\"WHY=#{inspect(Arca.Repo.get(Arca.Schemas.Athanor, ctx.athanor_id).provisioning_failure)}\")
+    end)")"
   [ "$(sed -n 's/^FILL=//p' <<<"$fill")" = ready ] ||
     fail "the person's athanor reads '$(sed -n 's/^FILL=//p' <<<"$fill")', not ready, within 120 s: $(sed -n 's/^WHY=//p' <<<"$fill" | cut -c1-600)"
 }
