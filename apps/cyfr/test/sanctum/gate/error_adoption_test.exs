@@ -120,7 +120,12 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # A store that could not answer a schedule's read, said to the
     # operator; reached now that the scan follows a tool into the
     # scheduler.
-    "apps/cyfr/lib/opus/schedules/scheduler.ex" => 1
+    "apps/cyfr/lib/opus/schedules/scheduler.ex" => 1,
+    # A turn's own failure when a member's file or request sets a brain
+    # option its model does not take, said to the person as the turn's
+    # error, never a tool's refusal; reached now that `workspace.open`
+    # reads the turn's rule for moving the person's screen (`again/1`).
+    "apps/cyfr/lib/aqua/loop/turn.ex" => 2
   }
 
   # module path => `inspect` calls inside a `raise` or an `IO` call whose
