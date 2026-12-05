@@ -476,6 +476,54 @@ defmodule Aqua.LoopTest do
     assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
   end
 
+  # Only a turn that may move the screen (`ui.thread.show`'s rule) opens
+  # the form; any other offers its link alone, and its answer is the same.
+  @tag timeout: @turn_end_test_timeout
+  test "a schedule's turn and a crew member's turn offer the filled form as a link that " <>
+         "opens nothing",
+       %{ctx: ctx, thread: daily} do
+    user = ctx.user_id
+
+    {:ok, %{turn: scheduled}} =
+      Tape.accept(%{ctx | origin: :schedule}, daily.id, %{
+        message: %{author: Prima.Author.system(), sent_by: "person", content: "check stock"},
+        turn: %{agent: "aqua", requested_by: user}
+      })
+
+    script!([calls([{"c1", "schedule", @schedule_ask}]), reply("ok")])
+    assert :completed = Task.await(run(ctx, scheduled), 30_000)
+    stop_supervised!(ScriptedWorker)
+
+    room = room!(ctx, daily, "reader", "Reader")
+    :ok = Aqua.Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
+    start_supervised!({ScriptedWorker, ref: @model, script: []})
+    ScriptedWorker.script([calls([{"c1", "schedule", @schedule_ask}]), reply("ok")])
+    {crew, _author, _sent_by} = asked!(ctx, daily, "reader", "check stock")
+    assert %{status: "completed", agent: "reader"} = crew
+
+    for {thread_id, turn} <- [{daily.id, scheduled}, {room.id, crew}] do
+      assert_receive %ThreadEvent{
+                       kind: :intents,
+                       thread_id: ^thread_id,
+                       data: %{intents: [%{kind: "navigate", to: "/schedules?" <> _} = link]}
+                     },
+                     5_000
+
+      refute Map.has_key?(link, :open)
+
+      assert [said] =
+               for(
+                 %{kind: "tool_result", turn_id: id} = row <- lines(ctx, thread_id),
+                 id == turn.id,
+                 do: row.content
+               )
+
+      assert said =~ "is linked under the chat"
+    end
+
+    assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
+  end
+
   # Nothing of an ask is dropped or defaulted, and no address is offered
   # that a listener would refuse to read.
   test "an ask the form cannot hold exactly is refused, saying what the form holds",
@@ -494,6 +542,8 @@ defmodule Aqua.LoopTest do
        [holds, "input's args are a JSON object"]},
       {%{@schedule_ask | "missed_runs" => "sometimes"},
        [holds, "missed_runs is skip or catch_up"]},
+      {%{@schedule_ask | "name" => "supplier\ncheck"},
+       [holds, "name is one line, with no line break or other control character"]},
       {Map.put(@schedule_ask, "at", "2027-01-01T09:00:00Z"),
        ["recurs by cron_expression", "a run at one time (at) is not on the form"]},
       {long.(10_000), [too_long, "on the Schedules page"]},

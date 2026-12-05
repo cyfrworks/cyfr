@@ -322,6 +322,9 @@ defmodule PrismWeb.SchedulesLive do
   # `?new` opens the New Schedule form filled with what the query names;
   # the form's own reads (reagents and grants) wait for the connection.
   defp open_new(socket, %{"new" => _} = params) do
+    # A field the query holds as other than a string (`name[a]=b`) is
+    # read as absent.
+    params = for {key, value} <- params, is_binary(value), into: %{}, do: {key, value}
     cron = params["cron_expression"] || ""
 
     preset =
@@ -731,9 +734,15 @@ defmodule PrismWeb.SchedulesLive do
   defp status_badge_color("paused"), do: "yellow"
   defp status_badge_color(_), do: "gray"
 
-  defp cron_label(expr) do
+  # A schedule's time as the form's Frequency shows it: a preset's name
+  # and its cron, a custom cron alone, and one set for one time as Once.
+  defp cron_label(%{once: true} = sched), do: "Once — " <> f(sched, :cron_expression)
+
+  defp cron_label(sched) do
+    expr = f(sched, :cron_expression)
+
     case Enum.find(@cron_presets, fn {_label, val} -> val == expr end) do
-      {label, _} -> label
+      {label, _} -> "#{label} — #{expr}"
       nil -> expr
     end
   end
@@ -1014,12 +1023,7 @@ defmodule PrismWeb.SchedulesLive do
                     </span>
                   </td>
                   <td class="px-4 py-3 text-sm whitespace-nowrap">
-                    <span class="text-gray-300" title={f(sched, :cron_expression)}>
-                      {if f(sched, :once), do: "Once", else: cron_label(f(sched, :cron_expression))}
-                    </span>
-                    <span class="block text-xs text-gray-500 font-mono">
-                      {f(sched, :cron_expression)}
-                    </span>
+                    <span class="text-gray-300">{cron_label(sched)}</span>
                   </td>
                   <td class="px-4 py-3 text-sm">
                     <form

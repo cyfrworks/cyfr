@@ -169,6 +169,16 @@ defmodule PrismWeb.SchedulesLiveTest do
     assert Jason.decode!(made.input) == %{"function" => "api#run", "args" => %{"trap" => false}}
   end
 
+  test "?new with a field the query holds as other than text opens the form with that field empty",
+       %{conn: conn} do
+    {view, _html} =
+      mount_athanor(conn, "/schedules?new=&name[a]=b&cron_expression[]=x&function=api%23run")
+
+    params = :sys.get_state(view.pid).socket.assigns.form.params
+    assert {params["name"], params["function"]} == {"", "api#run"}
+    assert has_element?(view, "#schedule-form")
+  end
+
   test "a filled new form naming another reagent's grant offers the reagent's own, none chosen",
        %{conn: conn, ctx: ctx, params: params} do
     other = other_reagent!(ctx)
@@ -343,6 +353,17 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       assert {:ok, %{status: "paused"}} =
                Arca.CronSchedule.get(Sanctum.Context.actor(ctx), oldest.id)
+    end
+
+    test "a row shows its time as the form's Frequency does, the cron once",
+         %{conn: conn, ctx: ctx} do
+      custom = line!(ctx, "Custom", %{cron_expression: "0 7 * * *"})
+      preset = line!(ctx, "Preset", %{cron_expression: "0 * * * *"})
+      {view, _html} = mount_athanor(conn, "/schedules")
+
+      assert row_text(view, custom) |> String.split("0 7 * * *") |> length() == 2
+      assert row_text(view, preset) |> String.split("0 * * * *") |> length() == 2
+      assert row_text(view, preset) =~ "Every hour — 0 * * * *"
     end
 
     test "each row names its maker and, for a line for Aqua, its room; one set for one time reads Once and stays once when edited",
