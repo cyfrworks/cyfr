@@ -1,19 +1,20 @@
 {
   "name": "canvas",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "local",
-  "description": "Your canvas: the day in one sentence, what needs your attention grouped by cause with a grant where one fixes it, your recent runs, each failure with who started it and Retry where a schedule or a feed started it, your tinctures, and your schedules with the week ahead, each one paused or resumed with a tap; hide a section and show it again; and the first steps, each hidden with a tap and offered again from Getting started, Aqua's setup until a model is connected.",
+  "description": "Your canvas: the cards of the thread it draws, each answered or dismissed with a tap and changed in the chat, and on the daily thread each workspace thread, one tap showing it; the day in one sentence, what needs your attention grouped by cause with a grant where one fixes it, your recent runs, each failure with who started it and Retry where a schedule or a feed started it, your tinctures, and your schedules with the week ahead, each one paused or resumed with a tap; hide a section and show it again; and the first steps, each hidden with a tap and offered again from Getting started, Aqua's setup until a model is connected.",
   "tags": ["canvas", "system"],
   "category": "utility",
   "tincture": {
     "icon": "canvas",
-    "tagline": "Your day, your runs, your tinctures and schedules",
+    "tagline": "Your thread's cards, your runs, your tinctures and schedules",
     "entry": "dist/index.html",
     "build": {
       "tool": "vite"
     },
     "canvas": {
-      "data": ["runs.changes", "schedules.changes", "schedule_runs.changes", "system.changes"],
+      "data": ["runs.changes", "schedules.changes", "schedule_runs.changes", "system.changes", "cards.changes"],
+      "acts": ["answer", "dismiss"],
       "controls": [
         {
           "id": "pause-schedule",

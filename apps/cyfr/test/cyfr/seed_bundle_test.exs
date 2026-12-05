@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.8.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.9.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.8.0"
+    assert canvas.version == "0.9.0"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -82,7 +82,8 @@ defmodule Cyfr.Test.SeedBundleTest do
              {"runs.changes", nil},
              {"schedules.changes", nil},
              {"schedule_runs.changes", nil},
-             {"system.changes", nil}
+             {"system.changes", nil},
+             {"cards.changes", nil}
            ]
 
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
@@ -105,6 +106,13 @@ defmodule Cyfr.Test.SeedBundleTest do
            ] = declaration.desktop.controls
 
     assert retries?(declaration)
+
+    # It draws the cards of the thread it is bound to by their standard
+    # fields, so it lays out no params; it answers and dismisses a card,
+    # changes none, and no control of it runs a card's operation.
+    assert declaration.desktop.acts == ~w(answer dismiss)
+    assert declaration.desktop.params == nil
+    refute Enum.any?(declaration.desktop.controls, &(&1.operation == "card.act"))
 
     assert declaration.desktop.prefs == %{
              widgets: Map.new(~w(attention runs tinctures schedules), &{&1, %{}}),
