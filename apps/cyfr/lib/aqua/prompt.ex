@@ -131,7 +131,9 @@ defmodule Aqua.Prompt do
            "still hold is a reading of that version: a new session, a compaction, a thread " <>
            "another turn opened, a version that changed.\n" <>
            "- Write `params` only as that manifest lays them out, whole, and none while " <>
-           "`card.read` names no version.\n\n" <>
+           "`card.read` names no version.\n" <>
+           "- From a daily thread, `card.read` with a workspace thread's id in `thread` reads " <>
+           "that thread's cards; you write cards only in your own thread.\n\n" <>
            "A message from a canvas says what a canvas did to cards on the person's screen: " <>
            "the person did not type it."
 
