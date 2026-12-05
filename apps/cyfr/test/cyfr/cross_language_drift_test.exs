@@ -747,7 +747,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/model_reagents.rs", ~w(calls)},
       {"apps/prima/test/prima/model_test.exs",
        ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)},
-      {"seed/entries/local/r/openai/2.0.0/src/src/form.rs", ~w(calls results normalizations)}
+      {"seed/entries/local/r/openai/2.0.0/src/src/form.rs", ~w(calls results normalizations)},
+      {"seed/entries/local/r/openai/2.0.1/src/src/form.rs", ~w(calls results normalizations)}
     ],
     "recovery_code.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(refused spellings valid)},

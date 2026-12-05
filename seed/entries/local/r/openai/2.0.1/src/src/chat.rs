@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The interface's three functions, as both providers answer them: a chat
+//! request checked before any request is made, then streamed to the
+//! provider and assembled into the answer; what the reagent can do; and
+//! the models the key reaches. The provider's own shapes are built and
+//! read in its module (`crate::provider`) and never leave it.
+
+use serde_json::Value;
+
+use crate::cyfr::host::http::{Method, Request as HttpRequest};
+use crate::cyfr::host::types::Error;
+use crate::exports::model::chat::chat::{
+    Block, DeclineKind, Declined, Description, Model, Request, Response, Role, StopReason,
+};
+use crate::host::{Body, Host};
+use crate::provider;
+use crate::stream::{self, Deltas, Outcome};
+
+/// The need every request names as its connection. CYFR attaches the key
+/// bound to it, so the reagent never holds the key and no request it
+/// builds carries one.
+pub const CONNECTION: &str = "api_key";
+
+/// The `max-tokens` a request that sets none is sent with.
+pub const DEFAULT_MAX_TOKENS: u64 = 16_384;
+
+pub const PROVIDER_TOOLS: &[&str] = &["web_search"];
+
+pub const MEDIA_TYPES: &[&str] = &[
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+];
+
+// ---------------------------------------------------------------------------
+// A checked request
+// ---------------------------------------------------------------------------
+
+/// A chat request the reagent accepted, its JSON texts read.
+pub struct Chat {
+    pub model: String,
+    pub system: Option<String>,
+    pub messages: Vec<Message>,
+    pub tools: Vec<Tool>,
+    pub provider_tools: Vec<String>,
+    pub max_tokens: u64,
+    pub temperature: Option<f64>,
+}
+
+pub struct Message {
+    pub role: Role,
+    pub content: Vec<Part>,
+}
+
+// A provider maps the members its API carries; the rest ride along.
+#[allow(dead_code)]
+pub enum Part {
+    Text(String),
+    Image {
+        media_type: String,
+        data: String,
+    },
+    Document {
+        media_type: String,
+        data: String,
+        filename: Option<String>,
+    },
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+        provider_data: Option<Value>,
+    },
+    ToolResult {
+        tool_call_id: String,
+        name: String,
+        content: String,
+        is_error: bool,
+    },
+}
+
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+/// Check a chat request before any request is made. A request off the
+/// interface's rules is declined `invalid-request`, naming what is wrong;
+/// a model id off the provider's grammar is declined `unknown-model`.
+/// `options` are ignored: this reagent declares none.
+pub fn check(request: Request) -> Result<Chat, Declined> {
+    let invalid = |message: String| declined(DeclineKind::InvalidRequest, message);
+
+    if request.model.is_empty() {
+        return Err(invalid("'model' must not be empty".into()));
+    }
+    if request.system.as_deref() == Some("") {
+        return Err(invalid("'system' must not be empty".into()));
+    }
+    if request.messages.is_empty() {
+        return Err(invalid("'messages' must be a non-empty list".into()));
+    }
+    let messages = request
+        .messages
+        .into_iter()
+        .enumerate()
+        .map(|(i, message)| {
+            if message.content.is_empty() {
+                return Err(invalid(format!("messages[{i}].content must not be empty")));
+            }
+            let role = message.role;
+            let content = message
+                .content
+                .into_iter()
+                .enumerate()
+                .map(|(j, block)| part(role, block, &format!("messages[{i}].content[{j}]")))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(invalid)?;
+            Ok(Message { role, content })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let tools = request
+        .tools
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(i, tool)| {
+            if tool.name.is_empty() {
+                return Err(invalid(format!("tools[{i}].name must not be empty")));
+            }
+            Ok(Tool {
+                name: tool.name,
+                description: tool.description,
+                parameters: object(&tool.parameters, &format!("tools[{i}].parameters"))
+                    .map_err(invalid)?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let provider_tools = request.provider_tools.unwrap_or_default();
+    if let Some(name) = provider_tools.iter().find(|name| !PROVIDER_TOOLS.contains(&name.as_str())) {
+        return Err(invalid(format!(
+            "provider tool '{name}' is not one this reagent offers ({})",
+            PROVIDER_TOOLS.join(", ")
+        )));
+    }
+
+    let max_tokens = match request.max_tokens {
+        None => DEFAULT_MAX_TOKENS,
+        Some(0) => return Err(invalid("'max-tokens' must be at least 1".into())),
+        Some(n) => n,
+    };
+    if request.temperature.is_some_and(|t| !t.is_finite()) {
+        return Err(invalid("'temperature' must be a finite number".into()));
+    }
+
+    if !provider::model_id(&request.model) {
+        return Err(unknown_model(&request.model));
+    }
+
+    Ok(Chat {
+        model: request.model,
+        system: request.system,
+        messages,
+        tools,
+        provider_tools,
+        max_tokens,
+        temperature: request.temperature,
+    })
+}
+
+/// A block as the part it is, where its role allows it: images and
+/// documents in `user` messages, tool calls in `assistant` messages, tool
+/// results in `tool` messages, text in any.
+fn part(role: Role, block: Block, at: &str) -> Result<Part, String> {
+    match (block, role) {
+        (Block::Text(text), _) => Ok(Part::Text(text)),
+        (Block::Image(image), Role::User) => Ok(Part::Image {
+            media_type: image.media_type,
+            data: image.data,
+        }),
+        (Block::Document(document), Role::User) => Ok(Part::Document {
+            media_type: document.media_type,
+            data: document.data,
+            filename: document.filename,
+        }),
+        (Block::ToolCall(call), Role::Assistant) => Ok(Part::ToolCall {
+            arguments: object(&call.arguments, &format!("{at}.arguments"))?,
+            provider_data: match &call.provider_data {
+                None => None,
+                Some(data) => Some(object(data, &format!("{at}.provider-data"))?),
+            },
+            id: call.id,
+            name: call.name,
+        }),
+        (Block::ToolResult(result), Role::Tool) => Ok(Part::ToolResult {
+            tool_call_id: result.tool_call_id,
+            name: result.name,
+            content: result.content,
+            is_error: result.is_error.unwrap_or(false),
+        }),
+        (block, _) => Err(format!("{at}: a '{}' block is not allowed in this role", block_case(&block))),
+    }
+}
+
+fn block_case(block: &Block) -> &'static str {
+    match block {
+        Block::Text(_) => "text",
+        Block::Image(_) => "image",
+        Block::Document(_) => "document",
+        Block::ToolCall(_) => "tool-call",
+        Block::ToolResult(_) => "tool-result",
+    }
+}
+
+/// A JSON text that must hold an object.
+fn object(text: &str, at: &str) -> Result<Value, String> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(value @ Value::Object(_)) => Ok(value),
+        _ => Err(format!("{at} must be a JSON object")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The three functions
+// ---------------------------------------------------------------------------
+
+/// Answer a chat request whole, streaming it on the run's events as it
+/// arrives. A request the reagent declines before any request is made
+/// pushes no event; once the provider is asked, the answer ends the stream
+/// with its usage and stop, or with `declined`.
+pub async fn chat<H: Host>(host: &H, request: Request) -> Result<Response, Declined> {
+    let chat = check(request)?;
+    let mut deltas = Deltas::new(host);
+    let mut assembly = provider::Assembly::default();
+    let outcome = stream::read(host, provider::chat_request(&chat), &mut deltas, &mut assembly).await;
+    let answer = match outcome {
+        Outcome::Completed => provider::finish(assembly, &chat.model),
+        Outcome::Refused { status, body } => Err(refusal(status, &body)),
+        Outcome::Failed(error) => Err(host_declined(error)),
+    };
+    match &answer {
+        Ok(response) => stream::close(&mut deltas, response).await,
+        Err(declined) => stream::declined(&mut deltas, declined).await,
+    }
+    answer
+}
+
+/// What the reagent can do; asked of a model, with that model's limits.
+/// Asked of no model it makes no request.
+pub async fn describe<H: Host>(host: &H, model: Option<String>) -> Result<Description, Declined> {
+    let model = match model {
+        None => None,
+        Some(model) if !provider::model_id(&model) => return Err(unknown_model(&model)),
+        Some(model) => Some(provider::limits(host, &model).await?),
+    };
+    Ok(Description {
+        provider: provider::NAME.into(),
+        tools: true,
+        provider_tools: PROVIDER_TOOLS.iter().map(|t| t.to_string()).collect(),
+        media_types: MEDIA_TYPES.iter().map(|t| t.to_string()).collect(),
+        streaming: true,
+        default_max_tokens: Some(DEFAULT_MAX_TOKENS),
+        options: None,
+        model,
+    })
+}
+
+/// The models the bound key reaches, sorted by id.
+pub async fn models<H: Host>(host: &H) -> Result<Vec<Model>, Declined> {
+    let listing = get_json(host, provider::models_url()).await?;
+    let mut models = provider::models(&listing);
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(models)
+}
+
+// ---------------------------------------------------------------------------
+// Requests and declines
+// ---------------------------------------------------------------------------
+
+/// A request to the provider, named on the connection: CYFR attaches the
+/// key, and the request carries none.
+pub fn request(method: Method, url: String, body: Vec<u8>) -> HttpRequest {
+    HttpRequest {
+        method,
+        url,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body,
+        connection: Some(CONNECTION.into()),
+    }
+}
+
+/// GET `url` and read its JSON answer whole.
+pub async fn get_json<H: Host>(host: &H, url: String) -> Result<Value, Declined> {
+    let (status, body) = host
+        .send(request(Method::Get, url, Vec::new()))
+        .await
+        .map_err(host_declined)?;
+    let (body, bytes) = read_whole(body).await;
+    let ended = body.end().await;
+    let text = String::from_utf8_lossy(&bytes);
+    if !(200..300).contains(&status) {
+        return Err(refusal(status, &text));
+    }
+    ended.map_err(host_declined)?;
+    serde_json::from_str(&text).map_err(|e| {
+        declined(DeclineKind::ProviderError, format!("unreadable provider body: {e}"))
+    })
+}
+
+/// A body's bytes, read to its end.
+pub async fn read_whole<B: Body>(mut body: B) -> (B, Vec<u8>) {
+    let mut bytes = Vec::new();
+    loop {
+        let (rest, chunk) = body.read().await;
+        body = rest;
+        match chunk {
+            Some(chunk) => bytes.extend_from_slice(&chunk),
+            None => return (body, bytes),
+        }
+    }
+}
+
+pub fn declined(kind: DeclineKind, message: impl Into<String>) -> Declined {
+    Declined {
+        kind,
+        message: message.into(),
+        provider: None,
+    }
+}
+
+pub fn unknown_model(model: &str) -> Declined {
+    declined(
+        DeclineKind::UnknownModel,
+        format!("'{model}' is not a model this reagent knows"),
+    )
+}
+
+/// The provider's refusal, its kind read from its status, with the
+/// provider's own body kept beside the message.
+pub fn refusal(status: u16, body: &str) -> Declined {
+    let provider: Value = serde_json::from_str(body).unwrap_or(Value::String(body.to_string()));
+    let message = match provider.get("error") {
+        Some(Value::String(s)) => s.clone(),
+        Some(err) => err
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("the provider refused the request")
+            .to_string(),
+        None => "the provider refused the request".to_string(),
+    };
+    Declined {
+        kind: status_kind(status),
+        message,
+        provider: (!body.is_empty()).then(|| provider.to_string()),
+    }
+}
+
+pub fn status_kind(status: u16) -> DeclineKind {
+    match status {
+        400 | 404 | 413 | 422 => DeclineKind::InvalidRequest,
+        401 | 403 => DeclineKind::Authentication,
+        429 => DeclineKind::RateLimited,
+        503 | 529 => DeclineKind::Overloaded,
+        _ => DeclineKind::ProviderError,
+    }
+}
+
+/// CYFR's error on the provider's request, as the reagent's answer: no key
+/// bound to the connection is `secret-denied`, anything else the request
+/// met is `provider-error`, each with CYFR's sentence.
+pub fn host_declined(error: Error) -> Declined {
+    match error {
+        Error::Refused(refusal) if refusal.kind == "connection_not_granted" => {
+            declined(DeclineKind::SecretDenied, refusal.message)
+        }
+        Error::Refused(refusal) | Error::Failed(refusal) => {
+            declined(DeclineKind::ProviderError, refusal.message)
+        }
+        Error::Uncertain(operation) => declined(
+            DeclineKind::ProviderError,
+            format!("the provider's answer was lost ({operation})"),
+        ),
+    }
+}
+
+/// A tool call's arguments as the answer carries them: the provider's
+/// JSON text as it gave it when it holds an object, an empty object
+/// otherwise.
+pub fn arguments(raw: Option<&Value>) -> String {
+    match raw {
+        Some(Value::String(text)) if serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_object()) => {
+            text.clone()
+        }
+        Some(object @ Value::Object(_)) => object.to_string(),
+        _ => "{}".to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Names in Prima.Model's grammar, for the stream's events
+// ---------------------------------------------------------------------------
+
+pub fn stop_reason(reason: StopReason) -> &'static str {
+    match reason {
+        StopReason::EndTurn => "end_turn",
+        StopReason::ToolCall => "tool_call",
+        StopReason::MaxTokens => "max_tokens",
+        StopReason::ContentFilter => "content_filter",
+        StopReason::Other => "other",
+    }
+}
+
+/// A decline's kind as its JSON form spells it.
+pub fn decline_kind(kind: DeclineKind) -> &'static str {
+    match kind {
+        DeclineKind::InvalidRequest => "invalid-request",
+        DeclineKind::SecretDenied => "secret-denied",
+        DeclineKind::Authentication => "authentication",
+        DeclineKind::RateLimited => "rate-limited",
+        DeclineKind::Overloaded => "overloaded",
+        DeclineKind::ProviderError => "provider-error",
+        DeclineKind::IncompleteStream => "incomplete-stream",
+        DeclineKind::UnknownModel => "unknown-model",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::form;
+    use crate::testing::{credential_header, refusal as cyfr_refusal, run, Fake, Script};
+
+    fn request(document: Value) -> Request {
+        form::request(&document, "request").unwrap()
+    }
+
+    fn user(text: &str) -> Value {
+        json!({"role": "user", "content": [{"text": text}]})
+    }
+
+    /// What a request comes to with a host that answers nothing: declined
+    /// before any request, with nothing on the stream.
+    fn refused_before_any_request(document: Value) -> Declined {
+        let fake = Fake::new();
+        let declined = run(&fake, chat(&fake, request(document))).unwrap_err();
+        assert!(fake.sent.borrow().is_empty());
+        assert!(fake.emitted.borrow().is_empty());
+        declined
+    }
+
+    #[test]
+    fn a_request_off_the_interface_is_declined_before_any_request_is_made() {
+        let cases = [
+            (json!({"model": "", "messages": [user("x")]}), "'model' must not be empty"),
+            (json!({"model": "m", "system": "", "messages": [user("x")]}), "'system' must not be empty"),
+            (json!({"model": "m", "messages": []}), "'messages' must be a non-empty list"),
+            (json!({"model": "m", "messages": [{"role": "user", "content": []}]}), "messages[0].content must not be empty"),
+            (
+                json!({"model": "m", "messages": [{"role": "user", "content": [{"tool-call": {"id": "1", "name": "n", "arguments": "{}"}}]}]}),
+                "messages[0].content[0]: a 'tool-call' block is not allowed in this role",
+            ),
+            (
+                json!({"model": "m", "messages": [{"role": "assistant", "content": [{"image": {"media-type": "image/png", "data": "AA=="}}]}]}),
+                "messages[0].content[0]: a 'image' block is not allowed in this role",
+            ),
+            (
+                json!({"model": "m", "messages": [{"role": "assistant", "content": [{"tool-call": {"id": "1", "name": "n", "arguments": "[1]"}}]}]}),
+                "messages[0].content[0].arguments must be a JSON object",
+            ),
+            (
+                json!({"model": "m", "messages": [{"role": "assistant", "content": [{"tool-call": {"id": "1", "name": "n", "arguments": "{}", "provider-data": "x"}}]}]}),
+                "messages[0].content[0].provider-data must be a JSON object",
+            ),
+            (
+                json!({"model": "m", "messages": [user("x")], "tools": [{"name": "", "description": "", "parameters": "{}"}]}),
+                "tools[0].name must not be empty",
+            ),
+            (
+                json!({"model": "m", "messages": [user("x")], "tools": [{"name": "t", "description": "", "parameters": "{"}]}),
+                "tools[0].parameters must be a JSON object",
+            ),
+            (
+                json!({"model": "m", "messages": [user("x")], "provider-tools": ["nope"]}),
+                "provider tool 'nope' is not one this reagent offers (web_search)",
+            ),
+            (json!({"model": "m", "messages": [user("x")], "max-tokens": 0}), "'max-tokens' must be at least 1"),
+        ];
+        for (document, message) in cases {
+            let declined = refused_before_any_request(document);
+            assert_eq!((declined.kind, declined.message.as_str()), (DeclineKind::InvalidRequest, message));
+        }
+
+        let mut nan = request(json!({"model": "m", "messages": [user("x")]}));
+        nan.temperature = Some(f64::NAN);
+        let fake = Fake::new();
+        let declined = run(&fake, chat(&fake, nan)).unwrap_err();
+        assert_eq!(declined.message, "'temperature' must be a finite number");
+
+        for model in ["../files", "m?x=1", "m#f", "m n", " m", "m\n", "%2e%2e"] {
+            let declined = refused_before_any_request(json!({"model": model, "messages": [user("x")]}));
+            assert_eq!(declined.kind, DeclineKind::UnknownModel, "{model:?}");
+            assert_eq!(declined.message, format!("'{model}' is not a model this reagent knows"));
+        }
+    }
+
+    #[test]
+    fn options_are_ignored_by_a_reagent_that_declares_none() {
+        let fake = Fake::new();
+        let described = run(&fake, describe(&fake, None)).unwrap();
+        assert!(described.options.is_none());
+        assert!(check(request(json!({"model": "m", "messages": [user("x")],
+            "options": [{"name": "effort", "value": {"string": "high"}}]}))).is_ok());
+    }
+
+    #[test]
+    fn every_request_names_the_connection_and_carries_no_credential() {
+        let fake = Fake::new();
+        fake.reply(200, Script::whole(crate::testing::answered()));
+        fake.reply(200, Script::whole(crate::testing::listing(&["m"])));
+        run(&fake, chat(&fake, request(json!({"model": "m", "messages": [user("x")]})))).unwrap();
+        run(&fake, models(&fake)).unwrap();
+
+        let sent = fake.sent.borrow();
+        assert_eq!(sent.len(), 2);
+        for request in sent.iter() {
+            assert_eq!(request.connection.as_deref(), Some(CONNECTION));
+            assert!(request.url.starts_with("https://"), "{}", request.url);
+            for (name, _) in &request.headers {
+                assert!(!credential_header(name), "{name}");
+            }
+        }
+        assert_eq!(sent[0].method, Method::Post);
+        assert_eq!(sent[1].method, Method::Get);
+    }
+
+    #[test]
+    fn describe_asked_of_no_model_makes_no_request() {
+        let fake = Fake::new();
+        let described = run(&fake, describe(&fake, None)).unwrap();
+        assert!(fake.sent.borrow().is_empty());
+        assert_eq!(
+            form::write_description(&described),
+            json!({
+                "provider": provider::NAME,
+                "tools": true,
+                "provider-tools": ["web_search"],
+                "media-types": MEDIA_TYPES,
+                "streaming": true,
+                "default-max-tokens": DEFAULT_MAX_TOKENS,
+                "options": null,
+                "model": null
+            })
+        );
+    }
+
+    #[test]
+    fn a_provider_refusal_is_declined_by_its_status_with_the_provider_s_account() {
+        let limited = refusal(429, "{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit\"}}");
+        assert_eq!(limited.kind, DeclineKind::RateLimited);
+        assert_eq!(limited.message, "slow down");
+        assert_eq!(limited.provider.as_deref(), Some("{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit\"}}"));
+
+        let denied = refusal(401, "{\"error\":\"bad key\"}");
+        assert_eq!((denied.kind, denied.message.as_str()), (DeclineKind::Authentication, "bad key"));
+
+        let rejected = refusal(400, "not json");
+        assert_eq!(rejected.kind, DeclineKind::InvalidRequest);
+        assert_eq!(rejected.provider.as_deref(), Some("\"not json\""));
+
+        assert_eq!(refusal(529, "").kind, DeclineKind::Overloaded);
+        assert_eq!(refusal(529, "").provider, None);
+        assert_eq!(refusal(500, "{}").kind, DeclineKind::ProviderError);
+    }
+
+    #[test]
+    fn cyfr_s_error_on_the_request_is_the_reagent_s_answer() {
+        let unbound = cyfr_refusal("connection_not_granted", "Connect a key for api_key first.");
+        let fake = Fake::new();
+        fake.refuse_send(Error::Refused(unbound));
+        let declined = run(&fake, models(&fake)).unwrap_err();
+        assert_eq!(
+            (declined.kind, declined.message.as_str()),
+            (DeclineKind::SecretDenied, "Connect a key for api_key first.")
+        );
+
+        let fake = Fake::new();
+        fake.refuse_send(Error::Refused(cyfr_refusal("destination_mismatch", "Not this key's destination.")));
+        let declined = run(&fake, chat(&fake, request(json!({"model": "m", "messages": [user("x")]})))).unwrap_err();
+        assert_eq!((declined.kind, declined.message.as_str()), (DeclineKind::ProviderError, "Not this key's destination."));
+        // The chat had begun, so the stream says how it ended.
+        assert_eq!(fake.stream().last().unwrap()["declined"]["kind"], "provider-error");
+
+        let fake = Fake::new();
+        fake.reply(200, Script { chunks: vec![(0, b"data: {".to_vec())], end: Err(Error::Failed(cyfr_refusal("upstream_reset", "The provider closed the connection."))) });
+        let declined = run(&fake, chat(&fake, request(json!({"model": "m", "messages": [user("x")]})))).unwrap_err();
+        assert_eq!((declined.kind, declined.message.as_str()), (DeclineKind::ProviderError, "The provider closed the connection."));
+
+        assert_eq!(host_declined(Error::Uncertain("http.send".into())).kind, DeclineKind::ProviderError);
+    }
+
+    #[test]
+    fn a_request_that_sets_no_token_ceiling_is_sent_the_default() {
+        let chat = check(request(json!({"model": "m", "messages": [user("x")]}))).unwrap();
+        assert_eq!(chat.max_tokens, DEFAULT_MAX_TOKENS);
+        let chat = check(request(json!({"model": "m", "messages": [user("x")], "max-tokens": 4_294_967_296u64}))).unwrap();
+        assert_eq!(chat.max_tokens, 4_294_967_296);
+    }
+
+    #[test]
+    fn a_tool_call_s_arguments_are_the_provider_s_object_or_an_empty_one() {
+        assert_eq!(arguments(Some(&json!("{\"a\": 1}"))), "{\"a\": 1}");
+        assert_eq!(arguments(Some(&json!({"a": 1}))), "{\"a\":1}");
+        for other in [json!("[1]"), json!("not json"), json!(3), Value::Null] {
+            assert_eq!(arguments(Some(&other)), "{}", "{other}");
+        }
+        assert_eq!(arguments(None), "{}");
+    }
+}
