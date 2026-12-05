@@ -3413,8 +3413,59 @@ defmodule Aqua.CrewTest do
       await_status(ctx, turn_id, "completed")
     end
 
-    test "due after five quiet seconds: one message lists both sends' acts oldest first, " <>
-           "names itself on their rows, receipts the record and opens Aqua's turn as the person",
+    test "an answer sent while the thread's record waits on its quiet wakes the consumer, " <>
+           "and the batch is told at once, the dismissal before it with it",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      # A quiet of an hour and a tick far off: only the answer's own wake
+      # can tell the batch within the test.
+
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: asks, key: asks_key}] =
+        cards!(ctx, today, [
+          %{"title" => "Menu"},
+          %{"title" => "Which?", "asks" => "many", "choices" => ["A", "B", "C"]}
+        ])
+
+      crew = crew!(tick_ms: :timer.hours(1), quiet: 3_600)
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      wait_until(fn -> length(waiting(ctx, today)) == 1 end, 30_000, "the send's record")
+
+      # The dismissal's wake is in the consumer's mailbox once its send
+      # returns (a local broadcast); a call behind it returns once that
+      # drain has found the batch not quiet, so no wake but the answer's
+      # can tell it.
+      _ = :sys.get_state(crew)
+      assert told(ctx, today) == []
+
+      question = question!(ctx, today, asks_key)
+
+      sent!(ctx, "daily", [
+        %{
+          "card" => asks,
+          "act" => "answer",
+          "question" => question,
+          "picked" => [0, 2],
+          "words" => "and the rest tomorrow"
+        }
+      ])
+
+      wait_until(fn -> told(ctx, today) != [] end, 30_000, "the answer's message")
+      assert [%{turn_id: turn_id} = message] = told(ctx, today)
+
+      assert [%{"act" => "dismiss"}, %{"act" => "answer", "labels" => ["A", "C"]} = answer] =
+               Tape.payload(message)["card_send"]["acts"]
+
+      assert answer["words"] == "and the rest tomorrow"
+      assert message.content =~ "«A»" and message.content =~ "«C»"
+      assert message.content =~ "and the rest tomorrow"
+      await_status(ctx, turn_id, "completed")
+    end
+
+    test "a change alone waits five quiet seconds and an answer is due at once: one message " <>
+           "lists both sends' acts oldest first, names itself on their rows, receipts the " <>
+           "record and opens Aqua's turn as the person",
          %{ctx: ctx} do
       script!([reply("Noted.")])
       today = today!(ctx)
@@ -3440,18 +3491,21 @@ defmodule Aqua.CrewTest do
         %{"card" => menu, "act" => "change", "set" => %{"title" => "Dinner menu"}}
       ])
 
+      # A batch of a change alone is not told until it is five seconds
+      # quiet.
+      :ok = aged!(ctx, today, 3)
+      assert {:ok, %{"pending" => 1}} = drain(ctx)
+      assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
+
+      # A send holding an answer makes the batch due at once, its newest
+      # act no older than the send.
       sent!(ctx, "daily", [
-        %{"card" => asks, "act" => "answer", "press" => Prima.Card.press(asks, question, 1)},
+        %{"card" => asks, "act" => "answer", "question" => question, "picked" => [1]},
         %{"card" => old, "act" => "dismiss"},
         %{"card" => words, "act" => "change", "set" => %{"text" => "Soup first"}},
         %{"card" => layout, "act" => "change", "set" => %{"params" => %{"columns" => 3}}}
       ])
 
-      :ok = aged!(ctx, today, 3)
-      assert {:ok, %{"pending" => 1}} = drain(ctx)
-      assert {told(ctx, today), length(waiting(ctx, today))} == {[], 1}
-
-      :ok = aged!(ctx, today, 5)
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = told(ctx, today)
 
@@ -3749,6 +3803,50 @@ defmodule Aqua.CrewTest do
       assert receipts(ctx, today) == ["applied", "applied"]
 
       assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [one.id, two.id, two.id]
+    end
+
+    test "past a message's bound, an answer in the batch's second message tells the first at " <>
+           "once, and the message after it follows at once too, no row aged",
+         %{ctx: ctx} do
+      script!([reply("One."), reply("Two."), reply("Three.")])
+      today = today!(ctx)
+
+      [%{id: long}, %{id: asks, key: asks_key}, %{id: wide}] =
+        cards!(ctx, today, [
+          %{"title" => "Long"},
+          %{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]},
+          %{"title" => "Wide"}
+        ])
+
+      question = question!(ctx, today, asks_key)
+      [first, second, third] = for glyph <- ["😀", "🌙", "🌊"], do: String.duplicate(glyph, 4096)
+
+      sent!(ctx, "daily", [%{"card" => long, "act" => "change", "set" => %{"text" => first}}])
+
+      sent!(ctx, "daily", [
+        %{"card" => long, "act" => "change", "set" => %{"text" => second}},
+        %{"card" => asks, "act" => "answer", "question" => question, "picked" => [1]},
+        %{"card" => wide, "act" => "change", "set" => %{"text" => third}}
+      ])
+
+      # Each message fits one change of 4,096 emoji; the answer rides in
+      # the second. Nothing is aged: every drain is before the quiet.
+      assert {:ok, %{"applied" => 1}} = drain(ctx), "the first message waited on its quiet"
+      assert [one] = told(ctx, today)
+      await_status(ctx, one.turn_id, "completed")
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [_one, two] = told(ctx, today)
+      await_status(ctx, two.turn_id, "completed")
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx),
+             "the rest after the answer waited on its quiet"
+
+      assert [_one, _two, three] = told(ctx, today)
+
+      acts = fn message -> Enum.map(Tape.payload(message)["card_send"]["acts"], & &1["act"]) end
+      assert Enum.map([one, two, three], acts) == [["change"], ["change", "answer"], ["change"]]
+      assert Enum.map(Tape.payload(two)["card_send"]["acts"], & &1["labels"]) == [nil, ["B"]]
     end
 
     test "past a message's bound, a consumer whose claim lapsed commits neither post",

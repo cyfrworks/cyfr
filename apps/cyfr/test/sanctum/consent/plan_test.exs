@@ -2910,10 +2910,10 @@ defmodule Sanctum.Consent.PlanTest do
       end
 
       {acting, rows} =
-        canvas.("plan-acting", %{"acts" => ["dismiss", "answer", "change.params"]})
+        canvas.("plan-acting", %{"acts" => ["dismiss", "answer.words", "change.params"]})
 
       assert by_kind(decode!(rows))[{:card_acts, acting}] == [
-               %{"acts" => ["answer", "change.params", "dismiss"]}
+               %{"acts" => ["answer.words", "change.params", "dismiss"]}
              ]
 
       # A canvas that declares no act, by no key or by an empty list, has

@@ -658,3 +658,32 @@ section > .jobs {
   background: color-mix(in srgb, var(--overlay) 60%, transparent);
   outline: none;
 }
+
+/* A waiting card's answer form and a card's Edit: its fields, then its presses. */
+.answer-form,
+.edit {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.answer-form textarea,
+.edit input,
+.edit textarea {
+  font: inherit;
+  font-size: 13px;
+  color: var(--t1);
+  background: var(--overlay);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.answer-form textarea:focus-visible,
+.edit input:focus-visible,
+.edit textarea:focus-visible {
+  outline: 1px solid var(--accent-2);
+}

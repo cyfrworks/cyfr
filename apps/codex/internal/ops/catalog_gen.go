@@ -902,7 +902,7 @@ type CanvasWriteArgs struct {
 	Chrome Field[string] `json:"chrome,omitzero"`
 	// write: the canvas block's params, the shape of what the page reads of a card's params, as a stream's shape is written; omit when it reads none
 	Params Field[any] `json:"params,omitzero"`
-	// write: the canvas block's acts, the acts on a card the page sends, each once, of answer, dismiss, change.words, change.params; omit when it sends none
+	// write: the canvas block's acts, the acts on a card the page sends, each once, of answer.words, dismiss, change.words, change.params; omit when it sends none
 	Acts Field[any] `json:"acts,omitzero"`
 }
 
@@ -936,13 +936,11 @@ type CardActArgsActsItem struct {
 	Act  string `json:"act"`
 	// the person's own id for this act, so a retry answers the first and writes nothing
 	ClientId Field[string] `json:"client_id,omitzero"`
-	// answer: the value of the choice pressed, as the card gives it
-	Press Field[string] `json:"press,omitzero"`
 	// answer: the identity of the question answered, as the card gives it
 	Question Field[string] `json:"question,omitzero"`
 	// answer: the places of the choices picked, counted from 0
 	Picked Field[[]int] `json:"picked,omitzero"`
-	// answer: the person's own words
+	// answer: the answer's words, at most 4,096 code points
 	Words Field[string] `json:"words,omitzero"`
 	// change: the card's new title, text or params, each whole; {} clears the params
 	Set Field[CardActArgsActsItemSet] `json:"set,omitzero"`

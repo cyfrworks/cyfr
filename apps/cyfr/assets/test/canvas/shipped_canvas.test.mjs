@@ -32,9 +32,16 @@ import {
   SENTENCES,
   STEPS,
   STREAMS,
-  TOO_SOON,
   WIDGETS,
+  BLANK,
+  EMPTY_ANSWER,
+  TOO_LONG,
+  WORDS_MAX,
+  answerAct,
   answerCard,
+  boundWords,
+  draftOf,
+  keepDraft,
   atWork,
   attentionColumn,
   board,
@@ -56,7 +63,10 @@ import {
   installed,
   isShown,
   monogram,
-  openChat,
+  openEdit,
+  editAct,
+  pick,
+  saveEdit,
   openTincture,
   parseRef,
   postured,
@@ -81,9 +91,9 @@ import {
   text,
   today,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.9.2/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.9.3/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.2/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.3/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -619,9 +629,11 @@ describe("the installed tinctures", () => {
       return openTincture(cyfr, notes)
     }
     assert.equal(await said({outcome: "opened"}), null)
-    // Dropped as too soon after the last spend of the activation, as Retry says.
-    assert.equal(await said({outcome: "cancelled", reason: "too_soon"}), "Tap again in a moment")
-    assert.equal(TOO_SOON, "Tap again in a moment")
+    // Dropped as too soon after the last spend of the activation: the
+    // shell says so once for every frame, so the canvas draws no line of
+    // its own.
+    assert.equal(await said({outcome: "cancelled", reason: "too_soon"}), null)
+    assert.doesNotMatch(sources().join("\n"), /Tap again in a moment/)
     // Not acted on for any other reason: the bridge's drop of a tap whose
     // frame the shell did not hold focused, shown and live, and the
     // shell's own, which name none.
@@ -1126,11 +1138,13 @@ describe("recent runs", () => {
     }
     assert.equal(await said({outcome: "refused", reason: "uncertain"}), "No answer came: look at your runs before trying again")
     assert.equal(await said({outcome: "refused", reason: "internal"}), "It could not run again")
-    assert.equal(await said({outcome: "cancelled", reason: "too_soon"}), "Tap again in a moment")
+    assert.equal(await said({outcome: "cancelled", reason: "too_soon"}), null)
     assert.equal(await said({outcome: "cancelled"}), "Nothing ran")
     assert.equal(calls.press.length, 12)
     assert.ok(calls.press.every((press) => press[0] === "retry-run" && press[1] === "ex-1"))
-    assert.doesNotMatch(sources().join("\n"), /\["conflict",/)
+    const retryWords = model().match(/const RETRY_REFUSED = new Map\(\[[\s\S]*?\]\);/)
+    assert.ok(retryWords, "the model holds no RETRY_REFUSED")
+    assert.doesNotMatch(retryWords[0], /\["conflict",/)
   })
 })
 
@@ -1290,11 +1304,11 @@ describe("the thread's cards", () => {
 
     const [first] = view.open
     assert.equal(first.title, "Lunch with Sam on Friday?")
-    assert.deepEqual([first.mark, first.waits, first.inChat], ["Needs you", true, false])
     const item = daily.picture.find((i) => i.id === first.id)
+    assert.deepEqual([first.mark, first.waits, first.asks, first.question], ["Needs you", true, "one", item.question])
     assert.deepEqual(first.choices, [
-      {label: "Yes", press: item.press[0], picked: false},
-      {label: "No", press: item.press[1], picked: false}
+      {label: "Yes", picked: false},
+      {label: "No", picked: false}
     ])
 
     const errands = titled(view, "Errands")
@@ -1313,33 +1327,190 @@ describe("the thread's cards", () => {
     assert.ok(titled(view, "Call the plumber"))
   })
 
-  test("a press on a choice answers with that choice's press value, Dismiss dismisses, each a list of one; a press on a summary asks for that thread", async () => {
+  test("Send answers with what the form holds, Dismiss dismisses, each a list of one; a press on a summary asks for that thread", async () => {
     const view = board(pictured(daily))
     const [question] = view.open
     const {cyfr, calls, answers} = shell()
-    answers.card.push({outcome: "accepted"}, {outcome: "accepted"})
-    assert.equal(await answerCard(cyfr, question, question.choices[1].press), null)
+    answers.card.push({outcome: "accepted"}, {outcome: "accepted"}, {outcome: "accepted"})
+    // A card that asks one: a second pick takes the first one's place.
+    const picked = pick(pick(BLANK, question, 0), question, 1)
+    assert.equal(await answerCard(cyfr, question, picked), null)
+    assert.equal(await answerCard(cyfr, question, {...picked, words: "  if it is not raining  "}), null)
     assert.equal(await dismissCard(cyfr, question), null)
     assert.deepEqual(calls.card, [
-      [{card: question.id, act: "answer", press: question.choices[1].press}],
+      [{card: question.id, act: "answer", question: question.question, picked: [1]}],
+      [{card: question.id, act: "answer", question: question.question, picked: [1], words: "if it is not raining"}],
       [{card: question.id, act: "dismiss"}]
     ])
     showThread(cyfr, view.threads[0])
     assert.deepEqual(calls.settings, [["aqua", workspace.subject]])
 
-    // A send not taken says so where the person pressed.
+    // A send not taken says so where the person pressed: a question that
+    // changed since it was drawn is refused by the store as a conflict.
     answers.card.push(
       {outcome: "refused", reason: "invalid_argument", at: 0},
+      {outcome: "refused", reason: "conflict", at: 0},
       {outcome: "cancelled"},
       {outcome: "refused", reason: "uncertain"}
     )
     assert.equal(await dismissCard(cyfr, question), "This card has changed")
+    assert.equal(await answerCard(cyfr, question, picked), "This card has changed")
     assert.equal(await dismissCard(cyfr, question), "Nothing was sent")
     assert.equal(await dismissCard(cyfr, question), "No answer came: the card shows what stands")
 
-    assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, press\)\.then\(say\)\}/)
+    assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, draft\)\.then\(say\)\}>\s*<b>Send<\/b>/)
     assert.match(page(), /onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.dismiss\}/)
     assert.match(page(), /onClick=\{\(\) => showThread\(cyfr, thread\)\}/)
+  })
+
+  test("a card that asks many sends two picks and words in one answer, and a press lets a pick go", async () => {
+    const many = titled(board(pictured(workspace)), "What comes over from the old blog?")
+    assert.equal(many.asks, "many")
+    const {cyfr, calls, answers} = shell()
+    answers.card.push({outcome: "accepted"})
+    const draft = {...pick(pick(pick(pick(BLANK, many, 2), many, 0), many, 1), many, 1), words: "and the drafts"}
+    assert.deepEqual(draft.picked, [0, 2])
+    assert.equal(await answerCard(cyfr, many, draft), null)
+    assert.deepEqual(calls.card, [[{card: many.id, act: "answer", question: many.question, picked: [0, 2], words: "and the drafts"}]])
+  })
+
+  test("the answer form: a words box on every asking card, a draft that lives as long as its question, and an empty Send that says so and sends nothing", async () => {
+    const view = board(pictured(daily))
+    const [one] = view.open
+    const {cyfr, calls} = shell()
+
+    // A words box beside the choices on every asking card, one included,
+    // and a form only while the card waits.
+    assert.match(page(), /\{card\.question \? \(\s*<AnswerForm key=\{card\.form\} card=\{card\} say=\{say\} \/>/)
+    assert.match(page(), /<textarea\s+aria-label="Your answer in words"/)
+    assert.doesNotMatch(page(), /card\.asks === "one" &&/)
+    const words = {id: "msg_019d2a41-0400-7b20-9c4d-5e6f7a8b9c0d", kind: "card", card_key: "C9", title: "Why?", stands: "open", mark: "open", waits: true, asks: "words", choices: null, question: "0011223344556677", order: 1}
+    const asked = titled(board(pictured(daily, [...daily.picture, words])), "Why?")
+    assert.deepEqual([asked.asks, asked.question, asked.choices], ["words", "0011223344556677", []])
+    const answered = titled(board(pictured(daily, [...daily.picture, {...words, waits: false, answer: {picked: [], words: "Because", at: "2026-12-05T10:00:00Z"}}])), "Why?")
+    assert.deepEqual([answered.question, answered.words], ["", "Because"])
+
+    // The form is keyed by the card and its question: a new picture of the
+    // same question keeps the draft, a changed question starts afresh.
+    const item = daily.picture.find((i) => i.id === one.id)
+    const again = board(pictured(daily, [...daily.picture, {...item, revision: 999, title: "Lunch with Sam, Friday?"}])).open[0]
+    const changed = board(pictured(daily, [...daily.picture, {...item, revision: 999, question: "ffeeddccbbaa9988"}])).open[0]
+    assert.equal(again.form, one.form)
+    assert.notEqual(changed.form, one.form)
+    assert.equal(one.form, `${one.id}:${one.question}`)
+
+    // Send with nothing picked or written says so and sends nothing.
+    assert.equal(await answerCard(cyfr, one, BLANK), EMPTY_ANSWER)
+    assert.equal(await answerCard(cyfr, one, {picked: [], words: "   "}), EMPTY_ANSWER)
+    assert.equal(answerAct(one, pick(pick(BLANK, one, 0), one, 0)), null)
+    assert.deepEqual(calls.card, [])
+    assert.equal(EMPTY_ANSWER, "Pick a choice or write an answer first")
+  })
+
+  test("a draft is the model's, by card and question: a card Aqua moves into a group while the person types keeps its picks and words, and an answer that stands lets it go", async () => {
+    const [one] = board(pictured(daily)).open
+    const item = daily.picture.find((i) => i.id === one.id)
+    const errands = daily.picture.find((i) => i.title === "Errands")
+    assert.deepEqual(draftOf(one), BLANK)
+    const started = keepDraft(one, {...pick(BLANK, one, 0), words: "after the review"})
+
+    // Aqua changes only where the card sits: under the group Errands.
+    const view = board(pictured(daily, [...daily.picture, {...item, revision: 999, inside: errands.id}]))
+    const moved = titled(view, "Errands").inside.find((card) => card.id === one.id)
+    assert.ok(moved && !view.open.some((card) => card.id === one.id))
+    assert.deepEqual(draftOf(moved), {picked: [0], words: "after the review"})
+    assert.equal(draftOf(moved), started)
+
+    // The form drawn reads its draft from the model and keeps each change
+    // there, never in a state of its own that a new mount starts blank.
+    assert.match(page(), /const \[draft, setShown\] = useState<Draft>\(\(\) => draftOf\(card\)\);\s*const setDraft = \(next: Draft\) => setShown\(keepDraft\(card, next\)\);/)
+    assert.doesNotMatch(page(), /useState<Draft>\(BLANK\)/)
+
+    const {cyfr, answers} = shell()
+    answers.card.push({outcome: "refused", reason: "conflict", at: 0}, {outcome: "accepted"})
+    assert.equal(await answerCard(cyfr, moved, draftOf(moved)), "This card has changed")
+    assert.equal(draftOf(moved), started)
+    assert.equal(await answerCard(cyfr, moved, draftOf(moved)), null)
+    assert.deepEqual(draftOf(moved), BLANK)
+  })
+
+  test("an answer's words run to 4,096 code points as CYFR counts them: 4,096 emoji are sent whole, and words past the bound are cut by the box and never sent", async () => {
+    const [one] = board(pictured(daily)).open
+    const {cyfr, calls, answers} = shell()
+    answers.card.push({outcome: "accepted"})
+    assert.equal(WORDS_MAX, 4096)
+
+    // 4,096 emoji are 8,192 UTF-16 units, which a maxLength of 4,096 cut
+    // in half; the box keeps them all and cuts the 4,097th.
+    const emoji = "😀".repeat(4096)
+    assert.equal(boundWords(emoji), emoji)
+    assert.equal(boundWords(emoji + "😀"), emoji)
+    assert.equal(boundWords("e\u0301".repeat(2049)), "e\u0301".repeat(2048))
+    assert.equal(await answerCard(cyfr, one, {picked: [], words: emoji}), null)
+    assert.deepEqual(calls.card, [[{card: one.id, act: "answer", question: one.question, words: emoji}]])
+
+    // Words past the bound that reach Send are said too long, not sent.
+    assert.equal(await answerCard(cyfr, one, {picked: [0], words: "e\u0301".repeat(2049)}), TOO_LONG)
+    assert.equal(await answerCard(cyfr, one, {picked: [], words: "a".repeat(4097)}), TOO_LONG)
+    assert.equal(calls.card.length, 1)
+    assert.equal(TOO_LONG, "This answer is too long: at most 4,096 characters")
+
+    assert.doesNotMatch(page(), /maxLength/)
+    assert.match(page(), /onChange=\{\(event\) => setDraft\(\{ \.\.\.draft, words: boundWords\(event\.target\.value\) \}\)\}/)
+  })
+
+  test("a Save pressed while one is on its way does nothing: Edit closes only on the first Save's own acceptance and stays open with why when it is refused", async () => {
+    const pages = titled(board(pictured(workspace)), "Write the pages")
+    const {cyfr, calls, answers} = shell()
+    let refuse
+    answers.card.push(new Promise((resolve) => (refuse = resolve)), {outcome: "accepted"})
+    const sending = []
+    const edit = openEdit(pages)
+    const values = {title: "Write the four pages", text: pages.text}
+
+    const first = saveEdit(cyfr, edit, values, (on) => sending.push(on))
+    assert.equal(await saveEdit(cyfr, edit, values, (on) => sending.push(on)), undefined)
+    assert.deepEqual([calls.card.length, sending], [1, [true]])
+    refuse({outcome: "refused", reason: "conflict", at: 0})
+    assert.equal(await first, "This card has changed")
+    assert.deepEqual(sending, [true, false])
+
+    // The refused Save may be pressed again, and its acceptance closes Edit.
+    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.equal(calls.card.length, 2)
+
+    // The page offers no Save while one is on its way, ignores a Save that
+    // sent nothing, and closes Edit on an acceptance alone.
+    assert.match(page(), /\{!sending && \(\s*<button\s+type="button"\s+className="chip action"\s+onClick=\{\(\) => saveEdit\(cyfr, edit, values, setSending\)\.then\(saved\)\}\s*>\s*<b>Save<\/b>/)
+    assert.match(page(), /if \(reason === undefined\) return;\s*if \(reason === null\) setEdit\(null\);\s*say\(reason\);/)
+  })
+
+  test("Edit changes a card in place: Save sends only the fields changed from what Edit opened on, and the same Save twice sends one change", async () => {
+    const pages = titled(board(pictured(workspace)), "Write the pages")
+    const {cyfr, calls, answers} = shell()
+    answers.card.push({outcome: "accepted"}, {outcome: "refused", reason: "conflict", at: 0}, {outcome: "accepted"})
+
+    const edit = openEdit(pages)
+    assert.deepEqual(edit.read, {title: "Write the pages", text: pages.text})
+    // Aqua changes the text meanwhile; the person changed only the title,
+    // so the text Aqua wrote stands.
+    const values = {title: "Write the four pages", text: pages.text}
+    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.equal(await saveEdit(cyfr, edit, values), undefined)
+    assert.deepEqual(calls.card, [[{card: pages.id, act: "change", set: {title: "Write the four pages"}}]])
+
+    // Nothing changed sends nothing; a refused Save may be pressed again.
+    assert.equal(editAct(openEdit(pages), {title: pages.title, text: pages.text}), null)
+    const other = openEdit(pages)
+    assert.equal(await saveEdit(cyfr, other, {title: pages.title, text: "New text"}), "This card has changed")
+    assert.equal(await saveEdit(cyfr, other, {title: pages.title, text: "New text"}), null)
+    assert.deepEqual(calls.card.slice(1), [
+      [{card: pages.id, act: "change", set: {text: "New text"}}],
+      [{card: pages.id, act: "change", set: {text: "New text"}}]
+    ])
+
+    assert.match(page(), /\{!card\.closed && !edit && \(\s*<button className="chip" title="Change its title and text" onClick=\{begin\}>\s*Edit/)
+    assert.doesNotMatch(page(), /openChat|Answer in the chat/)
   })
 
   test("on a workspace thread: a task shows its member, the job's state and when it was handed over and ended, a group its count, and a job with no card shows on its own", (t) => {
@@ -1377,24 +1548,14 @@ describe("the thread's cards", () => {
     assert.match(page(), /state\.thread\?\.kind === "daily" && \(/)
   })
 
-  test("a file's press shows it; a card that asks for several choices, and Edit on any card, ask for the chat at that card", () => {
+  test("a file's press shows it", () => {
     const view = board(pictured(workspace))
     const {cyfr, calls} = shell()
     const pages = titled(view, "Write the pages")
     showFile(cyfr, pages.files[0])
     assert.deepEqual(calls.show, [pages.files[0].id])
     assert.equal(pages.files[0].id, "msg_019d2a41-0100-7b20-9c4d-5e6f7a8b9c0d/page-01.md")
-
-    const many = titled(view, "What comes over from the old blog?")
-    assert.equal(many.inChat, true)
-    assert.ok(many.choices.every((choice) => choice.press === null))
-    openChat(cyfr, many)
-    openChat(cyfr, pages)
-    assert.deepEqual(calls.settings, [["aqua", many.id], ["aqua", pages.id]])
     assert.deepEqual(calls.card, [])
-
-    assert.match(page(), /card\.inChat && \(\s*<button className="chip action" onClick=\{\(\) => openChat\(cyfr, card\)\}>/)
-    assert.match(page(), /onClick=\{\(\) => openChat\(cyfr, card\)\}>\s*Edit/)
     assert.match(page(), /onClick=\{\(\) => showFile\(cyfr, file\)\}/)
   })
 
@@ -1652,10 +1813,10 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
   test("the page calls the SDK only from a tap's handler, and the model presses and writes only in the handlers' calls", () => {
     const taps = [
       ...page().matchAll(
-        /(pressSchedule|showWidget|hideStep|showSteps|takeStep|openTincture|showRun|grantEntry|answerCard|dismissCard|openChat|showFile|showThread)\(cyfr/g
+        /(pressSchedule|showWidget|hideStep|showSteps|takeStep|openTincture|showRun|grantEntry|answerCard|dismissCard|saveEdit|showFile|showThread)\(cyfr/g
       )
     ]
-    assert.equal(taps.length, 15)
+    assert.equal(taps.length, 14)
     for (const tap of taps) assert.match(page().slice(0, tap.index), /onClick=\{\(\) => $/)
     assert.doesNotMatch(page(), /cyfr\.(press|prefs|open|settings|grant|card|show)\(/)
 
@@ -1764,10 +1925,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.9.2, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.9.3, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.9.2")
+    assert.equal(declared.version, "0.9.3")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
@@ -1785,9 +1946,9 @@ describe("the manifest", () => {
     assert.equal(block.chrome, "chrome.css")
   })
 
-  test("declares the acts answer and dismiss, reading the cards, and no params and no control of a card's operation", () => {
+  test("declares the acts answer.words, dismiss and change.words, reading the cards, and no params and no control of a card's operation", () => {
     const {canvas: block} = manifest().tincture
-    assert.deepEqual(block.acts, ["answer", "dismiss"])
+    assert.deepEqual(block.acts, ["answer.words", "dismiss", "change.words"])
     assert.ok(block.data.includes(CARDS))
     assert.equal("params" in block, false)
     assert.ok(block.controls.every((control) => control.operation !== "card.act"))

@@ -163,8 +163,9 @@ defmodule Prima.TinctureWire do
       twice, and `args.call`, the number its answer, `card`
       (`card_answer/4`), carries back. An entry is exactly `card`, the
       card's id (`subject_id?/1`), and `act` with that act's fields:
-      `answer` with `press`, a value the card's stream publishes
-      (`press_value?/1`); `dismiss` with nothing more; or `change` with
+      `answer` with `question`, a string, and `picked`, a list of at
+      most eight places of the card's choices counted from 0, `words`, a
+      string of at most 4,096 code points (`Prima.Card.words_max/0`), or both; `dismiss` with nothing more; or `change` with
       `set`, one or more of `title`, `text` and `params` and nothing else, each the
       field's new value whole. The list has no count: what bounds it is
       the shell's socket. What each value may hold, and whether the act
@@ -1583,8 +1584,12 @@ defmodule Prima.TinctureWire do
   defp act?(%{"card" => card} = entry), do: subject_id?(card) and act_shape?(entry)
   defp act?(_entry), do: false
 
-  defp act_shape?(%{"act" => "answer", "press" => press} = entry) when map_size(entry) == 3,
-    do: press_value?(press)
+  defp act_shape?(%{"act" => "answer", "question" => question} = entry)
+       when is_binary(question) do
+    Map.keys(entry) -- ~w(card act question picked words) == [] and
+      (Map.has_key?(entry, "picked") or Map.has_key?(entry, "words")) and
+      picked?(Map.get(entry, "picked", [])) and words?(Map.get(entry, "words", ""))
+  end
 
   defp act_shape?(%{"act" => "dismiss"} = entry), do: map_size(entry) == 2
 
@@ -1594,6 +1599,22 @@ defmodule Prima.TinctureWire do
         Enum.all?(Map.keys(set), &(&1 in @card_set_fields))
 
   defp act_shape?(_entry), do: false
+
+  # An answer's picks: at most `Prima.Card.choices_max/0`, each the place of
+  # one of them, so no number the two ends read apart is admitted.
+  defp picked?(picked) when is_list(picked) do
+    max = Prima.Card.choices_max()
+
+    proper_length(picked, 0) != nil and length(picked) <= max and
+      Enum.all?(picked, &(is_integer(&1) and &1 >= 0 and &1 < max))
+  end
+
+  defp picked?(_picked), do: false
+
+  # An answer's words: a string of at most `Prima.Card.words_max/0` code
+  # points, as both ends count them.
+  defp words?(words) when is_binary(words), do: Prima.Card.words_fit?(words)
+  defp words?(_words), do: false
 
   # Exactly `ref`, an entry's reference: a reagent's or a tincture's.
   defp grant_args?(%{"ref" => ref} = args) when map_size(args) == 1 do

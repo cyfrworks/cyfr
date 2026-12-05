@@ -520,7 +520,6 @@ defmodule Arca.CardsTest do
       aqua!(actor, wednesday, [%{"card" => on_day(key, monday), "choices" => ["c", "d"]}])
 
       seen = card(actor, wednesday, id)
-      press = Prima.Card.press(id, seen.question, 0)
 
       {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
 
@@ -532,16 +531,17 @@ defmodule Arca.CardsTest do
 
       before = length(rows(wednesday.id))
 
-      assert {:error, {:card, :changed}} =
-               act(actor, wednesday, %{"card" => id, "act" => "answer", "press" => press})
+      answer = fn question, picked ->
+        %{"card" => id, "act" => "answer", "question" => question, "picked" => [picked]}
+      end
+
+      assert {:error, {:card, :changed}} = act(actor, wednesday, answer.(seen.question, 0))
 
       assert length(rows(wednesday.id)) == before
 
       # The question as it now reads takes it.
-      press = Prima.Card.press(id, after_it.question, 1)
-
       assert {:ok, %{message: %{card_id: ^id, card_rev: 4}}} =
-               act(actor, wednesday, %{"card" => id, "act" => "answer", "press" => press})
+               act(actor, wednesday, answer.(after_it.question, 1))
 
       assert %{answer: %{labels: ["d"], picked: [1]}} = card(actor, wednesday, id)
       assert %{status: "answered"} = first(id)
@@ -634,12 +634,24 @@ defmodule Arca.CardsTest do
 
       assert {:error, {:card, :not_asked}} = act(actor, day, answer.(note, %{"words" => "x"}))
 
-      assert {:error, {:card, :invalid_press}} =
-               act(actor, day, %{
-                 "card" => one,
-                 "act" => "answer",
-                 "press" => Prima.Card.press(words, q.(words), 0)
-               })
+      # An answer names its question; a press is no key of it.
+      assert {:error, {:card, :invalid_act}} =
+               act(actor, day, %{"card" => one, "act" => "answer", "picked" => [0]})
+
+      assert {:error, {:card, :invalid_act}} =
+               act(actor, day, answer.(one, %{"picked" => [0], "press" => "#{one}:#{q.(one)}:0"}))
+
+      # Words are at most 4,096 code points.
+      assert {:error, {:card, {"words", :too_long}}} =
+               act(actor, day, answer.(words, %{"words" => String.duplicate("é", 4_097)}))
+
+      # Counted in code points, not graphemes: 2,049 letters with a
+      # combining acute are 2,049 graphemes and 4,098 code points.
+      assert {:error, {:card, {"words", :too_long}}} =
+               act(actor, day, answer.(words, %{"words" => String.duplicate("e\u0301", 2_049)}))
+
+      assert {:ok, _} =
+               act(actor, day, answer.(words, %{"words" => String.duplicate("é", 4_096)}))
 
       assert {:ok, _} = act(actor, day, answer.(one, %{"picked" => [1], "words" => "and why"}))
       assert %{answer: %{picked: [1], labels: ["b"], words: "and why"}} = card(actor, day, one)
@@ -1098,22 +1110,28 @@ defmodule Arca.CardsTest do
         aqua!(actor, workspace, [%{"title" => "Pick", "asks" => "one", "choices" => ["a", "b"]}])
 
       assert state(actor, workspace) == "needs_you"
-      press = Prima.Card.press(id, card(actor, workspace, id).question, 0)
+      question = card(actor, workspace, id).question
 
-      assert {:error, {:entry, 0, :invalid_press}} =
+      # A canvas answers in the person's shape; a press is no key of it.
+      assert {:error, {:entry, 0, :invalid_act}} =
+               canvas(actor, workspace, [
+                 %{"card" => id, "act" => "answer", "press" => "#{id}:#{question}:0"}
+               ])
+
+      assert {:ok, _} =
                canvas(actor, workspace, [
                  %{
                    "card" => id,
                    "act" => "answer",
-                   "question" => card(actor, workspace, id).question,
-                   "picked" => [0]
+                   "question" => question,
+                   "picked" => [0],
+                   "words" => "today"
                  }
                ])
 
-      assert {:ok, _} =
-               canvas(actor, workspace, [%{"card" => id, "act" => "answer", "press" => press}])
+      assert %{answer: %{labels: ["a"], words: "today", canvas: @canvas}} =
+               card(actor, workspace, id)
 
-      assert %{answer: %{labels: ["a"], canvas: @canvas}} = card(actor, workspace, id)
       assert %{status: "answered"} = first(id)
       refute state(actor, workspace) == "needs_you"
       assert {:ok, []} = TurnStorage.open_turns(actor, workspace.id)

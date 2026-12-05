@@ -39,12 +39,11 @@ defmodule Compendium.Desktop do
   person's asked. The frame must be bound to a thread (the context's
   `frame_thread`). Then, each check over every entry in the list's order
   before the next check: the act is one the served version's declaration
-  lists (`acts`: a `set` of `title` or `text` wants `change.words`, one of
-  `params` wants `change.params`); the card is one the stream of its
-  thread's cards (`Prima.Manifest.Tincture.cards_stream/0`) publishes
-  now, read as a pick is read, as the frame's binding sees it, and an
-  answer's `press` one value that stream publishes for that card; and a
-  change's `set` is the person's fields within their bounds
+  lists (`acts`: an answer wants `answer.words`, a `set` of `title` or
+  `text` wants `change.words`, one of `params` wants `change.params`);
+  the card is one the stream of its thread's cards
+  (`Prima.Manifest.Tincture.cards_stream/0`) publishes now, read as a
+  pick is read, as the frame's binding sees it; and a change's `set` is the person's fields within their bounds
   (`Prima.Card.check_set/2`). The first entry refused refuses the whole
   send, naming its index. The same holds for every canvas, whoever
   published it; each card's state and question are the operation's to
@@ -255,8 +254,8 @@ defmodule Compendium.Desktop do
   (`Compendium.tincture_frame_version/4`); a refusal of the cards' stream
   as its open or its read answers it;
   `{:entry, index, {:invalid_argument, sentence}}` for the first entry
-  whose act `desktop` does not declare, then whose card or press the
-  stream does not publish now, then whose `set` the card grammar refuses.
+  whose act `desktop` does not declare, then whose card the stream does
+  not publish now, then whose `set` the card grammar refuses.
   """
   @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], %{
           required(:version_digest) => String.t(),
@@ -307,21 +306,15 @@ defmodule Compendium.Desktop do
     List.wrap(words) ++ List.wrap(params)
   end
 
+  # The wire's `answer` is declared `answer.words`: a canvas that answers
+  # may send its own words as the person's answer, and its grant says so.
+  defp acts_wanted(%{"act" => "answer"}), do: ["answer.words"]
   defp acts_wanted(%{"act" => act}), do: [act]
 
-  defp card_published(cards, %{"card" => id} = entry) do
-    case {Map.fetch(cards, id), entry} do
-      {:error, _entry} ->
-        {:error, "The canvas's thread publishes no card #{id} now."}
-
-      {{:ok, card}, %{"act" => "answer", "press" => press}} ->
-        if press in List.wrap(card["press"]),
-          do: :ok,
-          else: {:error, "Card #{id} publishes no such choice now."}
-
-      {{:ok, _card}, _entry} ->
-        :ok
-    end
+  defp card_published(cards, %{"card" => id}) do
+    if Map.has_key?(cards, id),
+      do: :ok,
+      else: {:error, "The canvas's thread publishes no card #{id} now."}
   end
 
   defp act_fields(%{"act" => "change", "set" => set}) do

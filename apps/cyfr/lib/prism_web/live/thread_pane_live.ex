@@ -986,19 +986,9 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # The person's acts on a card (`card_act/2`). A press carries the
-  # question's identity it was drawn with in its value.
-  def handle_event("card_press", %{"press" => press}, socket) do
-    case Prima.Card.parse_press(press) do
-      {:ok, {card_id, _question, _index}} ->
-        card_act(socket, %{"card" => card_id, "act" => "answer", "press" => press})
-
-      :error ->
-        {:noreply, socket}
-    end
-  end
-
-  # Several picks and the person's own words, together or either alone.
+  # The person's acts on a card (`card_act/2`): one choice by its press,
+  # or several picks and the person's own words, together or either alone,
+  # each under the question's identity it was drawn with.
   def handle_event("card_answer", %{"card" => card_id, "question" => question} = params, socket) do
     picked = for at <- List.wrap(params["picked"]), {n, ""} <- [Integer.parse(at)], do: n
     words = String.trim(params["words"] || "")
@@ -3399,8 +3389,10 @@ defmodule PrismWeb.ThreadPaneLive do
           :for={{label, at} <- @choices}
           id={@id <> "-choice-" <> Integer.to_string(at)}
           type="button"
-          phx-click="card_press"
-          phx-value-press={Prima.Card.press(@card.id, @card.question, at)}
+          phx-click="card_answer"
+          phx-value-card={@card.id}
+          phx-value-question={@card.question}
+          phx-value-picked={at}
           phx-disable-with={label}
           class="min-h-6 rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40 [overflow-wrap:anywhere]"
         >

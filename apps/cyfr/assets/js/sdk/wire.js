@@ -224,14 +224,33 @@ export const isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id)
 const MAX_FILE_ID = 512
 const isFileId = (id) => typeof id === "string" && id !== "" && [...id].length <= MAX_FILE_ID
 
-// One act on one card: exactly `card` and `act`, with an answer's `press`, a
-// value the card's stream publishes, or a change's `set`, one or more of
+// An answer's picks: at most `MAX_PICKS`, each the place of one of them, so no
+// number the two ends read apart is admitted.
+const MAX_PICKS = 8
+const isPicked = (picked) =>
+  Array.isArray(picked) &&
+  picked.length <= MAX_PICKS &&
+  [...picked].every((place) => Number.isInteger(place) && place >= 0 && place < MAX_PICKS)
+
+// An answer's words: a string of at most `MAX_WORDS` code points, counted as
+// the server counts them (Prima.Card.words_max/0), not in UTF-16 units.
+const MAX_WORDS = 4096
+const isWords = (words) => typeof words === "string" && [...words].length <= MAX_WORDS
+
+// One act on one card: exactly `card` and `act`, with an answer's `question`
+// and its `picked`, its `words` or both, or a change's `set`, one or more of
 // `CARD_SET_FIELDS`. What each value holds is the shell's to judge.
 const isAct = (entry) => {
   if (!isObject(entry) || !isItemId(entry.card)) return false
   switch (entry.act) {
     case "answer":
-      return sameKeys(entry, ["card", "act", "press"]) && isPressValue(entry.press)
+      return (
+        typeof entry.question === "string" &&
+        only(entry, ["card", "act", "question", "picked", "words"]) &&
+        ("picked" in entry || "words" in entry) &&
+        (!("picked" in entry) || isPicked(entry.picked)) &&
+        (!("words" in entry) || isWords(entry.words))
+      )
     case "dismiss":
       return sameKeys(entry, ["card", "act"])
     case "change":

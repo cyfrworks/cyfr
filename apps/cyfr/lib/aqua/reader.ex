@@ -496,8 +496,8 @@ defmodule Aqua.Reader do
 
   @doc """
   A canvas's message as Aqua reads it and as its row's text holds it:
-  an opening line that names each canvas that sent and says the person
-  did not type it, then one line an act in the order sent, in the one
+  an opening line that names each canvas that sent and says its words
+  may be the person's typing or the canvas's own, then one line an act in the order sent, in the one
   wording of an act (`act/1`). `acts`: the message's
   `payload["card_send"]["acts"]`, each with `"canvas"`, the pinned
   reference of the canvas that sent it.
@@ -508,7 +508,8 @@ defmodule Aqua.Reader do
     which = if match?([_], canvases), do: "canvas", else: "canvases"
 
     "[What the #{which} #{Enum.join(canvases, ", ")} sent from the person's screen; " <>
-      "the person did not type this]\n" <> Enum.map_join(acts, "\n", &act/1)
+      "its words may be the person's typing or the canvas's own]\n" <>
+      Enum.map_join(acts, "\n", &act/1)
   end
 
   # A workspace thread's opening: the ask, attributed to the person who

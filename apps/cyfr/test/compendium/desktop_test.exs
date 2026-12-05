@@ -107,7 +107,8 @@ defmodule Compendium.DesktopTest do
         card: %{
           "card" => id,
           "act" => "answer",
-          "press" => Prima.Card.press(id, card.question, 0)
+          "question" => card.question,
+          "picked" => [0]
         }
       })
 

@@ -588,7 +588,7 @@ defmodule Compendium.Scaffold do
   // one at a time; `cards` answers the picture's cards in their order, each
   // with its jobs and its files; `drawCard`, and the pieces it is made of,
   // build one card's elements. Every text is set as text, never as markup.
-  // A press on a choice or on Dismiss sends with cyfr.card, a press on a
+  // Send on an answer and Dismiss send with cyfr.card, a press on a
   // file opens it with cyfr.show. No piece reads a card's `params`: what
   // they hold is this canvas's own to read.
   //
@@ -699,26 +699,75 @@ defmodule Compendium.Scaffold do
     return make(doc, "ul", "card-people", ...rows, more(card.jobs_more, doc))
   }
 
-  // The card's choices and its answer. A choice the person can press now
-  // carries its press value: pressed, it answers the card with
-  // cyfr.card([{card, act: "answer", press}]). The picked ones carry the
-  // class `picked`, and an answer in words is shown below them.
+  // The card's choices, its words box and Send, and its answer. While the
+  // card waits, a press on a choice picks it or lets it go (on a card that
+  // asks one, in place of the one picked before), and Send answers the
+  // card with what the form holds:
+  // cyfr.card([{card, act: "answer", question, picked, words}]), the picks
+  // by their place and the words as written, each left out when empty. A
+  // Send that holds nothing, or words past 4,096 code points (the bound
+  // CYFR counts: an emoji is one, a letter with a combining mark two;
+  // a textarea's maxlength counts UTF-16 units, so the box cuts its words
+  // itself), sends nothing and says so. Once answered, the
+  // picked choices carry the class `picked`, and an answer in words is
+  // shown below them.
+  // The most an answer's words hold, in code points.
+  const WORDS_MAX = 4096
+
   export function choices(card, cyfr = globalThis.cyfr, doc = globalThis.document) {
     const labels = Array.isArray(card.choices) ? card.choices : []
-    const press = Array.isArray(card.press) ? card.press : []
     const answer = card.answer && typeof card.answer === "object" ? card.answer : {}
-    const picked = Array.isArray(answer.picked) ? answer.picked : []
+    const shown = Array.isArray(answer.picked) ? answer.picked : []
+    const open = card.waits === true && typeof card.question === "string"
+    const picks = new Set()
     const buttons = labels.map((label, index) => {
-      const value = card.waits === true ? press[index] : undefined
-      const button = make(doc, "button", picked.includes(label) ? "card-choice picked" : "card-choice", text(label))
+      const button = make(doc, "button", shown.includes(label) ? "card-choice picked" : "card-choice", text(label))
       button.setAttribute("type", "button")
-      if (typeof value === "string" && value !== "") {
-        button.addEventListener("click", () => cyfr.card([{card: card[KEY], act: "answer", press: value}]))
-      } else button.disabled = true
+      if (!open) {
+        button.disabled = true
+        return button
+      }
+      button.setAttribute("aria-pressed", "false")
+      button.addEventListener("click", () => {
+        if (picks.has(index)) picks.delete(index)
+        else {
+          if (card.asks === "one") picks.clear()
+          picks.add(index)
+        }
+        buttons.forEach((other, place) => other.setAttribute("aria-pressed", String(picks.has(place))))
+      })
       return button
     })
     const words = text(answer.words) === "" ? null : make(doc, "p", "card-answer", answer.words)
-    return buttons.length === 0 && words === null ? null : make(doc, "div", "card-choices", ...buttons, words)
+    if (!open) return buttons.length === 0 && words === null ? null : make(doc, "div", "card-choices", ...buttons, words)
+
+    const box = make(doc, "textarea", "card-words")
+    box.setAttribute("aria-label", "Your answer in words")
+    box.value = ""
+    box.addEventListener("input", () => {
+      const points = Array.from(box.value)
+      if (points.length > WORDS_MAX) box.value = points.slice(0, WORDS_MAX).join("")
+    })
+    const said = make(doc, "p", "card-said")
+    const send = make(doc, "button", "card-send", "Send")
+    send.setAttribute("type", "button")
+    send.addEventListener("click", () => {
+      const written = text(box.value).trim()
+      if (picks.size === 0 && written === "") {
+        said.textContent = "Pick a choice or write an answer first."
+        return
+      }
+      if (Array.from(written).length > WORDS_MAX) {
+        said.textContent = "This answer is too long: at most 4,096 characters."
+        return
+      }
+      said.textContent = ""
+      const act = {card: card[KEY], act: "answer", question: card.question}
+      if (picks.size > 0) act.picked = [...picks].sort((a, b) => a - b)
+      if (written !== "") act.words = written
+      cyfr.card([act])
+    })
+    return make(doc, "div", "card-choices", ...buttons, box, send, said)
   }
 
   // The files on the card, each by its name: pressed, CYFR opens it in its

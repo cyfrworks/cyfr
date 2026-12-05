@@ -2135,7 +2135,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
            ]
   end
 
-  test "a canvas that declares answer and change.params draws those two sentences and no " <>
+  test "a canvas that declares answer.words and change.params draws those two sentences and no " <>
          "other, the same whoever published it" do
     drawn =
       for ref <- ["t:alice.sheet-board", "t:bob.sheet-board"] do
@@ -2146,7 +2146,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
                 "kind" => "card_acts",
                 "node" => ref,
                 "narrowed" => false,
-                "values" => %{"acts" => ["answer", "change.params"]}
+                "values" => %{"acts" => ["answer.words", "change.params"]}
               }
             ],
             "card_acts"
@@ -2162,7 +2162,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     assert [
              [
-               {["answer"], "Answers a card's question with one of the choices it offers"},
+               {["answer.words"],
+                "Answers a card's question with its choices and with words it sends as your answer"},
                {["change.params"], "Changes what a card holds for this canvas"}
              ] = alice,
              bob
@@ -2259,7 +2260,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     declared = [
       streams: ["cards.changes", {"feed.results", "vpn"}],
       controls: [@control],
-      acts: ["answer", "dismiss"]
+      acts: ["answer.words", "dismiss"]
     ]
 
     assert said("t:local.sheet-garden", declared) == said("t:alice.sheet-garden", declared)
@@ -2284,9 +2285,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     refute text =~ ~r/\bacts?\b|answer|dismiss|without a tap/i
   end
 
-  test "a canvas that declares answer alone is said to answer, not to dismiss or change, and " <>
+  test "a canvas that declares answer.words alone is said to answer, not to dismiss or change, and " <>
          "once that it acts unseen and Aqua is told" do
-    text = said("t:alice.sheet-answers", streams: ["cards.changes"], acts: ["answer"])
+    text = said("t:alice.sheet-answers", streams: ["cards.changes"], acts: ["answer.words"])
 
     assert text =~ "Answers a card's question"
     refute text =~ ~r/dismiss|changes a card/i

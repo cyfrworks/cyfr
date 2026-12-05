@@ -109,7 +109,7 @@ defmodule Arca.Cards do
   # person's carries its `client_id`, a canvas's none. The acts are
   # `Prima.Card.acts/0`.
   @entry_keys %{person: ~w(card act client_id), canvas: ~w(card act)}
-  @act_fields %{"answer" => ~w(press question picked words), "change" => ~w(set)}
+  @act_fields %{"answer" => ~w(question picked words), "change" => ~w(set)}
 
   @typedoc "Why one entry of a call was refused: an atom, or a field and why."
   @type reason :: atom() | Prima.Card.refusal() | {String.t(), atom()}
@@ -614,29 +614,16 @@ defmodule Arca.Cards do
     end
   end
 
-  # An answer names its question and picks by a press's value, or, the
-  # person's alone, by `question`, `picked` and `words`, whose types are
-  # judged with its shape, after its question (`answer_types/2`). A
-  # canvas answers with a press, one published choice, and nothing else.
-  defp answer_parts(%{"press" => press} = entry, _who) do
-    with {:ok, {card_id, question, index}} <- Prima.Card.parse_press(press),
-         true <- card_id == entry["card"],
-         true <- Map.keys(entry) -- ~w(card act client_id press) == [] do
-      {:ok, question, [index], nil}
-    else
-      _invalid -> {:error, :invalid_press}
-    end
-  end
-
-  defp answer_parts(_entry, :canvas), do: {:error, :invalid_press}
-
-  defp answer_parts(%{"question" => question} = entry, :person) when is_binary(question) do
+  # An answer names its question by `question` and holds `picked`,
+  # `words` or both, whose types are judged with its shape, after its
+  # question (`answer_types/2`). The person and a canvas answer alike.
+  defp answer_parts(%{"question" => question} = entry, _who) when is_binary(question) do
     words = Map.get(entry, "words")
     words = if is_binary(words) and String.trim(words) == "", do: nil, else: words
     {:ok, question, Map.get(entry, "picked") || [], words}
   end
 
-  defp answer_parts(_entry, :person), do: {:error, :invalid_act}
+  defp answer_parts(_entry, _who), do: {:error, :invalid_act}
 
   defp answer_types(picked, words) do
     cond do
@@ -645,6 +632,9 @@ defmodule Arca.Cards do
 
       not (is_nil(words) or is_binary(words)) ->
         {:error, :invalid_act}
+
+      is_binary(words) and not Prima.Card.words_fit?(words) ->
+        {:error, {"words", :too_long}}
 
       true ->
         :ok
@@ -675,7 +665,7 @@ defmodule Arca.Cards do
   `attrs`: `:frame`, the frame's binding (a thread's id, `"daily"`, or
   `:unbound`); `:canvas`, the pinned reference of the canvas whose frame
   sent it; `:acts`, each an entry as `card.act` takes one (`card`, `act`
-  and that act's fields, an answer by `press` alone); `:person_id` and
+  and that act's fields); `:person_id` and
   `:origin`, whose session sent it. A frame bound to no thread is
   `{:error, :unbound}`, one bound to another thread than `thread_id`
   `{:error, :frame_mismatch}`, and a list of no act `{:error, :no_acts}`,
@@ -872,7 +862,8 @@ defmodule Arca.Cards do
         thread_id: thread_id,
         sent_at: at,
         person_id: Map.fetch!(attrs, :person_id),
-        origin: Map.fetch!(attrs, :origin)
+        origin: Map.fetch!(attrs, :origin),
+        at_once: Map.get(attrs, :at_once, false)
       })
 
     :ok = Arca.Outbox.put!(actor, record)
@@ -1025,7 +1016,8 @@ defmodule Arca.Cards do
   # `carried_by` on the rows it tells, and the rows of the batch it does
   # not tell, the thread's next batch, are recorded at once under a
   # `card_send` record of their own, its revision the landing's instant,
-  # for the person and origin `batch` names. An in-transaction helper.
+  # for the person and origin `batch` names, told at once when this
+  # message was (its `quiet` 0). An in-transaction helper.
   @spec carried!(Prima.Actor.t(), Thread.t(), map(), map()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
   def carried!(
@@ -1044,7 +1036,13 @@ defmodule Arca.Cards do
       |> Repo.update_all(set: [carried_by: message_id])
 
     if batch_rows(athanor_id, thread_id) != [],
-      do: put_record!(actor, thread_id, Arca.ServerMetaStorage.now!(), batch)
+      do:
+        put_record!(
+          actor,
+          thread_id,
+          Arca.ServerMetaStorage.now!(),
+          Map.put(batch, :at_once, batch.quiet == 0)
+        )
 
     :ok
   end

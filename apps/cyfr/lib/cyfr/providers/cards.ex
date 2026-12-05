@@ -31,7 +31,7 @@ defmodule Cyfr.Providers.Cards do
 
   | `kind` | `id` | fields |
   |---|---|---|
-  | `card` | its first row's id | `card_key`, `title`, `text`, `params` (whole), `card_kind`, `mark`, `stands`, `waits`, `asks`, `choices`, `question`, `press`, `answer`, `inside`, `after`, `order`, `done`, `of`, `jobs_more`, `files_more`, `made_at`, `closed_at` |
+  | `card` | its first row's id | `card_key`, `title`, `text`, `params` (whole), `card_kind`, `mark`, `stands`, `waits`, `asks`, `choices`, `question`, `answer`, `inside`, `after`, `order`, `done`, `of`, `jobs_more`, `files_more`, `made_at`, `closed_at` |
   | `job` | the request's id | `card`, `member`, `title` (null for a request with none), `status`, `asked_at`, `delivered_at`, `ended_at` |
   | `file` | `<post id>/<stored name>` | `card`, `post`, `stored_name`, `name`, `media_type`, `size` |
   | `thread` | the thread's id, or the binding's subject for its own | `title`, `status`, `done`, `of`, `at_work`; the binding's own item also `open_more`, `closed_more`, `jobs_more`, `threads_more` |
@@ -39,9 +39,9 @@ defmodule Cyfr.Providers.Cards do
 
   A card's `order` is its rank by its first row (made, then its `seq`)
   over every card the binding reaches, sent or not: a card's own, it
-  stays when another card changes. `press` holds one value a choice for
-  a card that asks `one`, and `answer` the labels picked, the words and
-  when. A card's `done` and `of` count the tasks inside it at every level
+  stays when another card changes. `question` is the identity of the
+  question as the card reads now (`Prima.Card.question/1`), which an
+  answer names, and `answer` the labels picked, the words and when. A card's `done` and `of` count the tasks inside it at every level
   (`Prima.Card.fold_set/1`), nil for a card that counts none; a thread's
   count the tasks the binding reaches that are visible. A workspace
   thread's own item and its summary on the daily binding are one
@@ -97,7 +97,7 @@ defmodule Cyfr.Providers.Cards do
   @daily "daily"
   @kinds ~w(card job file thread reset)
   @fields ~w(kind id card_key title text params card_kind mark stands waits asks choices
-             question press answer inside after order done of jobs_more files_more made_at
+             question answer inside after order done of jobs_more files_more made_at
              closed_at card member status asked_at delivered_at ended_at post stored_name name
              media_type size at_work open_more closed_more threads_more)
 
@@ -391,7 +391,6 @@ defmodule Cyfr.Providers.Cards do
       asks: asks,
       choices: if(asks in ["one", "many"], do: fields["choices"]),
       question: if(asks, do: Prima.Card.question(card)),
-      press: press(card, asks),
       answer: answer(card.answer),
       inside: fields["inside"],
       after: fields["after"] || [],
@@ -404,17 +403,6 @@ defmodule Cyfr.Providers.Cards do
       closed_at: card.closed_at
     }
   end
-
-  defp press(card, "one") do
-    question = Prima.Card.question(card)
-
-    card.fields
-    |> Map.get("choices", [])
-    |> Enum.with_index()
-    |> Enum.map(fn {_label, index} -> Prima.Card.press(card.id, question, index) end)
-  end
-
-  defp press(_card, _asks), do: []
 
   defp answer(nil), do: nil
 
@@ -481,13 +469,16 @@ defmodule Cyfr.Providers.Cards do
         "asks" => line,
         "choices" => ids,
         "question" => line,
-        "press" => ids,
         "answer" => %{
           "type" => "object",
           "nullable" => true,
           "fields" => %{
             "picked" => %{"type" => "list", "of" => %{"type" => "string"}},
-            "words" => text,
+            "words" => %{
+              "type" => "string",
+              "max" => Prima.Card.words_max(),
+              "nullable" => true
+            },
             "at" => %{"type" => "time"}
           },
           "required" => ["picked", "words", "at"]

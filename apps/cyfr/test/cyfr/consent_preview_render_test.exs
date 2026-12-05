@@ -296,7 +296,8 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   # A canvas's acts on a card: each one sentence in the sheet's words.
   defp expected(_row, "acts", acts) do
     sentences = %{
-      "answer" => "Answers a card's question with one of the choices it offers",
+      "answer.words" =>
+        "Answers a card's question with its choices and with words it sends as your answer",
       "dismiss" => "Dismisses a card: it leaves the canvas with the cards inside it",
       "change.words" => "Changes a card's title, its text or both",
       "change.params" => "Changes what a card holds for this canvas"

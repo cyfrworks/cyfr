@@ -14,7 +14,7 @@ defmodule Compendium.ShippedCanvasTest do
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
   # The canvas and the one version the seed ships of it.
-  @shipped [{"canvas", "0.9.2"}]
+  @shipped [{"canvas", "0.9.3"}]
   @names Enum.map(@shipped, &elem(&1, 0))
 
   setup tags do

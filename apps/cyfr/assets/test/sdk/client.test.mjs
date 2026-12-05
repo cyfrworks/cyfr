@@ -2206,7 +2206,10 @@ describe("a canvas reads its thread, shows a file and sends acts on cards", () =
       "a send with an act outside the three",
       "a change that sets another field",
       "a change that sets nothing",
-      "an answer without its press"
+      "an answer without its question",
+      "an answer by a press",
+      "an answer whose words are 4,097 emoji, each one code point and two UTF-16 units",
+      "an answer whose words are 2,049 letters with a combining acute, 4,098 code points"
     ]) {
       assert.ok(whys.includes(why), why)
     }
