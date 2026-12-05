@@ -119,7 +119,7 @@ jobs:
 
       - name: Install govulncheck
         # Pinned like every other tool in CI.
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
       - name: Run govulncheck
         # Every nonzero exit fails: a finding (3), a scanner panic and any
@@ -149,12 +149,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-deny
-          key: ${{ runner.os }}-cargo-deny-0.22.1
+          key: ${{ runner.os }}-cargo-deny-0.22.3
 
       - name: Install cargo-deny
         # Pinned like every other tool in CI.
         if: steps.cargo-deny-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-deny --version 0.22.1 --locked
+        run: cargo install cargo-deny --version 0.22.3 --locked
 
       - name: Run cargo deny
         # Every crate Cargo.lock pins against the advisory database and
