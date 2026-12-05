@@ -1084,6 +1084,8 @@ defmodule Opus.Record do
     root and the rows stamped with it, judged on their stored id and root
     before any row is read, so a row outside the chain, intact or
     damaged, is never read
+  - `:turns` - `false` leaves out every turn's root before the limit takes
+    its rows (`Arca.Execution.list/2`); the default, `true`, keeps them
   """
   @spec list(Context.t(), keyword()) :: {:ok, [t()]} | {:error, term()}
   def list(%Context{} = ctx, opts \\ []) do
@@ -1091,7 +1093,7 @@ defmodule Opus.Record do
     status_filter = Keyword.get(opts, :status, :all)
     chain = Keyword.get(opts, :chain)
 
-    opts = [limit: limit]
+    opts = [limit: limit, turns: Keyword.get(opts, :turns, true)]
 
     opts =
       if status_filter != :all,
