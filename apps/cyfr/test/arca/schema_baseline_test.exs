@@ -231,6 +231,13 @@ defmodule Arca.SchemaBaselineTest do
     refute "system" in Enum.map(columns("vault_entries"), & &1.name)
   end
 
+  # A workspace thread keeps no notes: its work stands as its cards.
+  test "a thread keeps no notes column" do
+    names = Enum.map(columns("threads"), & &1.name)
+    assert "canvas" in names
+    refute "notes" in names
+  end
+
   test "an execution attempt is fenced and names the runner that attached to it" do
     columns = Map.new(columns("execution_attempts"), &{&1.name, &1})
 

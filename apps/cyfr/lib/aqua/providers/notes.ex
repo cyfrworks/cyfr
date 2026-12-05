@@ -15,13 +15,11 @@ defmodule Aqua.Providers.Notes do
 
   The actions are reachable in-chain too, which is how an agent keeps a
   note at all: decided as any offered call, inside the chain under
-  the turn's authority. Of the writes, `pin` is the about-you page and
-  `workspace` the notes of the workspace thread the turn runs in, which
-  the lineage names and no argument does. A turn's
-  `pin` names the revision of the page it read, and one the person changed
-  since is refused, so a turn never writes over what it did not read.
-  Whether a write comes from a turn is read from the lineage the gate
-  stamped: a `pin` or a `workspace` in a chain, and a `keep` whose lineage
+  the turn's authority. Of the writes, `pin` is the about-you page. A
+  turn's `pin` names the revision of the page it read, and one the person
+  changed since is refused, so a turn never writes over what it did not
+  read. Whether a write comes from a turn is read from the lineage the
+  gate stamped: a `pin` in a chain, and a `keep` whose lineage
   names the turn's thread, writes only while the turn the lineage names
   holds its fence, asked again where the write commits; a turn that ended,
   was superseded or is not found writes nothing. Only the person's own
@@ -40,8 +38,8 @@ defmodule Aqua.Providers.Notes do
 
   A note kept in a chain names the execution and the thread it was kept
   from, read from the host-stamped lineage, never from what the model
-  wrote. What a turn writes in a chain (a kept note, a page `pin` or
-  `workspace`) is kept by Aqua (`Prima.Author.agent/0`) and names the
+  wrote. What a turn writes in a chain (a kept note or a page `pin`) is
+  kept by Aqua (`Prima.Author.agent/0`) and names the
   thread it was written in. What a note holds outlives the thread it was
   kept from, so reading a note never makes a turn one that read that
   thread. The person's own write of the pinned page, on the Aqua page, is
@@ -64,9 +62,8 @@ defmodule Aqua.Providers.Notes do
     alias Prima.{Arg, Operation}
     # In-chain as well as at the door: from a chain each action is decided
     # as any offered call, and the reads are bounded to the athanor
-    # by the domain. `workspace` is a chain's alone: the turn
-    # names its thread. Interactive on every action — the credential
-    # gate is the same on both planes.
+    # by the domain. Interactive on every action — the credential gate is
+    # the same on both planes.
     Operation.tool(
       [
         Operation.new(
@@ -126,22 +123,6 @@ defmodule Aqua.Providers.Notes do
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          consent: :interactive
-        ),
-        Operation.new(
-          "notes",
-          "workspace",
-          "Write workspace thread notes",
-          [
-            Arg.new("content", :string,
-              required: true,
-              bulk: true,
-              description:
-                "workspace: the notes of the workspace thread this turn runs in, whole — empty content clears them"
-            )
-          ],
-          kind: :write,
-          planes: [:in_chain],
           consent: :interactive
         ),
         Operation.new(
@@ -217,7 +198,7 @@ defmodule Aqua.Providers.Notes do
         )
       ],
       description:
-        "What was kept out of a thread. Distinct from the transcript: erasing a thread does not erase what someone kept from it. A note lands in the athanor you are working in; the pinned page (about-you) is read into every turn and held short. A workspace thread's notes are its own, read into its every turn, and go with it.",
+        "What was kept out of a thread. Distinct from the transcript: erasing a thread does not erase what someone kept from it. A note lands in the athanor you are working in; the pinned page (about-you) is read into every turn and held short.",
       title: "Notes"
     )
   end
@@ -275,31 +256,6 @@ defmodule Aqua.Providers.Notes do
   defp dispatch(ctx, %{"action" => "pin", "name" => name, "content" => content} = args)
        when is_binary(name) and is_binary(content),
        do: Notes.pin(ctx, name, content, provenance(args, ctx), revision: args["revision"])
-
-  # The notes of the workspace thread the calling turn runs in, held by
-  # the holder that made the call: the lineage names the turn, and the
-  # turn the thread.
-  defp dispatch(
-         %Context{plane: :guest} = ctx,
-         %{"action" => "workspace", "content" => content} = args
-       )
-       when is_binary(content) do
-    case Aqua.Tape.held_turn(ctx, args) do
-      {:ok, turn} ->
-        Notes.workspace(ctx, turn, content, provenance(args, ctx))
-
-      {:error, :not_addressable} ->
-        {:error, :not_in_a_turn}
-
-      {:error, :superseded} ->
-        {:error, {:conflict, "The turn's owner changed. Retry the operation."}}
-
-      {:error, _} ->
-        {:error, {:unavailable, "Notes"}}
-    end
-  end
-
-  defp dispatch(_ctx, %{"action" => "workspace"}), do: {:error, :not_in_a_turn}
 
   defp dispatch(ctx, %{"action" => "forget", "name" => name}) when is_binary(name),
     do: Notes.forget(ctx, name)
@@ -365,15 +321,14 @@ defmodule Aqua.Providers.Notes do
   # provenance read there — a value the model put under `thread` or
   # `execution` is ignored, never recorded. At the door a person says what
   # they choose to.
-  # What a turn writes — a kept note, the pinned page or a workspace
-  # thread's notes — is kept by Aqua; a note a reagent's chain keeps,
+  # What a turn writes — a kept note or the pinned page — is kept by Aqua; a note a reagent's chain keeps,
   # whose lineage names no thread, by the person it runs for.
   defp provenance(args, %Context{plane: :guest}) do
     [
       thread: args["thread_id"],
       execution: args["root_execution_id"] || args["parent_execution_id"]
     ] ++
-      if(args["action"] in ["pin", "workspace"] or is_binary(args["thread_id"]),
+      if(args["action"] == "pin" or is_binary(args["thread_id"]),
         do: [kept_by: Prima.Author.agent()],
         else: []
       )

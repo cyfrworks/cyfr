@@ -2439,9 +2439,9 @@ defmodule Arca.Repo.Migrations.Baseline do
     thread_kind = known("threads_kind_known", "kind", ~w(daily workspace crew))
 
     # Each kind holds its own fields and no other's: a day names its date,
-    # a workspace thread its state, the post that asked for it, its
-    # notes, the canvas it names and its tags, a crew member's thread the room it works under and its
-    # retirement, and only a daily or a workspace thread is archived.
+    # a workspace thread its state, the post that asked for it, the canvas
+    # it names and its tags, a crew member's thread the room it works under
+    # and its retirement, and only a daily or a workspace thread is archived.
     thread_whole = %{
       name: "threads_kind_whole",
       expr:
@@ -2450,7 +2450,6 @@ defmodule Arca.Repo.Migrations.Baseline do
           "(kind = 'workspace' OR opened_from IS NULL) AND " <>
           "(kind = 'workspace' OR workspace_outcome IS NULL) AND " <>
           "(kind = 'workspace' OR waits_since IS NULL) AND " <>
-          "(kind = 'workspace' OR notes IS NULL) AND " <>
           "(kind = 'workspace' OR canvas IS NULL) AND " <>
           "(kind = 'workspace' OR tags IS NULL) AND " <>
           "(kind = 'crew') = (parent_id IS NOT NULL) AND " <>
@@ -2506,9 +2505,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # clock and later than the one before it: the wait its reminders
       # name. Kept once it stops waiting, so the next wait starts later.
       add :waits_since, :utc_datetime_usec
-      # A workspace thread's notes, its own turns' to write: the note's
-      # bytes with the provenance it was written with. They go with the row.
-      add :notes, :text
       # A workspace thread's arrangement: one JSON document of its
       # `revision`, its apps by posture and its browser's placement, written
       # whole over the revision its writer read.

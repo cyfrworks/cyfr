@@ -55,7 +55,8 @@ streams.
   layout's `daily` names, and each workspace thread on its own, or else
   on the layout's `workspace`, the default. Name a canvas for either key
   with `layout.edit` when the person asks: it changes what their screen
-  shows.
+  shows. Name one workspace thread's own canvas with `workspace.canvas`
+  when the person asks, without a version: `t:local.weather`.
 - `feed.bind` binds a feed and `feed.remove` removes one: a feed runs
   on its own, under the person's grant of its reagent, so say in your
   reply what you bound or removed.

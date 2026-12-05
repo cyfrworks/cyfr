@@ -38,7 +38,7 @@ defmodule Arca.ThreadStorage do
   leaves a thread with a card that waits on its person. It is an ordinary thread
   behind the list's Archived filter: it stays readable and searchable,
   admits everything but the server's nudge and reminder (`Aqua.Nudge`),
-  and keeps its files and notes. New work there takes
+  and keeps its files. New work there takes
   it out again (`unarchive!/2`). A crew member's thread is never
   archived: it is retired (`retire/3`), which stops its work. No thread
   is deleted by age; a deletion is the person's (`delete/3`).
@@ -2264,7 +2264,7 @@ defmodule Arca.ThreadStorage do
   Archive the daily or workspace thread `id`, the person's own act: the
   person's list shows it behind its Archived filter from now on, and
   nothing else about it changes: no turn is cancelled, nothing is
-  refused, its posts stay searchable and its files and notes stay. It is
+  refused, its posts stay searchable and its files stay. It is
   refused `{:error, :working}` while work remains in it or in a crew
   thread under it (`Arca.TurnStorage.work_remains?/2`), whatever it
   reads, or while a workspace thread reads working (`workspace_state`

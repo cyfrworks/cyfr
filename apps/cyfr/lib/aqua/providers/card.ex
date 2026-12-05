@@ -371,6 +371,24 @@ defmodule Aqua.Providers.Card do
   end
 
   @doc """
+  How many cards a list of `thread_id`'s would show, in a daily thread
+  those of every day, and how many of them wait on the person: what a
+  turn's facts say of its thread's cards (`Aqua.Prompt`). nil when they
+  cannot be read.
+  """
+  @spec counts(Context.t(), String.t()) :: Aqua.Prompt.cards() | nil
+  def counts(%Context{} = ctx, thread_id) when is_binary(thread_id) do
+    case Arca.Cards.read(Context.actor(ctx), thread_id, per_card: 0) do
+      {:ok, %{cards: entries}} ->
+        open = for %{card: card} <- entries, listed?(card, false), do: card
+        %{open: length(open), waiting: Enum.count(open, & &1.waits)}
+
+      {:error, _reason} ->
+        nil
+    end
+  end
+
+  @doc """
   The open turn a chain's call is the soul's own call of, for every call
   that writes or reads a thread's cards (`card.put`, `card.read`, and a
   post that names a card). The gate's marks come first: a page's call
