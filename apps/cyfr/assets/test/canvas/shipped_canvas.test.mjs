@@ -407,6 +407,21 @@ describe("the runs", () => {
     assert.equal(today(state, new Date("2026-12-05T09:00:00Z")).sentence, "Your last run finished.")
   })
 
+  test("the heading, the week's today and a scheduled run's day are one calendar day, the person's", () => {
+    // The shell says Kiritimati, where 10:05Z is 00:05 on Sunday the 6th; a run at 11:00Z is that day too.
+    const now = new Date("2026-12-05T10:05:00Z")
+    const state = fold(zoned("Pacific/Kiritimati"), "schedules.changes", {kind: "changed", schedule_id: "s1", name: "Morning", status: "active", next_run_at: "2026-12-05T11:00:00Z", last_run_at: "2026-10-31T12:30:00Z"}, 1)
+    const sunday = new Date("2026-12-06T12:00:00Z")
+    assert.equal(today(state, now).date, sunday.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"}))
+    const [first] = week(state, now)
+    assert.deepEqual(
+      [first.today, first.day, first.label, first.next],
+      [true, 6, sunday.toLocaleDateString(undefined, {weekday: "short", timeZone: "UTC"}), ["Morning"]]
+    )
+    // A run long past is named by its date there: the 31st of October at 12:30Z is the 1st of November.
+    assert.equal(scheduleRows(state, now)[0].last, new Date("2026-11-01T12:00:00Z").toLocaleDateString(undefined, {day: "numeric", month: "short", timeZone: "UTC"}))
+  })
+
   test("the day is said in the person's zone", () => {
     const now = new Date("2026-12-05T11:00:00Z")
     const said = (timeZone) => now.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long", timeZone})
@@ -1323,7 +1338,7 @@ describe("the thread's cards", () => {
     assert.equal(await dismissCard(cyfr, question), "No answer came: the card shows what stands")
 
     assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, press\)\.then\(say\)\}/)
-    assert.match(page(), /onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.holds > 0 \? `Dismiss all \$\{card\.holds\}` : "Dismiss"\}/)
+    assert.match(page(), /onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.dismiss\}/)
     assert.match(page(), /onClick=\{\(\) => showThread\(cyfr, thread\)\}/)
   })
 
@@ -1400,10 +1415,22 @@ describe("the thread's cards", () => {
     assert.deepEqual([summary("open").status, summary("done").status, summary("done").count], ["Working", "Finished", "1 of 2 tasks done"])
   })
 
-  test("a group's Edit and Dismiss come before the cards inside it, and its Dismiss says how many it takes", () => {
-    const group = titled(board(pictured(workspace)), "Ship the site")
-    assert.equal(group.holds, 2)
-    assert.equal(titled(board(pictured(workspace)), "Write the pages").holds, 0)
+  test("a group's Edit and Dismiss come before the cards inside it, and its Dismiss says the cards inside go with it, with no count", () => {
+    // A group of 51 tasks whose window sends 50, a group whose window sends
+    // none of its cards, and a task the picture shows holding one.
+    const card = (id, fields = {}) => ({kind: "card", id, title: id, card_kind: "task", stands: "open", ...fields})
+    const items = [
+      card("big", {card_kind: "group"}),
+      ...Array.from({length: 50}, (_, i) => card(`t${i}`, {inside: "big"})),
+      card("far", {card_kind: "group"}),
+      card("parent"),
+      card("child", {inside: "parent"})
+    ]
+    const view = board(foldAll(CARDS, items, bound(EMPTY, threadOf(workspace))))
+    const dismiss = Object.fromEntries(drawn(view).map((c) => [c.id, c.dismiss]))
+    assert.equal(titled(view, "big").inside.length, 50)
+    assert.deepEqual([dismiss.big, dismiss.far, dismiss.parent], Array(3).fill("Dismiss with all inside"))
+    assert.deepEqual([dismiss.t0, dismiss.child], ["Dismiss", "Dismiss"])
     assert.match(page(), /<\/footer>\s*\{card\.inside\.length > 0 && \(\s*<div className="inside">/)
   })
 

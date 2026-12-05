@@ -315,7 +315,7 @@ function CardItem({ card }: { card: CardView }) {
           Edit
         </button>
         <button className="chip" onClick={() => dismissCard(cyfr, card).then(say)}>
-          {card.holds > 0 ? `Dismiss all ${card.holds}` : "Dismiss"}
+          {card.dismiss}
         </button>
         {said !== null && <span className="reason bad">{said}</span>}
       </footer>
