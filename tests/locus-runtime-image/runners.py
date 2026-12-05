@@ -304,14 +304,15 @@ SERVICE_BOUND = MEMORY["answering"]
 # The Go service sets no GOGC and no memory limit, so its heap may grow to
 # twice what is live before a collection (Go's default, GOGC=100).
 GO_HEAP_GROWTH = 2
-# The service-bound case's measured slack, 6 MiB: with the count working its
-# growth read 25.1 to 48.4 MB on GitHub's runners (34 readings of main's and
-# pull requests' last runs, the highest on main's push run 46434590422) and
-# 25.6 to 38.4 MB in 30 rounds here, and with the count admitting everything
-# 65.5 to 83.3 MB in 12 rounds here (2026-12-01; the readings are kept in
-# /var/tmp/cyfr/native/service-bound). The line stands 8.9 MB above the
-# first's highest and 8.2 MB below the second's lowest.
-SERVICE_SLACK = 6 * 1024 * 1024
+# The service-bound case's measured slack, 15 MiB, from GitHub's runners
+# (amd64, the step's only machine). With the count working, its growth read
+# 25.5 to 57.4 MB in 412 readings (the Test runs of 2026-12-01 to 12-04;
+# median 32.8, p99 50.6, the highest on main's push run 46806452970). With
+# the count admitting everything, it read 76.0 to 88.8 MB in 7 runs of the
+# step (run 47449593932, 2026-12-05). The line, 66.7 MB, stands 9.3 MB above
+# the first's highest and 9.2 MB below the second's lowest. The readings are
+# kept in /var/tmp/cyfr/flake-d1/rt/sb and /var/tmp/cyfr/flake-d1/sbred.
+SERVICE_SLACK = 15 * 1024 * 1024
 # The service-bound case's burst: the children of one run, in its
 # runner, each answered at once for its artifact with REFUSAL_BYTES, most
 # of the largest a host call's answer may be (Prima.HostAPI.max_answer_bytes/0).
@@ -337,8 +338,8 @@ def service_allowance():
 
     The red side rests on Go's default collector: with the count admitting everything about 36 MB is live, below the
     line, and the case fails because the heap may double it, so a memory limit or a lower GOGC set in the service
-    needs this case measured again. The count admitting everything has been measured on this host alone, not on
-    GitHub's runners.
+    needs this case measured again. Both sides are measured on GitHub's runners, where the working count grows more
+    than on a developer's host (27 to 37 MB in 41 rounds on one), so a reading taken locally does not place the line.
     """
     held = SERVICE_BOUND + MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"]
     return GO_HEAP_GROWTH * held + SERVICE_BOUND + SERVICE_SLACK
