@@ -1312,6 +1312,25 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
+  # The thread's events and the announcements already in the mailbox,
+  # heard in the order they came. A write is announced at its commit and
+  # its row told by its writer after, so the post an announcement follows
+  # lands before the cards are read again, and a card written after it
+  # stands below it. The announcements among them are answered by the one
+  # read that follows.
+  defp heard(socket) do
+    receive do
+      %Cyfr.Bus.Cards{} ->
+        heard(socket)
+
+      %ThreadEvent{} = event ->
+        {:noreply, socket} = handle_info(event, socket)
+        heard(socket)
+    after
+      0 -> socket
+    end
+  end
+
   # The thread shown, archived or taken out of the archive by new work as
   # the person's list announces it: read again.
   def handle_info(
@@ -1411,8 +1430,9 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A card of the thread, a job or a file on one, moved: the cards read
-  # again, whoever wrote it (Aqua, the person elsewhere, a canvas).
-  def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, reread_cards(socket)}
+  # again, whoever wrote it (Aqua, the person elsewhere, a canvas), once
+  # what is already here of the thread is heard (`heard/1`).
+  def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket |> heard() |> reread_cards()}
 
   # The chat overlay opened another shared thread, or none: the thread this
   # pane reads changed.
