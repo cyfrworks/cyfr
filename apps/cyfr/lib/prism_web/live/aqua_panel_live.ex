@@ -479,15 +479,8 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # All threads, open: the whole list, narrowed to the title typed and the
-  # tag pressed, read under the panel's context; a read that fails keeps
-  # what was shown.
-  defp read_all(%{assigns: %{all: %{title: title, tag: tag} = all}} = socket) do
-    case Aqua.threads(socket.assigns.context, title: title, tag: tag) do
-      {:ok, threads} -> assign(socket, :all, %{all | threads: threads})
-      {:error, _unread} -> socket
-    end
-  end
-
+  # tag pressed, read again under the panel's context.
+  defp read_all(%{assigns: %{all: %{}}} = socket), do: change_all(socket, %{})
   defp read_all(socket), do: socket
 
   defp read_works_if_open(%{assigns: %{open: true}} = socket),
@@ -503,15 +496,22 @@ defmodule PrismWeb.AquaPanelLive do
         assign(socket, :all, %{title: nil, tag: nil, threads: [], editing: nil, refused: nil})
       )
 
-  defp change_all(socket, changes),
-    do: socket |> assign(:all, Map.merge(socket.assigns.all, changes)) |> read_all()
+  # The list changed by `changes` and read under the panel's context: the
+  # filter and its rows are taken together once the read answers, and a
+  # read that fails keeps the filter and the rows shown.
+  defp change_all(socket, changes) do
+    all = Map.merge(socket.assigns.all, changes)
 
-  # The tags typed, one between each comma: a tag holds none.
-  defp typed_tags(text) when is_binary(text) do
-    text |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    case Aqua.threads(socket.assigns.context, title: all.title, tag: all.tag) do
+      {:ok, threads} -> assign(socket, :all, %{all | threads: threads})
+      {:error, _unread} -> socket
+    end
   end
 
-  defp typed_tags(_text), do: []
+  # The tags typed, one between each comma, a piece blank once trimmed
+  # left out as the box's own (a doubled or a trailing comma); every other
+  # piece goes as typed, for the action's rule to trim, lower and refuse.
+  defp typed_tags(text), do: text |> String.split(",") |> Enum.reject(&(String.trim(&1) == ""))
 
   # What a typed title asks: nil for nothing but spaces.
   defp asked_title(text) when is_binary(text) do
@@ -635,7 +635,7 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("search_threads", _params, socket), do: {:noreply, socket}
 
   # A tag pressed narrows the list to the threads that carry it, and its
-  # way out shows them all again.
+  # way out leaves the title typed.
   def handle_event("tag_threads", %{"tag" => tag}, %{assigns: %{all: %{}}} = socket)
       when is_binary(tag),
       do: {:noreply, change_all(socket, %{tag: tag, editing: nil, refused: nil})}
@@ -654,9 +654,13 @@ defmodule PrismWeb.AquaPanelLive do
   # the whole list as typed; the rule is the action's, and its refusal is
   # said under the box. The row shows the new list by the write's
   # announcement, which reads the list again as any change does.
-  def handle_event("save_tags", %{"thread" => id} = params, %{assigns: %{all: %{}}} = socket)
-      when is_binary(id) do
-    args = %{"thread" => id, "tags" => typed_tags(params["tags"])}
+  def handle_event(
+        "save_tags",
+        %{"thread" => id, "tags" => text},
+        %{assigns: %{all: %{}}} = socket
+      )
+      when is_binary(id) and is_binary(text) do
+    args = %{"thread" => id, "tags" => typed_tags(text)}
 
     case PrismWeb.Ops.call_tool(socket, "thread/tags", args) do
       {:ok, _tagged} ->
@@ -1207,7 +1211,7 @@ defmodule PrismWeb.AquaPanelLive do
               id="aqua-panel-threads-tag"
               type="button"
               phx-click="untag_threads"
-              aria-label={"Every thread, not only the tag " <> @all.tag}
+              aria-label={"Clear " <> @all.tag}
               class="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-[7px] border border-border-focus px-1.5 py-0.5 text-xs text-text-primary"
             >
               <span class="min-w-0 truncate">{@all.tag}</span>
