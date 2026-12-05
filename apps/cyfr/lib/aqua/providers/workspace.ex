@@ -14,15 +14,16 @@ defmodule Aqua.Providers.Workspace do
       the ask, who asked, the post that asked, the daily thread's posts
       it refers to, the files it carries, copied into it, the scrolls it
       names, read as they are now (`Aqua.Crew.scrolls/3`), whether its
-      browser work is kept apart, its title), a
+      browser work is kept apart, its title), a new thread carrying the
+      tags the call gives (`Aqua.Crew.parse_tags/2`), a
       pointer post on the daily thread and the `workspace_open` record
       whose delivery starts the soul's turn there
       (`Arca.TurnStorage.open_workspace/2`, `Aqua.Crew`). It answers the
-      thread's id at once, with its title, its state and the canvas that
+      thread's id at once, with its title, its tags, its state and the canvas that
       draws it (`Aqua.ThreadList.canvas/2`): the person's default for a
       new thread, and for a further ask the one its Aqua named, if it named
       one; nil when that read fails, since the thread is open whatever it
-      answers. The calling turn goes on, as `crew.ask`'s does. A thread asked again is new work there, whatever its state.
+      answers. The calling turn goes on, as `crew.ask`'s does. A thread asked again is new work there, whatever its state, and keeps its title and its tags.
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
       what did not in its summary), with the files of the thread's posts
@@ -32,15 +33,18 @@ defmodule Aqua.Providers.Workspace do
       current when it is delivered. The host makes the other moves, and
       alone says a thread is `stopped` or in `error`
       (`Arca.TurnStorage`'s "Workspace threads").
-    * `canvas` names a workspace thread's canvas, its title or both, in
-      one write under the calling turn's fence
+    * `canvas` names a workspace thread's canvas, its title, its tags or
+      any of them, in one write under the calling turn's fence
       (`Arca.ThreadStorage.name_workspace/4`): the canvas an installed
       tincture whose manifest carries the canvas block, named without a
       version, whose grant the person is asked for when the thread is
       shown; the title held to the open's rule (`Aqua.Crew.parse_title/2`),
-      a title left out or null left as it is and a blank one refused. A
+      a title left out or null left as it is and a blank one refused; the
+      tags held to their rule, left out or null left as they are and an
+      empty list clearing them. A
       thread whose row names no canvas draws the person's default for
-      workspace threads. It answers the thread, its title and its canvas.
+      workspace threads. It answers the thread, its title, its tags and
+      its canvas.
     * `list` answers the records a view reads (`records/1`).
 
   ## Who calls
@@ -111,6 +115,10 @@ defmodule Aqua.Providers.Workspace do
               description:
                 "open: a short title for a new workspace thread, plain text on one line of at most #{Aqua.Crew.title_max()} characters",
               max: Aqua.Crew.title_max()
+            ),
+            tags_arg(
+              "open: a new workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma",
+              false
             ),
             Arg.new("ask", :string,
               required: true,
@@ -187,6 +195,10 @@ defmodule Aqua.Providers.Workspace do
                 "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters; left out or null, the title stays",
               max: Aqua.Crew.title_max(),
               nullable: true
+            ),
+            tags_arg(
+              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out or null, the tags stay, and an empty list clears them",
+              true
             )
           ],
           kind: :write,
@@ -200,8 +212,19 @@ defmodule Aqua.Providers.Workspace do
         )
       ],
       description:
-        "Workspace threads: open one for a piece of real work from the daily thread, which shows a post pointing at it, or send a further ask to one already open; the work goes on there and its report comes back to the daily thread when it is done. report, from a turn of a workspace thread, says it is done, with what worked and what did not. canvas names the canvas a workspace thread is shown on, its title or both: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its state and how many of its posts the person has not seen.",
+        "Workspace threads: open one for a piece of real work from the daily thread, which shows a post pointing at it, or send a further ask to one already open; the work goes on there and its report comes back to the daily thread when it is done. report, from a turn of a workspace thread, says it is done, with what worked and what did not. canvas names the canvas a workspace thread is shown on, its title, its tags or any of them: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its tags, its state and how many of its posts the person has not seen.",
       title: "Workspace threads"
+    )
+  end
+
+  # A workspace thread's tags, as an action takes them, bounded by their
+  # rule alone (`Aqua.Crew.parse_tags/2`), which measures them as kept.
+  defp tags_arg(description, nullable) do
+    alias Prima.Arg
+
+    Arg.new("tags", {:array, Arg.new(nil, :string)},
+      description: description,
+      nullable: nullable
     )
   end
 
@@ -226,12 +249,13 @@ defmodule Aqua.Providers.Workspace do
   defp open(ctx, args) do
     with {:ok, ask} <- ask(args["ask"]),
          {:ok, title} <- Aqua.Crew.parse_title(args["title"], "workspace.open"),
+         {:ok, tags} <- Aqua.Crew.parse_tags(args["tags"], "workspace.open"),
          {:ok, apart} <- apart(args["apart"]),
          {:ok, scrolls} <- Aqua.Crew.scrolls(ctx, args["scrolls"], "workspace.open"),
          {:ok, from} <- opener(ctx, args),
          {:ok, refs} <- refs(ctx, from, args["refs"]),
          {:ok, files} <- files(ctx, from.daily.id, args["attachments"]),
-         {:ok, target} <- target(ctx, args["workspace"], title, from) do
+         {:ok, target} <- target(ctx, args["workspace"], title, tags, from) do
       opening_id = Prima.UUID7.generate_id("msg")
       workspace_id = target[:id] || target.workspace_id
       title = target.title
@@ -270,6 +294,7 @@ defmodule Aqua.Providers.Workspace do
            %{
              workspace: workspace.id,
              title: workspace.title,
+             tags: workspace.tags || [],
              state: workspace.workspace_state,
              canvas: drawn(ctx, workspace.id),
              note:
@@ -358,15 +383,22 @@ defmodule Aqua.Providers.Workspace do
     }
   end
 
-  # A new thread, by its title, or an existing workspace thread of the
-  # athanor, by its id.
-  defp target(_ctx, nil, nil, _from),
+  # A new thread, by its title, with its tags, or an existing workspace
+  # thread of the athanor, by its id, whose title and tags stay.
+  defp target(_ctx, nil, nil, _tags, _from),
     do: {:error, {:invalid_argument, "workspace.open takes a 'title' or a 'workspace'"}}
 
-  defp target(_ctx, nil, title, from),
-    do: {:ok, %{id: Prima.UUID7.generate_id("thread"), title: title, opened_from: from.asked}}
+  defp target(_ctx, nil, title, tags, from) do
+    {:ok,
+     %{
+       id: Prima.UUID7.generate_id("thread"),
+       title: title,
+       tags: tags,
+       opened_from: from.asked
+     }}
+  end
 
-  defp target(ctx, workspace_id, _title, _from) when is_binary(workspace_id) do
+  defp target(ctx, workspace_id, _title, _tags, _from) when is_binary(workspace_id) do
     case thread(ctx, workspace_id) do
       {:ok, %{kind: "workspace"} = workspace} ->
         {:ok, %{workspace_id: workspace.id, title: workspace.title}}
@@ -536,7 +568,13 @@ defmodule Aqua.Providers.Workspace do
              workspace_id,
              Map.put(named, :fence, turn.fence)
            ) do
-      {:ok, %{workspace: thread.id, title: thread.title, canvas: thread.canvas}}
+      {:ok,
+       %{
+         workspace: thread.id,
+         title: thread.title,
+         tags: thread.tags || [],
+         canvas: thread.canvas
+       }}
     else
       {:error, :not_found} ->
         {:error, {:not_found, "thread", to_string(args["workspace"])}}
@@ -554,14 +592,18 @@ defmodule Aqua.Providers.Workspace do
   defp name(%Context{}, _args), do: {:error, :not_in_a_turn}
 
   # What the call writes: a title only when its key holds one, since the
-  # parser answers nil for a blank title as for none, and a canvas only
-  # when named. A title supplied blank is refused, never read as left out.
+  # parser answers nil for a blank title as for none, a canvas only when
+  # named, and tags only when given, an empty list among them. A title
+  # supplied blank is refused, never read as left out.
   defp naming(ctx, args) do
     with {:ok, title} <- named_title(args),
+         {:ok, tags} <- named_tags(args["tags"]),
          {:ok, canvas} <- named_canvas(ctx, args["canvas"]) do
-      case Map.merge(title, canvas) do
+      case title |> Map.merge(tags) |> Map.merge(canvas) do
         named when map_size(named) == 0 ->
-          {:error, {:invalid_argument, "workspace.canvas takes a 'canvas', a 'title' or both"}}
+          {:error,
+           {:invalid_argument,
+            "workspace.canvas takes a 'canvas', a 'title', 'tags' or any of them"}}
 
         named ->
           {:ok, named}
@@ -583,6 +625,14 @@ defmodule Aqua.Providers.Workspace do
   end
 
   defp named_title(_args), do: {:ok, %{}}
+
+  defp named_tags(tags) do
+    case Aqua.Crew.parse_tags(tags, "workspace.canvas") do
+      {:ok, nil} -> {:ok, %{}}
+      {:ok, tags} -> {:ok, %{tags: tags}}
+      {:error, _} = refused -> refused
+    end
+  end
 
   # A versionless tincture reference in its one spelling, installed in
   # the athanor, whose manifest carries the canvas block. Whether the
@@ -681,6 +731,7 @@ defmodule Aqua.Providers.Workspace do
   @type entry :: %{
           id: String.t(),
           title: String.t(),
+          tags: [String.t()],
           state: String.t(),
           opened_at: DateTime.t(),
           last_activity: DateTime.t(),
@@ -743,6 +794,7 @@ defmodule Aqua.Providers.Workspace do
        %{
          id: thread.id,
          title: thread.title,
+         tags: thread.tags || [],
          state: thread.workspace_state,
          opened_at: thread.inserted_at,
          last_activity: thread.last_message_at || thread.inserted_at,
@@ -768,6 +820,7 @@ defmodule Aqua.Providers.Workspace do
     %{
       workspace: record.id,
       title: record.title,
+      tags: record.tags,
       state: record.state,
       opened_at: record.opened_at,
       last_activity: record.last_activity,

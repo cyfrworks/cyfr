@@ -252,7 +252,7 @@ config :esbuild,
 # for it to scripts/fetch-prebuilt-binaries.sh, which lays the CLI down and
 # refuses a version it holds no pin for.
 config :tailwind,
-  version: "4.3.3",
+  version: "4.3.5",
   prism: [
     args: ~w(
       --input=css/app.css

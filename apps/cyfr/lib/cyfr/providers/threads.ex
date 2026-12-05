@@ -11,7 +11,7 @@ defmodule Cyfr.Providers.Threads do
   beneath the host makes and names no person.
 
   An item is the thread's id, its title (a daily thread's is its date),
-  its person by the name a reader outside CYFR may see
+  its tags (a workspace thread's, none for a daily thread), its person by the name a reader outside CYFR may see
   (`Sanctum.Tenancy.Users.public_name/1`), its last activity, whether it
   waits on its person (a workspace thread with a card that waits on
   them), how many of its posts the person has not seen
@@ -89,6 +89,7 @@ defmodule Cyfr.Providers.Threads do
        ThreadListed.new(actor, String.to_existing_atom(thread.kind),
          id: thread.id,
          title: thread.title,
+         tags: thread.tags || [],
          people: [name],
          last_activity: thread.last_message_at || thread.inserted_at,
          waits_on_you: thread.kind == "workspace" and thread.workspace_state == "needs_you",

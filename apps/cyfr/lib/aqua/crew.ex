@@ -147,6 +147,8 @@ defmodule Aqua.Crew do
   @quiet_seconds 5
   @max_task_bytes 32 * 1024
   @title_max 64
+  @tag_max 32
+  @tags_max 8
 
   # C0 and C1 controls and the Unicode line and paragraph separators: a
   # title is one line of plain text.
@@ -285,6 +287,14 @@ defmodule Aqua.Crew do
   @doc "The most code points a job's title holds, as the stream's shape counts them."
   @spec title_max() :: pos_integer()
   def title_max, do: @title_max
+
+  @doc "The most code points a workspace thread's tag holds."
+  @spec tag_max() :: pos_integer()
+  def tag_max, do: @tag_max
+
+  @doc "The most tags a workspace thread carries."
+  @spec tags_max() :: pos_integer()
+  def tags_max, do: @tags_max
 
   @doc """
   `crew.list`: the crew index (`index/2`), the members the calling turn
@@ -534,6 +544,62 @@ defmodule Aqua.Crew do
 
   def parse_title(_title, operation),
     do: {:error, {:invalid_argument, "#{operation} takes 'title' as text"}}
+
+  @doc """
+  A workspace thread's tags as `operation` takes them, measured as they
+  are kept: each trimmed and written in lower case, 1 to `tag_max/0` code
+  points of plain text on one line with no comma, a repeat dropped and
+  their order kept, at most `tags_max/0` of them; nil when absent, which
+  leaves a thread's tags as they are, and an empty list, which clears
+  them. The one rule both Aqua's writes and the person's hold tags to;
+  no declaration bounds them before it.
+  """
+  @spec parse_tags(term(), String.t()) :: {:ok, [String.t()] | nil} | {:error, term()}
+  def parse_tags(nil, _operation), do: {:ok, nil}
+
+  def parse_tags(tags, operation) when is_list(tags) do
+    Enum.reduce_while(tags, {:ok, []}, fn tag, {:ok, acc} ->
+      case parse_tag(tag, operation) do
+        {:ok, tag} -> {:cont, {:ok, [tag | acc]}}
+        {:error, _} = refused -> {:halt, refused}
+      end
+    end)
+    |> case do
+      {:ok, parsed} -> kept_tags(parsed |> Enum.reverse() |> Enum.uniq(), operation)
+      refused -> refused
+    end
+  end
+
+  def parse_tags(_tags, operation),
+    do: {:error, {:invalid_argument, "#{operation} takes 'tags' as a list of text"}}
+
+  defp kept_tags(tags, operation) when length(tags) > @tags_max,
+    do: {:error, {:invalid_argument, "#{operation} takes at most #{@tags_max} 'tags'"}}
+
+  defp kept_tags(tags, _operation), do: {:ok, tags}
+
+  defp parse_tag(tag, operation) when is_binary(tag) do
+    # Measured as written, in lower case, which may hold more code points.
+    trimmed = if String.valid?(tag), do: tag |> String.trim() |> String.downcase()
+
+    cond do
+      is_nil(trimmed) or trimmed == "" or Regex.match?(@title_control, trimmed) or
+          String.contains?(trimmed, ",") ->
+        {:error,
+         {:invalid_argument,
+          "#{operation} takes each tag as plain text on one line, not blank and with no comma"}}
+
+      length(String.codepoints(trimmed)) > @tag_max ->
+        {:error,
+         {:invalid_argument, "#{operation} takes each tag of at most #{@tag_max} characters"}}
+
+      true ->
+        {:ok, trimmed}
+    end
+  end
+
+  defp parse_tag(_tag, operation),
+    do: {:error, {:invalid_argument, "#{operation} takes 'tags' as a list of text"}}
 
   defp titled(payload, nil), do: payload
   defp titled(payload, title), do: Map.put(payload, "title", title)

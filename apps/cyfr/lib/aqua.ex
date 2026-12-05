@@ -266,9 +266,10 @@ defmodule Aqua do
   @doc """
   The person's list of threads, the latest activity first: their
   athanor's daily and workspace threads, archived ones marked, and the
-  shared threads they sit in, each with a workspace thread's state;
-  `title:` narrows it to the threads whose title holds that text, folded
-  as a search folds it, over every thread of theirs
+  shared threads they sit in, each with a workspace thread's tags and
+  state; `title:` narrows it to the threads whose title holds that text,
+  folded as a search folds it, and `tag:` to the workspace threads that
+  carry that tag, each over every thread of theirs
   (`Aqua.ThreadList.threads/2`).
   """
   @spec threads(Context.t(), keyword()) :: {:ok, [Aqua.ThreadList.entry()]} | {:error, term()}

@@ -107,7 +107,8 @@ defmodule Aqua.Providers.Thread do
     * `threads.changes` is one person's list of threads, on their own
       topic, so its subject is the grant holder's own id, which the gate
       binds: their athanor's daily and workspace threads, each saying
-      whether it is archived, and the active shared threads they sit in
+      whether it is archived and a workspace thread's tags, and the
+      active shared threads they sit in
       (`Aqua.ThreadList`).
     * `activity.changes` is the athanor's crew at work, a job's start and
       end, and takes no subject (`Aqua.Crew.Activity`). It is declared
@@ -153,14 +154,24 @@ defmodule Aqua.Providers.Thread do
         name: "threads.changes",
         topic: :threads,
         projection:
-          ["kind", "id", "title", "people", "last_activity", "waits_on_you", "unread", "archived"] ++
+          [
+            "kind",
+            "id",
+            "title",
+            "tags",
+            "people",
+            "last_activity",
+            "waits_on_you",
+            "unread",
+            "archived"
+          ] ++
             Prima.Provider.Stream.delivery_fields(),
         subject: ~S"\Ausr_[A-Za-z0-9_-]{1,128}\z",
         bind: :holder,
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(threads_shape()),
         reads:
-          "reads your threads: each one's title, who is in it, when it last moved, whether it " <>
+          "reads your threads: each one's title and tags, who is in it, when it last moved, whether it " <>
             "waits on you or is archived, and how many messages you have not read",
         refresh: {Aqua.ThreadList, :listed},
         key: "id",
@@ -187,7 +198,8 @@ defmodule Aqua.Providers.Thread do
   end
 
   # A removal carries its kind and id alone, so every other field is
-  # nullable. A title is at most the 200 characters either store keeps.
+  # nullable. A title is at most the 200 characters either store keeps;
+  # a daily and a shared thread carry an empty list of tags.
   defp threads_shape do
     normalized(%{
       "type" => "object",
@@ -198,6 +210,12 @@ defmodule Aqua.Providers.Thread do
         },
         "id" => %{"type" => "string"},
         "title" => %{"type" => "string", "max" => 200, "nullable" => true},
+        "tags" => %{
+          "type" => "list",
+          "max" => Aqua.Crew.tags_max(),
+          "nullable" => true,
+          "of" => %{"type" => "string", "max" => Aqua.Crew.tag_max()}
+        },
         "people" => %{
           "type" => "list",
           "max" => 1000,
@@ -213,6 +231,7 @@ defmodule Aqua.Providers.Thread do
         "kind",
         "id",
         "title",
+        "tags",
         "people",
         "last_activity",
         "waits_on_you",
@@ -528,6 +547,27 @@ defmodule Aqua.Providers.Thread do
         ),
         Operation.new(
           "thread",
+          "tags",
+          "Tag thread",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description: "Thread id (all actions except today and list)"
+            ),
+            # Bounded by their rule alone (`Aqua.Crew.parse_tags/2`), which
+            # measures them as kept.
+            Arg.new("tags", {:array, Arg.new(nil, :string)},
+              required: true,
+              description:
+                "tags: a workspace thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; an empty list clears them"
+            )
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive
+        ),
+        Operation.new(
+          "thread",
           "post",
           "Post in thread",
           [
@@ -592,7 +632,7 @@ defmodule Aqua.Providers.Thread do
         )
       ],
       description:
-        "Talk to an agent: find today's thread or list threads, send a message, follow the reply, stop a turn, archive a thread (a daily or workspace thread goes behind the list's Archived filter until new work there, nothing else changing; a crew member's thread is retired, which stops its work there), and say one of your own private lines aloud into a shared thread you sit in; a running turn posts into its own thread, with files and links. A send with no thread joins today's daily thread and is addressed to the athanor's assistant, which hands a job to a crew member when one is named or fits; the member works in a thread of its own under it, which can be read and not sent to, and what the member replies goes to the assistant. A send may carry a pre-minted id with files attached under it, a model, the sender's own client id, and the shared thread open beside it. Wraps the same runner and the same verbs the console drives, with the same gates — this is not a second way to run an agent.",
+        "Talk to an agent: find today's thread or list threads, send a message, follow the reply, stop a turn, archive a thread (a daily or workspace thread goes behind the list's Archived filter until new work there, nothing else changing; a crew member's thread is retired, which stops its work there), change a workspace thread's tags, and say one of your own private lines aloud into a shared thread you sit in; a running turn posts into its own thread, with files and links. A send with no thread joins today's daily thread and is addressed to the athanor's assistant, which hands a job to a crew member when one is named or fits; the member works in a thread of its own under it, which can be read and not sent to, and what the member replies goes to the assistant. A send may carry a pre-minted id with files attached under it, a model, the sender's own client id, and the shared thread open beside it. Wraps the same runner and the same verbs the console drives, with the same gates — this is not a second way to run an agent.",
       title: "Threads"
     )
   end
@@ -958,6 +998,29 @@ defmodule Aqua.Providers.Thread do
 
       {:error, :working} ->
         {:error, {:conflict, "this thread is still working — archive it once nothing runs in it"}}
+
+      {:error, reason} ->
+        {:error, refusal(reason, id)}
+    end
+  end
+
+  # A workspace thread's tags, archived or not, written whole as the
+  # person gives them, held to the one rule Aqua's are
+  # (`Aqua.Crew.parse_tags/2`).
+  defp act("tags", ctx, id, args) do
+    with {:ok, tags} when is_list(tags) <- Aqua.Crew.parse_tags(args["tags"], "thread.tags"),
+         {:ok, thread} <-
+           Arca.ThreadStorage.tag_workspace(Sanctum.Context.actor(ctx), id, tags) do
+      {:ok, render_thread(thread)}
+    else
+      {:ok, nil} ->
+        {:error, {:invalid_argument, "thread.tags takes the thread's 'tags' as a list"}}
+
+      {:error, :not_a_workspace} ->
+        {:error, {:invalid_argument, "thread.tags changes a workspace thread's tags"}}
+
+      {:error, {:invalid_argument, _}} = refused ->
+        refused
 
       {:error, reason} ->
         {:error, refusal(reason, id)}
@@ -1613,6 +1676,7 @@ defmodule Aqua.Providers.Thread do
       id: thread.id,
       title: thread.title,
       kind: thread.kind,
+      tags: thread.tags || [],
       day: thread.day,
       parent_id: thread.parent_id,
       agent: if(thread.kind == "crew", do: thread.agent),

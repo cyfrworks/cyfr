@@ -415,7 +415,7 @@ defmodule Aqua.Prompt do
   # The host section that says where the turn is: the daily thread, where
   # the person talks and real work is opened elsewhere, or a workspace
   # thread, whose work this is, how it ends, and when its Aqua names its
-  # title and its canvas. The thread's own canvas is never named here.
+  # title, its canvas and its tags. The thread's own canvas is never named here.
   defp where(nil), do: []
 
   defp where(%{kind: :daily}) do
@@ -438,8 +438,9 @@ defmodule Aqua.Prompt do
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
         "On your first turn here, read what was asked: if a better title, or a canvas " <>
         "that fits the work, would serve, set them with `workspace.canvas`, and leave the " <>
-        "person's default when none fits better. After that, change either on the " <>
-        "person's word. A canvas is a row of `entry.list` with `kind` `t` whose manifest " <>
+        "person's default when none fits better. Tag the thread there too, with one to " <>
+        "three words, taking a tag `workspace.list` already shows before a new one. After " <>
+        "that, change any of them on the person's word. A canvas is a row of `entry.list` with `kind` `t` whose manifest " <>
         "carries the `tincture.canvas` block: read it with `entry.inspect` by its " <>
         "`entry_ref` exactly as the list answered it. `workspace.canvas` takes no " <>
         "`entry_ref`: its `canvas` names the canvas without a version, as `t:`, its " <>

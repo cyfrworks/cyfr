@@ -2439,9 +2439,9 @@ defmodule Arca.Repo.Migrations.Baseline do
     thread_kind = known("threads_kind_known", "kind", ~w(daily workspace crew))
 
     # Each kind holds its own fields and no other's: a day names its date,
-    # a workspace thread its state, the post that asked for it and the
-    # canvas it names, a crew member's thread the room it works under and
-    # its retirement, and only a daily or a workspace thread is archived.
+    # a workspace thread its state, the post that asked for it, the canvas
+    # it names and its tags, a crew member's thread the room it works under
+    # and its retirement, and only a daily or a workspace thread is archived.
     thread_whole = %{
       name: "threads_kind_whole",
       expr:
@@ -2451,6 +2451,7 @@ defmodule Arca.Repo.Migrations.Baseline do
           "(kind = 'workspace' OR workspace_outcome IS NULL) AND " <>
           "(kind = 'workspace' OR waits_since IS NULL) AND " <>
           "(kind = 'workspace' OR canvas IS NULL) AND " <>
+          "(kind = 'workspace' OR tags IS NULL) AND " <>
           "(kind = 'crew') = (parent_id IS NOT NULL) AND " <>
           "(kind <> 'crew' OR archived_at IS NULL) AND " <>
           "(kind = 'crew' OR retired_at IS NULL)"
@@ -2513,6 +2514,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       # default for workspace threads. Its Aqua writes it, never the
       # arrangement's writers, so neither carries the other's value.
       add :canvas, :string
+      # A workspace thread's tags, a list in their order, kept as JSON text;
+      # null for none.
+      add :tags, {:array, :string}
       # `seq` of the last message the person has seen: one mark per thread,
       # since an athanor is one person's, moved forward only.
       add :read_seq, :integer, null: false, default: 0, check: read_mark
