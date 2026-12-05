@@ -110,9 +110,9 @@ other_token="$(field "$other" token)"
 # The person's layout: the picker alone (revision 1, as published above),
 # or with the waiting tincture open over it as a window.
 LAYOUT_REVISION=1
-none='{"version":3,"canvases":[]}'
+none='{"version":4,"daily":"t:local.no-canvas","workspace":"t:local.no-canvas","postures":{}}'
 windowed='{"tinctures":[{"tincture":"t:local.ungranted-probe","placement":"window","order":0,"minimised":false,"geometry":{"x":6000,"y":6000,"w":3000,"h":3000}}]}'
-window="{\"version\":3,\"canvases\":[{\"id\":\"main\",\"tincture\":\"t:local.no-canvas\",\"postures\":{\"desk\":$windowed,\"hand\":$windowed}}]}"
+window="{\"version\":4,\"daily\":\"t:local.no-canvas\",\"workspace\":\"t:local.no-canvas\",\"postures\":{\"desk\":$windowed,\"hand\":$windowed}}"
 publish_layout() {
   browser_layout "$CELL" "$token" "$1" "$LAYOUT_REVISION"
   LAYOUT_REVISION=$((LAYOUT_REVISION + 1))

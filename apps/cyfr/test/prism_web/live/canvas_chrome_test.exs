@@ -115,23 +115,22 @@ defmodule PrismWeb.CanvasChromeTest do
 
   # The desk: a window under a tile, and a window kept minimised.
   defp layout!(ctx, user) do
-    canvases = [
-      %{
-        "id" => "main",
-        "tincture" => "t:local.markets",
-        "postures" => %{
-          "desk" => %{
-            "tinctures" => [
-              app("slot-dash", "window", 0),
-              app("tile-dash", "tile", 1),
-              app("hidden-dash", "window", 2, true)
-            ]
-          }
+    document = %{
+      "version" => 4,
+      "daily" => "t:local.markets",
+      "workspace" => "t:local.markets",
+      "postures" => %{
+        "desk" => %{
+          "tinctures" => [
+            app("slot-dash", "window", 0),
+            app("tile-dash", "tile", 1),
+            app("hidden-dash", "window", 2, true)
+          ]
         }
       }
-    ]
+    }
 
-    {:ok, layout} = Prima.Layout.validate(%{"version" => 3, "canvases" => canvases})
+    {:ok, layout} = Prima.Layout.validate(document)
     {:ok, _revision} = Arca.Layouts.publish(Sanctum.Context.actor(ctx), user.user_id, layout, 0)
     :ok
   end
@@ -146,7 +145,7 @@ defmodule PrismWeb.CanvasChromeTest do
   defp frames(view), do: :sys.get_state(view.pid).socket.assigns.frames
 
   defp app_frame(view, name),
-    do: Frames.get(frames(view), {:app, "main", "t:local.#{name}"})
+    do: Frames.get(frames(view), {:app, "daily", "t:local.#{name}"})
 
   defp control(view, frame, action),
     do: element(view, ~s(#canvas-frame-#{frame.id} [data-canvas-action="#{action}"]))
@@ -366,17 +365,17 @@ defmodule PrismWeb.CanvasChromeTest do
   end
 
   describe "a full app's More options" do
-    # The canvas with `apps` as its tinctures in `posture`, published over the layout.
+    # The daily thread's canvas with `apps` as its tinctures in `posture`,
+    # published over the layout.
     defp lay_out!(ctx, user, canvas_tincture, posture, apps) do
-      canvases = [
-        %{
-          "id" => "main",
-          "tincture" => canvas_tincture,
-          "postures" => %{posture => %{"tinctures" => apps}}
-        }
-      ]
+      document = %{
+        "version" => 4,
+        "daily" => canvas_tincture,
+        "workspace" => canvas_tincture,
+        "postures" => %{posture => %{"tinctures" => apps}}
+      }
 
-      {:ok, layout} = Prima.Layout.validate(%{"version" => 3, "canvases" => canvases})
+      {:ok, layout} = Prima.Layout.validate(document)
       {:ok, _revision} = Arca.Layouts.publish(Sanctum.Context.actor(ctx), user.user_id, layout, 0)
 
       :ok

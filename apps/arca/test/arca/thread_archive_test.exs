@@ -175,6 +175,7 @@ defmodule Arca.ThreadArchiveTest do
 
     assert Enum.map(Threads.list(actor, archived: true), & &1.id) == [workspace.id]
     refute workspace.id in Enum.map(Threads.list(actor, archived: false), & &1.id)
+    assert Threads.list(actor, limit: 0) == []
     assert workspace.id in Enum.map(Threads.list(actor), & &1.id)
 
     # Still readable and found by Aqua's search.

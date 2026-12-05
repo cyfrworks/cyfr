@@ -130,18 +130,51 @@ defmodule PrismWeb.ShellDesktopTest do
       )
   end
 
-  defp entry(id, tincture), do: %{"id" => id, "tincture" => tincture, "postures" => %{}}
-
-  defp layout!(user, athanor, canvases) do
+  # The person's layout: `daily` the daily thread's canvas and `workspace`
+  # a workspace thread's, with no app placed.
+  defp layout!(user, athanor, daily, workspace \\ nil) do
     ctx = person(user, athanor)
     {:ok, %{revision: revision}} = Compendium.Providers.Layout.read(ctx)
+
+    document = %{
+      "version" => 4,
+      "daily" => daily,
+      "workspace" => workspace || daily,
+      "postures" => %{}
+    }
 
     {:ok, _} =
       Compendium.Providers.Layout.handle("layout", ctx, %{
         "action" => "edit",
-        "document" => %{"version" => 3, "canvases" => canvases},
+        "document" => document,
         "revision" => revision
       })
+  end
+
+  # A workspace thread of the person's titled `title`, which runs the
+  # layout's `workspace` canvas.
+  defp workspace!(ctx, user, title) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: title,
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: user.user_id,
+          content: title,
+          payload: %{"ask" => title}
+        },
+        pointer: %{author: user.user_id, sent_by: "person", content: title, payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: user.user_id,
+        origin: :interactive
+      })
+
+    workspace
   end
 
   defp person(user, athanor) do
@@ -198,7 +231,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
   defp frames(view), do: assigns(view).frames
-  defp canvas(view, id \\ "main"), do: Frames.get(frames(view), {:canvas, id})
+  defp canvas(view, subject \\ "daily"), do: Frames.get(frames(view), {:canvas, subject})
   defp dropped(view), do: Frames.dropped(frames(view))
 
   defp handshake!(view, frame_id) do
@@ -241,12 +274,15 @@ defmodule PrismWeb.ShellDesktopTest do
     args
   end
 
-  defp stored(ctx, user, canvas_id) do
-    case Arca.CanvasPrefs.get(Sanctum.Context.actor(ctx), user.user_id, canvas_id) do
+  # The person's preferences for the canvas `name`, as stored under its key.
+  defp stored(ctx, user, name) do
+    case Arca.CanvasPrefs.get(Sanctum.Context.actor(ctx), user.user_id, canvas_key(name)) do
       {:ok, %{document: document, revision: revision}} -> {document, revision}
       {:error, :not_found} -> {:none, 0}
     end
   end
+
+  defp canvas_key(name), do: Prima.EntryRef.canvas_key("local", name)
 
   @prefs %{
     "widgets" => %{"runs" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}, "apps" => %{}}
@@ -257,7 +293,7 @@ defmodule PrismWeb.ShellDesktopTest do
   describe "the handshake" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
-      layout!(user, athanor, [entry("main", "t:local.markets")])
+      layout!(user, athanor, "t:local.markets")
       :ok
     end
 
@@ -274,7 +310,7 @@ defmodule PrismWeb.ShellDesktopTest do
         Arca.CanvasPrefs.write(
           actor,
           user.user_id,
-          "main",
+          canvas_key("markets"),
           %{"widgets" => %{"runs" => %{"on" => false, "compact" => true}}},
           schema,
           0
@@ -306,7 +342,7 @@ defmodule PrismWeb.ShellDesktopTest do
   describe "one input of the person's" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
-      layout!(user, athanor, [entry("main", "t:local.markets")])
+      layout!(user, athanor, "t:local.markets")
       :ok
     end
 
@@ -331,7 +367,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{"outcome" => "cancelled"} = answer!(view, main, "prefs")
 
       assert dropped(view) == 3
-      assert {_document, 1} = stored(ctx, user, "main")
+      assert {_document, 1} = stored(ctx, user, "markets")
 
       # A new input carries the next.
       verb!(view, main, :prefs, write, 42)
@@ -353,7 +389,7 @@ defmodule PrismWeb.ShellDesktopTest do
   describe "the preferences" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
-      layout!(user, athanor, [entry("main", "t:local.markets")])
+      layout!(user, athanor, "t:local.markets")
       :ok
     end
 
@@ -380,7 +416,7 @@ defmodule PrismWeb.ShellDesktopTest do
         Arca.CanvasPrefs.write(
           Sanctum.Context.actor(ctx),
           user.user_id,
-          "main",
+          canvas_key("markets"),
           %{"widgets" => %{"apps" => %{"on" => false}}},
           schema,
           1
@@ -392,7 +428,7 @@ defmodule PrismWeb.ShellDesktopTest do
                answer!(view, main, "prefs")
 
       assert current["widgets"] == %{"runs" => %{"on" => false}, "apps" => %{"on" => false}}
-      assert {^current, 2} = stored(ctx, user, "main")
+      assert {^current, 2} = stored(ctx, user, "markets")
 
       # Written again over the current one, it lands, the other widget kept.
       verb!(view, main, :prefs, %{"document" => %{"widgets" => %{"runs" => %{"on" => true}}}})
@@ -421,7 +457,7 @@ defmodule PrismWeb.ShellDesktopTest do
                  answer!(view, main, "prefs")
       end
 
-      assert {:none, 0} = stored(ctx, user, "main")
+      assert {:none, 0} = stored(ctx, user, "markets")
     end
 
     test "survives the shell's end: the next view hands the frame what was written",
@@ -475,7 +511,7 @@ defmodule PrismWeb.ShellDesktopTest do
         ]
       })
 
-      layout!(user, athanor, [entry("main", "t:local.markets")])
+      layout!(user, athanor, "t:local.markets")
       {:ok, digest: schedule!(ctx, user, "digest"), other: schedule!(ctx, user, "other")}
     end
 
@@ -685,7 +721,7 @@ defmodule PrismWeb.ShellDesktopTest do
         ]
       })
 
-      layout!(user, athanor, [entry("main", "t:local.framed")])
+      layout!(user, athanor, "t:local.framed")
       :ok
     end
 
@@ -707,15 +743,16 @@ defmodule PrismWeb.ShellDesktopTest do
       answer!(view, main, "pressed")
     end
 
-    test "from a frame bound to a thread carries that thread and the frame's tincture, whatever its fixed arguments say; from a frame of none, unbound; from no frame, neither",
+    test "from a frame bound to a thread carries that thread and the frame's tincture, whatever its fixed arguments say; from the daily thread's canvas, daily; from no frame, neither",
          %{conn: conn} do
       Sanctum.Catalog.with_providers([Framed], fn ->
         view = shell!(conn)
         handshake!(view, canvas(view).id)
         reference = %{publisher: "local", name: "framed", version: "1.0.0"}
 
+        # The daily thread's canvas is bound to it from its open.
         assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
-        assert_receive {:framed, :unbound, ^reference, "fixed"}
+        assert_receive {:framed, "daily", ^reference, "fixed"}
 
         bind_thread!(view, "thread_x")
         assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
@@ -755,12 +792,13 @@ defmodule PrismWeb.ShellDesktopTest do
       end)
     end
 
-    test "with a pick reads the stream as the frame's binding sees it: a frame of no thread is refused it",
+    test "with a pick reads the stream as the frame's binding sees it: another thread's value is refused",
          %{conn: conn} do
       Sanctum.Catalog.with_providers([Framed], fn ->
         view = shell!(conn)
         handshake!(view, canvas(view).id)
 
+        # Bound to the daily thread, the stream publishes the daily thread's.
         assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
                  pressed!(view, %{"control" => "pick", "value" => "seen-thread_x"})
 
@@ -813,7 +851,7 @@ defmodule PrismWeb.ShellDesktopTest do
       })
 
       app!(ctx, "planner")
-      layout!(user, athanor, [entry("main", "t:local.markets")])
+      layout!(user, athanor, "t:local.markets")
       {:ok, digest: schedule!(ctx, user, "digest")}
     end
 
@@ -1252,7 +1290,7 @@ defmodule PrismWeb.ShellDesktopTest do
       view = shell!(conn)
       main = canvas(view).id
       verb!(view, main, :open, %{"ref" => "t:local.planner"})
-      app = Frames.get(frames(view), {:app, "main", "t:local.planner"})
+      app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
 
       verb!(view, app.id, :request, rename(digest, "from-the-app", 21))
       assert %{"call" => 21} = answer!(view, app.id, "requested")
@@ -1272,7 +1310,7 @@ defmodule PrismWeb.ShellDesktopTest do
       view = shell!(conn)
       main = canvas(view).id
       verb!(view, main, :open, %{"ref" => "t:local.planner"})
-      app = Frames.get(frames(view), {:app, "main", "t:local.planner"})
+      app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
 
       verb!(view, app.id, :request, rename(digest, "orphan", 23))
       assert %{"call" => 23} = answer!(view, app.id, "requested")
@@ -1305,16 +1343,13 @@ defmodule PrismWeb.ShellDesktopTest do
       desktop!(ctx, "styled", %{"chrome" => "chrome.css"}, [{"chrome.css", @chrome}])
       desktop!(ctx, "plain", %{"data" => ["runs.changes"]})
 
-      layout!(user, athanor, [
-        entry("main", "t:local.styled"),
-        entry("work", "t:local.plain")
-      ])
-
+      layout!(user, athanor, "t:local.styled", "t:local.plain")
       :ok
     end
 
     test "the visible desktop's tokens are worn while it is shown, and Prism's default otherwise",
-         %{conn: conn} do
+         %{conn: conn, ctx: ctx, user: user} do
+      work = workspace!(ctx, user, "Work")
       view = shell!(conn)
 
       assert_push_event(view, "chrome", %{chrome: chrome})
@@ -1330,10 +1365,10 @@ defmodule PrismWeb.ShellDesktopTest do
                "keywords" => %{"controls" => "left"}
              }
 
-      render_hook(view, "switch_canvas", %{"canvas" => "work"})
+      render_hook(view, "switch_canvas", %{"canvas" => work.id})
       assert_push_event(view, "chrome", %{chrome: nil})
 
-      render_hook(view, "switch_canvas", %{"canvas" => "main"})
+      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
       assert_push_event(view, "chrome", %{chrome: ^chrome})
     end
 
@@ -1344,7 +1379,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert_push_event(view, "chrome", %{chrome: %{}})
 
       verb!(view, canvas(view).id, :open, %{"ref" => "t:local.notes"})
-      app = Frames.get(frames(view), {:app, "main", "t:local.notes"})
+      app = Frames.get(frames(view), {:app, "daily", "t:local.notes"})
       render_hook(view, "frame_full", %{"frame" => app.id})
       assert_push_event(view, "chrome", %{chrome: nil})
 
@@ -1359,7 +1394,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       verb!(view, main, :failed, %{"stage" => "load"}, nil)
       assert_push_event(view, "chrome", %{chrome: nil})
-      assert Map.has_key?(assigns(view).fallbacks, "main")
+      assert Map.has_key?(assigns(view).fallbacks, "daily")
     end
   end
 
@@ -1370,7 +1405,7 @@ defmodule PrismWeb.ShellDesktopTest do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
       app!(ctx, "run-view", %{"subjects" => ["run"]})
       app!(ctx, "plain-view")
-      layout!(user, athanor, [entry("main", "t:local.markets")])
+      layout!(user, athanor, "t:local.markets")
       :ok
     end
 
@@ -1383,7 +1418,7 @@ defmodule PrismWeb.ShellDesktopTest do
       verb!(view, main, :ask, %{"widget" => "runs"})
 
       assert_receive %Cyfr.Bus.AquaAsk{sentence: sentence}
-      assert sentence == "About the runs widget on my main desktop (markets): "
+      assert sentence == "About the runs widget on my markets canvas: "
 
       # A widget the desktop does not declare asks nothing.
       verb!(view, main, :ask, %{"widget" => "weather"})
@@ -1432,6 +1467,18 @@ defmodule PrismWeb.ShellDesktopTest do
 
       verb!(view, main, :settings, %{"page" => "aqua_setup"})
       to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua?setup=1"
+      assert_push_event(view, "navigate", %{to: ^to})
+      assert %{id: ^main, state: :live} = canvas(view)
+      assert dropped(view) == 0
+    end
+
+    test "settings of canvases opens Aqua's page at the two canvas settings, the canvas still held",
+         %{conn: conn, athanor: athanor} do
+      view = shell!(conn)
+      main = canvas(view).id
+
+      verb!(view, main, :settings, %{"page" => "canvases"})
+      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua?canvases=1"
       assert_push_event(view, "navigate", %{to: ^to})
       assert %{id: ^main, state: :live} = canvas(view)
       assert dropped(view) == 0
@@ -1512,31 +1559,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "settings of aqua at a workspace thread opens its layer over the canvas, and the panel stays closed",
          %{conn: conn, ctx: ctx, user: user} do
-      actor = Sanctum.Context.actor(ctx)
-      {:ok, daily} = Arca.Test.Days.thread(actor)
-
-      {:ok, %{workspace: workspace}} =
-        Arca.TurnStorage.open_workspace(actor, %{
-          daily_id: daily.id,
-          id: Prima.UUID7.generate_id("thread"),
-          title: "Moon report",
-          opening: %{
-            id: Prima.UUID7.generate_id("msg"),
-            author: user.user_id,
-            content: "write the moon report",
-            payload: %{"ask" => "write the moon report"}
-          },
-          pointer: %{
-            author: user.user_id,
-            sent_by: "person",
-            content: "Moon report",
-            payload: %{"title" => "Moon report"}
-          },
-          files: fn _thread, _message -> {:ok, []} end,
-          person_id: user.user_id,
-          origin: :interactive
-        })
-
+      workspace = workspace!(ctx, user, "Moon report")
       view = shell!(conn)
       main = canvas(view).id
       panel = find_live_child(view, "aqua-panel")
@@ -1645,13 +1668,13 @@ defmodule PrismWeb.ShellDesktopTest do
       })
 
       assert dropped(view) == 1
-      refute Frames.get(frames(view), {:app, "main", "t:local.plain-view"})
+      refute Frames.get(frames(view), {:app, "daily", "t:local.plain-view"})
 
       assert answer!(view, main, "opened") ==
                %{"call" => 7, "outcome" => "refused", "reason" => "invalid_argument"}
 
       verb!(view, main, :open, %{"ref" => "t:local.run-view", "subject" => subject})
-      app = Frames.get(frames(view), {:app, "main", "t:local.run-view"})
+      app = Frames.get(frames(view), {:app, "daily", "t:local.run-view"})
       assert app.subject == subject
       assert handshake!(view, app.id)["subject"] == subject
 
@@ -1688,11 +1711,11 @@ defmodule PrismWeb.ShellDesktopTest do
       second = %{"kind" => "run", "id" => "exec_second"}
 
       verb!(view, main, :open, %{"ref" => "t:local.run-view", "subject" => first})
-      opened = Frames.get(frames(view), {:app, "main", "t:local.run-view"})
+      opened = Frames.get(frames(view), {:app, "daily", "t:local.run-view"})
       assert handshake!(view, opened.id)["subject"] == first
 
       verb!(view, main, :open, %{"ref" => "t:local.run-view", "subject" => second})
-      current = Frames.get(frames(view), {:app, "main", "t:local.run-view"})
+      current = Frames.get(frames(view), {:app, "daily", "t:local.run-view"})
 
       # The same frame, told the new subject through its bridge.
       assert current.id == opened.id

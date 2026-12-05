@@ -10,8 +10,10 @@ defmodule Compendium.Providers.LayoutTest do
   refused and so is a document of another version, a tincture nobody
   installed is kept; a stored document of a version this code does not
   read answers the shipped default at its revision, which the next edit
-  replaces, while bytes that no longer hold their digest are refused; `Compendium.layout/2` is the console's read of the same document,
-  each posture arranging every canvas in order. `arrange` writes a
+  replaces, while bytes that no longer hold their digest are refused;
+  `Compendium.layout/2` is the console's read of the same document, whose
+  two canvases name the daily thread's and the workspace threads' and
+  whose postures arrange the daily thread's tinctures. `arrange` writes a
   workspace thread's own arrangement over the revision read, and `get`
   with that thread answers it.
   """
@@ -63,39 +65,27 @@ defmodule Compendium.Providers.LayoutTest do
     "minimised" => true
   }
 
-  # Two canvases: `main` on `canvas`, opening the vault as a window and a
-  # tincture nobody installed as a minimised tile on the desk; and
-  # `notes`, opening nothing.
-  defp document(canvas \\ "t:local.canvas") do
+  # The daily thread on `daily` and every workspace thread that names none
+  # on `workspace`, the daily thread opening the vault as a window and a
+  # tincture nobody installed as a minimised tile on the desk.
+  defp document(daily \\ "t:local.canvas", workspace \\ "t:local.notes-canvas") do
+    %{
+      "version" => 4,
+      "daily" => daily,
+      "workspace" => workspace,
+      "postures" => %{"desk" => %{"tinctures" => [@vault, @never_installed]}}
+    }
+  end
+
+  # A document as an earlier CYFR stored it, which this one does not read.
+  defp version_three do
     %{
       "version" => 3,
       "canvases" => [
         %{
           "id" => "main",
-          "tincture" => canvas,
-          "postures" => %{"desk" => %{"tinctures" => [@vault, @never_installed]}}
-        },
-        %{"id" => "notes", "tincture" => "t:local.notes-canvas", "postures" => %{}}
-      ]
-    }
-  end
-
-  # A document as an earlier CYFR stored it, which this one does not read.
-  defp version_two do
-    %{
-      "version" => 2,
-      "canvases" => [
-        %{
-          "id" => "main",
           "tincture" => "t:local.canvas",
-          "postures" => %{
-            "desk" => %{
-              "tinctures" => [
-                %{"tincture" => "t:local.vault", "mode" => "column", "order" => 0}
-              ],
-              "floating" => []
-            }
-          }
+          "postures" => %{"desk" => %{"tinctures" => [@vault]}}
         }
       ]
     }
@@ -225,36 +215,23 @@ defmodule Compendium.Providers.LayoutTest do
       assert answer.digest == Prima.Layout.digest(default)
       assert answer.shipped_default
 
+      assert %{"daily" => "t:local.canvas", "workspace" => "t:local.canvas"} = answer.document
+
+      assert {:ok, %{posture: "hand", arrangement: []}} = get(ctx, %{"posture" => "hand"})
+
       assert {:ok,
-              %{
-                posture: "hand",
-                arrangement: [
-                  %{"id" => "main", "tincture" => "t:local.canvas", "tinctures" => []}
-                ]
-              }} = get(ctx, %{"posture" => "hand"})
+              %{document: %Prima.Layout{daily: "t:local.canvas", workspace: "t:local.canvas"}}} =
+               Compendium.layout(ctx, "desk")
     end
 
-    test "each canvas is arranged in order, and a posture a canvas does not name places nothing",
+    test "a posture answers the daily thread's tinctures, and a posture the document does not name places nothing",
          %{ctx: ctx} do
       {:ok, _} = edit(ctx, document(), 0)
 
-      assert {:ok, %{arrangement: [main, notes]}} = get(ctx, %{"posture" => "desk"})
+      assert {:ok, %{posture: "desk", arrangement: [@vault, @never_installed]}} =
+               get(ctx, %{"posture" => "desk"})
 
-      assert main == %{
-               "id" => "main",
-               "tincture" => "t:local.canvas",
-               "tinctures" => [@vault, @never_installed]
-             }
-
-      assert notes == %{
-               "id" => "notes",
-               "tincture" => "t:local.notes-canvas",
-               "tinctures" => []
-             }
-
-      assert {:ok, %{arrangement: [%{"tinctures" => []}, %{"tinctures" => []}]}} =
-               get(ctx, %{"posture" => "hand"})
-
+      assert {:ok, %{arrangement: []}} = get(ctx, %{"posture" => "hand"})
       assert {:error, {:invalid_argument, _}} = get(ctx, %{"posture" => "wall"})
     end
   end
@@ -270,18 +247,44 @@ defmodule Compendium.Providers.LayoutTest do
       assert answer.document == document()
 
       # A tincture nobody installed is kept.
-      assert Enum.any?(
-               hd(answer.arrangement)["tinctures"],
-               &(&1["tincture"] == "t:acme.never-installed")
-             )
+      assert Enum.any?(answer.arrangement, &(&1["tincture"] == "t:acme.never-installed"))
 
       assert {:ok,
               %{
                 revision: 1,
-                arrangement: [%{id: "main", tincture: "t:local.canvas"}, %{id: "notes"}]
-              } = read} = Compendium.layout(ctx, "desk")
+                document: %Prima.Layout{
+                  daily: "t:local.canvas",
+                  workspace: "t:local.notes-canvas"
+                },
+                arrangement: [%{tincture: "t:local.vault"}, %{tincture: "t:acme.never-installed"}]
+              }} = Compendium.layout(ctx, "desk")
+    end
 
-      assert %Prima.Layout{} = read.document
+    test "another canvas named for the daily thread, or for workspace threads, is read back and announced",
+         %{ctx: ctx} do
+      actor = Context.actor(ctx)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, ctx.user_id))
+      user_id = ctx.user_id
+
+      {:ok, %{revision: 1}} = edit(ctx, document(), 0)
+      assert_receive %Cyfr.Bus.LayoutPublished{user_id: ^user_id, revision: 1, thread: nil}
+
+      {:ok, %{revision: 2}} = edit(ctx, document("t:alice.example.garden"), 1)
+      assert_receive %Cyfr.Bus.LayoutPublished{user_id: ^user_id, revision: 2, thread: nil}
+
+      assert {:ok, %{document: %Prima.Layout{daily: "t:alice.example.garden"} = read}} =
+               Compendium.layout(ctx, "desk")
+
+      assert read.workspace == "t:local.notes-canvas"
+
+      {:ok, %{revision: 3}} = edit(ctx, document("t:alice.example.garden", "t:local.board"), 2)
+      assert_receive %Cyfr.Bus.LayoutPublished{user_id: ^user_id, revision: 3, thread: nil}
+
+      assert {:ok,
+              %{
+                revision: 3,
+                document: %{"daily" => "t:alice.example.garden", "workspace" => "t:local.board"}
+              }} = get(ctx)
     end
 
     test "an edit over a newer revision is refused and changes nothing", %{ctx: ctx} do
@@ -292,40 +295,41 @@ defmodule Compendium.Providers.LayoutTest do
       assert sentence =~ "revision 1"
       assert {:error, {:conflict, _}} = edit(ctx, document("t:local.late"), 0)
 
-      assert {:ok, %{revision: 2, arrangement: [%{"tincture" => "t:local.second"} | _]}} =
-               get(ctx, %{"posture" => "desk"})
+      assert {:ok, %{revision: 2, document: %{"daily" => "t:local.second"}}} = get(ctx)
     end
 
     test "a layout can only arrange: an operation, a stream or another version's document is refused",
          %{ctx: ctx} do
-      [app | _] = hd(document()["canvases"])["postures"]["desk"]["tinctures"]
-
       with_action =
-        update_in(document(), ["canvases"], fn [main | rest] ->
-          [
-            put_in(main, ["postures", "desk", "tinctures"], [Map.put(app, "action", "vault.list")])
-            | rest
-          ]
-        end)
+        put_in(document(), ["postures", "desk", "tinctures"], [
+          Map.put(@vault, "action", "vault.list")
+        ])
 
-      with_stream =
-        update_in(document(), ["canvases"], fn [main | rest] ->
-          [put_in(main, ["postures", "desk", "stream"], "vault.status") | rest]
-        end)
+      with_stream = put_in(document(), ["postures", "desk", "stream"], "vault.status")
+      with_canvases = Map.put(document(), "canvases", [])
 
       assert {:error, {:invalid_argument, _}} = edit(ctx, with_action, 0)
       assert {:error, {:invalid_argument, _}} = edit(ctx, with_stream, 0)
-      assert {:error, {:invalid_argument, sentence}} = edit(ctx, version_two(), 0)
-      assert sentence =~ "version must be 3"
-      assert {:error, {:invalid_argument, _}} = edit(ctx, %{"version" => 3}, 0)
+      assert {:error, {:invalid_argument, _}} = edit(ctx, with_canvases, 0)
+      assert {:error, {:invalid_argument, sentence}} = edit(ctx, version_three(), 0)
+      assert sentence =~ "version must be 4"
+      assert {:error, {:invalid_argument, _}} = edit(ctx, %{"version" => 4}, 0)
+
+      for key <- ~w(daily workspace) do
+        assert {:error, {:invalid_argument, sentence}} =
+                 edit(ctx, Map.delete(document(), key), 0)
+
+        assert sentence =~ "lacks #{key}"
+      end
+
       assert {:error, {:invalid_argument, _}} = edit(ctx, document(), -1)
       assert {:ok, %{shipped_default: true}} = get(ctx)
     end
 
-    test "a stored version-2 document reads as the shipped default at its revision, and an edit there replaces it",
+    test "a stored version-3 document reads as the shipped default at its revision, and an edit there replaces it",
          %{ctx: ctx} do
       for revision <- 0..5, do: {:ok, _} = edit(ctx, document(), revision)
-      assert publish_bytes!(ctx, Jason.encode!(version_two()), 6) == 7
+      assert publish_bytes!(ctx, Jason.encode!(version_three()), 6) == 7
 
       default = Prima.Layout.default()
 
@@ -337,9 +341,7 @@ defmodule Compendium.Providers.LayoutTest do
                  revision: 7,
                  digest: Prima.Layout.digest(default),
                  shipped_default: true,
-                 arrangement: [
-                   %{"id" => "main", "tincture" => "t:local.canvas", "tinctures" => []}
-                 ]
+                 arrangement: []
                }
 
       assert {:ok, %{revision: 7, shipped_default: true}} = Compendium.layout(ctx, "desk")
@@ -352,7 +354,7 @@ defmodule Compendium.Providers.LayoutTest do
 
     test "stored bytes that no longer hold their digest are refused, not read as the default",
          %{ctx: ctx} do
-      assert publish_bytes!(ctx, Jason.encode!(version_two()), 0) == 1
+      assert publish_bytes!(ctx, Jason.encode!(version_three()), 0) == 1
       key = Arca.Layouts.key(ctx.user_id)
 
       {1, _} =
@@ -378,8 +380,15 @@ defmodule Compendium.Providers.LayoutTest do
       assert {:ok, %{shipped_default: true, revision: 0}} = get(ctx)
     end
 
-    test "an empty layout is published, and arranges no canvas", %{ctx: ctx} do
-      assert {:ok, %{revision: 1}} = edit(ctx, %{"version" => 3, "canvases" => []}, 0)
+    test "a layout that places nothing is published, and arranges no tincture", %{ctx: ctx} do
+      empty = %{
+        "version" => 4,
+        "daily" => "t:local.canvas",
+        "workspace" => "t:local.canvas",
+        "postures" => %{}
+      }
+
+      assert {:ok, %{revision: 1}} = edit(ctx, empty, 0)
       assert {:ok, %{arrangement: [], shipped_default: false}} = get(ctx, %{"posture" => "desk"})
       assert {:ok, %{arrangement: []}} = Compendium.layout(ctx, "hand")
     end
@@ -418,10 +427,10 @@ defmodule Compendium.Providers.LayoutTest do
       assert {:ok, %{shipped_default: true, revision: 0}} = get(other)
       assert {:ok, %{revision: 1}} = edit(other, document("t:local.theirs"), 0)
 
-      assert {:ok, %{arrangement: [%{tincture: "t:local.mine"} | _]}} =
+      assert {:ok, %{document: %Prima.Layout{daily: "t:local.mine"}}} =
                Compendium.layout(ctx, "desk")
 
-      assert {:ok, %{arrangement: [%{tincture: "t:local.theirs"} | _]}} =
+      assert {:ok, %{document: %Prima.Layout{daily: "t:local.theirs"}}} =
                Compendium.layout(other, "desk")
     end
   end

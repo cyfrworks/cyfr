@@ -1140,4 +1140,217 @@ defmodule Aqua.Providers.CardTest do
       assert [_one] = Enum.filter(pending, &(&1.source_id == workspace.id))
     end
   end
+
+  # Versions of a canvas of `publisher`, each installed in the athanor: a
+  # local one by its unit, which the registry derives its row from, and
+  # another publisher's as a pull leaves it, its unit and its row of the
+  # registry's source.
+  defp canvas!(ctx, publisher, name, versions) do
+    for version <- versions do
+      manifest = %{
+        "name" => name,
+        "version" => version,
+        "publisher" => publisher,
+        "tincture" => %{"canvas" => %{}, "entry" => "index.html"}
+      }
+
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
+        manifest: manifest,
+        files: [{"index.html", "<html><head></head><body>#{version}</body></html>"}]
+      )
+
+      if publisher != "local", do: pulled!(ctx, publisher, name, version, manifest)
+    end
+
+    Prima.EntryRef.build("t", publisher, name)
+  end
+
+  defp pulled!(ctx, publisher, name, version, manifest) do
+    now = DateTime.utc_now()
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(actor(ctx), %{
+        id: "ent_#{publisher}_#{name}_#{version}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: version,
+        kind: "t",
+        description: "",
+        tags: "[]",
+        digest: "sha256:#{publisher}-#{name}-#{version}",
+        release_digest: "sha256:release-#{publisher}-#{name}-#{version}",
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: publisher,
+        publisher_id: publisher,
+        source: Compendium.Source.oci(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+  end
+
+  # A local canvas's versions document, as activation and restore write it.
+  defp versions!(ctx, name, fields) do
+    {document, revision} =
+      case Arca.CanvasVersions.get(actor(ctx), name) do
+        {:ok, %{document: document, revision: revision}} -> {document, revision}
+        {:error, :not_found} -> {Arca.CanvasVersions.empty(), 0}
+      end
+
+    {:ok, _} =
+      Arca.CanvasVersions.publish(actor(ctx), name, Map.merge(document, fields), revision)
+  end
+
+  # The person's layout naming `keys`' canvases, written whole over the
+  # revision read, as the setting writes it.
+  defp layout!(ctx, keys) do
+    {:ok, %{document: document, revision: revision}} = Compendium.layout(ctx, "desk")
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", ctx, %{
+        "action" => "edit",
+        "document" => Map.merge(Prima.Layout.to_json(document), keys),
+        "revision" => revision
+      })
+  end
+
+  # `workspace.canvas` from a turn of Aqua's own in the thread it names.
+  defp name_canvas!(ctx, turn, canvas) do
+    {:ok, %{canvas: ^canvas}} =
+      Aqua.Providers.Workspace.handle(
+        "workspace",
+        Sanctum.Context.enter_guest(ctx),
+        %{
+          "action" => "canvas",
+          "canvas" => canvas,
+          "thread_id" => turn.thread_id,
+          "root_execution_id" => turn.root_execution_id,
+          "parent_execution_id" => turn.root_execution_id
+        }
+      )
+  end
+
+  defp named(ctx, turn) do
+    {:ok, %{canvas: canvas}} = read(ctx, turn)
+    canvas
+  end
+
+  describe "the canvas a list names" do
+    test "in a workspace thread it is the canvas the row names, pinned to its working version, " <>
+           "and after workspace.canvas the new one's",
+         %{ctx: ctx, room: room} do
+      board = canvas!(ctx, "local", "board", ["1.0.0", "1.1.0"])
+      tracker = canvas!(ctx, "local", "tracker", ["2.0.0"])
+      versions!(ctx, "board", %{allocated: "1.1.0", working: "1.0.0"})
+      versions!(ctx, "tracker", %{allocated: "2.0.0", working: "2.0.0"})
+      turn = running!(ctx, workspace!(ctx, room))
+
+      name_canvas!(ctx, turn, board)
+      assert named(ctx, turn) == "t:local.board:1.0.0"
+
+      name_canvas!(ctx, turn, tracker)
+      assert named(ctx, turn) == "t:local.tracker:2.0.0"
+    end
+
+    test "in a workspace thread whose row names none it is the layout's workspace, and after an " <>
+           "edit of that key the new default",
+         %{ctx: ctx, room: room} do
+      board = canvas!(ctx, "local", "board", ["1.0.0"])
+      tracker = canvas!(ctx, "local", "tracker", ["2.0.0"])
+      versions!(ctx, "board", %{allocated: "1.0.0", working: "1.0.0"})
+      versions!(ctx, "tracker", %{allocated: "2.0.0", working: "2.0.0"})
+      layout!(ctx, %{"daily" => tracker, "workspace" => board})
+      turn = running!(ctx, workspace!(ctx, room))
+
+      assert named(ctx, turn) == "t:local.board:1.0.0"
+
+      layout!(ctx, %{"workspace" => tracker})
+      assert named(ctx, turn) == "t:local.tracker:2.0.0"
+    end
+
+    test "in a daily thread it is the layout's daily, and after an edit of that key the new one",
+         %{ctx: ctx, room: room} do
+      board = canvas!(ctx, "local", "board", ["1.0.0"])
+      tracker = canvas!(ctx, "local", "tracker", ["2.0.0"])
+      versions!(ctx, "board", %{allocated: "1.0.0", working: "1.0.0"})
+      versions!(ctx, "tracker", %{allocated: "2.0.0", working: "2.0.0"})
+      layout!(ctx, %{"daily" => board, "workspace" => tracker})
+      turn = running!(ctx, room)
+
+      assert named(ctx, turn) == "t:local.board:1.0.0"
+
+      layout!(ctx, %{"daily" => tracker})
+      assert named(ctx, turn) == "t:local.tracker:2.0.0"
+    end
+
+    test "a canvas with no working version is pinned to its newest installed version, which " <>
+           "entry.inspect reads; one not installed is named with no version",
+         %{ctx: ctx, room: room} do
+      sketch = canvas!(ctx, "local", "sketch", ["1.0.0", "1.2.0"])
+      layout!(ctx, %{"daily" => sketch, "workspace" => "t:local.nowhere"})
+
+      assert named(ctx, running!(ctx, room)) == "t:local.sketch:1.2.0"
+
+      assert {:ok, %{"manifest" => %{"version" => "1.2.0"}}} =
+               Compendium.inspect_entry(ctx, "t:local.sketch:1.2.0")
+
+      assert named(ctx, running!(ctx, workspace!(ctx, room))) == "t:local.nowhere"
+    end
+
+    test "with a newer version whose trial failed it names the working one, whose manifest " <>
+           "entry.inspect reads, and after a restore the kept one",
+         %{ctx: ctx, room: room} do
+      board = canvas!(ctx, "local", "board", ["1.0.0", "1.1.0", "1.2.0"])
+
+      versions!(ctx, "board", %{
+        allocated: "1.2.0",
+        working: "1.1.0",
+        kept: "1.0.0",
+        failed: %{version: "1.2.0", outcome: "not_ready", at: "2026-12-05T10:00:00Z"}
+      })
+
+      layout!(ctx, %{"daily" => board})
+      turn = running!(ctx, room)
+
+      assert named(ctx, turn) == "t:local.board:1.1.0"
+
+      assert {:ok, %{"manifest" => %{"version" => "1.1.0"}}} =
+               Compendium.inspect_entry(ctx, named(ctx, turn))
+
+      # The document as `canvas.restore` leaves it: the kept version works,
+      # and the one it replaced is kept.
+      versions!(ctx, "board", %{working: "1.0.0", kept: "1.1.0"})
+      assert named(ctx, turn) == "t:local.board:1.0.0"
+    end
+
+    test "a working version whose manifest is gone is named with no version, and no other",
+         %{ctx: ctx, room: room} do
+      board = canvas!(ctx, "local", "board", ["1.0.0", "1.1.0"])
+      versions!(ctx, "board", %{allocated: "1.0.0", working: "1.0.0"})
+      layout!(ctx, %{"daily" => board})
+      turn = running!(ctx, room)
+
+      assert named(ctx, turn) == "t:local.board:1.0.0"
+
+      assert {:ok, %{status: "deleted"}} =
+               Compendium.Providers.Entry.handle(ctx, %{
+                 "action" => "delete",
+                 "reference" => "t:local.board:1.0.0"
+               })
+
+      assert named(ctx, turn) == board
+    end
+
+    test "a canvas of another publisher keeps no versions document and is pinned to its newest " <>
+           "installed version",
+         %{ctx: ctx, room: room} do
+      canvas!(ctx, "local", "board", ["1.0.0"])
+      versions!(ctx, "board", %{allocated: "1.0.0", working: "1.0.0"})
+      theirs = canvas!(ctx, "acme", "board", ["3.0.0", "3.1.0"])
+      layout!(ctx, %{"daily" => theirs})
+
+      assert named(ctx, running!(ctx, room)) == "t:acme.board:3.1.0"
+    end
+  end
 end

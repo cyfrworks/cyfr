@@ -720,16 +720,17 @@ defmodule Cyfr.AdmissionOriginTest do
     @window %{x: 0, y: 0, w: 3000, h: 5000}
 
     test "the shell suspends a hidden frame only when it holds no background grant" do
-      # An app of the visible canvas, and two apps of a hidden one.
-      idle = {:app, "work", "t:local.idle"}
+      # An app over the daily thread's canvas, shown, and two over a
+      # workspace thread's, hidden.
+      idle = {:app, "thread_work", "t:local.idle"}
 
       frames =
         [
-          shell_frame({:app, "main", "t:local.shown"}, {:window, @window}, false),
-          shell_frame({:app, "work", "t:local.kept"}, {:window, @window}, true),
+          shell_frame({:app, "daily", "t:local.shown"}, {:window, @window}, false),
+          shell_frame({:app, "thread_work", "t:local.kept"}, {:window, @window}, true),
           shell_frame(idle, {:tile, :right, 2500}, false)
         ]
-        |> Enum.reduce(%{Prism.Frames.new() | canvas: "main"}, fn frame, t ->
+        |> Enum.reduce(%{Prism.Frames.new() | canvas: "daily"}, fn frame, t ->
           %{t | frames: Map.put(t.frames, frame.key, frame), order: t.order ++ [frame.key]}
         end)
         |> Prism.Frames.visibility()

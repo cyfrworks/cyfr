@@ -275,6 +275,35 @@ defmodule Aqua do
   defdelegate threads(ctx, opts), to: Aqua.ThreadList
 
   @doc """
+  Every workspace thread not archived, the latest activity first, each
+  with its title and the canvas that draws it: the threads a screen moves
+  between beside the daily thread, read whole
+  (`Aqua.ThreadList.workspace_threads/1`).
+  """
+  @spec workspace_threads(Context.t()) ::
+          {:ok, [Aqua.ThreadList.shown()]} | {:error, term()}
+  defdelegate workspace_threads(ctx), to: Aqua.ThreadList
+
+  @doc """
+  The workspace thread a screen is asked to show by its id, as
+  `workspace_threads/1` lists it, or `{:error, :not_found}` for one
+  archived, another athanor's or CYFR's, or none
+  (`Aqua.ThreadList.workspace_thread/2`).
+  """
+  @spec workspace_thread(Context.t(), String.t()) ::
+          {:ok, Aqua.ThreadList.shown()} | {:error, :not_found | term()}
+  defdelegate workspace_thread(ctx, thread_id), to: Aqua.ThreadList
+
+  @doc """
+  The canvas that draws the daily thread (`:daily`) or the thread
+  `thread_id`: the layout's `daily` for a daily thread, a workspace
+  thread's own, else the layout's `workspace` (`Aqua.ThreadList.canvas/2`).
+  """
+  @spec thread_canvas(Context.t(), :daily | String.t()) ::
+          {:ok, String.t()} | {:error, :not_found | term()}
+  defdelegate thread_canvas(ctx, thread), to: Aqua.ThreadList, as: :canvas
+
+  @doc """
   One workspace thread as a view reads it, with the daily thread's post it
   was opened from (`Aqua.Providers.Workspace.record/2`).
   """

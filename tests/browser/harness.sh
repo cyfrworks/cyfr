@@ -96,7 +96,7 @@ browser_session() {
 }
 
 # Publish, for the person whose session token is `$2` on cell `$1`, the
-# layout document `$3` (version 2) over revision `${4:-0}`: `layout.edit`
+# layout document `$3` (version 4) over revision `${4:-0}`: `layout.edit`
 # under that session, through the gate. No console page publishes a layout.
 browser_layout() {
   local answer
@@ -104,10 +104,11 @@ browser_layout() {
   printf '%s' "$answer" | grep -q '"ok"' || fail "the layout was not published: $answer"
 }
 
-# A layout with no canvas: the shell runs no canvas and draws its picker,
-# which the frame experiments launch their tinctures from.
+# A layout whose canvas, for the daily thread and for workspace threads,
+# nobody installed: the shell runs no canvas and draws its picker, which
+# the frame experiments launch their tinctures from.
 browser_picker_layout() {
-  browser_layout "$1" "$2" '{"version":3,"canvases":[]}'
+  browser_layout "$1" "$2" '{"version":4,"daily":"t:local.no-canvas","workspace":"t:local.no-canvas","postures":{}}'
 }
 
 # ---------------------------------------------------------------------------

@@ -7,10 +7,15 @@ defmodule Aqua.ThreadListTest do
   athanor's daily and workspace threads, an archived one marked, and the
   active shared threads they sit in, each with a workspace thread's state;
   and a title found as `thread.search` folds text, over every thread of
-  theirs before any limit, never another athanor's.
+  theirs before any limit, never another athanor's. The threads a screen
+  moves between (`Aqua.workspace_threads/1`), read whole, a named one
+  looked up (`Aqua.workspace_thread/2`), and the canvas that draws each
+  (`Aqua.thread_canvas/2`).
   """
 
   use ExUnit.Case, async: false
+
+  import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.Instances
 
@@ -179,5 +184,90 @@ defmodule Aqua.ThreadListTest do
 
     # No character of the text is a pattern.
     assert {:ok, []} = Aqua.threads(ada.ctx, title: "m%n")
+  end
+
+  # The person's layout naming `keys`' canvases, written whole over the
+  # revision read, as the setting writes it.
+  defp layout!(ctx, keys) do
+    {:ok, %{document: document, revision: revision}} = Compendium.layout(ctx, "desk")
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", ctx, %{
+        "action" => "edit",
+        "document" => Map.merge(Prima.Layout.to_json(document), keys),
+        "revision" => revision
+      })
+  end
+
+  defp canvas!(thread_id, canvas) do
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Thread, where: t.id == ^thread_id),
+        set: [canvas: canvas]
+      )
+  end
+
+  describe "the threads a screen moves between" do
+    test "are every workspace thread not archived, the latest activity first, none left out past " <>
+           "the store's 200, each with the canvas that draws it",
+         %{ada: ada, bob: bob} do
+      layout!(ada.ctx, %{"daily" => "t:local.sun", "workspace" => "t:local.moon"})
+      {:ok, daily} = Arca.Test.Days.thread(ada.actor)
+      {:ok, _child} = Threads.crew_thread(ada.actor, daily.id, "planner")
+      listed = workspaces!(ada.actor, Enum.map(1..201, &"Work #{&1}"), 1)
+      _shelved = workspaces!(ada.actor, ["Shelved"], 300, "done", true)
+      _bobs = workspaces!(bob.actor, ["Bob's"], 0)
+      [first | _] = listed
+      canvas!(first.id, "t:local.board")
+
+      assert {:ok, shown} = Aqua.workspace_threads(ada.ctx)
+      assert ids(shown) == ids(listed)
+
+      assert hd(shown) == %{id: first.id, title: "Work 1", canvas: "t:local.board"}
+      assert %{title: "Work 201", canvas: "t:local.moon"} = List.last(shown)
+      assert Enum.count(shown, &(&1.canvas == "t:local.moon")) == 200
+    end
+
+    test "a named one is looked up by its id: one archived, another athanor's, a daily thread or " <>
+           "none is not found",
+         %{ada: ada, bob: bob} do
+      layout!(ada.ctx, %{"daily" => "t:local.sun", "workspace" => "t:local.moon"})
+      {:ok, daily} = Arca.Test.Days.thread(ada.actor)
+      [open] = workspaces!(ada.actor, ["Open"], 1)
+      [shelved] = workspaces!(ada.actor, ["Shelved"], 2, "done", true)
+      [bobs] = workspaces!(bob.actor, ["Bob's"], 1)
+
+      assert Aqua.workspace_thread(ada.ctx, open.id) ==
+               {:ok, %{id: open.id, title: "Open", canvas: "t:local.moon"}}
+
+      for id <- [shelved.id, bobs.id, daily.id, "thr_none"] do
+        assert {:error, :not_found} = Aqua.workspace_thread(ada.ctx, id)
+      end
+    end
+  end
+
+  describe "the canvas that draws a thread" do
+    test "is the layout's daily for the daily thread, and a workspace thread's own, else the " <>
+           "layout's workspace, archived or not; another kind's, athanor's or none is not found",
+         %{ada: ada, bob: bob} do
+      layout!(ada.ctx, %{"daily" => "t:local.sun", "workspace" => "t:local.moon"})
+      {:ok, daily} = Arca.Test.Days.thread(ada.actor)
+      {:ok, child} = Threads.crew_thread(ada.actor, daily.id, "planner")
+      [plain, own] = workspaces!(ada.actor, ["Plain", "Own"], 1)
+      [shelved] = workspaces!(ada.actor, ["Shelved"], 3, "done", true)
+      [bobs] = workspaces!(bob.actor, ["Bob's"], 1)
+      canvas!(own.id, "t:acme.board")
+      canvas!(shelved.id, "t:local.board")
+
+      assert Aqua.thread_canvas(ada.ctx, :daily) == {:ok, "t:local.sun"}
+      assert Aqua.thread_canvas(ada.ctx, daily.id) == {:ok, "t:local.sun"}
+      assert Aqua.thread_canvas(ada.ctx, plain.id) == {:ok, "t:local.moon"}
+      assert Aqua.thread_canvas(ada.ctx, own.id) == {:ok, "t:acme.board"}
+      assert Aqua.thread_canvas(ada.ctx, shelved.id) == {:ok, "t:local.board"}
+
+      for id <- [child.id, bobs.id, "thr_none"] do
+        assert {:error, :not_found} = Aqua.thread_canvas(ada.ctx, id)
+      end
+    end
   end
 end
