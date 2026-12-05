@@ -177,7 +177,9 @@ defmodule Prima.TinctureWire do
       side, and otherwise moves to the previous or the next thread;
     * `ready`, `close` — no arguments.
 
-  No verb places, sizes or raises a frame: which frame is shown is the
+  No verb lets a frame place, size or raise itself or another: `key`
+  asks the shell for the person's own chord, which tiles the active
+  tincture or moves threads, and which frame is shown is otherwise the
   shell's and the person's. Which verbs the shell acts on is the shell's,
   by the frame's kind: `press`, `failed`, `grant`, `prefs`, `ask`,
   `settings`, `show` and `card` only from a canvas (`canvas_verbs/0`), and

@@ -3649,6 +3649,30 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, "#system-layer-desktop-notice")
     end
 
+    test "the shipped canvas's renewal refused for good leaves its fallback's line saying the standard one cannot be opened",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      seeded!(ctx)
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      render_hook(view, "frame_gone", %{"frame" => canvas(view).id})
+      shipped = canvas(view)
+      assert shipped.reference.name == "canvas"
+      handshake!(view, shipped.id)
+      canvas_verb!(view, shipped.id, :ready)
+      assert notice_text(view) =~ "Your canvas stopped. Showing the standard one."
+
+      %{deadline: deadline} = canvas(view)
+      {timer, token} = Map.fetch!(assigns(view).renewals, shipped.id)
+      {:ok, _} = Arca.FrameCredentials.revoke(Sanctum.Context.actor(ctx), row(shipped.id).id)
+      Process.cancel_timer(timer)
+      send(view.pid, {:frame_renewal, shipped.id, deadline, token})
+      _ = render(view)
+
+      assert %{state: :refused, reference: %{name: "canvas"}} = canvas(view)
+      assert notice_text(view) =~ "Your canvas stopped. The standard one cannot be opened."
+      refute notice_text(view) =~ "Showing"
+    end
+
     test "a hidden canvas's frame dying is torn down with no call, and showing it again opens it anew",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       work = two_canvases!(ctx, user, athanor)

@@ -4313,7 +4313,8 @@ defmodule PrismWeb.ShellLive do
   # A frame's renewal, armed for one deadline. One superseded by a later
   # arm, or for a frame no longer held live at that deadline, changes
   # nothing; one the store could not answer is tried again while the
-  # deadline allows.
+  # deadline allows. A renewal refused for good leaves the frame showing
+  # its refusal, so a fallback's notice is said again of what shows.
   def handle_info({:frame_renewal, frame_id, deadline, token}, socket) do
     case socket.assigns.renewals do
       %{^frame_id => {_timer, ^token}} ->
@@ -4322,7 +4323,7 @@ defmodule PrismWeb.ShellLive do
         {outcome, later} =
           Frames.renew(socket.assigns.context, socket.assigns.frames, frame_id, deadline)
 
-        socket = put_frames(socket, later)
+        socket = socket |> put_frames(later) |> sync_notice()
 
         if outcome == :retry,
           do: {:noreply, retry_renewal(socket, frame_id, deadline)},

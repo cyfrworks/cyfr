@@ -1669,7 +1669,7 @@ defmodule Sanctum.Consent.Plan do
     with {:ok, row} <- Map.fetch(rows, dep),
          {:ok, dep_manifest} <- manifest(row, dep),
          {:ok, _caps} <- ShapeDerivation.declared_caps(dep_manifest, dep),
-         needs = Prima.Manifest.Needs.from_manifest(dep_manifest) do
+         needs = Prima.Manifest.Needs.offered(dep_manifest) do
       provided = BlobBuilder.provided(from_manifest, dep, dep_manifest)
       notes = provided_notes(from, dep, provided)
       covered = Map.new(provided.covered)

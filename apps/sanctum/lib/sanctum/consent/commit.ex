@@ -1104,7 +1104,8 @@ defmodule Sanctum.Consent.Commit do
           "there; your selection #{what} would be a second"}}
 
   defp lender_selection(ctx, {from, dep, %{rows: rows}}, label) do
-    with {:ok, profile} <- lender_profile(ctx, dep, label),
+    with :ok <- lends_to(rows, dep),
+         {:ok, profile} <- lender_profile(ctx, dep, label),
          {:ok, bound} <- lender_binding(ctx, profile),
          {:ok, entry} <- lent_entry(ctx, bound, {dep, profile.label}),
          {:ok, lent} <- lent_projection(bound, dep, profile.label) do
@@ -1132,6 +1133,18 @@ defmodule Sanctum.Consent.Commit do
          # credential need to name.
          declared_need: single_credential_need(rows, dep)
        }}
+    end
+  end
+
+  # A lender lends what it binds on its own `@ingress`, so a dependency
+  # offered no slot (`Prima.Manifest.Needs.offered/1`: a canvas) is lent
+  # nothing, refused as a binding for the source's own missing slot is,
+  # whatever a profile of it stored before.
+  defp lends_to(rows, dep) do
+    with {:ok, _row, manifest} <- node_row_manifest(rows, dep) do
+      if Prima.Manifest.Needs.offered(manifest) == [],
+        do: {:error, {:unknown_need, @ingress}},
+        else: :ok
     end
   end
 
@@ -1194,7 +1207,7 @@ defmodule Sanctum.Consent.Commit do
 
   defp single_credential_need(rows, dep) do
     with {:ok, _row, manifest} <- node_row_manifest(rows, dep),
-         declared when is_list(declared) <- Prima.Manifest.Needs.from_manifest(manifest),
+         declared when is_list(declared) <- Prima.Manifest.Needs.offered(manifest),
          [need] <- Enum.filter(declared, &(&1.kind in Prima.Manifest.Needs.binding_kinds())) do
       need
     else
@@ -1241,11 +1254,13 @@ defmodule Sanctum.Consent.Commit do
     end
   end
 
-  # The dependency's credential need an entry is chosen for: the one it
-  # names, or the dependency's one credential need when it names none —
-  # the `@ingress` slot when the dependency declares no needs at all.
+  # The dependency's credential need an entry is chosen for, among those
+  # it is offered (`Prima.Manifest.Needs.offered/1`, as the source's own
+  # are): the one it names, or the dependency's one credential need when
+  # it names none — the `@ingress` slot when the dependency declares no
+  # needs at all, and none for a canvas.
   defp selected_need(raw, dep, dep_manifest) do
-    declared = Prima.Manifest.Needs.from_manifest(dep_manifest)
+    declared = Prima.Manifest.Needs.offered(dep_manifest)
 
     credential =
       for need <- declared || [], need.kind in Prima.Manifest.Needs.binding_kinds(), do: need

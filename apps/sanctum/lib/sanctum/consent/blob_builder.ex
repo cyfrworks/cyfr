@@ -554,8 +554,9 @@ defmodule Sanctum.Consent.BlobBuilder do
   What `from_manifest` provides for the dependency `dep` (its
   name-level ref), read against the dependency's manifest
   (`t:provided/0`): each need the `provides` block names for it is
-  covered when the dependency declares it as a credential need with an
-  attach rule, and is otherwise unprovidable — undeclared, or declared
+  covered when the dependency is offered it (`Prima.Manifest.Needs.offered/1`:
+  a canvas is offered none) as a credential need with an attach rule, and
+  is otherwise unprovidable — undeclared, or declared
   disclose-only, since a provided value is attached by the dependency's
   rule and a blob's provided configuration carries one. A covered need's
   resource is `vault_resource/1`'s.
@@ -566,7 +567,7 @@ defmodule Sanctum.Consent.BlobBuilder do
     entries = provided_entries(from_manifest, dep)
 
     declared =
-      for need <- Prima.Manifest.Needs.from_manifest(dep_manifest) || [],
+      for need <- Prima.Manifest.Needs.offered(dep_manifest) || [],
           need.kind in Prima.Manifest.Needs.binding_kinds(),
           into: %{},
           do: {need.name, need}
