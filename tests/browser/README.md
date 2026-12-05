@@ -291,14 +291,14 @@ production attachment → local provider composition.
 
 ## Browser matrix
 
-The browsers `mcr.microsoft.com/playwright:v1.64.0-noble` ships, pinned as
-`mcr.microsoft.com/playwright@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f`
-in `harness.sh`, driven by `playwright-core` 1.64.0:
+The browsers `mcr.microsoft.com/playwright:v1.65.2-noble` ships, pinned as
+`mcr.microsoft.com/playwright@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5`
+in `harness.sh`, driven by `playwright-core` 1.65.2:
 
 | Browser | Version |
 |---|---|
-| Chromium | 156.0.8078.4 |
-| Firefox | 157.0 |
+| Chromium | 159.0.8154.6 |
+| Firefox | 159.0 |
 | WebKit | 27.2 |
 
 ## What the frame's rules answer

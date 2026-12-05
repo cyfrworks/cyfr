@@ -45,9 +45,8 @@ function wrapper(frame, {place = "window", box, active = false, ...data} = {}) {
   }
 }
 
-// The canvas layer: its frames container, geometry host and wrappers, and
-// the shelf's canvas dots.
-function layerOf({wrappers = [], dots = []} = {}) {
+// The canvas layer: its frames container, geometry host and wrappers.
+function layerOf({wrappers = []} = {}) {
   const events = new EventTarget()
   const style = {textContent: "", isConnected: true}
   const host = {children: [], appendChild(child) { this.children.push(child) }}
@@ -71,10 +70,7 @@ function layerOf({wrappers = [], dots = []} = {}) {
       }
       return null
     },
-    querySelectorAll(selector) {
-      if (selector === "#canvas-switcher button[data-canvas]") return dots.map((canvas) => ({dataset: {canvas}}))
-      return []
-    },
+    querySelectorAll: () => [],
     addEventListener: (type, fn) => events.addEventListener(type, fn),
     removeEventListener: (type, fn) => events.removeEventListener(type, fn),
     dispatch: (event) => events.dispatchEvent(event),

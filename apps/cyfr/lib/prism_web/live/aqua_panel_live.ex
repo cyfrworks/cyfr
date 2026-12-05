@@ -4,14 +4,28 @@
 defmodule PrismWeb.AquaPanelLive do
   @moduledoc """
   The person's own Aqua, over the desktop and every page drawn over it: a
-  button at the shelf's right end and, opened, a panel onto their own
-  athanor's daily thread, open as `PrismWeb.ThreadPaneLive`.
+  button at the shelf's right end and, opened, a panel onto a thread of
+  their own athanor, open as `PrismWeb.ThreadPaneLive`.
 
-  Opened, the panel shows today's daily thread, made through the tool a
-  headless client asks (`thread.today`). Only the person opening the
-  panel makes it, here: the button, Ctrl+J, a panel a reload finds open,
-  the desktop opening it on no thread, and its Today control; loading
-  the desktop makes nothing. Earlier days are one step back by date: the
+  The panel speaks to the thread on screen. The shell
+  (`PrismWeb.ShellLive`) tells it each thread the screen comes to show,
+  `{:shown, subject}`: on the daily thread's canvas the panel shows
+  today's daily thread, and on a workspace thread's canvas that thread, so
+  a send from it lands there. A thread the panel shows already that
+  belongs to the thread shown stays: an earlier day on the daily thread's
+  canvas, a crew member's thread in its room's. Opened, the panel shows
+  the thread on screen. A press that reaches a thread here asks the shell
+  to show that thread's canvas, `{:show_thread, subject}`, on this screen
+  alone, and the panel turns to it: a workspace thread of the list or of
+  All threads, a card's Open in the pane, Today, and a crew member's
+  thread, whose room's canvas is shown.
+
+  Today's daily thread is made through the tool a headless client asks
+  (`thread.today`). Only the person opening the panel on it makes it,
+  here: the button, Ctrl+J, a panel a reload finds open, the desktop
+  opening it on no thread, the daily thread's canvas shown while it is
+  open, and its Today control; loading the desktop makes nothing.
+  Earlier days are one step back by date: the
   header names the day shown by its date
   (`PrismWeb.DisplayHelpers.day_name/1`), its back control goes to the nearest
   earlier day that has a thread (`Arca.ThreadStorage.adjacent_day/3`),
@@ -39,39 +53,38 @@ defmodule PrismWeb.AquaPanelLive do
   is reached from its room. While the athanor's seeding has not finished
   the panel says so and offers to try it again (`athanor.provision`).
 
-  The panel lists the person's workspace threads not archived, the latest
-  activity first, whatever their state and whatever they have read, from
-  their list of threads (`Aqua.threads/2`): each by its title, its state
-  (`PrismWeb.DisplayHelpers.work_state/1`) and how many posts are new. One
-  stays until it is archived. Its All threads control opens the whole
-  list inside the panel: the daily, workspace and shared threads, an
-  archived one marked, with a box that narrows it to the threads whose
-  title holds what is typed (`Aqua.threads/2`'s `title:`, matched over
-  every thread of theirs). A thread of the athanor chosen there is
-  reached as any thread here is; a shared one opens in Chat, which the
-  desktop opens at it. Both lists are read when they open and again,
-  while the panel is open, when the person's list announces a workspace
-  thread or a removal (a crew member's thread under one announces it
-  too).
+  The panel lists every workspace thread of the person's not archived, the
+  latest activity first, whatever their state and whatever they have
+  read, from their list of threads read whole (`Aqua.threads/2` with
+  `kind: :workspace` and `archived: false`, which no window cuts): each by
+  its title, its state (`PrismWeb.DisplayHelpers.work_state/1`) and how
+  many posts are new. One stays until it is archived. Its All threads
+  control opens the whole list inside the panel: the daily, workspace and
+  shared threads, an archived one marked, with a box that narrows it to
+  the threads whose title holds what is typed (`Aqua.threads/2`'s
+  `title:`, matched over every thread of theirs). A thread of the athanor
+  chosen there is reached as any thread here is; a shared one opens in
+  Chat, which the desktop opens at it. Both lists are read when they open
+  and again, while the panel is open, when the person's list announces a
+  workspace thread or a removal (a crew member's thread under one
+  announces it too).
 
-  A workspace thread is not shown in the panel: it opens as its own layer
-  over the desktop (`PrismWeb.WorkspaceLive`). Asked for one, from the
-  list, a card's Open in the pane or the desktop, the panel moves the
-  page there through the desktop's `navigate`
-  (`assets/js/hooks/shell_page.js`) and closes, the thread's posts being
-  the layer's. A crew member's thread under a workspace thread moves the
-  page to that layer and is shown here, over it.
+  On a workspace thread the panel has two tabs, the thread's posts and
+  its steps (`Aqua.steps/3`, worded by Aqua), read when the steps tab
+  opens and again as the thread's events arrive while it is open.
 
-  The desktop opens it for a canvas's `settings` of `aqua`, on today's
-  thread, or at the thread a `ref` names: any thread of the person's
-  athanor, an earlier day's or a crew member's included, and a workspace
-  thread at its layer; and for its page key `threads` without a `ref`,
-  on All threads.
+  The desktop opens it for a canvas's `settings` of `aqua`, on the thread
+  on screen, or at what a `ref` names: any thread of the person's
+  athanor, an earlier day's or a crew member's included, reached as a
+  press reaches it; or a card, by its first row's id, whose thread is
+  reached (today's daily thread for a daily card) and whose pane opens at
+  the card (`{:open_card, id}`); and for its page key `threads` without a
+  `ref`, on All threads.
 
   A page may ask it about something it shows (`Cyfr.Bus.AquaAsk`, on the
   page's own topic the session names, `aqua_ask`): a closed panel opens on
-  today's thread, and its pane takes Prism's sentence after the draft the
-  person has, attaching and sending nothing.
+  the thread on screen, and its pane takes Prism's sentence after the
+  draft the person has, attaching and sending nothing.
 
   The panel is an overlay: it takes no room from the page. Its order among
   the desktop's layers is `PrismWeb.CanvasLive`'s: above the frames, the
@@ -112,13 +125,16 @@ defmodule PrismWeb.AquaPanelLive do
   use PrismWeb, :live_view
 
   alias Arca.ThreadStorage, as: Threads
-  alias Cyfr.Bus.ThreadListed
+  alias Cyfr.Bus.{ThreadEvent, ThreadListed}
   alias Phoenix.LiveView.JS
   alias PrismWeb.SystemLayer
   alias Sanctum.Tenancy.Athanors
 
   @kept_ttl_ms :timer.hours(24)
   @layer "system-layer-panel"
+
+  # The thread's events after which its steps are read again.
+  @step_events [:message, :tool_activity, :turn_started, :turn_paused, :turn_finished]
 
   on_mount {CyfrWeb.ContextGuard, :protected}
 
@@ -151,6 +167,11 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:room_feed, room_feed)
       |> assign(:ui_mode, session["ui_mode"])
       |> assign(:asked, nil)
+      |> assign(:card, nil)
+      |> assign(:screen, "daily")
+      |> assign(:tab, "thread")
+      |> assign(:steps, nil)
+      |> assign(:followed, nil)
       |> assign(:notice, nil)
 
     if connected?(socket) do
@@ -278,45 +299,69 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # The panel opens on the thread `thread_id` names in the person's
-  # athanor, reading today's as it stands, or on today's, made if none; a
-  # workspace thread opens at its layer. The workspace threads are read
-  # when it opens and whenever it turns: closed, the panel costs the page
-  # nothing.
-  defp open_on(socket, thread_id) do
-    case own_thread(socket, thread_id) do
-      %{} = thread -> socket |> count_today() |> assign(:open, true) |> reach(thread)
-      nil -> socket |> assign(:open, true) |> show_today()
+  # The panel opens on what `ref` names in the person's athanor, reading
+  # today's as it stands: a thread, reached as a press reaches it, or a
+  # card by its first row, whose thread is reached and whose pane opens at
+  # it; with no `ref`, or one naming nothing of theirs, on the thread on
+  # screen. The workspace threads are read when it opens and whenever it
+  # turns: closed, the panel costs the page nothing.
+  defp open_on(socket, ref) do
+    socket = assign(socket, :open, true)
+
+    with nil <- own_thread(socket, ref),
+         nil <- own_card(socket, ref) do
+      show_screen(socket)
+    else
+      {card, %{kind: "daily"}} ->
+        socket |> count_today() |> ask_screen("daily") |> show_today() |> open_card(card)
+
+      {card, thread} ->
+        socket |> count_today() |> reach(thread) |> open_card(card)
+
+      thread ->
+        socket |> count_today() |> reach(thread)
     end
   end
 
-  # A thread of the person's, where it lives: a workspace thread is its
-  # layer, to which the page moves while the panel closes; a crew member's
-  # thread under one moves the page to that layer and is shown here, over
-  # it; any other thread is shown here.
-  defp reach(socket, %{kind: "workspace", id: id}) do
+  # A thread of the person's reached: shown here, and the canvas of the
+  # thread it lives in asked of the shell, on this screen alone: a
+  # workspace thread's own, the daily thread's for a daily thread, its
+  # room's for a crew member's thread.
+  defp reach(socket, thread) do
+    case lives_in(socket, thread) do
+      nil -> show(socket, thread)
+      subject -> socket |> ask_screen(subject) |> show(thread)
+    end
+  end
+
+  defp ask_screen(socket, subject) do
+    if socket.parent_pid, do: send(socket.parent_pid, {:show_thread, subject})
     socket
-    |> go_to_workspace(id)
-    |> assign(:open, false)
-    |> assign(:pane, nil)
-    |> remember()
   end
 
-  defp reach(socket, %{kind: "crew", parent_id: parent} = thread) do
-    case own_thread(socket, parent) do
-      %{kind: "workspace", id: id} -> socket |> go_to_workspace(id) |> show(thread)
-      _room -> show(socket, thread)
+  # The thread on screen `thread` lives in: `daily` or a workspace
+  # thread's id; nil for one of neither.
+  defp lives_in(_socket, %{kind: "daily"}), do: "daily"
+  defp lives_in(_socket, %{kind: "workspace", id: id}), do: id
+
+  defp lives_in(socket, %{kind: "crew", parent_id: room}) do
+    case own_thread(socket, room) do
+      %{kind: kind} = thread when kind in ["daily", "workspace"] -> lives_in(socket, thread)
+      _none -> nil
     end
   end
 
-  defp reach(socket, thread), do: show(socket, thread)
+  defp lives_in(_socket, _thread), do: nil
 
-  # The page moves to the workspace thread's layer through the desktop's
-  # hook, which moves the page's LiveView on any view's `navigate` and
-  # leaves the desktop and its frames as they are.
-  defp go_to_workspace(socket, id) do
-    to = PrismWeb.WorkspaceLive.address(Athanors.route_slug(socket.assigns.athanor), id)
-    push_event(socket, "navigate", %{to: to})
+  # The thread on screen: today's for the daily thread, made if none; a
+  # workspace thread's own, or today's when it is no longer found.
+  defp show_screen(%{assigns: %{screen: "daily"}} = socket), do: show_today(socket)
+
+  defp show_screen(%{assigns: %{screen: id}} = socket) do
+    case own_thread(socket, id) do
+      %{} = thread -> show(socket, thread)
+      nil -> show_today(socket)
+    end
   end
 
   defp show_today(socket) do
@@ -328,9 +373,72 @@ defmodule PrismWeb.AquaPanelLive do
     socket
     |> assign(:thread, thread)
     |> assign(:earlier, earlier?(socket, thread))
+    |> assign(:tab, "thread")
+    |> assign(:steps, nil)
+    |> follow(thread)
     |> read_works()
     |> switch_pane(thread)
   end
+
+  # The events of the workspace thread shown, which its steps are read
+  # again on; another thread's stop being followed.
+  defp follow(%{assigns: %{followed: id}} = socket, %{kind: "workspace", id: id}), do: socket
+
+  defp follow(socket, thread) do
+    actor = actor(socket)
+    if old = socket.assigns.followed, do: Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, old))
+
+    case thread do
+      %{kind: "workspace", id: id} ->
+        Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, id))
+        assign(socket, :followed, id)
+
+      _other ->
+        assign(socket, :followed, nil)
+    end
+  end
+
+  # The steps of the workspace thread shown, while the panel is open on
+  # its steps tab; a closed panel reads none, and opens on the thread's
+  # posts, its steps read again when the tab is pressed. A read that fails
+  # keeps what was shown.
+  defp read_steps(
+         %{assigns: %{open: true, tab: "steps", thread: %{kind: "workspace", id: id}}} = socket
+       ) do
+    case Aqua.steps(socket.assigns.context, id) do
+      {:ok, steps} -> assign(socket, :steps, steps)
+      {:error, _unread} -> socket
+    end
+  end
+
+  defp read_steps(socket), do: socket
+
+  # A card of the person's athanor by its first row's id, with the thread
+  # it was written in, read under the panel's context. A daily card is
+  # reached on today's daily thread, whose pane draws every day's cards.
+  defp own_card(socket, id) when is_binary(id) and id != "" do
+    with {:ok, %{kind: "card", card_id: nil, thread_id: thread_id}} <-
+           Threads.get_message(actor(socket), id),
+         %{} = thread <- own_thread(socket, thread_id) do
+      {id, thread}
+    else
+      _none -> nil
+    end
+  end
+
+  defp own_card(_socket, _id), do: nil
+
+  # The pane opens at the card once it is live: at once in an open panel
+  # whose pane reported in, and in one just opened when its pane does.
+  defp open_card(socket, card), do: socket |> assign(:card, card) |> pass_card()
+
+  defp pass_card(%{assigns: %{card: card, pane: pid}} = socket)
+       when is_binary(card) and is_pid(pid) do
+    send(pid, {:open_card, card})
+    assign(socket, :card, nil)
+  end
+
+  defp pass_card(socket), do: socket
 
   # The thread shown was deleted, `removed` itself or its room: a crew
   # member's thread whose room stands goes back to that room, and any
@@ -348,16 +456,16 @@ defmodule PrismWeb.AquaPanelLive do
 
     cond do
       not socket.assigns.open -> assign(socket, :thread, landing)
-      landing -> socket |> close_menu() |> reach(landing)
+      landing -> socket |> close_menu() |> show(landing)
       true -> socket |> close_menu() |> show(nil)
     end
   end
 
   defp close_menu(socket), do: push_event(socket, "aqua:close_menu", %{})
 
-  # The person's workspace threads not archived, from their list of
-  # threads read under the panel's context; a read that fails keeps what
-  # was shown.
+  # Every workspace thread of the person's not archived, from their list
+  # of threads read whole under the panel's context; a read that fails
+  # keeps what was shown.
   defp read_works(socket) do
     case Aqua.threads(socket.assigns.context, kind: :workspace, archived: false) do
       {:ok, works} ->
@@ -474,9 +582,21 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event(step, _params, socket) when step in ["day_before", "day_after"],
     do: {:noreply, socket}
 
-  def handle_event("today", _params, socket), do: {:noreply, show_today(socket)}
+  # Today's daily thread, and the daily thread's canvas on screen.
+  def handle_event("today", _params, socket),
+    do: {:noreply, socket |> ask_screen("daily") |> show_today()}
 
-  # A workspace thread of the list opens at its layer.
+  # The thread's posts or, on a workspace thread, its steps.
+  def handle_event(
+        "tab",
+        %{"tab" => "steps"},
+        %{assigns: %{thread: %{kind: "workspace"}}} = socket
+      ),
+      do: {:noreply, socket |> assign(:tab, "steps") |> read_steps()}
+
+  def handle_event("tab", _params, socket), do: {:noreply, assign(socket, :tab, "thread")}
+
+  # A workspace thread of the list, shown here and on screen.
   def handle_event("show_thread", %{"id" => id}, socket) do
     case own_thread(socket, id) do
       %{} = thread -> {:noreply, reach(socket, thread)}
@@ -559,8 +679,8 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_info(%Cyfr.Bus.RoomInView{room: room}, socket),
     do: {:noreply, assign(socket, :room, room)}
 
-  # The page asked about something it shows: a closed panel opens on
-  # today's thread, and the pane takes the sentence once it is live.
+  # The page asked about something it shows: a closed panel opens on the
+  # thread on screen, and the pane takes the sentence once it is live.
   def handle_info(%Cyfr.Bus.AquaAsk{sentence: sentence}, %{assigns: %{phase: :ready}} = socket) do
     socket = assign(socket, :asked, sentence)
 
@@ -577,18 +697,16 @@ defmodule PrismWeb.AquaPanelLive do
   # The pane is live: this is where a thread switch goes, and an ask
   # waiting for it is handed over.
   def handle_info({:pane, _pane, {:ready, pid, thread_id}}, socket) do
-    socket = socket |> assign(:pane, pid) |> pass_asked()
+    socket = assign(socket, :pane, pid)
     current = socket.assigns.thread && socket.assigns.thread.id
-
-    if current != thread_id,
-      do: {:noreply, switch_pane(socket, socket.assigns.thread)},
-      else: {:noreply, socket}
+    socket = if current != thread_id, do: switch_pane(socket, socket.assigns.thread), else: socket
+    {:noreply, socket |> pass_asked() |> pass_card()}
   end
 
   # The pane asked for a thread of the person's: a crew member's thread or
   # its room, one the assistant pointed at, the daily thread a send joined,
-  # or a card's workspace thread. The panel turns to it, or a workspace
-  # thread opens at its layer.
+  # or a card's workspace thread. The panel turns to it, and the screen to
+  # the thread it lives in.
   def handle_info({:pane, _pane, {:open_thread, thread_id}}, socket) do
     case own_thread(socket, thread_id) do
       %{} = thread -> {:noreply, reach(socket, thread)}
@@ -604,8 +722,32 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info({:pane, _pane, _message}, socket), do: {:noreply, socket}
 
-  # The desktop opens the panel (a canvas's `settings` of `aqua`): on
-  # today's thread, as the button does; once open, it stays as it is.
+  # The screen shows another thread: an open panel turns to it unless the
+  # thread it shows belongs there; a closed one opens on it next.
+  def handle_info({:shown, subject}, socket) when is_binary(subject) do
+    socket = assign(socket, :screen, subject)
+
+    case socket.assigns do
+      %{phase: :ready, open: true, thread: thread} ->
+        if thread && lives_in(socket, thread) == subject,
+          do: {:noreply, socket},
+          else: {:noreply, show_screen(socket)}
+
+      _closed ->
+        {:noreply, socket}
+    end
+  end
+
+  # The workspace thread shown moved: its steps are read again while the
+  # steps tab is open.
+  def handle_info(%ThreadEvent{thread_id: id, kind: kind}, %{assigns: %{followed: id}} = socket)
+      when kind in @step_events,
+      do: {:noreply, read_steps(socket)}
+
+  def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
+
+  # The desktop opens the panel (a canvas's `settings` of `aqua`): on the
+  # thread on screen, as the button does; once open, it stays as it is.
   def handle_info(:open, %{assigns: %{phase: :ready, open: false}} = socket) do
     {:noreply, socket |> open_on(nil) |> remember()}
   end
@@ -626,9 +768,10 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info(:threads, socket), do: {:noreply, socket}
 
-  # The desktop opens the panel at a thread (a canvas's `settings` of
-  # `aqua` with a `ref`): any thread of the person's athanor, read under
-  # their context, or today's when the id names none of theirs.
+  # The desktop opens the panel at what a `ref` names (a canvas's
+  # `settings` of `aqua`): any thread of the person's athanor, or a card
+  # by its first row, read under their context, or the thread on screen
+  # when the id names none of theirs.
   def handle_info({:open, thread_id}, %{assigns: %{phase: :ready}} = socket)
       when is_binary(thread_id) do
     {:noreply, socket |> open_on(thread_id) |> remember()}
@@ -931,8 +1074,8 @@ defmodule PrismWeb.AquaPanelLive do
           {@notice}
         </p>
 
-        <%!-- The workspace threads not archived, whatever their state; each
-              opens at its layer. --%>
+        <%!-- Every workspace thread not archived, whatever its state; a
+              press shows it here and on screen. --%>
         <ul
           :if={@works != []}
           id="aqua-panel-works"
@@ -1036,23 +1179,78 @@ defmodule PrismWeb.AquaPanelLive do
           </ul>
         </section>
 
-        {live_render(@socket, PrismWeb.ThreadPaneLive,
-          id: "aqua-panel-pane",
-          container: {:div, class: "flex min-h-0 flex-1 flex-col"},
-          session:
-            Map.merge(
-              %{
-                "athanor_id" => @athanor.id,
-                "thread_id" => @thread && @thread.id,
-                "ui_mode" => @ui_mode,
-                "room_feed" => @room_feed,
-                "room" => @room,
-                "entry" => @request_entry,
-                "peer" => @request_peer
-              },
-              CyfrWeb.ContextGuard.view_session(@instance)
-            )
-        )}
+        <%!-- On a workspace thread, its posts and its steps are two tabs. --%>
+        <nav
+          :if={workspace?(@thread)}
+          id="aqua-panel-tabs"
+          role="tablist"
+          aria-label="This workspace thread"
+          class="flex shrink-0 border-b border-border-default"
+        >
+          <button
+            :for={{tab, words} <- [{"thread", "Thread"}, {"steps", "Steps"}]}
+            id={"aqua-panel-tab-" <> tab}
+            type="button"
+            role="tab"
+            aria-selected={to_string(@tab == tab)}
+            phx-click="tab"
+            phx-value-tab={tab}
+            class={[
+              "min-h-6 flex-1 border-b-2 px-3 text-xs",
+              if(@tab == tab,
+                do: "border-border-focus text-text-primary",
+                else: "border-transparent text-text-secondary hover:text-text-primary"
+              )
+            ]}
+          >
+            {words}
+          </button>
+        </nav>
+
+        <section
+          :if={@tab == "steps" and workspace?(@thread)}
+          id="aqua-panel-steps"
+          aria-label="Steps"
+          class="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        >
+          <p :if={@steps in [nil, []]} id="aqua-panel-no-steps" class="text-xs text-text-muted">
+            Nothing done yet.
+          </p>
+          <ol :if={@steps not in [nil, []]} class="space-y-1">
+            <li
+              :for={step <- @steps}
+              id={"aqua-panel-step-" <> step.id}
+              data-status={step.status}
+              class="flex min-h-6 items-center gap-2 text-xs"
+            >
+              <span class="min-w-0 flex-1 truncate text-text-primary">{step.sentence}</span>
+              <span :if={words = step_words(step.status)} class="shrink-0 text-text-secondary">
+                {words}
+              </span>
+              <span class="shrink-0 text-text-muted">{format_time(step.at, :time)}</span>
+            </li>
+          </ol>
+        </section>
+
+        <div class={["flex min-h-0 flex-1 flex-col", @tab == "steps" && "hidden"]}>
+          {live_render(@socket, PrismWeb.ThreadPaneLive,
+            id: "aqua-panel-pane",
+            container: {:div, class: "flex min-h-0 flex-1 flex-col"},
+            session:
+              Map.merge(
+                %{
+                  "athanor_id" => @athanor.id,
+                  "thread_id" => @thread && @thread.id,
+                  "ui_mode" => @ui_mode,
+                  "room_feed" => @room_feed,
+                  "room" => @room,
+                  "entry" => @request_entry,
+                  "peer" => @request_peer
+                },
+                CyfrWeb.ContextGuard.view_session(@instance)
+              )
+          )}
+        </div>
       </aside>
 
       <.live_component
@@ -1071,6 +1269,15 @@ defmodule PrismWeb.AquaPanelLive do
   defp close_and_return, do: JS.push("close") |> JS.focus(to: "#aqua-panel-button")
 
   defp daily?(thread), do: match?(%{kind: "daily"}, thread)
+  defp workspace?(thread), do: match?(%{kind: "workspace"}, thread)
+
+  # A step's state as a person reads it beside its sentence; a step done
+  # says nothing more.
+  defp step_words(:running), do: "Running"
+  defp step_words(:failed), do: "Failed"
+  defp step_words(:refused), do: "Refused"
+  defp step_words(:skipped), do: "Skipped"
+  defp step_words(_done), do: nil
 
   defp today?(%{id: id}, %{id: id}), do: true
   defp today?(_thread, _today), do: false

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, test} from "node:test"
 
-import ShellPage, {desktopKey, focusOf, shellKeyOf} from "../../js/hooks/shell_page.js"
+import ShellPage, {desktopKey, focusOf, shellKeyOf, threadOf} from "../../js/hooks/shell_page.js"
 
 const ORIGIN = "https://cyfr.example"
 let windowListeners
@@ -39,7 +39,10 @@ function mount() {
       pushed.push({event, payload})
       if (onReply) replies.push(onReply)
     },
-    js: () => ({navigate: (to) => moves.push(to), patch: (to, opts) => patches.push({to, opts})})
+    js: () => ({
+      navigate: (to, opts) => moves.push(opts && opts.replace ? {to, replace: true} : to),
+      patch: (to, opts) => patches.push({to, opts})
+    })
   })
   const shown = []
   hook.mounted()
@@ -53,12 +56,12 @@ describe("the shell's navigate", () => {
     assert.deepEqual(moves, ["/a/@alice/schedules"])
   })
 
-  // Aqua's panel, a view nested in the desktop, pushes the same event to
-  // open a workspace thread at its layer.
-  test("moves the page to a workspace thread's layer", () => {
+  // The shell names the address of the thread it now shows, in place of
+  // the one before it in the history.
+  test("moves the page to the address of the thread shown, in the current address's place", () => {
     const {handlers, moves} = mount()
-    handlers.navigate({to: "/a/@alice/workspace/thr_01"})
-    assert.deepEqual(moves, ["/a/@alice/workspace/thr_01"])
+    handlers.navigate({to: "/a/@alice/workspace/thr_01", replace: true})
+    assert.deepEqual(moves, [{to: "/a/@alice/workspace/thr_01", replace: true}])
   })
 
   test("moves nowhere for an address off this origin or of another shape", () => {
@@ -190,6 +193,42 @@ describe("a desktop address naming the person's threads", () => {
   })
 })
 
+describe("a workspace thread's address", () => {
+  test("is handed to the shell as the thread to show when the hook mounts on it", () => {
+    at("/a/@alice/workspace/thr_01")
+    const {pushed} = mount()
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01"}}])
+  })
+
+  test("is handed to the shell when the page moves to it", () => {
+    const {pushed} = mount()
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_02"}}])
+  })
+})
+
+describe("threadOf", () => {
+  test("reads the thread a workspace thread's address names, decoded", () => {
+    assert.equal(threadOf("/a/@alice/workspace/thr_01", ORIGIN), "thr_01")
+    assert.equal(threadOf("/a/@alice/workspace/thr_01/", ORIGIN), "thr_01")
+    assert.equal(threadOf("/a/@alice/workspace/thr%2001", ORIGIN), "thr 01")
+  })
+
+  test("names none on any other address, another origin's or one that does not decode", () => {
+    for (const href of [
+      "/",
+      "/a/@alice",
+      "/a/@alice/workspace",
+      "/a/@alice/workspace/thr_01/more",
+      "/workspace/thr_01",
+      "https://other.example/a/@alice/workspace/thr_01",
+      "/a/@alice/workspace/%E0%A4%A"
+    ]) {
+      assert.equal(threadOf(href, ORIGIN), null, href)
+    }
+  })
+})
+
 describe("shellKeyOf", () => {
   test("reads the threads key on the shell's addresses alone", () => {
     for (const path of ["/", "/a", "/a/@alice", "/a/@alice/"]) {
@@ -282,9 +321,9 @@ describe("a Dashboard page over the desktop", () => {
     assert.deepEqual(shown, [{desktop: false}, {desktop: true}])
   })
 
-  test("a workspace thread's layer is a page over the desktop", () => {
+  test("a workspace thread's address is its canvas, no page", () => {
     at("/a/@alice/workspace/thr_01")
-    assert.deepEqual(mount().shown, [{desktop: false}])
+    assert.deepEqual(mount().shown, [{desktop: true}])
   })
 
   test("the desktop's own addresses are no page", () => {

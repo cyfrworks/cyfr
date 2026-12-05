@@ -58,8 +58,7 @@ defmodule PrismWeb do
       ShellLive,
       TipsLive,
       VaultLive,
-      WebhooksLive,
-      WorkspaceLive
+      WebhooksLive
     ],
     dirty_xrefs: [CyfrWeb.Endpoint, CyfrWeb.Router],
     check: [aliases: true]

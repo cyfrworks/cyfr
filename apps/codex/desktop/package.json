@@ -10,8 +10,8 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.2",
-    "electron": "45.4.1",
+    "@electron/asar": "4.3.4",
+    "electron": "45.6.1",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2"
   },

@@ -14,6 +14,11 @@ defmodule PrismWeb.ThreadPaneLive do
   reads and attachment writes use that context, independently of the
   host's.
 
+  The composer's Stop (`thread.stop`) stands while the pane's own turn
+  runs or waits and, on a workspace thread, while the thread is at work
+  as the person's list reads it (its state `open`, Working), so it stops
+  a crew member's work there too.
+
   The host names the thread at mount and turns the pane to another with
   `{:switch_thread, id | nil}` — the athanor's reads (the row, the
   roster, the members, the models) are made once, the thread's (its
@@ -65,8 +70,8 @@ defmodule PrismWeb.ThreadPaneLive do
   none of them: it asks its host to open the thread, `{:open_thread,
   id}`. Any thread it shows is deleted from its menu (`thread.delete`), a
   room with its crew threads, once the person says yes to what goes and
-  what stays, and the deletion is told to the host, `{:deleted, id}`; the
-  host leaves a thread the person's list announces removed.
+  what stays; the host leaves a thread the person's list announces
+  removed.
 
   The pane sits beside the shared thread the chat overlay shows, when it
   shows one (`PrismWeb.RoomFeed`, the session's `room_feed` and `room`):
@@ -113,19 +118,8 @@ defmodule PrismWeb.ThreadPaneLive do
   opens the chat at a card with `{:open_card, id}`: that card of the thread
   shown, of any day on a daily thread, is drawn above the composer.
 
-  What the thread made is told to the host as it is read, for a host that
-  shows it beside the thread's posts (`PrismWeb.WorkspaceLive`): Aqua's
-  posts that hold a picture, a file or a link, `{:results, thread_id,
-  results, window}` when a thread opens and `{:result, thread_id, result}`
-  as each one lands, each `%{id, seq, content, attachments, links}` from
-  the rows the pane reads under its own context; and Aqua's newest answer,
-  its soul's last post in the same shape (nil for none), `{:answer,
-  thread_id, answer}` when a thread opens and as each one lands. The
-  pane reads a thread's newest posts only, `@window` of them, and has no
-  way to earlier ones:
-  `window` is that number when the read filled it, so earlier posts and
-  what they hold may exist and are shown nowhere here, and nil when the
-  pane holds the whole thread.
+  The pane reads a thread's newest posts only, `@window` of them, and has
+  no way to earlier ones, which may exist and are shown nowhere here.
 
   What a turn asks of the browser is its sender's alone: a page the
   assistant points at is offered as a link under the thread
@@ -333,6 +327,12 @@ defmodule PrismWeb.ThreadPaneLive do
   defp crew?(%{kind: "crew"}), do: true
   defp crew?(_thread), do: false
 
+  # A workspace thread at work, by the state the person's list reads as
+  # Working: its Stop stands while any of its work runs, a crew member's
+  # included, not only while this pane's own turn does.
+  defp working?(%{kind: "workspace", workspace_state: "open"}), do: true
+  defp working?(_thread), do: false
+
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
   # knew of the last: the tape, the cards, the draft and the turn's state
@@ -374,7 +374,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
         # What the thread drew live is what it draws opened again: the
         # newest rows it draws (`drawn_kinds/0`), however many of a turn's
-        # own rows stand between them. Its cards and results are posts
+        # own rows stand between them. Its cards are posts
         # too, read with them.
         rows =
           case Threads.latest_messages(Sanctum.Context.actor(ctx), thread.id, @window,
@@ -388,15 +388,6 @@ defmodule PrismWeb.ThreadPaneLive do
         {rows, choices} = read_choices(rows, ctx)
 
         {shown, requests} = file_replies(rows, ctx)
-
-        tell_host(
-          socket,
-          {:results, thread.id, rows |> Enum.map(&result/1) |> Enum.reject(&is_nil/1),
-           if(length(rows) >= @window, do: @window)}
-        )
-
-        answer = rows |> Enum.filter(&answer?/1) |> Enum.max_by(& &1.seq, fn -> nil end)
-        tell_host(socket, {:answer, thread.id, answer && post(answer)})
 
         # Cards are drawn where they were written, among the posts read,
         # and read apart from them: neither a card nor a change of one
@@ -815,33 +806,6 @@ defmodule PrismWeb.ThreadPaneLive do
   defp attachments(row),
     do: Map.get(row, :attachments) || Threads.payload(row)["attachments"] || []
 
-  # What the thread made: a post of Aqua's that holds a picture, a file or
-  # a link, as a host draws it; nil for any other row.
-  defp result(%{author: @agent_author} = row) do
-    post = post(row)
-    if post.attachments != [] or post.links != [], do: post
-  end
-
-  defp result(_row), do: nil
-
-  # A post of Aqua's as a host draws it.
-  defp post(row) do
-    %{
-      id: row.id,
-      seq: row.seq,
-      content: row.content,
-      attachments: attachments(row),
-      links: Threads.payload(row)["links"] || []
-    }
-  end
-
-  # An answer of Aqua's: a post its soul wrote, neither a request to a
-  # crew member nor a reply from one.
-  defp answer?(%{kind: "text", author: @agent_author, sent_by: sent_by} = row),
-    do: Prima.AgentRef.soul?(sent_by) and is_nil(crew(row))
-
-  defp answer?(_row), do: false
-
   # A room's crew threads, or a crew thread's room.
   defp relatives(socket, %{kind: "crew", parent_id: room_id}),
     do: assign(socket, :parent, thread_of(socket.assigns.context, room_id))
@@ -1161,8 +1125,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # question. The tool refuses a thread whose turn still runs, so work the
   # pane sees running is the person's stop first (`thread.stop`). The
   # removal reaches every screen as the person's list announces it, and
-  # each host leaves the thread there, this one included; this host is
-  # also told that the deletion was its person's own here.
+  # each host leaves the thread there, this one included.
   def handle_event("delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
     stopped =
       if socket.assigns.running,
@@ -1171,7 +1134,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
     with {:ok, _} <- stopped,
          {:ok, _} <- PrismWeb.Ops.call_tool(socket, "thread/delete", %{"thread" => id}) do
-      tell_host(socket, {:deleted, id})
       {:noreply, socket}
     else
       {:error, reason} ->
@@ -1319,14 +1281,22 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
-  # The thread shown, archived or taken out of the archive by new work as
-  # the person's list announces it: read again.
+  # The thread shown as the person's list announces it, read again: a
+  # workspace thread's state on every announcement, a daily thread when
+  # archived or taken out of the archive by new work. A Stop asked while
+  # the thread worked is done asking once the thread works no more.
   def handle_info(
         %ThreadListed{kind: kind, id: id, archived: archived},
         %{assigns: %{thread: %{id: id, archived_at: at} = thread}} = socket
       )
-      when kind in [:daily, :workspace] and archived != not is_nil(at) do
-    socket = assign(socket, :thread, thread_of(socket.assigns.context, id) || thread)
+      when kind == :workspace or (kind == :daily and archived != not is_nil(at)) do
+    thread = thread_of(socket.assigns.context, id) || thread
+
+    socket =
+      socket
+      |> assign(:thread, thread)
+      |> update(:cancel_requested, &(&1 and (socket.assigns.running or working?(thread))))
+
     if kind == :workspace, do: {:noreply, reread_works(socket, [id])}, else: {:noreply, socket}
   end
 
@@ -1488,8 +1458,6 @@ defmodule PrismWeb.ThreadPaneLive do
   # A row a turn writes for itself lands as the thread reads it on open:
   # as its steps, never as a post.
   defp handle_thread_event(socket, :message, row) do
-    if result = result(row), do: tell_host(socket, {:result, row.thread_id, result})
-    if answer?(row), do: tell_host(socket, {:answer, row.thread_id, post(row)})
     {row, socket} = hold_choice(socket, row)
 
     # The cards are read again up to a post that lands before it is drawn,
@@ -2936,7 +2904,10 @@ defmodule PrismWeb.ThreadPaneLive do
           >
             Send
           </button>
-          <.stop_button :if={@running or @paused} cancel_requested={@cancel_requested} />
+          <.stop_button
+            :if={@running or @paused or working?(@thread)}
+            cancel_requested={@cancel_requested}
+          />
         </div>
       </form>
     </section>
@@ -3138,8 +3109,7 @@ defmodule PrismWeb.ThreadPaneLive do
   holds, whoever wrote it, a picture in place, which opens large over the
   page, any other file a chip that downloads (`attachment_href`, a
   function of the stored name), a file marked `"removed"` (deleted from
-  Files) a line saying so, and a link a link, never fetched. The
-  workspace layer draws a thread's results with it.
+  Files) a line saying so, and a link a link, never fetched.
   """
   def message_bubble(assigns) do
     # The model's surrounding whitespace would inflate the bubble.

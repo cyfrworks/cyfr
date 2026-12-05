@@ -151,6 +151,30 @@ defmodule PrismWeb.ShellDesktopTest do
       })
   end
 
+  # A card Aqua put in `thread` under a turn of its own, which then
+  # ended: its id and key as `Arca.Cards.put/3` answers them.
+  defp workspace_card!(ctx, user, thread, title) do
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: user.user_id, sent_by: "person", content: "go"},
+        turn: %{agent: "aqua", requested_by: user.user_id, origin: :interactive}
+      })
+
+    {:ok, results} =
+      Arca.Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => title}]})
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    results
+  end
+
   # A workspace thread of the person's titled `title`, which runs the
   # layout's `workspace` canvas.
   defp workspace!(ctx, user, title) do
@@ -1557,28 +1581,48 @@ defmodule PrismWeb.ShellDesktopTest do
       assert today_id == today.id
     end
 
-    test "settings of aqua at a workspace thread opens its layer over the canvas, and the panel stays closed",
+    test "settings of aqua at a workspace thread shows its canvas, the address names it, and the panel opens on it; at a card in it, the chat opens at the card",
          %{conn: conn, ctx: ctx, user: user} do
       workspace = workspace!(ctx, user, "Moon report")
+      [%{id: card}] = workspace_card!(ctx, user, workspace, "Ship it?")
       view = shell!(conn)
       main = canvas(view).id
       panel = find_live_child(view, "aqua-panel")
       render(panel)
       _ = render(view)
 
-      verb!(view, main, :settings, %{"page" => "aqua", "ref" => workspace.id})
-      _ = render(view)
-
-      assert_push_event(panel, "navigate", %{to: to})
-
       {:ok, athanor} =
         Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
-      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
-      assert to == PrismWeb.WorkspaceLive.address(route, workspace.id)
+      to =
+        PrismWeb.DesktopLive.thread_path(
+          Sanctum.Tenancy.Athanors.route_slug(athanor),
+          workspace.id
+        )
 
-      refute has_element?(panel, "#aqua-panel-sheet")
-      assert %{id: ^main, state: :live} = canvas(view)
+      verb!(view, main, :settings, %{"page" => "aqua", "ref" => workspace.id})
+      _ = render(view)
+
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      assert Frames.visible_canvas(frames(view)) == workspace.id
+      assert has_element?(panel, "#aqua-panel-sheet")
+      assert %{id: id} = :sys.get_state(panel.pid).socket.assigns.thread
+      assert id == workspace.id
+
+      # From the daily thread's canvas, a card of the workspace thread
+      # shows that thread and opens its chat at the card.
+      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      main = canvas(view).id
+      verb!(view, main, :settings, %{"page" => "aqua", "ref" => card})
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      assert Frames.visible_canvas(frames(view)) == workspace.id
+      pane = find_live_child(panel, "aqua-panel-pane")
+
+      wait_until(
+        fn -> has_element?(pane, ~s([id$="-opened-#{card}-title"]), "Ship it?") end,
+        2_000,
+        "the chat to open at the card"
+      )
     end
 
     test "the desktop keeps the zone the browser reports as the person's, and one that is no zone leaves it",

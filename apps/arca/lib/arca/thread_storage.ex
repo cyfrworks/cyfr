@@ -929,9 +929,7 @@ defmodule Arca.ThreadStorage do
 
   @doc """
   The requests still waiting on a crew member's reply, oldest first: of
-  the thread `opts[:thread_id]` names, else of the whole athanor; with
-  `opts[:unstarted]`, only those no turn of the member has opened for
-  yet, whose delivery is still to come.
+  the thread `opts[:thread_id]` names, else of the whole athanor.
   """
   @spec pending_requests(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -950,19 +948,6 @@ defmodule Arca.ThreadStorage do
         case Keyword.get(opts, :thread_id) do
           nil -> query
           thread_id -> from(m in query, where: m.thread_id == ^thread_id)
-        end
-
-      query =
-        if Keyword.get(opts, :unstarted, false) do
-          started =
-            from(t in Arca.Schemas.Turn,
-              where: t.athanor_id == ^athanor_id and not is_nil(t.request_id),
-              select: t.request_id
-            )
-
-          from(m in query, where: m.id not in subquery(started))
-        else
-          query
         end
 
       query

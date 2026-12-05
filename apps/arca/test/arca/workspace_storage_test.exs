@@ -725,26 +725,6 @@ defmodule Arca.WorkspaceStorageTest do
       })
     end
 
-    test "a request reads unstarted until a turn opens for it, and stays waiting after it ends",
-         %{actor: actor, daily: daily} do
-      {workspace, _turn} = at_work!(actor, daily)
-      request = asked!(actor, workspace, "planner")
-
-      unstarted = fn ->
-        Threads.pending_requests(actor, thread_id: workspace.id, unstarted: true)
-      end
-
-      assert [%{id: id}] = unstarted.()
-      assert id == request.id
-
-      {:ok, child} = Threads.crew_thread(actor, workspace.id, "planner")
-      {:ok, %{turn: member}} = deliver(actor, workspace, child, request)
-      assert unstarted.() == []
-      finish!(actor, member)
-      assert unstarted.() == []
-      assert [_waiting] = Threads.pending_requests(actor, thread_id: workspace.id)
-    end
-
     test "a request delivered before the stop: its turn is stopped with the rest",
          %{actor: actor, daily: daily} do
       {workspace, turn} = at_work!(actor, daily)
