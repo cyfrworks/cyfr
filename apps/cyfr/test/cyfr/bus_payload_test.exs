@@ -156,14 +156,7 @@ defmodule Cyfr.BusPayloadTest do
         since: ~U[2026-11-09 09:00:00Z],
         destination: %{kind: "page", page: "runs"}
       ),
-      Cards.new(@actor, :card,
-        id: "msg_payload",
-        card_key: "C1",
-        title: "Write the pages",
-        params: [1, 0.5],
-        revision: 1,
-        at: ~U[2026-11-09 09:00:00Z]
-      ),
+      Cards.new(@actor, :reset, id: "daily", revision: 1, at: ~U[2026-11-09 09:00:00Z]),
       FileListed.new(@actor, :file,
         id: "data/reports/q3.csv",
         name: "q3.csv",

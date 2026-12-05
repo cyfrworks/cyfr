@@ -440,37 +440,35 @@ defmodule Cyfr.TelemetryBridgeTest do
       refute_received %Cyfr.Bus.ThreadListed{id: "thread_gone"}
     end
 
-    # A card's write names its thread and what moved: the thread is read
-    # when its message is delivered and its items told on its binding.
-    test "a card written reaches its thread's binding as it reads then" do
-      {:ok, user} =
-        Sanctum.Test.People.linked(%{id: "bridge-card", provider: "local", verified: true})
-
-      athanor = Sanctum.Test.People.athanor!(user)
-      actor = Prima.Actor.in_athanor(instance(), athanor.id)
-      {:ok, daily} = Arca.ThreadStorage.daily(actor, Date.utc_today())
+    # A thread's cards moved: a reset on its own binding and on the daily
+    # binding, read from nothing, so a thread gone by then is told too.
+    test "a thread's cards moved reach its binding and the daily binding as a reset" do
+      actor = actor()
+      :ok = Bus.subscribe(actor, Bus.cards(actor, "thread_moved"))
       :ok = Bus.subscribe(actor, Bus.cards(actor, "daily"))
 
-      {:ok, %{turn: turn}} =
-        Arca.TurnStorage.accept_message(actor, daily.id, %{
-          message: %{author: user.id, sent_by: "person", content: "go"},
-          turn: %{agent: "aqua", requested_by: user.id, origin: :interactive}
-        })
-
-      {:ok, [%{id: id}]} =
-        Arca.Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => "Pay the rent"}]})
-
-      assert_receive %Cyfr.Bus.Cards{kind: :card, id: ^id, title: "Pay the rent"}, 1_000
-
-      # Read when delivered: a thread gone by then is told nothing.
       :telemetry.execute(@card_changed, %{count: 1}, %{
         instance: instance(),
-        athanor_id: athanor.id,
-        thread_id: "thread_gone",
-        cards: ["msg_gone"]
+        athanor_id: actor.athanor_id,
+        thread_id: "thread_moved"
       })
 
-      refute_received %Cyfr.Bus.Cards{id: "msg_gone"}
+      assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "thread_moved", instance: instance}, 1_000
+      assert Prima.Instance.same?(instance, instance())
+      assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 1_000
+      refute_received %Cyfr.Bus.Cards{}
+
+      # A naming and an archive move the thread's title or its being.
+      for event <- [@thread_named, @thread_archived] do
+        :telemetry.execute(event, %{count: 1}, %{
+          instance: instance(),
+          athanor_id: actor.athanor_id,
+          thread_id: "thread_moved"
+        })
+
+        assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "thread_moved"}, 1_000
+        assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 1_000
+      end
     end
 
     test "a root's completion and failure reach the notify topic; a child's do not" do

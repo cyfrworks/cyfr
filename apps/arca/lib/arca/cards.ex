@@ -18,8 +18,10 @@ defmodule Arca.Cards do
   card rows, a request written, delivered, answered or stopped, a post
   naming a card, the thread's state moving and its deletion, is
   announced once, after its commit, by one emitter (`announcing/2`): the
-  steps inside the transaction note what they change (`note/2`) and the
-  writer that opened it tells the notes once it has committed.
+  steps inside the transaction note the thread they moved, with their
+  own writer's CYFR and athanor (`note/2`), and the writer that opened
+  the transaction tells the notes once it has committed. An announcement
+  says only that the thread's cards moved, never what moved.
 
   ## Rows and revisions
 
@@ -97,7 +99,6 @@ defmodule Arca.Cards do
   @event [:cyfr, :arca, :card, :changed]
   # The notes of a writer's changes, kept until its commit (`announcing/2`).
   @notes {__MODULE__, :notes}
-  @unnoted %{cards: [], jobs: [], posts: [], summary: false, deleted: nil}
   # An `as` name never reads as a key: a lowercase letter first.
   @as_name ~r/\A[a-z][a-z0-9-]{0,31}\z/
   # The jobs and the files each card of a read carries at most.
@@ -255,7 +256,7 @@ defmodule Arca.Cards do
     moved = for step <- planned.plan, Map.has_key?(step.set, "inside"), uniq: true, do: step.card
     settled = settle!(actor, cards, moved)
     Arca.TurnStorage.settle_state!(actor, thread.id)
-    if cards != [], do: note(thread.id, cards: cards, summary: true)
+    if cards != [], do: note(actor, thread.id)
 
     seqs = Map.new(written, &{&1.id, &1.seq})
     scope = %{scope | seqs: Map.merge(scope.seqs, seqs)}
@@ -468,7 +469,7 @@ defmodule Arca.Cards do
       end)
 
     deep = if body["act"] == "dismiss", do: [card_id], else: []
-    note(thread.id, cards: [card_id], summary: summarized?(body))
+    note(actor, thread.id)
     {message, %{id: card_id, rev: cards[card_id].revision + 1, deep: deep}}
   end
 
@@ -769,7 +770,7 @@ defmodule Arca.Cards do
     _settled = settle!(actor, ids, dismissed)
     Arca.TurnStorage.settle_state!(actor, thread.id)
     recorded = record!(actor, thread, attrs)
-    note(thread.id, cards: ids, summary: Enum.any?(rows, &summarized?(&1.payload["card"])))
+    note(actor, thread.id)
 
     %{rows: written, recorded: recorded}
   end
@@ -1649,17 +1650,16 @@ defmodule Arca.Cards do
   # Run `fun`, a writer's outermost transaction, with the notes of what it
   # changes for a thread's cards stream open, and announce them once it
   # has committed (`{:ok, _}`): one `[:cyfr, :arca, :card, :changed]` a
-  # thread noted, with the athanor, the thread (a daily or a workspace
-  # thread), the first rows of the cards its card rows name, the requests
-  # written, delivered, answered or stopped (`jobs`), the posts naming a
-  # card, whether what the thread shows of its work moved (`summary`) and,
-  # for a deleted thread, its kind (`deleted`, every list empty), never
-  # content. Any other answer, or a raise, drops the notes, so a refused
-  # or rolled-back attempt announces nothing and a retried transaction
+  # thread noted, with the CYFR, the athanor and the thread (a daily or a
+  # workspace thread) of the writer that noted it, never what moved. Any
+  # other answer, or a raise, drops the notes, so a refused or rolled-back
+  # attempt announces nothing and a retried transaction
   # (`Arca.TurnStorage.with_seq_retry/1`) announces its committed attempt
-  # alone. Inside a transaction already, `fun` runs with no notes of its
-  # own: what it notes is its outer writer's, announced after that one
-  # commits, or dropped when that one opened none.
+  # alone. Inside notes already open, `fun` runs with no notes of its own:
+  # what it notes is its outer writer's, announced after that one commits.
+  # Inside a transaction that opened no notes, what it notes is dropped:
+  # every writer of a noted step opens its transaction here, so no caller
+  # reaches one inside a transaction of its own.
   #
   # The notes live in the process's dictionary: Arca.Repo has no hook
   # after a commit, and the steps that see a change (`note/2`) run deep
@@ -1667,11 +1667,11 @@ defmodule Arca.Cards do
   # them to the writer. They are taken out before the announcement, so a
   # handler's own write opens notes of its own.
   @spec announcing(Prima.Actor.t(), (-> result)) :: result when result: term()
-  def announcing(%Prima.Actor{} = actor, fun) when is_function(fun, 0) do
+  def announcing(%Prima.Actor{}, fun) when is_function(fun, 0) do
     if Process.get(@notes) || Repo.in_transaction?() do
       fun.()
     else
-      Process.put(@notes, %{})
+      Process.put(@notes, MapSet.new())
 
       {result, notes} =
         try do
@@ -1680,63 +1680,35 @@ defmodule Arca.Cards do
           Process.delete(@notes)
         end
 
-      with {:ok, _} <- result, do: Enum.each(Enum.sort(notes), &announce(actor, &1))
+      with {:ok, _} <- result, do: Enum.each(Enum.sort(notes), &announce/1)
       result
     end
   end
 
   @doc false
-  # Note, inside a writer's transaction, what it changes for `thread_id`'s
-  # cards stream: `cards`, `jobs` and `posts` ids, `summary: true`, or
-  # `deleted:` the thread's kind. Dropped when no writer opened notes
+  # Note, inside a writer's transaction, that `actor`'s write moved what
+  # `thread_id`'s cards stream shows. Each note keeps its own writer's CYFR
+  # and athanor, so two athanors' writes in one transaction are each
+  # announced on their own. Dropped when no writer opened notes
   # (`announcing/2`), so nothing reaches a later write of the process.
-  @spec note(String.t(), [
-          {:cards | :jobs | :posts, [String.t()]}
-          | {:summary, boolean()}
-          | {:deleted, String.t()}
-        ]) :: :ok
-  def note(thread_id, change) when is_binary(thread_id) and is_list(change) do
+  @spec note(Prima.Actor.t(), String.t()) :: :ok
+  def note(%Prima.Actor{instance: instance, athanor_id: athanor_id}, thread_id)
+      when is_binary(athanor_id) and is_binary(thread_id) do
     case Process.get(@notes) do
       nil ->
         :ok
 
       notes ->
-        noted =
-          Enum.reduce(change, Map.get(notes, thread_id, @unnoted), fn
-            {:summary, summary}, acc -> %{acc | summary: acc.summary or summary}
-            {:deleted, kind}, acc -> %{acc | deleted: kind}
-            {list, ids}, acc -> Map.update!(acc, list, &(ids ++ &1))
-          end)
-
-        Process.put(@notes, Map.put(notes, thread_id, noted))
+        Process.put(@notes, MapSet.put(notes, {instance, athanor_id, thread_id}))
         :ok
     end
   end
 
-  defp announce(%Prima.Actor{} = actor, {thread_id, noted}) do
-    # A deleted thread is announced as gone, nothing else of it.
-    noted = if noted.deleted, do: %{@unnoted | deleted: noted.deleted}, else: noted
-
-    [cards, jobs, posts] =
-      Enum.map([:cards, :jobs, :posts], &(noted[&1] |> Enum.uniq() |> Enum.sort()))
-
-    :telemetry.execute(
-      @event,
-      %{count: length(cards) + length(jobs) + length(posts)},
-      %{
-        instance: actor.instance,
-        athanor_id: actor.athanor_id,
-        thread_id: thread_id,
-        cards: cards,
-        jobs: jobs,
-        posts: posts,
-        summary: noted.summary,
-        deleted: noted.deleted
-      }
-    )
+  defp announce({instance, athanor_id, thread_id}) do
+    :telemetry.execute(@event, %{count: 1}, %{
+      instance: instance,
+      athanor_id: athanor_id,
+      thread_id: thread_id
+    })
   end
-
-  # Whether an act moves what its thread shows: an answer or a change does,
-  # a dismissal alone does not.
-  defp summarized?(%{"act" => act}), do: act in ["answer", "change"]
 end

@@ -310,10 +310,8 @@ defmodule Compendium.Canvas do
       it does not say which of two members' changes committed first, and
       it is not compared across subscriptions, so a page opening a
       stream again keeps the picture it is handed. Owners stamp a change
-      after its commit (a feed's result by its sequence, the items one
-      write sends of a thread's cards by the time it is told and their
-      order in it, every other change by the time it is told, in
-      microseconds), and no item of a
+      after its commit (a feed's result by its sequence, every other
+      change by the time it is told, in microseconds), and no item of a
       snapshot is stamped later than its read began, `at` in whatever
       form it takes, so on one clock a change the read did not see
       outranks its item. `at` is when the owner told the change.

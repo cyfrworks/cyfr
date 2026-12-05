@@ -273,8 +273,7 @@ defmodule Compendium.Desktop do
            Compendium.tincture_frame_version(ctx, ctx.frame_ref, digest, revision),
          :ok <- each_entry(acts, &act_declared(declared, &1)),
          {:ok, items} <- state(ctx, Tincture.cards_stream(), nil),
-         # Read in process, an item's kind is the atom its provider builds.
-         cards = for(%{"kind" => :card, "id" => id} = item <- items, into: %{}, do: {id, item}),
+         cards = for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item}),
          :ok <- each_entry(acts, &card_published(cards, &1)),
          :ok <- each_entry(acts, &act_fields/1) do
       {:ok, acts}

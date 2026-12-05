@@ -1356,8 +1356,7 @@ defmodule Arca.ThreadStorage do
       # card of another day, or a card a card of another day sits in.
       if thread.kind == "daily", do: :ok = Arca.Cards.settle_daily!(actor)
 
-      if thread.kind in ["daily", "workspace"],
-        do: Arca.Cards.note(thread.id, deleted: thread.kind)
+      if thread.kind in ["daily", "workspace"], do: Arca.Cards.note(actor, thread.id)
 
       %{ids: ids, cancelled: cancelled, forgotten: forgotten}
     else
@@ -1998,7 +1997,7 @@ defmodule Arca.ThreadStorage do
     |> Thread.changeset(%{last_message_at: now})
     |> Repo.update!()
 
-    noted(thread, msg)
+    noted(actor, thread, msg)
   end
 
   def insert_message!(%Prima.Actor{}, _thread, _attrs, _card_rev),
@@ -2007,18 +2006,15 @@ defmodule Arca.ThreadStorage do
   # A request or a post naming a card written in a daily or a workspace
   # thread, noted for its cards stream (`Arca.Cards.announcing/2`); a
   # card's own rows are noted by its write (`Arca.Cards`). Answers the row.
-  defp noted(%Thread{kind: kind}, %Message{card_rev: nil} = msg)
+  defp noted(actor, %Thread{kind: kind}, %Message{card_rev: nil} = msg)
        when kind in ["daily", "workspace"] do
-    cond do
-      msg.addressee && is_nil(msg.reply_to) -> Arca.Cards.note(msg.thread_id, jobs: [msg.id])
-      is_nil(msg.addressee) && msg.card_id -> Arca.Cards.note(msg.thread_id, posts: [msg.id])
-      true -> :ok
-    end
+    if (msg.addressee && is_nil(msg.reply_to)) || (is_nil(msg.addressee) && msg.card_id),
+      do: Arca.Cards.note(actor, msg.thread_id)
 
     msg
   end
 
-  defp noted(%Thread{}, %Message{} = msg), do: msg
+  defp noted(_actor, %Thread{}, %Message{} = msg), do: msg
 
   # A row that names a card without being a revision of it names the
   # first row of a card of its own athanor.
@@ -2112,7 +2108,7 @@ defmodule Arca.ThreadStorage do
               |> Thread.changeset(%{last_message_at: now})
               |> Repo.update!()
 
-              noted(thread, msg)
+              noted(actor, thread, msg)
 
             {:error, changeset} ->
               Repo.rollback(changeset)

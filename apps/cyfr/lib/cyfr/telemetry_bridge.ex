@@ -10,7 +10,8 @@ defmodule Cyfr.TelemetryBridge do
   minted or revoked, a dropped caller memo, a vault entry,
   a share, an archive, the API key and webhook rosters, a pending
   confirmation — every file offer the storage layer moves, every thread it
-  archives, every change of a thread's cards, and every lifecycle event the console follows reaches
+  archives, every change of a thread's cards, and every lifecycle event
+  the console follows reaches
   `Cyfr.Bus` here. The
   events it attaches are exactly
   `Cyfr.Telemetry.Catalog.consumed_by(:bridge)`; there is no second list.
@@ -36,12 +37,12 @@ defmodule Cyfr.TelemetryBridge do
   live item is the one the stream's refresh lists, and one that stops is
   `removed` by its id.
 
-  A thread's cards (`Cyfr.Bus.Cards`) are told on the topic of each
-  binding a write touches: the storage layer names by id what moved
-  (`[:cyfr, :arca, :card, :changed]`), and what each binding now shows of
-  it is read through the stream's own derivation
-  (`Cyfr.Providers.Cards`) when its message is delivered; an archive or
-  a naming moves the thread's summary there too.
+  A thread's cards (`Cyfr.Bus.Cards`) are told as a `reset`, and nothing
+  is read to tell it: a write the storage layer announces for a thread
+  (`[:cyfr, :arca, :card, :changed]`), an archive or a naming puts one on
+  that thread's binding and one on the daily binding, which summarises
+  every workspace thread, and each frame reads its picture again
+  (`Cyfr.Providers.Cards`).
 
   The athanor's recent files and the offers waiting for its person
   (`Cyfr.Bus.FileListed`) are told on its files topic the same way: a
@@ -454,38 +455,17 @@ defmodule Cyfr.TelemetryBridge do
        })
        when event in [:archived, :named] and is_binary(athanor_id) and athanor_id != "" and
               is_binary(thread_id) and thread_id != "",
-       do: [
-         {:thread, athanor_id, thread_id},
-         {:cards, athanor_id, %{thread_id: thread_id, summary: true}}
-       ]
+       do: [{:thread, athanor_id, thread_id}, {:cards, athanor_id, thread_id}]
 
-  # A thread's cards, jobs, posts or summary moved, or the thread was
-  # deleted: what each binding it touches now shows of them, read when
-  # the message is delivered (`Cyfr.Providers.Cards.changes/2`), on that
-  # binding's topic. The ids, the flag and the kind travel, and nothing
-  # else the emitter attached.
-  defp messages(
-         [:cyfr, :arca, :card, :changed],
-         _measurements,
-         %{
-           athanor_id: athanor_id,
-           thread_id: thread_id
-         } = meta
-       )
+  # A thread's cards moved, or the thread was deleted: a reset on its
+  # bindings. The thread alone travels.
+  defp messages([:cyfr, :arca, :card, :changed], _measurements, %{
+         athanor_id: athanor_id,
+         thread_id: thread_id
+       })
        when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
-              thread_id != "" do
-    [
-      {:cards, athanor_id,
-       %{
-         thread_id: thread_id,
-         cards: ids(meta[:cards]),
-         jobs: ids(meta[:jobs]),
-         posts: ids(meta[:posts]),
-         summary: meta[:summary] == true,
-         deleted: if(meta[:deleted] in ["daily", "workspace"], do: meta[:deleted])
-       }}
-    ]
-  end
+              thread_id != "",
+       do: [{:cards, athanor_id, thread_id}]
 
   defp messages([:cyfr, :sanctum, :athanor, :archived], _measurements, %{athanor_id: id})
        when is_binary(id) and id != "",
@@ -858,10 +838,6 @@ defmodule Cyfr.TelemetryBridge do
 
   defp waiting({:error, reason}, _athanor_id, _user_id), do: {:error, reason}
 
-  # The ids an announcement names, strings and nothing else.
-  defp ids(ids) when is_list(ids), do: Enum.filter(ids, &(is_binary(&1) and &1 != ""))
-  defp ids(_none), do: []
-
   defp tenant(meta, topic, build, scope \\ :tenant) do
     case meta[:athanor_id] do
       athanor_id when is_binary(athanor_id) and athanor_id != "" ->
@@ -911,15 +887,20 @@ defmodule Cyfr.TelemetryBridge do
     publish(event, fn -> Cyfr.Providers.Threads.changed(actor, thread_id) end)
   end
 
-  defp deliver(event, instance, {:cards, athanor_id, announced}) do
+  # The thread's own binding (a workspace thread's id; a daily thread's
+  # id names no binding, which no frame hears) and the daily binding.
+  defp deliver(event, instance, {:cards, athanor_id, thread_id}) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     publish(event, fn ->
-      with {:ok, sends} <- Cyfr.Providers.Cards.changes(actor, announced) do
-        sends
-        |> Enum.flat_map(fn {subject, items} -> Enum.map(items, &{subject, &1}) end)
-        |> Enum.reduce_while(:ok, &card_item(actor, &1, &2))
-      end
+      Enum.reduce_while([thread_id, "daily"], :ok, fn subject, :ok ->
+        reset = Cards.new(actor, :reset, %{id: subject})
+
+        case Bus.broadcast(actor, Bus.cards(actor, subject), reset) do
+          :ok -> {:cont, :ok}
+          {:error, reason} -> {:halt, {:error, reason}}
+        end
+      end)
     end)
   end
 
@@ -947,16 +928,6 @@ defmodule Cyfr.TelemetryBridge do
           {:error, reason}
       end
     end)
-  end
-
-  # One item of a thread's cards, on its binding's topic.
-  defp card_item(actor, {subject, %{kind: kind} = item}, :ok) do
-    payload = Cards.new(actor, kind, Map.delete(item, :kind))
-
-    case Bus.broadcast(actor, Bus.cards(actor, subject), payload) do
-      :ok -> {:cont, :ok}
-      {:error, reason} -> {:halt, {:error, reason}}
-    end
   end
 
   # One item of an athanor's files, on its files topic.
