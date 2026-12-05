@@ -14,14 +14,15 @@ defmodule Arca.Cards do
 
   ## What a thread's stream hears
 
-  Every write a daily or a workspace thread's cards stream shows, its
-  card rows, a request written, delivered, answered or stopped, a post
-  naming a card, the thread's state moving and its deletion, is
-  announced once, after its commit, by one emitter (`announcing/2`): the
-  steps inside the transaction note the thread they moved, with their
-  own writer's CYFR and athanor (`note/2`), and the writer that opened
-  the transaction tells the notes once it has committed. An announcement
-  says only that the thread's cards moved, never what moved.
+  Every write of a row a daily or a workspace thread's picture is read
+  from notes that thread where the row is written (`note/2`): a message
+  row put into it (`Arca.ThreadStorage`), a card's row changed after it
+  was written (`kept!/3`, `forget!/2`), a request delivered or stopped
+  (`Arca.TurnStorage`), and the thread made, its state, title or archive
+  moving and its deletion. Each thread noted is announced once after the
+  outermost transaction commits (`Arca.Repo.after_commit/2`), with the
+  CYFR and the athanor of the writer that noted it. An announcement says
+  only that the thread's cards moved, never what moved.
 
   ## Rows and revisions
 
@@ -97,8 +98,6 @@ defmodule Arca.Cards do
   @consumer "crew_delivery"
   @record_kind "card_send"
   @event [:cyfr, :arca, :card, :changed]
-  # The notes of a writer's changes, kept until its commit (`announcing/2`).
-  @notes {__MODULE__, :notes}
   # An `as` name never reads as a key: a lowercase letter first.
   @as_name ~r/\A[a-z][a-z0-9-]{0,31}\z/
   # The jobs and the files each card of a read carries at most.
@@ -195,9 +194,7 @@ defmodule Arca.Cards do
              is_list(entries) do
     Repo.Errors.on_file(actor, "Arca.Cards.put", fn ->
       Arca.TurnStorage.with_seq_retry(fn ->
-        announcing(actor, fn ->
-          Repo.locking_transaction(fn -> put!(actor, turn_id, attrs, entries) end)
-        end)
+        Repo.locking_transaction(fn -> put!(actor, turn_id, attrs, entries) end)
       end)
     end)
     |> Arca.Data.project()
@@ -256,7 +253,6 @@ defmodule Arca.Cards do
     moved = for step <- planned.plan, Map.has_key?(step.set, "inside"), uniq: true, do: step.card
     settled = settle!(actor, cards, moved)
     Arca.TurnStorage.settle_state!(actor, thread.id)
-    if cards != [], do: note(actor, thread.id)
 
     seqs = Map.new(written, &{&1.id, &1.seq})
     scope = %{scope | seqs: Map.merge(scope.seqs, seqs)}
@@ -469,7 +465,6 @@ defmodule Arca.Cards do
       end)
 
     deep = if body["act"] == "dismiss", do: [card_id], else: []
-    note(actor, thread.id)
     {message, %{id: card_id, rev: cards[card_id].revision + 1, deep: deep}}
   end
 
@@ -704,9 +699,7 @@ defmodule Arca.Cards do
       frame when is_binary(frame) and frame != "" ->
         Repo.Errors.on_file(actor, "Arca.Cards.send", fn ->
           Arca.TurnStorage.with_seq_retry(fn ->
-            announcing(actor, fn ->
-              Repo.locking_transaction(fn -> send!(actor, thread_id, frame, attrs) end)
-            end)
+            Repo.locking_transaction(fn -> send!(actor, thread_id, frame, attrs) end)
           end)
         end)
         |> Arca.Data.project()
@@ -770,7 +763,6 @@ defmodule Arca.Cards do
     _settled = settle!(actor, ids, dismissed)
     Arca.TurnStorage.settle_state!(actor, thread.id)
     recorded = record!(actor, thread, attrs)
-    note(actor, thread.id)
 
     %{rows: written, recorded: recorded}
   end
@@ -1409,7 +1401,7 @@ defmodule Arca.Cards do
       cards = fold!(scope.rows)
       named = Enum.filter(ids, &Map.has_key?(cards, &1))
       inner = inside(Enum.filter(deep, &Map.has_key?(cards, &1)), cards)
-      Enum.each(Enum.uniq(named ++ inner), &kept!(athanor_id, scope.firsts[&1], cards[&1]))
+      Enum.each(Enum.uniq(named ++ inner), &kept!(actor, scope.firsts[&1], cards[&1]))
       Map.merge(acc, cards)
     end)
   end
@@ -1429,7 +1421,7 @@ defmodule Arca.Cards do
     Repo.Errors.bound!(actor)
     scope = scope!(actor, %Thread{kind: "daily", athanor_id: athanor_id})
     cards = fold!(scope.rows)
-    for {id, card} <- cards, do: kept!(athanor_id, scope.firsts[id], card)
+    for {id, card} <- cards, do: kept!(actor, scope.firsts[id], card)
     :ok
   end
 
@@ -1459,6 +1451,16 @@ defmodule Arca.Cards do
         where: not is_nil(m.card_id) and m.card_id in subquery(made)
       )
 
+    from(m in elsewhere,
+      join: t in Thread,
+      on: t.id == m.thread_id and t.athanor_id == m.athanor_id,
+      where: t.kind in ^Thread.room_kinds(),
+      distinct: true,
+      select: m.thread_id
+    )
+    |> Repo.all()
+    |> Enum.each(&note(actor, &1))
+
     {_deleted, _} = Repo.delete_all(from(m in elsewhere, where: m.kind == "card"))
     {_cleared, _} = Repo.update_all(elsewhere, set: [card_id: nil, card_rev: nil])
     :ok
@@ -1478,7 +1480,11 @@ defmodule Arca.Cards do
       else: walk(Map.get(children, id, []) ++ rest, children, Map.put(seen, id, true))
   end
 
-  defp kept!(athanor_id, %Message{} = first, %Prima.Card{} = card) do
+  defp kept!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Message{} = first,
+         %Prima.Card{} = card
+       ) do
     status =
       cond do
         Prima.Card.visible_and_waiting?(card) -> "pending"
@@ -1493,6 +1499,8 @@ defmodule Arca.Cards do
         |> Repo.update_all(
           set: [status: status, resolved_by: card.closed_by, resolved_at: card.closed_at]
         )
+
+      note(actor, first.thread_id)
     end
 
     :ok
@@ -1647,61 +1655,17 @@ defmodule Arca.Cards do
   # ---------------------------------------------------------------------------
 
   @doc false
-  # Run `fun`, a writer's outermost transaction, with the notes of what it
-  # changes for a thread's cards stream open, and announce them once it
-  # has committed (`{:ok, _}`): one `[:cyfr, :arca, :card, :changed]` a
-  # thread noted, with the CYFR, the athanor and the thread (a daily or a
-  # workspace thread) of the writer that noted it, never what moved. Any
-  # other answer, or a raise, drops the notes, so a refused or rolled-back
-  # attempt announces nothing and a retried transaction
-  # (`Arca.TurnStorage.with_seq_retry/1`) announces its committed attempt
-  # alone. Inside notes already open, `fun` runs with no notes of its own:
-  # what it notes is its outer writer's, announced after that one commits.
-  # Inside a transaction that opened no notes, what it notes is dropped:
-  # every writer of a noted step opens its transaction here, so no caller
-  # reaches one inside a transaction of its own.
-  #
-  # The notes live in the process's dictionary: Arca.Repo has no hook
-  # after a commit, and the steps that see a change (`note/2`) run deep
-  # inside the transaction its writer opens, so the dictionary carries
-  # them to the writer. They are taken out before the announcement, so a
-  # handler's own write opens notes of its own.
-  @spec announcing(Prima.Actor.t(), (-> result)) :: result when result: term()
-  def announcing(%Prima.Actor{}, fun) when is_function(fun, 0) do
-    if Process.get(@notes) || Repo.in_transaction?() do
-      fun.()
-    else
-      Process.put(@notes, MapSet.new())
-
-      {result, notes} =
-        try do
-          {fun.(), Process.get(@notes)}
-        after
-          Process.delete(@notes)
-        end
-
-      with {:ok, _} <- result, do: Enum.each(Enum.sort(notes), &announce/1)
-      result
-    end
-  end
-
-  @doc false
-  # Note, inside a writer's transaction, that `actor`'s write moved what
-  # `thread_id`'s cards stream shows. Each note keeps its own writer's CYFR
-  # and athanor, so two athanors' writes in one transaction are each
-  # announced on their own. Dropped when no writer opened notes
-  # (`announcing/2`), so nothing reaches a later write of the process.
+  # Note that `actor`'s write moved what the daily or workspace thread
+  # `thread_id`'s cards stream shows: announced once after the outermost
+  # transaction commits, or at once outside one (`Arca.Repo.after_commit/2`),
+  # with the writer's own CYFR and athanor, so two athanors' writes in one
+  # transaction are each announced on their own. Every write of a row a
+  # picture is read from notes it there, so no caller can leave it out.
   @spec note(Prima.Actor.t(), String.t()) :: :ok
   def note(%Prima.Actor{instance: instance, athanor_id: athanor_id}, thread_id)
       when is_binary(athanor_id) and is_binary(thread_id) do
-    case Process.get(@notes) do
-      nil ->
-        :ok
-
-      notes ->
-        Process.put(@notes, MapSet.put(notes, {instance, athanor_id, thread_id}))
-        :ok
-    end
+    noted = {instance, athanor_id, thread_id}
+    Repo.after_commit({@event, noted}, fn -> announce(noted) end)
   end
 
   defp announce({instance, athanor_id, thread_id}) do

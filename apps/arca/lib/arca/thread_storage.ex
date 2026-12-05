@@ -429,7 +429,19 @@ defmodule Arca.ThreadStorage do
     })
     |> Repo.insert()
     |> Repo.committed()
+    |> noted(actor)
   end
+
+  # A daily or a workspace thread's row written: made, its state, title,
+  # activity or archive moved, or deleted. Noted for its cards stream
+  # (`Arca.Cards.note/2`), whose picture the row is read into. Answers
+  # the row.
+  defp noted(%Thread{kind: kind} = thread, actor) when kind in @room_kinds do
+    Arca.Cards.note(actor, thread.id)
+    thread
+  end
+
+  defp noted(%Thread{} = thread, _actor), do: thread
 
   @doc false
   # The athanor's row, read inside the caller's locking transaction: what
@@ -515,7 +527,8 @@ defmodule Arca.ThreadStorage do
           attrs
           |> Map.take([:title, :agent, :turn_seq, :last_message_at])
 
-        thread |> Thread.changeset(attrs) |> Repo.update()
+        with {:ok, updated} <- thread |> Thread.changeset(attrs) |> Repo.update(),
+             do: {:ok, noted(updated, actor)}
       end
     end)
     |> Arca.Data.project()
@@ -575,6 +588,7 @@ defmodule Arca.ThreadStorage do
         workspace
         |> Ecto.Changeset.change(Map.take(attrs, [:canvas, :title]))
         |> Repo.update!()
+        |> noted(actor)
       end)
     end)
     |> case do
@@ -694,47 +708,45 @@ defmodule Arca.ThreadStorage do
   def retire(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
     Arca.Repo.Errors.on_file(actor, "ThreadStorage.retire", fn ->
-      Arca.Cards.announcing(actor, fn ->
-        Repo.locking_transaction(fn ->
-          case thread_row(actor, id) do
-            # The turns first and the thread after them, the order a turn's
-            # own writers take them in. A turn accepted after the scan is
-            # refused its claim (`Arca.TurnStorage.start/3`).
-            {:ok, %Thread{kind: "crew", retired_at: nil}} ->
-              cancel = Map.put_new(attrs, :error, "the thread was retired")
+      Repo.locking_transaction(fn ->
+        case thread_row(actor, id) do
+          # The turns first and the thread after them, the order a turn's
+          # own writers take them in. A turn accepted after the scan is
+          # refused its claim (`Arca.TurnStorage.start/3`).
+          {:ok, %Thread{kind: "crew", retired_at: nil}} ->
+            cancel = Map.put_new(attrs, :error, "the thread was retired")
 
-              cancelled =
-                Arca.TurnStorage.settle_reservations!(
-                  actor,
-                  Arca.TurnStorage.cancel_open!(actor, id, cancel, :reply)
-                )
+            cancelled =
+              Arca.TurnStorage.settle_reservations!(
+                actor,
+                Arca.TurnStorage.cancel_open!(actor, id, cancel, :reply)
+              )
 
-              # Read again under the thread's own lock: a deletion that went
-              # while the retirement waited on the thread's turns leaves
-              # nothing to retire, which is a refusal with nothing written.
-              case held_row(actor, id) do
-                %Thread{} = thread ->
-                  retired =
-                    thread
-                    |> Ecto.Changeset.change(retired_at: DateTime.utc_now())
-                    |> Repo.update!()
+            # Read again under the thread's own lock: a deletion that went
+            # while the retirement waited on the thread's turns leaves
+            # nothing to retire, which is a refusal with nothing written.
+            case held_row(actor, id) do
+              %Thread{} = thread ->
+                retired =
+                  thread
+                  |> Ecto.Changeset.change(retired_at: DateTime.utc_now())
+                  |> Repo.update!()
 
-                  %{thread: retired, cancelled: cancelled}
+                %{thread: retired, cancelled: cancelled}
 
-                nil ->
-                  Repo.rollback(:not_found)
-              end
+              nil ->
+                Repo.rollback(:not_found)
+            end
 
-            {:ok, %Thread{kind: "crew"} = thread} ->
-              %{thread: thread, cancelled: []}
+          {:ok, %Thread{kind: "crew"} = thread} ->
+            %{thread: thread, cancelled: []}
 
-            {:ok, %Thread{}} ->
-              Repo.rollback(:not_crew)
+          {:ok, %Thread{}} ->
+            Repo.rollback(:not_crew)
 
-            {:error, reason} ->
-              Repo.rollback(reason)
-          end
-        end)
+          {:error, reason} ->
+            Repo.rollback(reason)
+        end
       end)
     end)
     |> Arca.Data.project()
@@ -1264,9 +1276,7 @@ defmodule Arca.ThreadStorage do
     with {:ok, thread} <- thread_row(actor, id) do
       chosen = stopped_turns(actor, thread)
 
-      case Arca.Cards.announcing(actor, fn ->
-             Repo.locking_transaction(fn -> delete_rows(actor, id, attrs, chosen) end)
-           end) do
+      case Repo.locking_transaction(fn -> delete_rows(actor, id, attrs, chosen) end) do
         {:ok, %{ids: ids, cancelled: cancelled, forgotten: forgotten}} ->
           Enum.each(ids, &delete_blobs_after(actor, &1))
           {:ok, %{cancelled: cancelled, forgotten: forgotten}}
@@ -1356,7 +1366,15 @@ defmodule Arca.ThreadStorage do
       # card of another day, or a card a card of another day sits in.
       if thread.kind == "daily", do: :ok = Arca.Cards.settle_daily!(actor)
 
-      if thread.kind in ["daily", "workspace"], do: Arca.Cards.note(actor, thread.id)
+      # A crew member's thread goes with the delivery rows its room's jobs
+      # are read from.
+      case thread do
+        %Thread{kind: "crew", parent_id: room} when is_binary(room) ->
+          Arca.Cards.note(actor, room)
+
+        %Thread{} ->
+          noted(thread, actor)
+      end
 
       %{ids: ids, cancelled: cancelled, forgotten: forgotten}
     else
@@ -1991,30 +2009,28 @@ defmodule Arca.ThreadStorage do
       ) + 1
 
     row = Map.put(row(actor, thread, attrs, seq, now), :card_rev, card_rev)
-    msg = Repo.insert!(Message.changeset(%Message{}, row))
-
-    thread
-    |> Thread.changeset(%{last_message_at: now})
-    |> Repo.update!()
-
-    noted(actor, thread, msg)
+    put!(actor, thread, Repo.insert!(Message.changeset(%Message{}, row)))
   end
 
   def insert_message!(%Prima.Actor{}, _thread, _attrs, _card_rev),
     do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.insert_message!/4")
 
-  # A request or a post naming a card written in a daily or a workspace
-  # thread, noted for its cards stream (`Arca.Cards.announcing/2`); a
-  # card's own rows are noted by its write (`Arca.Cards`). Answers the row.
-  defp noted(actor, %Thread{kind: kind}, %Message{card_rev: nil} = msg)
-       when kind in ["daily", "workspace"] do
-    if (msg.addressee && is_nil(msg.reply_to)) || (is_nil(msg.addressee) && msg.card_id),
-      do: Arca.Cards.note(actor, msg.thread_id)
+  # The one step after a message row is inserted, by `insert_message!/4`
+  # and `append/3` alike: its thread's activity moves to the row's time,
+  # which orders the thread among the daily picture's summaries, and the
+  # thread's row is noted (`noted/2`). Every row is, a plain post too; a
+  # row's later write is not, so a streamed reply, inserted once and
+  # written whole at its end (`update_message/3`), is noted once. Answers
+  # the row.
+  # arca:db-raise-ok inside the caller's transaction
+  defp put!(actor, thread, %Message{} = msg) do
+    thread
+    |> Thread.changeset(%{last_message_at: msg.inserted_at})
+    |> Repo.update!()
+    |> noted(actor)
 
     msg
   end
-
-  defp noted(_actor, %Thread{}, %Message{} = msg), do: msg
 
   # A row that names a card without being a revision of it names the
   # first row of a card of its own athanor.
@@ -2089,31 +2105,25 @@ defmodule Arca.ThreadStorage do
     now = DateTime.utc_now()
 
     result =
-      Arca.Cards.announcing(actor, fn ->
-        Repo.transaction(fn ->
-          seq =
-            Repo.one(
-              from(m in Message,
-                where: m.thread_id == ^thread.id and m.athanor_id == ^actor.athanor_id,
-                select: coalesce(max(m.seq), 0)
-              )
-            ) + 1
+      Repo.transaction(fn ->
+        seq =
+          Repo.one(
+            from(m in Message,
+              where: m.thread_id == ^thread.id and m.athanor_id == ^actor.athanor_id,
+              select: coalesce(max(m.seq), 0)
+            )
+          ) + 1
 
-          linked!(actor.athanor_id, attrs[:card_id])
-          changeset = Message.changeset(%Message{}, row(actor, thread, attrs, seq, now))
+        linked!(actor.athanor_id, attrs[:card_id])
+        changeset = Message.changeset(%Message{}, row(actor, thread, attrs, seq, now))
 
-          case Repo.insert(changeset) do
-            {:ok, msg} ->
-              thread
-              |> Thread.changeset(%{last_message_at: now})
-              |> Repo.update!()
+        case Repo.insert(changeset) do
+          {:ok, msg} ->
+            put!(actor, thread, msg)
 
-              noted(actor, thread, msg)
-
-            {:error, changeset} ->
-              Repo.rollback(changeset)
-          end
-        end)
+          {:error, changeset} ->
+            Repo.rollback(changeset)
+        end
       end)
 
     case result do
@@ -2342,7 +2352,7 @@ defmodule Arca.ThreadStorage do
       |> QueryHelpers.where_tenant(actor)
       |> Repo.update_all(set: [archived_at: nil])
 
-    :ok
+    Arca.Cards.note(actor, room_id)
   end
 
   def unarchive!(%Prima.Actor{}, _room_id),
@@ -2359,6 +2369,7 @@ defmodule Arca.ThreadStorage do
       |> QueryHelpers.where_tenant(actor)
       |> Repo.update_all(set: [archived_at: now])
 
+    Enum.each(ids, &Arca.Cards.note(actor, &1))
     now
   end
 

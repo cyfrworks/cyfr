@@ -1711,6 +1711,15 @@ defmodule Arca.CardsTest do
     end
   end
 
+  # What the thread's writes announced so far, dropped.
+  defp drained(ref, thread_id) do
+    receive do
+      {^ref, _measurements, %{thread_id: ^thread_id}} -> drained(ref, thread_id)
+    after
+      0 -> :ok
+    end
+  end
+
   describe "the announcement" do
     test "each committed change is told once, with its CYFR, athanor and thread; a refusal tells nothing",
          %{actor: actor} do
@@ -1733,15 +1742,17 @@ defmodule Arca.CardsTest do
 
       told = %{instance: actor.instance, athanor_id: actor.athanor_id, thread_id: day.id}
 
-      assert_receive {^ref, %{count: 1}, ^told}
+      assert_received {^ref, %{count: 1}, ^told}
       thread_id = day.id
+      drained(ref, thread_id)
 
       {:ok, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
-      assert_receive {^ref, %{count: 1}, ^told}
+      assert_received {^ref, %{count: 1}, ^told}
+      refute_received {^ref, _, %{thread_id: ^thread_id}}
 
       {:error, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
       {:error, :no_acts} = canvas(actor, day, [])
-      refute_receive {^ref, _, %{thread_id: ^thread_id}}
+      refute_received {^ref, _, %{thread_id: ^thread_id}}
     end
   end
 end
