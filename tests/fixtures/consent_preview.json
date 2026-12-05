@@ -463,7 +463,7 @@
         "node": "t:local.desk",
         "values": {
           "acts": [
-            "answer",
+            "answer.words",
             "change.params",
             "change.words",
             "dismiss"
@@ -3314,8 +3314,29 @@
             "node": "t:local.desk",
             "values": {
               "acts": [
-                "answer",
+                "answer.words",
                 "delete"
+              ]
+            }
+          }
+        ],
+        "v": 1
+      }
+    },
+    {
+      "error": "invalid_field",
+      "name": "a card_acts row naming answer, the act a canvas once answered by a press",
+      "preview": {
+        "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
+        "removed": [],
+        "rows": [
+          {
+            "kind": "card_acts",
+            "narrowed": false,
+            "node": "t:local.desk",
+            "values": {
+              "acts": [
+                "answer"
               ]
             }
           }
@@ -3336,8 +3357,8 @@
             "node": "t:local.desk",
             "values": {
               "acts": [
-                "answer",
-                "answer"
+                "answer.words",
+                "answer.words"
               ]
             }
           }
@@ -3359,7 +3380,7 @@
             "values": {
               "acts": [
                 "dismiss",
-                "answer"
+                "answer.words"
               ]
             }
           }
@@ -3399,7 +3420,7 @@
             "node": "t:local.desk",
             "values": {
               "acts": [
-                "answer"
+                "answer.words"
               ]
             }
           },

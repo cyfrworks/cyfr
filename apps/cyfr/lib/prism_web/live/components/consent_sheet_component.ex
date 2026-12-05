@@ -3018,7 +3018,8 @@ defmodule PrismWeb.ConsentSheetComponent do
     end
   end
 
-  defp act_sentence("answer"), do: "Answers a card's question with one of the choices it offers"
+  defp act_sentence("answer.words"),
+    do: "Answers a card's question with its choices and with words it sends as your answer"
 
   defp act_sentence("dismiss"),
     do: "Dismisses a card: it leaves the canvas with the cards inside it"

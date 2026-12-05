@@ -127,7 +127,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.9.2";
+const SHIPPED_CANVAS = "0.9.3";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -1152,11 +1152,12 @@ async function stepFeedChart(page, name) {
 // clicks it (personClick), the frame taking the shell's focus from the
 // click, and the page opens from its click handler. Tapped again at once
 // after the window's close in the shell, within the activation's lifespan
-// of that press, the open is dropped too soon and the tile says so ("Tap
-// again in a moment", the shipped canvas's TOO_SOON): a tap dropped too
-// soon is not silent. The verdict is what the browser showed: the open
-// received and dropped with the shell holding activation and the frame
-// focused, the tile's words, nothing opened. How long after the close the
+// of that press, the open is dropped too soon and the shell says so once
+// ("Tap again in a moment", its own line for every frame), the tile saying
+// nothing of its own: a tap dropped too soon is not silent. The verdict is
+// what the browser showed: the open received and dropped with the shell
+// holding activation and the frame focused, the shell's words, the tile's
+// none, nothing opened. How long after the close the
 // proof's clock read the tap's start is recorded beside it and decides
 // nothing: the bridge measures the lifespan on the browser's own clock,
 // from the shell's input to the verb's receipt. Tapped once more past the
@@ -1271,9 +1272,10 @@ async function stepAppOverCanvas(page, name) {
   if (!tileAgain) throw new Error("the canvas-full launcher could not be measured again");
   const soonFocused = await personClick(page, startBack.id, tileAgain.x, tileAgain.y, { soon: true });
   const said = await lib.waitFor(async () => {
-    const text = await launcher(startBack.frame).locator(".said").innerText({ timeout: 100 }).catch(() => "");
-    return text.trim() || null;
-  }, { timeoutMs: 3_000, stepMs: 50, what: "the canvas-full tile's answer" }).catch(() => null);
+    const shown = await page.getByText("Tap again in a moment", { exact: true }).first().isVisible().catch(() => false);
+    return shown ? "Tap again in a moment" : null;
+  }, { timeoutMs: 3_000, stepMs: 50, what: "the shell's line for a tap too soon" }).catch(() => null);
+  const tileSaid = (await launcher(startBack.frame).locator(".said").innerText({ timeout: 100 }).catch(() => "")).trim();
   const soon = receiptFacts(await handled(page, soonFrom, startBack.id, "open", 1));
   const reopened = (await page.$('[data-canvas-place="full"] iframe')) !== null;
 
@@ -1296,7 +1298,7 @@ async function stepAppOverCanvas(page, name) {
       fullFrozen.state === "frozen" && fullFrozen.inert && startFrozen && startFrozen.state === "frozen" &&
       fullAgain.state === "live" && startBack.id === start.id && startBack.state === "live" &&
       soonFocused && soon.received === 1 && soon.dropped === 1 && soon.forwarded === 0 &&
-      soon.active === true && soon.active_element_is_frame === true && said === "Tap again in a moment" && !reopened &&
+      soon.active === true && soon.active_element_is_frame === true && said === "Tap again in a moment" && tileSaid === "" && !reopened &&
       unfocused.focused && unfocused.moved_off && dropped.received === 1 && dropped.dropped === 1 && dropped.forwarded === 0 &&
       dropped.active === true && dropped.active_element_is_frame === false && unfocusedSaid === "Not opened: tap again" && !openedUnfocused,
     {
@@ -1305,7 +1307,7 @@ async function stepAppOverCanvas(page, name) {
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
-      tapped_too_soon: { since_close_ms: sinceClose, frame_focused: soonFocused, open: soon, tile_said: said, opened: reopened },
+      tapped_too_soon: { since_close_ms: sinceClose, frame_focused: soonFocused, open: soon, shell_said: said, tile_said: tileSaid, opened: reopened },
       tapped_unfocused: { frame_focused_at_press: unfocused.focused, focus_moved_off: unfocused.moved_off, open: dropped, tile_said: unfocusedSaid, opened: openedUnfocused },
     });
 }

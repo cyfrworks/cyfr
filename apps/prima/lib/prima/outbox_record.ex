@@ -71,7 +71,9 @@ defmodule Prima.OutboxRecord do
   (`thread`), its revision the instant of the send that found none of
   its thread waiting, or of the landing that left rows of the batch
   untold, and its snapshot holds `thread_id`, `person_id` and `origin`
-  (whose session sent, as a crew request's record holds them). It names
+  (whose session sent, as a crew request's record holds them), and
+  `at_once`, true on the rest of a batch whose message was told at once
+  (`Aqua.Crew.at_once?/1`), which is told at once too. It names
   no row: the batch is read from the thread's rows when it is delivered
   (`Arca.Cards.batch/2`).
 
@@ -318,29 +320,35 @@ defmodule Prima.OutboxRecord do
   @doc """
   The record of a thread's batch of a canvas's acts, from what the
   writing transaction read: `athanor_id`, `thread_id`, `sent_at` (the
-  send's instant, or the landing's), `person_id` and `origin`.
+  send's instant, or the landing's), `person_id` and `origin`, and
+  `at_once`, true when it is the rest of a batch told at once.
   """
   @spec card_send(map()) :: t()
-  def card_send(%{
-        athanor_id: athanor_id,
-        thread_id: thread_id,
-        sent_at: %DateTime{} = sent_at,
-        person_id: person_id,
-        origin: origin
-      })
+  def card_send(
+        %{
+          athanor_id: athanor_id,
+          thread_id: thread_id,
+          sent_at: %DateTime{} = sent_at,
+          person_id: person_id,
+          origin: origin
+        } = attrs
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              thread_id != "" and is_binary(person_id) and person_id != "" and origin in @origins do
+    at_once = if Map.get(attrs, :at_once) == true, do: %{"at_once" => true}, else: %{}
+
     %__MODULE__{
       source_kind: "thread",
       source_id: thread_id,
       source_revision: instant(sent_at),
       athanor_id: athanor_id,
       kind: "card_send",
-      snapshot: %{
-        "thread_id" => thread_id,
-        "person_id" => person_id,
-        "origin" => Prima.Origin.to_wire(origin)
-      }
+      snapshot:
+        Map.merge(at_once, %{
+          "thread_id" => thread_id,
+          "person_id" => person_id,
+          "origin" => Prima.Origin.to_wire(origin)
+        })
     }
   end
 

@@ -632,7 +632,8 @@ defmodule Aqua.PromptTest do
                     "`thread` and the same `closed`, since anything else is refused or reads " <>
                     "another thread. You write cards only in your own thread.\n"
     @canvas_message "A message from a canvas says what a canvas did to cards on the person's " <>
-                      "screen: the person did not type it."
+                      "screen: an answer's words in it may be the person's typing or the " <>
+                      "canvas's own."
 
     # The soul offered `card.put` writes its work as cards, on any brain
     # and wherever it is; no brain is told of a plan file any longer.

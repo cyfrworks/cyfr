@@ -178,16 +178,15 @@ defmodule Aqua.Providers.Card do
              description:
                "the person's own id for this act, so a retry answers the first and writes nothing"
            ),
-           Arg.new("press", :string,
-             description: "answer: the value of the choice pressed, as the card gives it"
-           ),
            Arg.new("question", :string,
              description: "answer: the identity of the question answered, as the card gives it"
            ),
            Arg.new("picked", {:array, Arg.new(nil, :integer, min: 0)},
              description: "answer: the places of the choices picked, counted from 0"
            ),
-           Arg.new("words", :string, description: "answer: the person's own words"),
+           Arg.new("words", :string,
+             description: "answer: the answer's words, at most 4,096 code points"
+           ),
            Arg.new(
              "set",
              {:record,
@@ -838,12 +837,7 @@ defmodule Aqua.Providers.Card do
   # store judged it (`payload["card"]`), which is what Aqua reads.
   defp said(%{"act" => "answer"} = entry, card) do
     choices = List.wrap(card.fields["choices"])
-
-    picked =
-      case Prima.Card.parse_press(entry["press"]) do
-        {:ok, {_card, _question, index}} -> [index]
-        :error -> List.wrap(entry["picked"])
-      end
+    picked = List.wrap(entry["picked"])
 
     %{
       "act" => "answer",
@@ -913,9 +907,6 @@ defmodule Aqua.Providers.Card do
       {:invalid_argument,
        "An act is an answer, a dismissal or a change, with that act's own fields and no other"}
 
-  defp refusal(:invalid_press, _card),
-    do: {:invalid_argument, "That press is no choice the card gives"}
-
   defp refusal(:invalid_pick, _card),
     do: {:invalid_argument, "A pick is the place of one of the card's choices, from 0, once"}
 
@@ -945,6 +936,7 @@ defmodule Aqua.Providers.Card do
   defp field_refusal(field, :required), do: "A new card needs its #{field}"
   defp field_refusal(field, :unknown), do: "#{field} is no field this act sets"
   defp field_refusal(field, :empty), do: "The card's #{field} is empty"
+  defp field_refusal("words", :too_long), do: "An answer's words are at most 4,096 code points"
   defp field_refusal(field, :too_long), do: "The card's #{field} is past its bound"
   defp field_refusal(field, :not_one_line), do: "The card's #{field} is one line"
   defp field_refusal(field, :too_many), do: "The card's #{field} holds too many"

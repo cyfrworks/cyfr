@@ -1052,16 +1052,17 @@ defmodule Aqua.Tape do
   none (`Arca.Cards.send/3`, whose `attrs` it takes). An act that ends a
   card's wait moves its workspace thread's state, so the thread's place
   in the person's list is announced after the commit. The send that
-  recorded the thread's `card_send` record wakes the crew's delivery
-  consumer after its commit, which tells Aqua once the thread's sends
-  are quiet; a lost wake is delivered by its tick.
+  recorded the thread's `card_send` record, and one that holds an
+  answer (`Aqua.Crew.at_once?/1`), wakes the crew's delivery consumer
+  after its commit, which tells Aqua once the thread's sends are quiet,
+  or at once for an answer; a lost wake is delivered by its tick.
   """
   @spec send_cards(Context.t(), String.t(), map()) ::
           {:ok, %{rows: [row()], recorded: boolean()}} | {:error, term()}
   def send_cards(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
     with {:ok, sent} <- Arca.Cards.send(Sanctum.Context.actor(ctx), thread_id, attrs) do
       announce_lists(ctx, thread_id, nil)
-      if sent.recorded, do: wake_crew(ctx)
+      if sent.recorded or Aqua.Crew.at_once?(Map.get(attrs, :acts, [])), do: wake_crew(ctx)
       {:ok, sent}
     end
   end

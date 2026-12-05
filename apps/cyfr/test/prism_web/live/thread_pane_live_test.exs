@@ -4510,14 +4510,16 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         ])
 
       pane = open_pane(conn, athanor, today)
-      stale = pane |> element(card_el(id, "choice-0")) |> render() |> press_of()
+      stale = pane |> element(card_el(id, "choice-0")) |> render() |> question_of()
 
       # The pane hears the change as it commits and draws it; a press drawn
       # before it is still the stale one.
       aqua_cards!(here, today, [%{"card" => key, "choices" => ["Monday", "Friday"]}])
       assert has_element?(pane, card_el(id, "choice-0"), "Monday")
 
-      html = render_click(pane, "card_press", %{"press" => stale})
+      html =
+        render_click(pane, "card_answer", %{"card" => id, "question" => stale, "picked" => "0"})
+
       assert html =~ "question changed"
       assert acts(here, today) == []
       assert has_element?(pane, card_el(id, "choice-0"), "Monday")
@@ -5094,9 +5096,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   # The value a drawn press button sends.
-  defp press_of(html) do
-    [_, press] = Regex.run(~r/phx-value-press="([^"]+)"/, html)
-    press
+  defp question_of(html) do
+    [_, question] = Regex.run(~r/phx-value-question="([^"]+)"/, html)
+    question
   end
 
   defp seq_of(id), do: Arca.Repo.get!(Arca.Schemas.Message, id).seq

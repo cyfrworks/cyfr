@@ -661,28 +661,7 @@ defmodule Prima.CardTest do
     end
   end
 
-  describe "a press and a key" do
-    test "a press's value round-trips" do
-      card = fold!([first("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", @question)])
-      value = Card.press(card.id, card.question, 1)
-      assert value == "#{card.id}:#{card.question}:1"
-      assert Card.parse_press(value) == {:ok, {card.id, card.question, 1}}
-
-      for bad <- [
-            "",
-            "a:b",
-            "#{card.id}:#{card.question}:8",
-            "#{card.id}:#{card.question}:01",
-            "#{card.id}:XYZ:1",
-            ":#{card.question}:1",
-            "#{card.id}:#{card.question}:1:2"
-          ] do
-        assert Card.parse_press(bad) == :error
-      end
-
-      assert_raise FunctionClauseError, fn -> Card.press(card.id, card.question, 8) end
-    end
-
+  describe "a key" do
     test "a key round-trips, with and without its day" do
       assert Card.key(17) == "C17"
       assert Card.key(17, ~D[2026-11-29]) == "2026-11-29/C17"
