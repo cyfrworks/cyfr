@@ -2021,6 +2021,78 @@ defmodule Aqua.RunnerTest do
     end
   end
 
+  test "a turn another process on this boot holds, with nothing queued, reads as running " <>
+         "to a viewer, and Stop ends it",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("never resumed")])
+
+    {:ok, %{turn: turn}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "@aqua held"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id}
+      })
+
+    holder = spawn(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+    assert_receive {:scripted_probe, call, _}, 60_000
+    {:ok, runner} = Runner.ensure(Instances.a(), thread.id, ctx.athanor_id)
+    assert %{held: %{} = held, queue: []} = :sys.get_state(runner)
+    assert Map.has_key?(held, turn.id)
+
+    assert %{running: true, paused: false, queued: 0} =
+             Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+
+    assert :ok = Runner.stop_turn(ctx, thread.id)
+    refute Process.alive?(holder)
+    refute Process.alive?(call)
+    assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
+  end
+
+  test "the count of queued turns goes out after the next of them starts: a viewer never " <>
+         "hears a moment with nothing to stop between them",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("first"), reply("second")])
+    {:ok, _first} = Runner.send_message(ctx, thread.id, "@aqua first")
+    %{call: call} = running!(thread)
+    assert_receive %ThreadEvent{kind: :turn_starting}, 10_000
+
+    {:ok, %{turn_id: second}} = Runner.send_message(api_line(ctx), thread.id, "@aqua second")
+    assert_receive %ThreadEvent{kind: :queued, data: 1}, 10_000
+    send(call, :continue)
+
+    heard =
+      receive do
+        %ThreadEvent{kind: :turn_starting} -> :starting
+        %ThreadEvent{kind: :queued, data: 0} -> :none_queued
+      after
+        60_000 -> :nothing
+      end
+
+    assert heard == :starting
+    assert_receive %ThreadEvent{kind: :turn_started, data: ^second}, 10_000
+    assert_receive %ThreadEvent{kind: :queued, data: 0}, 10_000
+    assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
+  end
+
+  test "a person's stop of a daily turn leaves the line that names them",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("never sent")])
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    %{call: call} = running!(thread)
+
+    assert :ok = Runner.stop_turn(ctx, thread.id)
+    refute Process.alive?(call)
+
+    assert [row] =
+             for(
+               m <- Threads.messages(Sanctum.Context.actor(ctx), thread.id),
+               m.kind == "turn_aborted",
+               do: m
+             )
+
+    assert {row.turn_id, row.content, Threads.payload(row)} ==
+             {turn_id, Tape.stopped(), %{"stopped_by" => ctx.user_id}}
+  end
+
   test "a post joined to a turn another process on this boot holds tells that turn's loop",
        %{ctx: ctx, thread: thread} do
     script!([{:probe, self()}, reply("never resumed")])
@@ -2391,7 +2463,8 @@ defmodule Aqua.RunnerTest do
 
     {:ok, runner} = Runner.ensure(Instances.a(), thread.id, ctx.athanor_id)
 
-    assert %{running: false, paused: false} =
+    # Held, it runs, and a viewer reads it so.
+    assert %{running: true, paused: false} =
              Runner.state(Instances.a(), thread.id, ctx.athanor_id)
 
     assert {:ok, %{status: "running", fence: 1, recovery_attempts: 0}} = Tape.turn(ctx, turn.id)
@@ -2403,7 +2476,7 @@ defmodule Aqua.RunnerTest do
     assert {:ok, %{admitted: :turn, turn_id: second}} =
              Runner.send_message(other, thread.id, "@aqua me too")
 
-    assert %{running: false, queued: 1} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+    assert %{running: true, queued: 1} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, second)
 
     # The holder goes after ownership loss. The runner retires, leaving

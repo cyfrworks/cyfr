@@ -629,6 +629,83 @@ defmodule Arca.WorkspaceStorageTest do
       assert records(actor, "workspace_report") == []
     end
 
+    test "each turn it ends that had started leaves the line that names who stopped it; " <>
+           "a queued one leaves none",
+         %{actor: actor, daily: daily} do
+      {workspace, turn} = at_work!(actor, daily)
+      {:ok, child} = Threads.crew_thread(actor, workspace.id, "planner")
+      member = running!(actor, child)
+
+      {:ok, %{turn: %{status: "accepted"}}} =
+        TurnStorage.accept_message(actor, workspace.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "and also"},
+          turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      assert {:ok, %{aborted: aborted}} = stop!(actor, workspace)
+
+      lines = fn thread_id ->
+        for %{kind: "turn_aborted"} = row <- Threads.messages(actor, thread_id),
+            do: {row.turn_id, row.content, Threads.payload(row)["stopped_by"]}
+      end
+
+      assert lines.(workspace.id) == [{turn.id, "stopped", actor.user_id}]
+      assert lines.(child.id) == [{member.id, "stopped", actor.user_id}]
+
+      assert Enum.sort(Enum.map(aborted, &{&1.thread_id, &1.id})) ==
+               Enum.sort(
+                 for thread_id <- [workspace.id, child.id],
+                     %{kind: "turn_aborted", id: id} <- Threads.messages(actor, thread_id),
+                     do: {thread_id, id}
+               )
+    end
+
+    test "whether work remains is what a stop would end: not at rest though it reads open, " <>
+           "while a crew member works under it, never in a daily thread",
+         %{actor: actor, daily: daily} do
+      {workspace, turn} = at_work!(actor, daily)
+      assert TurnStorage.at_work?(actor, workspace.id)
+
+      {:ok, _} = ended!(actor, turn, "completed")
+      assert state(actor, workspace.id) == "open"
+      refute TurnStorage.at_work?(actor, workspace.id)
+
+      {:ok, child} = Threads.crew_thread(actor, workspace.id, "planner")
+      _member = running!(actor, child)
+      assert TurnStorage.at_work?(actor, workspace.id)
+
+      _daily_turn = running!(actor, daily)
+      refute TurnStorage.at_work?(actor, daily.id)
+    end
+
+    test "a turn a stop would end is work though it reported or a page's call opened it",
+         %{actor: actor, daily: daily} do
+      workspace = open!(actor, daily)
+      [opening] = Threads.messages(actor, workspace.id)
+      reported = opening_turn!(actor, workspace, opening)
+
+      {:ok, _} =
+        TurnStorage.report_workspace(actor, reported.id, "done", %{
+          fence: reported.fence,
+          summary: "done"
+        })
+
+      assert TurnStorage.at_work?(actor, workspace.id)
+      assert {:ok, %{cancelled: [%{turn_id: id}]}} = stop!(actor, workspace)
+      assert id == reported.id
+      refute TurnStorage.at_work?(actor, workspace.id)
+
+      {:ok, %{turn: %{id: page}}} =
+        TurnStorage.accept_message(actor, workspace.id, %{
+          message: %{author: "aqua", sent_by: "aqua", kind: "page_call", content: "invoke"},
+          turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      assert TurnStorage.at_work?(actor, workspace.id)
+      assert {:ok, %{cancelled: [%{turn_id: ^page}]}} = stop!(actor, workspace)
+      refute TurnStorage.at_work?(actor, workspace.id)
+    end
+
     test "with an opening queued: it starts nothing after, and the thread reads stopped",
          %{actor: actor, daily: daily} do
       workspace = open!(actor, daily)
