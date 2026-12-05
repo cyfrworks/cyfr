@@ -688,10 +688,11 @@ screen_hides_first() {
 # A video in the five minutes: the API key the screen just made, read as
 # root off the loopback wire as CYFR sent it to the screen (box.py), since
 # Prism shows a key once, to the person, writes the canvas proof-video
-# (video/) and puts it first among the person's canvases, and is used for
-# nothing else; Prism shows it, and a tap of its Play starts a video made
-# on the page, which takes the engine's idle notification as playback
-# does. The five minutes that follow lock the screen all the same.
+# (video/) and names it the canvas of the person's daily thread, and is
+# used for nothing else; Prism shows it, and a tap of its Play starts a
+# video made on the page, which takes the engine's idle notification as
+# playback does. The five minutes that follow lock the screen all the
+# same.
 screen_video() {
   local framed
   step "a video canvas written with that key, started by a tap"
@@ -704,22 +705,13 @@ screen_video() {
   guest_root 'install -d -m 700 /root/proof-video && install -m 600 /home/proof/video-index.html /root/proof-video/index.html &&
     install -m 600 /home/proof/video-app.js /root/proof-video/app.js && rm /home/proof/video-index.html /home/proof/video-app.js' ||
     fail "the video canvas's files were not given to root ($GUEST_DIR/root.txt)"
-  check "that key writes the canvas and puts it first among the person's canvases" \
+  check "that key writes the canvas and names it the canvas of the person's daily thread" \
     guest_root "python3 -I /root/box.py canvas /root/proof-key /root/proof-video >/root/proof-video/reference"
-  # Prism's own way to a canvas: its search, which lists it below what
-  # was typed, as a desktop; that result opens Choose your desktop, where
-  # a press of it makes it the one shown.
-  guest_chord ctrl shift k || fail "QMP did not send the keys"
-  sleep 3
-  printf 'proof-video' | guest_keys || fail "QMP did not type"
-  sleep 3
-  screen_press proof-video last || fail "the screen did not press the canvas's result ($GUEST_DIR/screen-press.txt)"
-  check "Prism offers it among the desktops to choose" screen_shows 'Choose your desktop' 15
-  # The chooser lists every desktop, the shipped ones among them, in the
-  # order the registry gives: one below what the screen shows, under its
-  # keyboard, is brought into view as a person scrolls the list to its end.
-  screen_read shows proof-video 2>/dev/null || { guest_chord end || fail "QMP did not send the key"; sleep 2; }
-  screen_press proof-video || fail "the screen did not choose the canvas ($GUEST_DIR/screen-press.txt)"
+  # The daily thread is the one shown, under the API Keys page the key was
+  # made on, which holds back the canvas's prompts while it stands over
+  # it. Prism's way back to the canvas from a page: the name CYFR on its
+  # top bar, the first place the display shows it.
+  screen_press CYFR || fail "the screen did not press CYFR on the top bar ($GUEST_DIR/screen-press.txt)"
   # A canvas runs once the person grants it.
   check "Prism asks the person to grant it" screen_shows 'Grant proof-video' 15
   screen_press Grant last || fail "the screen did not press Grant ($GUEST_DIR/screen-press.txt)"

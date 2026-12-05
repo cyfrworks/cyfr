@@ -49,8 +49,9 @@ signs a person in (`tests/release-boot/fixture.exs`), publishes the two
 tinctures under `tinctures/` publicly in that person's athanor, grants
 `frame-probe` as that person (the fixture's `grant`: a tincture's frame
 opens only under its owner's grant), and runs `frame-facts.mjs` against
-it. The person's layout names no canvas
-(`browser_picker_layout`), so the shell runs none and draws the picker;
+it. The person's layout names a canvas nobody
+installed (`browser_picker_layout`), so the shell runs none and draws the
+picker;
 the frame experiments open each tincture by the shell's address that
 names it, as Search does (`openApp`), and launch it again from the picker
 once its frame closed; canvases are the canvas proof's

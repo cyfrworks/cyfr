@@ -71,6 +71,49 @@ describe("the shell's navigate", () => {
   })
 })
 
+// A document whose `createElement` hands out anchors that record their
+// clicks, for the shell's download.
+function withAnchors(run) {
+  const anchors = []
+  globalThis.document = {
+    createElement: (tag) => {
+      const anchor = {tag, clicks: 0, click() { this.clicks++ }}
+      anchors.push(anchor)
+      return anchor
+    }
+  }
+  try {
+    run(anchors)
+  } finally {
+    delete globalThis.document
+  }
+}
+
+describe("the shell's download", () => {
+  test("fetches a file's address through an anchor marked download, the page moving nowhere", () => {
+    withAnchors((anchors) => {
+      const {handlers, moves, patches} = mount()
+      handlers.download({url: "/a/@alice/attachments/msg_01/report.pdf"})
+      assert.deepEqual(
+        anchors.map(({tag, href, download, clicks}) => ({tag, href, download, clicks})),
+        [{tag: "a", href: "/a/@alice/attachments/msg_01/report.pdf", download: "", clicks: 1}]
+      )
+      assert.deepEqual([moves, patches], [[], []])
+    })
+  })
+
+  test("fetches nothing for an address off this origin or of another shape", () => {
+    withAnchors((anchors) => {
+      const {handlers} = mount()
+      handlers.download({url: "https://example.com/file"})
+      handlers.download({url: "//example.com/file"})
+      handlers.download({url: 42})
+      handlers.download({})
+      assert.deepEqual(anchors, [])
+    })
+  })
+})
+
 describe("a desktop address naming a tincture", () => {
   test("is handed to the shell when the hook mounts on it", () => {
     at("/a/@alice?publisher=local&tincture_name=palette-app")
@@ -122,17 +165,14 @@ describe("a desktop address naming a tincture", () => {
   })
 })
 
-describe("a desktop address naming the chooser of desktops", () => {
-  test("is handed to the shell as its key when the hook mounts on it", () => {
+// The canvases are picked on Aqua's page: `canvases` is no key of the
+// shell's.
+describe("an address of the shell naming canvases", () => {
+  test("hands the shell nothing when the hook mounts on it, or when the page moves to it", () => {
     at("/a/@alice/?shell=canvases")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "canvases"}}])
-  })
-
-  test("is handed to the shell when the page moves to it", () => {
-    const {pushed} = mount()
     windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/?shell=canvases"}})
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "canvases"}}])
+    assert.deepEqual(pushed, [])
   })
 })
 
@@ -148,25 +188,19 @@ describe("a desktop address naming the person's threads", () => {
     windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/?shell=threads"}})
     assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "threads"}}])
   })
-
-  test("hands a ref with no other key", () => {
-    at("/?shell=canvases&ref=thread_1")
-    const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "canvases"}}])
-  })
 })
 
 describe("shellKeyOf", () => {
-  test("reads the chooser's key on the desktop's addresses alone", () => {
+  test("reads the threads key on the shell's addresses alone", () => {
     for (const path of ["/", "/a", "/a/@alice", "/a/@alice/"]) {
-      assert.equal(shellKeyOf(path + "?shell=canvases", ORIGIN), "canvases", path)
+      assert.equal(shellKeyOf(path + "?shell=threads", ORIGIN), "threads", path)
     }
-    assert.equal(shellKeyOf("/a/@alice/compendium?shell=canvases", ORIGIN), null)
-    assert.equal(shellKeyOf("https://other.example/?shell=canvases", ORIGIN), null)
+    assert.equal(shellKeyOf("/a/@alice/compendium?shell=threads", ORIGIN), null)
+    assert.equal(shellKeyOf("https://other.example/?shell=threads", ORIGIN), null)
   })
 
   test("names no other key", () => {
-    for (const key of ["desktops", "aqua", "chat", "schedules", ""]) {
+    for (const key of ["canvases", "desktops", "aqua", "chat", "schedules", ""]) {
       assert.equal(shellKeyOf("/?shell=" + key, ORIGIN), null, key)
     }
     assert.equal(shellKeyOf("/", ORIGIN), null)
@@ -206,8 +240,8 @@ describe("the desktop's keys", () => {
     ])
   })
 
-  test("a key typed in a field or over the desktop stays there", () => {
-    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#chat-sheet"], ["#aqua-panel-sheet"], ["#desktop-chooser"], ["dialog[open]"]]) {
+  test("a key typed in a field or over the canvas stays there", () => {
+    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#chat-sheet"], ["#aqua-panel-sheet"], ["#shell-large-view"], ["dialog[open]"]]) {
       assert.equal(desktopKey({key: "Enter", target: el(inside)}), false, inside[0])
     }
     assert.equal(desktopKey({key: "Enter", target: el([], {isContentEditable: true})}), false)

@@ -192,4 +192,20 @@ defmodule Compendium.DesktopTest do
       end
     end
   end
+
+  describe "a canvas's acts on cards" do
+    test "a canvas bound to no thread is answered invalid_argument before its version and grant are read",
+         %{ctx: ctx} do
+      unbound = %{ctx | frame_thread: :unbound}
+      acts = [%{"card" => "card_none", "act" => "answer"}]
+
+      # A standing that names no version and no grant: had either been
+      # read first, it would have been what refused.
+      standing = %{version_digest: "sha256:none", grant_revision: 0}
+
+      assert Compendium.Desktop.card(unbound, nil, acts, standing) ==
+               {:error,
+                {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
+    end
+  end
 end

@@ -8,9 +8,9 @@ defmodule Prism.Fallback do
   every window, tile and the assistant stay as they are. Plain data and
   functions; it holds no process and stops nothing itself.
 
-  It stands for one canvas of the layout (`enter/2`): the canvas's id, the
-  tincture the layout names for it, and the version its versions document
-  keeps (`kept`, read from `Compendium.canvas_versions/2` as the fallback
+  It stands for one thread's canvas (`enter/2`): the thread's subject
+  (`daily`, or a workspace thread's id), the tincture its canvas is, and
+  the version its versions document keeps (`kept`, read from `Compendium.canvas_versions/2` as the fallback
   begins, or nil). Its reasons:
 
     * `:not_ready` — the canvas did not send `ready` in time, failed before
@@ -38,7 +38,7 @@ defmodule Prism.Fallback do
   @typedoc "A way back to the person's canvas."
   @type offer :: :retry | :kept
 
-  @typedoc "The canvas as the fallback begins."
+  @typedoc "The thread's canvas as the fallback begins: `canvas` is the thread's subject."
   @type canvas :: %{
           required(:canvas) => String.t(),
           required(:tincture) => Prima.Layout.ref(),
@@ -48,7 +48,7 @@ defmodule Prism.Fallback do
   @typedoc "An offer, and the version it would show where it names one."
   @type offered :: %{offer: offer(), version: String.t() | nil}
 
-  @typedoc "The fallback: the reason, and the canvas, its tincture and its kept version."
+  @typedoc "The fallback: the reason, the thread's subject, its canvas's tincture and kept version."
   @type t :: %__MODULE__{
           reason: reason(),
           canvas: String.t(),
@@ -64,8 +64,9 @@ defmodule Prism.Fallback do
   def shipped_canvas, do: @shipped
 
   @doc """
-  The fallback for `reason` over a canvas: its `canvas` id, the `tincture`
-  the layout names for it and its `kept` version, nil where there is none.
+  The fallback for `reason` over a thread's canvas: the thread's subject
+  (`canvas`), the `tincture` its canvas is and its `kept` version, nil
+  where there is none.
   """
   @spec enter(reason(), canvas()) :: t()
   def enter(reason, %{canvas: canvas, tincture: tincture, kept: kept})

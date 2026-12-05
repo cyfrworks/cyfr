@@ -311,8 +311,8 @@ defmodule Aqua.SeedContractTest do
   end
 
   # `canvas.write` answers a reference pinned to the version it wrote, and
-  # the layout refuses a pinned reference, so the scroll's step that adds a
-  # canvas to the layout names it without its version.
+  # the layout refuses a pinned reference, so the scroll's step that names
+  # a canvas in the layout names it without its version.
   test "the canvas scroll adds a written canvas to the layout by its versionless reference" do
     body = canvas_scroll()
     [step] = Regex.run(~r/^4\. .*?(?=\n\n)/ms, body)
@@ -320,22 +320,23 @@ defmodule Aqua.SeedContractTest do
     assert step =~ "layout.edit"
     assert step =~ "pinned"
 
-    # The step's own example: the canvas entry it adds is the write's
-    # pinned reference with the version dropped, and the layout takes it,
-    # where it refuses the pinned one.
+    # The step's own example: the daily thread's canvas it names is the
+    # write's pinned reference with the version dropped, and the layout
+    # takes it, where it refuses the pinned one.
     [pinned] = Regex.run(~r/`(t:[^`]+:[0-9][^`]*)`/, step, capture: :all_but_first)
-    [entry] = Regex.run(~r/`(\{"id".*?\})`/, step, capture: :all_but_first)
+    [entry] = Regex.run(~r/`(\{"daily".*?\})`/, step, capture: :all_but_first)
     entry = Jason.decode!(entry)
 
     assert {:ok, %Prima.EntryRef{version: version} = parsed} =
              Prima.EntryRef.parse(pinned)
 
     assert is_binary(version)
-    assert entry["tincture"] == Prima.EntryRef.to_string(%{parsed | version: nil})
+    assert entry["daily"] == Prima.EntryRef.to_string(%{parsed | version: nil})
 
-    layout = &Prima.Layout.validate(%{"version" => 3, "canvases" => [&1]})
+    default = Prima.Layout.to_json(Prima.Layout.default())
+    layout = &Prima.Layout.validate(Map.merge(default, &1))
     assert {:ok, _} = layout.(entry)
-    assert {:error, _} = layout.(%{entry | "tincture" => pinned})
+    assert {:error, _} = layout.(%{entry | "daily" => pinned})
   end
 
   # An error the page does not catch before its ready puts the standard

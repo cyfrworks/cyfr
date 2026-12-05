@@ -51,6 +51,24 @@
 #       undecided one does, without the proof waiting five minutes.
 #       Answers the ids it expired.
 #
+#   thread TOKEN TITLE CANVAS
+#       A workspace thread titled TITLE whose row names the canvas CANVAS
+#       (a versionless tincture reference), made as Aqua's turn in the
+#       person's daily thread makes one with `workspace.open` and names
+#       its canvas with `workspace.canvas`: the person's ask accepted on
+#       today's daily thread with the soul's turn
+#       (`Arca.TurnStorage.accept_message/3`), the thread opened from that
+#       turn (`Arca.TurnStorage.open_workspace/2`), and its canvas named
+#       under the turn's fence (`Arca.ThreadStorage.name_workspace/4`),
+#       whose commit announces the thread to the person's list, which
+#       every open shell hears. The cell runs no Locus runtime, so the
+#       opening's turn can never start; the opening is refused for good as
+#       `Aqua.Crew` refuses an undeliverable one
+#       (`Arca.TurnStorage.refuse_opening/4`), and the thread reads `error`,
+#       not working, so a person's archive of it is admitted. The daily
+#       thread's turn is left accepted: nothing runs it. Answers the
+#       thread's id, title, canvas and state.
+#
 #   write TOKEN CANVAS KIND DESKTOP_JSON
 #       A new version of the canvas CANVAS written with `canvas.write`,
 #       through `console`: its page the files KIND names (below), on the
@@ -540,6 +558,65 @@ fn args ->
           end
 
         answer.(%{expired: expired})
+
+      ["thread", token, title, canvas] ->
+        ctx = establish.(token)
+        actor = Sanctum.Context.actor(ctx)
+        {:ok, daily} = Arca.ThreadStorage.daily(actor, Aqua.Day.today(ctx))
+        ask = "Open a workspace thread for " <> title
+
+        {:ok, %{message: asked, turn: turn}} =
+          Arca.TurnStorage.accept_message(actor, daily.id, %{
+            message: %{
+              author: ctx.user_id,
+              sent_by: Aqua.Runner.Admission.person(),
+              content: ask
+            },
+            turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+          })
+
+        opening_id = Prima.UUID7.generate_id("msg")
+
+        {:ok, %{workspace: workspace}} =
+          Arca.TurnStorage.open_workspace(actor, %{
+            daily_id: daily.id,
+            id: Prima.UUID7.generate_id("thread"),
+            title: title,
+            opened_from: asked.id,
+            turn: %{id: turn.id, fence: turn.fence},
+            opening: %{
+              id: opening_id,
+              author: ctx.user_id,
+              content: ask,
+              payload: %{"ask" => ask}
+            },
+            pointer: %{author: "aqua", sent_by: "aqua", content: title, payload: %{}},
+            files: fn _thread, _opening -> {:ok, []} end,
+            person_id: ctx.user_id,
+            origin: :interactive
+          })
+
+        {:ok, named} =
+          Arca.ThreadStorage.name_workspace(actor, turn.id, workspace.id, %{
+            fence: turn.fence,
+            canvas: canvas
+          })
+
+        {:ok, _refused} =
+          Arca.TurnStorage.refuse_opening(actor, named.id, opening_id, %{
+            summary: "the work could not start",
+            person_id: ctx.user_id,
+            origin: "interactive"
+          })
+
+        {:ok, thread} = Arca.ThreadStorage.get(actor, named.id)
+
+        answer.(%{
+          id: thread.id,
+          title: thread.title,
+          canvas: thread.canvas,
+          state: thread.workspace_state
+        })
 
       ["write", token, canvas, kind, desktop] ->
         {template, files} = {"vanilla", canvas_files.(kind)}

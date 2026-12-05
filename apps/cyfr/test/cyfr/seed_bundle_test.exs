@@ -36,7 +36,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.8.0 on the react template, the default layout's, and the publish check accepts it" do
+  test "the shipped canvas is 0.8.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
@@ -47,9 +47,13 @@ defmodule Cyfr.Test.SeedBundleTest do
     dir = Path.join(@entries, canvas.rel)
     assert dir |> Path.dirname() |> File.ls!() == [canvas.version]
 
-    # The default layout's one canvas, with nothing placed over it.
-    assert [%{id: "main", tincture: ref, postures: postures}] = Prima.Layout.default().canvases
-    assert ref == canvas.ref
+    # The default layout names it for the daily thread and for workspace
+    # threads, with nothing placed over the daily thread's canvas.
+    assert %Prima.Layout{daily: daily, workspace: workspace, postures: postures} =
+             Prima.Layout.default()
+
+    assert daily == canvas.ref
+    assert workspace == canvas.ref
     assert postures == %{}
 
     assert Prima.Manifest.validate(canvas.manifest, fn _ -> true end) == :ok

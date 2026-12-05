@@ -12,9 +12,9 @@ import {test} from 'node:test';
 
 const text = readFileSync(new URL('../../../../../tests/canvas-proof/proof.mjs', import.meta.url),'utf8');
 const from = text.indexOf('async function stepFrameKept(');
-const until = text.indexOf('\n// Switch to `id`',from);
+const until = text.indexOf('\n}\n',from);
 assert(from >= 0 && until > from);
-const source = text.slice(from,until);
+const source = text.slice(from,until+2);
 
 async function run(mode) {
   const frame = 'frm_review00001';
@@ -45,8 +45,8 @@ async function run(mode) {
     instrument:async()=>({loads:Array.from({length:loads},()=>({frame}))}),
     note:(_step,_name,held,observation)=>{result={held,observation};},
     layoutRead:async()=>({tinctures:[{tincture:'t:local.canvas-full',placement:place}]}),
-    layout:()=>({}),
-    publish:async()=>{}
+    BASE_THREADS:[{name:'markets',postures:{}}],
+    arrange:async()=>{}
   };
   vm.createContext(context);
   vm.runInContext(source+'\nglobalThis.runStep=stepFrameKept;',context);

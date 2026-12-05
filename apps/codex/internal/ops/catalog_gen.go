@@ -2151,7 +2151,7 @@ func (args LayoutArrangeArgs) MarshalJSON() ([]byte, error) {
 
 // LayoutEditArgs carries arguments for layout.edit.
 type LayoutEditArgs struct {
-	// edit: the whole layout document — {version: 3, canvases: [{id, tincture, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}]}, positions and sizes in hundredths of a percent of the viewport
+	// edit: the whole layout document — {version: 4, daily: the daily thread's canvas, workspace: the canvas of a workspace thread that names none, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}, each canvas a versionless tincture reference, positions and sizes in hundredths of a percent of the viewport
 	Document any `json:"document"`
 	// edit: the revision get answered; a layout published since refuses the edit
 	Revision int `json:"revision"`

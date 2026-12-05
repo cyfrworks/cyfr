@@ -18,8 +18,11 @@ defmodule Aqua.Providers.Workspace do
       pointer post on the daily thread and the `workspace_open` record
       whose delivery starts the soul's turn there
       (`Arca.TurnStorage.open_workspace/2`, `Aqua.Crew`). It answers the
-      thread's id at once, and the calling turn goes on, as `crew.ask`'s
-      does. A thread asked again is new work there, whatever its state.
+      thread's id at once, with its title, its state and the canvas that
+      draws it (`Aqua.ThreadList.canvas/2`): the person's default for a
+      new thread, and for a further ask the one its Aqua named, if it named
+      one; nil when that read fails, since the thread is open whatever it
+      answers. The calling turn goes on, as `crew.ask`'s does. A thread asked again is new work there, whatever its state.
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
       what did not in its summary) or `needs_you` (the work waits on
@@ -269,6 +272,7 @@ defmodule Aqua.Providers.Workspace do
              workspace: workspace.id,
              title: workspace.title,
              state: workspace.workspace_state,
+             canvas: drawn(ctx, workspace.id),
              note:
                "The work goes on in its own workspace thread; its report arrives on the daily thread as a post of its own."
            }}
@@ -279,6 +283,14 @@ defmodule Aqua.Providers.Workspace do
       end
     else
       {:error, reason} -> {:error, refusal(reason)}
+    end
+  end
+
+  # The canvas that draws the thread an open committed.
+  defp drawn(ctx, workspace_id) do
+    case Aqua.ThreadList.canvas(ctx, workspace_id) do
+      {:ok, canvas} -> canvas
+      {:error, _unread} -> nil
     end
   end
 

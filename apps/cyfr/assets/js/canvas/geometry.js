@@ -19,7 +19,7 @@ export const HAND_BELOW_PX = 768
 export const POSTURES = Object.freeze(["hand", "desk"])
 
 // How far a pointer travels along the shelf, more across than down, to
-// switch canvases.
+// move to another thread.
 export const SWIPE_MIN_PX = 48
 
 // The most rectangles a canvas is told it is covered by: the wire's limit.
