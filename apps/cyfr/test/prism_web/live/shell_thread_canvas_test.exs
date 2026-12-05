@@ -1180,6 +1180,43 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == moon.id
     end
 
+    test "previous: a navigation from the daily thread to a workspace thread's address, its " <>
+           "move and its page's join each naming it, goes back to the daily thread",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+
+      view = conn |> shell!() |> aqua!()
+      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+      followed!(view)
+      assert shown(view) == moon.id
+
+      aqua_asks!(view, person, "previous")
+      heard!(view)
+      assert shown(view) == "daily"
+    end
+
+    test "previous: a shell that joins again at a workspace thread's address came from no " <>
+           "other thread, whichever of its beginning and its page's join it hears first",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      begun = %{"canvas" => moon.id, "first" => true}
+      joined = %{"canvas" => moon.id}
+
+      for heard <- [[begun, joined], [joined, begun]] do
+        view = shell!(conn)
+        for params <- heard, do: render_hook(view, "switch_canvas", params)
+        aqua!(view)
+        assert shown(view) == moon.id
+
+        aqua_asks!(view, person, "previous")
+        heard!(view)
+        assert shown(view) == moon.id
+      end
+    end
+
     test "previous is each screen's own: two screens that came to one thread from different " <>
            "threads go back each to its own; one that showed no other stays, and so does one " <>
            "whose previous thread was archived since",
