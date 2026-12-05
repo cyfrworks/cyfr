@@ -5,7 +5,7 @@
   <% mode = Prism.Mode.mode(assigns[:ui_mode]) %>
   <% overlay? = assigns[:overlay] != false %>
   <!-- The chrome: brand, the drawer, the person — and in dev the live indicators. -->
-  <div id="chrome-top" class="pointer-events-auto relative z-[66] shrink-0">
+  <div id="chrome-top" class="pointer-events-auto relative z-[71] shrink-0">
     {live_render(@socket, PrismWeb.TopbarLive,
       id: "topbar",
       session:

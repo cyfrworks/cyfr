@@ -122,7 +122,7 @@ defmodule PrismWeb.Layouts do
     ~H"""
     <div
       id="drawer"
-      class="hidden fixed inset-0 z-[66] pointer-events-auto"
+      class="hidden fixed inset-0 z-[72] pointer-events-auto"
       role="dialog"
       aria-modal="true"
     >

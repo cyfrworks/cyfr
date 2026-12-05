@@ -1178,8 +1178,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "narrowed to a tag, an edit that keeps it keeps the list narrowed; one that takes it " <>
-           "away widens the list, the thread edited in it",
+    test "narrowed to a tag, the list stays narrowed while a thread still carries it; an edit " <>
+           "that takes it off the last one widens the list, the thread edited in it",
          %{conn: conn, me: me, team: team} do
       actor = Sanctum.Context.actor(me)
       today = today!(me)
@@ -1200,9 +1200,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       edit_tags(panel, sun, "solar")
 
+      assert has_element?(panel, "#aqua-panel-threads-tag", "space")
+      assert listed_ids(panel) == [moon.id]
+
+      edit_tags(panel, moon, "luna")
+
       refute has_element?(panel, "#aqua-panel-threads-tag")
       assert listed_ids(panel) == Enum.sort([today.id, moon.id, sun.id, team.id])
-      assert tags_on(panel, sun) == ["solar"]
+      assert tags_on(panel, moon) == ["luna"]
 
       Cyfr.Test.Sandbox.end_views()
     end

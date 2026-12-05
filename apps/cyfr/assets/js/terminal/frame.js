@@ -129,11 +129,13 @@ export function TerminalHook({Terminal, FitAddon, WebLinksAddon, open, focused})
         this.queued = 0
         term.options.disableStdin = true
         term.options.cursorBlink = false
-        window.removeEventListener("resize", this.onResize)
+        this.sizing.disconnect()
       })
 
-      this.onResize = () => this.resized()
-      window.addEventListener("resize", this.onResize)
+      // The frame's own box, which changes with the window and with what
+      // takes room beside the page (Aqua's panel docked).
+      this.sizing = new ResizeObserver(() => this.resized())
+      this.sizing.observe(this.el)
 
       // Attached once the frame stands, so what was printed before arrives
       // here first and every later write after it.
@@ -192,7 +194,7 @@ export function TerminalHook({Terminal, FitAddon, WebLinksAddon, open, focused})
     },
 
     destroyed() {
-      window.removeEventListener("resize", this.onResize)
+      this.sizing.disconnect()
       this.term.dispose()
     }
   }

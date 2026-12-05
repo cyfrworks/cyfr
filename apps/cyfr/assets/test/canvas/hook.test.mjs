@@ -346,6 +346,52 @@ describe("a canvas opened after the hook mounted", () => {
   })
 })
 
+describe("the frames' container changing size with no window resize", () => {
+  test("every canvas hears again what covers it", () => {
+    let sized = null
+    globalThis.MutationObserver = class {
+      observe() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = class {
+      constructor(callback) {
+        this.callback = callback
+      }
+      observe(target) {
+        sized = {target, callback: this.callback}
+      }
+      disconnect() {
+        sized = null
+      }
+    }
+    globalThis.requestAnimationFrame = (fn) => fn()
+    try {
+      const canvasBox = {x: 0, y: 0, width: 1024, height: 768}
+      const windowBox = {x: 600, y: 50, width: 300, height: 200}
+      const frame = canvasFrame(FRAME, canvasBox)
+      const layer = canvasElement({frames: [frame], containers: [container("window", true, windowBox)]})
+      layer.framesHost = {id: "canvas-frames"}
+      const seen = told(frame)
+      const {hook} = mountCanvas(layer)
+      assert.equal(sized.target, layer.framesHost)
+      assert.deepEqual(seen.at(-1), {verb: "covered", args: {rects: [{x: 600, y: 50, width: 300, height: 200}]}})
+
+      // Aqua's panel docked: the container narrows, its frames with it.
+      Object.assign(canvasBox, {width: 700})
+      Object.assign(windowBox, {x: 410, width: 205})
+      sized.callback([])
+      assert.deepEqual(seen.at(-1), {verb: "covered", args: {rects: [{x: 410, y: 50, width: 205, height: 200}]}})
+
+      hook.destroyed()
+      assert.equal(sized, null, "the watch ends with the hook")
+    } finally {
+      delete globalThis.MutationObserver
+      delete globalThis.ResizeObserver
+      delete globalThis.requestAnimationFrame
+    }
+  })
+})
+
 describe("the hook's element", () => {
   test("the layer is read from the hook's parent, and pushes go from the hook's own element", () => {
     const frame = canvasFrame(FRAME)

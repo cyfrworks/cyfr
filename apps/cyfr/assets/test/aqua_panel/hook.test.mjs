@@ -183,6 +183,41 @@ describe("on the desk", () => {
     }
   })
 
+  test("docked, it leaves the page the desk's narrowest width: a drag stops there, and a " +
+    "window with no room for its least width beside the page shows it floating", () => {
+    const root = {}
+    globalThis.document = {
+      documentElement: {style: {setProperty: (k, v) => (root[k] = v), removeProperty: (k) => delete root[k]}},
+      getElementById: () => null,
+      addEventListener() {},
+      removeEventListener() {}
+    }
+    try {
+      const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
+      gesture(p, edge("w"), [880, 300], [0, 300])
+      assert.deepEqual(p.drawn(), {x: 768, y: 0, w: 512, h: 800})
+      assert.deepEqual(root, {"--aqua-pinned": "512px"})
+      assert.equal(p.el.dataset.aquaPinned, "true")
+
+      assert.deepEqual(p.pushed, [{event: "place", payload: {x: 100, y: 100, w: 512, h: 500, vw: 1280, vh: 800}}])
+
+      // Narrowed under it past the room for its least width: it floats.
+      window.innerWidth = 768 + 299
+      windowListeners.resize()
+      assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 512, h: 500})
+      assert.deepEqual(root, {})
+      assert.equal(p.el.dataset.aquaPinned, undefined)
+
+      // Widened to that room: docked again, as wide as the room.
+      window.innerWidth = 768 + 300
+      windowListeners.resize()
+      assert.deepEqual(p.drawn(), {x: 768, y: 0, w: 300, h: 800})
+      assert.deepEqual(root, {"--aqua-pinned": "300px"})
+    } finally {
+      delete globalThis.document
+    }
+  })
+
   test("a smaller window brings it inside", () => {
     const p = panel({x: "800", y: "200", w: "400", h: "500"})
     window.innerWidth = 1000

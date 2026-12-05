@@ -70,7 +70,8 @@ defmodule PrismWeb.AquaPanelLive do
   that carry it (`tag:`), the tag shown beside the title typed with its
   way out, and the row's edit writes its whole list through the person's
   own action (`thread.tags`), saying a refusal under the box; an edit that
-  takes away the tag the list is narrowed to widens it again. A tag
+  takes the tag the list is narrowed to off the last thread carrying it
+  widens the list again. A tag
   carried only by threads behind the list's window is offered by no row
   until the title typed brings one forward. A thread of the athanor
   chosen there is reached as any thread here is; a shared one opens in
@@ -97,13 +98,15 @@ defmodule PrismWeb.AquaPanelLive do
   draft the person has, attaching and sending nothing.
 
   Floating, the panel is an overlay that takes no room from the page;
-  docked on the desk, the desktop and the page over it end before it
-  (`assets/js/aqua_panel/`). Its order among
+  docked, on the desk with room for the page's narrowest width beside it,
+  the desktop, the page over it and what opens over them end before it
+  (`assets/js/aqua_panel/`), and with less room it floats. Its order among
   the desktop's layers is `PrismWeb.CanvasLive`'s: above the frames, the
   shelf and a Dashboard page's overlay, its button at the shelf's right end
-  (66) and the panel at 70 with the thread's menu inside it, under the
-  command palette (80) and the system layer's prompts, which the browser
-  draws in its top layer above every z-index. The thread's menu
+  (66) and the panel at 70 with the thread's menu inside it, under the top
+  bar's menus (71), the drawer (72), the command palette (80) and the
+  system layer's prompts, which the browser draws in its top layer above
+  every z-index. The thread's menu
   closes when the palette opens and goes with the panel when it closes.
   On the desk it moves and resizes
   (`AquaPanel`, `assets/js/aqua_panel/`, which reports each settled
@@ -518,6 +521,17 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
+  # The list read again after a tag edit: narrowed to a tag that no thread
+  # it reads carries any longer, it is widened. A read that fails keeps it.
+  defp widen_when_untagged(%{assigns: %{all: %{tag: tag}}} = socket) when is_binary(tag) do
+    case change_all(socket, %{}) do
+      %{assigns: %{all: %{threads: []}}} = read -> change_all(read, %{tag: nil})
+      read -> read
+    end
+  end
+
+  defp widen_when_untagged(socket), do: socket
+
   # The tags typed, one between each comma, a piece blank once trimmed
   # left out as the box's own (a doubled or a trailing comma); every other
   # piece goes as typed, for the action's rule to trim, lower and refuse.
@@ -664,8 +678,8 @@ defmodule PrismWeb.AquaPanelLive do
   # the whole list as typed; the rule is the action's, and its refusal is
   # said under the box. The row shows the new list by the write's
   # announcement, which reads the list again as any change does. A list
-  # narrowed to a tag the thread no longer carries is widened again, so the
-  # thread just edited stays in it.
+  # narrowed to a tag that no thread carries any longer is widened again,
+  # so the thread just edited stays in it.
   def handle_event(
         "save_tags",
         %{"thread" => id, "tags" => text},
@@ -675,12 +689,9 @@ defmodule PrismWeb.AquaPanelLive do
     args = %{"thread" => id, "tags" => typed_tags(text)}
 
     case PrismWeb.Ops.call_tool(socket, "thread/tags", args) do
-      {:ok, %{tags: tags}} ->
-        all = %{socket.assigns.all | editing: nil, refused: nil}
-
-        if all.tag in [nil | tags],
-          do: {:noreply, assign(socket, :all, all)},
-          else: {:noreply, socket |> assign(:all, all) |> change_all(%{tag: nil})}
+      {:ok, _tagged} ->
+        socket = assign(socket, :all, %{socket.assigns.all | editing: nil, refused: nil})
+        {:noreply, widen_when_untagged(socket)}
 
       {:error, reason} ->
         refused = PrismWeb.Ops.error_message(reason)
