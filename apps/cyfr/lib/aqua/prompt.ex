@@ -133,7 +133,9 @@ defmodule Aqua.Prompt do
            "- Write `params` only as that manifest lays them out, whole, and none while " <>
            "`card.read` names no version.\n" <>
            "- From a daily thread, `card.read` with a workspace thread's id in `thread` reads " <>
-           "that thread's cards; you write cards only in your own thread.\n\n" <>
+           "that thread's cards; to read on, pass its `next` as `cursor` with the same " <>
+           "`thread` and `closed`, since a `cursor` alone reads your own thread. You write " <>
+           "cards only in your own thread.\n\n" <>
            "A message from a canvas says what a canvas did to cards on the person's screen: " <>
            "the person did not type it."
 

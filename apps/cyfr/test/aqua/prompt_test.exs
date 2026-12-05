@@ -578,7 +578,9 @@ defmodule Aqua.PromptTest do
         "`card.read` names no version.\n"
     ]
     @other_thread "- From a daily thread, `card.read` with a workspace thread's id in `thread` " <>
-                    "reads that thread's cards; you write cards only in your own thread.\n"
+                    "reads that thread's cards; to read on, pass its `next` as `cursor` with the " <>
+                    "same `thread` and `closed`, since a `cursor` alone reads your own thread. " <>
+                    "You write cards only in your own thread.\n"
     @canvas_message "A message from a canvas says what a canvas did to cards on the person's " <>
                       "screen: the person did not type it."
 

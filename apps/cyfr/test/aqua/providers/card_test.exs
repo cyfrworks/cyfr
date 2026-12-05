@@ -1238,6 +1238,71 @@ defmodule Aqua.Providers.CardTest do
       assert read_threads(ctx, turn) == [work.id]
     end
 
+    test "a named list's second page, asked with its thread and the cursor, reads that thread " <>
+           "under the same checks and joins it; the cursor alone reads the turn's own thread",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      titles = for n <- 1..53, do: "Work #{n}"
+
+      for chunk <- Enum.chunk_every(titles, 20),
+          do: cards!(ctx, work, Enum.map(chunk, &%{"title" => &1}))
+
+      [_] = cards!(ctx, daily, [%{"title" => "The day's own"}])
+      first = running!(ctx, daily)
+      named = %{"thread" => work.id}
+
+      assert {:ok, %{cards: page, next: next}} = read(ctx, first, named)
+      assert length(page) == 50 and is_binary(next)
+
+      # Another turn reading on from that cursor, the thread repeated.
+      today = today!(ctx)
+      second = running!(ctx, today)
+      work_id = work.id
+
+      assert {:ok, %{cards: rest, next: nil, read_threads: [^work_id]}} =
+               read(ctx, second, Map.put(named, "cursor", next))
+
+      assert Enum.map(page ++ rest, & &1.title) == titles
+      assert read_threads(ctx, second) == [work.id]
+
+      # The same checks on the second page: a workspace thread's turn may
+      # not name it, cursor or none.
+      elsewhere = running!(ctx, workspace!(ctx, daily))
+
+      assert {:error, {:invalid_argument, _}} =
+               read(ctx, elsewhere, Map.put(named, "cursor", next))
+
+      # The cursor alone reads the turn's own thread, not the workspace
+      # thread's cards.
+      assert {:ok, %{cards: own}} = read(ctx, first, %{"cursor" => next})
+      assert Enum.map(own, & &1.title) == ["The day's own"]
+      assert read_threads(ctx, first) == [work.id]
+      assert read_threads(ctx, elsewhere) == []
+    end
+
+    test "a page's call naming a thread that is no string is refused at the gate, before " <>
+           "any provider code runs; a string reaches the provider, which refuses the page",
+         %{ctx: ctx} do
+      auth = reading_cards()
+      chain = Sanctum.Context.enter_guest(ctx)
+
+      lineage =
+        Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth, called_by_page: true})
+
+      call = fn thread ->
+        Sanctum.Gate.call_in_chain("card", chain, %{"action" => "read", "thread" => thread}, auth,
+          lineage: lineage
+        )
+      end
+
+      assert {:error, %Prima.Refusal{stage: :admission, reason: {:invalid_argument, _}}} =
+               call.(17)
+
+      assert {:error, refused} = call.("thread_somewhere")
+      refute match?(%Prima.Refusal{stage: :admission}, refused)
+      assert inspect(refused) =~ "cards_not_a_turn"
+    end
+
     test "a workspace thread's turn naming another thread is refused, and naming itself reads " <>
            "as today",
          %{ctx: ctx, room: daily} do
@@ -1392,6 +1457,47 @@ defmodule Aqua.Providers.CardTest do
 
       assert read_threads(ctx, ended) == []
     end
+  end
+
+  # A chain authority granting `card.read` alone, as a turn's root holds
+  # one.
+  defp reading_cards do
+    node = "r:local.card-reader"
+
+    graph = %{
+      "canonical" => "jcs-1",
+      "nodes" => %{
+        node => %{
+          "limits" => %{
+            "timeout" => "1m",
+            "max_memory_bytes" => 67_108_864,
+            "max_request_size" => 1_048_576,
+            "max_response_size" => 5_242_880,
+            "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
+            "max_concurrent_tasks" => 10
+          },
+          "edges" => %{"@ingress" => %{"tools" => ["card.read"]}}
+        }
+      }
+    }
+
+    {:ok, blob} = Prima.Authority.Blob.parse(graph)
+
+    {:ok, auth} =
+      Prima.Authority.root(
+        %{
+          profile_id: "prof-card-reader",
+          consent_id: "consent-card-reader",
+          source_ref: node,
+          kind: :owner,
+          invoke_mode: :open_inert,
+          activation: %{node => "sha256:card-reader"}
+        },
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
+
+    auth
   end
 
   # The turn's read threads as its row records them.

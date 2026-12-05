@@ -55,7 +55,10 @@ defmodule Aqua.Providers.Card do
   workspace thread is read. A named thread is joined to the turn's read
   threads under its fence before the answer is handed over
   (`Aqua.Tape.join_read/5`), with every thread the answer names, even
-  for an empty page. Deleted after the read's snapshot, the named thread
+  for an empty page, and on every page: the `next` of a named thread's
+  list reads on with that same `thread`, checked and joined again, while
+  a `cursor` alone reads the turn's own thread. Deleted after the read's
+  snapshot, the named thread
   answers not found; another thread the answer names, deleted so, has
   the answer withheld with a word to read again; a holder a takeover
   replaced joins nothing and is refused as superseded.
