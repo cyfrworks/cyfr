@@ -192,6 +192,24 @@ func TestOpenCodeUsageSumsItsThoughtsAndIsPartial(t *testing.T) {
 	}
 }
 
+// OpenCode's spent free allowance, as its error names it, is a limit's;
+// another error that only mentions a usage limit is the provider's.
+func TestOpenCodeSpentAllowanceIsALimit(t *testing.T) {
+	cases := []struct{ words, kind string }{
+		{"rpcerr:-32603:FreeUsageLimitError: Free usage limit reached", "rate_limited"},
+		{"rpcerr:-32603:Could not read usage limit settings", "provider_error"},
+	}
+	for _, c := range cases {
+		s := startOpenCode(t, "")
+		freshOpenCode(s, map[string]any{})
+		postText(s, "stp_1", "trn_1", c.words)
+		errs := ofType(s.until("idle"), "error")
+		if len(errs) != 1 || errs[0]["type"] != c.kind {
+			t.Fatalf("%s: error %q: %v", c.words, c.kind, errs)
+		}
+	}
+}
+
 // Each model is listed with the efforts OpenCode offers once it is
 // selected, read in a listing session of the driver's own, also while a
 // session runs, whose model the listing leaves; the listing session is

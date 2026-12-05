@@ -54,20 +54,23 @@ defmodule PrismWeb.AquaLive do
 
   ## What the page knows of a program
 
-  A read of the page asks no program: it shows the stored settings and
-  what is known (`Aqua.known_program/2`), which only the driver's own
-  account answer sets. It keeps no copy of that: each render reads it, so
-  what `Opus.Brain` let go of is not shown. Signed out is said of that
-  alone. A program whose row stands and of which nothing is known is
-  installed, and is offered.
+  A program's account is said as this page's own ask was answered
+  (`Aqua.program_listing/2`), and from nothing else: signed in or signed
+  out as the program said, installed when its answer said neither, Not
+  checked when the ask was refused or lost, with a Try again, and
+  Checking… while an ask of it runs or before one answered; an answer
+  stands while a further ask waits (`AgentsComponent.known/3`). The names a
+  program last listed (`Aqua.known_program/2`) name a stored choice.
 
-  A program is asked for its list (`Aqua.program_listing/2`) only by a
-  press: an editor's opening, another program chosen in one, its Try
-  again, and a Sign in, asked when its terminal ends. One thing is out
-  at a time. A Sign in waits for an ask already out, then its terminal
-  comes before any other ask, and the page asks nothing until it ends.
-  An ask that failed, or whose task was lost, says so and changes nothing
-  it knows.
+  A program is asked for its list once for each program whose row stands
+  when the page loads, and by a press: an editor's opening, another
+  program chosen in one, its Try again, and a Sign in, asked when its
+  terminal ends. One thing is out at a time, one program to an ask. A
+  press goes ahead of every load ask not yet started, after the presses
+  before it, so a person waits for at most the one thing out; each Sign
+  in's terminal opens before any ask, in the order pressed, and the page
+  asks nothing while a terminal runs. An ask that failed, or whose task
+  was lost, says so and changes nothing it knows.
   """
 
   use PrismWeb, :live_view
@@ -122,8 +125,8 @@ defmodule PrismWeb.AquaLive do
       # Aqua's setup: whether the address asked for it and for whom, the
       # brains it offers, the ones ticked, how the
       # roster's brains stand, the program brains, each one's listing once a press asked for it, the programs
-      # waiting to be asked, the one task out, the Sign in waiting on its
-      # terminal and why the last was refused, what the form that makes a
+      # waiting, in the order they run (`enqueue/2`), the one task out, why
+      # the last Sign in was refused, what the form that makes a
       # crew member holds, and whether its last step leads to the
       # administrator's own setup.
       |> assign(:setup_asked, false)
@@ -135,9 +138,13 @@ defmodule PrismWeb.AquaLive do
       |> assign(:agents_read, nil)
       |> assign(:programs, nil)
       |> assign(:listings, %{})
+      # Each program's account as this page's last ask of it answered,
+      # `:checking` while that ask runs (`AgentsComponent.known/3`).
+      |> assign(:accounts, %{})
+      # The programs this page's load asked, each once.
+      |> assign(:asked_on_load, MapSet.new())
       |> assign(:waiting, [])
       |> assign(:out, nil)
-      |> assign(:sign_in, nil)
       |> assign(:sign_in_refused, %{})
       |> assign(:member_draft, AgentsComponent.empty_draft())
       |> assign(:admin_next, admin_next?(socket.assigns[:context]))
@@ -291,23 +298,24 @@ defmodule PrismWeb.AquaLive do
   # The roster read how its brains stand: the setup is open while the
   # soul's is not connected, and names the crew members whose is not.
   def handle_info({:agents_read, read}, socket),
-    do: {:noreply, assign(socket, :agents_read, read)}
+    do: {:noreply, socket |> assign(:agents_read, read) |> ask_standing()}
 
   # A press in an editor asks these programs for their lists.
-  def handle_info({:ask_programs, names}, socket), do: {:noreply, ask_listings(socket, names)}
+  def handle_info({:ask_programs, names}, socket),
+    do: {:noreply, ask(socket, Enum.map(names, &{:ask, &1, :press}))}
 
   # A Sign in: the terminal first, shown in the panel where the person
   # pressed (a card by its name, or the setup), and the program asked when
   # that terminal ends.
-  def handle_info({:sign_in, program, panel}, %{assigns: %{sign_in: nil}} = socket) do
+  def handle_info({:sign_in, program, panel}, socket) do
+    # A Sign in of no card's shows its terminal in the setup, which opens.
+    socket = if panel, do: socket, else: assign(socket, :setup_toggled, true)
+
     {:noreply,
      socket
-     |> assign(:sign_in, {program, panel})
      |> update(:sign_in_refused, &Map.delete(&1, program))
-     |> ask_listings([program])}
+     |> ask([{:sign_in, program, panel}, {:ask, program, :press}])}
   end
-
-  def handle_info({:sign_in, _program, _panel}, socket), do: {:noreply, socket}
 
   # What the one task out answered, taken only under the focus it was
   # asked under.
@@ -593,6 +601,7 @@ defmodule PrismWeb.AquaLive do
     socket
     |> assign(:providers, Aqua.providers(ctx))
     |> assign(:programs, program_brains(ctx))
+    |> ask_standing()
   end
 
   # The program brains CYFR ships (`Opus.Programs.Definition.brains/0`),
@@ -615,48 +624,108 @@ defmodule PrismWeb.AquaLive do
     Enum.uniq(shipped ++ ((read || %{})[:listable] || []))
   end
 
+  # Each program whose row stands, asked once for its list when the page
+  # first learns it stands, so the page says signed in or out as the
+  # program answers now rather than as a turn last left it.
+  defp ask_standing(socket) do
+    %{programs: programs, agents_read: read, asked_on_load: asked} = socket.assigns
+
+    case Enum.reject(standing(programs, read), &MapSet.member?(asked, &1)) do
+      [] ->
+        socket
+
+      names ->
+        socket
+        |> assign(:asked_on_load, MapSet.union(asked, MapSet.new(names)))
+        |> ask(Enum.map(names, &{:ask, &1, :load}))
+    end
+  end
+
   # ============================================================================
   # One thing at a time
   # ============================================================================
 
-  # An ask authorizes nothing until it answered, so asking takes the last
-  # answer away.
-  defp ask_listings(socket, names) do
+  # What waits is a Sign in (`{:sign_in, program, panel}`) or one
+  # program's ask, a press's (`{:ask, name, :press}`) or the load's
+  # (`{:ask, name, :load}`). An ask authorizes nothing until it answered,
+  # so asking takes the last answer away.
+  defp ask(socket, items) do
+    names = for {:ask, name, _by} <- items, do: name
+
     socket
     |> update(:listings, &Map.merge(&1, Map.new(names, fn name -> {name, :asking} end)))
-    |> update(:waiting, &Enum.uniq(&1 ++ names))
+    |> update(:waiting, &Enum.reduce(items, &1, fn item, waiting -> enqueue(waiting, item) end))
     |> next()
   end
 
-  # What runs next once nothing is out: a Sign in's terminal before any
-  # ask, and no ask while that terminal runs. The programs asked while one
-  # ask was out are the next one's, so one row never runs two at once.
-  defp next(%{assigns: %{out: nil}} = socket) do
-    %{sign_in: sign_in, waiting: waiting, terminal: terminal} = socket.assigns
+  # A press goes after the presses before it and ahead of every load ask
+  # not yet started, so a person waits for at most the one task out; a
+  # load ask goes last. A program waits to be asked once: a press's ask
+  # takes the place of its load ask.
+  defp enqueue(waiting, {:ask, name, :load} = item) do
+    if Enum.any?(waiting, &match?({:ask, ^name, _by}, &1)), do: waiting, else: waiting ++ [item]
+  end
 
-    cond do
-      sign_in != nil -> open_terminal(socket, sign_in)
-      waiting == [] or held?(sign_in, terminal) -> socket
-      true -> start_listing(socket, waiting)
+  defp enqueue(waiting, item) do
+    {presses, loads} =
+      waiting
+      |> List.delete(load_of(item))
+      |> Enum.split_while(&(not match?({:ask, _name, :load}, &1)))
+
+    if item in presses, do: presses ++ loads, else: presses ++ [item | loads]
+  end
+
+  defp load_of({:ask, name, :press}), do: {:ask, name, :load}
+  defp load_of(_sign_in), do: nil
+
+  # What runs next once nothing is out: each Sign in's terminal, in the
+  # order pressed, before any ask, and no ask while a terminal runs; then
+  # the first ask, one program to a task.
+  defp next(%{assigns: %{out: nil, waiting: waiting, terminal: terminal}} = socket) do
+    case Enum.find(waiting, &match?({:sign_in, _program, _panel}, &1)) do
+      {:sign_in, _program, _panel} = sign_in ->
+        socket |> update(:waiting, &List.delete(&1, sign_in)) |> open_terminal(sign_in)
+
+      nil ->
+        case waiting do
+          [{:ask, name, _by} = item | _rest] ->
+            if match?(%{ended: nil}, terminal),
+              do: socket,
+              else: socket |> update(:waiting, &List.delete(&1, item)) |> start_listing(name)
+
+          [] ->
+            socket
+        end
     end
   end
 
   defp next(socket), do: socket
 
-  defp held?(sign_in, terminal), do: sign_in != nil or match?(%{ended: nil}, terminal)
+  # Whether the asks that wait are held behind a terminal: one to open,
+  # one opening, or one running.
+  defp held?(%{waiting: waiting, out: out, terminal: terminal}) do
+    Enum.any?(waiting, &match?({:sign_in, _program, _panel}, &1)) or
+      match?(%{doing: {:sign_in, _program, _panel}}, out) or match?(%{ended: nil}, terminal)
+  end
 
-  # An editor's line for an ask that waits on the terminal.
-  defp shown_listings(listings, waiting, sign_in, terminal) do
-    if held?(sign_in, terminal),
-      do: Map.merge(listings, Map.new(waiting, &{&1, :held})),
+  # An editor's line for an ask that waits on a terminal.
+  defp shown_listings(%{listings: listings, waiting: waiting} = assigns) do
+    if held?(assigns),
+      do: Map.merge(listings, Map.new(for({:ask, name, _by} <- waiting, do: {name, :held}))),
       else: listings
   end
 
-  defp start_listing(socket, names) do
+  # The programs whose Sign in waits for its terminal or is opening it.
+  defp setting_up(%{waiting: waiting, out: out}) do
+    opening = for %{doing: {:sign_in, program, _panel}} <- [out], do: program
+    opening ++ for({:sign_in, program, _panel} <- waiting, do: program)
+  end
+
+  defp start_listing(socket, name) do
     socket
-    |> assign(:waiting, [])
-    |> start({:ask, names}, fn ctx, page, tag ->
-      results = while_shown(page, fn -> Map.new(names, &{&1, listing(ctx, &1)}) end)
+    |> update(:accounts, &Map.put(&1, name, :checking))
+    |> start({:ask, [name]}, fn ctx, page, tag ->
+      results = while_shown(page, fn -> %{name => listing(ctx, name)} end)
       {:program_listing, tag, results}
     end)
   end
@@ -666,8 +735,8 @@ defmodule PrismWeb.AquaLive do
   # program at once from here; only when none runs is one opened, through
   # the gate like the Programs page's Open, at a default size the frame
   # corrects when it attaches. That call runs to its end.
-  defp open_terminal(socket, {program, _panel}) do
-    start(socket, :sign_in, fn ctx, _page, tag ->
+  defp open_terminal(socket, {:sign_in, program, _panel} = sign_in) do
+    start(socket, sign_in, fn ctx, _page, tag ->
       opened =
         running_terminal(ctx, program) ||
           run_to_end(ctx.instance, fn ->
@@ -722,7 +791,8 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  defp refused(socket, :sign_in, reason), do: no_terminal(socket, error_message(reason))
+  defp refused(socket, {:sign_in, program, panel}, reason),
+    do: no_terminal(socket, program, panel, error_message(reason))
 
   # `fun`, ended with a page that goes as a link would end it: a page that
   # stops normally lets it finish, so no query is cut short there. The
@@ -775,14 +845,26 @@ defmodule PrismWeb.AquaLive do
         {:ok, %{models: _models} = listing} ->
           {:ok, listing}
 
+        # Its driver read it signed out: the line offers its Sign in.
+        {:error, {:signed_out, sentence}} ->
+          {:signed_out, sentence}
+
         {:error, reason} ->
           {:error, unlisted_words(socket, reason, AgentsComponent.program_title(name))}
       end
 
-    if name in socket.assigns.waiting,
+    socket = update(socket, :accounts, &Map.put(&1, name, account(answer)))
+
+    if Enum.any?(socket.assigns.waiting, &match?({:ask, ^name, _by}, &1)),
       do: socket,
       else: update(socket, :listings, &Map.put(&1, name, answer))
   end
+
+  # What an answer says of the account: signed in or out as the program
+  # said, nil when it said neither, and not checked when no answer came.
+  defp account({:ok, %{account: account}}), do: account
+  defp account({:signed_out, _sentence}), do: :signed_out
+  defp account({:error, _unlisted}), do: :not_checked
 
   defp lost(socket, {:ask, names}) do
     names
@@ -790,30 +872,30 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  defp lost(socket, :sign_in), do: no_terminal(socket, "Its terminal did not open. Try again.")
+  defp lost(socket, {:sign_in, program, panel}),
+    do: no_terminal(socket, program, panel, "Its terminal did not open. Try again.")
 
-  defp terminal_opened(socket, result) do
+  defp terminal_opened(%{assigns: %{out: %{doing: {:sign_in, program, panel}}}} = socket, result) do
     socket = answered(socket)
 
-    case {result, socket.assigns.sign_in} do
-      {{:ok, %{session: session}}, {program, panel}} ->
+    case result do
+      {:ok, %{session: session}} ->
         shown = %{session: session, name: program, panel: panel, back: nil}
-        socket |> assign(:sign_in, nil) |> TerminalComponent.show(shown) |> next()
+        socket |> TerminalComponent.show(shown) |> next()
 
-      {{:error, reason}, _sign_in} ->
-        no_terminal(socket, error_message(reason))
+      {:error, reason} ->
+        no_terminal(socket, program, panel, error_message(reason))
     end
   end
 
-  # A Sign in whose terminal did not open says why where it was pressed and
-  # asks nothing.
-  defp no_terminal(socket, why) do
-    {program, panel} = socket.assigns.sign_in
+  defp terminal_opened(socket, _result), do: socket
 
+  # A Sign in whose terminal did not open says why where it was pressed and
+  # asks nothing of that program.
+  defp no_terminal(socket, program, panel, why) do
     socket =
       socket
-      |> assign(:sign_in, nil)
-      |> update(:waiting, &List.delete(&1, program))
+      |> update(:waiting, &List.delete(&1, {:ask, program, :press}))
       |> update(:listings, &Map.delete(&1, program))
 
     socket =
@@ -824,11 +906,9 @@ defmodule PrismWeb.AquaLive do
     next(socket)
   end
 
-  # Why a list did not come, said as that: the program's sentence, signed
-  # out only where its driver read that, no room, packs not made ready
+  # Why a list did not come, said as that (signed out is said by
+  # `listed/3` itself): the program's sentence, no room, packs not made ready
   # (the refusal's own sentence), or no answer.
-  defp unlisted_words(_socket, {:signed_out, sentence}, _title), do: sentence
-
   defp unlisted_words(_socket, packs, _title) when packs in [:packs_unready, :packs_moved],
     do: Prima.Refusal.message(packs)
 
@@ -1152,7 +1232,10 @@ defmodule PrismWeb.AquaLive do
       |> assign(
         :connected?,
         Enum.any?(providers, &(&1.state == :ready and not down?(brain_state(&1)))) or
-          Enum.any?(programs, &(program_state(&1, known) in ["signed_in", "installed"]))
+          Enum.any?(
+            programs,
+            &(&1.state == :ready and program_state(&1, known) != "signed_out")
+          )
       )
       |> assign(
         :crew_brains,
@@ -1280,8 +1363,8 @@ defmodule PrismWeb.AquaLive do
               </span>
             </li>
             <%!-- A program brain runs in the program row of its name,
-                  signed in on its own terminal: signed in, or out, only as
-                  its driver said, and installed while nothing is known. --%>
+                  signed in on its own terminal: its account as this page's
+                  ask was answered (`AgentsComponent.known/3`). --%>
             <li
               :for={program <- @programs}
               id={"aqua-setup-brain-" <> program.name}
@@ -1304,6 +1387,20 @@ defmodule PrismWeb.AquaLive do
                   <span class="text-emerald-400">signed in</span>
                 <% {:ready, "signed_out"} -> %>
                   <span data-test="setup-signed-out" class="text-amber-300">signed out</span>
+                <% {:ready, "checking"} -> %>
+                  <span data-test="setup-checking" class="text-gray-400">Checking…</span>
+                <% {:ready, "not_checked"} -> %>
+                  <span data-test="setup-not-checked" class="text-gray-400">Not checked</span>
+                  <button
+                    type="button"
+                    phx-click="list_again"
+                    phx-value-program={program.name}
+                    phx-target="#aqua-agents"
+                    data-test="setup-check-again"
+                    class="text-blue-400 hover:underline"
+                  >
+                    Try again
+                  </button>
                 <% {:ready, _installed} -> %>
                   <span class="text-gray-400">installed</span>
                 <% {state, _shown} when state in [:program_disabled, :program_unfit, :model_unavailable] -> %>
@@ -1380,10 +1477,6 @@ defmodule PrismWeb.AquaLive do
           class="space-y-2"
         >
           <h4 class="text-[11px] uppercase tracking-wider text-gray-400">2. Crew</h4>
-
-          <p :if={not @connected?} data-test="setup-crew-waits" class="text-gray-400">
-            Connect a program or key first.
-          </p>
 
           <%!-- A member is made only when the person presses Make, under
                 the name they give it; connecting a brain makes none. --%>
@@ -1487,7 +1580,7 @@ defmodule PrismWeb.AquaLive do
     do: state in [:needs_grant, :needs_key] and MapSet.member?(ticked, provider)
 
   # A program brain ticked is a step while its program is to install, or
-  # stands and is not known signed in. Its tick is kept apart from the
+  # stands and its answer did not say signed in. Its tick is kept apart from the
   # model reagents', which may share a name.
   defp program_step?(%{state: :program_missing} = program, assigns),
     do: MapSet.member?(assigns.ticked, program_tick(program))
@@ -1501,8 +1594,9 @@ defmodule PrismWeb.AquaLive do
 
   defp program_tick(%{name: name}), do: "program:" <> name
 
-  # A program whose row stands is what its driver last said of its
-  # account, and installed while it said nothing.
+  # A program whose row stands is what this page's ask was answered of its
+  # account (`AgentsComponent.known/3`), and installed when it said
+  # neither.
   defp program_state(%{state: :ready, name: name}, known) do
     case get_in(known, [name, :account]) do
       nil -> "installed"
@@ -1540,10 +1634,10 @@ defmodule PrismWeb.AquaLive do
   defp install_line(%{sign_in: :optional, title: title}), do: "#{title}: install its program."
   defp install_line(%{title: title}), do: "#{title}: install its program, then sign it in."
 
-  # A program that answers unsigned is no step to take while nothing says
-  # it is signed out: its sign-in is offered, not asked.
+  # A program that answers unsigned is no step to take until its answer
+  # says it is signed out: its sign-in is offered, not asked.
   defp program_step_line(%{sign_in: :optional, title: title} = program, known) do
-    if program_state(program, known) == "installed",
+    if program_state(program, known) != "signed_out",
       do: "#{title}: ready on its free models. Sign in only to use a provider of yours.",
       else: "#{title}: sign it in on its terminal."
   end
@@ -1690,7 +1784,8 @@ defmodule PrismWeb.AquaLive do
   @impl true
   def render(assigns) do
     standing = standing(assigns.programs, assigns.agents_read)
-    known = AgentsComponent.known(assigns.context, standing)
+    shown = shown_listings(assigns)
+    known = AgentsComponent.known(assigns.context, standing, assigns.accounts)
 
     # `rendered` has the roster render, and so read what is known, whenever
     # the page does.
@@ -1701,9 +1796,11 @@ defmodule PrismWeb.AquaLive do
       |> assign(:runnable, AgentsComponent.runnable(standing, known))
       |> assign(:rendered, make_ref())
       |> assign(
-        :shown,
-        shown_listings(assigns.listings, assigns.waiting, assigns.sign_in, assigns.terminal)
+        :setup_open,
+        setup_open?(assigns.setup_toggled, assigns.setup_asked, assigns.agents_read)
       )
+      |> assign(:shown, shown)
+      |> assign(:setting_up, setting_up(assigns))
 
     ~H"""
     <div class="space-y-6">
@@ -1719,7 +1816,7 @@ defmodule PrismWeb.AquaLive do
       <.consent_status stale_consents={@stale_consents} />
 
       <.setup
-        open={setup_open?(@setup_toggled, @setup_asked, @agents_read)}
+        open={@setup_open}
         providers={@providers}
         programs={@programs}
         known={@known}
@@ -1752,8 +1849,10 @@ defmodule PrismWeb.AquaLive do
         standing={@standing}
         rendered={@rendered}
         program_listings={@shown}
-        setting_up={@sign_in && elem(@sign_in, 0)}
+        program_accounts={@accounts}
+        setting_up={@setting_up}
         set_up_refused={@sign_in_refused}
+        setup_open={@setup_open}
         terminal={@terminal}
         providers={@providers}
       />

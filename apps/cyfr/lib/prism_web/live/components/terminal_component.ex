@@ -318,7 +318,7 @@ defmodule PrismWeb.TerminalComponent do
 
   @doc "What the frame says when its session ended for `reason`."
   @spec ended_text(term()) :: String.t()
-  def ended_text(:exited), do: "The program ended."
+  def ended_text(:exited), do: "The program ended. Open it again to go on."
   def ended_text({:ended_by, cause}), do: Prima.Refusal.message({:memory, "The program", cause})
 
   def ended_text(:restarted),

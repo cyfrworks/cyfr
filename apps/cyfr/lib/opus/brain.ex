@@ -279,6 +279,16 @@ defmodule Opus.Brain do
           access: [%{id: String.t(), name: String.t()}]
         }
 
+  @typedoc """
+  A listing as one `models/2` answered it, with the account that answer
+  named: `:signed_in`, or nil when it named none.
+  """
+  @type listed :: %{
+          models: [%{id: String.t(), name: String.t(), efforts: [String.t()]}],
+          access: [%{id: String.t(), name: String.t()}],
+          account: :signed_in | nil
+        }
+
   @typedoc "What is known of a program (moduledoc, \"What is known of a program\")."
   @type known :: %{account: :signed_in | :signed_out | nil, listing: listing() | nil}
 
@@ -557,8 +567,9 @@ defmodule Opus.Brain do
   The models and access choices the driver of the brain's row
   `row_id` lists, for a person at a screen (moduledoc, "Two paths no turn
   admits"): `{:ok, %{models: [%{id, name, efforts}], access:
-  [%{id, name}]}}`, each model with the efforts it takes and each access
-  choice named in the driver's words;
+  [%{id, name}], account: account}}`, each model with the efforts it takes
+  and each access choice named in the driver's words, and `account`
+  `:signed_in` when this answer said so, else nil;
   `{:error, {:signed_out, text}}` when the driver refused it and read the
   program signed out, `text` the refusal's sentence;
   `{:error,
@@ -571,7 +582,7 @@ defmodule Opus.Brain do
   not come.
   """
   @spec models(Sanctum.Context.t(), String.t()) ::
-          {:ok, listing()} | {:error, {:signed_out, String.t()}} | {:error, term()}
+          {:ok, listed()} | {:error, {:signed_out, String.t()}} | {:error, term()}
   def models(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) do
     id = "mdl_" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
@@ -587,14 +598,14 @@ defmodule Opus.Brain do
       command = %{"t" => "models", "id" => id}
 
       case ask_once(pid, &{:once, owner(instance, athanor_id, row), command, &1}) do
-        {:ok, %{"t" => "models", "id" => ^id, "models" => models, "access" => access}} ->
+        {:ok, %{"t" => "models", "id" => ^id, "models" => models, "access" => access} = answer} ->
           listing = %{
             models: Enum.map(models, &%{id: &1["id"], name: &1["name"], efforts: &1["efforts"]}),
             access: Enum.map(access, &%{id: &1["id"], name: &1["name"]})
           }
 
           remember(owner(instance, athanor_id, row), :listing, listing)
-          {:ok, listing}
+          {:ok, Map.put(listing, :account, if(answer["account"] == "signed_in", do: :signed_in))}
 
         {:ok, %{"t" => "refused", "reason" => text, "account" => "signed_out"}} ->
           {:error, {:signed_out, text}}

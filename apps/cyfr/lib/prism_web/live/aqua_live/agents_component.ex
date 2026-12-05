@@ -19,9 +19,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   what the member runs on, its model, effort and access. A closed card
   shows the stored values, a model by the name last known for it and by
   its id while none is known, and an access by its name while it is a
-  choice, so reading the page asks nothing.
+  choice, and asks nothing to show them.
   A crew member is made in the one form (`member_form/1`), shown in the
-  setup's step for the crew and above the cards alike: the name the
+  setup's step for the crew while the setup is open and above the cards
+  while it is closed, and closed again once Make wrote the member: the name the
   person gives it, the program or key it runs on (`brains/4`), a model
   that one lists, each option it declares for that model, a program's
   access, and what it is good at and should avoid. CYFR names no member.
@@ -46,8 +47,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   nothing, and neither does an ask pending or failed: the edit is refused
   with Try again, and what is stored stands.
 
-  A card is greyed, with Sign in and Change, only while its program is
-  known signed out (`Aqua.known_program/2`), and offers to install the
+  A card is greyed, with Sign in and Change, only while the page's ask
+  found its program signed out (`known/3`), and offers to install the
   program while the athanor has no row of that name, prefilled from the
   program brain's definition (`Opus.Programs.Definition.brains/0`). A
   Sign in's terminal stands in the card it was pressed on, and below the
@@ -78,7 +79,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   for work kept apart, is not added, the group offers to add it on the
   Programs page, where its definition is confirmed as any program's is.
 
-  Beside them stand the person's two canvas settings, the layout's
+  After them stand the person's two canvas settings, the layout's
   `daily`, the canvas of the daily thread, and `workspace`, the canvas of
   each workspace thread whose own row names none. Each lists every canvas
   installed in the athanor, of any publisher, and says of a named one
@@ -136,6 +137,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      # key are read with the open editors'.
      |> assign(:making, false)
      |> assign(:draft, %{})
+     |> assign(:setup_open, false)
      # The editors a press opened, by member: each with the program or key
      # chosen in it to move the member to (`to`, or nil) and the programs
      # this opening asked, whose lists alone authorize its writes.
@@ -143,6 +145,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:standing, [])
      |> assign(:terminal, nil)
      |> assign(:program_listings, %{})
+     |> assign(:program_accounts, %{})
      |> assign(:installing, nil)
      |> assign(:editor_editing_prompt, nil)
      |> assign(:editor_prompt_content, "")
@@ -1156,13 +1159,20 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp offers(_status, _agent), do: []
 
   @doc """
-  What is known now of each program in `programs`, the ones whose row
-  stands (`Aqua.known_program/2`). Read as the page and the roster render,
-  and kept by neither, so it outlives nothing.
+  What the page knows of each program in `programs`, the ones whose row
+  stands: its `account` as the page's own last ask answered (`accounts`,
+  `PrismWeb.AquaLive`), never what another ask left in the account cache,
+  and `:checking` while that ask runs or before one answered; and the
+  `listing` it last gave (`Aqua.known_program/2`), which names a stored
+  choice and grants nothing.
   """
-  @spec known(term(), [String.t()]) :: map()
-  def known(ctx, programs),
-    do: Map.new(programs, &{&1, Aqua.known_program(ctx, %{"program" => &1})})
+  @spec known(term(), [String.t()], map()) :: map()
+  def known(ctx, programs, accounts) do
+    Map.new(programs, fn program ->
+      %{listing: listing} = Aqua.known_program(ctx, %{"program" => program})
+      {program, %{account: Map.get(accounts, program, :checking), listing: listing}}
+    end)
+  end
 
   @doc """
   The programs of `programs` a member can be put on: each but those known
@@ -1172,18 +1182,19 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def runnable(programs, known), do: Enum.reject(programs, &signed_out?(known, &1))
 
   @doc """
-  Whether the program named `program` is known signed out
-  (`Aqua.known_program/2`), the one thing that greys: never one nothing
-  is known of, and never an error's reading.
+  Whether the page's ask found the program named `program` signed out
+  (`known/3`), the one thing that greys: never one not yet answered, and
+  never an error's reading.
   """
   @spec signed_out?(map(), String.t() | nil) :: boolean()
   def signed_out?(_known, nil), do: false
   def signed_out?(known, program), do: get_in(known, [program, :account]) == :signed_out
 
-  # How a brain stands on its card: a program known signed out, whatever
+  # How a brain stands on its card: a program found signed out, whatever
   # else it waits on (Aqua's grant, say), since what is known is a
-  # standing row's alone; a ready key or a program signed in, connected;
-  # and a ready program nothing is known of, installed.
+  # standing row's alone; a ready key, connected; a ready program as the
+  # page's ask was answered (`known/3`), and installed when it said
+  # neither.
   defp standing(status, agent, known) do
     program = program_of(agent)
     ready? = match?({:ready, _name}, status)
@@ -1192,8 +1203,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> :connected
-      get_in(known, [program, :account]) == :signed_in -> :connected
-      true -> :installed
+      true -> get_in(known, [program, :account]) || :installed
     end
   end
 
@@ -1562,7 +1572,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       send(self(), {:refresh, :agents})
       send(self(), {:refresh, :setup})
 
-      {:noreply, socket |> assign(:draft, %{}) |> drafted() |> put_flash(:info, "Made #{name}.")}
+      {:noreply,
+       socket
+       |> assign(:draft, %{})
+       |> assign(:making, false)
+       |> drafted()
+       |> put_flash(:info, "Made #{name}.")}
     else
       :error ->
         send(self(), {:refresh, :setup})
@@ -1625,7 +1640,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       (assigns[:models_by_provider] || %{})
       |> brains(
         refs,
-        runnable(assigns.standing, known(assigns.context, assigns.standing)),
+        runnable(
+          assigns.standing,
+          known(assigns.context, assigns.standing, assigns.program_accounts)
+        ),
         assigns[:providers]
       )
       |> Enum.any?(&(&1.value == value))
@@ -1822,7 +1840,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   @impl true
   def render(assigns) do
     # Read here, for a render the roster makes of its own too.
-    known = known(assigns.context, assigns.standing)
+    known = known(assigns.context, assigns.standing, assigns.program_accounts)
 
     assigns =
       assigns
@@ -1842,8 +1860,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <.section_flash flash={@flash} target={@myself} />
 
       <%!-- Offered once the roster is read: the one form that makes a
-            crew member, as the setup's step for the crew shows it. --%>
-      <div :if={@loaded and is_nil(@agents_unread)} class="text-xs text-gray-300">
+            crew member, which the setup's step for the crew shows while
+            the setup is open, and this place while it is closed. --%>
+      <div :if={@loaded and is_nil(@agents_unread) and not @setup_open} class="text-xs text-gray-300">
         <.member_form
           id="aqua-new-member"
           brains={@brains}
@@ -2076,7 +2095,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :model_status, :any, default: nil
   attr :brain_options, :list, default: []
   attr :installing, :any, default: nil
-  attr :setting_up, :any, default: nil
+  attr :setting_up, :list, default: []
   attr :set_up_refused, :map, default: %{}
   attr :athanor, :any, default: nil
   attr :offers, :list, default: []
@@ -2255,11 +2274,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-value-member={if @is_soul, do: @agent["member"], else: @agent["name"]}
           phx-value-panel={@agent["name"]}
           phx-target={@myself}
-          disabled={@setting_up != nil}
+          disabled={@program in @setting_up}
           class="text-blue-400 hover:underline disabled:opacity-50"
           data-test="sign-in"
         >
-          {if @setting_up == @program, do: "Opening its terminal…", else: "Sign in"}
+          {if @program in @setting_up, do: "Opening its terminal…", else: "Sign in"}
         </button>
         <button
           :if={@is_soul}
@@ -2333,7 +2352,25 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <span :if={@standing == :connected} class="text-emerald-400">
           Model connected
         </span>
+        <span :if={@standing == :signed_in} class="text-emerald-400">Signed in</span>
         <span :if={@standing == :installed} class="text-gray-400">Installed</span>
+        <span :if={@standing == :checking} data-test="checking" class="text-gray-400">
+          Checking…
+        </span>
+        <span :if={@standing == :not_checked} data-test="not-checked" class="text-gray-400">
+          Not checked
+        </span>
+        <button
+          :if={@standing == :not_checked}
+          type="button"
+          phx-click="list_again"
+          phx-value-program={program_of(@agent)}
+          phx-target={@myself}
+          data-test="check-again"
+          class="text-blue-400 hover:underline"
+        >
+          Try again
+        </button>
         <%!-- The crew's grant, which a member holds none of its own of
              and which names no brain, is said on Aqua's card once, at
              the top of what Aqua may use. A member's brain's own grant
@@ -2648,12 +2685,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :servers_read, :boolean, default: true
 
   # What Aqua and every crew member may use: the grant any switch moves,
-  # said once, then CYFR's own groups, then the MCP servers'.
+  # said once, then CYFR's own groups, then the MCP servers', then the
+  # canvas settings, which are no tools.
   defp may_use(assigns) do
     {own, servers} = assigns.groups
-
-    # The canvas settings stand among CYFR's own groups in their order.
-    own = Enum.sort_by([%{id: "canvases", title: "Canvases"} | own], &String.downcase(&1.title))
 
     assigns =
       assign(assigns,
@@ -2754,12 +2789,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                   left_out={@left_out}
                   target={@myself}
                 />
-              <% group.id == "canvases" -> %>
-                <.canvas_settings
-                  canvases={@canvases}
-                  asked={@canvases_asked}
-                  target={@myself}
-                />
               <% group.id == "family-browser" and @browser != nil -> %>
                 <.group
                   group={group}
@@ -2791,6 +2820,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </div>
       </div>
     </section>
+    <div class="rounded border border-gray-800">
+      <.canvas_settings canvases={@canvases} asked={@canvases_asked} target={@myself} />
+    </div>
     """
   end
 
@@ -3253,7 +3285,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :myself, :any, default: "#aqua-agents"
 
   # Where an ask stands in an editor: being asked, or why no list came,
-  # with Try again. A list that came says nothing.
+  # with Try again. In the form that makes a crew member, one its driver
+  # read signed out offers its Sign in too; a member's card offers its own
+  # once it greys. A list that came says nothing.
   defp listing_line(%{listing: {:ok, _listed}} = assigns), do: ~H""
 
   defp listing_line(%{listing: :asking} = assigns) do
@@ -3273,9 +3307,24 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp listing_line(assigns) do
     ~H"""
     <p class="flex flex-wrap items-center gap-2 text-[11px]">
-      <span :if={match?({:error, _}, @listing)} data-test="listing-failed" class="text-amber-300">
+      <span
+        :if={match?({kind, _} when kind in [:error, :signed_out], @listing)}
+        data-test="listing-failed"
+        class="text-amber-300"
+      >
         {elem(@listing, 1)}
       </span>
+      <button
+        :if={is_nil(@member) and match?({:signed_out, _}, @listing)}
+        type="button"
+        phx-click="sign_in"
+        phx-value-program={@program}
+        phx-target={@myself}
+        data-test="listing-sign-in"
+        class="text-blue-400 hover:underline"
+      >
+        Sign in
+      </button>
       <button
         type="button"
         phx-click="list_again"

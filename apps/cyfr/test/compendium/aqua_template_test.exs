@@ -184,6 +184,40 @@ defmodule Compendium.AquaTemplateTest do
             ]} = AquaTemplate.status(ctx)
   end
 
+  # Aqua's own file holds the person's settings beside its prompt: the
+  # crew member it runs on and what it may use. Setting them leaves it a
+  # shipped copy, which a reset leaves alone; its prompt's words are what
+  # make it edited.
+  test "Aqua's own file is edited by its prompt's words, never by its settings", %{ctx: ctx} do
+    fill!(ctx)
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, soul} = AquaAgent.get(ctx, "aqua")
+    set = %{soul | member: "scribe", tools: ["files.read"]}
+    :ok = Arca.put(actor, AquaPath.soul_file(), AquaAgent.serialize(set))
+
+    assert {:ok, [%{path: "aqua/aqua.md", state: :bundled} | _]} = AquaTemplate.status(ctx)
+    assert {:ok, %{reverted: []}} = AquaTemplate.reset(ctx)
+    assert {:ok, %{member: "scribe"}} = AquaAgent.get(ctx, "aqua")
+
+    :ok = Arca.put(actor, AquaPath.soul_file(), AquaAgent.serialize(%{set | prompt: "ours"}))
+
+    assert {:ok, [%{path: "aqua/aqua.md", state: :bundled_modified} | _]} =
+             AquaTemplate.status(ctx)
+
+    # Indenting the prompt's first line changes what a turn receives (its
+    # Markdown), so it reads edited, and a reset puts the shipped words back.
+    indented = %{set | prompt: "    " <> soul.prompt}
+    :ok = Arca.put(actor, AquaPath.soul_file(), AquaAgent.serialize(indented))
+
+    assert {:ok, [%{path: "aqua/aqua.md", state: :bundled_modified} | _]} =
+             AquaTemplate.status(ctx)
+
+    assert {:ok, %{reverted: reverted}} = AquaTemplate.reset(ctx)
+    assert "aqua/aqua.md" in reverted
+    assert {:ok, %{prompt: prompt}} = AquaAgent.get(ctx, "aqua")
+    assert prompt == soul.prompt
+  end
+
   test "reset restores edited copies, pulls what ships, and KEEPS athanor-made agents", %{
     ctx: ctx,
     template: template

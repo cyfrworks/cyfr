@@ -2100,7 +2100,7 @@ defmodule Opus.BrainTest do
         "access" => [%{"id" => "default", "name" => "Default mode"}]
       })
 
-      assert Task.await(task, 10_000) == {:ok, @listing}
+      assert Task.await(task, 10_000) == {:ok, Map.put(@listing, :account, nil)}
       assert running_sessions(fake, row) == []
       # What it listed is known, and an answer that names no account says
       # nothing of it.
@@ -2141,10 +2141,12 @@ defmodule Opus.BrainTest do
       # A refusal and a listing that name no account clear nothing.
       assert ask.(refused) == {:error, {:refused, "Sign it in."}}
       assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_out, listing: nil}
-      assert ask.(listed) == {:ok, @listing}
+      assert ask.(listed) == {:ok, Map.put(@listing, :account, nil)}
       assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_out, listing: @listing}
 
-      assert ask.(Map.put(listed, "account", "signed_in")) == {:ok, @listing}
+      assert ask.(Map.put(listed, "account", "signed_in")) ==
+               {:ok, Map.put(@listing, :account, :signed_in)}
+
       assert Brain.known(ctx, row.id, row.epoch) == %{account: :signed_in, listing: @listing}
 
       # It is the athanor's, the row's and that epoch's, and nobody else's.

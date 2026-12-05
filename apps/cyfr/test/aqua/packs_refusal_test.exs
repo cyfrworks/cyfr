@@ -110,8 +110,21 @@ defmodule Aqua.PacksRefusalTest do
         "model" => "opus"
       })
 
+    # The page asks the program once as it loads, and Edit asks again: each
+    # ask meets a refusal of its own, the second armed once the first ended.
+    Scripted.refuse_once(fake, "packs_hold", "unavailable")
     conn = log_in_user(conn, user)
     {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+
+    Prima.Test.Wait.wait_until(
+      fn ->
+        Agent.get(fake.agent, &(&1.refuse == %{})) and
+          match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
+      end,
+      5_000,
+      "the page's load took its refusal and ended its ask"
+    )
+
     Scripted.refuse_once(fake, "packs_hold", "unavailable")
 
     edit = "#aqua-card-claude-code-edit"
