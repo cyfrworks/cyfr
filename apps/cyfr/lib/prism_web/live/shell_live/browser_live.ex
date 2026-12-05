@@ -13,8 +13,9 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   event. It is CYFR's own view, not a frame: no frame credential is
   minted for it, and the window reaches the page only as images drawn
   on a canvas element, so the page in Aqua's browser reads nothing of
-  the thread beside it. Its root says whether it has anything to show
-  (`data-browser-shown`): the window around it stands only while it does.
+  the thread beside it. It tells the shell that renders it whether it has
+  anything to show (`{:browser_shown, thread_id, shown?}`, after the render
+  that changes it): the window around it stands only while it does.
 
   While the person's browser holds a window for this thread it offers to
   show it; nothing streams before they ask. Asking is `browser.watch`
@@ -52,6 +53,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       |> assign(:monitor, nil)
       |> assign(:dropped, 0)
       |> assign(:window?, false)
+      |> assign(:told, nil)
+      |> attach_hook(:shown, :after_render, &tell_shown/1)
 
     if connected?(socket) and is_binary(thread_id) do
       actor = Sanctum.Context.actor(socket.assigns.context)
@@ -60,6 +63,21 @@ defmodule PrismWeb.ShellLive.BrowserLive do
 
     {:ok, read_window(socket), layout: false}
   end
+
+  # The shell is told once per change whether this view has anything to
+  # show, so it draws the window around it only then.
+  defp tell_shown(%{assigns: %{told: told}} = socket) do
+    shown = shown?(socket.assigns)
+
+    if shown != told and is_pid(socket.parent_pid) and connected?(socket) do
+      send(socket.parent_pid, {:browser_shown, socket.assigns.thread_id, shown})
+      assign(socket, :told, shown)
+    else
+      socket
+    end
+  end
+
+  defp shown?(assigns), do: assigns.window? or assigns.stream != nil
 
   # Whether the person's browser holds a window for this thread now.
   defp read_window(%{assigns: %{context: ctx, thread_id: id}} = socket) when is_binary(id),
@@ -255,8 +273,6 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       data-stream={stream_name(@stream)}
       data-watch={watch_id(@watch)}
       data-dropped={@dropped}
-      data-browser-shown={to_string(@window? or @stream != nil)}
-      class={if(@window? or @stream != nil, do: nil, else: "hidden")}
     >
       <div class="mb-2 flex items-center gap-2">
         <span class="flex-1"></span>

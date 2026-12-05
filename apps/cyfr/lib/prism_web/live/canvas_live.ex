@@ -71,9 +71,10 @@ defmodule PrismWeb.CanvasLive do
   chrome's title bar, with minimise as its one control, and a window's
   edges, so the hook moves, resizes and minimises it as it does a window,
   sending the same events naming the frame `browser`. It stands at 62,
-  above the apps' windows and under a full app, and is drawn only while
-  the view has something to show (`data-browser-shown`, read by the
-  stylesheet).
+  above the apps' windows and under a full app. Its title bar, edges and
+  shelf entry are drawn, and it is shown, only while the view has
+  something to show (the assign's `shown`, which the view tells the
+  shell); otherwise the wrapper stays, hidden, holding the view.
 
   The shelf (`#canvas-shelf`, along the bottom, its height
   `--canvas-shelf-height` in `canvas_chrome.css`, drawn with the
@@ -361,15 +362,15 @@ defmodule PrismWeb.CanvasLive do
         data-canvas-frame="browser"
         data-canvas-place="window"
         data-canvas-geometry={geometry_attribute({:window, @browser.placement.geometry})}
-        data-canvas-shown={to_string(not @browser.placement.minimised)}
+        data-canvas-shown={to_string(@browser.shown and not @browser.placement.minimised)}
         inert={@covering != nil}
         class={[
           "canvas-window pointer-events-auto absolute overflow-hidden",
-          @browser.placement.minimised && "hidden"
+          (@browser.placement.minimised or not @browser.shown) && "hidden"
         ]}
         style={browser_box(@browser.placement)}
       >
-        <div class="canvas-titlebar" data-canvas-grip="browser">
+        <div :if={@browser.shown} class="canvas-titlebar" data-canvas-grip="browser">
           <span class="canvas-app-icon" aria-hidden="true">◎</span>
           <span class="canvas-app-name">Aqua's browser</span>
           <div class="canvas-controls" role="toolbar" aria-label="Aqua's browser controls">
@@ -389,7 +390,7 @@ defmodule PrismWeb.CanvasLive do
           {render_slot(@browser_view, @browser.thread)}
         </div>
         <div
-          :for={edge <- edges(:window)}
+          :for={edge <- if(@browser.shown, do: edges(:window), else: [])}
           class="canvas-edge"
           data-canvas-edge={edge}
           aria-hidden="true"
@@ -449,7 +450,7 @@ defmodule PrismWeb.CanvasLive do
               <span class="canvas-shelf-app-name truncate">{app.name}</span>
             </button>
             <button
-              :if={@browser && @browser.placement.minimised}
+              :if={@browser && @browser.shown && @browser.placement.minimised}
               type="button"
               phx-click={JS.push("app_restore", value: %{ref: "browser"})}
               data-canvas-shelf-app="browser"

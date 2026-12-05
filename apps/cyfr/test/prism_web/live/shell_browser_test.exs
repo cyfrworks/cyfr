@@ -146,15 +146,23 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
     test "a thread whose work uses the browser offers its window, and nothing streams before it is asked",
          %{conn: conn, me: me, daily: daily} do
       bare = open!(me, daily, "Nothing browsed")
-      {_view, browser} = browser!(conn, bare)
+      {view, browser} = browser!(conn, bare)
       refute has_element?(browser, "#workspace-browser-watch")
-      assert has_element?(browser, ~s(#workspace-browser[data-browser-shown="false"]))
+      assert has_element?(view, ~s([data-canvas-frame="browser"][data-canvas-shown="false"]))
+      refute has_element?(view, ~s([data-canvas-grip="browser"]))
 
       work = open!(me, daily, "Look it up")
       browse!(me, work)
-      {_view, browser} = browser!(conn, work)
+      {view, browser} = browser!(conn, work)
       assert has_element?(browser, "#workspace-browser-watch", "Show Aqua's browser")
-      assert has_element?(browser, ~s(#workspace-browser[data-browser-shown="true"]))
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-canvas-frame="browser"][data-canvas-shown="true"])) end,
+        2_000,
+        "the window around the browser view drawn"
+      )
+
+      assert has_element?(view, ~s([data-canvas-grip="browser"]))
       refute_received {:driver, :req, _session, %{"op" => "cast"}}
     end
 

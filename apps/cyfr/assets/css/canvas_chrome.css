@@ -207,12 +207,6 @@
 }
 .canvas-shelf-chips { width: 11rem; flex-shrink: 0; }
 
-/* A workspace thread's browser view (`PrismWeb.CanvasLive`): its window,
- * and its entry on the shelf while it is minimised, stand only while the
- * view has something to show. */
-[data-canvas-frame="browser"]:has([data-browser-shown="false"]),
-#canvas:has([data-browser-shown="false"]) [data-canvas-shelf-app="browser"] { display: none; }
-
 /* The shelf's right end, the shell's own and outside the shelf, whose
  * backdrop filter would otherwise be the containing block of the overlays'
  * fixed panels: the gear, the chat with its unread count and Aqua, in that

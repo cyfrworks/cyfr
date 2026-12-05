@@ -526,6 +526,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:room_feed, PrismWeb.RoomFeed.topic(socket.id))
       |> assign(:chat_overlay, nil)
       |> assign(:aqua_panel, nil)
+      |> assign(:browser_shown, %{})
       |> assign(:shown, nil)
       |> assign(:covered, false)
       |> assign(:programs, [])
@@ -2355,7 +2356,11 @@ defmodule PrismWeb.ShellLive do
   defp browser_window(%{frames: frames} = assigns) do
     with subject when subject not in [nil, "daily"] <- Frames.visible_canvas(frames),
          %{arrangement: arrangement, base: %{}} <- Map.get(assigns.arrangements, subject) do
-      %{thread: subject, placement: Prism.Arrangement.browser(arrangement)}
+      %{
+        thread: subject,
+        placement: Prism.Arrangement.browser(arrangement),
+        shown: Map.get(assigns.browser_shown, subject, false)
+      }
     else
       _none -> nil
     end
@@ -3940,6 +3945,12 @@ defmodule PrismWeb.ShellLive do
   @impl true
   def handle_info({:chat_overlay, pid}, socket) when is_pid(pid),
     do: {:noreply, assign(socket, :chat_overlay, pid)}
+
+  # The browser view of a thread says whether it has anything to show:
+  # its window is drawn around it only then.
+  def handle_info({:browser_shown, thread, shown}, socket)
+      when is_binary(thread) and is_boolean(shown),
+      do: {:noreply, update(socket, :browser_shown, &Map.put(&1, thread, shown))}
 
   def handle_info({:aqua_panel, pid}, socket) when is_pid(pid) do
     if subject = socket.assigns.shown, do: send(pid, {:shown, subject})
