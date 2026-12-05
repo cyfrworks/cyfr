@@ -301,7 +301,7 @@ PACKAGE_MATRIX = [
 PACKAGE_STEPS = [
     ("actions/checkout", {"fetch-depth": 0, "persist-credentials": False}),
     ("actions/setup-go", {"go-version-file": "apps/codex/go.mod", "cache": False}),
-    ("actions/setup-node", {"node-version": 24, "package-manager-cache": False}),
+    ("actions/setup-node", {"node-version": 26, "package-manager-cache": False}),
     ("run", 'mkdir -p "$RUNNER_TEMP/cyfr"'),
     ("goreleaser/goreleaser-action", None),
     ("run", """set -euo pipefail
@@ -1087,7 +1087,7 @@ MAC_BUILD_ARGS = (
 MAC_STEPS = [
     {"uses": "actions/checkout", "with": {"fetch-depth": 0, "persist-credentials": False}},
     {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
-    {"uses": "actions/setup-node", "with": {"node-version": 24, "package-manager-cache": False}},
+    {"uses": "actions/setup-node", "with": {"node-version": 26, "package-manager-cache": False}},
     {"run": 'mkdir -p "$RUNNER_TEMP/cyfr"'},
     {"uses": "goreleaser/goreleaser-action", "with": None},
     {"working-directory": "apps/codex/desktop", "run": "npm ci --ignore-scripts --no-audit --no-fund"},
@@ -1222,7 +1222,7 @@ WINDOWS = {
 WINDOWS_STEPS = [
     {"run": "git config --global core.autocrlf false"},
     {"uses": "actions/checkout", "with": {"persist-credentials": False}},
-    {"uses": "actions/setup-node", "with": {"node-version": 24, "package-manager-cache": False}},
+    {"uses": "actions/setup-node", "with": {"node-version": 26, "package-manager-cache": False}},
     {"uses": "actions/download-artifact", "with": {"name": "cyfr-windows-${{ matrix.arch }}", "path": "${{ runner.temp }}/cyfr"}},
     {"run": """set -euo pipefail
 cd apps/codex/desktop

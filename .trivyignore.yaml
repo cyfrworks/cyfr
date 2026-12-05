@@ -15,7 +15,7 @@
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
 # Nineteen live in npm's bundled tar, pinned by npm's lockfile. The
-# image's npm is the one Node 24.23.0, the newest Node 24 LTS, bundles:
+# image's npm is the one Node 26.14.0, the newest Node LTS, bundles:
 # 11.21.3, measured (2026-12-02) carrying tar 7.5.22. npm 12.2.3, the
 # newest release, was measured the same day carrying tar 7.5.22, and no
 # npm release bundles tar 7.5.24 or tar 8.

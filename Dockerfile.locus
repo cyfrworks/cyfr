@@ -297,11 +297,11 @@ RUN ARCH=$(dpkg --print-architecture) \
 # servers the backends role runs (`npx -y <package>`). Direct binary
 # install, checksum-pinned against nodejs.org's SHASUMS256.txt for this
 # version.
-ARG NODE_VERSION=24.23.0
+ARG NODE_VERSION=26.14.0
 RUN ARCH=$(dpkg --print-architecture) \
     && case "$ARCH" in \
-         amd64) NODE_ARCH=x64; NODE_SHA=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369 ;; \
-         arm64) NODE_ARCH=arm64; NODE_SHA=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b ;; \
+         amd64) NODE_ARCH=x64; NODE_SHA=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1 ;; \
+         arm64) NODE_ARCH=arm64; NODE_SHA=99064162db575e6a4cf77a6c34ea278b41d535808078766ec6ebd833915e872b ;; \
          *) echo "Unsupported architecture: $ARCH" && exit 1 ;; \
        esac \
     && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
