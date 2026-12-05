@@ -2249,7 +2249,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     |> squish()
   end
 
-  @control %{"label" => "Go", "operation" => "feed.press"}
+  @control %{"label" => "Go", "operation" => "feed.press", "fixed_args" => false}
   @opens_file "It can open a file of this thread when you tap, in CYFR's own view or as a download."
   @unseen "While it is on screen it can do so without a tap of yours. What it sends is the " <>
             "canvas's own and is not shown to you first, and Aqua is sent a message from the " <>
@@ -2315,6 +2315,30 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     assert text =~
              "The words on its buttons are the canvas's own. A tap on one runs one of the " <>
                "operations listed, some of them only once you approve."
+  end
+
+  test "a control with arguments of its own is said to run with arguments the sheet does not " <>
+         "show, beside it alone" do
+    ref = "t:alice.sheet-args"
+    fixed = %{"label" => "Pause", "operation" => "schedule.pause", "fixed_args" => true}
+    rows = declared_rows(ref, controls: [@control, fixed])
+
+    html =
+      sheet(
+        %{source_ref: ref, candidates: [], needs: [], dependency_needs: [], rows: rows},
+        preview: keyed_preview(rows)
+      )
+      |> LazyHTML.from_fragment()
+
+    beside = fn label ->
+      html
+      |> LazyHTML.query(~s([data-control="#{label}"] [data-test="control-fixed-args"]))
+      |> LazyHTML.text()
+      |> squish()
+    end
+
+    assert beside.("Pause") == "That control runs with arguments this sheet does not show."
+    assert beside.("Go") == ""
   end
 
   test "the grant of a tincture that is no canvas draws none of a canvas's sentences" do

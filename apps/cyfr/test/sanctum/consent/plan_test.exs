@@ -2856,21 +2856,23 @@ defmodule Sanctum.Consent.PlanTest do
              ]
 
       # The controls in the order of their ids, each its label, its
-      # operation and its pick's stream and field: never its id, its args
-      # or the argument the pick fills, and nothing of the prefs.
+      # operation, whether it declares args, and its pick's stream and
+      # field: never its id, its args or the argument the pick fills, and
+      # nothing of the prefs.
       assert grouped[{:controls, ref}] == [
                %{
                  "controls" => [
                    %{
                      "label" => "Connect",
                      "operation" => "feed.press",
+                     "fixed_args" => true,
                      "pick" => %{
                        "stream" => "feed.results",
                        "subject" => "vpn",
                        "field" => "/result/actions"
                      }
                    },
-                   %{"label" => "Pause", "operation" => "schedule.pause"}
+                   %{"label" => "Pause", "operation" => "schedule.pause", "fixed_args" => true}
                  ]
                }
              ]
@@ -2882,9 +2884,8 @@ defmodule Sanctum.Consent.PlanTest do
     end
 
     # The SHA-256 of the canonical rows of a canvas reading runs.changes
-    # with one control and no act, as the builder made them before a
-    # canvas could declare acts.
-    @no_acts_rows "90756a16f5a89c8d38e24059008c673e22e5cbc0d776e8f2cbaa894dde27ee5d"
+    # with one control of no arguments and no act.
+    @no_acts_rows "b6d5ed0c28dde65a397e9acbe287c2bc7ab283a64ff46c35863699766bbfc004"
 
     test "a canvas's acts on a card are one row, exactly the acts it declares, sorted; one that " <>
            "declares none has the rows it had",
@@ -2916,9 +2917,9 @@ defmodule Sanctum.Consent.PlanTest do
              ]
 
       # A canvas that declares no act, by no key or by an empty list, has
-      # the rows it had before a canvas could declare any: their canonical
-      # bytes are the ones the builder made then, pinned by their digest.
-      # Beside the declared act's row, the acting canvas's rows are those.
+      # no act's row and nothing else of an act: its canonical bytes are
+      # pinned by their digest. Beside the declared act's row, the acting
+      # canvas's rows are those.
       node = fn rows -> Enum.map(rows, &Map.put(&1, "node", "t:local.plan-silent")) end
 
       digest = fn rows ->

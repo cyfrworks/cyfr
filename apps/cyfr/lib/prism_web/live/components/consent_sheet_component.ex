@@ -2401,7 +2401,8 @@ defmodule PrismWeb.ConsentSheetComponent do
   end
 
   # A desktop's controls, each its label, the operation the shell runs on
-  # the person's tap, and where its one choice is picked from.
+  # the person's tap, where its one choice is picked from, and, for one
+  # that declares arguments of its own, that they are not shown.
   defp row(%{row: %{"kind" => "controls"}} = assigns) do
     ~H"""
     <div class="consent-sheet__row" data-row="controls" data-node={@row["node"]}>
@@ -2412,6 +2413,9 @@ defmodule PrismWeb.ConsentSheetComponent do
           choosing from <span class="font-mono">{control["pick"]["stream"]}</span>
           <span :if={control["pick"]["subject"]}>for {control["pick"]["subject"]}</span>
           at <span class="font-mono">{control["pick"]["field"]}</span>
+        </span>
+        <span :if={control["fixed_args"]} data-test="control-fixed-args">
+          That control runs with arguments this sheet does not show.
         </span>
       </div>
       <p class="consent-sheet__warning" role="note" data-test="controls-words">

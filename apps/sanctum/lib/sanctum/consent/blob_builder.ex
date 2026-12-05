@@ -1226,13 +1226,15 @@ defmodule Sanctum.Consent.BlobBuilder do
   end
 
   # A desktop's controls, in the order of their ids, each as the person
-  # reads it: its label, the operation it runs and the pick's stream and
+  # reads it: its label, the operation it runs, whether it declares fixed
+  # arguments, never the arguments themselves, and the pick's stream and
   # field; none for a desktop that offers none, or an app.
   defp controls_rows(node_key, %{"controls" => [_ | _] = controls}) do
     shown =
       Enum.map(controls, fn control ->
         control
         |> Map.take(~w(label operation))
+        |> Map.put("fixed_args", map_size(control["args"]) > 0)
         |> put_pick(control["pick"])
       end)
 
