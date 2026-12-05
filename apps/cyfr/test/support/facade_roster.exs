@@ -12,13 +12,15 @@
   "Arca" => [
     "Arca.CanvasPrefs",
     "Arca.CanvasVersions",
+    "Arca.Cards",
     "Arca.FencedPublication",
     "Arca.FencedPublication.Change",
     "Arca.FileOffers",
     "Arca.Files",
     "Arca.Layouts",
     "Arca.PlatformSettings",
-    "Arca.Retention"
+    "Arca.Retention",
+    "Arca.ThreadArrangements"
   ],
   "Sanctum" => [
     "Sanctum.Annotations",

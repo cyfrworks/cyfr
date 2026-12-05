@@ -39,9 +39,17 @@ defmodule Aqua.Reader do
   that a tool's answer or a page holds) draws no frame at all. A changed
   server secret changes every mark.
 
-  A job's scrolls are kept as they were read in the row that hands it, a
-  request's or an opening's `scrolls`, and read after the job's words,
-  each in its frame. A call's result row keeps its answer as it came and,
+  A job's card and scrolls are kept as they were read in the row that
+  hands it, a request's or an opening's `card_as_read` and `scrolls`, and
+  read after the job's words (`carried/2`): the card's key, title and
+  text, then each scroll in its frame. So a member works on the words it
+  was handed, whatever the card says later.
+
+  A person's act on a card, their post, reads as the act in the one
+  wording of an act (`act/1`), which a canvas's message is rendered
+  with too: the card's key and title as the act's row kept them, then
+  what was done. A card's own rows read as none: a model learns of cards
+  from its own calls and from posts. A call's result row keeps its answer as it came and,
   for a scroll or an outside answer, the frame it reads in
   (`payload["frame"]`, `result/2`), so a shortened result keeps both of
   its frame's lines.
@@ -354,16 +362,88 @@ defmodule Aqua.Reader do
 
   defp words(%{}, _reading), do: :none
 
-  # The scrolls a job carries, kept in the row that hands it: an opening,
-  # a request, and the request's copy delivered into its member's thread.
+  # What a job carries, kept in the row that hands it: an opening, a
+  # request, and the request's copy delivered into its member's thread.
   # Its asker never reads its own request (`words/2` answers none).
-  defp attached(row, frames), do: scrolls(List.wrap(Tape.payload(row)["scrolls"]), frames)
+  defp attached(row, frames), do: carried(Tape.payload(row), frames)
+
+  @doc """
+  What a job carries after its own words, as the row that hands it keeps
+  it in its payload: the card it is on as it read when the job was
+  handed (`"card_as_read"`, its `"key"`, `"title"` and `"text"`), then
+  its scrolls (`scrolls/2`), each after a blank line. What a job's bound
+  is measured on (`Aqua.Crew.within_bound/4`).
+  """
+  @spec carried(map() | nil, String.t() | nil) :: String.t()
+  def carried(payload, frames) do
+    payload = payload || %{}
+    job_card(payload["card_as_read"]) <> scrolls(List.wrap(payload["scrolls"]), frames)
+  end
+
+  # Only a job's row keeps its card's text; a person's act keeps the key
+  # and the title its act is read with.
+  defp job_card(%{"key" => key, "title" => title, "text" => text}) do
+    "\n\n[The card this job is on: #{key} «#{title}»]" <>
+      if(is_binary(text) and text != "", do: "\n" <> text, else: "")
+  end
+
+  defp job_card(_none), do: ""
+
+  @doc """
+  One act on a card in the one wording Aqua reads it in, a person's post
+  on a card and each line of a canvas's message alike: the card's key
+  and title, then what was done. An answer says the choices picked, in
+  the card's words as it read them, and the words written; a dismissal
+  that it was dismissed; a change each field it set and what that field
+  now holds, a `params` as its value written as JSON, or that it was
+  cleared. `told`: `"key"`, `"title"`, `"act"` and that act's own,
+  `"labels"` and `"words"` for an answer, `"set"` for a change.
+  """
+  @spec act(map()) :: String.t()
+  def act(%{"key" => key, "title" => title, "act" => act} = told),
+    do: "Card #{key} «#{title}»: " <> done(act, told)
+
+  defp done("answer", told) do
+    picked =
+      case List.wrap(told["labels"]) do
+        [] -> []
+        labels -> ["chose " <> Enum.map_join(labels, ", ", &"«#{&1}»")]
+      end
+
+    wrote =
+      case told["words"] do
+        words when is_binary(words) and words != "" -> ["wrote «#{words}»"]
+        _none -> []
+      end
+
+    case picked ++ wrote do
+      [] -> "answered"
+      said -> Enum.join(said, " and ")
+    end
+  end
+
+  defp done("dismiss", _told), do: "dismissed it"
+
+  defp done("change", told) do
+    set = told["set"] || %{}
+
+    changed =
+      for field <- ~w(title text params), Map.has_key?(set, field) do
+        case {field, set[field]} do
+          {"params", nil} -> "cleared its params"
+          {"params", params} -> "set its params to #{Jason.encode!(params)}"
+          {field, value} -> "set its #{field} to «#{value}»"
+        end
+      end
+
+    "changed it: " <> Enum.join(changed, "; ")
+  end
 
   @doc """
   A job's scrolls, each `%{"name", "body", "files"}` as the row that hands
   it keeps them, as `frames` reads them after the job's words: each after
-  a blank line, in its frame (`scroll/2`). What a job's bound is measured
-  on (`Aqua.Crew.scrolls/3`).
+  a blank line, in its frame (`scroll/2`), after its card's words
+  (`carried/2`).
   """
   @spec scrolls([map()], String.t() | nil) :: String.t()
   def scrolls(scrolls, frames) when is_list(scrolls) do
@@ -396,16 +476,37 @@ defmodule Aqua.Reader do
   defp untaken?(_row, _reading), do: false
 
   # A schedule's line, which its fire wrote for the person, names the
-  # schedule (`Aqua.ScheduleTurns`); any other line of the server's is its
-  # own (`Aqua.Nudge`).
+  # schedule (`Aqua.ScheduleTurns`); a canvas's message names the canvas
+  # (`Aqua.Crew`); any other line of the server's is its own
+  # (`Aqua.Nudge`).
   defp server_text(row) do
-    case Tape.payload(row)["schedule"] do
-      %{"id" => id, "name" => name} when is_binary(id) and is_binary(name) ->
+    case Tape.payload(row) do
+      %{"schedule" => %{"id" => id, "name" => name}} when is_binary(id) and is_binary(name) ->
         "[The schedule \"#{name}\" (#{id}) fired with its line]\n#{row.content}"
+
+      %{"card_send" => %{"acts" => [_ | _] = acts}} ->
+        canvas_sent(acts)
 
       _own ->
         "[A line from the server, not the person]\n" <> (row.content || "")
     end
+  end
+
+  @doc """
+  A canvas's message as Aqua reads it and as its row's text holds it:
+  an opening line that names each canvas that sent and says the person
+  did not type it, then one line an act in the order sent, in the one
+  wording of an act (`act/1`). `acts`: the message's
+  `payload["card_send"]["acts"]`, each with `"canvas"`, the pinned
+  reference of the canvas that sent it.
+  """
+  @spec canvas_sent([map()]) :: String.t()
+  def canvas_sent([_ | _] = acts) do
+    canvases = acts |> Enum.map(& &1["canvas"]) |> Enum.uniq()
+    which = if match?([_], canvases), do: "canvas", else: "canvases"
+
+    "[What the #{which} #{Enum.join(canvases, ", ")} sent from the person's screen; " <>
+      "the person did not type this]\n" <> Enum.map_join(acts, "\n", &act/1)
   end
 
   # A workspace thread's opening: the ask, attributed to the person who
@@ -496,18 +597,39 @@ defmodule Aqua.Reader do
   end
 
   defp person_text(row, reading) do
-    case Aqua.Choices.pressed(row) do
-      %{} = pressed -> pressed_text(pressed, row, reading)
-      nil when reading.named? == true -> "#{reading.display.(row.author)}: #{row.content}"
-      nil -> row.content || ""
+    cond do
+      acted = card_act(row) -> acted_text(acted, row, reading)
+      pressed = Aqua.Choices.pressed(row) -> pressed_text(pressed, row, reading)
+      reading.named? == true -> "#{reading.display.(row.author)}: #{row.content}"
+      true -> row.content || ""
     end
   end
 
   defp spoken(row, reading) do
-    case Aqua.Choices.pressed(row) do
-      %{} = pressed -> pressed_text(pressed, row, reading)
-      nil -> row.content || ""
+    cond do
+      acted = card_act(row) -> acted_text(acted, row, reading)
+      pressed = Aqua.Choices.pressed(row) -> pressed_text(pressed, row, reading)
+      true -> row.content || ""
     end
+  end
+
+  # A person's act on a card (`Aqua.Providers.Card`): the act as the store
+  # judged it, with the card as it was read before the act.
+  defp card_act(row) do
+    case Tape.payload(row) do
+      %{"card" => %{"act" => _} = act, "card_as_read" => %{"key" => _, "title" => _} = card} ->
+        Map.merge(act, Map.take(card, ["key", "title"]))
+
+      _no_act ->
+        nil
+    end
+  end
+
+  defp acted_text(acted, row, reading) do
+    who = if reading.named? == true, do: reading.display.(row.author), else: "The person"
+    whose = if Prima.AgentRef.soul?(reading.me), do: "your", else: "Aqua's"
+
+    "[#{who} acted on #{whose} card] " <> act(acted)
   end
 
   # A press of a choice on Aqua's own question (`Aqua.Choices.press/2`),

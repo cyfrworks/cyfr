@@ -9,9 +9,8 @@ defmodule Compendium.Tincture.Rules do
   attributes, the entry page's Content Security Policy and the origins it
   admits, the templates a tincture starts from, the lockfile a build
   tincture ships, and the grammar of its frame, streams and system
-  actions. A desktop, what the
-  code calls a canvas (a declaration with the `tincture.desktop` block,
-  `Prima.Manifest.Tincture.canvas?/1`), is held tighter: it is its
+  actions. A canvas (a declaration with the `tincture.canvas` block,
+  `Prima.Manifest.Tincture.canvas?/1`) is held tighter: it is its
   version's own page on the vanilla or the react template, its
   declaration reaches nothing of its own, it reads only canvas-readable
   streams, which no other declaration names (`check_streams/2`), its
@@ -154,6 +153,12 @@ defmodule Compendium.Tincture.Rules do
 
   # The consent walk's own tool, whose operations a grant's prompt takes.
   @consent_tool "profile."
+
+  # The one operation on a card a frame reaches, and only through
+  # `cyfr.card`, which the shell checks against the canvas's declared
+  # acts and the stream of its thread's cards before it runs: no control
+  # runs it and no request asks for it, so no prompt is drawn for it.
+  @card_act "card.act"
 
   # The person's own acts: each tool only an agent asks for, which binds
   # or ends a feed, schedules or rearranges the screen, and, beside them,
@@ -480,9 +485,9 @@ defmodule Compendium.Tincture.Rules do
   def lockfile_required?(_manifest), do: false
 
   @doc """
-  The manifest's frame, streams, system actions and desktop block, held
+  The manifest's frame, streams, system actions and canvas block, held
   to their shapes (`Prima.Manifest.Tincture`, which also holds
-  `frame.size` and the desktop block to their bounds) and to these rules:
+  `frame.size` and the canvas block to their bounds) and to these rules:
   every capability is one of `frame_capabilities/0`. No tincture declares
   `feed.bind`, `feed.remove` or `feed.press` among its system actions:
   those are the person's alone. Nor does any declare `layout.edit`: the
@@ -491,7 +496,7 @@ defmodule Compendium.Tincture.Rules do
   Each tool only an agent asks for (`Prima.Manifest.Caps.agent_only_tools/0`)
   is refused here by its exact name.
 
-  A desktop (a declaration with the `tincture.desktop` block) is its
+  A canvas (a declaration with the `tincture.canvas` block) is its
   version's own page, written on the vanilla or the react template
   (`templates/0`): `tincture.entry` `index.html` with no
   `tincture.build`, or `dist/index.html` with `tincture.build.tool`
@@ -500,8 +505,9 @@ defmodule Compendium.Tincture.Rules do
   `tincture.connect` origin, no `caps.egress`, no dependency on an entry,
   static or dynamic, no frame capability, no background and no system
   action; it fills the screen, so it declares no size; and it is never
-  opened with a subject, so it declares no `tincture.subjects`. Each
-  refusal says which.
+  opened with a subject, so it declares no `tincture.subjects`. One that
+  declares `acts` names `#{Tincture.cards_stream()}` in its `data`. Each refusal
+  says which.
 
   A manifest that declares none of the blocks answers the empty
   declaration. Which streams exist, and that only a desktop names one that
@@ -570,12 +576,13 @@ defmodule Compendium.Tincture.Rules do
   Whether every stream the declaration opens is one a provider declares
   (`streams`, every provider's `Prima.Provider.streams/1`), with a subject
   that stream takes: none for a stream without a subject grammar or one
-  bound to its holder (`bind: :holder`), whose subject the gate supplies;
+  bound to its holder or to the frame's thread (`bind: :holder` or
+  `:thread`), whose subject the gate supplies;
   `"*"` or a literal its grammar admits for any other.
 
-  A stream whose entry carries a `shape` is what a desktop reads
-  (`check_desktop/2`), and a desktop alone declares one: a declaration
-  without the desktop block naming such a stream is refused, whatever its
+  A stream whose entry carries a `shape` is what a canvas reads
+  (`check_desktop/2`), and a canvas alone declares one: a declaration
+  without the canvas block naming such a stream is refused, whatever its
   subject. A desktop's streams are its `data` and `feeds`
   (`Prima.Manifest.Tincture`).
   """
@@ -596,7 +603,7 @@ defmodule Compendium.Tincture.Rules do
           {:halt,
            refuse(
              "tincture.streams names #{name}, which declares a shape: " <>
-               "a stream that declares a shape is read by a desktop alone, in tincture.desktop.data"
+               "a stream that declares a shape is read by a canvas alone, in tincture.canvas.data"
            )}
 
         {:ok, stream} ->
@@ -608,7 +615,10 @@ defmodule Compendium.Tincture.Rules do
     end)
   end
 
-  defp subject_taken?(%Prima.Provider.Stream{bind: :holder}, subject), do: is_nil(subject)
+  defp subject_taken?(%Prima.Provider.Stream{bind: bind}, subject)
+       when bind in [:holder, :thread],
+       do: is_nil(subject)
+
   defp subject_taken?(%Prima.Provider.Stream{subject: nil}, subject), do: is_nil(subject)
   defp subject_taken?(%Prima.Provider.Stream{}, nil), do: false
 
@@ -627,27 +637,27 @@ defmodule Compendium.Tincture.Rules do
   end
 
   defp data_stream({:error, :undeclared_stream}, name),
-    do: refuse("tincture.desktop.data names #{name}, which no provider declares")
+    do: refuse("tincture.canvas.data names #{name}, which no provider declares")
 
   defp data_stream({:ok, %Prima.Provider.Stream{shape: nil}}, name),
     do:
       refuse(
-        "tincture.desktop.data names #{name}, which a desktop cannot read: " <>
+        "tincture.canvas.data names #{name}, which a canvas cannot read: " <>
           "the stream declares no shape"
       )
 
   defp data_stream({:ok, %Prima.Provider.Stream{filter: filter}}, name) when not is_nil(filter),
     do:
       refuse(
-        "tincture.desktop.data names #{name}, which is read by name: " <>
-          "a desktop names each feed in tincture.desktop.feeds"
+        "tincture.canvas.data names #{name}, which is read by name: " <>
+          "a canvas names each feed in tincture.canvas.feeds"
       )
 
   defp data_stream({:ok, %Prima.Provider.Stream{} = stream}, name) do
     if subject_taken?(stream, nil),
       do: :ok,
       else:
-        refuse("tincture.desktop.data names #{name}, whose subject a desktop would have to name")
+        refuse("tincture.canvas.data names #{name}, whose subject a canvas would have to name")
   end
 
   defp feed_stream(_found, []), do: :ok
@@ -656,15 +666,15 @@ defmodule Compendium.Tincture.Rules do
        when not is_nil(shape) and not is_nil(filter) do
     case Enum.find(feeds, &(not Prima.Provider.Stream.admits?(stream, &1))) do
       nil -> :ok
-      feed -> refuse("tincture.desktop.feeds names #{feed}, which is no feed's name")
+      feed -> refuse("tincture.canvas.feeds names #{feed}, which is no feed's name")
     end
   end
 
   defp feed_stream(_unread, _feeds),
     do:
       refuse(
-        "tincture.desktop.feeds names feeds, and no provider declares #{Tincture.feed_results()} " <>
-          "for a desktop to read them"
+        "tincture.canvas.feeds names feeds, and no provider declares #{Tincture.feed_results()} " <>
+          "for a canvas to read them"
       )
 
   @doc """
@@ -682,7 +692,7 @@ defmodule Compendium.Tincture.Rules do
   choices are the strings the stream publishes there across its current
   state, which the shell reads again at each press
   (`Compendium.Desktop.control/4`). And an `arg` the operation takes. A
-  declaration without the desktop block holds nothing here. Publish runs
+  declaration without the canvas block holds nothing here. Publish runs
   it beside `check_streams/2`.
   """
   @spec check_desktop(Tincture.t(), [Prima.Provider.Stream.t()]) :: :ok | {:error, refusal()}
@@ -694,7 +704,7 @@ defmodule Compendium.Tincture.Rules do
   def check_desktop(%Tincture{}, streams) when is_list(streams), do: :ok
 
   defp control(%Tincture.Control{id: id, operation: operation, pick: pick}, desktop, streams) do
-    where = "tincture.desktop.controls #{id}"
+    where = "tincture.canvas.controls #{id}"
 
     with {:ok, declared, _runs} <- control_operation(catalogued(operation), operation, where) do
       pick(pick, declared, desktop, streams, where)
@@ -715,7 +725,8 @@ defmodule Compendium.Tincture.Rules do
   (`consent: :staging`, or the `profile` tool's; a desktop asks for a
   grant itself), an
   administrator's (`scope: :platform` or the `admin` permission), one
-  reachable only inside a run, and every `read`.
+  reachable only inside a run, every `read`, and `#{@card_act}`, which a
+  canvas sends with `cyfr.card` alone.
   """
   @spec control_runs(String.t()) :: {:ok, :direct | :asks} | {:error, refusal()}
   def control_runs(operation) when is_binary(operation) do
@@ -724,6 +735,9 @@ defmodule Compendium.Tincture.Rules do
       {:ok, runs}
     end
   end
+
+  defp control_operation(_declared, @card_act, where),
+    do: refuse("#{where} runs #{@card_act}, #{card_act_sentence()}")
 
   defp control_operation(nil, operation, where),
     do: refuse("#{where} runs #{operation}, which no provider declares")
@@ -748,7 +762,8 @@ defmodule Compendium.Tincture.Rules do
   only an agent asks for (`#{Enum.join(@persons_controls, "`, `")}`) or
   an operation that asks for the person's own confirmation, which is
   neither a read, a step of a grant's consent walk, an administrator's
-  nor reachable only inside a run. Refused, naming which, otherwise. A
+  nor reachable only inside a run. Refused, naming which, otherwise, and
+  `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`. A
   grant is asked for as `grant`, never by an operation of its walk.
   """
   @spec request_operation(String.t()) :: :ok | {:error, refusal()}
@@ -756,6 +771,9 @@ defmodule Compendium.Tincture.Rules do
     where = "a request for #{operation}"
 
     case catalogued(operation) do
+      _any when operation == @card_act ->
+        refuse("#{where}, #{card_act_sentence()}")
+
       nil ->
         refuse("#{where} names an operation no provider declares")
 
@@ -783,7 +801,7 @@ defmodule Compendium.Tincture.Rules do
     cond do
       declared.consent == :staging or String.starts_with?(operation, @consent_tool) ->
         refuse(
-          "#{where}, a step of a grant's consent walk: a desktop asks for a grant itself, " <>
+          "#{where}, a step of a grant's consent walk: a canvas asks for a grant itself, " <>
             "and the person grants in CYFR's grant prompt"
         )
 
@@ -804,6 +822,9 @@ defmodule Compendium.Tincture.Rules do
         :ok
     end
   end
+
+  defp card_act_sentence,
+    do: "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
 
   defp persons?(operation, declared),
     do: operation in @persons_controls or declared.consent == :interactive
@@ -849,8 +870,8 @@ defmodule Compendium.Tincture.Rules do
   defp picked_refuse(where, stream),
     do:
       refuse(
-        "#{where} reads #{stream}, which the desktop does not: a pick reads a stream in " <>
-          "tincture.desktop.data, or #{Tincture.feed_results()} with a feed in tincture.desktop.feeds"
+        "#{where} reads #{stream}, which the canvas does not: a pick reads a stream in " <>
+          "tincture.canvas.data, or #{Tincture.feed_results()} with a feed in tincture.canvas.feeds"
       )
 
   defp pointer({:ok, segments}, _where), do: {:ok, segments}
@@ -916,8 +937,8 @@ defmodule Compendium.Tincture.Rules do
   defp article(_type), do: "a"
 
   @doc """
-  Whether a desktop's chrome declaration holds: for a declaration whose
-  desktop block names `chrome`, the file is among the version's files
+  Whether a canvas's chrome declaration holds: for a declaration whose
+  canvas block names `chrome`, the file is among the version's files
   (`read`, from a relative path to `{:ok, bytes}` or `:error`), it reads
   as the chrome grammar (`Prima.Manifest.Chrome.parse/2`), and each file
   it names is in the version, at most its byte cap: a texture a PNG whose
@@ -925,15 +946,15 @@ defmodule Compendium.Tincture.Rules do
   element's `width` and `height` say so, and a font a WOFF2 (its
   signature `wOF2`). Whether a font may be shipped is its author's to
   know: no licence file is asked for. Answers the accepted tokens, nil
-  for a desktop that names no chrome or a declaration that is no
-  desktop. A refusal names the chrome file and its line, and nothing is
+  for a canvas that names no chrome or a declaration that is no
+  canvas. A refusal names the chrome file and its line, and nothing is
   applied.
   """
   @spec check_chrome(Tincture.t(), (String.t() -> {:ok, binary()} | :error)) ::
           {:ok, Prima.Manifest.Chrome.tokens() | nil} | {:error, refusal()}
   def check_chrome(%Tincture{desktop: %Tincture.Desktop{chrome: path}}, read)
       when is_binary(path) and is_function(read, 1) do
-    where = "tincture.desktop.chrome #{path}"
+    where = "tincture.canvas.chrome #{path}"
 
     with {:ok, css} <- read_file(read, path, where),
          {:ok, tokens} <- parsed(Prima.Manifest.Chrome.parse(css, path), where),
@@ -1071,8 +1092,8 @@ defmodule Compendium.Tincture.Rules do
   end
 
   @doc """
-  Whether a desktop version's files hold its page: for a manifest with
-  the desktop block, its `tincture.entry` is among `paths`, the
+  Whether a canvas version's files hold its page: for a manifest with
+  the canvas block, its `tincture.entry` is among `paths`, the
   version's relative file paths, as publish holds every tincture's entry
   (`Compendium.TinctureValidator`), so a react canvas's `dist/index.html`
   is there once its build is and not before. Of a canvas's `.html` files
@@ -1084,7 +1105,7 @@ defmodule Compendium.Tincture.Rules do
   """
   @spec check_canvas_files(term(), [String.t()]) :: :ok | {:error, refusal()}
   def check_canvas_files(
-        %{"tincture" => %{"desktop" => %{}} = tincture},
+        %{"tincture" => %{"canvas" => %{}} = tincture},
         paths
       )
       when is_list(paths) do
@@ -1095,7 +1116,7 @@ defmodule Compendium.Tincture.Rules do
           else: desktop_refuse("its page #{entry} is not among the version's files")
 
       _none ->
-        desktop_refuse("a desktop names its page as tincture.entry")
+        desktop_refuse("a canvas names its page as tincture.entry")
     end
   end
 
@@ -1122,34 +1143,40 @@ defmodule Compendium.Tincture.Rules do
     cond do
       not canvas_template?(Map.get(tincture, "entry"), Map.get(tincture, "build")) ->
         desktop_refuse(
-          "a desktop declares " <>
+          "a canvas declares " <>
             Enum.map_join(@canvas_templates, ", or ", &canvas_template_sentence/1)
         )
 
       present?(Map.get(tincture, "connect")) ->
-        desktop_refuse("a desktop declares no tincture.connect origin")
+        desktop_refuse("a canvas declares no tincture.connect origin")
 
       Map.has_key?(section(manifest, "caps"), "egress") ->
-        desktop_refuse("a desktop declares no caps.egress")
+        desktop_refuse("a canvas declares no caps.egress")
 
       present?(Map.get(dependencies, "static")) or
           not is_nil(Map.get(dependencies, "dynamic")) ->
-        desktop_refuse("a desktop declares no dependency on an entry, static or dynamic")
+        desktop_refuse("a canvas declares no dependency on an entry, static or dynamic")
 
       declaration.frame.capabilities != [] ->
-        desktop_refuse("a desktop declares no frame capability")
+        desktop_refuse("a canvas declares no frame capability")
 
       declaration.frame.background ->
-        desktop_refuse("a desktop declares no background: hidden, it reads and acts on nothing")
+        desktop_refuse("a canvas declares no background: hidden, it reads and acts on nothing")
 
       declaration.actions != [] ->
-        desktop_refuse("a desktop declares no system action")
+        desktop_refuse("a canvas declares no system action")
 
       not is_nil(declaration.frame.size) ->
-        desktop_refuse("a desktop declares no size: it fills the screen")
+        desktop_refuse("a canvas declares no size: it fills the screen")
 
       declaration.subjects != [] ->
-        desktop_refuse("a desktop declares no tincture.subjects: it is never opened with one")
+        desktop_refuse("a canvas declares no tincture.subjects: it is never opened with one")
+
+      declaration.desktop.acts != [] and Tincture.cards_stream() not in declaration.desktop.data ->
+        desktop_refuse(
+          "a canvas that declares acts names #{Tincture.cards_stream()} in tincture.canvas.data: " <>
+            "it acts on the cards that stream hands it"
+        )
 
       true ->
         :ok
@@ -1181,7 +1208,7 @@ defmodule Compendium.Tincture.Rules do
 
   defp section(_manifest, _key), do: %{}
 
-  defp desktop_refuse(sentence), do: refuse("tincture.desktop: " <> sentence)
+  defp desktop_refuse(sentence), do: refuse("tincture.canvas: " <> sentence)
 
   defp present?(value) when value in [nil, false, [], ""], do: false
   defp present?(_value), do: true

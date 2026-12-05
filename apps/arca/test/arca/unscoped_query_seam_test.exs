@@ -54,11 +54,15 @@ defmodule Arca.UnscopedQuerySeamTest do
               transaction update update! update_all)
   @not_queries %{
     "__adapter__" => "the adapter module",
+    "after_commit" =>
+      "keeps a function to run after the outermost transaction commits, issuing nothing itself",
     "busy_timeout_ms" => "a configuration read",
     "checked_out?" => "whether this process holds a connection",
     "checkout" => "holds one connection for a function, whose own queries the scan reads",
     "child_spec" => "the supervisor's start specification",
     "committed" => "unwraps a result inside a transaction, or rolls it back",
+    "committing" =>
+      "runs a transaction's functions kept by after_commit once it commits, whose own queries the scan reads",
     "config" => "the repository's configuration",
     "default_options" => "the options every operation starts from",
     "disconnect_all" => "closes the pool's connections",

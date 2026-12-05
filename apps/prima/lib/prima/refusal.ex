@@ -803,6 +803,33 @@ defmodule Prima.Refusal do
       {:forbidden,
        "Only Aqua or one of its members proposes a scroll or a file for your packs, in a turn of its own; a reagent or a page cannot"}
 
+  # A thread's cards are written and read from a turn of Aqua's own
+  # (`Aqua.Providers.Card`): a crew member's turn, a reagent's call, a
+  # page's through the turn and a call of no open turn touch none.
+  defp row(:cards_not_a_turn),
+    do:
+      {:forbidden,
+       "Only Aqua writes and reads a thread's cards, in a turn of its own; a crew member, a reagent or a page cannot"}
+
+  # An act on a card from a frame no thread is bound to: an app's, or a
+  # trial of a canvas's version (`Aqua.Providers.Card`). Its class is the
+  # one the shell's dispatcher answers the same frame with before the
+  # operation runs.
+  defp row(:card_by_unbound_frame),
+    do:
+      {:invalid_argument,
+       "Only a thread's canvas or you act on a card; this frame shows no thread"}
+
+  # One entry of a list a call writes in order, refused for its own
+  # reason: the place it holds in the list, counted from 0, then that
+  # reason's class and sentence (`Aqua.Providers.Card`).
+  defp row({:entry, index, reason}) when is_integer(index) and index >= 0 do
+    case row(reason) do
+      {class, sentence} -> {class, "The list's entry #{index}, counted from 0: #{sentence}"}
+      nil -> nil
+    end
+  end
+
   # A turn's schedule write that names a turn no longer open.
   defp row(:schedule_turn_ended),
     do:

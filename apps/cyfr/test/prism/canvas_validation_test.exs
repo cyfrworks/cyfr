@@ -57,7 +57,7 @@ defmodule Prism.CanvasValidationTest do
       "publisher" => "local",
       "tincture" => %{
         "entry" => "index.html",
-        "desktop" => %{"data" => ["runs.changes"]}
+        "canvas" => %{"data" => ["runs.changes"]}
       }
     }
 
@@ -119,7 +119,8 @@ defmodule Prism.CanvasValidationTest do
     end
   end
 
-  # The person's layout: one canvas, main on markets.
+  # The person's layout: markets for the daily thread and for workspace
+  # threads.
   defp layout!(user, athanor) do
     ctx =
       Sanctum.Context.build(
@@ -136,10 +137,10 @@ defmodule Prism.CanvasValidationTest do
       Compendium.Providers.Layout.handle("layout", ctx, %{
         "action" => "edit",
         "document" => %{
-          "version" => 3,
-          "canvases" => [
-            %{"id" => "main", "tincture" => "t:local.markets", "postures" => %{}}
-          ]
+          "version" => 4,
+          "daily" => "t:local.markets",
+          "workspace" => "t:local.markets",
+          "postures" => %{}
         },
         "revision" => 0
       })
@@ -163,8 +164,8 @@ defmodule Prism.CanvasValidationTest do
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
   defp frames(view), do: assigns(view).frames
-  defp trial(view), do: Frames.get(frames(view), {:validation, "main"})
-  defp live_canvas(view), do: Frames.get(frames(view), {:canvas, "main"})
+  defp trial(view), do: Frames.get(frames(view), {:validation, "daily"})
+  defp live_canvas(view), do: Frames.get(frames(view), {:canvas, "daily"})
 
   defp row(frame_id) do
     Arca.Repo.one(from(f in Arca.Schemas.FrameCredential, where: f.frame_id == ^frame_id))
@@ -321,7 +322,7 @@ defmodule Prism.CanvasValidationTest do
 
       torn_down!(view, trial)
       assert %{working: nil, failed: %{version: "1.0.0", outcome: "died"}} = stored(ctx).document
-      assert %{"main" => %{fallback: %{reason: :not_validated}}} = assigns(view).fallbacks
+      assert %{"daily" => %{fallback: %{reason: :not_validated}}} = assigns(view).fallbacks
 
       # The notice offers trying again alone: there is no kept version.
       assert has_element?(view, "#system-layer-desktop-notice", "Your canvas stopped.")
@@ -409,7 +410,7 @@ defmodule Prism.CanvasValidationTest do
       assert html =~ ~s(data-kind="grant")
       assert html =~ "Grant markets"
 
-      assert [{_prompt, {{:activation, "main"}, "iframe_markets"}}] =
+      assert [{_prompt, {{:activation, "daily"}, "iframe_markets"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       view
@@ -471,7 +472,7 @@ defmodule Prism.CanvasValidationTest do
       verb!(view, trial.id, :close)
 
       assert Frames.dropped(frames(view)) == 5
-      assert [%{key: {:validation, "main"}}] = Frames.list(frames(view))
+      assert [%{key: {:validation, "daily"}}] = Frames.list(frames(view))
 
       assert Arca.Repo.all(
                from(d in Arca.Schemas.DecisionLog,

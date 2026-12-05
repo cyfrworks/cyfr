@@ -76,7 +76,7 @@ defmodule Compendium.CanvasTest do
   # ---------------------------------------------------------------------------
 
   describe "write" do
-    test "writes the desktop block of the parts it is given, its chrome among the files",
+    test "writes the canvas block of the parts it is given, its chrome among the files",
          %{ctx: ctx} do
       block = %{
         "data" => ["runs.changes"],
@@ -96,7 +96,7 @@ defmodule Compendium.CanvasTest do
             "args" => %{"schedule_id" => "sch_1"}
           }
         ],
-        "prefs" => %{"desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}},
+        "prefs" => %{"canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}},
         "chrome" => "chrome.css"
       }
 
@@ -106,8 +106,8 @@ defmodule Compendium.CanvasTest do
                Canvas.write(ctx, Map.merge(write_args(files: files), block))
 
       {manifest, written} = Map.pop!(version_files!(ctx, "0.1.0"), "cyfr-manifest.json")
-      assert written == files
-      assert Jason.decode!(manifest)["tincture"]["desktop"] == block
+      assert written == held(files)
+      assert Jason.decode!(manifest)["tincture"]["canvas"] == block
     end
 
     test "writes a vanilla version whole in one commit and registers it, and activates nothing",
@@ -119,17 +119,19 @@ defmodule Compendium.CanvasTest do
 
       assert reference == "t:local.markets:0.1.0"
 
-      # Exactly the files and the manifest, which is a vanilla canvas's
-      # declaration, made by the write; one commit created the version.
+      # Exactly the files, the template's own files, the card pieces, and
+      # the manifest, which is a vanilla canvas's declaration, made by the
+      # write; one commit created the version.
       {manifest, files} = Map.pop!(version_files!(ctx, "0.1.0"), "cyfr-manifest.json")
-      assert files == @files
+      assert files == held(@files)
+      assert Map.keys(held(@files)) -- Map.keys(@files) == ["cards.js"]
 
       assert Jason.decode!(manifest) == %{
                "name" => @name,
                "version" => "0.1.0",
                "tincture" => %{
                  "entry" => "index.html",
-                 "desktop" => %{"data" => data}
+                 "canvas" => %{"data" => data}
                }
              }
 
@@ -146,8 +148,8 @@ defmodule Compendium.CanvasTest do
       # The next write is the next version; the first is left as it was.
       second = Map.put(@files, "app.js", "// two")
       assert {:ok, %{version: "0.1.1"}} = Canvas.write(ctx, write_args(files: second))
-      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == @files
-      assert Map.delete(version_files!(ctx, "0.1.1"), "cyfr-manifest.json") == second
+      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == held(@files)
+      assert Map.delete(version_files!(ctx, "0.1.1"), "cyfr-manifest.json") == held(second)
       assert commits!(ctx, "0.1.0") == [nil]
       assert %{document: %{allocated: "0.1.1", working: nil}, revision: 2} = versions!(ctx)
     end
@@ -209,21 +211,21 @@ defmodule Compendium.CanvasTest do
         {write_args(files: Map.put(@files, "LICENSE", "x")), "LICENSE"},
         {write_args(files: Map.put(@files, "cyfr-manifest.json", "{}")), "manifest"},
         {write_args(files: Map.put(@files, "data/cyfr-manifest.json", "{}")), "manifest"},
-        {write_args(data: "runs.changes"), "tincture.desktop.data"},
-        {write_args(data: [7]), "tincture.desktop.data"},
+        {write_args(data: "runs.changes"), "tincture.canvas.data"},
+        {write_args(data: [7]), "tincture.canvas.data"},
         {write_args(data: ["vault.entries"]), "vault.entries"},
         {write_args(data: ["mcp_servers.changes"]), "mcp_servers.changes"},
-        {write_args(feeds: ["BTC"]), "tincture.desktop.feeds"},
+        {write_args(feeds: ["BTC"]), "tincture.canvas.feeds"},
         {write_args(controls: [%{"id" => "c1", "label" => "Go", "operation" => "settings.set"}]),
-         "tincture.desktop.controls c1 runs settings.set, which is an administrator's"},
+         "tincture.canvas.controls c1 runs settings.set, which is an administrator's"},
         {write_args(
            prefs: %{"widgets" => %{"w" => %{"fields" => %{"on" => %{"type" => "boolean"}}}}}
          ), "every widget carries already"},
-        {write_args(chrome: "chrome.css"), "tincture.desktop.chrome chrome.css is not among"},
+        {write_args(chrome: "chrome.css"), "tincture.canvas.chrome chrome.css is not among"},
         {write_args(
            files: Map.put(@files, "chrome.css", ":root { color: red; }"),
            chrome: "chrome.css"
-         ), "tincture.desktop.chrome chrome.css line 1"}
+         ), "tincture.canvas.chrome chrome.css line 1"}
       ]
 
       unsafe =
@@ -243,7 +245,7 @@ defmodule Compendium.CanvasTest do
       assert {:error, {:invalid_argument, sentence}} =
                Canvas.write(ctx, write_args(data: ["mcp_servers.changes"]))
 
-      assert sentence =~ "mcp_servers.changes, which a desktop cannot read"
+      assert sentence =~ "mcp_servers.changes, which a canvas cannot read"
 
       assert {:error, {:invalid_argument, _}} =
                Canvas.write(ctx, Map.delete(write_args(), "files"))
@@ -268,7 +270,7 @@ defmodule Compendium.CanvasTest do
       assert map_size(exact) == Canvas.max_files()
       assert exact |> Map.values() |> Enum.map(&byte_size/1) |> Enum.sum() == Canvas.max_bytes()
       assert {:ok, %{version: "0.1.0"}} = Canvas.write(ctx, write_args(files: exact))
-      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == exact
+      assert Map.delete(version_files!(ctx, "0.1.0"), "cyfr-manifest.json") == held(exact)
     end
 
     test "a name installed as a tincture that is no canvas is a conflict, and allocates nothing",
@@ -385,11 +387,11 @@ defmodule Compendium.CanvasTest do
       assert {:ok, %{version: "0.1.0", reference: reference}} = Task.await(writer, 30_000)
 
       # The builder was sent the files and the React template's own files,
-      # and nothing else.
-      template = Compendium.Scaffold.react_template_files(@name)
+      # the card pieces among them, and nothing else.
+      template = Compendium.Scaffold.template_files(@name, "react")
 
       assert Enum.sort(Map.keys(template)) ==
-               ~w(package-lock.json package.json tsconfig.json vite.config.ts)
+               ~w(package-lock.json package.json src/cards.js tsconfig.json vite.config.ts)
 
       assert [request] = ScriptedBuilder.requests()
       assert request.sources == Map.merge(sources, template)
@@ -408,7 +410,7 @@ defmodule Compendium.CanvasTest do
       assert Jason.decode!(manifest)["tincture"] == %{
                "entry" => "dist/index.html",
                "build" => %{"tool" => "vite"},
-               "desktop" => %{"data" => data}
+               "canvas" => %{"data" => data}
              }
 
       assert commits!(ctx, "0.1.0") == [nil]
@@ -441,8 +443,9 @@ defmodule Compendium.CanvasTest do
       ]
 
       template_files =
-        for path <- ~w(package.json package-lock.json tsconfig.json vite.config.ts),
-            do: {"react", Map.put(react_page(), path, "{}"), "react template"}
+        [{"vanilla", Map.put(@files, "cards.js", "x"), "vanilla template"}] ++
+          for path <- ~w(package.json package-lock.json tsconfig.json vite.config.ts src/cards.js),
+              do: {"react", Map.put(react_page(), path, "{}"), "react template"}
 
       for {template, files, named} <- refused ++ template_files do
         assert {:error, {:invalid_argument, sentence}} =
@@ -454,6 +457,26 @@ defmodule Compendium.CanvasTest do
 
       assert ScriptedBuilder.requests() == []
       assert {:error, :not_found} = CanvasVersions.get(actor(ctx), @name)
+    end
+
+    test "a path beneath a file the template adds is refused before anything is allocated",
+         %{ctx: ctx} do
+      assert {:ok, %{version: "0.1.0"}} = Canvas.write(ctx, write_args())
+      before = versions!(ctx)
+
+      for {template, files, own} <- [
+            {"vanilla", Map.put(@files, "cards.js/extra.js", "export {}"), "cards.js"},
+            {"react", Map.put(react_page(), "src/cards.js/extra.ts", "export {}"), "src/cards.js"}
+          ] do
+        assert {:error, {:invalid_argument, sentence}} =
+                 Canvas.write(ctx, write_args(template: template, files: files))
+
+        assert sentence =~ "is beneath #{own}, the #{template} template's own", template
+        assert versions!(ctx) == before, template
+      end
+
+      assert ScriptedBuilder.requests() == []
+      refute version_exists?(ctx, "0.1.1")
     end
 
     @tag :capture_log
@@ -974,7 +997,7 @@ defmodule Compendium.CanvasTest do
     test "answers the document and its revision, the empty one for a canvas installed without " <>
            "one, and not_found for a name with no installed canvas",
          %{ctx: ctx} do
-      install!(ctx, "weather", "1.0.0", %{"desktop" => %{}, "entry" => "index.html"})
+      install!(ctx, "weather", "1.0.0", %{"canvas" => %{}, "entry" => "index.html"})
 
       assert {:ok, %{canvas: "weather", document: document, revision: 0}} =
                Canvas.versions(ctx, "weather")
@@ -995,6 +1018,18 @@ defmodule Compendium.CanvasTest do
   end
 
   describe "catalog" do
+    test "every stream a canvas may read says what it reads, in one line", %{ctx: ctx} do
+      assert {:ok, %{streams: [_ | _] = streams}} = Canvas.catalog(ctx)
+
+      for %{name: name} <- streams do
+        assert {:ok, %Prima.Provider.Stream{reads: reads}} =
+                 Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name)
+
+        assert is_binary(reads) and String.trim(reads) != "", name
+        refute String.contains?(reads, ["\n", "\r"]), name
+      end
+    end
+
     test "is every stream that declares a shape, by name, and no value",
          %{ctx: ctx} do
       shaped =
@@ -1018,7 +1053,8 @@ defmodule Compendium.CanvasTest do
       assert streams == Enum.sort_by(shaped, & &1.name)
 
       # A canvas reads exactly its crew's activity, what waits for its
-      # person, by their own id, the athanor's entries, a feed's results,
+      # person, by their own id, the cards of the thread its frame draws,
+      # the athanor's entries, a feed's results,
       # by the feed's name, the athanor's recent files and waiting offers,
       # its runs, its schedules and its schedules' runs, how its CYFR
       # stands, its person's own list of threads, by their own id, and the
@@ -1035,6 +1071,13 @@ defmodule Compendium.CanvasTest do
                  name: "attention.changes",
                  subject: ~S"\Ausr_[A-Za-z0-9_-]{1,128}\z",
                  shape: %{"type" => "object", "fields" => attention_fields},
+                 filter: nil,
+                 refresh: true
+               },
+               %{
+                 name: "cards.changes",
+                 subject: ~S"\A[A-Za-z0-9_-]{1,128}\z",
+                 shape: %{"type" => "object", "fields" => card_fields},
                  filter: nil,
                  refresh: true
                },
@@ -1128,6 +1171,9 @@ defmodule Compendium.CanvasTest do
       assert Enum.sort(Map.keys(feed_fields)) ==
                ~w(actions at binding feed label result revision)
 
+      assert Enum.sort(Map.keys(card_fields)) ==
+               ~w(after answer asked_at asks at at_work card card_key card_kind choices closed_at closed_more delivered_at done ended_at files_more id inside jobs_more kind made_at mark media_type member name of open_more order params post press question revision size stands status stored_name text threads_more title waits)
+
       assert Enum.sort(Map.keys(attention_fields)) ==
                ~w(at destination id kind label outcome revision since)
 
@@ -1179,6 +1225,10 @@ defmodule Compendium.CanvasTest do
 
   defp page_build(outputs),
     do: %{language: :javascript, target_type: :tincture, outputs: outputs, diagnostics: []}
+
+  # The files a vanilla version written with `files` holds: those and the
+  # template's own, the card pieces.
+  defp held(files), do: Map.merge(files, Compendium.Scaffold.template_files(@name, "vanilla"))
 
   # A version's files, by relative path.
   defp version_files!(ctx, version) do
@@ -1232,7 +1282,7 @@ defmodule Compendium.CanvasTest do
       "version" => version,
       "tincture" => %{
         "entry" => "index.html",
-        "desktop" => %{}
+        "canvas" => %{}
       }
     }
   end
@@ -1241,7 +1291,7 @@ defmodule Compendium.CanvasTest do
   # `tincture` as its manifest's block.
   defp install!(ctx, name, version, tincture) do
     files =
-      if Map.has_key?(tincture, "desktop"),
+      if Map.has_key?(tincture, "canvas"),
         do: [{"index.html", "<html><head></head><body>installed</body></html>"}],
         else: [{"index.html", "<html></html>"}]
 

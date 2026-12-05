@@ -68,7 +68,9 @@ defmodule Arca.TurnStorage do
   on that opening (`accept_message/3`'s `:opening_id`).
 
   One rule decides its state (`work_state!/2`), and every write that may
-  move it asks the rule in its own transaction: a workspace thread is
+  move it asks the rule in its own transaction: a workspace thread reads
+  `needs_you` while a card of it is visible and waiting (`Arca.Cards`),
+  whatever work runs; otherwise it is
   `open` while anything it accepted remains to run in it or in a crew
   thread under it; and once nothing does, how its work last ended since
   it last took new work (`workspace_outcome`): `done` or `needs_you` as
@@ -96,7 +98,9 @@ defmodule Arca.TurnStorage do
       under it, and a row landing there (a crew member's answer among
       them), reporting nothing;
     * a person's message there, or a further opening, which is new work:
-      how its work ended no longer ends it.
+      how its work ended no longer ends it;
+    * a write of a card's rows there, Aqua's put, the person's act or a
+      canvas's send (`Arca.Cards`), reporting nothing.
 
   A turn of a page's call (`page_call`) is never the thread's work and
   never speaks for it (`work_state!/2`). A crew member's answer to a
@@ -256,6 +260,31 @@ defmodule Arca.TurnStorage do
     server's slot, judged last in the transaction as a receipt's are, so
     a claim or slot lost lands nothing (`{:error, :taken}`, `{:error,
     :lapsed}` or `{:error, :not_owner}`).
+  - `:card` — the person's act on a card, the row being their post: a
+    string-keyed entry, `card` (the card's first row's id), `act`
+    (`answer`, `dismiss` or `change`) and that act's fields, judged
+    under the thread's lock (`Arca.Cards.act!/4`). The row names the
+    card with its next revision and holds the act in `payload["card"]`,
+    and the card and the thread's state are settled in the same
+    transaction. A retry, the row of the athanor that holds the
+    message's `client_id` in any thread, answers that first acceptance
+    with `replayed: true` and writes nothing when it is the same act on
+    the same card, and `{:error, :client_id_reused}` otherwise; a
+    refusal of the act is `{:error, {:card, reason}}`. Without
+    `:card` a message names a card (`:card_id`) only as a post or a
+    request on it, never with a revision.
+  - `:batch` — `%{rows, quiet, person_id, origin}`: the row tells a
+    canvas's acts, the ids `rows`, of the thread's batch
+    (`Arca.Cards.batch/2`). It lands only with `:receipt`, the
+    delivery's `applied` receipt of the thread's pending `card_send`
+    record with its claim and slot whole (`{:error, :receipt_required}`)
+    under the delivery's claim on the athanor (`{:error, :not_owner}`); only while they are the batch's
+    oldest, under the thread's lock (`{:error, :batch_moved}`); and once
+    the batch's newest row is `quiet` seconds old by the database's clock
+    (`{:error, {:not_quiet, milliseconds_left}}`). Landing names the row
+    as `carried_by` on the rows it tells and records the rest of the
+    batch, if any, for the person and origin it names
+    (`Arca.Cards.carried!/4`).
 
   A retired crew thread admits nothing (`{:error, :thread_retired}`). A
   person's message in a workspace thread is new work there: how its work
@@ -278,7 +307,13 @@ defmodule Arca.TurnStorage do
   message that already opened a turn answers `{:error, :turn_exists}`.
   """
   @spec accept_message(Prima.Actor.t(), String.t(), map()) ::
-          {:ok, %{message: map(), turn: map() | nil}} | {:error, term()}
+          {:ok,
+           %{
+             required(:message) => map(),
+             required(:turn) => map() | nil,
+             optional(:replayed) => true
+           }}
+          | {:error, term()}
   def accept_message(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     with :ok <- Arca.ControlPlane.claimable(actor.instance) do
@@ -308,7 +343,16 @@ defmodule Arca.TurnStorage do
               do: Arca.Repo.rollback(:thread_archived)
 
             still_waits!(workspace, thread, Map.get(attrs, :wait))
-            still_asked!(athanor_id, Map.get(attrs, :reply_address))
+            still_asked!(actor, Map.get(attrs, :reply_address))
+            batch = Map.get(attrs, :batch)
+            if batch, do: Arca.Cards.due!(actor, thread, batch, Map.get(attrs, :receipt))
+
+            {message, card} =
+              case Map.get(attrs, :card) do
+                nil -> {message, nil}
+                act -> Arca.Cards.act!(actor, thread, message, act)
+              end
+
             # What a stopped answer would open or join the person stopped:
             # the steered turn's row, held above, keeps nothing of it.
             stopped = stopped_answer?(athanor_id, thread, attrs)
@@ -331,7 +375,8 @@ defmodule Arca.TurnStorage do
                     message
                     |> with_identity(Map.get(attrs, :request))
                     |> with_wait(Map.get(attrs, :wait))
-                    |> Map.put(:turn_id, steer_id)
+                    |> Map.put(:turn_id, steer_id),
+                    card && card.rev
                   )
 
                 opening_id ->
@@ -344,13 +389,15 @@ defmodule Arca.TurnStorage do
                 %{} = t -> open_turn!(actor, thread, row, t, Map.get(attrs, :reply_address))
               end
 
+            if card, do: Arca.Cards.settle!(actor, [card.id], card.deep)
+            if batch, do: Arca.Cards.carried!(actor, thread, row, batch)
             answered!(athanor_id, thread, row, Map.get(attrs, :answers, []))
             requested!(actor, thread, row, Map.get(attrs, :request))
             receipted!(actor, Map.get(attrs, :receipt))
             if claim = Map.get(attrs, :claim), do: claimed!(actor.instance, claim)
 
             if thread.kind == "workspace",
-              do: settle_work!(athanor_id, thread)
+              do: settle_work!(actor, thread)
 
             %{message: %{row | turn_id: turn && turn.id}, turn: turn}
           end)
@@ -363,6 +410,10 @@ defmodule Arca.TurnStorage do
               unique?(errors, :thread_id, "message_id") -> {:error, :turn_exists}
               true -> {:error, changeset}
             end
+
+          {:error, {:card_replayed, {first_thread_id, client_id}}} ->
+            with {:ok, first} <- accepted(actor, first_thread_id, client_id),
+                 do: {:ok, Map.put(first, :replayed, true)}
 
           other ->
             other
@@ -396,22 +447,32 @@ defmodule Arca.TurnStorage do
 
   # A request delivered into its member's thread lands only while it
   # still waits for its answer: one the person's stop ended is not
-  # delivered. Read under a lock the stop's write waits on.
+  # delivered. Read under a lock the stop's write waits on. A delivery
+  # sets its room's member to work, noted for the room's stream.
   # arca:db-raise-ok inside the caller's transaction
-  defp still_asked!(athanor_id, %{asking_thread_id: room, request_id: id})
+  defp still_asked!(%Prima.Actor{athanor_id: athanor_id} = actor, %{
+         asking_thread_id: room,
+         request_id: id
+       })
        when is_binary(room) and is_binary(id) do
     from(m in Message,
+      join: t in Thread,
+      on: t.id == m.thread_id and t.athanor_id == m.athanor_id,
       where: m.athanor_id == ^athanor_id and m.thread_id == ^room and m.id == ^id,
-      select: m.status
+      select: {m.status, t.kind}
     )
     |> Arca.Repo.one()
     |> case do
-      "pending" -> :ok
-      _answered_ended_or_gone -> Arca.Repo.rollback(:request_ended)
+      {"pending", kind} ->
+        if kind in Thread.room_kinds(), do: Arca.Cards.note(actor, room)
+        :ok
+
+      _answered_ended_or_gone ->
+        Arca.Repo.rollback(:request_ended)
     end
   end
 
-  defp still_asked!(_athanor_id, _reply_address), do: :ok
+  defp still_asked!(_actor, _reply_address), do: :ok
 
   # A crew member's answer to a request the person's stop ended: what it
   # would start or join the person stopped, so it opens and steers
@@ -735,7 +796,7 @@ defmodule Arca.TurnStorage do
       })
 
     :ok = Arca.Outbox.put!(actor, record)
-    _settled = settle_work!(athanor_id, workspace)
+    _settled = settle_work!(actor, workspace)
 
     %{workspace: thread!(athanor_id, workspace.id), opening: opening_row, pointer: pointer_row}
   end
@@ -922,14 +983,14 @@ defmodule Arca.TurnStorage do
     expired =
       for %Turn{asking_thread_id: room} = turn <- open, is_binary(room), reduce: 0 do
         count ->
-          {n, _} =
-            from(m in Message,
-              where: m.athanor_id == ^athanor_id and m.thread_id == ^room,
-              where: m.id in ^requests_of(athanor_id, turn) and m.status == "pending"
+          count +
+            expire!(
+              actor,
+              from(m in Message,
+                where: m.athanor_id == ^athanor_id and m.thread_id == ^room,
+                where: m.id in ^requests_of(athanor_id, turn) and m.status == "pending"
+              )
             )
-            |> Arca.Repo.update_all(set: [status: "expired", resolved_at: DateTime.utc_now()])
-
-          count + n
       end
 
     cancelled = settle_reservations!(actor, cancel_open!(actor, member.id, attrs, :reply))
@@ -949,7 +1010,7 @@ defmodule Arca.TurnStorage do
 
     with true <- cancelled != [] or expired > 0,
          %Thread{} = workspace <- work_of(athanor_id, member),
-         do: settle_work!(athanor_id, ended_as!(athanor_id, workspace, "stopped"))
+         do: settle_work!(actor, ended_as!(athanor_id, workspace, "stopped"))
 
     {cancelled, aborted}
   end
@@ -978,11 +1039,11 @@ defmodule Arca.TurnStorage do
               Enum.flat_map(crew, &cancel_open!(actor, &1, attrs, :silent))
           )
 
-        expired = expire_waiting!(athanor_id, workspace_id)
+        expired = expire_waiting!(actor, workspace_id)
 
         if cancelled != [] or expired > 0 do
           workspace = thread!(athanor_id, workspace_id)
-          settle_work!(athanor_id, ended_as!(athanor_id, workspace, "stopped"))
+          settle_work!(actor, ended_as!(athanor_id, workspace, "stopped"))
         end
 
         {cancelled, []}
@@ -1013,14 +1074,33 @@ defmodule Arca.TurnStorage do
   # one and is none), and its openings still
   # waiting for their turn, ended by the person's stop. Answers how many.
   # arca:db-raise-ok inside the caller's transaction
-  defp expire_waiting!(athanor_id, workspace_id) do
-    rows =
+  defp expire_waiting!(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id) do
+    expire!(
+      actor,
       from(m in Message,
         where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
         where:
           (m.kind == "opening" and is_nil(m.turn_id) and is_nil(m.status)) or
             (not is_nil(m.addressee) and m.status == "pending" and is_nil(m.reply_to))
       )
+    )
+  end
+
+  # The rows `rows` selects, ended `expired` by a stop; the rooms whose
+  # requests are among them, read under the write lock before they move,
+  # noted for their cards streams. Answers how many rows ended.
+  # arca:db-raise-ok inside the caller's transaction
+  defp expire!(%Prima.Actor{athanor_id: athanor_id} = actor, rows) do
+    from(m in rows,
+      join: t in Thread,
+      on: t.id == m.thread_id and t.athanor_id == m.athanor_id,
+      where: t.athanor_id == ^athanor_id and t.kind in ^Thread.room_kinds(),
+      where: not is_nil(m.addressee) and is_nil(m.reply_to),
+      distinct: true,
+      select: m.thread_id
+    )
+    |> Arca.Repo.all()
+    |> Enum.each(&Arca.Cards.note(actor, &1))
 
     {expired, _} =
       Arca.Repo.update_all(rows, set: [status: "expired", resolved_at: DateTime.utc_now()])
@@ -1075,7 +1155,7 @@ defmodule Arca.TurnStorage do
             receipted!(actor, Map.get(attrs, :receipt))
 
             if moved_past?(athanor_id, workspace, opening) do
-              settle_work!(athanor_id, workspace)
+              settle_work!(actor, workspace)
             else
               report!(actor, workspace, nil, "error", %{
                 summary: Map.get(attrs, :summary) || "",
@@ -1160,19 +1240,47 @@ defmodule Arca.TurnStorage do
 
   # The one rule of a workspace thread's state, which every write that may
   # move it asks (a report, a skip, a turn's end, a stop, a crew member's
-  # answer, new work): it is at work while work remains in it or in a
-  # crew thread under it (`work!/3`); once nothing does, it is how its
-  # work last ended since it last took new work (`workspace_outcome`), or
-  # at work when nothing ended it. `except` names a turn the rule reads
-  # the thread without (a nudge's turn asking, as it starts, whether its
-  # line still stands).
+  # answer, new work, a card's row): it waits on its person while a card
+  # of it is visible and waiting (`waiting_card?/2`), whatever work
+  # runs; otherwise it is at work while work remains in it or in a crew
+  # thread under it (`work!/3`); once nothing does, it is how its work
+  # last ended since it last took new work (`workspace_outcome`), or at
+  # work when nothing ended it. `except` names a turn the rule reads the
+  # thread without (a nudge's turn asking, as it starts, whether its line
+  # still stands).
   # arca:db-raise-ok inside the caller's transaction
   defp work_state!(athanor_id, %Thread{kind: "workspace"} = workspace, except \\ nil) do
     cond do
+      waiting_card?(athanor_id, workspace.id) -> "needs_you"
       work!(athanor_id, workspace, except) -> "open"
       workspace.workspace_outcome in Thread.workspace_outcomes() -> workspace.workspace_outcome
       true -> "open"
     end
+  end
+
+  # Whether a card of the thread waits on its person: a first row of it
+  # kept `pending`, which a card visible and waiting is
+  # (`Arca.Cards.settle!/3`).
+  # arca:db-raise-ok inside the caller's transaction
+  defp waiting_card?(athanor_id, thread_id) do
+    from(m in Message,
+      where: m.athanor_id == ^athanor_id and m.thread_id == ^thread_id,
+      where: m.kind == "card" and is_nil(m.card_id) and m.status == "pending"
+    )
+    |> Arca.Repo.exists?()
+  end
+
+  @doc false
+  # Whether a card of the daily or workspace thread `room` waits on its
+  # person (`waiting_card?/2`), which the setting's archive asks beside
+  # `work_remains?/2` (`Arca.ThreadStorage.archive_idle/2`). An
+  # in-transaction helper.
+  @spec card_waits?(Prima.Actor.t(), Thread.t()) :: boolean()
+  # arca:db-raise-ok inside the caller's transaction
+  def card_waits?(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
+      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"] do
+    Arca.Repo.Errors.bound!(actor)
+    waiting_card?(athanor_id, room.id)
   end
 
   @doc false
@@ -1250,7 +1358,10 @@ defmodule Arca.TurnStorage do
   # moved, and the wait it waits on its person (`waited!/3`). Answers the
   # thread as it stands.
   # arca:db-raise-ok inside the caller's transaction
-  defp settle_work!(athanor_id, %Thread{kind: "workspace"} = workspace) do
+  defp settle_work!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Thread{kind: "workspace"} = workspace
+       ) do
     moved =
       case work_state!(athanor_id, workspace) do
         same when same == workspace.workspace_state ->
@@ -1261,6 +1372,7 @@ defmodule Arca.TurnStorage do
             from(c in Thread, where: c.athanor_id == ^athanor_id and c.id == ^workspace.id)
             |> Arca.Repo.update_all(set: [workspace_state: state])
 
+          Arca.Cards.note(actor, workspace.id)
           %{workspace | workspace_state: state}
       end
 
@@ -1313,7 +1425,7 @@ defmodule Arca.TurnStorage do
        ) do
     workspace = ended_as!(athanor_id, workspace, outcome)
     reported!(actor, workspace, turn, outcome, report)
-    settle_work!(athanor_id, workspace)
+    settle_work!(actor, workspace)
   end
 
   # How the thread's work ended, recorded with no report: what it becomes
@@ -1357,13 +1469,48 @@ defmodule Arca.TurnStorage do
   # A turn's steps skipped: the thread's state asked again, reporting
   # nothing.
   # arca:db-raise-ok inside the caller's transaction
-  defp settled!(athanor_id, thread_id) do
+  defp settled!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id) do
     case work_of(athanor_id, thread!(athanor_id, thread_id)) do
-      %Thread{} = workspace -> settle_work!(athanor_id, workspace)
+      %Thread{} = workspace -> settle_work!(actor, workspace)
       nil -> :ok
     end
 
     :ok
+  end
+
+  @doc false
+  # The open turn `turn_id`, held under the fence `attrs` carry as the
+  # first write of a runner-owned transaction (`own!/3`), before the
+  # athanor's and any thread's row: `:superseded` for a fence another
+  # process moved, `:not_open` for a turn that has ended, rolled back. An
+  # in-transaction helper.
+  @spec held!(Prima.Actor.t(), String.t(), map()) :: Turn.t()
+  # arca:db-raise-ok inside the caller's transaction
+  def held!(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and is_map(attrs) do
+    Arca.Repo.Errors.bound!(actor)
+    open!(own!(athanor_id, turn_id, attrs))
+  end
+
+  @doc false
+  # The state rule asked of `thread_id` once a write moved a card of it:
+  # a workspace thread's state written when it moved (`settle_work!/2`),
+  # and nothing for a daily thread, which has none. An in-transaction
+  # helper.
+  @spec settle_state!(Prima.Actor.t(), String.t()) :: :ok
+  # arca:db-raise-ok inside the caller's transaction
+  def settle_state!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
+    Arca.Repo.Errors.bound!(actor)
+
+    case thread!(athanor_id, thread_id) do
+      %Thread{kind: "workspace"} = workspace ->
+        _settled = settle_work!(actor, workspace)
+        :ok
+
+      %Thread{} ->
+        :ok
+    end
   end
 
   # The workspace thread whose work a thread is: itself, or the room a
@@ -1397,10 +1544,10 @@ defmodule Arca.TurnStorage do
 
         case ending do
           :none ->
-            settle_work!(athanor_id, workspace)
+            settle_work!(actor, workspace)
 
           "stopped" ->
-            settle_work!(athanor_id, ended_as!(athanor_id, workspace, "stopped"))
+            settle_work!(actor, ended_as!(athanor_id, workspace, "stopped"))
 
           # A turn whose stored origin reads as none has no identity a
           # report could be delivered under: nobody to tell, and the end
@@ -1411,11 +1558,11 @@ defmodule Arca.TurnStorage do
                 report!(actor, workspace, turn, "error", %{
                   summary: Map.get(attrs, :error) || ""
                 }),
-              else: settle_work!(athanor_id, ended_as!(athanor_id, workspace, "error"))
+              else: settle_work!(actor, ended_as!(athanor_id, workspace, "error"))
         end
 
       %Thread{workspace_state: state} = workspace when state in ["open", "needs_you"] ->
-        settle_work!(athanor_id, workspace)
+        settle_work!(actor, workspace)
 
       _finished_or_none ->
         :ok
@@ -1532,7 +1679,8 @@ defmodule Arca.TurnStorage do
   The server's nudge of a quiet workspace thread (`Aqua.Nudge`), accepted
   in one transaction under the workspace thread's lock, which decides
   there afresh, by the rows and the database's clock, whether it stands:
-  the thread reads `open`; no nudge of it is unanswered
+  the thread reads `open`, or `needs_you` while work remains in it
+  (`nudged_state?/4`); no nudge of it is unanswered
   (`unanswered_nudge?/2`); and nothing has happened in it or in a crew
   thread under it for `:quiet` seconds (`quiet?/3`). Only then is the
   `nudge` row written, sent by `system` in the server's voice, and in the
@@ -1566,7 +1714,7 @@ defmodule Arca.TurnStorage do
   them, so a claim or slot lost lands nothing: `{:error, :taken}`,
   `{:error, :lapsed}` or `{:error, :not_owner}`) and
   `:join_only` (true refuses `{:error, :nothing_to_join}` rather than
-  opening a turn). A thread no longer open is `{:error,
+  opening a turn). A thread in no state a nudge takes is `{:error,
   {:workspace_state, state}}`, one with a nudge unanswered `{:error,
   :unanswered}`, one not quiet `{:error, :not_quiet}`, each with nothing
   written. Answers `{:ok, %{message: row, turn: row | nil, joined:
@@ -1583,6 +1731,14 @@ defmodule Arca.TurnStorage do
   end
 
   def nudge(%Prima.Actor{}, _workspace_id, _attrs), do: {:error, :no_athanor}
+
+  # The states a nudge takes: `open`, and `needs_you` while work remains
+  # in the thread, which a card that waits reads whatever work runs. A
+  # thread that only waits on its person is reminded, never nudged.
+  # `except` is the turn the state was read without.
+  # arca:db-raise-ok inside the caller's transaction
+  defp nudged_state?(athanor_id, %Thread{} = workspace, state, except \\ nil),
+    do: state == "open" or (state == "needs_you" and work!(athanor_id, workspace, except))
 
   # The turn to join is chosen before the locks, since a turn's writers
   # take it before its thread, and asked again under them; one that moved
@@ -1608,7 +1764,7 @@ defmodule Arca.TurnStorage do
     if thread.kind != "workspace", do: Arca.Repo.rollback(:not_a_workspace)
     if thread.archived_at, do: Arca.Repo.rollback(:thread_archived)
 
-    if thread.workspace_state != "open",
+    unless nudged_state?(athanor_id, thread, thread.workspace_state),
       do: Arca.Repo.rollback({:workspace_state, thread.workspace_state})
 
     if nudge_work(athanor_id, workspace_id) != chosen, do: Arca.Repo.rollback(:nudge_moved)
@@ -1646,7 +1802,7 @@ defmodule Arca.TurnStorage do
           Arca.Repo.rollback(:busy)
       end
 
-    settle_work!(athanor_id, thread)
+    settle_work!(actor, thread)
     claimed!(actor.instance, attrs)
     answer
   end
@@ -1837,7 +1993,8 @@ defmodule Arca.TurnStorage do
   As a turn a server's line opened first starts (`Aqua.Loop`), whether
   its line still stands to be answered, read and never written: a
   workspace thread's nudge while the thread, read without this turn,
-  still reads `open` and is not archived. Any other turn's line stands,
+  is in a state a nudge takes (`nudged_state?/4`) and is not archived.
+  Any other turn's line stands,
   and a turn whose thread is gone asks nothing. Answers `{:ok, boolean}`,
   or `{:error, :database_error}` when the store cannot answer and
   `{:error, :instance_closed}` when its CYFR is not open here, on which
@@ -1853,7 +2010,8 @@ defmodule Arca.TurnStorage do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.line_stands", fn ->
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: thread_id) do
         %Thread{kind: "workspace", archived_at: nil} = workspace ->
-          {:ok, work_state!(athanor_id, workspace, turn_id) == "open"}
+          state = work_state!(athanor_id, workspace, turn_id)
+          {:ok, nudged_state?(athanor_id, workspace, state, turn_id)}
 
         %Thread{kind: "workspace"} ->
           {:ok, false}
@@ -1918,7 +2076,8 @@ defmodule Arca.TurnStorage do
   What the nudging job reads of one workspace thread: its `state`, its
   `title`, its wait (`waits_since`), whether it is archived (`archived?`,
   which is neither nudged nor reminded), whether it is quiet for `seconds`
-  and has no nudge unanswered (`due?`, for a thread that reads `open`),
+  and has no nudge unanswered (`due?`, for a thread in a state a nudge
+  takes),
   and the turn a nudge is bound to now (`work`, as `%{id, person, origin,
   options}`): the turn of Aqua's it would join, or the one whose person,
   origin and options a turn it would open keeps (`nudge/3`); nil when it
@@ -1933,7 +2092,8 @@ defmodule Arca.TurnStorage do
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: workspace_id, kind: "workspace") do
         %Thread{} = thread ->
           due? =
-            is_nil(thread.archived_at) and thread.workspace_state == "open" and
+            is_nil(thread.archived_at) and
+              nudged_state?(athanor_id, thread, thread.workspace_state) and
               not unanswered_nudge?(athanor_id, thread.id) and
               quiet?(athanor_id, thread.id, seconds)
 
@@ -3425,7 +3585,7 @@ defmodule Arca.TurnStorage do
 
       closed
     end)
-    |> tap(fn _skipped -> settled!(athanor_id, turn.thread_id) end)
+    |> tap(fn _skipped -> settled!(actor, turn.thread_id) end)
   end
 
   @doc """
@@ -3924,45 +4084,6 @@ defmodule Arca.TurnStorage do
 
   def hold(%Prima.Actor{}, _turn_id, _fence),
     do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.hold/3")
-
-  @doc """
-  Write the notes of the workspace thread the turn `turn_id` runs in:
-  `notes`, the bytes `Aqua.Notes` encodes, or nil to clear them, in one
-  locking transaction and only while the caller still holds the turn at
-  `attrs[:fence]` and the turn is open. The turn names the thread, so no
-  caller names another. `{:error, :not_a_workspace}` for a turn of any
-  other kind of thread; `{:error, :superseded}` and `{:error, :not_open}`
-  as `join_read/3`.
-  """
-  @spec write_notes(Prima.Actor.t(), String.t(), String.t() | nil, map()) ::
-          :ok | {:error, term()}
-  def write_notes(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, notes, attrs)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
-             (is_binary(notes) or is_nil(notes)) and is_map(attrs) do
-    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.write_notes", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        turn = own!(athanor_id, turn_id, attrs)
-
-        unless turn.status in Prima.TurnState.open_statuses(),
-          do: Arca.Repo.rollback(:not_open)
-
-        case from(c in Thread,
-               where: c.athanor_id == ^athanor_id and c.id == ^turn.thread_id,
-               where: c.kind == "workspace"
-             )
-             |> Arca.Repo.update_all(set: [notes: notes]) do
-          {1, _} -> :ok
-          {0, _} -> Arca.Repo.rollback(:not_a_workspace)
-        end
-      end)
-      |> case do
-        {:ok, :ok} -> :ok
-        {:error, reason} -> {:error, reason}
-      end
-    end)
-  end
-
-  def write_notes(%Prima.Actor{}, _turn_id, _notes, _attrs), do: {:error, :no_athanor}
 
   # ---------------------------------------------------------------------------
   # A turn's posts

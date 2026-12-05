@@ -185,6 +185,7 @@ defmodule Aqua.Loop.Turn do
           authority: authority,
           crew: crew(ctx, roster, offered, soul?),
           requests: requests(ctx, thread),
+          cards: cards(ctx, thread, offered, soul?),
           where: Aqua.Prompt.where(ctx, thread),
           turn_id: turn.id
         )
@@ -261,6 +262,25 @@ defmodule Aqua.Loop.Turn do
   end
 
   defp requests(_ctx, _thread), do: []
+
+  # How many of the room's cards are open and wait, for the soul's turn
+  # when it is offered `card.put`; counts that cannot be read are said in
+  # the log, and the turn's facts carry no line of them.
+  defp cards(ctx, %{kind: kind, id: thread_id}, offered, true = _soul?) when kind in @rooms do
+    with true <- Aqua.Offered.offered?(offered, "card.put"),
+         %{} = counts <- Aqua.Providers.Card.counts(ctx, thread_id) do
+      counts
+    else
+      false ->
+        nil
+
+      nil ->
+        Logger.warning("[Aqua.Loop.Turn] the thread's cards could not be counted")
+        nil
+    end
+  end
+
+  defp cards(_ctx, _thread, _offered, _soul?), do: nil
 
   # ---------------------------------------------------------------------------
   # The agent

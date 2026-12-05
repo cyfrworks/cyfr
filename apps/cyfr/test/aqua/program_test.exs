@@ -1623,6 +1623,137 @@ defmodule Aqua.ProgramTest do
                said ++ ["use this file", "and now?", "on the key", removed]
     end
 
+    test "a card is carried to neither a program's context nor an API brain's request, and " <>
+           "the person's act on it reads as the act",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, %{turn: putting}} =
+        Tape.accept(ctx, thread.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "plan the weekend"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id}
+        })
+
+      {:ok, [%{id: card_id, key: key}]} =
+        Arca.Cards.put(actor, putting.id, %{
+          fence: putting.fence,
+          cards: [
+            %{
+              "title" => "Which day?",
+              "text" => "only on the card",
+              "asks" => "one",
+              "choices" => ["Sat", "Sun"]
+            }
+          ]
+        })
+
+      {:ok, current} = Tape.turn(ctx, putting.id)
+      {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
+      {:ok, %{cards: [%{card: card}]}} = Arca.Cards.read(actor, thread.id, card: key)
+      act = "[The person acted on your card] Card #{key} «Which day?»: chose «Sun»"
+
+      {:ok, %{turn: turn}} =
+        Tape.accept(ctx, thread.id, %{
+          message: %{
+            author: ctx.user_id,
+            sent_by: "person",
+            content: "Card #{key} «Which day?»: chose «Sun»",
+            client_id: "c-act",
+            payload: %{"card_as_read" => %{"key" => key, "title" => "Which day?"}}
+          },
+          card: %{
+            "card" => card_id,
+            "act" => "answer",
+            "question" => card.question,
+            "picked" => [1]
+          },
+          turn: %{agent: "aqua", requested_by: ctx.user_id}
+        })
+
+      {:ok, turn} = TurnStorage.pin_program(actor, turn.id, row.id, %{fence: turn.fence})
+
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+
+      assert post["content"] == [%{"type" => "text", "text" => act}]
+      refute inspect(post["context"]) =~ "only on the card"
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      said = said_to_api(ctx, thread)
+      assert act in said
+      refute Enum.any?(said, &(&1 =~ "only on the card"))
+    end
+
+    test "a canvas's acts reach a program as their one message in the reader's words, once, " <>
+           "in a fresh session's context and in what a resumed one missed, and never as rows",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      card = card!(ctx, thread)
+      acts = [canvas_act!(ctx, thread, card, "only on the row")]
+      canvas_message!(ctx, thread, acts)
+      turn = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+      history = untaken(ctx, "plan the weekend") <> "\n\n" <> Aqua.Reader.canvas_sent(acts)
+
+      assert post ==
+               with_open_card(
+                 Map.put(posted(input, turn, "and now?"), "context", [
+                   %{"type" => "text", "text" => @opening <> history}
+                 ])
+               )
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      later = [canvas_act!(ctx, thread, card, "only on the later row")]
+      canvas_message!(ctx, thread, later)
+      asked = accept!(ctx, thread, row, "what happened?")
+      loop = run(ctx, asked)
+      post = resumed_to_post!(fake, row, "boot-two")
+      [handed] = inputs(ctx, asked)
+
+      assert post ==
+               posted(handed, asked, "what happened?")
+               |> Map.put("context", [
+                 %{"type" => "text", "text" => @missed <> Aqua.Reader.canvas_sent(later)}
+               ])
+               |> with_open_card()
+
+      say(fake, row, accepted(handed))
+      say(fake, row, idle(asked, [handed.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "a canvas's act whose message is not yet written reaches a fresh program session as " <>
+           "nothing",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _act = canvas_act!(ctx, thread, card!(ctx, thread), "only on the row")
+      turn = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+
+      assert post ==
+               with_open_card(
+                 Map.put(posted(input, turn, "and now?"), "context", [
+                   %{"type" => "text", "text" => @opening <> untaken(ctx, "plan the weekend")}
+                 ])
+               )
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
     test "a post the driver refused reads untaken to the next turn, on an API brain",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "book the table")
@@ -3148,7 +3279,7 @@ defmodule Aqua.ProgramTest do
       quiet!(loop.pid)
       :erlang.suspend_process(loop.pid)
       Process.exit(attendant, :kill)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -3190,7 +3321,7 @@ defmodule Aqua.ProgramTest do
       quiet!(loop.pid)
       :erlang.suspend_process(loop.pid)
       Process.exit(attendant, :kill)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -5813,7 +5944,7 @@ defmodule Aqua.ProgramTest do
       Scripted.hold(fake, "close", 30_000)
       quiet!(loop.pid)
       :erlang.suspend_process(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       assert_receive {:held, "close", service}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -6270,7 +6401,7 @@ defmodule Aqua.ProgramTest do
       true = :erlang.suspend_process(loop.pid)
       say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
       committed!(ctx, thread, 5)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       _steer = steer!(ctx, thread, turn, "and this")
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -6549,7 +6680,7 @@ defmodule Aqua.ProgramTest do
       send(model, :continue)
       terminal = held!(session)
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       given_back!()
 
       # The run lost with its holder, as a restart of CYFR loses it: its
@@ -6580,7 +6711,7 @@ defmodule Aqua.ProgramTest do
       loop = run(ctx, turn)
       waiting!(ctx, turn)
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       given_back!()
       assert {:ok, [{:adopt, _}]} = Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
 
@@ -7248,7 +7379,7 @@ defmodule Aqua.ProgramTest do
       loop = run(ctx, turn)
       assert_receive {:scripted_probe, _model, _child}, 30_000
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       StoreRefusal.refuse_update!("turn_steps", [{"error", "not reproducible"}])
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -7979,7 +8110,7 @@ defmodule Aqua.ProgramTest do
       Agent.update(offers, fn _ -> ["tools", "resources"] end)
       :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
 
       assert {:ok, [{:adopt, _taken}]} =
                Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
@@ -8006,7 +8137,7 @@ defmodule Aqua.ProgramTest do
       loop = run(ctx, turn)
       assert_receive {:scripted_probe, _model, _child}, 30_000
       quiet!(loop.pid)
-      Task.shutdown(loop, :brutal_kill)
+      kill!(loop, turn)
       consent_again!(ctx)
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -9427,6 +9558,76 @@ defmodule Aqua.ProgramTest do
         do: text
   end
 
+  # A person's post whose turn ended before any model read it, as a
+  # context reads it.
+  defp untaken(ctx, text),
+    do:
+      "[#{Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)} posted this and it " <>
+        "was not taken: its turn ended before any model read it. Act on it only if they ask " <>
+        "again]\n" <> text
+
+  # A card on the thread, put by a turn of Aqua's own that was stopped
+  # before any model read its post, "plan the weekend": the card's first
+  # row's id and its key.
+  defp card!(ctx, thread) do
+    {:ok, %{turn: putting}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "plan the weekend"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id}
+      })
+
+    {:ok, [%{id: card, key: key}]} =
+      Arca.Cards.put(Sanctum.Context.actor(ctx), putting.id, %{
+        fence: putting.fence,
+        cards: [%{"title" => "Groceries"}]
+      })
+
+    stopped!(ctx, putting)
+    {card, key}
+  end
+
+  # A canvas's send of one change of `card`, its text set to `text`, which
+  # its act row holds (`Arca.Cards.send/3`): the act as the crew's message
+  # lists it (`Aqua.Crew`).
+  defp canvas_act!(ctx, thread, {card, key}, text) do
+    canvas = "t:alice.board:1.2.0"
+    act = %{"card" => card, "act" => "change", "set" => %{"text" => text}}
+
+    {:ok, %{rows: [_row]}} =
+      Arca.Cards.send(Sanctum.Context.actor(ctx), thread.id, %{
+        frame: thread.id,
+        canvas: canvas,
+        acts: [act],
+        person_id: ctx.user_id,
+        origin: :interactive
+      })
+
+    Map.merge(act, %{"key" => key, "title" => "Groceries", "canvas" => canvas})
+  end
+
+  # The crew's message of a canvas's `acts`, written as its delivery writes
+  # it (`Aqua.Crew`), whose turn was stopped before it ran.
+  defp canvas_message!(ctx, thread, acts) do
+    {:ok, %{turn: telling}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{
+          author: Prima.Author.system(),
+          sent_by: "person",
+          content: Aqua.Reader.canvas_sent(acts),
+          payload: %{"card_send" => %{"acts" => acts}}
+        },
+        turn: %{agent: "aqua", requested_by: ctx.user_id}
+      })
+
+    stopped!(ctx, telling)
+  end
+
+  # A turn stopped before it ran.
+  defp stopped!(ctx, turn) do
+    {:ok, current} = Tape.turn(ctx, turn.id)
+    {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
+  end
+
   # A workspace thread opened from the daily thread `daily`, whose reports
   # land there.
   defp workspace!(ctx, daily) do
@@ -9505,15 +9706,39 @@ defmodule Aqua.ProgramTest do
 
   defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
 
+  # The loop's task killed, and its turn let go: the registry takes a dead
+  # holder's exit apart from the test's own word of it, and until it has,
+  # the turn's holder is the dead pid (`Aqua.Loop.holder/2`), which a
+  # recovery planned in between finds holding the turn.
+  defp kill!(loop, turn) do
+    Task.shutdown(loop, :brutal_kill)
+
+    Prima.Test.Wait.wait_until(
+      fn -> Aqua.Loop.holder(Instances.a(), turn.id) == nil end,
+      5_000,
+      "the killed loop to let its turn go"
+    )
+  end
+
   defp choices_block(tag),
     do: "```choices #{tag}\nWhich database should the export target?\n- PostgreSQL\n- SQLite\n```"
 
-  # The turn reaches `status`.
+  # The turn reaches `status`, and its loop lets it go. The loop writes the
+  # status before its hold stops the turn's harness (`Aqua.Loop`), so a
+  # test that ended on the row alone could leave that harness running: as
+  # the test's supervisor stops the scripted backends, the harness takes
+  # its holder's end and opens the session again, into the sweep.
   defp await_turn!(ctx, turn_id, status) do
     Prima.Test.Wait.wait_until(
       fn -> match?({:ok, %{status: ^status}}, Tape.turn(ctx, turn_id)) end,
       30_000,
       "the turn to be #{status}"
+    )
+
+    Prima.Test.Wait.wait_until(
+      fn -> Aqua.Loop.holder(Instances.a(), turn_id) == nil end,
+      5_000,
+      "the turn's loop to let it go"
     )
   end
 
@@ -9525,7 +9750,7 @@ defmodule Aqua.ProgramTest do
     loop = run(ctx, turn)
     assert_receive {:scripted_probe, _model, _child}, 30_000
     quiet!(loop.pid)
-    Task.shutdown(loop, :brutal_kill)
+    kill!(loop, turn)
     take.()
 
     assert {:ok, [{:adopt, _taken}]} =
@@ -10552,6 +10777,21 @@ defmodule Aqua.ProgramTest do
         [facts(turn_id, origin)],
         &(&1 ++ [facts(turn_id, origin)])
       )
+
+  # The post with its turn's facts after its context, the thread's one
+  # open card counted before them (`Aqua.Prompt`).
+  defp with_open_card(%{"work" => turn_id} = post) do
+    %{"text" => text} = facts = facts(turn_id)
+
+    counted = %{
+      facts
+      | "text" =>
+          "## Open cards\n\nThis thread has 1 open, 0 of them waiting on the person; " <>
+            "`card.read` lists them.\n\n---\n\n" <> text
+    }
+
+    Map.update!(post, "context", &(&1 ++ [counted]))
+  end
 
   # The driver's session opens and says hello once it stands: the open is
   # told before its session does.

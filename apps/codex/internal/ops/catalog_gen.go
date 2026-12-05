@@ -17,6 +17,7 @@ const (
 	Browser            = "browser"
 	Build              = "build"
 	Canvas             = "canvas"
+	Card               = "card"
 	Confirmation       = "confirmation"
 	Decision           = "decision"
 	Door               = "door"
@@ -85,6 +86,7 @@ const (
 	CanvasRestore           = "restore"
 	CanvasVersions          = "versions"
 	CanvasWrite             = "write"
+	CardAct                 = "act"
 	ConfirmationCancel      = "cancel"
 	ConfirmationConfirm     = "confirm"
 	ConfirmationPending     = "pending"
@@ -152,6 +154,7 @@ const (
 	KeyReenable             = "reenable"
 	KeyRevoke               = "revoke"
 	KeyRotate               = "rotate"
+	LayoutArrange           = "arrange"
 	LayoutEdit              = "edit"
 	LayoutGet               = "get"
 	McpLogCorrelate         = "correlate"
@@ -316,6 +319,7 @@ var Actions = map[string][]string{
 	"browser":             {"status", "turn_off", "turn_on", "watch"},
 	"build":               {"compile", "status", "toolchains", "validate"},
 	"canvas":              {"activate", "catalog", "restore", "versions", "write"},
+	"card":                {"act"},
 	"confirmation":        {"cancel", "confirm", "pending", "request"},
 	"decision":            {"correlate", "get", "get_global", "list", "list_global"},
 	"door":                {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
@@ -325,7 +329,7 @@ var Actions = map[string][]string{
 	"file":                {"accept", "decline", "delete", "list", "move", "offer", "offers", "read", "withdraw", "write"},
 	"invitation":          {"create", "list", "revoke"},
 	"key":                 {"create", "get", "list", "reenable", "revoke", "rotate"},
-	"layout":              {"edit", "get"},
+	"layout":              {"arrange", "edit", "get"},
 	"mcp_log":             {"correlate", "get", "list", "stats"},
 	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "test", "update"},
 	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
@@ -885,16 +889,20 @@ type CanvasWriteArgs struct {
 	Template string `json:"template"`
 	// write: the page's files, each relative path to its UTF-8 text, index.html among them (at most 64 files and 524288 bytes together); a react page's files are index.html and files under src/ and public/, which may also be .ts, .tsx, .jsx, .json, .css sources
 	Files map[string]string `json:"files"`
-	// write: the desktop block's data, the canvas-readable streams the page opens, by name from catalog's streams; omit when it opens none
+	// write: the canvas block's data, the canvas-readable streams the page opens, by name from catalog's streams; omit when it opens none
 	Data Field[any] `json:"data,omitzero"`
-	// write: the desktop block's feeds, the names of the bound feeds the page reads; omit when it reads none
+	// write: the canvas block's feeds, the names of the bound feeds the page reads; omit when it reads none
 	Feeds Field[any] `json:"feeds,omitzero"`
-	// write: the desktop block's controls, [{id, label, operation, args, pick}], each run by the shell on the person's tap; omit when it offers none
+	// write: the canvas block's controls, [{id, label, operation, args, pick}], each run by the shell on the person's tap; omit when it offers none
 	Controls Field[any] `json:"controls,omitzero"`
-	// write: the desktop block's prefs, the schema of its preferences {widgets, desktop}; omit when it keeps none
+	// write: the canvas block's prefs, the schema of its preferences {widgets, canvas}; omit when it keeps none
 	Prefs Field[any] `json:"prefs,omitzero"`
-	// write: the desktop block's chrome, the path among files of its chrome.css; omit for the default chrome
+	// write: the canvas block's chrome, the path among files of its chrome.css; omit for the default chrome
 	Chrome Field[string] `json:"chrome,omitzero"`
+	// write: the canvas block's params, the shape of what the page reads of a card's params, as a stream's shape is written; omit when it reads none
+	Params Field[any] `json:"params,omitzero"`
+	// write: the canvas block's acts, the acts on a card the page sends, each once, of answer, dismiss, change.words, change.params; omit when it sends none
+	Acts Field[any] `json:"acts,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -904,6 +912,67 @@ func (args CanvasWriteArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CanvasWrite, fields: fields(args)})
+}
+
+// CardActArgs carries arguments for card.act.
+type CardActArgs struct {
+	// act: each an answer, a dismissal or a change of one card, in order
+	Acts []CardActArgsActsItem `json:"acts"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args CardActArgs) MarshalJSON() ([]byte, error) {
+	type fields CardActArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: CardAct, fields: fields(args)})
+}
+
+type CardActArgsActsItem struct {
+	// the card's id: its first row's
+	Card string `json:"card"`
+	Act  string `json:"act"`
+	// the person's own id for this act, so a retry answers the first and writes nothing
+	ClientId Field[string] `json:"client_id,omitzero"`
+	// answer: the value of the choice pressed, as the card gives it
+	Press Field[string] `json:"press,omitzero"`
+	// answer: the identity of the question answered, as the card gives it
+	Question Field[string] `json:"question,omitzero"`
+	// answer: the places of the choices picked, counted from 0
+	Picked Field[[]int] `json:"picked,omitzero"`
+	// answer: the person's own words
+	Words Field[string] `json:"words,omitzero"`
+	// change: the card's new title, text or params, each whole
+	Set Field[CardActArgsActsItemSet] `json:"set,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CardActArgsActsItem) UnmarshalJSON(data []byte) error {
+	type fields CardActArgsActsItem
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CardActArgsActsItem(value)
+	return nil
+}
+
+type CardActArgsActsItemSet struct {
+	Title  Field[string] `json:"title,omitzero"`
+	Text   Field[string] `json:"text,omitzero"`
+	Params Field[*any]   `json:"params,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *CardActArgsActsItemSet) UnmarshalJSON(data []byte) error {
+	type fields CardActArgsActsItemSet
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = CardActArgsActsItemSet(value)
+	return nil
 }
 
 // ConfirmationCancelArgs carries arguments for confirmation.cancel.
@@ -1734,7 +1803,7 @@ type FeedPressArgs struct {
 	Binding string `json:"binding"`
 	// press: the name of one of the feed's actions
 	ActionName string `json:"action_name"`
-	// press: the value a desktop's control picked, which fills the argument the action's pick names; given exactly when the action names a pick
+	// press: the value a canvas's control picked, which fills the argument the action's pick names; given exactly when the action names a pick
 	Pick Field[string] `json:"pick,omitzero"`
 }
 
@@ -2061,9 +2130,28 @@ func (args KeyRotateArgs) MarshalJSON() ([]byte, error) {
 	}{Action: KeyRotate, fields: fields(args)})
 }
 
+// LayoutArrangeArgs carries arguments for layout.arrange.
+type LayoutArrangeArgs struct {
+	// arrange: the workspace thread whose arrangement this is
+	Thread string `json:"thread"`
+	// arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser: the thread's browser view placed the same way without its tincture, optional}
+	Arrangement any `json:"arrangement"`
+	// arrange: the revision get answered for the thread; an arrangement written since refuses this one
+	Revision int `json:"revision"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args LayoutArrangeArgs) MarshalJSON() ([]byte, error) {
+	type fields LayoutArrangeArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: LayoutArrange, fields: fields(args)})
+}
+
 // LayoutEditArgs carries arguments for layout.edit.
 type LayoutEditArgs struct {
-	// edit: the whole layout document — {version: 3, canvases: [{id, tincture, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}]}, positions and sizes in hundredths of a percent of the viewport
+	// edit: the whole layout document — {version: 4, daily: the daily thread's canvas, workspace: the canvas of a workspace thread that names none, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}, each canvas a versionless tincture reference, positions and sizes in hundredths of a percent of the viewport
 	Document any `json:"document"`
 	// edit: the revision get answered; a layout published since refuses the edit
 	Revision int `json:"revision"`
@@ -2082,6 +2170,8 @@ func (args LayoutEditArgs) MarshalJSON() ([]byte, error) {
 type LayoutGetArgs struct {
 	// get: also answer this posture's arrangement
 	Posture Field[string] `json:"posture,omitzero"`
+	// get: answer this workspace thread's arrangement and its revision in the layout's place
+	Thread Field[string] `json:"thread,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4919,7 +5009,7 @@ func (args ThreadRestartForConsentArgs) MarshalJSON() ([]byte, error) {
 
 // ThreadSearchArgs carries arguments for thread.search.
 type ThreadSearchArgs struct {
-	// search: the words to find in past posts of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
+	// search: the words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
 	Q string `json:"q"`
 	// search: how many posts to answer at most (default and ceiling 20)
 	Limit Field[int] `json:"limit,omitzero"`

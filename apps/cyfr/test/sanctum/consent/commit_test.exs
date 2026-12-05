@@ -120,7 +120,7 @@ defmodule Sanctum.Consent.CommitTest do
   defp canvas!(ctx, name) do
     tincture_row!(ctx, name, %{
       "entry" => "index.html",
-      "desktop" => %{"data" => ["mcp_servers.changes"]}
+      "canvas" => %{"data" => ["mcp_servers.changes"]}
     })
   end
 
@@ -1176,7 +1176,7 @@ defmodule Sanctum.Consent.CommitTest do
         {"off-canvas",
          %{
            "entry" => "main.js",
-           "desktop" => %{"data" => ["mcp_servers.changes"]}
+           "canvas" => %{"data" => ["mcp_servers.changes"]}
          }}
       ]
 

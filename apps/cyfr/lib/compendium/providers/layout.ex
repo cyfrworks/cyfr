@@ -4,15 +4,21 @@
 defmodule Compendium.Providers.Layout do
   @moduledoc """
   The `layout` tool: the caller's own layout document (`Prima.Layout`),
-  their canvases in order and, over each, per posture, the tinctures open
-  over it and where each stands.
+  the canvas of their daily thread, the default canvas of their workspace
+  threads and, per posture, the daily thread's apps and where each
+  stands; and each workspace thread's own arrangement
+  (`Arca.ThreadArrangements`), the tinctures per posture and the browser
+  view's placement on that thread.
 
     * `get` answers the caller's document, its revision and digest, or the
       shipped default when they have never arranged one (at revision 0) or
       their stored document names a version this code does not read (at
       its revision, so the next edit replaces it); with a `posture`, also
-      that posture's arrangement: every canvas in order, each with the
-      tinctures open over it.
+      that posture's arrangement: the daily thread's apps in that posture.
+      With a `thread`, it answers that workspace thread's arrangement and
+      its revision in the document's place (at revision 0, placing
+      nothing, for one never arranged), and with a `posture` too, the
+      apps that posture places on the thread.
     * `edit` takes a whole document and the revision `get` answered, holds
       it to the layout's shape and publishes it fenced (`Arca.Layouts`): a
       document published since the revision was read refuses the edit, and
@@ -21,6 +27,12 @@ defmodule Compendium.Providers.Layout do
       so every shell the person has open reads the layout again. An
       announcement that does not go out leaves the edit made, and each
       shell reads the layout again on its next posture change or reconnect.
+    * `arrange` takes a workspace thread's whole arrangement and the
+      revision `get` answered for that thread, and writes it in the
+      thread's row: an arrangement written since the revision was read
+      refuses it, and nothing is merged. A write that lands is announced
+      as an edit is, naming the thread, so each shell reads that thread's
+      arrangement again.
 
   A layout can only arrange: the shape names tinctures, placements and
   geometry and nothing else, so an edit never references an operation or a stream
@@ -28,12 +40,13 @@ defmodule Compendium.Providers.Layout do
   tinctures are installed is the entry listing's to answer, not this
   tool's.
 
-  Both actions run under the caller's context, for the person the context
-  names, in the athanor in focus. The console reads through
-  `Compendium.layout/2`; every edit is this tool's `edit` through the
-  gate, called for the person by the CLI, the API or a glass paired with
-  them, or from a run by an agent whose policy and grant name it exactly.
-  No tincture declares it, and no other entry's grant holds it.
+  Every action runs under the caller's context, for the person the
+  context names, in the athanor in focus. The console reads through
+  `Compendium.layout/2`; every edit is this tool's `edit` and every
+  thread's arrangement its `arrange`, through the gate, called for the
+  person by the CLI, the API or a glass paired with them, or from a run
+  by an agent whose policy and grant name it exactly. No tincture
+  declares either, and no other entry's grant holds them.
   """
 
   @behaviour Prima.Provider
@@ -62,6 +75,11 @@ defmodule Compendium.Providers.Layout do
             Arg.new("posture", :string,
               description: "get: also answer this posture's arrangement",
               enum: Prima.Layout.postures()
+            ),
+            Arg.new("thread", :string,
+              description:
+                "get: answer this workspace thread's arrangement and its revision in the " <>
+                  "layout's place"
             )
           ],
           kind: :read,
@@ -75,11 +93,12 @@ defmodule Compendium.Providers.Layout do
             Arg.new("document", :json,
               required: true,
               description:
-                "edit: the whole layout document — {version: 3, canvases: [{id, tincture, " <>
+                "edit: the whole layout document — {version: 4, daily: the daily thread's " <>
+                  "canvas, workspace: the canvas of a workspace thread that names none, " <>
                   "postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, " <>
                   "order, minimised, and for a window geometry: {x, y, w, h}, for a tile " <>
-                  "side: left|right and share}]}}}]}, positions and sizes in hundredths of " <>
-                  "a percent of the viewport"
+                  "side: left|right and share}]}}}, each canvas a versionless tincture " <>
+                  "reference, positions and sizes in hundredths of a percent of the viewport"
             ),
             Arg.new("revision", :integer,
               required: true,
@@ -90,39 +109,75 @@ defmodule Compendium.Providers.Layout do
           ],
           kind: :write,
           planes: [:external, :in_chain]
+        ),
+        Operation.new(
+          "layout",
+          "arrange",
+          "Arrange a workspace thread",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description: "arrange: the workspace thread whose arrangement this is"
+            ),
+            Arg.new("arrangement", :json,
+              required: true,
+              description:
+                "arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: " <>
+                  "[{tincture, placement: window|tile|full, order, minimised, and for a window " <>
+                  "geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser: " <>
+                  "the thread's browser view placed the same way without its tincture, " <>
+                  "optional}"
+            ),
+            Arg.new("revision", :integer,
+              required: true,
+              min: 0,
+              description:
+                "arrange: the revision get answered for the thread; an arrangement written " <>
+                  "since refuses this one"
+            )
+          ],
+          kind: :write,
+          planes: [:external, :in_chain]
         )
       ],
       description:
-        "Your layout: your canvases in order and, over each canvas, per posture, the " <>
-          "tinctures open over it and where each stands. An edit can only arrange; it names no " <>
-          "operation, stream or grant.",
+        "Your layout: the canvases of your threads, the daily thread's and the default for " <>
+          "a workspace thread that names none, and per posture the tinctures open over the " <>
+          "daily thread and where each stands; and each workspace thread's own tinctures. An " <>
+          "edit can only arrange; it names no operation, stream or grant.",
       title: "Layout"
     )
   end
 
   @impl true
+  def handle("layout", %Context{} = ctx, %{"action" => "get", "thread" => thread} = args)
+      when is_binary(thread) do
+    with {:ok, _person} <- person(ctx) do
+      case Arca.ThreadArrangements.get(Context.actor(ctx), thread) do
+        {:ok, %{arrangement: arrangement, revision: revision}} ->
+          document = Prima.Layout.thread_arrangement_to_json(arrangement)
+          answer = %{thread: thread, document: document, revision: revision}
+
+          with_posture(answer, document, Map.get(args, "posture"))
+
+        {:error, reason} ->
+          {:error, thread_refusal(reason, thread, nil)}
+      end
+    end
+  end
+
   def handle("layout", %Context{} = ctx, %{"action" => "get"} = args) do
     with {:ok, layout} <- read(ctx) do
+      document = Prima.Layout.to_json(layout.document)
+
       answer = %{
-        document: Prima.Layout.to_json(layout.document),
+        document: document,
         revision: layout.revision,
         digest: layout.digest,
         shipped_default: layout.shipped_default
       }
 
-      case Map.get(args, "posture") do
-        nil ->
-          {:ok, answer}
-
-        posture ->
-          with {:ok, arrangement} <- arrangement(layout.document, posture) do
-            {:ok,
-             Map.merge(answer, %{
-               posture: posture,
-               arrangement: Enum.map(arrangement, &Prima.Layout.arranged_to_json/1)
-             })}
-          end
-      end
+      with_posture(answer, document, Map.get(args, "posture"))
     end
   end
 
@@ -137,6 +192,22 @@ defmodule Compendium.Providers.Layout do
 
         {:error, reason} ->
           {:error, refusal(reason, revision)}
+      end
+    end
+  end
+
+  def handle("layout", %Context{} = ctx, %{"action" => "arrange"} = args) do
+    with {:ok, person} <- person(ctx),
+         {:ok, thread} <- thread(Map.get(args, "thread")),
+         {:ok, revision} <- revision(Map.get(args, "revision")),
+         {:ok, arrangement} <- thread_arrangement(Map.get(args, "arrangement")) do
+      case Arca.ThreadArrangements.put(Context.actor(ctx), thread, arrangement, revision) do
+        {:ok, written} ->
+          announce(ctx, person, written, thread)
+          {:ok, %{thread: thread, revision: written}}
+
+        {:error, reason} ->
+          {:error, thread_refusal(reason, thread, revision)}
       end
     end
   end
@@ -192,12 +263,12 @@ defmodule Compendium.Providers.Layout do
   end
 
   @doc """
-  The arrangement of `posture` in `layout`: every canvas in the
-  document's order, each with the tinctures (by order, then reference) that
-  posture opens over it, none for a posture the canvas does not name (`Prima.Layout.arrangement/2`).
+  The arrangement of `posture` in `layout`: the daily thread's apps (by
+  order, then reference) in that posture, none for a posture the document
+  does not name (`Prima.Layout.arrangement/2`).
   """
   @spec arrangement(Prima.Layout.t(), term()) ::
-          {:ok, [Prima.Layout.arranged()]} | {:error, {:invalid_argument, String.t()}}
+          {:ok, [Prima.Layout.app()]} | {:error, {:invalid_argument, String.t()}}
   def arrangement(%Prima.Layout{} = layout, posture) do
     case Prima.Layout.arrangement(layout, posture) do
       {:ok, arrangement} ->
@@ -216,9 +287,9 @@ defmodule Compendium.Providers.Layout do
   # The publish committed: the person's open shells read their layout
   # again. A broadcast that does not go out leaves the edit made; a shell
   # reads the layout again on its next posture or reconnect.
-  defp announce(ctx, person, revision) do
+  defp announce(ctx, person, revision, thread \\ nil) do
     actor = Context.actor(ctx)
-    payload = Cyfr.Bus.LayoutPublished.new(actor, person, revision)
+    payload = Cyfr.Bus.LayoutPublished.new(actor, person, revision, thread)
 
     case Cyfr.Bus.broadcast(actor, Cyfr.Bus.layouts(actor, person), payload) do
       :ok ->
@@ -243,8 +314,53 @@ defmodule Compendium.Providers.Layout do
   defp revision(revision) when is_integer(revision) and revision >= 0, do: {:ok, revision}
 
   defp revision(_revision),
-    do:
-      {:error, {:invalid_argument, "edit needs the revision get answered, a whole number from 0"}}
+    do: {:error, {:invalid_argument, "the revision get answered is a whole number from 0"}}
+
+  defp thread(thread) when is_binary(thread) and thread != "", do: {:ok, thread}
+  defp thread(_thread), do: {:error, {:invalid_argument, "arrange needs a workspace thread's id"}}
+
+  defp thread_arrangement(arrangement) do
+    case Prima.Layout.validate_thread_arrangement(arrangement) do
+      {:ok, arrangement} -> {:ok, arrangement}
+      {:error, {:invalid_layout, sentence}} -> {:error, {:invalid_argument, sentence}}
+    end
+  end
+
+  # `get`'s answer, and with a `posture` the apps that posture places in
+  # the document answered, the layout's or a thread's, in its JSON form;
+  # none for a posture the document does not name.
+  defp with_posture(answer, _json, nil), do: {:ok, answer}
+
+  defp with_posture(answer, json, posture) do
+    if posture in Prima.Layout.postures(),
+      do:
+        {:ok,
+         Map.merge(answer, %{
+           posture: posture,
+           arrangement: get_in(json, ["postures", posture, "tinctures"]) || []
+         })},
+      else:
+        {:error,
+         {:invalid_argument, "a posture is one of #{Enum.join(Prima.Layout.postures(), ", ")}"}}
+  end
+
+  # A thread's arrangement written since the revision was read is the
+  # refusal the caller acts on, by reading it again; a thread that is no
+  # workspace thread of this athanor is not found; one that no longer
+  # reads holds no digest, so it is no digest refusal and is answered as
+  # the layout's other failures are; the rest are the layout's own
+  # refusals.
+  defp thread_refusal(:stale, thread, revision) do
+    {:conflict,
+     "the arrangement of thread #{thread} changed since revision #{revision} was read — " <>
+       "get it again and arrange from there"}
+  end
+
+  defp thread_refusal(:not_found, thread, _revision),
+    do: {:not_found, "Workspace thread", thread}
+
+  defp thread_refusal(:corrupt, _thread, _revision), do: unavailable(:corrupt)
+  defp thread_refusal(reason, _thread, revision), do: refusal(reason, revision)
 
   defp document(document) do
     case Prima.Layout.validate(document) do
@@ -268,7 +384,9 @@ defmodule Compendium.Providers.Layout do
     {:invalid_argument, "the athanor's storage cap of #{cap} bytes is reached"}
   end
 
-  defp refusal(reason, _revision) do
+  defp refusal(reason, _revision), do: unavailable(reason)
+
+  defp unavailable(reason) do
     Logger.warning(
       "[Compendium.Providers.Layout] no layout was read or published: #{inspect(reason)}"
     )

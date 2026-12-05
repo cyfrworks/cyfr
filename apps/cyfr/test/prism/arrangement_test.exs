@@ -3,12 +3,13 @@
 
 defmodule Prism.ArrangementTest do
   @moduledoc """
-  The person's gestures on their layout: each makes exactly its own
-  change to one canvas's apps in one posture, keeps every bound the
-  layout holds, renumbers the stacking order without growing it, and
+  The person's gestures on one thread's apps, made on the layout for the
+  daily thread or on a workspace thread's arrangement: each makes exactly
+  its own change to the apps in one posture, keeps every bound the
+  document holds, renumbers the stacking order without growing it, and
   gives the same document made twice as made once; a gesture on an app
-  the canvas does not place, a placement in the hand or a document the
-  layout refuses changes nothing.
+  the document does not place, a placement in the hand or a document its
+  grammar refuses changes nothing.
   """
 
   use ExUnit.Case, async: true
@@ -37,27 +38,20 @@ defmodule Prism.ArrangementTest do
       "minimised" => false
     }
 
-  defp layout(desk, hand \\ []) do
+  defp layout(desk \\ [], hand \\ []) do
     {:ok, layout} =
       Layout.validate(%{
-        "version" => 3,
-        "canvases" => [
-          %{
-            "id" => "main",
-            "tincture" => "t:local.canvas",
-            "postures" => %{"desk" => %{"tinctures" => desk}, "hand" => %{"tinctures" => hand}}
-          },
-          %{"id" => "work", "tincture" => "t:local.work", "postures" => %{}}
-        ]
+        "version" => 4,
+        "daily" => "t:local.canvas",
+        "workspace" => "t:local.work",
+        "postures" => %{"desk" => %{"tinctures" => desk}, "hand" => %{"tinctures" => hand}}
       })
 
     layout
   end
 
-  defp apps(layout, posture \\ "desk") do
-    {:ok, [main | _]} = Layout.arrangement(layout, posture)
-    main.apps
-  end
+  defp apps(document, posture \\ "desk"),
+    do: get_in(document.postures, [posture, :apps]) || []
 
   defp app(layout, ref, posture \\ "desk"),
     do: Enum.find(apps(layout, posture), &(&1.tincture == ref))
@@ -74,7 +68,7 @@ defmodule Prism.ArrangementTest do
     test "a move stands the app as a window at the geometry, raised above every other",
          %{layout: layout} do
       geometry = %{x: 0, y: 2000, w: 5000, h: 8000}
-      assert {:ok, moved} = Arrangement.apply(layout, "main", "desk", {:move, @b, geometry})
+      assert {:ok, moved} = Arrangement.apply(layout, "desk", {:move, @b, geometry})
 
       assert app(moved, @b) == %{
                tincture: @b,
@@ -94,58 +88,58 @@ defmodule Prism.ArrangementTest do
       order = fn layout -> Enum.map(apps(layout), &{&1.tincture, &1.order}) end
       geometry = %{x: 100, y: 100, w: 9000, h: 9000}
 
-      assert {:ok, resized} = Arrangement.apply(layout, "main", "desk", {:resize, @a, geometry})
+      assert {:ok, resized} = Arrangement.apply(layout, "desk", {:resize, @a, geometry})
       assert order.(resized) == [{@b, 0}, {@c, 1}, {@a, 2}]
 
-      assert {:ok, resized} = Arrangement.apply(layout, "main", "desk", {:resize, @b, 4000})
+      assert {:ok, resized} = Arrangement.apply(layout, "desk", {:resize, @b, 4000})
       assert order.(resized) == [{@a, 0}, {@c, 1}, {@b, 2}]
 
-      assert {:ok, tiled} = Arrangement.apply(layout, "main", "desk", {:tile, @a, :left, 2000})
+      assert {:ok, tiled} = Arrangement.apply(layout, "desk", {:tile, @a, :left, 2000})
       assert order.(tiled) == [{@b, 0}, {@c, 1}, {@a, 2}]
 
-      assert {:ok, minimised} = Arrangement.apply(layout, "main", "desk", {:minimise, @a})
+      assert {:ok, minimised} = Arrangement.apply(layout, "desk", {:minimise, @a})
       assert order.(minimised) == order.(layout)
 
-      assert {:ok, closed} = Arrangement.apply(layout, "main", "desk", {:close, @a})
+      assert {:ok, closed} = Arrangement.apply(layout, "desk", {:close, @a})
       assert order.(closed) == [{@b, 0}, {@c, 1}]
     end
 
     test "a resize takes a window's geometry or a tile's share, and nothing of another kind",
          %{layout: layout} do
       geometry = %{x: 100, y: 100, w: 9000, h: 9000}
-      assert {:ok, resized} = Arrangement.apply(layout, "main", "desk", {:resize, @a, geometry})
+      assert {:ok, resized} = Arrangement.apply(layout, "desk", {:resize, @a, geometry})
       assert app(resized, @a).geometry == geometry
 
-      assert {:ok, resized} = Arrangement.apply(layout, "main", "desk", {:resize, @b, 4000})
+      assert {:ok, resized} = Arrangement.apply(layout, "desk", {:resize, @b, 4000})
       assert %{placement: :tile, side: :right, share: 4000} = app(resized, @b)
 
-      assert {:ok, ^layout} = Arrangement.apply(layout, "main", "desk", {:resize, @a, 4000})
+      assert {:ok, ^layout} = Arrangement.apply(layout, "desk", {:resize, @a, 4000})
     end
 
     test "a tile, a full, a minimise and a restore stand the app so", %{layout: layout} do
-      assert {:ok, tiled} = Arrangement.apply(layout, "main", "desk", {:tile, @a, :left, 2000})
+      assert {:ok, tiled} = Arrangement.apply(layout, "desk", {:tile, @a, :left, 2000})
       assert %{placement: :tile, side: :left, share: 2000, geometry: nil} = app(tiled, @a)
 
-      assert {:ok, full} = Arrangement.apply(layout, "main", "desk", {:full, @b})
+      assert {:ok, full} = Arrangement.apply(layout, "desk", {:full, @b})
       assert %{placement: :full, side: nil, share: nil} = app(full, @b)
 
-      assert {:ok, minimised} = Arrangement.apply(layout, "main", "desk", {:minimise, @c})
+      assert {:ok, minimised} = Arrangement.apply(layout, "desk", {:minimise, @c})
       assert %{placement: :window, geometry: @window, minimised: true} = app(minimised, @c)
 
-      assert {:ok, restored} = Arrangement.apply(minimised, "main", "desk", {:restore, @c})
+      assert {:ok, restored} = Arrangement.apply(minimised, "desk", {:restore, @c})
       assert %{minimised: false, order: 2} = app(restored, @c)
     end
 
     test "a raise puts the app last in a stacking order renumbered from 0", %{layout: layout} do
-      assert {:ok, raised} = Arrangement.apply(layout, "main", "desk", {:raise, @a})
+      assert {:ok, raised} = Arrangement.apply(layout, "desk", {:raise, @a})
       assert Enum.map(apps(raised), &{&1.tincture, &1.order}) == [{@b, 0}, {@c, 1}, {@a, 2}]
 
       # Raised again it stays where it is.
-      assert {:ok, ^raised} = Arrangement.apply(raised, "main", "desk", {:raise, @a})
+      assert {:ok, ^raised} = Arrangement.apply(raised, "desk", {:raise, @a})
     end
 
     test "a close takes the app off the canvas, and the rest close up", %{layout: layout} do
-      assert {:ok, closed} = Arrangement.apply(layout, "main", "desk", {:close, @b})
+      assert {:ok, closed} = Arrangement.apply(layout, "desk", {:close, @b})
       assert Enum.map(apps(closed), &{&1.tincture, &1.order}) == [{@a, 0}, {@c, 1}]
     end
 
@@ -153,11 +147,11 @@ defmodule Prism.ArrangementTest do
          %{layout: layout} do
       d = "t:local.d"
       new = Arrangement.open(d, nil, "desk", 3)
-      assert {:ok, opened} = Arrangement.apply(layout, "main", "desk", {:open, d, new})
+      assert {:ok, opened} = Arrangement.apply(layout, "desk", {:open, d, new})
       assert %{placement: :window, order: 3, minimised: false} = app(opened, d)
 
-      {:ok, minimised} = Arrangement.apply(layout, "main", "desk", {:minimise, @a})
-      assert {:ok, reopened} = Arrangement.apply(minimised, "main", "desk", {:open, @a, new})
+      {:ok, minimised} = Arrangement.apply(layout, "desk", {:minimise, @a})
+      assert {:ok, reopened} = Arrangement.apply(minimised, "desk", {:open, @a, new})
 
       assert %{placement: :window, geometry: @window, minimised: false, order: 2} =
                app(reopened, @a)
@@ -174,43 +168,99 @@ defmodule Prism.ArrangementTest do
             {:raise, @a},
             {:open, "t:local.d", Arrangement.open("t:local.d", nil, "desk", 3)}
           ] do
-        {:ok, once} = Arrangement.apply(layout, "main", "desk", gesture)
-        assert {:ok, ^once} = Arrangement.apply(once, "main", "desk", gesture), inspect(gesture)
+        {:ok, once} = Arrangement.apply(layout, "desk", gesture)
+        assert {:ok, ^once} = Arrangement.apply(once, "desk", gesture), inspect(gesture)
       end
 
       # Closed once, the app is gone: closing it again is refused, and the
       # document stays the one closing it once made.
-      {:ok, closed} = Arrangement.apply(layout, "main", "desk", {:close, @c})
-      assert {:error, :not_placed} = Arrangement.apply(closed, "main", "desk", {:close, @c})
+      {:ok, closed} = Arrangement.apply(layout, "desk", {:close, @c})
+      assert {:error, :not_placed} = Arrangement.apply(closed, "desk", {:close, @c})
     end
 
-    test "the other canvas and the other posture are left as they are", %{layout: layout} do
-      {:ok, moved} = Arrangement.apply(layout, "main", "desk", {:raise, @a})
+    test "the other posture and the canvases the layout names are left as they are",
+         %{layout: layout} do
+      {:ok, moved} = Arrangement.apply(layout, "desk", {:raise, @a})
       assert apps(moved, "hand") == apps(layout, "hand")
-      assert Enum.at(moved.canvases, 1) == Enum.at(layout.canvases, 1)
+      assert {moved.daily, moved.workspace} == {layout.daily, layout.workspace}
     end
   end
 
-  describe "the desktop a canvas runs" do
-    test "is replaced, its apps in every posture kept and the other canvas left as it is" do
-      layout = layout([window(@a, 0), tile(@b, 1)], [window(@c, 0)])
+  describe "a workspace thread's arrangement" do
+    test "takes a gesture as the layout does, its browser view kept, and is held to its own grammar" do
+      {:ok, arrangement} =
+        Layout.validate_thread_arrangement(%{
+          "postures" => %{"desk" => %{"tinctures" => [window(@a, 0), tile(@b, 1)]}},
+          "browser" => Map.delete(window(@c, 2), "tincture")
+        })
 
-      assert {:ok, set} =
-               Arrangement.apply(layout, "main", "hand", {:desktop, "t:local.garden"})
+      assert {:ok, moved} = Arrangement.apply(arrangement, "desk", {:raise, @a})
+      assert Enum.map(apps(moved), &{&1.tincture, &1.order}) == [{@b, 0}, {@a, 1}]
+      assert moved.browser == arrangement.browser
+      refute Map.has_key?(moved, :daily)
 
-      assert [%{tincture: "t:local.garden"} = main, work] = set.canvases
-      assert main.postures == hd(layout.canvases).postures
-      assert work == List.last(layout.canvases)
+      assert {:error, {:invalid, sentence}} =
+               Arrangement.apply(arrangement, "desk", {:tile, @a, :left, 0})
 
-      assert Arrangement.apply(set, "main", "desk", {:desktop, "t:local.garden"}) ==
-               {:ok, set}
+      assert sentence =~ "share"
+    end
+  end
+
+  describe "Aqua's browser view on a workspace thread's arrangement" do
+    setup do
+      {:ok, arrangement} =
+        Layout.validate_thread_arrangement(%{
+          "postures" => %{"desk" => %{"tinctures" => [window(@a, 0)]}}
+        })
+
+      {:ok, arrangement: arrangement}
     end
 
-    test "on a canvas the layout does not have is refused" do
-      layout = layout([])
+    test "stands at its default window until a gesture places it, and the apps are left as they are",
+         %{arrangement: arrangement} do
+      assert arrangement.browser == nil
 
-      assert Arrangement.apply(layout, "elsewhere", "desk", {:desktop, @a}) ==
-               {:error, :no_canvas}
+      assert %{placement: :window, minimised: false, geometry: default} =
+               Arrangement.browser(arrangement)
+
+      assert {:ok, moved} = Arrangement.apply(arrangement, "desk", {:move, :browser, @window})
+      assert %{placement: :window, geometry: @window, minimised: false} = moved.browser
+      assert Arrangement.browser(moved) == moved.browser
+      assert moved.postures == arrangement.postures
+
+      assert {:ok, minimised} = Arrangement.apply(arrangement, "desk", {:minimise, :browser})
+      assert %{geometry: ^default, minimised: true} = minimised.browser
+
+      assert {:ok, restored} = Arrangement.apply(minimised, "desk", {:restore, :browser})
+      assert %{geometry: ^default, minimised: false} = restored.browser
+
+      # A resize keeps it minimised as it stood.
+      assert {:ok, resized} = Arrangement.apply(minimised, "desk", {:resize, :browser, @window})
+      assert %{geometry: @window, minimised: true} = resized.browser
+    end
+
+    test "is a window alone, refused in the hand, held to the layout's bounds and absent from the layout",
+         %{arrangement: arrangement} do
+      for gesture <- [
+            {:tile, :browser, :left, 2000},
+            {:full, :browser},
+            {:close, :browser},
+            {:raise, :browser}
+          ] do
+        assert {:error, :window} = Arrangement.apply(arrangement, "desk", gesture)
+      end
+
+      assert {:error, :hand} = Arrangement.apply(arrangement, "hand", {:move, :browser, @window})
+
+      assert {:error, {:invalid, _sentence}} =
+               Arrangement.apply(
+                 arrangement,
+                 "desk",
+                 {:move, :browser, %{x: 0, y: 0, w: 0, h: 100}}
+               )
+
+      assert {:error, :not_placed} =
+               Arrangement.apply(layout(), "desk", {:move, :browser, @window})
     end
   end
 
@@ -219,11 +269,9 @@ defmodule Prism.ArrangementTest do
       {:ok, layout: layout([window(@a, 0), tile(@b, 1)], [window(@a, 0)])}
     end
 
-    test "for an app the canvas does not place, or a canvas the layout does not have",
-         %{layout: layout} do
-      assert {:error, :not_placed} = Arrangement.apply(layout, "main", "desk", {:raise, @c})
-      assert {:error, :not_placed} = Arrangement.apply(layout, "work", "desk", {:close, @a})
-      assert {:error, :no_canvas} = Arrangement.apply(layout, "gone", "desk", {:raise, @a})
+    test "for an app the document does not place", %{layout: layout} do
+      assert {:error, :not_placed} = Arrangement.apply(layout, "desk", {:raise, @c})
+      assert {:error, :not_placed} = Arrangement.apply(layout(), "desk", {:close, @a})
     end
 
     test "for a placement in the hand, where every app is full; the stacking gestures stand",
@@ -234,11 +282,11 @@ defmodule Prism.ArrangementTest do
             {:tile, @a, :left, 2000},
             {:full, @a}
           ] do
-        assert {:error, :hand} = Arrangement.apply(layout, "main", "hand", gesture)
+        assert {:error, :hand} = Arrangement.apply(layout, "hand", gesture)
       end
 
-      assert {:ok, _} = Arrangement.apply(layout, "main", "hand", {:minimise, @a})
-      assert {:ok, _} = Arrangement.apply(layout, "main", "hand", {:close, @a})
+      assert {:ok, _} = Arrangement.apply(layout, "hand", {:minimise, @a})
+      assert {:ok, _} = Arrangement.apply(layout, "hand", {:close, @a})
     end
 
     test "for a geometry or a share outside the layout's bounds, with the layout's sentence",
@@ -250,17 +298,17 @@ defmodule Prism.ArrangementTest do
             %{x: 0, y: 0, w: 100, h: 10_001}
           ] do
         assert {:error, {:invalid, sentence}} =
-                 Arrangement.apply(layout, "main", "desk", {:move, @a, geometry})
+                 Arrangement.apply(layout, "desk", {:move, @a, geometry})
 
         assert sentence =~ "w and h"
       end
 
       for share <- [0, 10_001] do
         assert {:error, {:invalid, _}} =
-                 Arrangement.apply(layout, "main", "desk", {:tile, @a, :left, share})
+                 Arrangement.apply(layout, "desk", {:tile, @a, :left, share})
 
         assert {:error, {:invalid, _}} =
-                 Arrangement.apply(layout, "main", "desk", {:resize, @b, share})
+                 Arrangement.apply(layout, "desk", {:resize, @b, share})
       end
     end
   end
@@ -279,7 +327,7 @@ defmodule Prism.ArrangementTest do
       for placed <- 0..40 do
         layout = layout([])
         app = Arrangement.open(@a, nil, "desk", placed)
-        assert {:ok, _} = Arrangement.apply(layout, "main", "desk", {:open, @a, app})
+        assert {:ok, _} = Arrangement.apply(layout, "desk", {:open, @a, app})
       end
     end
   end

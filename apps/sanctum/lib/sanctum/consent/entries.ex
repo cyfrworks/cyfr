@@ -141,7 +141,7 @@ defmodule Sanctum.Consent.Entries do
 
   @doc """
   What a tincture row's declaration is under the frame's rules:
-  `{:ok, :desktop}` for one that declares the desktop block, `{:ok, :app}`
+  `{:ok, :desktop}` for one that declares the canvas block, `{:ok, :app}`
   for any other, or `{:error, :refused}` when those rules refuse the
   declaration. The rules are the Compendium's, so consent asks for
   this verdict rather than reading the raw manifest.

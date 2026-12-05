@@ -460,6 +460,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(types max_depth reasons shapes canonical spellings times values results)},
       {"apps/prima/test/prima/manifest/results_test.exs", ~w(values results)}
     ],
+    "cards_stream.json" => [
+      {"apps/cyfr/assets/test/canvas/card_pieces.test.mjs", ~w(stream envelope bindings)},
+      {"apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs", ~w(stream envelope bindings)},
+      {"apps/cyfr/test/cyfr/providers/cards_test.exs", ~w(stream envelope bindings)}
+    ],
     "reagent_features.json" => [
       {"apps/locus/runner/tests/engine.rs", ~w(refused families sentences cases)},
       {"apps/locus/runner/tests/process.rs", ~w(sentences cases)},

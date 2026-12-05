@@ -94,7 +94,7 @@ defmodule Compendium.Providers.CanvasTest do
       end
     end
 
-    test "each takes the arguments the table names, the desktop block's parts optional, and JSON as a JSON value" do
+    test "each takes the arguments the table names, the canvas block's parts optional, and JSON as a JSON value" do
       args = fn action -> Map.new(operations()[action].args, &{&1.name, &1}) end
 
       assert args.("catalog") == %{}
@@ -108,7 +108,9 @@ defmodule Compendium.Providers.CanvasTest do
         assert arg.required == name not in desktop, "#{action}.#{arg.name}"
       end
 
-      for key <- ~w(data feeds controls prefs), do: assert(args.("write")[key].type == :json)
+      for key <- ~w(data feeds controls prefs params acts),
+          do: assert(args.("write")[key].type == :json)
+
       assert args.("write")["chrome"].type == :string
       assert args.("write")["template"].enum == ~w(vanilla react)
 
@@ -164,6 +166,8 @@ defmodule Compendium.Providers.CanvasTest do
                  {name, subject, filter, {key, removal, reread, stale_after}} <- [
                    {"activity.changes", nil, nil, {"id", "ended", [], 900}},
                    {"attention.changes", person, nil, {"id", "removed", [], 300}},
+                   {"cards.changes", ~S"\A[A-Za-z0-9_-]{1,128}\z", nil,
+                    {"id", nil, ["reset"], 900}},
                    {"entries.changes", nil, nil,
                     {"ref", "removed", ~w(installed pushed changed), 900}},
                    {"feed.results", feed, "feed", {"binding", nil, [], 900}},
@@ -286,7 +290,7 @@ defmodule Compendium.Providers.CanvasTest do
       assert %Prima.Refusal{class: :invalid_argument, message: ^sentence} =
                Prima.Refusal.classify(unreadable)
 
-      assert sentence =~ "mcp_servers.changes, which a desktop cannot read"
+      assert sentence =~ "mcp_servers.changes, which a canvas cannot read"
     end
   end
 end

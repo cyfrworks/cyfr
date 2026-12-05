@@ -49,9 +49,10 @@ signs a person in (`tests/release-boot/fixture.exs`), publishes the two
 tinctures under `tinctures/` publicly in that person's athanor, grants
 `frame-probe` as that person (the fixture's `grant`: a tincture's frame
 opens only under its owner's grant), and runs `frame-facts.mjs` against
-it. The person's layout names no canvas
-(`browser_picker_layout`), so the shell runs none and draws the picker;
-the frame experiments open each tincture by the desktop's address that
+it. The person's layout names a canvas nobody
+installed (`browser_picker_layout`), so the shell runs none and draws the
+picker;
+the frame experiments open each tincture by the shell's address that
 names it, as Search does (`openApp`), and launch it again from the picker
 once its frame closed; canvases are the canvas proof's
 (`tests/canvas-proof/`). The tincture, containment and
@@ -290,14 +291,14 @@ production attachment → local provider composition.
 
 ## Browser matrix
 
-The browsers `mcr.microsoft.com/playwright:v1.64.0-noble` ships, pinned as
-`mcr.microsoft.com/playwright@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f`
-in `harness.sh`, driven by `playwright-core` 1.64.0:
+The browsers `mcr.microsoft.com/playwright:v1.65.2-noble` ships, pinned as
+`mcr.microsoft.com/playwright@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5`
+in `harness.sh`, driven by `playwright-core` 1.65.2:
 
 | Browser | Version |
 |---|---|
-| Chromium | 156.0.8078.4 |
-| Firefox | 157.0 |
+| Chromium | 159.0.8154.6 |
+| Firefox | 159.0 |
 | WebKit | 27.2 |
 
 ## What the frame's rules answer
@@ -320,7 +321,7 @@ WebAssembly; what a frame then may do is the table below.
 
 The fixture's person, signed in (`session.exs` signs the session's cookie as
 a sign-in's response does), opens `frame-probe` from the Prism shell at
-`/a/<athanor>`, the desktop, on the site origin. The shell creates the frame as
+`/a/<athanor>`, the shell, on the site origin. The shell creates the frame as
 it creates every frame: the probe declares no capability, so
 `sandbox="allow-scripts"`, at the probe's public address, whose document
 carries the policy the frame's rules derive
@@ -352,7 +353,7 @@ observed in.
 | module script of its own (`module.js`) | allowed: sent with `Origin: null` (cors), ran; no CSP report | allowed, as Chromium | allowed, as Chromium |
 | Worker from a `blob:` URL | allowed: the worker ran (`worker-src 'self' blob:`) | allowed | allowed |
 | `WebAssembly.instantiate` of the smallest module | allowed (`'wasm-unsafe-eval'`) | allowed | allowed |
-| fetch of an asset answered 302 to another asset | allowed when the 302 carries `access-control-allow-origin: *` (followed, `redirected: true`, readable); refused when it carries no CORS header; the server's own 302 (`/a`, the desktop's address, to `/login`) refused the same way | as Chromium | as Chromium |
+| fetch of an asset answered 302 to another asset | allowed when the 302 carries `access-control-allow-origin: *` (followed, `redirected: true`, readable); refused when it carries no CORS header; the server's own 302 (`/a`, the shell's address, to `/login`) refused the same way | as Chromium | as Chromium |
 
 What the rows mean for the rules: a sandboxed frame without
 `allow-same-origin` is a `null` origin to every browser, so any data request

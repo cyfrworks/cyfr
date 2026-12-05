@@ -2085,6 +2085,92 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     end
   end
 
+  # ---------------------------------------------------------------------------
+  # What a canvas reads and what it sends
+  # ---------------------------------------------------------------------------
+
+  defp kind_rows(rows, kind) do
+    ref = hd(rows)["node"]
+
+    sheet(
+      %{source_ref: ref, candidates: [], needs: [], dependency_needs: [], rows: rows},
+      preview: keyed_preview(rows)
+    )
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-kind="#{kind}"]))
+  end
+
+  defp stream_row(ref, values),
+    do: %{"kind" => "streams", "node" => ref, "narrowed" => false, "values" => values}
+
+  defp reads_of(name) do
+    {:ok, %Prima.Provider.Stream{reads: reads}} =
+      Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name)
+
+    reads
+  end
+
+  test "a canvas's grant draws beside each stream's name the one line of what it reads, and a " <>
+         "feed's row draws the feed's results' line with the feed's name" do
+    ref = "t:local.sheet-reads"
+
+    rows = [
+      stream_row(ref, %{"name" => "cards.changes"}),
+      stream_row(ref, %{"name" => "feed.results", "subject" => "vpn"}),
+      stream_row(ref, %{"name" => "runs.changes"}),
+      stream_row(ref, %{"name" => "vault.changes"})
+    ]
+
+    drawn =
+      rows
+      |> kind_rows("streams")
+      |> LazyHTML.query(~s([data-row="streams"]))
+      |> Enum.map(&squish(LazyHTML.text(&1)))
+
+    assert drawn == [
+             "#{ref} cards.changes — its own #{reads_of("cards.changes")}",
+             "#{ref} feed.results — for vpn #{reads_of("feed.results")}",
+             "#{ref} runs.changes — its own #{reads_of("runs.changes")}",
+             "#{ref} vault.changes — its own #{reads_of("vault.changes")}"
+           ]
+  end
+
+  test "a canvas that declares answer and change.params draws those two sentences and no " <>
+         "other, the same whoever published it" do
+    drawn =
+      for ref <- ["t:alice.sheet-board", "t:bob.sheet-board"] do
+        section =
+          kind_rows(
+            [
+              %{
+                "kind" => "card_acts",
+                "node" => ref,
+                "narrowed" => false,
+                "values" => %{"acts" => ["answer", "change.params"]}
+              }
+            ],
+            "card_acts"
+          )
+
+        assert section |> LazyHTML.query("h5") |> LazyHTML.text() |> squish() ==
+                 "What it can do to a card"
+
+        section
+        |> LazyHTML.query(~s([data-row="card_acts"][data-node="#{ref}"] [data-act]))
+        |> Enum.map(&{LazyHTML.attribute(&1, "data-act"), squish(LazyHTML.text(&1))})
+      end
+
+    assert [
+             [
+               {["answer"], "Answers a card's question with one of the choices it offers"},
+               {["change.params"], "Changes what a card holds for this canvas"}
+             ] = alice,
+             bob
+           ] = drawn
+
+    assert alice == bob
+  end
+
   test "every verb of the walk is a registered profile action" do
     {:ok, tool} = Sanctum.Catalog.get_tool("profile")
 

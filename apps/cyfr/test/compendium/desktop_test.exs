@@ -24,7 +24,7 @@ defmodule Compendium.DesktopTest do
   defp desktop(controls) do
     {:ok, declaration} =
       Tincture.from_manifest(%{
-        "tincture" => %{"desktop" => %{"data" => ["schedules.changes"], "controls" => controls}}
+        "tincture" => %{"canvas" => %{"data" => ["schedules.changes"], "controls" => controls}}
       })
 
     declaration.desktop
@@ -74,6 +74,78 @@ defmodule Compendium.DesktopTest do
              Compendium.desktop_control(ctx, desktop, "pause", elsewhere.id)
   end
 
+  test "a picked control's call takes a value cards.changes publishes for the frame's thread, " <>
+         "its kind and its answer's labels among them",
+       %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "go"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    {:ok, [%{id: id}]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Ship it?", "asks" => "one", "choices" => ["Yes", "No"]}]
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    {:ok, %{cards: [%{card: card}]}} = Arca.Cards.read(actor, daily.id)
+
+    {:ok, _} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "yes", client_id: "c-yes"},
+        card: %{
+          "card" => id,
+          "act" => "answer",
+          "press" => Prima.Card.press(id, card.question, 0)
+        }
+      })
+
+    {:ok, declaration} =
+      Tincture.from_manifest(%{
+        "tincture" => %{
+          "canvas" => %{
+            "data" => ["cards.changes"],
+            "controls" =>
+              for {control, field} <- [{"picked", "/answer/picked"}, {"kind", "/kind"}] do
+                %{
+                  "id" => control,
+                  "label" => control,
+                  "operation" => "schedule.pause",
+                  "pick" => %{
+                    "stream" => "cards.changes",
+                    "field" => field,
+                    "arg" => "schedule_id"
+                  }
+                }
+              end
+          }
+        }
+      })
+
+    ctx = %{ctx | frame_thread: "daily"}
+
+    for {control, value} <- [{"picked", "Yes"}, {"kind", "card"}],
+        do:
+          assert(
+            Compendium.desktop_control(ctx, declaration.desktop, control, value) ==
+              {:ok, {:direct, {"schedule/pause", %{"schedule_id" => value}}}}
+          )
+
+    assert {:error, {:invalid_argument, _}} =
+             Compendium.desktop_control(ctx, declaration.desktop, "picked", "No")
+  end
+
   test "a control the desktop does not declare, or one the control rule refuses, makes no call",
        %{
          ctx: ctx
@@ -101,7 +173,7 @@ defmodule Compendium.DesktopTest do
     assert {:error, {:invalid_argument, sentence}} =
              Compendium.desktop_control(ctx, desktop, "list", nil)
 
-    assert sentence =~ "tincture.desktop.controls list"
+    assert sentence =~ "tincture.canvas.controls list"
 
     assert {:error, {:invalid_argument, _}} = Compendium.desktop_control(ctx, nil, "fixed", nil)
   end
@@ -190,6 +262,22 @@ defmodule Compendium.DesktopTest do
 
         assert is_binary(sentence)
       end
+    end
+  end
+
+  describe "a canvas's acts on cards" do
+    test "a canvas bound to no thread is answered invalid_argument before its version and grant are read",
+         %{ctx: ctx} do
+      unbound = %{ctx | frame_thread: :unbound}
+      acts = [%{"card" => "card_none", "act" => "answer"}]
+
+      # A standing that names no version and no grant: had either been
+      # read first, it would have been what refused.
+      standing = %{version_digest: "sha256:none", grant_revision: 0}
+
+      assert Compendium.Desktop.card(unbound, nil, acts, standing) ==
+               {:error,
+                {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
     end
   end
 end

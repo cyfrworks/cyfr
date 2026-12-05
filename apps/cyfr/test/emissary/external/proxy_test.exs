@@ -184,7 +184,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "console-ok",
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         config_json: Jason.encode!(%{"console" => true})
       })
 
@@ -233,7 +233,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "plane-pin",
-        url: "https://localhost:99999/mcp"
+        url: "https://localhost:9/mcp"
       })
 
       assert {:error,
@@ -256,7 +256,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "autostart",
-        url: "https://localhost:99999/mcp"
+        url: "https://localhost:9/mcp"
       })
 
       athanor_id = ctx.athanor_id
@@ -299,7 +299,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "dispatch-test",
-        url: "https://localhost:99999/mcp"
+        url: "https://localhost:9/mcp"
       })
 
       athanor_id = ctx.athanor_id
@@ -307,7 +307,7 @@ defmodule Emissary.External.ProxyTest do
       # Pre-start the server
       Emissary.External.ServerSupervisor.ensure_started(
         name: "dispatch-test",
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
       )
@@ -360,7 +360,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "reserve-console",
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         config_json: Jason.encode!(%{"console" => true})
       })
 
@@ -393,7 +393,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "reserve-chain",
-        url: "https://localhost:99999/mcp"
+        url: "https://localhost:9/mcp"
       })
 
       on_exit(fn ->
@@ -463,7 +463,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "rowed",
-        url: "https://localhost:99999/mcp"
+        url: "https://localhost:9/mcp"
       })
 
       lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
@@ -513,7 +513,7 @@ defmodule Emissary.External.ProxyTest do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "console-rowless",
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         config_json: Jason.encode!(%{"console" => true})
       })
 
@@ -1095,7 +1095,7 @@ defmodule Emissary.External.ProxyTest do
         Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "kept",
-          url: "https://localhost:99999/mcp"
+          url: "https://localhost:9/mcp"
         })
 
       {:ok, server: server}

@@ -38,6 +38,7 @@ defmodule Aqua.SeedContractTest do
     browser.screenshot browser.status browser.turn_off browser.type
     build.compile build.toolchains
     canvas.catalog canvas.versions canvas.write
+    card.put card.read
     crew.ask crew.list
     entry.create entry.inspect entry.list entry.pull entry.search entry.setup_plan
     execution.logs execution.run
@@ -47,7 +48,7 @@ defmodule Aqua.SeedContractTest do
     http.put http.read
     layout.edit layout.get
     native_search
-    notes.forget notes.keep notes.list notes.pin notes.read notes.search notes.workspace
+    notes.forget notes.keep notes.list notes.pin notes.read notes.search
     program.list program.read program.send program.start program.stop program.wait
     request_setup.open
     schedule.create
@@ -63,14 +64,14 @@ defmodule Aqua.SeedContractTest do
     system.status
     thread.events thread.post thread.search
     threads.list threads.read
-    workspace.list workspace.open workspace.report
+    workspace.canvas workspace.list workspace.open workspace.report
   )
 
   test "the shipped soul is offered exactly its shipped list" do
     {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
 
     assert soul.tools == @shipped_tools
-    assert length(soul.tools) == 98
+    assert length(soul.tools) == 100
     # The browser's switch is the person's alone: no member is offered it.
     refute "browser.turn_on" in soul.tools
   end
@@ -241,13 +242,11 @@ defmodule Aqua.SeedContractTest do
     assert body =~ "Each write is the next version, whole"
 
     artisan = File.read!(Path.join([@seed, "scrolls", "cyfr", "skills", "artisan", "SKILL.md"]))
-    refute artisan =~ "| `canvas` |"
     refute artisan =~ ~r/canvas\.(write|catalog|versions)/
 
     for {file, text} <- [{"scrolls/cyfr/skills/canvas/SKILL.md", body}] do
       refute text =~ ~r/\b(module|modules|toolkit|tree|trees|render)\b/i, file
       refute text =~ ~r/\bglass(es)?\b/i, file
-      refute text =~ ~r/\bcards?\b/i, file
       refute text =~ "says yes", file
     end
   end
@@ -312,8 +311,8 @@ defmodule Aqua.SeedContractTest do
   end
 
   # `canvas.write` answers a reference pinned to the version it wrote, and
-  # the layout refuses a pinned reference, so the scroll's step that adds a
-  # canvas to the layout names it without its version.
+  # the layout refuses a pinned reference, so the scroll's step that names
+  # a canvas in the layout names it without its version.
   test "the canvas scroll adds a written canvas to the layout by its versionless reference" do
     body = canvas_scroll()
     [step] = Regex.run(~r/^4\. .*?(?=\n\n)/ms, body)
@@ -321,22 +320,23 @@ defmodule Aqua.SeedContractTest do
     assert step =~ "layout.edit"
     assert step =~ "pinned"
 
-    # The step's own example: the canvas entry it adds is the write's
-    # pinned reference with the version dropped, and the layout takes it,
-    # where it refuses the pinned one.
+    # The step's own example: the daily thread's canvas it names is the
+    # write's pinned reference with the version dropped, and the layout
+    # takes it, where it refuses the pinned one.
     [pinned] = Regex.run(~r/`(t:[^`]+:[0-9][^`]*)`/, step, capture: :all_but_first)
-    [entry] = Regex.run(~r/`(\{"id".*?\})`/, step, capture: :all_but_first)
+    [entry] = Regex.run(~r/`(\{"daily".*?\})`/, step, capture: :all_but_first)
     entry = Jason.decode!(entry)
 
     assert {:ok, %Prima.EntryRef{version: version} = parsed} =
              Prima.EntryRef.parse(pinned)
 
     assert is_binary(version)
-    assert entry["tincture"] == Prima.EntryRef.to_string(%{parsed | version: nil})
+    assert entry["daily"] == Prima.EntryRef.to_string(%{parsed | version: nil})
 
-    layout = &Prima.Layout.validate(%{"version" => 3, "canvases" => [&1]})
+    default = Prima.Layout.to_json(Prima.Layout.default())
+    layout = &Prima.Layout.validate(Map.merge(default, &1))
     assert {:ok, _} = layout.(entry)
-    assert {:error, _} = layout.(%{entry | "tincture" => pinned})
+    assert {:error, _} = layout.(%{entry | "daily" => pinned})
   end
 
   # An error the page does not catch before its ready puts the standard

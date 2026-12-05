@@ -16,9 +16,10 @@ defmodule PrismWeb.ShellPromptsTest do
   draws none of the frames' prompts and keeps each as it stands; the
   devices' prompt it draws over the page, which stays as it is.
 
-  The frames open as the layout places them: each tincture is a `full` app
-  over one of two canvases, opened by its canvas's `open`, so a frame
-  shown over one canvas is hidden once the other is shown.
+  The frames open as the threads' arrangements place them: each tincture
+  is a `full` app over the canvas of one of two threads, the daily thread
+  and a workspace thread, opened by its canvas's `open`, so a frame shown
+  over one thread's canvas is hidden once the other thread is shown.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -28,15 +29,19 @@ defmodule PrismWeb.ShellPromptsTest do
 
   alias Prism.Frames
 
-  # Which canvas each tincture is a full app over.
+  # The workspace thread the setup opens.
+  @work "thread_0190f3a2-7c4e-7a1b-8c00-00000000c0de"
+
+  # Which thread's canvas each tincture is a full app over.
   @placed %{
-    "plain-dash" => "one",
-    "blocked-dash" => "one",
-    "keeper-dash" => "two",
-    "radio-dash" => "two"
+    "plain-dash" => "daily",
+    "blocked-dash" => "daily",
+    "keeper-dash" => @work,
+    "radio-dash" => @work
   }
 
-  @canvases %{"one" => "markets", "two" => "notes-canvas"}
+  # The canvas each thread runs.
+  @canvases %{"daily" => "markets", @work => "notes-canvas"}
 
   setup %{conn: conn} do
     user = test_user()
@@ -137,7 +142,7 @@ defmodule PrismWeb.ShellPromptsTest do
       name,
       %{
         "entry" => "index.html",
-        "desktop" => %{}
+        "canvas" => %{}
       },
       [{"index.html", "<html><head></head><body>canvas</body></html>"}]
     )
@@ -154,34 +159,71 @@ defmodule PrismWeb.ShellPromptsTest do
       )
   end
 
-  # The person's layout: every tincture a minimised full app over the
-  # canvas `@placed` names, in both postures, so the canvas opens it.
+  # The person's layout and their workspace thread `@work`, each thread
+  # running the canvas `@canvases` names: every tincture a minimised full
+  # app over the canvas of the thread `@placed` names, in both postures, so
+  # the canvas opens it.
   defp layout!(user, athanor) do
-    canvases =
-      for {id, name} <- Enum.sort(@canvases) do
-        apps =
-          for {tincture, ^id} <- Enum.sort(@placed),
-              do: %{
-                "tincture" => "t:local.#{tincture}",
-                "placement" => "full",
-                "order" => 0,
-                "minimised" => true
-              }
-
-        posture = %{"tinctures" => apps}
-
-        %{
-          "id" => id,
-          "tincture" => "t:local.#{name}",
-          "postures" => %{"desk" => posture, "hand" => posture}
-        }
-      end
+    ctx = person(user, athanor)
 
     {:ok, _} =
-      Compendium.Providers.Layout.handle("layout", person(user, athanor), %{
+      Compendium.Providers.Layout.handle("layout", ctx, %{
         "action" => "edit",
-        "document" => %{"version" => 3, "canvases" => canvases},
+        "document" => %{
+          "version" => 4,
+          "daily" => "t:local.#{@canvases["daily"]}",
+          "workspace" => "t:local.#{@canvases[@work]}",
+          "postures" => postures("daily")
+        },
         "revision" => 0
+      })
+
+    workspace!(ctx)
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", ctx, %{
+        "action" => "arrange",
+        "thread" => @work,
+        "arrangement" => %{"postures" => postures(@work)},
+        "revision" => 0
+      })
+  end
+
+  # Both postures of the thread `subject`: each tincture `@placed` puts over
+  # its canvas, a minimised full app.
+  defp postures(subject) do
+    apps =
+      for {tincture, ^subject} <- Enum.sort(@placed),
+          do: %{
+            "tincture" => "t:local.#{tincture}",
+            "placement" => "full",
+            "order" => 0,
+            "minimised" => true
+          }
+
+    posture = %{"tinctures" => apps}
+    %{"desk" => posture, "hand" => posture}
+  end
+
+  defp workspace!(ctx) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, _} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: @work,
+        title: "Work",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: actor.user_id,
+          content: "Work",
+          payload: %{"ask" => "Work"}
+        },
+        pointer: %{author: actor.user_id, sent_by: "person", content: "Work", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: actor.user_id,
+        origin: :interactive
       })
   end
 
@@ -253,18 +295,19 @@ defmodule PrismWeb.ShellPromptsTest do
     Arca.Repo.all(from(f in Arca.Schemas.FrameCredential, where: f.name not in ^canvases))
   end
 
-  # Open `name` as the layout places it: its canvas shown, then the
-  # canvas's `open`, unless its frame shows already. Answers the page.
+  # Open `name` as its thread's arrangement places it: the thread shown,
+  # then its canvas's `open`, unless its frame shows already. Answers the
+  # page.
   defp open!(view, name) do
-    canvas_id = Map.fetch!(@placed, name)
-    render_hook(view, "switch_canvas", %{"canvas" => canvas_id})
+    subject = Map.fetch!(@placed, name)
+    render_hook(view, "switch_canvas", %{"canvas" => subject})
 
     case full(view, name) do
       %{visible: true} ->
         render(view)
 
       _not_shown ->
-        canvas = Frames.get(frames(view), {:canvas, canvas_id})
+        canvas = Frames.get(frames(view), {:canvas, subject})
         ref = "t:local.#{name}"
 
         render_hook(view, "frame_verb", %{
@@ -452,7 +495,7 @@ defmodule PrismWeb.ShellPromptsTest do
     wait_until(
       fn -> render(view) =~ ~s(data-ref="#{ref}") end,
       2_000,
-      "the desktop's own wait"
+      "the canvas's own wait"
     )
 
     wait_until(
@@ -786,7 +829,7 @@ defmodule PrismWeb.ShellPromptsTest do
       refute layer(view) =~ ~s(data-kind="pairing")
 
       assert view |> element(~s([data-test="held-back"])) |> render() =~
-               "Something on your desktop is waiting for your answer. Go back to the desktop to see it."
+               "Something on your canvas is waiting for your answer. Go back to the canvas to see it."
 
       # Pressed again: the same prompt waits, no second one.
       prompt_id = assigns(view).pairing_prompt

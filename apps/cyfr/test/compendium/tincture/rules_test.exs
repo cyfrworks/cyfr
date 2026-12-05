@@ -44,7 +44,7 @@ defmodule Compendium.Tincture.RulesTest do
   defp app_or_desktop(tincture, false), do: tincture
 
   defp app_or_desktop(tincture, true),
-    do: Map.merge(tincture, %{"desktop" => %{}, "entry" => "index.html"})
+    do: Map.merge(tincture, %{"canvas" => %{}, "entry" => "index.html"})
 
   defp manifest(tincture),
     do: %{
@@ -630,19 +630,19 @@ defmodule Compendium.Tincture.RulesTest do
   describe "a canvas" do
     @vanilla %{"entry" => "index.html"}
     @react %{"entry" => "dist/index.html", "build" => %{"tool" => "vite"}}
-    @template_sentence "a desktop declares tincture.entry index.html with no tincture.build, " <>
+    @template_sentence "a canvas declares tincture.entry index.html with no tincture.build, " <>
                          "or tincture.entry dist/index.html with tincture.build.tool vite"
 
     defp canvas(tincture \\ %{}, extra \\ %{}) do
       %{
-        "tincture" => Map.merge(Map.put(@vanilla, "desktop", %{}), tincture)
+        "tincture" => Map.merge(Map.put(@vanilla, "canvas", %{}), tincture)
       }
       |> Map.merge(extra)
     end
 
     defp canvas_refused(manifest, sentence) do
       assert Rules.validate_declaration(manifest) ==
-               {:error, {:invalid_tincture, "tincture.desktop: " <> sentence}}
+               {:error, {:invalid_tincture, "tincture.canvas: " <> sentence}}
 
       assert Compendium.tincture_declaration(manifest) == Rules.validate_declaration(manifest)
     end
@@ -680,15 +680,31 @@ defmodule Compendium.Tincture.RulesTest do
     end
 
     defp desktop_of(block) do
-      {:ok, declaration} = Rules.validate_declaration(canvas(%{"desktop" => block}))
+      {:ok, declaration} = Rules.validate_declaration(canvas(%{"canvas" => block}))
       declaration
+    end
+
+    test "that declares acts names the stream of its thread's cards in its data" do
+      for data <- [[], ["runs.changes"]] do
+        canvas_refused(
+          canvas(%{"canvas" => %{"data" => data, "acts" => ["answer"]}}),
+          "a canvas that declares acts names cards.changes in tincture.canvas.data: " <>
+            "it acts on the cards that stream hands it"
+        )
+      end
+
+      assert %Tincture{desktop: %{acts: ["answer", "change.params"]}} =
+               desktop_of(%{"data" => ["cards.changes"], "acts" => ["answer", "change.params"]})
+
+      # A canvas that declares no acts names the stream or not, as it chooses.
+      assert %Tincture{desktop: %{acts: []}} = desktop_of(%{"data" => ["runs.changes"]})
     end
 
     test "a vanilla canvas and a react canvas that keep the rules are answered as the struct" do
       for template <- [@vanilla, @react] do
         assert {:ok, %Tincture{} = decl} =
                  Rules.validate_declaration(
-                   canvas(Map.put(template, "desktop", %{"feeds" => ["btc"]}))
+                   canvas(Map.put(template, "canvas", %{"feeds" => ["btc"]}))
                  )
 
         assert Tincture.canvas?(decl)
@@ -718,32 +734,23 @@ defmodule Compendium.Tincture.RulesTest do
       end
     end
 
-    test "a manifest carrying a tincture.canvas block is refused as any canvas without its page" do
-      block = %{"canvas" => %{"module" => "canvas.js"}}
-
-      canvas_refused(
-        canvas(Map.merge(%{"entry" => nil}, block)),
-        @template_sentence
-      )
-    end
-
     test "each declaration a canvas may not make is refused with its own sentence" do
       refusals = [
         {canvas(%{"connect" => ["api.example.com"]}),
-         "a desktop declares no tincture.connect origin"},
+         "a canvas declares no tincture.connect origin"},
         {canvas(%{}, %{"caps" => %{"egress" => %{"domains" => ["api.example.com"]}}}),
-         "a desktop declares no caps.egress"},
+         "a canvas declares no caps.egress"},
         {canvas(%{}, %{"dependencies" => %{"static" => ["r:local.runs"]}}),
-         "a desktop declares no dependency on an entry, static or dynamic"},
+         "a canvas declares no dependency on an entry, static or dynamic"},
         {canvas(%{}, %{"dependencies" => %{"dynamic" => %{"discover" => true}}}),
-         "a desktop declares no dependency on an entry, static or dynamic"},
+         "a canvas declares no dependency on an entry, static or dynamic"},
         {canvas(%{"frame" => %{"capabilities" => ["fullscreen"]}}),
-         "a desktop declares no frame capability"},
-        {canvas(%{"actions" => ["execution.list"]}), "a desktop declares no system action"},
+         "a canvas declares no frame capability"},
+        {canvas(%{"actions" => ["execution.list"]}), "a canvas declares no system action"},
         {canvas(%{"frame" => %{"size" => %{"preferred" => %{"w" => 400, "h" => 640}}}}),
-         "a desktop declares no size: it fills the screen"},
+         "a canvas declares no size: it fills the screen"},
         {canvas(%{"subjects" => ["run"]}),
-         "a desktop declares no tincture.subjects: it is never opened with one"}
+         "a canvas declares no tincture.subjects: it is never opened with one"}
       ]
 
       for {manifest, sentence} <- refusals, do: canvas_refused(manifest, sentence)
@@ -769,7 +776,7 @@ defmodule Compendium.Tincture.RulesTest do
     test "a canvas declaring background is refused" do
       canvas_refused(
         canvas(%{"frame" => %{"background" => true}}),
-        "a desktop declares no background: hidden, it reads and acts on nothing"
+        "a canvas declares no background: hidden, it reads and acts on nothing"
       )
 
       assert {:ok, %Tincture{frame: %{background: false}}} =
@@ -794,20 +801,27 @@ defmodule Compendium.Tincture.RulesTest do
         shape: object_shape(["name"])
       }
 
+      # A stream bound to the frame's thread takes its subject from the
+      # gate, so a canvas names it with none.
+      threaded = %{subjected | bind: :thread}
+
+      assert Rules.check_streams(desktop_of(%{"data" => ["notes.changes"]}), [threaded | table]) ==
+               :ok
+
       for {block, table, sentence} <- [
             {%{"data" => ["executions.deltas"]}, table,
-             "tincture.desktop.data names executions.deltas, which a desktop cannot read: " <>
+             "tincture.canvas.data names executions.deltas, which a canvas cannot read: " <>
                "the stream declares no shape"},
             {%{"data" => ["builds.progress"]}, table,
-             "tincture.desktop.data names builds.progress, which no provider declares"},
+             "tincture.canvas.data names builds.progress, which no provider declares"},
             {%{"data" => ["feed.results"]}, table,
-             "tincture.desktop.data names feed.results, which is read by name: " <>
-               "a desktop names each feed in tincture.desktop.feeds"},
+             "tincture.canvas.data names feed.results, which is read by name: " <>
+               "a canvas names each feed in tincture.canvas.feeds"},
             {%{"data" => ["notes.changes"]}, [subjected | table],
-             "tincture.desktop.data names notes.changes, whose subject a desktop would have to name"},
+             "tincture.canvas.data names notes.changes, whose subject a canvas would have to name"},
             {%{"feeds" => ["btc"]}, Enum.reject(table, &(&1.name == "feed.results")),
-             "tincture.desktop.feeds names feeds, and no provider declares feed.results for a " <>
-               "desktop to read them"}
+             "tincture.canvas.feeds names feeds, and no provider declares feed.results for a " <>
+               "canvas to read them"}
           ] do
         assert Rules.check_streams(desktop_of(block), table) ==
                  {:error, {:invalid_tincture, sentence}},
@@ -839,7 +853,7 @@ defmodule Compendium.Tincture.RulesTest do
         assert Rules.check_canvas_files(manifest, paths) ==
                  {:error,
                   {:invalid_tincture,
-                   "tincture.desktop: its page #{entry} is not among the " <>
+                   "tincture.canvas: its page #{entry} is not among the " <>
                      "version's files"}}
       end
 
@@ -867,7 +881,7 @@ defmodule Compendium.Tincture.RulesTest do
         {:error,
          {:invalid_tincture,
           "tincture.streams names #{name}, which declares a shape: " <>
-            "a stream that declares a shape is read by a desktop alone, in tincture.desktop.data"}}
+            "a stream that declares a shape is read by a canvas alone, in tincture.canvas.data"}}
 
     test "is refused in an app, framed or not, whatever its subject" do
       table = canvas_table()
@@ -941,7 +955,7 @@ defmodule Compendium.Tincture.RulesTest do
         Rules.validate_declaration(%{
           "tincture" => %{
             "entry" => "index.html",
-            "desktop" => Map.merge(%{"data" => ["runs.changes"], "controls" => controls}, block)
+            "canvas" => Map.merge(%{"data" => ["runs.changes"], "controls" => controls}, block)
           }
         })
 
@@ -962,7 +976,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert Compendium.tincture_check_desktop(controls_of([control("schedule.pause")]), []) ==
                :ok
 
-      # A declaration with no desktop block holds nothing here.
+      # A declaration with no canvas block holds nothing here.
       {:ok, app} = Rules.validate_declaration(manifest(%{}))
       assert Rules.check_desktop(app, []) == :ok
     end
@@ -1036,7 +1050,7 @@ defmodule Compendium.Tincture.RulesTest do
 
     test "never run an unknown, administrator's, in-run, consent-walk or read operation" do
       walk =
-        "a step of a grant's consent walk: a desktop asks for a grant itself, and the " <>
+        "a step of a grant's consent walk: a canvas asks for a grant itself, and the " <>
           "person grants in CYFR's grant prompt"
 
       for {operation, why} <- [
@@ -1054,13 +1068,45 @@ defmodule Compendium.Tincture.RulesTest do
           ] do
         assert control_check([control("schedule.pause", %{"id" => "ok"}), control(operation)]) ==
                  {:error,
-                  {:invalid_tincture, "tincture.desktop.controls c1 runs #{operation}, #{why}"}},
+                  {:invalid_tincture, "tincture.canvas.controls c1 runs #{operation}, #{why}"}},
                operation
 
         assert {:error, {:invalid_tincture, "a control runs " <> _}} =
                  Rules.control_runs(operation),
                operation
       end
+    end
+
+    test "never run card.act, at publish or at the press of a canvas installed with one, while thread.send still asks" do
+      sentence =
+        "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
+
+      assert control_check([control("schedule.pause", %{"id" => "ok"}), control("card.act")]) ==
+               {:error,
+                {:invalid_tincture, "tincture.canvas.controls c1 runs card.act, #{sentence}"}}
+
+      assert Rules.control_runs("card.act") ==
+               {:error, {:invalid_tincture, "a control runs card.act, #{sentence}"}}
+
+      # The press of a canvas installed with one reads the control again
+      # against the rule, and is refused before anything runs.
+      desktop = controls_of([control("card.act")]).desktop
+
+      assert Compendium.desktop_control(Sanctum.TestContext.local(), desktop, "c1", nil) ==
+               {:error,
+                {:invalid_argument, "tincture.canvas.controls c1 runs card.act, #{sentence}"}}
+
+      assert Rules.control_runs("thread.send") == {:ok, :asks}
+    end
+
+    test "a request never names card.act, while thread.send is still asked for" do
+      assert Rules.request_operation("card.act") ==
+               {:error,
+                {:invalid_tincture,
+                 "a request for card.act, which no frame reaches but a canvas: a canvas sends " <>
+                   "a card's act with cyfr.card"}}
+
+      assert Rules.request_operation("thread.send") == :ok
     end
 
     test "a request names a person-only act: an agent-only tool or one that asks for confirmation" do
@@ -1131,7 +1177,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert check.(%{"field" => "/execution_id"}, both) == :ok
       assert check.(%{"stream" => "tags.changes", "field" => "/name"}, both) == :ok
 
-      where = "tincture.desktop.controls c1: the pick"
+      where = "tincture.canvas.controls c1: the pick"
 
       for {fields, block, sentence} <- [
             {%{"stream" => "tags.changes", "field" => "/counts"}, both,
@@ -1151,14 +1197,14 @@ defmodule Compendium.Tincture.RulesTest do
              "#{where}'s field /meta/servers reaches a json value in the stream's shape, which " <>
                "declares no string, list of strings or enum: a pick takes one the shape declares"},
             {%{"stream" => "tags.changes", "field" => "/tags"}, %{},
-             "#{where} reads tags.changes, which the desktop does not: a pick reads a stream in " <>
-               "tincture.desktop.data, or feed.results with a feed in tincture.desktop.feeds"},
+             "#{where} reads tags.changes, which the canvas does not: a pick reads a stream in " <>
+               "tincture.canvas.data, or feed.results with a feed in tincture.canvas.feeds"},
             {%{"stream" => "feed.results", "subject" => "weather", "field" => "/result"}, both,
-             "#{where} reads feed.results, which the desktop does not: a pick reads a stream in " <>
-               "tincture.desktop.data, or feed.results with a feed in tincture.desktop.feeds"},
+             "#{where} reads feed.results, which the canvas does not: a pick reads a stream in " <>
+               "tincture.canvas.data, or feed.results with a feed in tincture.canvas.feeds"},
             {%{"stream" => "feed.results", "field" => "/result"}, both,
-             "#{where} reads feed.results, which the desktop does not: a pick reads a stream in " <>
-               "tincture.desktop.data, or feed.results with a feed in tincture.desktop.feeds"},
+             "#{where} reads feed.results, which the canvas does not: a pick reads a stream in " <>
+               "tincture.canvas.data, or feed.results with a feed in tincture.canvas.feeds"},
             {%{"field" => "/kind", "arg" => "server"}, both,
              "#{where} fills server, which schedule.pause takes no argument named"}
           ] do
@@ -1188,7 +1234,7 @@ defmodule Compendium.Tincture.RulesTest do
 
       publish = fn block ->
         manifest = %{
-          "tincture" => %{"entry" => "index.html", "desktop" => block}
+          "tincture" => %{"entry" => "index.html", "canvas" => block}
         }
 
         Compendium.Tincture.check_version(manifest, [{"index.html", 1}])
@@ -1212,7 +1258,7 @@ defmodule Compendium.Tincture.RulesTest do
         block = block.(field, "schedule_id")
 
         sentence =
-          "tincture.desktop.controls c1: the pick's field #{field} is outside /result/: a pick " <>
+          "tincture.canvas.controls c1: the pick's field #{field} is outside /result/: a pick " <>
             "from feed.results reads beneath the feed's result"
 
         assert control_check(block["controls"], block) == {:error, {:invalid_tincture, sentence}},
@@ -1233,7 +1279,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert control_check(block["controls"], block) ==
                {:error,
                 {:invalid_tincture,
-                 "tincture.desktop.controls c1: the pick fills server, which schedule.pause takes " <>
+                 "tincture.canvas.controls c1: the pick fills server, which schedule.pause takes " <>
                    "no argument named"}}
     end
 
@@ -1251,13 +1297,13 @@ defmodule Compendium.Tincture.RulesTest do
       assert control_check(block["controls"], block) == :ok
 
       manifest = %{
-        "tincture" => %{"entry" => "index.html", "desktop" => block}
+        "tincture" => %{"entry" => "index.html", "canvas" => block}
       }
 
       assert {:ok, _size} = Compendium.Tincture.check_version(manifest, [{"index.html", 1}])
     end
 
-    # The plan's desktop block, its two controls among them: the vpn
+    # The plan's canvas block, its two controls among them: the vpn
     # control picks a server from the feed's result into feed.press's pick
     # argument.
     test "the plan's vpn example publishes" do
@@ -1288,7 +1334,7 @@ defmodule Compendium.Tincture.RulesTest do
           "widgets" => %{
             "weather" => %{"fields" => %{"units" => %{"type" => "enum", "values" => ["c", "f"]}}}
           },
-          "desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}
+          "canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}
         },
         "chrome" => "chrome.css"
       }
@@ -1296,7 +1342,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert control_check(block["controls"], block) == :ok
 
       manifest = %{
-        "tincture" => %{"entry" => "index.html", "desktop" => block}
+        "tincture" => %{"entry" => "index.html", "canvas" => block}
       }
 
       chrome = ":root { --chrome-radius: 8px; }"
@@ -1321,7 +1367,7 @@ defmodule Compendium.Tincture.RulesTest do
     defp chrome_of(path) do
       {:ok, declaration} =
         Rules.validate_declaration(%{
-          "tincture" => %{"entry" => "index.html", "desktop" => %{"chrome" => path}}
+          "tincture" => %{"entry" => "index.html", "canvas" => %{"chrome" => path}}
         })
 
       declaration
@@ -1352,7 +1398,7 @@ defmodule Compendium.Tincture.RulesTest do
              ) == {:ok, %{"fonts" => []}}
 
       {:ok, bare} =
-        Rules.validate_declaration(%{"tincture" => %{"entry" => "index.html", "desktop" => %{}}})
+        Rules.validate_declaration(%{"tincture" => %{"entry" => "index.html", "canvas" => %{}}})
 
       assert Rules.check_chrome(bare, reader(%{})) == {:ok, nil}
       {:ok, app} = Rules.validate_declaration(manifest(%{}))
@@ -1363,12 +1409,12 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.check_chrome(chrome_of("chrome.css"), reader(%{})) ==
                {:error,
                 {:invalid_tincture,
-                 "tincture.desktop.chrome chrome.css is not among the version's files"}}
+                 "tincture.canvas.chrome chrome.css is not among the version's files"}}
 
       assert chrome_check(":root {\n  --chrome-radius: 30px;\n}", %{}, "themes/night.css") ==
                {:error,
                 {:invalid_tincture,
-                 "tincture.desktop.chrome themes/night.css line 2: --chrome-radius is a whole number of px from 0 to 24"}}
+                 "tincture.canvas.chrome themes/night.css line 2: --chrome-radius is a whole number of px from 0 to 24"}}
     end
 
     test "a texture is a PNG or an SVG in the version, at most 512 KiB and 2048 pixels a side" do
@@ -1384,7 +1430,7 @@ defmodule Compendium.Tincture.RulesTest do
       at_cap = at_cap <> :binary.copy(<<0>>, cap.bytes - byte_size(at_cap))
       assert {:ok, _} = chrome_check(css, %{fits | "t.png" => at_cap})
 
-      where = "tincture.desktop.chrome chrome.css"
+      where = "tincture.canvas.chrome chrome.css"
 
       for {files, sentence} <- [
             {Map.delete(fits, "t.png"), "#{where}: t.png is not among the version's files"},
@@ -1420,7 +1466,7 @@ defmodule Compendium.Tincture.RulesTest do
     test "SVG texture dimensions come from the actual root" do
       css = ":root { --chrome-texture-title: url(t.svg); }"
       big = ~s(<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096"></svg>)
-      where = "tincture.desktop.chrome chrome.css: t.svg"
+      where = "tincture.canvas.chrome chrome.css: t.svg"
 
       for prolog <- [
             ~s(<!-- <svg width="1" height="1"> -->\n),
@@ -1449,7 +1495,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert {:ok, %{"fonts" => [%{"src" => "fonts/inter.woff2"}]}} =
                chrome_check(css, %{"fonts/inter.woff2" => woff2()})
 
-      where = "tincture.desktop.chrome chrome.css: fonts/inter.woff2"
+      where = "tincture.canvas.chrome chrome.css: fonts/inter.woff2"
 
       for {files, sentence} <- [
             {%{"fonts/inter.woff2" => "wOFF" <> "rest"}, "#{where} is not a WOFF2 font"},

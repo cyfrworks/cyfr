@@ -37,6 +37,9 @@ config :sanctum,
     # Workspace threads: opened from a daily thread for one piece of work,
     # reporting back to it.
     Aqua.Providers.Workspace,
+    # A thread's cards: Aqua's to write and read, the person's and a
+    # canvas's to act on.
+    Aqua.Providers.Card,
     # What was kept out of a thread — a separate object from the tape,
     # which is what lets a thread be erased honestly.
     Aqua.Providers.Notes,
@@ -87,6 +90,9 @@ config :sanctum,
     # `cyfr`: a person's recent files and the offers waiting for them, the
     # stream a canvas reads; no tool (the files are `Arca.Providers.Files`').
     Cyfr.Providers.Files,
+    # `cyfr`: the cards of the thread a canvas draws, the stream a canvas
+    # reads; no tool (the cards are `Aqua.Providers.Card`'s).
+    Cyfr.Providers.Cards,
     # `aqua`: how the person's CYFR stands, the stream a canvas reads; no tool.
     Aqua.Providers.Status
   ]

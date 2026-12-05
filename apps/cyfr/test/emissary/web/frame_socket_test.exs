@@ -140,6 +140,7 @@ defmodule Emissary.Web.FrameSocketTest do
           projection: ["kind", "schedule_id", "status", "revision", "at"],
           deadline_bound: 600,
           shape: Prima.Provider.Stream.delivered(shape),
+          reads: "reads the schedules a test pictures",
           refresh: {__MODULE__, :refresh},
           key: "schedule_id",
           removal: "removed",
@@ -211,6 +212,54 @@ defmodule Emissary.Web.FrameSocketTest do
       receive do
         :continue -> Opus.Feeds.latest(ctx, feed)
       end
+    end
+  end
+
+  # A canvas-readable stream bound to the frame's thread, on the thread
+  # topic, whose picture names the thread it was read for: what a frame is
+  # handed is the thread the gate supplied.
+  defmodule Threaded do
+    @moduledoc false
+    @behaviour Prima.Provider
+
+    @impl true
+    def service, do: "threaded"
+
+    @impl true
+    def tools, do: []
+
+    @impl true
+    def handle(_tool, _ctx, _args), do: {:error, :unreachable}
+
+    @impl true
+    def streams do
+      {:ok, shape} =
+        Prima.Canvas.Shape.validate(%{
+          "type" => "object",
+          "fields" => %{"thread" => %{"type" => "string"}},
+          "required" => ["thread"]
+        })
+
+      [
+        %Prima.Provider.Stream{
+          name: "threaded.changes",
+          topic: :thread,
+          projection: ["thread", "revision", "at"],
+          subject: ~S"\A[A-Za-z0-9_-]{1,64}\z",
+          bind: :thread,
+          deadline_bound: 600,
+          shape: Prima.Provider.Stream.delivered(shape),
+          reads: "reads the thread its frame draws",
+          refresh: {__MODULE__, :refresh},
+          key: "thread",
+          stale_after: 60
+        }
+      ]
+    end
+
+    def refresh(_ctx, thread) do
+      at = DateTime.utc_now()
+      {:ok, [%{thread: thread, revision: DateTime.to_unix(at, :microsecond), at: at}]}
     end
   end
 
@@ -295,7 +344,7 @@ defmodule Emissary.Web.FrameSocketTest do
       "name" => name,
       "version" => @version,
       "publisher" => "local",
-      "tincture" => %{"entry" => "index.html", "desktop" => desktop}
+      "tincture" => %{"entry" => "index.html", "canvas" => desktop}
     })
   end
 
@@ -358,10 +407,12 @@ defmodule Emissary.Web.FrameSocketTest do
           1
       end
 
+    thread = Keyword.get(opts, :thread)
+
     mint =
       if Keyword.get(opts, :validation, false),
         do: &TinctureAuth.mint_validation_credential/5,
-        else: &TinctureAuth.mint_frame_credential/5
+        else: &TinctureAuth.mint_frame_credential(&1, &2, &3, &4, &5, thread)
 
     {:ok, %{credential: bearer, id: id}} = mint.(source, reference, digest, revision, frame_id)
     %{bearer: bearer, id: id, frame_id: frame_id}
@@ -1264,6 +1315,38 @@ defmodule Emissary.Web.FrameSocketTest do
     assert %{"type" => "event", "data" => %{"ref" => ^their_ref}} = answer(their_socket, 1)
   end
 
+  test "a stream bound to the frame's thread opens for the thread its credential was minted for and no other; a frame of none is refused it",
+       %{source: source} do
+    Sanctum.Catalog.with_providers([Threaded], fn ->
+      name = "sock-threaded-#{System.unique_integer([:positive])}"
+      digest = canvas!(source, name, %{"data" => ["threaded.changes"]})
+      bound = frame!(source, name, digest, thread: "thread_x")
+      unbound = frame!(source, name, digest)
+
+      socket = Socket.connect({:canvas, bound.frame_id})
+      Socket.subscribe(socket, 1, bound.bearer, "threaded.changes")
+      assert %{"type" => "subscribed"} = answer(socket, 1)
+
+      assert %{"type" => "event", "data" => %{"thread" => "thread_x", "refresh" => true}} =
+               answer(socket, 1)
+
+      assert %{"type" => "snapshot"} = answer(socket, 1)
+
+      # A subscribe naming another thread is refused, and so is one naming
+      # its own: the thread is the gate's to supply, from the row.
+      for {sub, thread} <- [{2, "thread_y"}, {3, "thread_x"}] do
+        Socket.subscribe(socket, sub, bound.bearer, "threaded.changes", thread)
+        assert %{"type" => "ended", "error" => %{"message" => message}} = answer(socket, sub)
+        assert message =~ "does not declare that stream"
+      end
+
+      other = Socket.connect({:canvas, unbound.frame_id})
+      Socket.subscribe(other, 1, unbound.bearer, "threaded.changes")
+      assert %{"type" => "ended", "error" => %{"message" => message}} = answer(other, 1)
+      assert message =~ "bound to none"
+    end)
+  end
+
   # A confirmation opened on `ctx`'s person's own topic, its id `letter`
   # repeated: its ref.
   defp confirmed(ctx, letter) do
@@ -1571,9 +1654,12 @@ defmodule Emissary.Web.FrameSocketTest do
   end
 
   # The catalog's canvas-readable streams that every frame opens with no
-  # subject of its own.
+  # subject of its own: a thread-bound one is refused to a frame bound to
+  # no thread, as these are.
   defp shaped_streams do
-    for %Prima.Provider.Stream{shape: %{}, filter: nil} = stream <- Sanctum.Catalog.streams(),
+    for %Prima.Provider.Stream{shape: %{}, filter: nil, bind: bind} = stream <-
+          Sanctum.Catalog.streams(),
+        bind != :thread,
         do: stream
   end
 

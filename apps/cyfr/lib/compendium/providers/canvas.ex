@@ -4,7 +4,7 @@
 defmodule Compendium.Providers.Canvas do
   @moduledoc """
   The `canvas` tool: a person's canvases, each a tincture that declares
-  the `tincture.desktop` block, read and written through
+  the `tincture.canvas` block, read and written through
   `Compendium.Canvas`.
 
     * `catalog` answers what a canvas may read: every canvas-readable
@@ -14,7 +14,7 @@ defmodule Compendium.Providers.Canvas do
       glass opens, which one is kept, which validation last failed) and
       its revision.
     * `write` writes a new canvas version whole, its page's files on the
-      vanilla or the React template and the parts of its desktop block it
+      vanilla or the React template and the parts of its canvas block it
       uses (what it reads, its controls, its preferences and its chrome),
       built first
       when it is React, after allocating its version number, and
@@ -95,28 +95,40 @@ defmodule Compendium.Providers.Canvas do
             ),
             Arg.new("data", :json,
               description:
-                "write: the desktop block's data, the canvas-readable streams the page " <>
+                "write: the canvas block's data, the canvas-readable streams the page " <>
                   "opens, by name from catalog's streams; omit when it opens none"
             ),
             Arg.new("feeds", :json,
               description:
-                "write: the desktop block's feeds, the names of the bound feeds the page " <>
+                "write: the canvas block's feeds, the names of the bound feeds the page " <>
                   "reads; omit when it reads none"
             ),
             Arg.new("controls", :json,
               description:
-                "write: the desktop block's controls, [{id, label, operation, args, pick}], " <>
+                "write: the canvas block's controls, [{id, label, operation, args, pick}], " <>
                   "each run by the shell on the person's tap; omit when it offers none"
             ),
             Arg.new("prefs", :json,
               description:
-                "write: the desktop block's prefs, the schema of its preferences " <>
-                  "{widgets, desktop}; omit when it keeps none"
+                "write: the canvas block's prefs, the schema of its preferences " <>
+                  "{widgets, canvas}; omit when it keeps none"
             ),
             Arg.new("chrome", :string,
               description:
-                "write: the desktop block's chrome, the path among files of its chrome.css; " <>
+                "write: the canvas block's chrome, the path among files of its chrome.css; " <>
                   "omit for the default chrome"
+            ),
+            Arg.new("params", :json,
+              description:
+                "write: the canvas block's params, the shape of what the page reads of a " <>
+                  "card's params, as a stream's shape is written; omit when it reads none"
+            ),
+            Arg.new("acts", :json,
+              description:
+                "write: the canvas block's acts, the acts on a card the page sends, each once, " <>
+                  "of " <>
+                  Enum.join(Prima.Manifest.Tincture.card_acts(), ", ") <>
+                  "; omit when it sends none"
             )
           ],
           kind: :write,

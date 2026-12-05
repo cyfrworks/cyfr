@@ -8,8 +8,8 @@ defmodule PrismWeb.CanvasLive do
   placement puts it, the chrome the shell draws around each app, and the
   shelf.
 
-  It reads the layout through `Compendium.layout/2` and draws the visible
-  canvas's frame filling the apps' area (the layer above the shelf;
+  It reads the layout through `Compendium.layout/2` and draws the canvas
+  of the thread shown filling the apps' area (the layer above the shelf;
   a hidden canvas's frame is held invisible and frozen, and a validation
   frame is hidden and inert), narrowed by the tiles beside it; its tiles
   at their edge and share; its windows at their geometry; and the active
@@ -24,7 +24,8 @@ defmodule PrismWeb.CanvasLive do
   The page stacks by z-index alone, from the bottom: the canvas's frame
   (0); tiles (20); the windows shown, 30 plus each one's rank in the
   stacking order, whatever the layout's orders are (at most 32 apps, so up
-  to 61); a full app (64); the canvas's own controls, 65 to 69 (the shelf
+  to 61); a workspace thread's browser view (62); a full app (64); the
+  canvas's own controls, 65 to 69 (the shelf
   65, the shell's own chips on it and the fallback's line after them 67,
   the layout note 68, the connection notice 69); a Dashboard page's overlay
   over the desktop (65, `PrismWeb.Layouts`) and the top bar (66); the chat's
@@ -62,37 +63,54 @@ defmodule PrismWeb.CanvasLive do
   close. At a phone's width the shelf keeps room for the open apps, each
   drawn as its icon, so an app minimised there comes back with a tap.
 
+  A workspace thread's browser view (`browser`, the shell's: the thread
+  and where its arrangement places the view, `Prism.Arrangement.browser/1`)
+  is a window of CYFR's own, never a frame: the view the shell renders
+  into the `browser_view` slot (`PrismWeb.ShellLive.BrowserLive`), in a
+  wrapper that carries `data-canvas-frame="browser"` and wears the
+  chrome's title bar, with minimise as its one control, and a window's
+  edges, so the hook moves, resizes and minimises it as it does a window,
+  sending the same events naming the frame `browser`. It stands at 62,
+  above the apps' windows and under a full app. Its title bar, edges and
+  shelf entry are drawn, and it is shown, only while the view has
+  something to show (the assign's `shown`, which the view tells the
+  shell); otherwise the wrapper stays, hidden, holding the view. In the
+  hand, where every app is full, it is full too: no title bar, edges or
+  geometry, a capsule with minimise its one control, and minimised and
+  restored as an app is there.
+
   The shelf (`#canvas-shelf`, along the bottom, its height
   `--canvas-shelf-height` in `canvas_chrome.css`, drawn with the
   visible canvas, and like the canvas's other
   controls above a full app and within reach) holds, from the left: room for
-  the shell's own chips, which `PrismWeb.ShellLive` draws; with more than
-  one canvas, a dot per canvas (`#canvas-switcher`, each a button carrying
-  `data-canvas` that asks the shell to show it, `switch_canvas` with
-  `canvas`, the current one pressed); the visible canvas's open apps
+  the shell's own chips, which `PrismWeb.ShellLive` draws; the
+  open apps of the thread shown
   (`data-canvas-shelf-app`, the active one marked, a minimised one dimmed;
-  a click raises it, `frame_raise`, or restores it, `app_restore`); and
+  a click raises it, `frame_raise`, or restores it, `app_restore`), and
+  the browser view while it is minimised; and
   room at the right end for the shell's gear, chat and Aqua
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
-  reads a horizontal swipe on the shelf as a canvas switch. The shelf
-  lists the apps the shell holds and the ones the shell's arrangement
-  holds minimised.
+  reads a horizontal swipe on the shelf as a move to the next or the
+  previous thread. The shelf lists the apps the shell holds and the ones
+  the thread's arrangement holds minimised.
 
   The posture is the client's: the `Canvas` hook (`assets/js/canvas/`)
   reports `hand` or `desk` as the event `posture`, and any other value is
   ignored. Before the first report the canvas draws `desk`. Each
   layout read is sent to the shell whole, as
   `{PrismWeb.CanvasLive, :layout, posture, read}` (`Compendium.layout/2`'s
-  answer), and the shell opens, stands and discards frames for it
-  (`Prism.Frames.arrange/5`); a read that fails is sent as
-  `{PrismWeb.CanvasLive, :layout_unavailable}`. The canvas
-  itself opens no frame and holds no credential. An update with
+  answer), and the shell opens, stands and discards frames for the
+  thread shown in that posture (`Prism.Frames.show_thread/6`); a read
+  that fails is sent as `{PrismWeb.CanvasLive, :layout_unavailable}`. The
+  canvas itself opens no frame and holds no credential. An update with
   `reload: true` reads the layout again.
 
   Assigns: `context`, `frames` (the shell's `Prism.Frames`), `tinctures`
-  (the shell's tincture cards), `arrangement` (the shell's arrangement for
-  the posture, `nil` before its first read, when this layer's own read
-  stands in).
+  (the shell's tincture cards), `arrangement` (the shell's threads in
+  order, each with its subject `id`, its `title`, the canvas it runs and
+  the apps its arrangement places in the posture; `nil` before the
+  shell's first read, when no waiting app is drawn), `browser` (nil on
+  the daily thread and before a workspace thread's arrangement is read).
 
   The hook sits on an empty element of its own, `#<id>-hook`, after the
   frames, which carries `data-posture`; it reads the layer as that
@@ -142,6 +160,7 @@ defmodule PrismWeb.CanvasLive do
   # their rank.
   @tile_z 20
   @window_z 30
+  @browser_z 62
 
   @impl true
   def mount(socket) do
@@ -150,13 +169,14 @@ defmodule PrismWeb.CanvasLive do
        posture: "desk",
        loaded: nil,
        arrangement: nil,
-       read: nil,
        layout_unavailable: false,
        frames: Frames.new(),
        streamed: nil,
        tinctures: [],
        programs: [],
-       athanor_route: nil
+       athanor_route: nil,
+       browser: nil,
+       browser_view: []
      )}
   end
 
@@ -215,16 +235,16 @@ defmodule PrismWeb.CanvasLive do
 
   defp wrapper_id(id, frame_id), do: "#{id}-frame-#{frame_id}"
 
-  # The posture's arrangement, read under the caller's context. A read
+  # The layout for the posture, read under the caller's context. A read
   # that fails keeps what is drawn and marks the posture read, so the
   # next update does not read again; the next posture report does.
   defp load(socket) do
     %{context: ctx, posture: posture} = socket.assigns
 
     case Compendium.layout(ctx, posture) do
-      {:ok, %{arrangement: arrangement} = read} ->
+      {:ok, read} ->
         send(self(), {__MODULE__, :layout, posture, read})
-        assign(socket, read: arrangement, loaded: posture, layout_unavailable: false)
+        assign(socket, loaded: posture, layout_unavailable: false)
 
       {:error, _refusal} ->
         send(self(), {__MODULE__, :layout_unavailable})
@@ -238,15 +258,13 @@ defmodule PrismWeb.CanvasLive do
 
   @impl true
   def render(assigns) do
-    # The shell's arrangement, current with every gesture; before its first
-    # read, this layer's own.
-    arrangement = assigns.arrangement || assigns.read
+    # The shell's threads, current with every gesture.
+    arrangement = assigns.arrangement
     visible = Frames.visible_canvas(assigns.frames)
     active = active_app(assigns.frames, visible)
 
     assigns =
       assign(assigns,
-        canvases: canvases(arrangement),
         visible: visible,
         active: active,
         boxes: boxes(assigns.frames),
@@ -339,6 +357,84 @@ defmodule PrismWeb.CanvasLive do
         </div>
       </div>
 
+      <%!-- The browser view of the workspace thread shown: after the frames'
+           container, so its presence moves no frame. --%>
+      <div
+        :if={@browser}
+        id={"#{@id}-browser"}
+        data-canvas-frame="browser"
+        data-canvas-place={if(@posture == "hand", do: "full", else: "window")}
+        data-canvas-geometry={
+          @posture != "hand" && geometry_attribute({:window, @browser.placement.geometry})
+        }
+        data-canvas-shown={to_string(@browser.shown and not @browser.placement.minimised)}
+        inert={@covering != nil}
+        class={[
+          if(@posture == "hand",
+            do: "pointer-events-auto absolute inset-0 z-[64] flex flex-col bg-surface-base",
+            else: "canvas-window pointer-events-auto absolute overflow-hidden"
+          ),
+          (@browser.placement.minimised or not @browser.shown) && "hidden"
+        ]}
+        style={@posture != "hand" && browser_box(@browser.placement)}
+      >
+        <div
+          :if={@browser.shown and @posture == "hand"}
+          class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
+          role="toolbar"
+          aria-label="Aqua's browser controls"
+        >
+          <button
+            type="button"
+            class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+            data-canvas-action="minimise"
+            phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
+            aria-label="Minimise"
+            title="Minimise"
+          >
+            <svg
+              class="h-4 w-4"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path stroke-linecap="round" d="M6 16h12" />
+            </svg>
+          </button>
+        </div>
+        <div
+          :if={@browser.shown and @posture != "hand"}
+          class="canvas-titlebar"
+          data-canvas-grip="browser"
+        >
+          <span class="canvas-app-icon" aria-hidden="true">◎</span>
+          <span class="canvas-app-name">Aqua's browser</span>
+          <div class="canvas-controls" role="toolbar" aria-label="Aqua's browser controls">
+            <button
+              type="button"
+              class="canvas-ghost"
+              data-canvas-action="minimise"
+              phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
+              aria-label="Minimise"
+              title="Minimise"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11h8" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="canvas-app-body overflow-y-auto p-3">
+          {render_slot(@browser_view, @browser.thread)}
+        </div>
+        <div
+          :for={edge <- if(@browser.shown and @posture != "hand", do: edges(:window), else: [])}
+          class="canvas-edge"
+          data-canvas-edge={edge}
+          aria-hidden="true"
+        >
+        </div>
+      </div>
+
       <%!-- The `Canvas` hook, on an empty element of its own: the page locks
            the element an event is pushed from until its reply, and a locked
            element around the frames keeps a frame the layer discards while
@@ -366,23 +462,10 @@ defmodule PrismWeb.CanvasLive do
       <nav
         :if={@shelf}
         id="canvas-shelf"
-        aria-label="Canvases and open tinctures"
+        aria-label="Threads and open tinctures"
         class="canvas-shelf pointer-events-auto"
       >
         <div class="canvas-shelf-chips" aria-hidden="true"></div>
-        <div :if={length(@canvases) > 1} id="canvas-switcher" role="group" aria-label="Canvases">
-          <button
-            :for={{canvas, index} <- Enum.with_index(@canvases, 1)}
-            type="button"
-            phx-click="switch_canvas"
-            phx-value-canvas={canvas.id}
-            data-canvas={canvas.id}
-            aria-pressed={to_string(canvas.id == @visible)}
-            aria-label={canvas.id}
-            title={if index <= 8, do: "#{canvas.id} (Ctrl+Alt+#{index})", else: canvas.id}
-            class="canvas-dot"
-          ></button>
-        </div>
         <%!-- The open apps and the running programs scroll sideways as one
              row, so neither takes the other's room and nothing reaches the
              shelf's right end. --%>
@@ -402,6 +485,19 @@ defmodule PrismWeb.CanvasLive do
             >
               <span class="canvas-app-icon" aria-hidden="true">{app.icon}</span>
               <span class="canvas-shelf-app-name truncate">{app.name}</span>
+            </button>
+            <button
+              :if={@browser && @browser.shown && @browser.placement.minimised}
+              type="button"
+              phx-click={JS.push("app_restore", value: %{ref: "browser"})}
+              data-canvas-shelf-app="browser"
+              data-canvas-minimised="true"
+              aria-label="Aqua's browser, minimised: restore it"
+              title="Aqua's browser, minimised: restore it"
+              class="canvas-shelf-app"
+            >
+              <span class="canvas-app-icon" aria-hidden="true">◎</span>
+              <span class="canvas-shelf-app-name truncate">Aqua's browser</span>
             </button>
           </div>
           <%!-- The person's running programs, as the shell holds them from C8:
@@ -640,6 +736,12 @@ defmodule PrismWeb.CanvasLive do
   defp canvases(arrangement) when is_list(arrangement), do: arrangement
   defp canvases(nil), do: []
 
+  # The browser view's window, at its geometry, above the apps' windows.
+  defp browser_box(%{geometry: %{x: x, y: y, w: w, h: h}}),
+    do:
+      "left: #{percent(x)}; top: #{percent(y)}; width: #{percent(w)}; height: #{percent(h)}; " <>
+        "z-index: #{@browser_z};"
+
   # The key of the shown full frame, which covers every other layer, or nil.
   defp covering(frames) do
     case Frames.active(frames) do
@@ -682,8 +784,8 @@ defmodule PrismWeb.CanvasLive do
 
   # The visible canvas's apps on the shelf, in the order they were opened:
   # each held app (a click raises it, or restores it when minimised), then
-  # each app the layout read holds minimised and no frame does (a click
-  # restores it).
+  # each app the thread's arrangement holds minimised and no frame does
+  # (a click restores it).
   defp shelf_apps(_assigns, _arrangement, nil, _active), do: []
 
   defp shelf_apps(assigns, arrangement, canvas, active) do

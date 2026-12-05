@@ -46,16 +46,24 @@ defmodule Prima.Provider do
       * `subject` — the grammar a subject must match, as the source of an
         anchored regular expression, or `nil` for a stream that takes no
         subject.
-      * `bind` — `nil`, or `:holder` for a stream whose subject is the
+      * `bind` — `nil`; `:holder` for a stream whose subject is the
         grant holder's own user id: the gate supplies it and refuses any
         other, so what rides one person's topic reaches no other person's
-        grant. A holder-bound stream has a subject grammar, which the
-        holder's id must also match.
+        grant; or `:thread` for a stream whose subject is the thread the
+        caller's frame opening is bound to (`Sanctum.Context`'s
+        `frame_thread`): the gate supplies it, refuses any other, and
+        refuses a caller whose frame is bound to no thread or that came
+        from no frame. A bound stream has a subject grammar, which the
+        holder's id or the thread must also match.
       * `deadline_bound` — the longest a grant on it lives, in seconds; a
         grant's own deadline is never later.
       * `shape` — `nil`, or the normalized `Prima.Canvas.Shape` of its
         payload, which makes the stream canvas-readable: an `object` whose
         field names are exactly the projection's.
+      * `reads` — what the stream reads, in one plain line a person can
+        judge on a grant ("reads your runs: …"), which the grant sheet
+        draws beside the stream's name. A stream with a shape carries one;
+        a stream with none needs none.
       * `refresh` — `nil`, or `{module, function}`, called with the context
         and the subject and answering `{:ok, [payload]}`: the current state
         a subscriber is handed before the live events.
@@ -81,7 +89,7 @@ defmodule Prima.Provider do
         fresh one is stale; its deliverer reads it again before then.
     """
 
-    @type bind :: :holder | nil
+    @type bind :: :holder | :thread | nil
 
     @type t :: %__MODULE__{
             name: String.t(),
@@ -91,6 +99,7 @@ defmodule Prima.Provider do
             bind: bind(),
             deadline_bound: pos_integer(),
             shape: Prima.Canvas.Shape.t() | nil,
+            reads: String.t() | nil,
             refresh: {module(), atom()} | nil,
             filter: String.t() | nil,
             key: String.t() | nil,
@@ -108,6 +117,7 @@ defmodule Prima.Provider do
       subject: nil,
       bind: nil,
       shape: nil,
+      reads: nil,
       refresh: nil,
       filter: nil,
       key: nil,
@@ -127,11 +137,13 @@ defmodule Prima.Provider do
     @doc """
     Whether `stream` is a well-formed declaration: a stream name, an atom
     topic, a non-empty list of distinct field names, a subject grammar that
-    compiles and is anchored at both ends (or none), a binding of `nil` or
-    `:holder` (a holder-bound stream with a grammar), a positive bound, and
+    compiles and is anchored at both ends (or none), a binding of `nil`,
+    `:holder` or `:thread` (a bound stream with a grammar), a positive bound,
     a `shape`, `refresh` and `filter` each `nil` or as `t:t/0` describes,
-    and the delivery contract's `key`, `removal`, `reread` and
-    `stale_after` as the moduledoc gives them: on a stream with a shape, a
+    `reads` one non-blank line, holding none of `Prima.Card.line_breaks/0`,
+    on a stream with a shape and `nil` or such a line on any other, and the
+    delivery contract's `key`, `removal`, `reread` and `stale_after` as the
+    moduledoc gives them: on a stream with a shape, a
     `revision` and an `at` in it and a `stale_after`, and on any other
     none of them.
     A struct missing any field is not one.
@@ -145,6 +157,7 @@ defmodule Prima.Provider do
           bind: bind,
           deadline_bound: deadline_bound,
           shape: shape,
+          reads: reads,
           refresh: refresh,
           filter: filter,
           key: key,
@@ -157,7 +170,7 @@ defmodule Prima.Provider do
         projection?(projection) and subject_grammar?(subject) and
         bind?(bind, subject) and
         is_integer(deadline_bound) and deadline_bound > 0 and
-        shape?(shape, projection) and refresh?(refresh) and
+        shape?(shape, projection) and reads?(reads, shape) and refresh?(refresh) and
         filter?(filter, projection, subject) and
         delivery?(shape, projection, key, {removal, reread}, stale_after)
     end
@@ -208,13 +221,17 @@ defmodule Prima.Provider do
     @spec revision(DateTime.t()) :: non_neg_integer()
     def revision(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
 
-    @doc "Whether the stream's subject is its grant holder's own user id (`bind: :holder`)."
-    @spec holder_bound?(t()) :: boolean()
-    def holder_bound?(%__MODULE__{bind: :holder}), do: true
-    def holder_bound?(%__MODULE__{}), do: false
+    @doc """
+    Whether the gate supplies the stream's subject: its grant holder's own
+    user id (`bind: :holder`) or the thread of the caller's frame opening
+    (`bind: :thread`).
+    """
+    @spec bound?(t()) :: boolean()
+    def bound?(%__MODULE__{bind: bind}) when bind in [:holder, :thread], do: true
+    def bound?(%__MODULE__{}), do: false
 
     # A clause error's report would print the argument.
-    def holder_bound?(_other), do: raise(ArgumentError, "expected a Prima.Provider.Stream")
+    def bound?(_other), do: raise(ArgumentError, "expected a Prima.Provider.Stream")
 
     @doc """
     Whether the stream admits `subject`: `nil` for a stream that takes none,
@@ -234,7 +251,7 @@ defmodule Prima.Provider do
     def admits?(_other, _subject), do: raise(ArgumentError, "expected a Prima.Provider.Stream")
 
     defp bind?(nil, _subject), do: true
-    defp bind?(:holder, subject), do: is_binary(subject)
+    defp bind?(bind, subject) when bind in [:holder, :thread], do: is_binary(subject)
     defp bind?(_bind, _subject), do: false
 
     # Proper before it is walked: an improper tail would fail the walk with
@@ -258,6 +275,17 @@ defmodule Prima.Provider do
     end
 
     defp shape?(_shape, _projection), do: false
+
+    # A canvas-readable stream says what it reads, in one line the grant
+    # sheet draws on the stream's row.
+    defp reads?(nil, shape), do: is_nil(shape)
+
+    defp reads?(reads, _shape) when is_binary(reads),
+      do:
+        String.valid?(reads) and String.trim(reads) != "" and
+          not String.contains?(reads, Prima.Card.line_breaks())
+
+    defp reads?(_reads, _shape), do: false
 
     # As for `topic`, `nil` and the booleans are atoms that name nothing.
     defp refresh?(nil), do: true

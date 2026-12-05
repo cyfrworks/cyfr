@@ -6,6 +6,7 @@
 package guard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -433,5 +434,52 @@ func TestAChangeRefusedWithItsRouteWithdrawnIsToldApart(t *testing.T) {
 		if err == nil || refusal.Withdrawn != errors.Is(err, ErrRouteWithdrawn) {
 			t.Fatalf("a change refused as %+v returned %v", refusal, err)
 		}
+	}
+}
+
+// Greets answers the namespace a guard of any namespace judges once it
+// greets, asks it nothing, and fails where nothing listens; a cancel ends
+// its wait on a guard that has not greeted.
+func TestGreetsAnswersTheGreetingGuardsNamespace(t *testing.T) {
+	g := startScripted(t, "net:[4026532999]")
+	netns, err := Greets(context.Background(), g.path)
+	if err != nil || netns != "net:[4026532999]" {
+		t.Fatalf("Greets answered %q, %v", netns, err)
+	}
+	c := g.accept(t)
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := c.Read(make([]byte, MaxMessageBytes)); n != 0 || err == nil {
+		t.Fatalf("Greets sent %d bytes and left the connection open: %v", n, err)
+	}
+	if _, err := Greets(context.Background(), filepath.Join(t.TempDir(), "none.sock")); err == nil {
+		t.Fatal("Greets answered where no guard listens")
+	}
+	silent := filepath.Join(t.TempDir(), "silent.sock")
+	l, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: silent, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	answered := make(chan error, 1)
+	go func() {
+		_, err := Greets(ctx, silent)
+		answered <- err
+	}()
+	// Dialled and accepted, Greets is waiting for the hello when the cancel
+	// comes.
+	held, err := l.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { held.Close() })
+	cancel()
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatal("Greets answered a guard that never greeted")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancel did not end Greets' wait")
 	}
 }

@@ -251,6 +251,50 @@ defmodule Aqua.LoopTest do
              Aqua.Loop.Turn.build(ctx, turn, authority: authority, excerpt?: false)
   end
 
+  # The shipped soul is offered `card.put`: its turn is told how to write
+  # cards, and its facts how many of the room's cards are open and wait,
+  # read as the turn is built.
+  test "the soul's turn is told to write cards, and its facts count the room's open and waiting cards",
+       %{ctx: ctx, thread: daily} do
+    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
+    script!([reply("one"), reply("two")])
+
+    spec = fn turn ->
+      {:ok, pinned} = Tape.turn(ctx, turn.id)
+      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
+      spec
+    end
+
+    first = accept!(ctx, daily, "hello")
+    assert :completed = Task.await(run(ctx, first), 30_000)
+    before = spec.(first)
+
+    assert before.system =~ "\n\n---\n\n## Cards\n\nWrite the work as cards"
+    refute before.system =~ "## Plans"
+    refute before.facts =~ "## Open cards"
+
+    second = accept!(ctx, daily, "plan the trip")
+
+    {:ok, _} =
+      Arca.Cards.put(Sanctum.Context.actor(ctx), second.id, %{
+        fence: second.fence,
+        cards: [
+          %{"title" => "Find the fares", "kind" => "task"},
+          %{"title" => "Which day?", "kind" => "question", "asks" => "words"},
+          %{"title" => "Pack", "kind" => "task", "mark" => "dropped"}
+        ]
+      })
+
+    assert :completed = Task.await(run(ctx, second), 30_000)
+    after_cards = spec.(second)
+
+    assert after_cards.system == before.system
+
+    assert after_cards.facts =~
+             "## Open cards\n\nThis thread has 2 open, 1 of them waiting on the person; " <>
+               "`card.read` lists them."
+  end
+
   test "a daily and a workspace thread's prompt lists the requests still waiting in it, and no other's",
        %{ctx: ctx, thread: daily} do
     workspace =

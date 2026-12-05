@@ -49,7 +49,6 @@ defmodule Aqua.Loop.PolicyTest do
     {"the browser's turn off", "browser", %{"action" => "turn_off"}},
     {"a kept note", "notes", %{"action" => "keep", "name" => "n", "content" => "c"}},
     {"the pinned page", "notes", %{"action" => "pin", "content" => "c"}},
-    {"a workspace's notes", "notes", %{"action" => "workspace", "content" => "c"}},
     {"a forgotten note", "notes", %{"action" => "forget", "name" => "n"}},
     {"a workspace opened", "workspace", %{"action" => "open", "title" => "t", "ask" => "a"}},
     {"a workspace report", "workspace",
@@ -254,7 +253,7 @@ defmodule Aqua.Loop.PolicyTest do
       # The answer names one thread and no execution: the reads whose
       # declaration reads the answer's own ids carry it, every other none.
       assert for({name, ["thr_a"]} <- carried, do: name) |> Enum.sort() ==
-               ["file.read", "thread.events", "thread.search"]
+               ["card.read", "file.read", "thread.events", "thread.search"]
 
       assert for({name, [_ | _] = threads} <- carried, threads != ["thr_a"], do: name) == []
     end

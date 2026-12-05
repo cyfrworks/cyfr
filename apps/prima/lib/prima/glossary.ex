@@ -15,7 +15,7 @@ defmodule Prima.Glossary do
     tincture:
       "A tincture is a page that runs in its own sealed frame on your screen, " <>
         "with only what you grant it.",
-    canvas: "A canvas is the tincture beneath the others: your desktop page.",
+    canvas: "A canvas is the tincture beneath the others: what fills your screen.",
     scroll: "A scroll is a set of written instructions Aqua follows.",
     entry: "An entry is anything in the Compendium: a reagent or a tincture.",
     compendium: "The Compendium is the catalogue of everything you can run or open here.",

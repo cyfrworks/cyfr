@@ -54,7 +54,7 @@ defmodule Prima.OutboxRecordTest do
 
   test "the rosters are closed" do
     assert OutboxRecord.kinds() ==
-             ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report brain_forget)
+             ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send brain_forget)
 
     assert OutboxRecord.source_kinds() == ~w(schedule_occurrence message turn thread)
     assert OutboxRecord.reply_outcomes() == ~w(done failed cancelled uncertain)
@@ -89,6 +89,31 @@ defmodule Prima.OutboxRecordTest do
              })
 
     assert map_size(snapshot) == 4
+  end
+
+  test "a canvas's send is a record of its thread at the send's instant, naming no row" do
+    assert %OutboxRecord{
+             source_kind: "thread",
+             source_id: "thr_work",
+             source_revision: "2026-11-05T12:00:00.000001Z",
+             athanor_id: "ath_1",
+             kind: "card_send",
+             snapshot:
+               %{
+                 "thread_id" => "thr_work",
+                 "person_id" => "usr_1",
+                 "origin" => "interactive"
+               } = snapshot
+           } =
+             OutboxRecord.card_send(%{
+               athanor_id: "ath_1",
+               thread_id: "thr_work",
+               sent_at: @at,
+               person_id: "usr_1",
+               origin: :interactive
+             })
+
+    assert map_size(snapshot) == 3
   end
 
   defp report(attrs) do

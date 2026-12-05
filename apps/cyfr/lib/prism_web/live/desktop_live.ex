@@ -10,6 +10,11 @@ defmodule PrismWeb.DesktopLive do
   page's place while no Dashboard page is open over it, and the address a
   Dashboard page's close returns to (`path/1`).
 
+  A workspace thread's address, `/a/<athanor>/workspace/<id>`
+  (`thread_path/2`), is this page too: the desktop's own hook reads the
+  thread from it and the shell shows that thread's canvas, as its lookup
+  admits it (`PrismWeb.ShellLive`), so the page does nothing with it.
+
   `?publisher=<p>&tincture_name=<n>` (the palette's and Aqua's
   `ui.tincture.focus`) asks the desktop to open that tincture; the
   desktop's own hook reads it from this page's address and hands it to
@@ -37,7 +42,7 @@ defmodule PrismWeb.DesktopLive do
         {:ok, redirect(socket, to: "/login?error=no_athanor")}
 
       _athanor ->
-        {:ok, socket |> assign(:page_title, "Desktop") |> assign(:overlay, false)}
+        {:ok, socket |> assign(:page_title, "Canvas") |> assign(:overlay, false)}
     end
   end
 
@@ -60,4 +65,15 @@ defmodule PrismWeb.DesktopLive do
   @doc "The desktop's address for the athanor route `route`: `/a/<route>`, or `/` for none."
   @spec path(String.t() | nil) :: String.t()
   def path(route), do: PrismWeb.Focus.path(route, "")
+
+  @doc """
+  The address of thread `subject` in the athanor `route` names: a
+  workspace thread's own, `/a/<route>/workspace/<id>`, and the daily
+  thread's, the desktop's (`path/1`).
+  """
+  @spec thread_path(String.t() | nil, String.t()) :: String.t()
+  def thread_path(route, "daily"), do: path(route)
+
+  def thread_path(route, id) when is_binary(id),
+    do: PrismWeb.Focus.path(route, "/workspace/" <> URI.encode(id, &URI.char_unreserved?/1))
 end

@@ -1601,12 +1601,25 @@ defmodule Cyfr.DocsDriftTest do
     assert_action_table("### The vault (`vault` tool)", "vault")
   end
 
+  test "the guide's cards table is the card tool's operations" do
+    assert_action_table("### Cards (`card` tool)", "card")
+  end
+
   test "the guide's consent-walk table is the profile tool's operations" do
     assert_action_table("### The consent walk (`profile` tool)", "profile")
   end
 
-  test "the guide's canvas table is the canvas tool's operations" do
-    assert_action_table("### Canvases (`canvas` tool)", "canvas")
+  test "the guide's canvas table is the canvas tool's operations, its write row naming every " <>
+         "argument write takes" do
+    heading = "### Canvases (`canvas` tool)"
+    assert_action_table(heading, "canvas")
+
+    [args] = for [action, args | _] <- guide_table(heading), action == "`write`", do: args
+
+    for %Prima.Arg{name: name} <- operations("canvas")["write"].args do
+      assert name in backquoted(args),
+             "integration-guide.md's canvas write row does not name the argument `#{name}`"
+    end
   end
 
   # The table of what a canvas reads has a row for each stream a canvas may
@@ -1960,7 +1973,9 @@ defmodule Cyfr.DocsDriftTest do
     prefs: "document",
     ask: "widget",
     settings: "page, ref",
-    request: "operation, args"
+    request: "operation, args",
+    show: "file",
+    card: "acts"
   }
 
   defp tincture_list("served-types") do
@@ -2012,17 +2027,20 @@ defmodule Cyfr.DocsDriftTest do
       "| `streams[]` | #{list.(keys.(%Prima.Manifest.Tincture.Stream{name: ""}))} |",
       "| `actions[]` | an operation name, `tool.action` |",
       "| `subjects[]` | one of #{list.(Prima.Manifest.Tincture.subject_kinds())} |",
-      "| `desktop` | #{list.(keys.(%Prima.Manifest.Tincture.Desktop{}))}, each optional |",
-      "| `desktop.data[]`, `desktop.feeds[]` | at most #{bounds.names} each: a stream's name, " <>
+      "| `canvas` | #{list.(keys.(%Prima.Manifest.Tincture.Desktop{}))}, each optional |",
+      "| `canvas.data[]`, `canvas.feeds[]` | at most #{bounds.names} each: a stream's name, " <>
         "a feed's name |",
-      "| `desktop.controls[]` | #{list.(keys.(%Prima.Manifest.Tincture.Control{id: "", label: "", operation: ""}))}: " <>
+      "| `canvas.controls[]` | #{list.(keys.(%Prima.Manifest.Tincture.Control{id: "", label: "", operation: ""}))}: " <>
         "at most #{bounds.controls}; `label` 1 to #{bounds.label_points} code points |",
-      "| `desktop.controls[].pick` | #{list.(keys.(%Prima.Manifest.Tincture.Pick{stream: "", field: "", arg: ""}))} |",
-      "| `desktop.prefs` | `desktop`, `widgets`: at most #{bounds.widgets} widgets, each section " <>
+      "| `canvas.controls[].pick` | #{list.(keys.(%Prima.Manifest.Tincture.Pick{stream: "", field: "", arg: ""}))} |",
+      "| `canvas.prefs` | `canvas`, `widgets`: at most #{bounds.widgets} widgets, each section " <>
         "at most #{bounds.fields} `fields` of #{list.(Prima.Manifest.Tincture.field_types())}; " <>
         "`string` `max` #{string_from} to #{string_to}; `enum` #{values_from} to #{values_to} " <>
         "`values`; never a widget field #{list.(Prima.Manifest.Tincture.widget_fixed_fields())} |",
-      "| `desktop.chrome` | a relative path to a `.css` file in the version |"
+      "| `canvas.chrome` | a relative path to a `.css` file in the version |",
+      "| `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of " <>
+        "a card's `params` |",
+      "| `canvas.acts[]` | one of #{list.(Prima.Manifest.Tincture.card_acts())}, each once |"
     ]
   end
 

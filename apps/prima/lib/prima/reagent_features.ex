@@ -13,7 +13,7 @@ defmodule Prima.ReagentFeatures do
   refuses a reagent that uses one, and only then does the runner
   validate the reagent as `check/1` does, to name that refusal in
   this module's sentence. `wasm-tools`' wasmparser is the engine's own
-  release (0.263, which Wasmtime 51.0.0 and wasm-tools 1.263.0 both
+  release (0.263, which Wasmtime 51.0.1 and wasm-tools 1.263.0 both
   use), so both decode the async canonical options and builtins alike,
   and `tests/fixtures/reagent_features.json` holds the two to the
   same answers. The refusal at compile is what holds a reagent stored
@@ -22,7 +22,7 @@ defmodule Prima.ReagentFeatures do
 
   ## Admission policy
 
-  Wasmtime 51.0.0's defaults turn on `gc`, `gc-types`, `exceptions`,
+  Wasmtime 51.0.1's defaults turn on `gc`, `gc-types`, `exceptions`,
   `cm-async` and `threads`. The runner builds its engine with Wasmtime's
   `component-model-async` feature and names every switch: base async on,
   its extensions off, and GC, threads, the component model's error

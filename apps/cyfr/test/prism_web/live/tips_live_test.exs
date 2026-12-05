@@ -20,7 +20,7 @@ defmodule PrismWeb.TipsLiveTest do
     {view, html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
     assert Enum.map(TipsLive.show_me(), &elem(&1, 0)) ==
-             ~w(desktop modes people keys failures)
+             ~w(canvases modes people keys failures)
 
     for {id, _path} <- TipsLive.show_me() do
       assert has_element?(view, "#tip-#{id} h3")
@@ -33,16 +33,21 @@ defmodule PrismWeb.TipsLiveTest do
     PrismWeb.Vocabulary.refute_vocabulary(html)
   end
 
-  test "the desktop's tip meets tincture and canvas each with its plain sentence", %{conn: conn} do
+  test "the canvases tip shows Aqua's page at the canvas settings, meets tincture and canvas each with its plain sentence, and says Aqua names one workspace thread's canvas",
+       %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+
+    assert List.keyfind(TipsLive.show_me(), "canvases", 0) == {"canvases", "/aqua?canvases=1"}
 
     for word <- [:tincture, :canvas] do
       assert has_element?(
                view,
-               ~s(#tip-desktop [data-glossary="#{word}"]),
+               ~s(#tip-canvases [data-glossary="#{word}"]),
                Prima.Glossary.sentence(word)
              )
     end
+
+    assert has_element?(view, "#tip-canvases", "names another canvas for one workspace thread")
   end
 
   test "the modes tip names the Compendium with its plain sentence", %{conn: conn} do

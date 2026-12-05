@@ -5,6 +5,6 @@
   "description": "The canvas proof's probe canvas, a vanilla page: it reads the feed candles and draws them as its own SVG, keeps a counter running, opens a tincture from its own button, and offers checks of its page's own requests under the canvas policy.",
   "tincture": {
     "entry": "index.html",
-    "desktop": {"feeds": ["candles"]}
+    "canvas": {"feeds": ["candles"]}
   }
 }

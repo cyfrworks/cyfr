@@ -50,7 +50,7 @@ defmodule Prima.ConsentPreview do
       (`Prima.Authority.Blob.server_record?/1`). One row per server.
     * `limits` — the six fields of `Prima.Limits`, as `Prima.Limits.to_map/1` writes them.
     * `frame` — a tincture's `capabilities`, `placement` (`canvas` for a
-      desktop, one that declares the `tincture.desktop` block; absent for the
+      canvas, one that declares the `tincture.canvas` block; absent for the
       shell's default) and `background`.
     * `streams` — `name` and `subject` (a literal, `"*"`, or absent). One
       row per stream and subject, so one stream declared under two
@@ -63,12 +63,15 @@ defmodule Prima.ConsentPreview do
       `subject` for a feed's results, and the RFC 6901 pointer `field`
       into that stream's shape (`Prima.Manifest.Tincture`). One row per
       desktop that offers any control.
+    * `card_acts` — `acts`, the acts on a card a canvas declares it sends,
+      each one of `Prima.Manifest.Tincture.card_acts/0`, sorted and each
+      once. One row per canvas that declares any.
 
   Only `egress`, `storage`, `tools` and `limits` can be narrowed
   (`narrowable_kinds/0`); a row of another kind is granted whole or not at
   all and is never marked narrowed, and neither is a wildcard tools row,
   which is the whole ask. Lists of names are sets: no name twice, and at
-  most 256. A kind outside these ten is refused, and so is a field a
+  most 256. A kind outside these eleven is refused, and so is a field a
   kind does not carry.
 
   ## Removed bindings
@@ -102,7 +105,8 @@ defmodule Prima.ConsentPreview do
     :frame,
     :streams,
     :system_actions,
-    :controls
+    :controls,
+    :card_acts
   ]
   @narrowable [:egress, :storage, :tools, :limits]
 
@@ -117,6 +121,7 @@ defmodule Prima.ConsentPreview do
           | :streams
           | :system_actions
           | :controls
+          | :card_acts
 
   @typedoc "A removed binding in its JSON form (`check_removed/1`)."
   @type removed :: %{required(String.t()) => String.t() | nil}
@@ -141,7 +146,7 @@ defmodule Prima.ConsentPreview do
   @spec version() :: pos_integer()
   def version, do: @version
 
-  @doc "The ten row kinds."
+  @doc "The eleven row kinds."
   @spec kinds() :: [kind()]
   def kinds, do: @kinds
 
@@ -273,7 +278,16 @@ defmodule Prima.ConsentPreview.Row do
 
   @kinds Map.new(Prima.ConsentPreview.kinds(), &{Atom.to_string(&1), &1})
   @narrowable Prima.ConsentPreview.narrowable_kinds()
-  @one_per_node [:egress, :storage, :tools, :limits, :frame, :system_actions, :controls]
+  @one_per_node [
+    :egress,
+    :storage,
+    :tools,
+    :limits,
+    :frame,
+    :system_actions,
+    :controls,
+    :card_acts
+  ]
   @max_text 1024
   @max_set 256
   @wildcard "*"
@@ -429,6 +443,7 @@ defmodule Prima.ConsentPreview.Row do
 
   defp spec(:system_actions), do: {~w(actions), [], %{"actions" => &operations?/1}}
   defp spec(:controls), do: {~w(controls), [], %{"controls" => &controls?/1}}
+  defp spec(:card_acts), do: {~w(acts), [], %{"acts" => &card_acts?/1}}
 
   defp each(values, checks) do
     fields = values |> Map.keys() |> Enum.sort()
@@ -533,6 +548,15 @@ defmodule Prima.ConsentPreview.Row do
   end
 
   defp pick?(_pick), do: false
+
+  # The acts a canvas declares as its canonical declaration holds them:
+  # at least one, each a card act, in ascending order, so each once.
+  defp card_acts?([_ | _] = acts) do
+    Enum.all?(acts, &(&1 in Tincture.card_acts())) and
+      acts |> Enum.chunk_every(2, 1, :discard) |> Enum.all?(fn [a, b] -> a < b end)
+  end
+
+  defp card_acts?(_acts), do: false
 
   # The wildcard stands alone: beside a named tool it would read as both
   # every tool and a list of some.

@@ -269,6 +269,10 @@ defmodule Prima.RefusalTest do
     {:schedule_turn_ended, :conflict},
     {:wait_not_a_turn, :forbidden},
     {:propose_not_a_turn, :forbidden},
+    {:cards_not_a_turn, :forbidden},
+    {:card_by_unbound_frame, :invalid_argument},
+    {{:entry, 2, {:conflict, "That card's question changed since it was read"}}, :conflict},
+    {{:entry, 0, :busy}, :rate_limited},
     {:schedule_changed, :conflict},
     {:execution_unavailable, :unavailable},
     {:message_too_long, :invalid_argument},
@@ -664,6 +668,22 @@ defmodule Prima.RefusalTest do
         assert is_binary(message) and message != "", "#{inspect(reason)} has no sentence"
         assert Refusal.reason?(reason) or is_binary(reason)
       end
+    end
+
+    test "a list's entry is refused in its reason's class and sentence, after the place it " <>
+           "holds, and an entry of an unknown reason is unknown" do
+      assert %Refusal{
+               class: :rate_limited,
+               message:
+                 "The list's entry 3, counted from 0: The turn queue is full — send again " <>
+                   "after the current turn"
+             } = Refusal.classify({:entry, 3, :busy})
+
+      assert capture_log(fn ->
+               assert %Refusal{class: :internal} = Refusal.classify({:entry, 0, :novel})
+             end) =~ "Prima.Refusal"
+
+      refute Refusal.reason?({:entry, -1, :busy})
     end
 
     test "an unreadable dependency is damage, and an index behind its files is unavailable" do

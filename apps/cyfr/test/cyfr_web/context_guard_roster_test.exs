@@ -24,7 +24,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     DesktopLive ChatRedirectLive AquaLive FilesLive ActivitiesLive
     EnforcementsLive ExecutionsLive CompendiumLive EntryLive RegistryLive
     MyReportsLive BuildsLive VaultLive ApiKeysLive WebhooksLive
-    SchedulesLive SettingsLive ProgramsLive TipsLive LegalLive WorkspaceLive
+    SchedulesLive SettingsLive ProgramsLive TipsLive LegalLive
   )
 
   # The sign-in page and the invitation page are what an anonymous caller
@@ -37,7 +37,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   # The desktop is the `:athanor` session's root layout's, beside the page.
   @nested ~w(
     ShellLive TopbarLive AquaPanelLive ChatOverlayLive ThreadPaneLive SharedThreadLive
-    WorkspaceLive.BrowserLive
+    ShellLive.BrowserLive
   )
 
   # Each `handle_event` and `update` that acts on the context runs inside `guard/2`.

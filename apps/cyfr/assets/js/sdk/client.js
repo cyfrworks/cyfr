@@ -19,6 +19,7 @@ import {
   decodeConnectionMessage,
   decodeCredentialClosed,
   decodeToFrame,
+  isActs,
   isDesktopId,
   isFrameId,
   isPressValue,
@@ -42,8 +43,9 @@ const MAX_QUEUED_VERBS = 32
 // second, doubling with each try that brings no picture, to half a minute.
 const REOPEN_FIRST_MS = 1000
 const REOPEN_MOST_MS = 30000
-// How long a press of a control, a write of the preferences or a request
-// waits for the shell's answer before it settles as uncertain: the shell
+// How long a press of a control, a write of the preferences, a send of
+// acts on cards or a request waits for the shell's answer before it
+// settles as uncertain: the shell
 // answers at once, so only a socket that went away leaves one unanswered.
 // Once the shell says the person is asked (`requested`), it waits for
 // their decision as long as a person may take.
@@ -133,21 +135,23 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 //
 // A canvas's page learns it is one from the first message on its port,
 // `canvas`, which comes before its credential and names its open's mode,
-// data path and declared streams, and the desktop's preferences,
-// appearance and person (`desktop`, and the `desktop` event); any other
+// data path and declared streams, and the canvas's preferences,
+// appearance and person (`canvas`, and the `canvas` event), and the thread
+// its frame is bound to (`thread`); any other
 // frame's first message is its credential, or the subject it was opened
 // on before it (`subject`).
 //
-// A canvas presses a control it declares (`press`) and writes its
-// preferences (`prefs`), and any frame asks the person for an act
-// (`request`), each sent with a call number of its own and answered by the
+// A canvas presses a control it declares (`press`), writes its
+// preferences (`prefs`) and sends acts on cards (`card`), and any frame
+// asks the person for an act (`request`), each sent with a call number of
+// its own and answered by the
 // shell, or its bridge, with its outcome and that number: the promise each
 // answers settles with the answer carrying its number, whatever order
 // answers arrive in, and one never answered settles as refused `uncertain`
 // after a while, never tried again; a request, or a press the person
 // approves first, waits longer once the shell says the person is asked. A
 // write's answer carries the document and the revision the shell now
-// holds, which `desktop` and its event follow, so a stale write is
+// holds, which `canvas` and its event follow, so a stale write is
 // answered with the document to write over. Until the first of the two, shell verbs wait, since what
 // reaches the shell depends on which the page is. A canvas's streams go
 // over its data path's stream connection, only the pairs it declares and
@@ -199,6 +203,8 @@ export function createClient({
   // shell's answers to its writes; a tincture's subject.
   let desktop = null
   let subject = null
+  // The thread a canvas's frame is bound to, from its open, or null.
+  let thread = null
   // The presses, writes and requests waiting for their answer, by the call
   // number each was sent with and its answers carry back, with the answer
   // verbs it hears.
@@ -264,13 +270,14 @@ export function createClient({
       if (kind !== null) return
       canvas = {streams: new Set(args.streams.map(pairKey))}
       desktop = {prefs: args.prefs, appearance: args.appearance, person: args.person}
+      if (args.thread) thread = Object.freeze({kind: args.thread.kind, id: args.thread.id, title: args.thread.title})
       known("canvas")
       return tellDesktop()
     }
     if (told === "requested") return asked(args.call, args.request)
     if (told === "decided" || told === "opened") return answered(told, args.call, answerOf(args))
     if (kind !== "canvas") return
-    if (told === "pressed") return answered(told, args.call, answerOf(args))
+    if (told === "pressed" || told === "card") return answered(told, args.call, answerOf(args))
     if (told === "prefs") {
       // Only the answer to a write still waiting moves the preferences: one
       // to a call answered already or never made would roll them back.
@@ -292,8 +299,8 @@ export function createClient({
 
   function tellDesktop() {
     const value = desktopValue()
-    latest.set("desktop", value)
-    for (const entry of handlers.get("desktop")) deliver("desktop", entry, value)
+    latest.set("canvas", value)
+    for (const entry of handlers.get("canvas")) deliver("canvas", entry, value)
   }
 
   function desktopValue() {
@@ -301,10 +308,12 @@ export function createClient({
   }
 
   // An answer as the page reads it: the outcome, its reason when refused,
-  // and for a write the document and revision the shell holds.
+  // for a send the entry refused, and for a write the document and
+  // revision the shell holds.
   function answerOf(args) {
     const answer = {outcome: args.outcome}
     if ("reason" in args) answer.reason = args.reason
+    if ("at" in args) answer.at = args.at
     if ("document" in args) Object.assign(answer, {document: args.document, revision: args.revision})
     return Object.freeze(answer)
   }
@@ -402,11 +411,12 @@ export function createClient({
 
   // What reaches the shell: a canvas that failed to load sends no `ready`,
   // and a page that is no canvas sends none of a canvas's verbs, so a
-  // press of a control or a write it asked for did not run.
+  // press of a control, a write or a send it asked for did not run.
   function send(name, args) {
     if (kind === "canvas" ? name === "ready" && failure === "load" : CANVAS_VERBS.includes(name)) {
       if (name === "press" && "control" in args) answered("pressed", args.call, CANCELLED)
       if (name === "prefs") answered("prefs", args.call, CANCELLED)
+      if (name === "card") answered("card", args.call, CANCELLED)
       return
     }
     post(name, args)
@@ -815,15 +825,25 @@ export function createClient({
     },
 
     /**
-     * On a canvas, its desktop as the shell told it: `prefs` (the person's
+     * On a canvas, what the shell told it of itself: `prefs` (the person's
      * preferences document for this canvas and its `revision`),
      * `appearance` (`mode`, `accent`, `locale`, `time_zone`, `safe_areas`)
      * and `person` (`name`, their display name, or null). Null until the
-     * canvas's open arrives; `cyfr.on("desktop", …)` hears it then and
+     * canvas's open arrives; `cyfr.on("canvas", …)` hears it then and
      * after each write.
      */
-    get desktop() {
+    get canvas() {
       return desktopValue()
+    },
+
+    /**
+     * On a canvas, the thread it draws: `{kind, id, title}`, `kind` being
+     * `daily` or `workspace` and `id` the workspace thread's, or `daily`.
+     * Null until the canvas's open arrives, and on a frame bound to no
+     * thread.
+     */
+    get thread() {
+      return thread
     },
 
     /**
@@ -956,7 +976,7 @@ export function createClient({
 
     /**
      * On a canvas, write the person's preferences for it: `document`,
-     * `{widgets: {<id>: {on, rect, <field>…}}, desktop: {<field>…}}`, each
+     * `{widgets: {<id>: {on, rect, <field>…}}, canvas: {<field>…}}`, each
      * widget it names replacing that widget's whole entry, over the
      * revision the canvas holds. Answers `{outcome, document, revision}`:
      * `saved`, `stale` (another write came first; the document is the
@@ -976,7 +996,7 @@ export function createClient({
     /**
      * On a canvas, ask Aqua about one of its widgets, by the widget's id:
      * Aqua's panel opens with a sentence CYFR writes naming the widget and
-     * the desktop, after the person's draft, and sends nothing. Only for
+     * the canvas, after the person's draft, and sends nothing. Only for
      * an input of the person's.
      */
     ask(widget) {
@@ -1025,6 +1045,42 @@ export function createClient({
     },
 
     /**
+     * On a canvas, show a file of a card of the thread it draws, by the
+     * file item's id: CYFR opens it in its own large view, or downloads it.
+     * Only for an input of the person's; it answers nothing.
+     */
+    show(file) {
+      verb("show", {file})
+    },
+
+    /**
+     * On a canvas, act on cards of the thread it draws: `acts`, a list of
+     * one or more entries, each one act on one card, no card named twice:
+     * `{card, act: "answer", press}`, `press` a choice's value the card's
+     * stream publishes; `{card, act: "dismiss"}`; or `{card, act: "change",
+     * set}`, `set` holding one or more of `title`, `text` and `params`, each
+     * the field's new value whole. The list has no count. It needs no input
+     * of the person's: the canvas sends when it decides, while it is shown.
+     * Every act is written, or none is. Answers `{outcome: "accepted"}`,
+     * every act standing on its card; `{outcome: "refused", reason, at}`,
+     * the refusal's class and the index of the entry refused, nothing
+     * written; `{outcome: "cancelled"}`, not run since the canvas was not
+     * shown live; or, when no answer came within half a minute,
+     * `{outcome: "refused", reason: "uncertain"}`, with no `at`: the acts
+     * may have been written, and the canvas's stream says what stands.
+     * Nothing is tried again. A list outside these shapes rejects
+     * `invalid_argument` and sends nothing.
+     * @returns {Promise<{outcome: string, reason?: string, at?: number}>}
+     */
+    card(acts) {
+      if (!isActs(acts)) {
+        return invalid("acts are one or more answers with a press, dismissals or changes with a set, each card named once")
+      }
+      if (!framed) return Promise.resolve(CANCELLED)
+      return awaitAnswer("card", {acts})
+    },
+
+    /**
      * On a canvas, ask the person to grant an entry: its reference, e.g.
      * "r:local.openai". The person confirms in CYFR's own prompt, never in
      * the canvas. The shell acts on it only within moments of the person's
@@ -1040,14 +1096,14 @@ export function createClient({
      * tinctures, `[{ref, name, icon, open}]`), `posture` (`desk` or
      * `hand`), `covered` (the rects of it, `{x, y, width, height}` in its
      * own pixels, that the shown tinctures cover), `state` (`live` or
-     * `frozen`) or `desktop` (as `cyfr.desktop` reads it); on another tincture,
+     * `frozen`) or `canvas` (as `cyfr.canvas` reads it); on another tincture,
      * `subject`, what it was opened on again. The latest value, if one has
      * come, is handed to a new handler first.
      * @returns {function} stops the handler hearing more
      */
     on(event, handler) {
       if (!CANVAS_EVENTS.includes(event)) {
-        throw new TypeError("cyfr.on takes installed, posture, covered, state, desktop or subject")
+        throw new TypeError("cyfr.on takes installed, posture, covered, state, canvas or subject")
       }
       if (typeof handler !== "function") throw new TypeError("cyfr.on takes a function")
       const entry = {handler}

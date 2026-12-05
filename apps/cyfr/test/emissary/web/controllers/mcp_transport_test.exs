@@ -267,10 +267,13 @@ defmodule Emissary.Web.MCPTransportTest do
     # A person admitted by their account, their head cached here
     # (`Sanctum.TestContext.account!/1`) at the suite's directory, which
     # this CYFR cannot reach, on a public CYFR, which pauses a head it cannot
-    # refresh past its bound, and a session of theirs.
+    # refresh past its bound, and a session of theirs. The scripted resolver
+    # refuses the directory's name at once: the machine's own resolver can
+    # take longer than a request's bound to answer.
     defp remote_session! do
       n = System.unique_integer([:positive])
       Cyfr.Test.SanctumValues.exposure!(:public)
+      Sanctum.Test.DirectoryServer.seam!(Sanctum.Test.DirectoryServer.tls())
 
       {:ok, user} =
         Sanctum.Test.People.linked(%{

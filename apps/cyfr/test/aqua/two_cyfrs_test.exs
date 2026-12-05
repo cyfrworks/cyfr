@@ -6,8 +6,8 @@ defmodule Aqua.TwoCyfrsTest do
   What Aqua reaches of a second CYFR open in the same BEAM. B is seeded
   with A's local ids (`Cyfr.Test.Instances`), and each case makes what it
   needs under identical ids in both files (the person, the thread), so a
-  case that finds one CYFR's runner, status, mark or cached description
-  from the other's side has crossed a CYFR, not an id.
+  case that finds one CYFR's runner, status, mark, cached description or
+  thread on screen from the other's side has crossed a CYFR, not an id.
   """
 
   use ExUnit.Case, async: false
@@ -33,6 +33,29 @@ defmodule Aqua.TwoCyfrsTest do
     Instances.checkout!(tags)
     Arca.Cache.init()
     :ok
+  end
+
+  describe "the threads a screen moves between" do
+    test "a shell of one CYFR shows its own row of an id both hold, refuses an id only the other " <>
+           "holds, and lists none of the other's" do
+      a = person!(Instances.a())
+      shared = "thr_two_cyfrs_work"
+      only_b = "thr_two_cyfrs_only_b"
+      workspace!(Instances.a(), shared, "A's work", "t:local.board")
+      workspace!(Instances.b(), shared, "B's work", "t:local.tracker")
+      workspace!(Instances.b(), only_b, "B's alone", nil)
+
+      assert Aqua.workspace_thread(a, shared) ==
+               {:ok, %{id: shared, title: "A's work", canvas: "t:local.board"}}
+
+      assert Aqua.thread_canvas(a, shared) == {:ok, "t:local.board"}
+      assert {:error, :not_found} = Aqua.workspace_thread(a, only_b)
+      assert {:error, :not_found} = Aqua.thread_canvas(a, only_b)
+
+      assert {:ok, listed} = Aqua.workspace_threads(a)
+      assert %{title: "A's work", canvas: "t:local.board"} = Enum.find(listed, &(&1.id == shared))
+      refute Enum.any?(listed, &(&1.id == only_b))
+    end
   end
 
   describe "the status watch" do
@@ -105,6 +128,153 @@ defmodule Aqua.TwoCyfrsTest do
       topic = Bus.vault_entries(Context.actor(a))
       assert Enum.count(subscribed(watch), &(&1 == topic)) == 1
     end
+  end
+
+  describe "the status watch of a CYFR that closes" do
+    # C: a third CYFR the test opens, seeded with A's local ids, and closes
+    # for real; its folder goes at the test's exit.
+    setup do
+      {c, folder} = Instances.description(:c)
+      on_exit(fn -> Instances.close!(c.id, folder) end)
+      {:ok, opened} = Cyfr.Instances.open(c)
+      :ok = Arca.Test.SuiteBoot.seed!(opened)
+      %{c: c, opened: opened}
+    end
+
+    test "is gone at the next tick with no read started, while A's is still read and told", %{
+      c: c,
+      opened: opened
+    } do
+      watch = start_supervised!(Aqua.Status)
+      a = person!(Instances.a())
+      cctx = person!(opened)
+      :ok = Bus.subscribe(Context.actor(a), Bus.system(Context.actor(a)))
+      for ctx <- [a, cctx], do: :ok = Aqua.Status.watch(ctx, told(ctx))
+      :sys.get_state(watch)
+
+      :ok = Instances.close!(c.id)
+      a_key = {Instances.a().id, @athanor}
+      c_key = {c.id, @athanor}
+
+      # The tick starts its reads as it is handled, before any answers.
+      send(watch, :tick)
+      state = :sys.get_state(watch)
+      assert Map.keys(state.watched) == [a_key]
+      refute Map.has_key?(state.reading, c_key)
+      refute Bus.vault_entries(Context.actor(cctx)) in subscribed(watch)
+      refute Bus.entries(Context.actor(cctx)) in subscribed(watch)
+
+      a_id = Instances.a().id
+      assert_receive %SystemStatus{instance: %{id: ^a_id}, athanor_id: @athanor}, 5_000
+    end
+
+    test "made after its close is never taken", %{c: c, opened: opened} do
+      watch = start_supervised!(Aqua.Status)
+      cctx = person!(opened)
+      :ok = Instances.close!(c.id)
+
+      # A refresh that read before the close and is heard after it.
+      :ok = Aqua.Status.watch(cctx, told(cctx))
+      assert :sys.get_state(watch).watched == %{}
+      refute Bus.vault_entries(Context.actor(cctx)) in subscribed(watch)
+      refute Bus.entries(Context.actor(cctx)) in subscribed(watch)
+    end
+
+    test "closed with a read under way is gone at the next tick, its read with it", %{
+      c: c,
+      opened: opened
+    } do
+      watch = start_supervised!(Aqua.Status)
+      cctx = person!(opened)
+      :ok = Aqua.Status.watch(cctx, told(cctx))
+      :sys.get_state(watch)
+      held = hold_read!(watch, {c.id, @athanor})
+      held_ref = Process.monitor(held)
+
+      :ok = Instances.close!(c.id)
+      send(watch, :tick)
+      state = :sys.get_state(watch)
+      assert state.watched == %{}
+      assert state.reading == %{}
+      assert_receive {:DOWN, ^held_ref, :process, ^held, _ended}, 5_000
+    end
+
+    test "is replaced by a refresh from its next opening, and its read under way is ended",
+         %{c: c, opened: opened} do
+      watch = start_supervised!(Aqua.Status)
+      old = person!(opened)
+      :ok = Aqua.Status.watch(old, told(old))
+      :sys.get_state(watch)
+      c_key = {c.id, @athanor}
+      held = hold_read!(watch, c_key)
+      held_ref = Process.monitor(held)
+
+      :ok = Instances.close!(c.id)
+      {:ok, again} = Cyfr.Instances.open(c)
+      new = signed_in(again)
+      :ok = Aqua.Status.watch(new, told(new))
+      state = :sys.get_state(watch)
+
+      assert [{^c_key, %{ctx: %Context{instance: ^again}}}] = Map.to_list(state.watched)
+      refute Map.has_key?(state.reading, c_key)
+      assert Enum.count(subscribed(watch), &(&1 == Bus.vault_entries(Context.actor(new)))) == 1
+      assert Enum.count(subscribed(watch), &(&1 == Bus.entries(Context.actor(new)))) == 1
+      assert_receive {:DOWN, ^held_ref, :process, ^held, _ended}, 5_000
+    end
+
+    test "of its next opening is kept when a refresh of the closed one is heard after it", %{
+      c: c,
+      opened: opened
+    } do
+      watch = start_supervised!(Aqua.Status)
+      old = person!(opened)
+      :ok = Instances.close!(c.id)
+      {:ok, again} = Cyfr.Instances.open(c)
+      new = signed_in(again)
+      :ok = Aqua.Status.watch(new, told(new))
+      :sys.get_state(watch)
+
+      # The closed opening's refresh, heard late.
+      :ok = Aqua.Status.watch(old, told(old))
+      state = :sys.get_state(watch)
+
+      c_key = {c.id, @athanor}
+      assert [{^c_key, %{ctx: %Context{instance: ^again}}}] = Map.to_list(state.watched)
+      assert Enum.count(subscribed(watch), &(&1 == Bus.vault_entries(Context.actor(new)))) == 1
+      assert Enum.count(subscribed(watch), &(&1 == Bus.entries(Context.actor(new)))) == 1
+    end
+  end
+
+  # A read of `key`'s athanor held under way in the status watch, started
+  # as the watch starts one, answering only once released; answers the
+  # task. Its end is registered before it starts, so a failed assertion
+  # leaves no task behind.
+  defp hold_read!(watch, key) do
+    name = {__MODULE__, :held_read, make_ref()}
+
+    on_exit(fn ->
+      case :global.whereis_name(name) do
+        :undefined -> :ok
+        pid -> _ = Task.Supervisor.terminate_child(Aqua.TaskSupervisor, pid)
+      end
+    end)
+
+    test = self()
+
+    :sys.replace_state(watch, fn state ->
+      task =
+        Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn ->
+          :yes = :global.register_name(name, self())
+          send(test, {:held, self()})
+          receive do: (:release -> :unread)
+        end)
+
+      timer = Process.send_after(self(), {:abandon, task.ref}, 60_000)
+      put_in(state.reading[key], %{task: {task.pid, task.ref}, timer: timer})
+    end)
+
+    assert_receive {:held, held}, 5_000
+    held
   end
 
   describe "a thread's runner" do
@@ -442,6 +612,32 @@ defmodule Aqua.TwoCyfrsTest do
             title: "Two CYFRs"
           })
         end)
+      end)
+
+    :ok
+  end
+
+  # A workspace thread of the seeded athanor in `instance`'s file, under
+  # `id`, naming `canvas`.
+  defp workspace!(instance, id, title, canvas) do
+    now = DateTime.utc_now()
+
+    {1, _} =
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.insert_all(Arca.Schemas.Thread, [
+          %{
+            id: id,
+            athanor_id: @athanor,
+            kind: "workspace",
+            workspace_state: "open",
+            title: title,
+            canvas: canvas,
+            created_by: Prima.Author.system(),
+            last_message_at: now,
+            inserted_at: now,
+            updated_at: now
+          }
+        ])
       end)
 
     :ok

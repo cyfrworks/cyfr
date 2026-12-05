@@ -375,7 +375,7 @@ defmodule Compendium.TinctureTest do
       %{
         "name" => "home",
         "version" => "0.2.0",
-        "tincture" => Map.merge(%{"desktop" => %{}, "entry" => "index.html"}, tincture)
+        "tincture" => Map.merge(%{"canvas" => %{}, "entry" => "index.html"}, tincture)
       }
     end
 
@@ -404,7 +404,7 @@ defmodule Compendium.TinctureTest do
 
       for files <- [[{"app.js", 10}], [{"dist/index.html", 1}], []] do
         assert {:error,
-                "tincture.desktop: its page index.html is not among the " <>
+                "tincture.canvas: its page index.html is not among the " <>
                   "version's files"} = Tincture.check_version(canvas(), files)
       end
 
@@ -421,7 +421,7 @@ defmodule Compendium.TinctureTest do
       ]
 
       assert {:error,
-              "tincture.desktop: its page dist/index.html is not among the " <>
+              "tincture.canvas: its page dist/index.html is not among the " <>
                 "version's files"} = Tincture.check_version(canvas(@react), sources)
 
       built = sources ++ [{"dist/index.html", 1}, {"dist/assets/index-abc.js", 1}]
@@ -453,14 +453,14 @@ defmodule Compendium.TinctureTest do
       assert {:error, message} =
                Tincture.check_version(canvas(%{"entry" => "canvas.js"}), [{"canvas.js", 1}])
 
-      assert message =~ "tincture.desktop: a desktop declares tincture.entry"
+      assert message =~ "tincture.canvas: a canvas declares tincture.entry"
 
       assert {:error, message} =
                Tincture.check_version(canvas(%{"actions" => ["execution.list"]}), [
                  {"index.html", 1}
                ])
 
-      assert message == "tincture.desktop: a desktop declares no system action"
+      assert message == "tincture.canvas: a canvas declares no system action"
 
       # A stream every tincture may declare, but none whose declaration
       # carries a shape: a canvas cannot read it.
@@ -468,19 +468,19 @@ defmodule Compendium.TinctureTest do
 
       assert {:error, message} =
                Tincture.check_version(
-                 canvas(%{"desktop" => %{"data" => ["mcp_servers.changes"]}}),
+                 canvas(%{"canvas" => %{"data" => ["mcp_servers.changes"]}}),
                  [{"index.html", 1}]
                )
 
       assert message ==
-               "tincture.desktop.data names mcp_servers.changes, " <>
-                 "which a desktop cannot read: the stream declares no shape"
+               "tincture.canvas.data names mcp_servers.changes, " <>
+                 "which a canvas cannot read: the stream declares no shape"
 
       # A control the person approves first is admitted at publish; one
       # publish refuses still is, naming why.
       control = fn operation ->
         canvas(%{
-          "desktop" => %{
+          "canvas" => %{
             "controls" => [%{"id" => "go", "label" => "Go", "operation" => operation}]
           }
         })
@@ -492,7 +492,7 @@ defmodule Compendium.TinctureTest do
                Tincture.check_version(control.("profile.commit"), [{"index.html", 1}])
 
       assert message =~
-               "tincture.desktop.controls go runs profile.commit, a step of a grant's consent walk"
+               "tincture.canvas.controls go runs profile.commit, a step of a grant's consent walk"
 
       # The same stream on a tincture that is no canvas is admitted.
       assert {:ok, 1} =
@@ -502,7 +502,7 @@ defmodule Compendium.TinctureTest do
 
       # Which streams exist is still the providers' to say.
       assert {:error, message} =
-               Tincture.check_version(canvas(%{"desktop" => %{"data" => ["vault.entries"]}}), [
+               Tincture.check_version(canvas(%{"canvas" => %{"data" => ["vault.entries"]}}), [
                  {"index.html", 1}
                ])
 
@@ -514,14 +514,14 @@ defmodule Compendium.TinctureTest do
       assert {:error, message} =
                Tincture.check_version(canvas(%{"streams" => []}), [{"index.html", 1}])
 
-      assert message =~ "a tincture.desktop lists no tincture.streams"
+      assert message =~ "a tincture.canvas lists no tincture.streams"
     end
 
     test "holds a desktop's chrome at publish, through either entry point, and installs nothing it refuses" do
       chrome = fn css ->
         [
           {[EntryPath.manifest_name()],
-           Jason.encode!(canvas(%{"desktop" => %{"chrome" => "chrome.css"}}))},
+           Jason.encode!(canvas(%{"canvas" => %{"chrome" => "chrome.css"}}))},
           {["index.html"], "<html></html>"},
           {["chrome.css"], css}
         ]
@@ -533,12 +533,12 @@ defmodule Compendium.TinctureTest do
                )
 
       assert {:error,
-              "tincture.desktop.chrome chrome.css line 2: !important is not part of the chrome grammar"} =
+              "tincture.canvas.chrome chrome.css line 2: !important is not part of the chrome grammar"} =
                Compendium.TinctureValidator.validate_from_pairs(
                  chrome.(":root {\n  --chrome-edge: 8px !important;\n}")
                )
 
-      assert {:error, "tincture.desktop.chrome chrome.css is not among the version's files"} =
+      assert {:error, "tincture.canvas.chrome chrome.css is not among the version's files"} =
                Compendium.TinctureValidator.validate_from_pairs(Enum.drop(chrome.(""), -1))
 
       # The directory entry point reads the version's files as the pairs do.
@@ -550,7 +550,7 @@ defmodule Compendium.TinctureTest do
           do: File.write!(Path.join(dir, path), bytes)
 
       assert {:error,
-              "tincture.desktop.chrome chrome.css line 1: \"color\" is not a property" <> _} =
+              "tincture.canvas.chrome chrome.css line 1: \"color\" is not a property" <> _} =
                Compendium.TinctureValidator.validate(dir)
 
       File.write!(Path.join(dir, "chrome.css"), ":root { --chrome-edge: 8px; }")
@@ -564,7 +564,7 @@ defmodule Compendium.TinctureTest do
 
       pairs = [
         {[EntryPath.manifest_name()],
-         Jason.encode!(canvas(%{"desktop" => %{"chrome" => "chrome.css"}}))},
+         Jason.encode!(canvas(%{"canvas" => %{"chrome" => "chrome.css"}}))},
         {["index.html"], "<html></html>"},
         {["chrome.css"], css},
         {["fonts", "inter.woff2"], "wOF2" <> :binary.copy(<<0>>, 524_284)}

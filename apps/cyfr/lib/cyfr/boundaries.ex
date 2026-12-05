@@ -442,7 +442,7 @@ defmodule Cyfr.Boundaries do
       allow: ~w(
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
-        Sanctum.RegistryCredentials Sanctum.RunningTasks Sanctum.SignIn
+        Sanctum.RegistryCredentials Sanctum.RunningTasks Sanctum.SignIn Sanctum.Streams
         Sanctum.TinctureAuth Sanctum.VaultReader Sanctum.VirtualTools Sanctum.Webhook
       ),
       reason:
@@ -471,6 +471,8 @@ defmodule Cyfr.Boundaries do
           "its own checks, so the gate answers the wait early only then (`waiting/0`). " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
           "checks read and the kinds and actions an agent's tools read, and " <>
+          "`Sanctum.Streams` the subject an opening admits, which a control's pick " <>
+          "reads its stream for (`admitted_subject/3`), and " <>
           "`Sanctum.Refusals` renders a refusal's one sentence. `Sanctum.VirtualTools` " <>
           "declares the virtual tools an agent's source and the assistant's agent read. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
@@ -1478,6 +1480,15 @@ defmodule Cyfr.Boundaries do
           "opens; no athanor's row."
     },
     %{
+      from: "Prism.Frames",
+      into: "Arca.ThreadStorage",
+      functions: [:get, :get_message],
+      reason:
+        "a thread's canvas shows a file only of a card of the thread its credential " <>
+          "is bound to: the shell reads the post, its card and the card's thread under " <>
+          "the caller's actor; the assistant owns every thread write."
+    },
+    %{
       from: "Prism.TinctureRegistry",
       into: "Arca.ControlPlane",
       functions: [:owner],
@@ -1507,11 +1518,11 @@ defmodule Cyfr.Boundaries do
     %{
       from: "PrismWeb.AquaPanelLive",
       into: "Arca.ThreadStorage",
-      functions: [:adjacent_day, :day, :get, :unread],
+      functions: [:adjacent_day, :day, :get, :get_message, :unread],
       reason:
         "the panel reads today's daily thread without making it, the day a step either " <>
-          "way, the thread a destination names and today's unread count, all under the " <>
-          "caller's actor; the assistant owns every thread write."
+          "way, the thread or the card's first row a destination names and today's unread " <>
+          "count, all under the caller's actor; the assistant owns every thread write."
     },
     %{
       from: "PrismWeb.AttachmentController",
@@ -1638,6 +1649,15 @@ defmodule Cyfr.Boundaries do
           "the pane's actor, and decodes a message's stored payload, and the kinds of row " <>
           "that are posts, with the store's own projections, which read no row; the " <>
           "assistant owns every thread write."
+    },
+    %{
+      from: "PrismWeb.ThreadPaneLive",
+      into: "Arca.Cards",
+      functions: [:read],
+      reason:
+        "the chat draws a thread's cards as they read now, every day's for a daily thread, " <>
+          "from the store's one read of them under the pane's actor, so it keeps no second " <>
+          "gathering or fold of a card's rows; the person's acts go through the gate."
     },
     # --- the MCP surface's web adapters ---
     %{
@@ -2171,6 +2191,7 @@ defmodule Cyfr.Boundaries do
       record_namespace: 3,
       request: 4
     ],
+    "Sanctum.Streams" => [admitted_subject: 3],
     "Sanctum.Tenancy" => [channel_active?: 3, continuation: 4, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
     "Sanctum.Tenancy.Caps" => [get: 2],
@@ -2196,8 +2217,10 @@ defmodule Cyfr.Boundaries do
     "Sanctum.TinctureAccess" => [get_private: 3, get_public: 3, public_context: 2],
     "Sanctum.TinctureAuth" => [
       consume_validation: 3,
+      frame_binding: 2,
       mint_asset_credential: 2,
       mint_frame_credential: 5,
+      mint_frame_credential: 6,
       mint_validation_credential: 5,
       page_frame: 3,
       renew_frame: 2,

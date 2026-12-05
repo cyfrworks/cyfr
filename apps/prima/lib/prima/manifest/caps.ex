@@ -26,10 +26,10 @@ defmodule Prima.Manifest.Caps do
   Closed vocabulary at every level; everything optional. `tools` speaks
   the `Prima.ToolPattern` grammar and is expanded at consent time. Only
   an agent may name a tool of `agent_only_tools/0` — `feed.bind`,
-  `feed.remove`, `layout.edit`, `schedule.create` or `schedule.update`:
-  each binds or ends a feed under a profile's authority, sets runs firing
-  on their own under one, or rearranges the person's screen. A manifest
-  of any other type naming one is refused
+  `feed.remove`, `layout.arrange`, `layout.edit`, `schedule.create` or
+  `schedule.update`: each binds or ends a feed under a profile's
+  authority, sets runs firing on their own under one, or rearranges the
+  person's screen. A manifest of any other type naming one is refused
   (`{:agent_only_tool, tool}`), and no pattern grants one at expansion,
   so an agent holds one only by naming it exactly. A
   credential need's `hosts` (`Prima.Manifest.Needs`) fall within
@@ -57,7 +57,7 @@ defmodule Prima.Manifest.Caps do
 
   @caps_keys ~w(egress storage tools limits)
   @egress_keys ~w(domains methods schemes private_ips)
-  @agent_only_tools ~w(feed.bind feed.remove layout.edit schedule.create schedule.update)
+  @agent_only_tools ~w(feed.bind feed.remove layout.arrange layout.edit schedule.create schedule.update)
   @storage_keys ~w(paths actions)
   # String-keyed spellings of `Prima.Limits.fields/0` — the manifest is
   # JSON, so the copy stays, but a pin test (`manifest_needs_caps_test.exs`)

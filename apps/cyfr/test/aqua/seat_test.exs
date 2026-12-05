@@ -281,8 +281,8 @@ defmodule Aqua.SeatTest do
   defp running!(thread) do
     assert_receive {:scripted_probe, call, _}, 60_000
     runner = Aqua.Runner.whereis(Instances.a(), thread.id)
-    %{live: %{task: %Aqua.Loop.Worker.Handle{pid: loop}}} = :sys.get_state(runner)
-    %{runner: runner, loop: loop, call: call}
+    %{live: %{turn_id: turn, task: %Aqua.Loop.Worker.Handle{pid: loop}}} = :sys.get_state(runner)
+    %{runner: runner, loop: loop, call: call, turn: turn}
   end
 
   # Aqua's turn on `text`, its model call held open until released.
@@ -299,10 +299,22 @@ defmodule Aqua.SeatTest do
 
   # The runner killed mid-call, and its restart takes the turn over. The
   # dead call is answered, for the test to release once nothing else is
-  # scripted after it, and the restart budget is fresh again.
+  # scripted after it, and the restart budget is fresh again once the loop
+  # that took the turn over has let it go. That loop announces the turn's
+  # end before its last read (`Aqua.Tape.finish/4` reads the thread after
+  # it), and the runner stopped under it has the workers' server kill it
+  # wherever it stands: inside that read, on the test's shared connection,
+  # it takes the owner's checkout with it.
   defp take_over!(pids) do
     :ok = kill_and_await!(pids)
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
+
+    Prima.Test.Wait.wait_until(
+      fn -> Aqua.Loop.holder(Instances.a(), pids.turn) == nil end,
+      5_000,
+      "the loop that took the turn over to let it go"
+    )
+
     restart_runner_supervisor!()
     pids.call
   end
@@ -319,7 +331,7 @@ defmodule Aqua.SeatTest do
   # The runner killed, its loop and the held call going with it; its
   # supervisor restarts it, and the restart takes the turn over.
   defp kill_and_await!(%{runner: runner} = pids) do
-    refs = for {_name, pid} <- pids, into: %{}, do: {Process.monitor(pid), pid}
+    refs = for {_name, pid} <- pids, is_pid(pid), into: %{}, do: {Process.monitor(pid), pid}
     # The workers' server kills the loop's tree once the runner has gone,
     # after the connection is back: the loop sits in its held model call then.
     Cyfr.Test.Sandbox.kill_between_queries(runner)

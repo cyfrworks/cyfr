@@ -6,6 +6,8 @@ defmodule Aqua.PromptTest do
   # told it can do can be checked against what the turn may actually do.
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Cyfr.Test.Instances
 
   alias Aqua.Prompt
@@ -197,7 +199,7 @@ defmodule Aqua.PromptTest do
       buttons = @buttons <> "\n\n---\n\n## Runtime Context"
 
       builder = [%{"name" => "builder", "brain" => "claude", "description" => "", "avoid" => ""}]
-      workspace = %{kind: :workspace, title: "Export", ask: "Export the notes.", notes: nil}
+      workspace = %{kind: :workspace, title: "Export", ask: "Export the notes."}
 
       for crew <- [[], builder], where <- [nil, workspace] do
         assert Prompt.compose(ctx, agent: agent(), authority: nil, crew: crew, where: where).text =~
@@ -568,69 +570,272 @@ defmodule Aqua.PromptTest do
     refute prompt =~ "Actions that need approval"
   end
 
-  describe "planning" do
-    # Asked for a plan, a brain that can write files writes it to a file of
-    # its own under the turn's id and asks whether to proceed; one that
-    # cannot gives it in its reply. Every brain is told, a model's and a
-    # program's, the soul and a member alike.
-    @plan_file "\n\n---\n\n## Plans\n\nWhen you are asked for a plan, or the work is large " <>
-                 "enough to owe one, write the plan with `files.write` to " <>
-                 "`data/aqua/plans/<turn id>-<n>-<short-name>.md`: `<turn id>` is this " <>
-                 "turn's id, `<n>` counts the plans you write in this turn from 1, and " <>
-                 "`<short-name>` is a few words of your own in lower case, joined by hyphens. " <>
-                 "Then ask whether to proceed, naming the file, and change nothing else " <>
-                 "before the answer. When the answer asks for changes, write the revision as " <>
-                 "a new plan of this turn, keeping its short name, and ask again."
+  describe "cards" do
+    @cards "\n\n---\n\n## Cards\n\n"
+    @two_rules [
+      "- Before writing cards for a thread, read the manifest of the version `card.read` " <>
+        "names, with `entry.inspect` and that reference as it comes, whenever nothing you " <>
+        "still hold is a reading of that version: a new session, a compaction, a thread " <>
+        "another turn opened, a version that changed.\n",
+      "- Write `params` only as that manifest lays them out, whole, and none while " <>
+        "`card.read` names no version.\n"
+    ]
+    @canvas_message "A message from a canvas says what a canvas did to cards on the person's " <>
+                      "screen: the person did not type it."
 
-    @plan_reply "\n\n---\n\n## Plans\n\nWhen you are asked for a plan, or the work is large " <>
-                  "enough to owe one, give the plan in your reply and ask whether to proceed, " <>
-                  "and change nothing before the answer. When the answer asks for changes, " <>
-                  "give the revision and ask again."
-
-    test "a brain that can write files plans in a file of the turn's own; one that cannot, " <>
-           "in its reply",
+    # The soul offered `card.put` writes its work as cards, on any brain
+    # and wherever it is; no brain is told of a plan file any longer.
+    test "the soul offered card.put is told how to write cards, with a canvas's two rules and " <>
+           "its message; one not offered it neither Cards nor Plans",
          %{ctx: ctx} do
-      member = %{"name" => "builder", "prompt" => nil}
+      soul = Map.put(agent(), "tools", ["card.put", "card.read", "files.write"])
+      workspace = %{kind: :workspace, title: "Export", ask: "Export the notes."}
 
-      for agent <- [agent(), member], own_tools? <- [true, false] do
-        with_file =
-          Prompt.compose(ctx,
-            agent: Map.put(agent, "tools", ["files.write"]),
-            own_tools?: own_tools?,
-            authority: nil
-          )
+      for own_tools? <- [true, false], where <- [nil, %{kind: :daily}, workspace] do
+        composed =
+          Prompt.compose(ctx, agent: soul, own_tools?: own_tools?, authority: nil, where: where)
 
-        assert with_file.instructions =~ @plan_file
-        refute with_file.instructions =~ @plan_reply
+        assert [_, cards] = String.split(composed.instructions, @cards, parts: 2)
+        assert cards =~ "Write the work as cards as the talk goes, with `card.put`"
+        assert cards =~ "Ask the person with a card that asks"
+        assert cards =~ "`crew.ask` naming it in `card`"
+        assert cards =~ "`thread.post` naming it in `card`"
+        assert cards =~ "close a card with its `mark` when its work is accepted"
 
-        for tools <- [nil, ["files.read"]] do
-          in_reply =
-            Prompt.compose(ctx,
-              agent: Map.put(agent, "tools", tools),
-              own_tools?: own_tools?,
-              authority: nil
-            )
+        assert cards =~
+                 "When a member's reply asks the person, answer it yourself when you know the " <>
+                   "answer, or else ask the person with a card, your recommendation in its words."
 
-          assert in_reply.instructions =~ @plan_reply
-          refute in_reply.instructions =~ "data/aqua/plans"
-        end
+        for rule <- @two_rules, do: assert(cards =~ rule)
+        assert String.ends_with?(cards, @canvas_message)
+        refute composed.text =~ "## Plans"
+        refute composed.text =~ "plans/"
+      end
+
+      for tools <- [nil, ["files.write"], ["card.read", "files.write"]] do
+        text = Prompt.compose(ctx, agent: Map.put(agent(), "tools", tools), authority: nil).text
+        refute text =~ "## Cards"
+        refute text =~ "## Plans"
+        refute text =~ "plans/"
       end
     end
 
-    # The path's prefix is the turn's own id, in the facts, so two turns'
-    # plans of one short name never share a path.
-    test "two turns' prompts name different turns for the plan's path", %{ctx: ctx} do
-      writes = Map.put(agent(), "tools", ["files.write"])
+    # Only the Cards paragraph, given with `card.put`, tells a brain to
+    # write cards: the shipped soul offered its list less `card.put` is
+    # told nothing of them, its scroll index included.
+    test "the shipped soul offered its list less card.put holds no word of cards", %{ctx: ctx} do
+      soul_file = Path.expand("../../../../seed/aqua/aqua.md", __DIR__)
+      {:ok, parsed} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file))
+      assert "card.put" in parsed.tools
 
-      [first, second] =
-        for id <- ["trn_one", "trn_two"],
-            do: Prompt.compose(ctx, agent: writes, authority: nil, turn_id: id)
+      soul = %{
+        "name" => "aqua",
+        "prompt" => parsed.prompt,
+        "tools" => List.delete(parsed.tools, "card.put")
+      }
 
-      assert first.instructions == second.instructions
-      assert first.instructions =~ "`data/aqua/plans/<turn id>-<n>-<short-name>.md`"
-      assert first.facts =~ "This turn's id is `trn_one`."
-      assert second.facts =~ "This turn's id is `trn_two`."
+      for own_tools? <- [true, false] do
+        text = Prompt.compose(ctx, agent: soul, own_tools?: own_tools?, authority: nil).text
+
+        assert text =~ "\n- cyfr:planner — "
+        refute text =~ ~r/\bcards?\b/i
+      end
     end
+
+    # A crew member is offered the soul's list, `card.put` among it, and
+    # is told nothing of cards, its scroll index included: they are the
+    # soul's.
+    test "a crew member's prompt holds no card", %{ctx: ctx} do
+      member = %{
+        "name" => "builder",
+        "prompt" => nil,
+        "tools" => ["card.put", "card.read", "files.write"]
+      }
+
+      for own_tools? <- [true, false] do
+        text =
+          Prompt.compose(ctx,
+            agent: member,
+            own_tools?: own_tools?,
+            authority: nil,
+            cards: %{open: 2, waiting: 1},
+            turn_id: "trn_member"
+          ).text
+
+        assert text =~ "\n- cyfr:planner — "
+        refute text =~ ~r/\bcards?\b/i
+        refute text =~ "card.put"
+        refute text =~ "card.read"
+        refute text =~ "## Plans"
+      end
+    end
+
+    test "the facts count the thread's visible open cards and those that wait, and say nothing " <>
+           "while none is open",
+         %{ctx: ctx} do
+      {thread, turn} = workspace_turn!(ctx, "Fares")
+      soul = Map.put(agent(), "tools", ["card.put", "card.read"])
+
+      assert Aqua.Providers.Card.counts(ctx, thread.id) == %{open: 0, waiting: 0}
+
+      none =
+        Prompt.compose(ctx,
+          agent: soul,
+          authority: nil,
+          cards: Aqua.Providers.Card.counts(ctx, thread.id)
+        )
+
+      refute none.facts =~ "## Open cards"
+
+      {:ok, _} =
+        Arca.Cards.put(Sanctum.Context.actor(ctx), turn.id, %{
+          fence: turn.fence,
+          cards: [
+            %{"title" => "Find the fares", "kind" => "task"},
+            %{
+              "title" => "Which day?",
+              "kind" => "question",
+              "asks" => "one",
+              "choices" => ["Monday", "Tuesday"]
+            },
+            %{"title" => "Book the hotel", "kind" => "task", "mark" => "done"}
+          ]
+        })
+
+      counts = Aqua.Providers.Card.counts(ctx, thread.id)
+      assert counts == %{open: 2, waiting: 1}
+
+      composed = Prompt.compose(ctx, agent: soul, authority: nil, cards: counts)
+
+      assert composed.facts =~
+               "## Open cards\n\nThis thread has 2 open, 1 of them waiting on the person; " <>
+                 "`card.read` lists them.\n\n---\n\n## Now"
+
+      refute composed.instructions =~ "Open cards"
+    end
+
+    # Nothing of a canvas is in a turn's prompt: the thread's own canvas
+    # moves no byte of it, so a program's cached prefix stays.
+    test "a workspace thread's prompt and facts are the same bytes whichever installed canvas " <>
+           "it names, and hold none's name, description or layout",
+         %{ctx: ctx} do
+      {thread, turn} = workspace_turn!(ctx, "Fares")
+      actor = Sanctum.Context.actor(ctx)
+
+      zebrafinch =
+        canvas!(ctx, "zebrafinch", "Lanes for migrating ospreys", %{
+          "type" => "object",
+          "fields" => %{"quokkalane" => %{"type" => "enum", "values" => ["wombat", "dingo"]}}
+        })
+
+      yakherd =
+        canvas!(ctx, "yakherd", "A ledger of narwhal tusks", %{
+          "type" => "object",
+          "fields" => %{"axolotltier" => %{"type" => "number"}}
+        })
+
+      {:ok, _} =
+        Arca.Cards.put(actor, turn.id, %{
+          fence: turn.fence,
+          cards: [%{"title" => "Lisbon", "kind" => "task"}]
+        })
+
+      soul = Map.put(agent(), "tools", ["card.put", "card.read", "workspace.canvas"])
+
+      composed =
+        for canvas <- [nil, zebrafinch, yakherd] do
+          {1, _} =
+            from(c in Arca.Schemas.Thread,
+              where: c.athanor_id == ^ctx.athanor_id and c.id == ^thread.id
+            )
+            |> Arca.Repo.update_all(set: [canvas: canvas])
+
+          {:ok, named} = Arca.ThreadStorage.get(actor, thread.id)
+          assert named.canvas == canvas
+
+          prompt =
+            Prompt.compose(ctx,
+              agent: soul,
+              authority: nil,
+              where: Prompt.where(ctx, named),
+              cards: Aqua.Providers.Card.counts(ctx, thread.id),
+              turn_id: turn.id
+            )
+
+          [facts, _clock] = String.split(prompt.facts, "## Now", parts: 2)
+          {prompt.instructions, facts}
+        end
+
+      assert [{instructions, facts}] = Enum.uniq(composed)
+      assert facts =~ "This thread has 1 open"
+
+      for word <- ~w(zebrafinch yakherd ospreys narwhal quokkalane wombat dingo axolotltier) do
+        refute instructions =~ word
+        refute facts =~ word
+      end
+    end
+  end
+
+  # A canvas installed in the test's athanor: its manifest carries the
+  # canvas block with `params` laid out as `params`, and its row and its
+  # manifest say `description`.
+  defp canvas!(ctx, name, description, params) do
+    {:ok, _} =
+      Sanctum.Test.EntryHelpers.register_test_entry(
+        name,
+        "1.0.0",
+        "t",
+        %{
+          "name" => name,
+          "version" => "1.0.0",
+          "publisher" => "local",
+          "description" => description,
+          "tincture" => %{"canvas" => %{"params" => params}, "entry" => "index.html"}
+        },
+        ctx
+      )
+
+    {1, _} =
+      from(e in Arca.Schemas.Entry,
+        where: e.athanor_id == ^ctx.athanor_id and e.name == ^name and e.kind == "t"
+      )
+      |> Arca.Repo.update_all(set: [description: description])
+
+    "t:local." <> name
+  end
+
+  # A workspace thread of the test's athanor with its opening, and a turn
+  # of Aqua's open in it.
+  defp workspace_turn!(ctx, title) do
+    actor = Sanctum.Context.actor(ctx)
+
+    thread =
+      %Arca.Schemas.Thread{}
+      |> Arca.Schemas.Thread.changeset(%{
+        id: Prima.UUID7.generate_id("thread"),
+        athanor_id: ctx.athanor_id,
+        kind: "workspace",
+        workspace_state: "open",
+        title: title,
+        created_by: ctx.user_id
+      })
+      |> Arca.Repo.insert!()
+
+    {:ok, _opening} =
+      Arca.ThreadStorage.append(actor, thread.id, %{
+        author: ctx.user_id,
+        sent_by: "person",
+        kind: "opening",
+        content: "Track the fares"
+      })
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "@aqua go"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    {thread, turn}
   end
 
   describe "the athanor's rules file" do
@@ -784,63 +989,6 @@ defmodule Aqua.PromptTest do
       assert composed.text =~ "### Pinned: about-you (revision 2)\n\nFlies to Lisbon on the 3rd."
     end
 
-    test "a workspace thread's prompt carries its notes; a daily thread's carries none",
-         %{home: home} do
-      actor = Sanctum.Context.actor(home)
-
-      work =
-        %Arca.Schemas.Thread{}
-        |> Arca.Schemas.Thread.changeset(%{
-          id: Prima.UUID7.generate_id("thread"),
-          athanor_id: home.athanor_id,
-          kind: "workspace",
-          workspace_state: "open",
-          title: "Fares",
-          created_by: home.user_id
-        })
-        |> Arca.Repo.insert!()
-
-      {:ok, _opening} =
-        Arca.ThreadStorage.append(actor, work.id, %{
-          author: home.user_id,
-          sent_by: "person",
-          kind: "opening",
-          content: "Track fares"
-        })
-
-      {:ok, %{turn: turn}} =
-        Arca.TurnStorage.accept_message(actor, work.id, %{
-          message: %{author: home.user_id, sent_by: "person", content: "@aqua go"},
-          turn: %{agent: "aqua", requested_by: home.user_id, origin: :interactive}
-        })
-
-      assert {:ok, _} =
-               Aqua.Notes.workspace(home, turn, "Fares rise Monday; book by Sunday.",
-                 kept_by: Prima.Author.agent(),
-                 thread: work.id
-               )
-
-      {:ok, thread} = Arca.ThreadStorage.get(actor, work.id)
-      where = Prompt.where(home, thread)
-      composed = Prompt.compose(home, agent: agent(), authority: nil, where: where)
-
-      [_before, section] = String.split(composed.text, "## Where you are", parts: 2)
-      assert section =~ "`notes.workspace`"
-
-      assert section =~ "### This thread's notes\n\nFares rise Monday; book by Sunday."
-
-      {:ok, daily} = Arca.Test.Days.thread(actor)
-
-      composed =
-        Prompt.compose(home,
-          agent: agent(),
-          authority: nil,
-          where: Prompt.where(home, daily)
-        )
-
-      refute composed.text =~ "This thread's notes"
-    end
-
     test "a person's own athanor carries about-you", %{home: home} do
       {:ok, _} = Aqua.Notes.pin(home, "about-you", "Prefers mornings.")
 
@@ -983,6 +1131,20 @@ defmodule Aqua.PromptTest do
       assert cue =~ "While you wait on something outside, such as a build or a run elsewhere"
       assert cue =~ "say so in a post here"
 
+      # Its first turn names a better title or a fitting canvas, and later
+      # ones change them on the person's word; the thread keeps no notes.
+      assert cue =~
+               "On your first turn here, read what was asked: if a better title, or a canvas " <>
+                 "that fits the work, would serve, set them with `workspace.canvas`, and leave " <>
+                 "the person's default when none fits better. After that, change either on the " <>
+                 "person's word. A canvas is a row of `entry.list` with `kind` `t` whose " <>
+                 "manifest carries the `tincture.canvas` block: read it with `entry.inspect` by " <>
+                 "its `entry_ref` exactly as the list answered it. `workspace.canvas` takes no " <>
+                 "`entry_ref`: its `canvas` names the canvas without a version, as `t:`, its " <>
+                 "publisher, a dot and its name."
+
+      refute cue =~ "notes"
+
       # Before the clock, which moves by the minute.
       [before_clock, _] = String.split(prompt, "## Now", parts: 2)
       assert before_clock =~ "## Where you are"
@@ -999,6 +1161,8 @@ defmodule Aqua.PromptTest do
       [_, where] = String.split(prompt, "## Where you are", parts: 2)
       assert where =~ "on the person's daily thread"
       assert where =~ "`workspace.open`"
+      refute where =~ "workspace.canvas"
+      refute where =~ "canvas"
 
       assert Prompt.where(ctx, %{kind: "crew", id: "thr_2", title: "planner"}) == nil
 
@@ -1029,7 +1193,7 @@ defmodule Aqua.PromptTest do
         })
 
       assert Prompt.where(ctx, workspace) ==
-               %{kind: :workspace, title: "Moon report", ask: "write the moon report", notes: nil}
+               %{kind: :workspace, title: "Moon report", ask: "write the moon report"}
     end
   end
 end

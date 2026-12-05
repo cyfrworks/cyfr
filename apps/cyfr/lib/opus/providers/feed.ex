@@ -155,7 +155,7 @@ defmodule Opus.Providers.Feed do
             ),
             Arg.new("pick", :string,
               description:
-                "press: the value a desktop's control picked, which fills the argument the " <>
+                "press: the value a canvas's control picked, which fills the argument the " <>
                   "action's pick names; given exactly when the action names a pick"
             )
           ],
@@ -208,6 +208,8 @@ defmodule Opus.Providers.Feed do
         subject: ~S"\A[a-z0-9][a-z0-9-]{0,47}\z",
         deadline_bound: @deadline_bound,
         shape: feed_results_shape(),
+        reads:
+          "reads the feed named here: its label, its latest results and the actions it offers",
         refresh: {Feeds, :latest},
         filter: "feed",
         key: "binding",
@@ -231,6 +233,9 @@ defmodule Opus.Providers.Feed do
         ],
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(runs_changes_shape()),
+        reads:
+          "reads your runs: what ran, how it started, when, for how long, and whether and why " <>
+            "it failed",
         refresh: {__MODULE__, :recent_runs},
         key: "execution_id",
         stale_after: @stale_after

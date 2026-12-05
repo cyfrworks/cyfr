@@ -305,6 +305,91 @@ defmodule Arca.WorkspaceStorageTest do
   end
 
   # ---------------------------------------------------------------------------
+  # A workspace thread's canvas and title, named from a turn
+  # ---------------------------------------------------------------------------
+
+  # A turn of `agent` in `thread_id`, accepted and never run.
+  defp turn!(actor, thread_id, agent \\ "aqua") do
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor, thread_id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "name it"},
+        turn: %{agent: agent, requested_by: actor.user_id, origin: :interactive}
+      })
+
+    turn
+  end
+
+  defp named(actor, id), do: Map.take(elem(Threads.get(actor, id), 1), [:title, :canvas])
+
+  # A statement the adapter refuses with the threads' CHECK of each kind's
+  # own fields, in its own savepoint so the case's transaction goes on:
+  # each adapter raises its own error, naming the constraint.
+  defp refused_by_check!(id) do
+    answer =
+      Arca.Repo.transaction(fn ->
+        try do
+          Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^id),
+            set: [canvas: "t:local.board"]
+          )
+        rescue
+          e -> Arca.Repo.rollback(Exception.message(e))
+        end
+      end)
+
+    assert {:error, message} = answer, "#{id} took a canvas"
+    assert message =~ "threads_kind_whole"
+  end
+
+  test "a workspace thread takes a canvas, and a daily or a crew thread is refused one by the table's CHECK",
+       %{actor: actor, daily: daily} do
+    workspace = open!(actor, daily)
+    assert named(actor, workspace.id) == %{title: "Moon report", canvas: nil}
+    turn = turn!(actor, daily.id)
+
+    assert {:ok, %{canvas: "t:local.board", title: "Moon report"}} =
+             Threads.name_workspace(actor, turn.id, workspace.id, %{
+               fence: turn.fence,
+               canvas: "t:local.board"
+             })
+
+    assert named(actor, workspace.id) == %{title: "Moon report", canvas: "t:local.board"}
+
+    {:ok, crew} = Threads.crew_thread(actor, workspace.id, "planner")
+    refused_by_check!(daily.id)
+    refused_by_check!(crew.id)
+    assert named(actor, daily.id).canvas == nil
+    assert named(actor, crew.id).canvas == nil
+  end
+
+  test "a turn names the workspace thread it runs in or one from its daily thread, under its fence, and nothing else",
+       %{actor: actor, daily: daily} do
+    moon = open!(actor, daily)
+    sun = open!(actor, daily, %{title: "Sun report"})
+    {:ok, crew} = Threads.crew_thread(actor, sun.id, "planner")
+    attrs = %{canvas: "t:local.board", title: "Renamed"}
+
+    name = fn turn, id ->
+      Threads.name_workspace(actor, turn.id, id, Map.put(attrs, :fence, turn.fence))
+    end
+
+    assert {:error, :not_addressable} = name.(turn!(actor, moon.id), sun.id)
+    assert {:error, :not_addressable} = name.(turn!(actor, crew.id, "planner"), sun.id)
+    assert {:error, :not_a_workspace} = name.(turn!(actor, daily.id), daily.id)
+    assert {:error, :not_found} = name.(turn!(actor, daily.id), "thread_absent")
+
+    late = turn!(actor, sun.id)
+
+    {1, _} =
+      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^late.id), inc: [fence: 1])
+
+    assert {:error, :superseded} = name.(late, sun.id)
+    assert named(actor, sun.id) == %{title: "Sun report", canvas: nil}
+
+    assert {:ok, %{title: "Renamed"}} = name.(turn!(actor, sun.id), sun.id)
+    assert named(actor, sun.id) == %{title: "Renamed", canvas: "t:local.board"}
+  end
+
+  # ---------------------------------------------------------------------------
   # The five statuses: working, needs you, finished, stopped, error
   # ---------------------------------------------------------------------------
 
@@ -459,6 +544,34 @@ defmodule Arca.WorkspaceStorageTest do
     assert state(actor, second.id) == "needs_you"
   end
 
+  test "a card that waits on its person makes the thread read needs you whatever work runs; one hidden in a dismissed group counts for nothing",
+       %{actor: actor, daily: daily} do
+    {workspace, turn} = at_work!(actor, daily)
+    assert state(actor, workspace.id) == "open"
+
+    {:ok, [%{id: group}, _question]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [
+          %{"as" => "g", "title" => "Trip"},
+          %{"title" => "Which date?", "inside" => "g", "asks" => "words"}
+        ]
+      })
+
+    assert [_] = open_turns(actor, workspace.id)
+    assert state(actor, workspace.id) == "needs_you"
+
+    {:ok, _} =
+      TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "not now"},
+        card: %{"card" => group, "act" => "dismiss"}
+      })
+
+    assert state(actor, workspace.id) == "open"
+    {:ok, _} = ended!(actor, turn, "completed")
+    assert state(actor, workspace.id) == "open"
+  end
+
   describe "the person's stop" do
     test "with Aqua running: its turn ends, the thread reads stopped, nothing is reported",
          %{actor: actor, daily: daily} do
@@ -610,26 +723,6 @@ defmodule Arca.WorkspaceStorageTest do
         answers: [request.id],
         turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
       })
-    end
-
-    test "a request reads unstarted until a turn opens for it, and stays waiting after it ends",
-         %{actor: actor, daily: daily} do
-      {workspace, _turn} = at_work!(actor, daily)
-      request = asked!(actor, workspace, "planner")
-
-      unstarted = fn ->
-        Threads.pending_requests(actor, thread_id: workspace.id, unstarted: true)
-      end
-
-      assert [%{id: id}] = unstarted.()
-      assert id == request.id
-
-      {:ok, child} = Threads.crew_thread(actor, workspace.id, "planner")
-      {:ok, %{turn: member}} = deliver(actor, workspace, child, request)
-      assert unstarted.() == []
-      finish!(actor, member)
-      assert unstarted.() == []
-      assert [_waiting] = Threads.pending_requests(actor, thread_id: workspace.id)
     end
 
     test "a request delivered before the stop: its turn is stopped with the rest",

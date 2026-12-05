@@ -1326,6 +1326,339 @@ defmodule Aqua.Providers.WorkspaceTest do
     end
   end
 
+  # A tincture of the person's athanor, installed and never granted: a
+  # canvas when its manifest carries the canvas block.
+  defp tincture!(ctx, name, tincture) do
+    {:ok, _} =
+      Sanctum.Test.EntryHelpers.register_test_entry(
+        name,
+        "1.0.0",
+        "t",
+        %{"name" => name, "version" => "1.0.0", "publisher" => "local", "tincture" => tincture},
+        ctx
+      )
+
+    "t:local." <> name
+  end
+
+  defp board!(ctx), do: tincture!(ctx, "board", %{"canvas" => %{}, "entry" => "index.html"})
+
+  # The lineage the gate stamps on a turn's own call, its root set as a
+  # running turn's is.
+  defp lineage!(turn) do
+    root = "exe_" <> turn.id
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [root_execution_id: root]
+      )
+
+    %{"thread_id" => turn.thread_id, "root_execution_id" => root, "parent_execution_id" => root}
+  end
+
+  # The call as the gate passes it on: its arguments cast against the
+  # operation's declaration (`Sanctum.Catalog.validate_arguments/2`), a
+  # refusal there answered as the gate answers it, then the lineage the
+  # host stamps.
+  defp name(ctx, lineage, args) do
+    with {:ok, cast} <-
+           Sanctum.Catalog.validate_arguments("workspace", Map.put(args, "action", "canvas")) do
+      Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), Map.merge(cast, lineage))
+    end
+  end
+
+  # The thread's row as the call may change it.
+  defp named(ctx, id), do: Map.take(thread(ctx, id), [:title, :canvas])
+
+  # Each announcement of the workspace thread `thread_id` of the person's
+  # own CYFR and athanor, as it is told: whether its writer is still inside
+  # a transaction then, and the thread's row as a reader then finds it.
+  # Another thread's, athanor's or CYFR's announcement is not heard.
+  defp hear_named(ctx, thread_id) do
+    test = self()
+    id = {__MODULE__, make_ref()}
+    %{instance: instance, athanor_id: athanor_id} = ctx
+
+    :ok =
+      :telemetry.attach(
+        id,
+        [:cyfr, :arca, :thread, :named],
+        fn
+          _event,
+          _measurements,
+          %{instance: ^instance, athanor_id: ^athanor_id, thread_id: ^thread_id},
+          _config ->
+            send(test, {:named, Arca.Repo.in_transaction?(), named(ctx, thread_id)})
+
+          _event, _measurements, _another, _config ->
+            :ok
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  # The person's layout naming `keys`' canvases, written whole over the
+  # revision read, as the setting writes it.
+  defp layout!(ctx, keys) do
+    {:ok, %{document: document, revision: revision}} = Compendium.layout(ctx, "desk")
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", ctx, %{
+        "action" => "edit",
+        "document" => Map.merge(Prima.Layout.to_json(document), keys),
+        "revision" => revision
+      })
+  end
+
+  describe "naming a workspace thread's canvas and title" do
+    test "an open answers the thread's canvas: the layout's workspace for a new thread, the new " <>
+           "default after an edit of that key, and for a further ask the one its Aqua named",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      tracker = tincture!(ctx, "tracker", %{"canvas" => %{}, "entry" => "index.html"})
+      layout!(ctx, %{"workspace" => board})
+
+      assert {:ok, %{workspace: first, canvas: ^board}} = open(ctx, daily, %{})
+
+      layout!(ctx, %{"workspace" => tracker})
+      assert {:ok, %{canvas: ^tracker}} = open(ctx, daily, %{"title" => "Sun report"})
+
+      {:ok, _} =
+        name(ctx, lineage!(turn!(ctx, daily.id)), %{"workspace" => first, "canvas" => board})
+
+      assert {:ok, %{workspace: ^first, canvas: ^board}} =
+               open(ctx, daily, %{"title" => nil, "workspace" => first, "ask" => "and more"})
+    end
+
+    test "the row an open makes names no canvas, from a turn of Aqua's and from the person's own open alike",
+         %{ctx: ctx, daily: daily} do
+      assert open!(ctx, daily).canvas == nil
+
+      turn = turn!(ctx, daily.id, "open a moon report")
+
+      assert {:ok, %{workspace: id}} =
+               Workspace.handle(
+                 "workspace",
+                 Sanctum.Context.enter_guest(ctx),
+                 Map.merge(
+                   %{"action" => "open", "title" => "Moon report", "ask" => "write it"},
+                   lineage!(turn)
+                 )
+               )
+
+      assert thread(ctx, id).canvas == nil
+    end
+
+    test "Aqua's turn in a daily thread names a workspace thread's canvas, and one in a workspace " <>
+           "thread its own; a canvas installed and not granted is named",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      tracker = tincture!(ctx, "tracker", %{"canvas" => %{}, "entry" => "index.html"})
+      workspace = open!(ctx, daily)
+      from_daily = lineage!(turn!(ctx, daily.id))
+
+      assert {:ok, %{workspace: id, title: "Moon report", canvas: ^board}} =
+               name(ctx, from_daily, %{"workspace" => workspace.id, "canvas" => board})
+
+      assert id == workspace.id
+      assert named(ctx, workspace.id) == %{title: "Moon report", canvas: board}
+
+      from_its_own = lineage!(work!(ctx, workspace))
+
+      assert {:ok, %{canvas: ^tracker}} = name(ctx, from_its_own, %{"canvas" => tracker})
+      assert named(ctx, workspace.id) == %{title: "Moon report", canvas: tracker}
+    end
+
+    test "a canvas with a version, no tincture's reference, one not installed or one with no " <>
+           "canvas block is refused, and nothing is written",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      page = tincture!(ctx, "page", %{"entry" => "index.html"})
+      workspace = open!(ctx, daily)
+      lineage = lineage!(turn!(ctx, daily.id))
+      hear_named(ctx, workspace.id)
+
+      answers =
+        for canvas <- [
+              board <> ":1.0.0",
+              "r:local.board",
+              "board",
+              "t:LOCAL.board",
+              "t:local.Board",
+              42,
+              "t:local.absent",
+              page
+            ],
+            do:
+              {canvas,
+               name(ctx, lineage, %{
+                 "workspace" => workspace.id,
+                 "canvas" => canvas,
+                 "title" => "Renamed"
+               })}
+
+      assert Enum.all?(answers, &match?({_, {:error, {:invalid_argument, _}}}, &1)),
+             inspect(answers)
+
+      assert named(ctx, workspace.id) == %{title: "Moon report", canvas: nil}
+      refute_received {:named, _, _}
+    end
+
+    test "a turn of one workspace thread names no other; a crew member's turn, a page's call, a " <>
+           "reagent's call and the person's own session name nothing",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      moon = open!(ctx, daily)
+      sun = open!(ctx, daily, %{"title" => "Sun report"})
+      args = %{"workspace" => sun.id, "canvas" => board, "title" => "Renamed"}
+
+      from_moon = lineage!(work!(ctx, moon))
+      assert {:error, {:invalid_argument, _}} = name(ctx, from_moon, args)
+
+      # A crew member's turn, in its own thread under the workspace thread
+      # and in the workspace thread itself.
+      {:ok, child} = Threads.crew_thread(actor(ctx), sun.id, "planner")
+
+      for thread_id <- [child.id, sun.id] do
+        {:ok, %{turn: member}} =
+          TurnStorage.accept_message(actor(ctx), thread_id, %{
+            message: %{author: ctx.user_id, sent_by: "person", content: "plan it"},
+            turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
+          })
+
+        assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(member), args)
+      end
+
+      # A page's call through the soul's own turn, and a reagent's call
+      # under it.
+      from_daily = lineage!(turn!(ctx, daily.id))
+
+      assert {:error, {:invalid_argument, _}} =
+               name(ctx, Map.put(from_daily, "called_by_page", true), args)
+
+      assert {:error, {:invalid_argument, _}} =
+               name(ctx, Map.put(from_daily, "parent_execution_id", "exe_reagent"), args)
+
+      # The person's own session, outside any chain.
+      assert {:error, :not_in_a_turn} =
+               Workspace.handle("workspace", ctx, Map.put(args, "action", "canvas"))
+
+      assert named(ctx, sun.id) == %{title: "Sun report", canvas: nil}
+    end
+
+    test "a title alone, a canvas alone or both are written; a title left out or null stays; " <>
+           "a blank, a two-line or a 65-character title, or neither field, is refused and writes nothing",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      workspace = open!(ctx, daily)
+      lineage = lineage!(turn!(ctx, daily.id))
+      args = %{"workspace" => workspace.id}
+
+      assert {:ok, %{title: "Moon notes", canvas: nil}} =
+               name(ctx, lineage, Map.put(args, "title", "  Moon notes "))
+
+      assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: nil}
+
+      assert {:ok, _} = name(ctx, lineage, Map.put(args, "canvas", board))
+      assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: board}
+
+      assert {:ok, _} = name(ctx, lineage, Map.merge(args, %{"canvas" => board, "title" => nil}))
+      assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: board}
+
+      tracker = tincture!(ctx, "tracker", %{"canvas" => %{}, "entry" => "index.html"})
+
+      assert {:ok, %{title: "Moon tracker", canvas: ^tracker}} =
+               name(
+                 ctx,
+                 lineage,
+                 Map.merge(args, %{"canvas" => tracker, "title" => "Moon tracker"})
+               )
+
+      assert named(ctx, workspace.id) == %{title: "Moon tracker", canvas: tracker}
+
+      for refused <- [
+            %{},
+            %{"title" => nil},
+            %{"title" => ""},
+            %{"title" => "   "},
+            %{"title" => "", "canvas" => board},
+            %{"title" => "two\nlines", "canvas" => board},
+            %{"title" => String.duplicate("m", 65), "canvas" => board}
+          ] do
+        assert {:error, {:invalid_argument, _}} = name(ctx, lineage, Map.merge(args, refused)),
+               "#{inspect(refused)} was written"
+      end
+
+      assert named(ctx, workspace.id) == %{title: "Moon tracker", canvas: tracker}
+    end
+
+    test "a workspace thread of another athanor is not found, and nothing is written",
+         %{ctx: ctx, daily: daily} do
+      other = person!()
+      {:ok, theirs} = Arca.Test.Days.thread(actor(other))
+      their_workspace = open!(other, theirs)
+      lineage = lineage!(turn!(ctx, daily.id))
+
+      assert {:error, {:not_found, "thread", _}} =
+               name(ctx, lineage, %{"workspace" => their_workspace.id, "title" => "Mine"})
+
+      assert named(other, their_workspace.id) == %{title: "Moon report", canvas: nil}
+    end
+
+    test "a change is announced once, after its commit, one that writes both among them; a " <>
+           "refused one announces nothing",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      workspace = open!(ctx, daily)
+      lineage = lineage!(turn!(ctx, daily.id))
+      args = %{"workspace" => workspace.id}
+      hear_named(ctx, workspace.id)
+
+      # Another workspace thread named meanwhile is not this one's.
+      other = open!(ctx, daily, %{"title" => "Sun report"})
+      assert {:ok, _} = name(ctx, lineage, %{"workspace" => other.id, "title" => "Sun"})
+      refute_received {:named, _, _}
+
+      assert {:ok, _} =
+               name(ctx, lineage, Map.merge(args, %{"canvas" => board, "title" => "Moon"}))
+
+      # Told once, by a writer no longer in its transaction, so what a
+      # reader then finds is what committed.
+      assert_received {:named, false, %{title: "Moon", canvas: ^board}}
+      refute_received {:named, _, _}
+
+      assert {:error, _} = name(ctx, lineage, Map.put(args, "title", ""))
+      assert {:error, _} = name(ctx, lineage, Map.put(args, "canvas", board <> ":1.0.0"))
+      refute_received {:named, _, _}
+    end
+
+    test "a thread's cards, their params among them, are as they were after a change",
+         %{ctx: ctx, daily: daily} do
+      board = board!(ctx)
+      workspace = open!(ctx, daily)
+      work = work!(ctx, workspace)
+
+      {:ok, _} =
+        Arca.Cards.put(actor(ctx), work.id, %{
+          fence: work.fence,
+          cards: [
+            %{"title" => "Write the report", "params" => %{"column" => "doing", "points" => 3}},
+            %{"title" => "Check the figures"}
+          ]
+        })
+
+      {:ok, before} = Arca.Cards.read(actor(ctx), workspace.id)
+
+      assert {:ok, _} =
+               name(ctx, lineage!(work), %{"canvas" => board, "title" => "Moon board"})
+
+      assert Arca.Cards.read(actor(ctx), workspace.id) == {:ok, before}
+    end
+  end
+
   describe "the records a view reads" do
     test "a workspace thread is listed whatever its state, a finished one after its posts are seen too",
          %{ctx: ctx, daily: daily} do

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, test} from "node:test"
 
-import ShellPage, {desktopKey, focusOf, shellKeyOf} from "../../js/hooks/shell_page.js"
+import ShellPage, {desktopKey, focusOf, shellKeyOf, threadOf} from "../../js/hooks/shell_page.js"
 
 const ORIGIN = "https://cyfr.example"
 let windowListeners
@@ -39,7 +39,10 @@ function mount() {
       pushed.push({event, payload})
       if (onReply) replies.push(onReply)
     },
-    js: () => ({navigate: (to) => moves.push(to), patch: (to, opts) => patches.push({to, opts})})
+    js: () => ({
+      navigate: (to, opts) => moves.push(opts && opts.replace ? {to, replace: true} : to),
+      patch: (to, opts) => patches.push({to, opts})
+    })
   })
   const shown = []
   hook.mounted()
@@ -53,12 +56,12 @@ describe("the shell's navigate", () => {
     assert.deepEqual(moves, ["/a/@alice/schedules"])
   })
 
-  // Aqua's panel, a view nested in the desktop, pushes the same event to
-  // open a workspace thread at its layer.
-  test("moves the page to a workspace thread's layer", () => {
+  // The shell names the address of the thread it now shows, in place of
+  // the one before it in the history.
+  test("moves the page to the address of the thread shown, in the current address's place", () => {
     const {handlers, moves} = mount()
-    handlers.navigate({to: "/a/@alice/workspace/thr_01"})
-    assert.deepEqual(moves, ["/a/@alice/workspace/thr_01"])
+    handlers.navigate({to: "/a/@alice/workspace/thr_01", replace: true})
+    assert.deepEqual(moves, [{to: "/a/@alice/workspace/thr_01", replace: true}])
   })
 
   test("moves nowhere for an address off this origin or of another shape", () => {
@@ -68,6 +71,49 @@ describe("the shell's navigate", () => {
     handlers.navigate({to: 42})
     handlers.navigate({})
     assert.deepEqual(moves, [])
+  })
+})
+
+// A document whose `createElement` hands out anchors that record their
+// clicks, for the shell's download.
+function withAnchors(run) {
+  const anchors = []
+  globalThis.document = {
+    createElement: (tag) => {
+      const anchor = {tag, clicks: 0, click() { this.clicks++ }}
+      anchors.push(anchor)
+      return anchor
+    }
+  }
+  try {
+    run(anchors)
+  } finally {
+    delete globalThis.document
+  }
+}
+
+describe("the shell's download", () => {
+  test("fetches a file's address through an anchor marked download, the page moving nowhere", () => {
+    withAnchors((anchors) => {
+      const {handlers, moves, patches} = mount()
+      handlers.download({url: "/a/@alice/attachments/msg_01/report.pdf"})
+      assert.deepEqual(
+        anchors.map(({tag, href, download, clicks}) => ({tag, href, download, clicks})),
+        [{tag: "a", href: "/a/@alice/attachments/msg_01/report.pdf", download: "", clicks: 1}]
+      )
+      assert.deepEqual([moves, patches], [[], []])
+    })
+  })
+
+  test("fetches nothing for an address off this origin or of another shape", () => {
+    withAnchors((anchors) => {
+      const {handlers} = mount()
+      handlers.download({url: "https://example.com/file"})
+      handlers.download({url: "//example.com/file"})
+      handlers.download({url: 42})
+      handlers.download({})
+      assert.deepEqual(anchors, [])
+    })
   })
 })
 
@@ -122,17 +168,14 @@ describe("a desktop address naming a tincture", () => {
   })
 })
 
-describe("a desktop address naming the chooser of desktops", () => {
-  test("is handed to the shell as its key when the hook mounts on it", () => {
-    at("/a/@alice/?shell=desktops")
+// The canvases are picked on Aqua's page: `canvases` is no key of the
+// shell's.
+describe("an address of the shell naming canvases", () => {
+  test("hands the shell nothing when the hook mounts on it, or when the page moves to it", () => {
+    at("/a/@alice/?shell=canvases")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "desktops"}}])
-  })
-
-  test("is handed to the shell when the page moves to it", () => {
-    const {pushed} = mount()
-    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/?shell=desktops"}})
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "desktops"}}])
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/?shell=canvases"}})
+    assert.deepEqual(pushed, [])
   })
 })
 
@@ -148,25 +191,55 @@ describe("a desktop address naming the person's threads", () => {
     windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/?shell=threads"}})
     assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "threads"}}])
   })
+})
 
-  test("hands a ref with no other key", () => {
-    at("/?shell=desktops&ref=thread_1")
+describe("a workspace thread's address", () => {
+  test("is handed to the shell as the thread to show when the hook mounts on it", () => {
+    at("/a/@alice/workspace/thr_01")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "shell_key", payload: {key: "desktops"}}])
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01"}}])
+  })
+
+  test("is handed to the shell when the page moves to it", () => {
+    const {pushed} = mount()
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_02"}}])
+  })
+})
+
+describe("threadOf", () => {
+  test("reads the thread a workspace thread's address names, decoded", () => {
+    assert.equal(threadOf("/a/@alice/workspace/thr_01", ORIGIN), "thr_01")
+    assert.equal(threadOf("/a/@alice/workspace/thr_01/", ORIGIN), "thr_01")
+    assert.equal(threadOf("/a/@alice/workspace/thr%2001", ORIGIN), "thr 01")
+  })
+
+  test("names none on any other address, another origin's or one that does not decode", () => {
+    for (const href of [
+      "/",
+      "/a/@alice",
+      "/a/@alice/workspace",
+      "/a/@alice/workspace/thr_01/more",
+      "/workspace/thr_01",
+      "https://other.example/a/@alice/workspace/thr_01",
+      "/a/@alice/workspace/%E0%A4%A"
+    ]) {
+      assert.equal(threadOf(href, ORIGIN), null, href)
+    }
   })
 })
 
 describe("shellKeyOf", () => {
-  test("reads the chooser's key on the desktop's addresses alone", () => {
+  test("reads the threads key on the shell's addresses alone", () => {
     for (const path of ["/", "/a", "/a/@alice", "/a/@alice/"]) {
-      assert.equal(shellKeyOf(path + "?shell=desktops", ORIGIN), "desktops", path)
+      assert.equal(shellKeyOf(path + "?shell=threads", ORIGIN), "threads", path)
     }
-    assert.equal(shellKeyOf("/a/@alice/compendium?shell=desktops", ORIGIN), null)
-    assert.equal(shellKeyOf("https://other.example/?shell=desktops", ORIGIN), null)
+    assert.equal(shellKeyOf("/a/@alice/compendium?shell=threads", ORIGIN), null)
+    assert.equal(shellKeyOf("https://other.example/?shell=threads", ORIGIN), null)
   })
 
   test("names no other key", () => {
-    for (const key of ["aqua", "chat", "schedules", ""]) {
+    for (const key of ["canvases", "desktops", "aqua", "chat", "schedules", ""]) {
       assert.equal(shellKeyOf("/?shell=" + key, ORIGIN), null, key)
     }
     assert.equal(shellKeyOf("/", ORIGIN), null)
@@ -206,8 +279,8 @@ describe("the desktop's keys", () => {
     ])
   })
 
-  test("a key typed in a field or over the desktop stays there", () => {
-    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#chat-sheet"], ["#aqua-panel-sheet"], ["#desktop-chooser"], ["dialog[open]"]]) {
+  test("a key typed in a field or over the canvas stays there", () => {
+    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#chat-sheet"], ["#aqua-panel-sheet"], ["#shell-large-view"], ["dialog[open]"]]) {
       assert.equal(desktopKey({key: "Enter", target: el(inside)}), false, inside[0])
     }
     assert.equal(desktopKey({key: "Enter", target: el([], {isContentEditable: true})}), false)
@@ -248,9 +321,9 @@ describe("a Dashboard page over the desktop", () => {
     assert.deepEqual(shown, [{desktop: false}, {desktop: true}])
   })
 
-  test("a workspace thread's layer is a page over the desktop", () => {
+  test("a workspace thread's address is its canvas, no page", () => {
     at("/a/@alice/workspace/thr_01")
-    assert.deepEqual(mount().shown, [{desktop: false}])
+    assert.deepEqual(mount().shown, [{desktop: true}])
   })
 
   test("the desktop's own addresses are no page", () => {

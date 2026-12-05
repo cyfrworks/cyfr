@@ -336,6 +336,16 @@ defmodule Cyfr.Telemetry.Catalog do
     # reads the thread as it stands and carries it to its person's
     # `Cyfr.Bus.threads/2`, where the browser holding its window hears it ———
     [:cyfr, :arca, :thread, :archived] => %{consumers: [:bridge]},
+    # ——— a workspace thread's canvas or title named by its Aqua: after the
+    # commit (`Arca.ThreadStorage.name_workspace/4`), with the athanor and
+    # the thread, never content. The bridge reads the thread as it stands
+    # and carries it to its person's `Cyfr.Bus.threads/2` ———
+    [:cyfr, :arca, :thread, :named] => %{consumers: [:bridge]},
+    # ——— a row a daily or a workspace thread's cards picture is read
+    # from was written: after the commit of the write (`Arca.Cards.note/2`),
+    # with the CYFR, the athanor and the thread, never what moved. The
+    # bridge puts a reset on the thread's bindings (`Cyfr.Bus.cards/2`) ———
+    [:cyfr, :arca, :card, :changed] => %{consumers: [:bridge]},
     [:cyfr, :storage_gc, :sweep] => %{
       consumers: [:operator],
       note:

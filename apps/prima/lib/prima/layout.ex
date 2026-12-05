@@ -3,52 +3,47 @@
 
 defmodule Prima.Layout do
   @moduledoc """
-  The layout document: the person's canvases in order and, over each, per
-  posture, the tinctures open over it and where each stands. It is the
-  person's, kept by Arca (`Arca.Layouts`) and published fenced; editing it
-  is instant and can only arrange. Which canvas a browser shows, which
-  window has focus and what hardware is present stay with the device and
-  are not in it.
+  The layout document: the canvas that draws the person's daily thread,
+  the default canvas for their workspace threads, and the daily thread's
+  apps, per posture, each with where it stands. It is the person's, kept
+  by Arca (`Arca.Layouts`) and published fenced; editing it is instant and
+  can only arrange. It names no thread: which thread a browser shows,
+  which window has focus and what hardware is present stay with the
+  device and are not in it.
 
       %Prima.Layout{
-        version: 3,
-        canvases: [
-          %{
-            id: "main",
-            tincture: ref,
-            postures: %{
-              "desk" | "hand" => %{
-                apps: [
-                  %{
-                    tincture: ref,
-                    placement: :window | :tile | :full,
-                    order: n,
-                    geometry: %{x, y, w, h} | nil,
-                    side: :left | :right | nil,
-                    share: n | nil,
-                    minimised: boolean
-                  }
-                ]
+        version: 4,
+        daily: ref,
+        workspace: ref,
+        postures: %{
+          "desk" | "hand" => %{
+            apps: [
+              %{
+                tincture: ref,
+                placement: :window | :tile | :full,
+                order: n,
+                geometry: %{x, y, w, h} | nil,
+                side: :left | :right | nil,
+                share: n | nil,
+                minimised: boolean
               }
-            }
+            ]
           }
-        ]
+        }
       }
 
-    * `canvases` are the person's canvases in order, at most 8; an empty
-      list is valid, and the shell then draws its picker.
-      Each canvas has exactly an `id` (a short lowercase name, unique in
-      the document), the `tincture` it runs (each canvas names a tincture
-      of its own) and its `postures`, which may be empty.
-    * A posture is `hand` or `desk`. A posture has exactly `tinctures`,
-      possibly empty, and a posture a canvas does not name reads as empty
-      (`arrangement/2`).
-    * `tinctures` are the tinctures open over the canvas, at most 32, a
-      tincture at most once. Each has its `tincture`, its `placement`, its
-      `order` (a whole number from 0 to 1,000,000: the stacking order of
-      windows, the left-to-right order of tiles) and whether it is
-      `minimised` (it keeps its placement), and exactly the keys its
-      placement takes:
+    * `daily` is the canvas that draws the daily thread, and `workspace`
+      the canvas of every workspace thread whose own row names none. Each
+      is required.
+    * `postures` holds the daily thread's apps. A posture is `hand` or
+      `desk`; it has exactly `tinctures`, possibly empty, and a posture the
+      document does not name reads as empty (`arrangement/2`).
+    * `tinctures` are the apps open over the daily thread's canvas, at most
+      32, a tincture at most once. Each has its `tincture`, its
+      `placement`, its `order` (a whole number from 0 to 1,000,000: the
+      stacking order of windows, the left-to-right order of tiles) and
+      whether it is `minimised` (it keeps its placement), and exactly the
+      keys its placement takes:
       * a `window` has its `geometry`: `x`, `y`, `w` and `h` in hundredths
         of a percent of the tinctures' area (the screen between Prism's top bar
         and its shelf), `x` and `y` from 0 and `w` and `h` from 1, each to
@@ -61,13 +56,19 @@ defmodule Prima.Layout do
       `share`, each `nil` where its placement takes none.
 
   A tincture reference is a versionless tincture reference in its
-  canonical spelling (`t:local.canvas`): a code change is a new
-  version, and the layout follows it. A reference to a tincture nobody
-  installed is valid and is kept.
+  canonical spelling (`t:local.canvas`), of any publisher: a code change
+  is a new version, and the layout follows it. A reference to a tincture
+  nobody installed is valid and is kept.
 
   The document names tinctures, placements and geometry and nothing else:
   an unknown key anywhere is refused, and so is a document of any other
   version, so a layout can never carry an operation, a stream or a grant.
+
+  A workspace thread's arrangement (`validate_thread_arrangement/1`) is
+  that thread's own, kept in its row (`Arca.ThreadArrangements`): its
+  `postures` in the grammar above, and at most one `browser`, the
+  placement of the thread's browser view, which takes a tincture's keys
+  but its `tincture`.
 
   `validate/1` reads the JSON form (string keys) and answers the struct
   with each posture's tinctures in `{order, tincture}` order; `to_json/1`
@@ -81,24 +82,21 @@ defmodule Prima.Layout do
   @postures ~w(desk hand)
   @placements [:window, :tile, :full]
   @sides [:left, :right]
-  @version 3
+  @version 4
 
-  @max_canvases 8
   @max_apps 32
   @max_order 1_000_000
   @max_fraction 10_000
 
   @default_canvas "t:local.canvas"
-  @default_id "main"
 
-  @document_keys ~w(canvases version)
-  @canvas_keys ~w(id postures tincture)
+  @document_keys ~w(daily postures version workspace)
   @posture_keys ~w(tinctures)
-  @app_keys ~w(minimised order placement tincture)
+  @browser_keys ~w(minimised order placement)
+  @app_keys @browser_keys ++ ["tincture"]
+  @thread_arrangement_keys ~w(browser postures)
   @placement_keys %{window: ~w(geometry), tile: ~w(share side), full: []}
   @geometry_keys ~w(h w x y)
-
-  @canvas_id ~r/\A[a-z0-9][a-z0-9-]{0,31}\z/
 
   @typedoc "A versionless tincture reference, canonically spelt."
   @type ref :: String.t()
@@ -106,7 +104,7 @@ defmodule Prima.Layout do
   @typedoc "A posture's name."
   @type posture_name :: String.t()
 
-  @typedoc "How a tincture stands over its canvas."
+  @typedoc "How a tincture stands over a thread's canvas."
   @type placement :: :window | :tile | :full
 
   @typedoc "The edge a tile is docked at."
@@ -120,7 +118,7 @@ defmodule Prima.Layout do
           h: pos_integer()
         }
 
-  @typedoc "One tincture open over a canvas."
+  @typedoc "One tincture open over a thread's canvas."
   @type app ::
           %{
             tincture: ref(),
@@ -150,25 +148,40 @@ defmodule Prima.Layout do
               minimised: boolean()
             }
 
-  @typedoc "One posture's tinctures over a canvas."
+  @typedoc "Where a workspace thread's browser view stands: a tincture's placement without the tincture."
+  @type browser :: %{
+          placement: placement(),
+          order: non_neg_integer(),
+          geometry: geometry() | nil,
+          side: side() | nil,
+          share: pos_integer() | nil,
+          minimised: boolean()
+        }
+
+  @typedoc "One posture's tinctures over a thread's canvas."
   @type posture :: %{apps: [app()]}
 
-  @typedoc "One canvas: its id, the tincture it runs and its postures."
-  @type canvas :: %{id: String.t(), tincture: ref(), postures: %{posture_name() => posture()}}
-
-  @typedoc "One canvas as a posture arranges it."
-  @type arranged :: %{id: String.t(), tincture: ref(), apps: [app()]}
+  @typedoc "A workspace thread's arrangement: its tinctures per posture and its browser view's placement."
+  @type thread_arrangement :: %{
+          postures: %{posture_name() => posture()},
+          browser: browser() | nil
+        }
 
   @typedoc "A layout document."
-  @type t :: %__MODULE__{version: pos_integer(), canvases: [canvas()]}
+  @type t :: %__MODULE__{
+          version: pos_integer(),
+          daily: ref(),
+          workspace: ref(),
+          postures: %{posture_name() => posture()}
+        }
 
-  @enforce_keys [:canvases]
-  defstruct version: @version, canvases: []
+  @enforce_keys [:daily, :workspace]
+  defstruct version: @version, daily: nil, workspace: nil, postures: %{}
 
   @typedoc "A refusal: the tag and a sentence."
   @type error :: {:invalid_layout, String.t()}
 
-  @doc "The posture names a canvas may carry."
+  @doc "The posture names a document may carry."
   @spec postures() :: [posture_name()]
   def postures, do: @postures
 
@@ -184,10 +197,6 @@ defmodule Prima.Layout do
   @spec version() :: pos_integer()
   def version, do: @version
 
-  @doc "Whether `id` is a canvas's id: a short lowercase name, 1 to 32 characters."
-  @spec canvas_id?(term()) :: boolean()
-  def canvas_id?(id), do: is_binary(id) and Regex.match?(@canvas_id, id)
-
   @doc """
   Whether `geometry` is a window's geometry in the JSON form: exactly
   `x`, `y`, `w` and `h`, whole hundredths of a percent, `x` and `y` from 0
@@ -201,30 +210,51 @@ defmodule Prima.Layout do
   def geometry?(_other), do: false
 
   @doc """
-  The shipped default: one canvas, `#{@default_id}`, running the shipped
-  canvas (`#{@default_canvas}`), with nothing open over it in any posture.
+  The shipped default: the shipped canvas (`#{@default_canvas}`) for the
+  daily thread and for workspace threads, and no app placed in any
+  posture.
   """
   @spec default() :: t()
-  def default do
-    %__MODULE__{canvases: [%{id: @default_id, tincture: @default_canvas, postures: %{}}]}
-  end
+  def default, do: %__MODULE__{daily: @default_canvas, workspace: @default_canvas, postures: %{}}
 
   @doc """
-  The canvases as posture `name` arranges them, in the document's order:
-  each canvas's `id` and `tincture`, and that posture's `tinctures` (in
-  `{order, tincture}` order), empty for a posture the canvas does not
+  The daily thread's apps as posture `name` places them, in
+  `{order, tincture}` order, none for a posture the document does not
   name. `:error` for a name that is not a posture.
   """
-  @spec arrangement(t(), term()) :: {:ok, [arranged()]} | :error
-  def arrangement(%__MODULE__{canvases: canvases}, name) when name in @postures do
-    {:ok,
-     Enum.map(canvases, fn canvas ->
-       posture = Map.get(canvas.postures, name, %{apps: []})
-       %{id: canvas.id, tincture: canvas.tincture, apps: posture.apps}
-     end)}
-  end
+  @spec arrangement(t(), term()) :: {:ok, [app()]} | :error
+  def arrangement(%__MODULE__{postures: postures}, name) when name in @postures,
+    do: {:ok, postures |> Map.get(name, %{apps: []}) |> Map.fetch!(:apps)}
 
   def arrangement(%__MODULE__{}, _name), do: :error
+
+  @doc """
+  A workspace thread's arrangement in the JSON form held to its shape:
+  exactly `postures`, in the layout's grammar (each posture's tinctures in
+  `{order, tincture}` order), and optionally `browser`, a placement as a
+  tincture takes one, without its `tincture`. The first shape that is
+  wrong is the refusal.
+  """
+  @spec validate_thread_arrangement(term()) :: {:ok, thread_arrangement()} | {:error, error()}
+  def validate_thread_arrangement(%{} = arrangement) do
+    where = "the arrangement"
+
+    with :ok <- known_keys(arrangement, @thread_arrangement_keys, where),
+         :ok <- required(arrangement, ~w(postures), where),
+         {:ok, postures} <- postures(where, Map.get(arrangement, "postures")),
+         {:ok, browser} <- browser(arrangement) do
+      {:ok, %{postures: postures, browser: browser}}
+    end
+  end
+
+  def validate_thread_arrangement(_other), do: refuse("the arrangement must be an object")
+
+  @doc "A workspace thread's arrangement in the JSON form: `browser` only where it has one."
+  @spec thread_arrangement_to_json(thread_arrangement()) :: map()
+  def thread_arrangement_to_json(%{postures: postures, browser: browser}) do
+    json = %{"postures" => postures_json(postures)}
+    if browser, do: Map.put(json, "browser", placement_json(browser)), else: json
+  end
 
   @doc """
   A decoded JSON document held to the layout's shape, answered as the
@@ -235,8 +265,13 @@ defmodule Prima.Layout do
   def validate(%{} = document) do
     with :ok <- document_version(Map.get(document, "version")),
          :ok <- known_keys(document, @document_keys, "the layout"),
-         {:ok, canvases} <- canvases(Map.get(document, "canvases")) do
-      {:ok, %__MODULE__{version: @version, canvases: canvases}}
+         :ok <- required(document, @document_keys, "the layout"),
+         {:ok, daily} <- tincture(Map.get(document, "daily"), "the daily thread's canvas"),
+         {:ok, workspace} <-
+           tincture(Map.get(document, "workspace"), "the workspace threads' canvas"),
+         {:ok, postures} <- postures("the layout", Map.get(document, "postures")) do
+      {:ok,
+       %__MODULE__{version: @version, daily: daily, workspace: workspace, postures: postures}}
     end
   end
 
@@ -265,20 +300,12 @@ defmodule Prima.Layout do
 
   @doc "The JSON form: string keys, every posture the document names."
   @spec to_json(t()) :: map()
-  def to_json(%__MODULE__{version: version, canvases: canvases}) do
+  def to_json(%__MODULE__{} = layout) do
     %{
-      "version" => version,
-      "canvases" =>
-        Enum.map(canvases, fn canvas ->
-          %{
-            "id" => canvas.id,
-            "tincture" => canvas.tincture,
-            "postures" =>
-              Map.new(canvas.postures, fn {name, posture} ->
-                {name, %{"tinctures" => Enum.map(posture.apps, &app_json/1)}}
-              end)
-          }
-        end)
+      "version" => layout.version,
+      "daily" => layout.daily,
+      "workspace" => layout.workspace,
+      "postures" => postures_json(layout.postures)
     }
   end
 
@@ -295,32 +322,31 @@ defmodule Prima.Layout do
 
   @doc "Every tincture the document names, each once, sorted."
   @spec tinctures(t()) :: [ref()]
-  def tinctures(%__MODULE__{canvases: canvases}) do
-    canvases
-    |> Enum.flat_map(fn canvas ->
-      placed = for {_name, posture} <- canvas.postures, app <- posture.apps, do: app.tincture
-      [canvas.tincture | placed]
-    end)
+  def tinctures(%__MODULE__{} = layout) do
+    placed = for {_name, posture} <- layout.postures, app <- posture.apps, do: app.tincture
+
+    [layout.daily, layout.workspace | placed]
     |> Enum.uniq()
     |> Enum.sort()
   end
 
-  @doc "One canvas as `arrangement/2` answers it, in the JSON form `to_json/1` writes."
-  @spec arranged_to_json(arranged()) :: map()
-  def arranged_to_json(%{id: id, tincture: tincture, apps: apps}) do
-    %{"id" => id, "tincture" => tincture, "tinctures" => Enum.map(apps, &app_json/1)}
-  end
-
   # ---- JSON ------------------------------------------------------------------
 
-  defp app_json(app) do
+  defp postures_json(postures) do
+    Map.new(postures, fn {name, posture} ->
+      {name, %{"tinctures" => Enum.map(posture.apps, &app_json/1)}}
+    end)
+  end
+
+  defp app_json(app), do: Map.put(placement_json(app), "tincture", app.tincture)
+
+  defp placement_json(placed) do
     %{
-      "tincture" => app.tincture,
-      "placement" => Atom.to_string(app.placement),
-      "order" => app.order,
-      "minimised" => app.minimised
+      "placement" => Atom.to_string(placed.placement),
+      "order" => placed.order,
+      "minimised" => placed.minimised
     }
-    |> Map.merge(placed_json(app))
+    |> Map.merge(placed_json(placed))
   end
 
   defp placed_json(%{placement: :window, geometry: geometry}),
@@ -337,40 +363,6 @@ defmodule Prima.Layout do
 
   defp document_version(_other),
     do: refuse("the layout's version must be #{@version}; no other version is read")
-
-  defp canvases(canvases) when is_list(canvases) and length(canvases) <= @max_canvases do
-    with {:ok, canvases} <- collect(canvases, &canvas/1),
-         :ok <- distinct(canvases, & &1.id, "the canvas id"),
-         :ok <- distinct(canvases, & &1.tincture, "the canvas tincture") do
-      {:ok, canvases}
-    end
-  end
-
-  defp canvases(canvases) when is_list(canvases),
-    do: refuse("the layout holds at most #{@max_canvases} canvases")
-
-  defp canvases(_other), do: refuse("the layout's canvases must be a list")
-
-  defp canvas(%{} = canvas) do
-    id = Map.get(canvas, "id")
-
-    with :ok <- known_keys(canvas, @canvas_keys, "a canvas"),
-         :ok <- required(canvas, @canvas_keys, "a canvas"),
-         :ok <- canvas_id(id),
-         where = "canvas #{show(id)}",
-         {:ok, tincture} <- tincture(Map.get(canvas, "tincture"), "#{where}: the tincture"),
-         {:ok, postures} <- postures(where, Map.get(canvas, "postures")) do
-      {:ok, %{id: id, tincture: tincture, postures: postures}}
-    end
-  end
-
-  defp canvas(_other), do: refuse("a canvas must be an object")
-
-  defp canvas_id(id) do
-    if canvas_id?(id),
-      do: :ok,
-      else: refuse("a canvas's id must be a short lowercase name, got #{show(id)}")
-  end
 
   defp postures(where, %{} = postures) do
     case Enum.reject(Map.keys(postures), &(&1 in @postures)) do
@@ -415,35 +407,51 @@ defmodule Prima.Layout do
 
   defp apps(where, _other), do: refuse("#{where}: tinctures must be a list")
 
-  defp app(where, %{} = app) do
-    where = "#{where}: a tincture"
+  defp app(where, %{} = app), do: placed_entry("#{where}: a tincture", @app_keys, app)
+  defp app(where, _other), do: refuse("#{where}: a tincture must be an object")
 
-    with {:ok, placement} <- placement(where, Map.get(app, "placement")),
-         keys = @app_keys ++ Map.fetch!(@placement_keys, placement),
+  defp browser(%{"browser" => %{} = browser}),
+    do: placed_entry("the arrangement's browser", @browser_keys, browser)
+
+  defp browser(%{"browser" => _other}),
+    do: refuse("the arrangement's browser must be an object of its placement")
+
+  defp browser(%{}), do: {:ok, nil}
+
+  # A tincture's entry, or the browser view's, which is one without its
+  # `tincture`: `keys` says which of the two `entry` is.
+  defp placed_entry(where, keys, entry) do
+    with {:ok, placement} <- placement(where, Map.get(entry, "placement")),
+         keys = keys ++ Map.fetch!(@placement_keys, placement),
          where = "#{where} placed as a #{placement}",
-         :ok <- known_keys(app, keys, where),
-         :ok <- required(app, keys, where),
-         {:ok, tincture} <- tincture(Map.get(app, "tincture"), "#{where}: its tincture"),
-         {:ok, order} <- order(where, Map.get(app, "order")),
-         {:ok, minimised} <- minimised(where, Map.get(app, "minimised")),
-         {:ok, placed} <- placed(where, placement, app) do
+         :ok <- known_keys(entry, keys, where),
+         :ok <- required(entry, keys, where),
+         {:ok, named} <- named(where, keys, entry),
+         {:ok, order} <- order(where, Map.get(entry, "order")),
+         {:ok, minimised} <- minimised(where, Map.get(entry, "minimised")),
+         {:ok, placed} <- placed(where, placement, entry) do
       {:ok,
-       Map.merge(
-         %{
-           tincture: tincture,
-           placement: placement,
-           order: order,
-           geometry: nil,
-           side: nil,
-           share: nil,
-           minimised: minimised
-         },
-         placed
-       )}
+       %{
+         placement: placement,
+         order: order,
+         geometry: nil,
+         side: nil,
+         share: nil,
+         minimised: minimised
+       }
+       |> Map.merge(named)
+       |> Map.merge(placed)}
     end
   end
 
-  defp app(where, _other), do: refuse("#{where}: a tincture must be an object")
+  defp named(where, keys, entry) do
+    if "tincture" in keys do
+      with {:ok, tincture} <- tincture(Map.get(entry, "tincture"), "#{where}: its tincture"),
+           do: {:ok, %{tincture: tincture}}
+    else
+      {:ok, %{}}
+    end
+  end
 
   defp placement(where, placement) do
     case Enum.find(@placements, &(Atom.to_string(&1) == placement)) do

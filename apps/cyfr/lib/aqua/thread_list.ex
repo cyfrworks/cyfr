@@ -28,6 +28,17 @@ defmodule Aqua.ThreadList do
   `removed/2` follows a committed delete. Both are
   `Cyfr.Providers.Threads`'. A shared thread's change is announced by the
   bridge, since a shared thread is no athanor's.
+
+  The threads a person moves between on screen are the daily thread and
+  every workspace thread not archived (`workspace_threads/1`), read
+  whole, in no pages: a page's edge would miss a thread whose activity
+  moved it across between two reads. A thread the screen is asked to show
+  by its id is looked up (`workspace_thread/2`), never searched for in a
+  list. Which canvas draws a thread has one rule (`canvas/2`), read by the
+  shell, `card.read` and `workspace.open`'s answer: the layout's `daily`
+  for the daily thread; for a workspace thread the canvas its own row
+  names, else the layout's `workspace`. The layout is the person's own,
+  read under the caller's context.
   """
 
   alias Arca.ThreadStorage, as: Threads
@@ -55,6 +66,12 @@ defmodule Aqua.ThreadList do
           archived: boolean()
         }
 
+  @typedoc """
+  A workspace thread as the screen shows it: its id, its title and the
+  canvas that draws it (`canvas/2`), a versionless tincture reference.
+  """
+  @type shown :: %{id: String.t(), title: String.t() | nil, canvas: Prima.Layout.ref()}
+
   # The most characters of a title asked for that a search reads; the
   # rest is dropped where the text enters.
   @title_max 100
@@ -66,9 +83,9 @@ defmodule Aqua.ThreadList do
   theirs, the oldest included, ASCII letters folded to lower case and
   every other character as itself (`Arca.ThreadStorage.list/2`'s
   `:title`); nil lists the windows the refresh reads. `kind: :workspace`
-  and `archived: false` ask for those threads as such, before the
-  window: the unarchived workspace threads are the latest of their own,
-  whatever other threads are newer.
+  and `archived: false` ask for those threads as such, every one of them,
+  in no window: the list of Aqua's panel, which a press on any of them
+  shows on screen.
   """
   @spec threads(Context.t(), keyword()) :: {:ok, [entry()]} | {:error, term()}
   def threads(%Context{} = ctx, opts) when is_list(opts) do
@@ -93,6 +110,85 @@ defmodule Aqua.ThreadList do
     end
   end
 
+  @doc """
+  Every workspace thread of the caller's athanor not archived, the latest
+  activity first, each with the canvas that draws it: one query scoped to
+  its owner, with no limit, and one read of the person's layout.
+  """
+  @spec workspace_threads(Context.t()) :: {:ok, [shown()]} | {:error, term()}
+  def workspace_threads(%Context{} = ctx) do
+    with {:ok, layout} <- layout(ctx),
+         threads when is_list(threads) <-
+           Threads.list(Context.actor(ctx), kind: "workspace", archived: false, limit: :none) do
+      {:ok, Enum.map(threads, &shown(&1, layout))}
+    end
+  end
+
+  @doc """
+  The workspace thread `thread_id` as `workspace_threads/1` lists it, read
+  by its id under the caller's context. `{:error, :not_found}` for a thread
+  that is archived, of another kind, of another athanor or of another
+  CYFR, or for no thread.
+  """
+  @spec workspace_thread(Context.t(), String.t()) ::
+          {:ok, shown()} | {:error, :not_found | term()}
+  def workspace_thread(%Context{} = ctx, thread_id) when is_binary(thread_id) do
+    with {:ok, thread} <- workspace_row(ctx, thread_id),
+         false <- Threads.archived?(thread),
+         {:ok, layout} <- layout(ctx) do
+      {:ok, shown(thread, layout)}
+    else
+      true -> {:error, :not_found}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  @doc """
+  The canvas that draws a thread, a versionless tincture reference: for
+  `:daily` or a daily thread's id the layout's `daily`; for a workspace
+  thread, archived or not, the canvas its row names, else the layout's
+  `workspace`. `{:error, :not_found}` for a thread of another kind, of
+  another athanor or of another CYFR, or for no thread. Whether the canvas
+  is installed is not asked.
+  """
+  @spec canvas(Context.t(), :daily | String.t()) ::
+          {:ok, Prima.Layout.ref()} | {:error, :not_found | term()}
+  def canvas(%Context{} = ctx, :daily) do
+    with {:ok, layout} <- layout(ctx), do: {:ok, drawn(%{kind: "daily"}, layout)}
+  end
+
+  def canvas(%Context{} = ctx, thread_id) when is_binary(thread_id) do
+    with {:ok, %{kind: kind} = thread} when kind in ["daily", "workspace"] <-
+           Threads.get(Context.actor(ctx), thread_id),
+         {:ok, layout} <- layout(ctx) do
+      {:ok, drawn(thread, layout)}
+    else
+      {:ok, _other_kind} -> {:error, :not_found}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  defp workspace_row(ctx, thread_id) do
+    case Threads.get(Context.actor(ctx), thread_id) do
+      {:ok, %{kind: "workspace"} = thread} -> {:ok, thread}
+      {:ok, _other_kind} -> {:error, :not_found}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  defp shown(thread, layout),
+    do: %{id: thread.id, title: thread.title, canvas: drawn(thread, layout)}
+
+  # The one rule of which canvas draws a thread.
+  defp drawn(%{kind: "daily"}, %{daily: daily}), do: daily
+  defp drawn(%{kind: "workspace", canvas: own}, %{workspace: default}), do: own || default
+
+  # The person's layout document. Its posture's arrangement, which
+  # `Compendium.layout/2` answers beside it, is not read here.
+  defp layout(ctx) do
+    with {:ok, %{document: document}} <- Compendium.layout(ctx, "desk"), do: {:ok, document}
+  end
+
   # The one query: each thread as its live payload reads, with a
   # workspace thread's state beside it.
   defp read(%Context{athanor_id: athanor_id, user_id: user_id} = ctx, opts)
@@ -102,7 +198,7 @@ defmodule Aqua.ThreadList do
     kind = Keyword.get(opts, :kind)
     kinds = if kind == :workspace, do: ["workspace"], else: @listed
     windows = if Keyword.get(opts, :archived) == false, do: [false], else: [false, true]
-    query = [kind: kinds, title: title]
+    query = [kind: kinds, title: title] ++ whole(kind, windows)
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
@@ -127,6 +223,11 @@ defmodule Aqua.ThreadList do
       end
     end)
   end
+
+  # The unarchived workspace threads are read whole; every other read is
+  # the store's window.
+  defp whole(:workspace, [false]), do: [limit: :none]
+  defp whole(_kind, _windows), do: []
 
   defp shared(_instance, _user_id, :workspace), do: {:ok, []}
   defp shared(instance, user_id, _kind), do: Sanctum.SharedThreads.listed(instance, user_id)

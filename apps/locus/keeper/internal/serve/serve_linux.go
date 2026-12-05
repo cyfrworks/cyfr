@@ -989,15 +989,36 @@ type server struct {
 	// rolesKilled, nil in production, runs once the guard's loss has
 	// killed the roles routed over the lost connection (guardLost).
 	rolesKilled func()
+	// lostGuard is set where the guard's loss under a role's route began
+	// the keeper's end (guardLost): its exit then waits for the guard's
+	// successor (awaitGuard).
+	lostGuard atomic.Bool
 }
 
+// run serves (serve) and, where the guard's loss ended the keeper, waits
+// for the guard's successor (awaitGuard). Its reaper ends as it returns, so
+// no reaper of a run takes the children of what runs after it in the same
+// process; a child that ends between the return and the process's exit is
+// reaped by the container's init once the keeper has exited. The handler
+// of the termination signals stays for the process's life: a stop that
+// lands between the return and the exit is taken by it, never by the
+// signal's default, so the keeper's exit status is run's.
 func (s *server) run() int {
 	sigchld := make(chan os.Signal, 1)
 	signal.Notify(sigchld, unix.SIGCHLD)
 	stop := make(chan os.Signal, 4)
 	signal.Notify(stop, unix.SIGTERM, unix.SIGINT, unix.SIGHUP)
-	go s.reaper(sigchld)
-	return s.serve(stop)
+	ended, reaped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(reaped)
+		s.reaper(sigchld, ended)
+	}()
+	defer func() {
+		signal.Stop(sigchld)
+		close(ended)
+		<-reaped
+	}()
+	return s.awaitGuard(s.serve(stop), stop)
 }
 
 // serve boots the roles (bootRoles) and keeps each until a stop signal on
@@ -1153,14 +1174,16 @@ func (s *server) awaitRetired(spawns []*spawn) bool {
 }
 
 // reaper collects every exited child, including orphans reparented to this
-// subreaper, and wakes whoever waits on a known pid.
-func (s *server) reaper(sigchld <-chan os.Signal) {
+// subreaper, and wakes whoever waits on a known pid, until ended closes.
+func (s *server) reaper(sigchld <-chan os.Signal, ended <-chan struct{}) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-sigchld:
 		case <-tick.C:
+		case <-ended:
+			return
 		}
 		s.reap()
 	}

@@ -11,15 +11,25 @@ defmodule Prism.FramesTest do
   handshake reply, and the signals the view sends. Only the frames' own open path
   makes a canvas or validation frame. The effects, through
   `Sanctum.TinctureAuth`, are `PrismWeb.ShellFrameTest`'s,
-  `PrismWeb.ShellCanvasTest`'s and `Prism.CanvasValidationTest`'s.
+  `PrismWeb.ShellCanvasTest`'s and `Prism.CanvasValidationTest`'s, but a
+  thread's frame's, here against the store: its credential's row, its
+  handshake's thread, its apps under its subject, freezing, discarding and
+  the decision on a `show`.
+
+  Runs alone: the store's cases write in a sandbox, and in a sandbox shared
+  with an async neighbour a write would be answered busy.
   """
 
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Prism.Frames
+  alias Sanctum.TinctureAuth
 
   # One app of a layout's arrangement (`Prima.Layout.app/0`).
   @g %{x: 0, y: 0, w: 3000, h: 5000}
+
+  # A workspace thread's subject, beside the daily thread's `daily`.
+  @work "thread_work"
 
   defp layout_app(tincture, placement, order, minimised \\ false) do
     %{
@@ -74,7 +84,8 @@ defmodule Prism.FramesTest do
         desktop: nil,
         chrome: nil,
         asset: nil,
-        subject: nil
+        subject: nil,
+        thread: nil
       },
       Map.new(fields)
     )
@@ -91,14 +102,15 @@ defmodule Prism.FramesTest do
   defp launch(name, fields \\ []),
     do: frame({:full, "iframe_#{name}"}, :full, [tincture_id: "iframe_#{name}"] ++ fields)
 
-  # A canvas or validation frame, as only the frames' open path makes one;
-  # built here as the value it would hold.
-  defp canvas_frame(kind, canvas_id, fields \\ []) do
-    frame({kind, canvas_id}, kind, [tincture_id: "iframe_canvas"] ++ fields)
+  # A thread's canvas or validation frame, as only the frames' open path
+  # makes one; built here as the value it would hold.
+  defp canvas_frame(kind, subject, fields \\ []) do
+    frame({kind, subject}, kind, [tincture_id: "iframe_canvas"] ++ fields)
   end
 
-  # Hold the frames, canvas-placement ones as the open path holds them.
-  defp held(frames, canvas \\ "main"),
+  # Hold the frames, canvas-placement ones as the open path holds them,
+  # the thread `canvas` shown.
+  defp held(frames, canvas \\ "daily"),
     do: Enum.reduce(frames, %Frames{canvas: canvas}, &hold(&2, &1))
 
   defp hold(t, %{key: key} = frame),
@@ -113,8 +125,7 @@ defmodule Prism.FramesTest do
       cards = Enum.map(~w(notes clock sheet radio), &card/1)
 
       canvas = %{
-        id: "main",
-        tincture: "t:local.canvas",
+        id: "daily",
         apps: [
           layout_app("t:local.clock", :full, 1),
           layout_app("t:local.radio", :window, 2, true),
@@ -124,10 +135,10 @@ defmodule Prism.FramesTest do
       }
 
       assert [
-               {{:app, "main", "t:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
-               {{:app, "main", "t:local.radio"}, {:window, @g}, 2, true, %{id: "iframe_radio"}},
-               {{:app, "main", "t:local.notes"}, {:window, @g}, 3, false, %{id: "iframe_notes"}},
-               {{:app, "main", "t:local.sheet"}, {:tile, :right, 2500}, 5, false,
+               {{:app, "daily", "t:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
+               {{:app, "daily", "t:local.radio"}, {:window, @g}, 2, true, %{id: "iframe_radio"}},
+               {{:app, "daily", "t:local.notes"}, {:window, @g}, 3, false, %{id: "iframe_notes"}},
+               {{:app, "daily", "t:local.sheet"}, {:tile, :right, 2500}, 5, false,
                 %{id: "iframe_sheet"}}
              ] = Frames.placements(canvas, cards, "desk")
 
@@ -138,8 +149,7 @@ defmodule Prism.FramesTest do
 
     test "an entry naming a tincture nobody installed places nothing" do
       canvas = %{
-        id: "main",
-        tincture: "t:local.canvas",
+        id: "daily",
         apps: [layout_app("t:acme.gone", :window, 0)]
       }
 
@@ -150,7 +160,7 @@ defmodule Prism.FramesTest do
       canvas = %{
         manifest: %{
           "tincture" => %{
-            "desktop" => %{},
+            "canvas" => %{},
             "entry" => "index.html"
           }
         }
@@ -173,15 +183,15 @@ defmodule Prism.FramesTest do
       assert Frames.ref_of(card("notes")) == "t:local.notes"
     end
 
-    test "each key names the canvas it belongs to, and a launch none" do
-      assert Frames.canvas_of({:canvas, "main"}) == "main"
-      assert Frames.canvas_of({:validation, "main"}) == "main"
-      assert Frames.canvas_of({:app, "work", "t:local.x"}) == "work"
+    test "each key names the thread it belongs to, and a launch none" do
+      assert Frames.canvas_of({:canvas, "daily"}) == "daily"
+      assert Frames.canvas_of({:validation, "daily"}) == "daily"
+      assert Frames.canvas_of({:app, @work, "t:local.x"}) == @work
       assert Frames.canvas_of({:full, "iframe_x"}) == nil
 
-      assert Frames.canvas_key?({:canvas, "main"})
-      assert Frames.canvas_key?({:validation, "main"})
-      refute Frames.canvas_key?({:app, "main", "t:local.x"})
+      assert Frames.canvas_key?({:canvas, "daily"})
+      assert Frames.canvas_key?({:validation, "daily"})
+      refute Frames.canvas_key?({:app, "daily", "t:local.x"})
       refute Frames.canvas_key?({:full, "iframe_x"})
     end
   end
@@ -189,14 +199,14 @@ defmodule Prism.FramesTest do
   describe "visibility" do
     setup do
       frames = [
-        canvas_frame(:canvas, "main", id: "frm_main_canvas"),
-        canvas_frame(:validation, "work", id: "frm_work_trial"),
-        canvas_frame(:canvas, "work", id: "frm_work_canvas"),
-        app("main", "notes", {:window, @g}, stack: 0),
-        app("main", "game", :full, stack: 1, minimised: true),
-        app("work", "sheet", {:window, @g}),
-        app("main", "clock", {:tile, :right, 2000}, stack: 2),
-        app("main", "hidden", {:window, @g}, stack: 3, minimised: true),
+        canvas_frame(:canvas, "daily", id: "frm_daily_canvas"),
+        canvas_frame(:validation, @work, id: "frm_work_trial"),
+        canvas_frame(:canvas, @work, id: "frm_work_canvas"),
+        app("daily", "notes", {:window, @g}, stack: 0),
+        app("daily", "game", :full, stack: 1, minimised: true),
+        app(@work, "sheet", {:window, @g}),
+        app("daily", "clock", {:tile, :right, 2000}, stack: 2),
+        app("daily", "hidden", {:window, @g}, stack: 3, minimised: true),
         launch("radio")
       ]
 
@@ -214,34 +224,34 @@ defmodule Prism.FramesTest do
     test "with no frame active, the visible canvas and its windows and tiles not minimised are shown",
          %{t: t} do
       assert shown(t) == [
-               {:canvas, "main"},
-               {:app, "main", "t:local.notes"},
-               {:app, "main", "t:local.clock"}
+               {:canvas, "daily"},
+               {:app, "daily", "t:local.notes"},
+               {:app, "daily", "t:local.clock"}
              ]
     end
 
-    test "another canvas shown hides the first and every frame of it", %{t: t} do
-      assert shown(%{t | canvas: "work"}) == [
-               {:canvas, "work"},
-               {:app, "work", "t:local.sheet"}
+    test "another thread shown hides the first's canvas and every frame of it", %{t: t} do
+      assert shown(%{t | canvas: @work}) == [
+               {:canvas, @work},
+               {:app, @work, "t:local.sheet"}
              ]
     end
 
     test "the topmost full app of the visible canvas not minimised, or a launch above it, alone is shown",
          %{t: t} do
-      game = {:app, "main", "t:local.game"}
+      game = {:app, "daily", "t:local.game"}
       t = stand(t, game, minimised: false, stack: 4)
       assert shown(t) == [game]
       assert %{tincture_id: "iframe_game"} = Frames.active(t)
 
       assert shown(Frames.activate(t, {:full, "iframe_radio"})) == [{:full, "iframe_radio"}]
-      assert shown(stand(t, game, minimised: true)) |> Enum.member?({:canvas, "main"})
+      assert shown(stand(t, game, minimised: true)) |> Enum.member?({:canvas, "daily"})
     end
 
     test "a window raised above the full app ends its cover; the full app waits hidden until raised",
          %{t: t} do
-      game = {:app, "main", "t:local.game"}
-      notes = {:app, "main", "t:local.notes"}
+      game = {:app, "daily", "t:local.game"}
+      notes = {:app, "daily", "t:local.notes"}
       t = stand(t, game, minimised: false, stack: 4)
       assert shown(t) == [game]
 
@@ -249,9 +259,9 @@ defmodule Prism.FramesTest do
       assert Frames.active(raised) == nil
 
       assert shown(raised) == [
-               {:canvas, "main"},
+               {:canvas, "daily"},
                notes,
-               {:app, "main", "t:local.clock"}
+               {:app, "daily", "t:local.clock"}
              ]
 
       assert %{placement: :full, minimised: false} = Frames.get(raised, game)
@@ -259,28 +269,28 @@ defmodule Prism.FramesTest do
     end
 
     test "a full app is active only over its own canvas", %{t: t} do
-      t = stand(t, {:app, "main", "t:local.game"}, minimised: false, stack: 4)
+      t = stand(t, {:app, "daily", "t:local.game"}, minimised: false, stack: 4)
 
-      assert Frames.active(%{t | canvas: "work"}) == nil
+      assert Frames.active(%{t | canvas: @work}) == nil
 
-      assert shown(%{t | canvas: "work"}) == [
-               {:canvas, "work"},
-               {:app, "work", "t:local.sheet"}
+      assert shown(%{t | canvas: @work}) == [
+               {:canvas, @work},
+               {:app, @work, "t:local.sheet"}
              ]
 
       # Shown again over its canvas.
-      assert %{key: {:app, "main", _}} = Frames.active(t)
+      assert %{key: {:app, "daily", _}} = Frames.active(t)
     end
 
     test "a validation frame is never shown", %{t: t} do
-      for canvas <- ["main", "work"] do
-        refute {:validation, "work"} in shown(%{t | canvas: canvas})
+      for canvas <- ["daily", @work] do
+        refute {:validation, @work} in shown(%{t | canvas: canvas})
       end
     end
 
     test "activating anything but a launch changes nothing", %{t: t} do
-      assert Frames.activate(t, {:app, "main", "t:local.notes"}) == t
-      assert Frames.activate(t, {:canvas, "main"}) == t
+      assert Frames.activate(t, {:app, "daily", "t:local.notes"}) == t
+      assert Frames.activate(t, {:canvas, "daily"}) == t
       assert Frames.activate(t, {:full, "iframe_nobody"}) == t
     end
 
@@ -288,13 +298,13 @@ defmodule Prism.FramesTest do
          %{t: t} do
       t =
         t
-        |> stand({:app, "main", "t:local.game"}, minimised: false, stack: 4)
+        |> stand({:app, "daily", "t:local.game"}, minimised: false, stack: 4)
         |> Frames.activate({:full, "iframe_radio"})
         |> Frames.forget({:full, "iframe_radio"})
 
-      assert %{key: {:app, "main", "t:local.game"}} = Frames.active(t)
+      assert %{key: {:app, "daily", "t:local.game"}} = Frames.active(t)
 
-      t = Frames.forget(t, {:app, "main", "t:local.game"})
+      t = Frames.forget(t, {:app, "daily", "t:local.game"})
       assert Frames.active(t) == nil
     end
   end
@@ -306,31 +316,31 @@ defmodule Prism.FramesTest do
       t =
         held(
           [
-            canvas_frame(:canvas, "main", background: true),
-            canvas_frame(:canvas, "work", background: true),
-            app("work", "radio", {:window, @g}, background: true),
-            app("work", "notes", {:window, @g})
+            canvas_frame(:canvas, "daily", background: true),
+            canvas_frame(:canvas, @work, background: true),
+            app(@work, "radio", {:window, @g}, background: true),
+            app(@work, "notes", {:window, @g})
           ],
-          "main"
+          "daily"
         )
         |> Frames.visibility()
 
       assert Frames.plan(t) == [
-               {:freeze, {:canvas, "work"}},
-               {:freeze, {:app, "work", "t:local.notes"}}
+               {:freeze, {:canvas, @work}},
+               {:freeze, {:app, @work, "t:local.notes"}}
              ]
 
       # Shown again, the frozen canvas is to thaw.
-      thawing = %{Frames.freeze(t, {:canvas, "work"}) | canvas: "work"} |> Frames.visibility()
-      assert {:thaw, {:canvas, "work"}} in Frames.plan(thawing)
-      assert {:freeze, {:canvas, "main"}} in Frames.plan(thawing)
+      thawing = %{Frames.freeze(t, {:canvas, @work}) | canvas: @work} |> Frames.visibility()
+      assert {:thaw, {:canvas, @work}} in Frames.plan(thawing)
+      assert {:freeze, {:canvas, "daily"}} in Frames.plan(thawing)
     end
 
     test "a validation frame is never frozen or thawed" do
       t =
         held([
-          canvas_frame(:validation, "main"),
-          canvas_frame(:validation, "work", state: :frozen)
+          canvas_frame(:validation, "daily"),
+          canvas_frame(:validation, @work, state: :frozen)
         ])
         |> Frames.visibility()
 
@@ -340,7 +350,7 @@ defmodule Prism.FramesTest do
     test "a hidden live frame without a background grant is to freeze; a refused one is left alone" do
       t =
         held([
-          app("main", "notes", {:window, @g}),
+          app("daily", "notes", {:window, @g}),
           launch("a"),
           launch("b", background: true),
           launch("c", state: :refused, refusal: :refused, bearer: nil)
@@ -348,7 +358,7 @@ defmodule Prism.FramesTest do
         |> Frames.activate({:full, "iframe_a"})
         |> Frames.visibility()
 
-      assert Frames.plan(t) == [{:freeze, {:app, "main", "t:local.notes"}}]
+      assert Frames.plan(t) == [{:freeze, {:app, "daily", "t:local.notes"}}]
     end
   end
 
@@ -384,12 +394,12 @@ defmodule Prism.FramesTest do
 
       t =
         held([
-          canvas_frame(:canvas, "main",
+          canvas_frame(:canvas, "daily",
             id: "frm_canvas_hand",
             bearer: "canvas-bearer",
             canvas: block.("frm_canvas_hand", "live")
           ),
-          canvas_frame(:validation, "main",
+          canvas_frame(:validation, "daily",
             id: "frm_trial_hand",
             bearer: "trial-bearer",
             canvas: block.("frm_trial_hand", "validation")
@@ -407,7 +417,7 @@ defmodule Prism.FramesTest do
         "person" => %{"name" => "Ada"}
       }
 
-      assert {:ok, handed, %{key: {:canvas, "main"}}, t} =
+      assert {:ok, handed, %{key: {:canvas, "daily"}}, t} =
                Frames.handshake(t, "frm_canvas_hand", desktop)
 
       # Exactly the wire's canvas handshake: the credential and the block,
@@ -426,8 +436,8 @@ defmodule Prism.FramesTest do
                  desktop
                )
 
-      assert Frames.get(t, {:canvas, "main"}).bearer == nil
-      assert Frames.get(t, {:canvas, "main"}).canvas == block.("frm_canvas_hand", "live")
+      assert Frames.get(t, {:canvas, "daily"}).bearer == nil
+      assert Frames.get(t, {:canvas, "daily"}).canvas == block.("frm_canvas_hand", "live")
 
       assert {:ok, %{"credential" => "trial-bearer", "canvas" => %{"mode" => "validation"}}, _, t} =
                Frames.handshake(t, "frm_trial_hand", desktop)
@@ -479,13 +489,13 @@ defmodule Prism.FramesTest do
   describe "renewal" do
     test "a live frame holding a deadline is renewed, a shown canvas's included; a hidden canvas and a validation's never are" do
       assert Frames.renewable?(launch("a"))
-      assert Frames.renewable?(app("main", "b", {:window, @g}))
-      assert Frames.renewable?(canvas_frame(:canvas, "main"))
+      assert Frames.renewable?(app("daily", "b", {:window, @g}))
+      assert Frames.renewable?(canvas_frame(:canvas, "daily"))
       refute Frames.renewable?(launch("c", state: :frozen))
       refute Frames.renewable?(launch("d", state: :refused))
       refute Frames.renewable?(launch("e", deadline: nil))
-      refute Frames.renewable?(canvas_frame(:canvas, "main", state: :frozen, visible: false))
-      refute Frames.renewable?(canvas_frame(:validation, "main"))
+      refute Frames.renewable?(canvas_frame(:canvas, "daily", state: :frozen, visible: false))
+      refute Frames.renewable?(canvas_frame(:validation, "daily"))
     end
 
     test "queued replacements are taken once, in order" do
@@ -560,5 +570,406 @@ defmodule Prism.FramesTest do
       refute Frames.declares?(launch("x", actions: []), "vault.create")
       refute Frames.declares?(%{}, "vault.create")
     end
+  end
+
+  describe "a thread's frame" do
+    @board %{"data" => ["runs.changes"]}
+    @daily %{kind: "daily", id: "daily", title: "Today"}
+
+    # The store's cases: a person's session in an athanor of their own, a
+    # canvas and two apps installed and granted there, and two workspace
+    # threads.
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+
+      source = person!(Sanctum.TestContext.local())
+
+      cards = [
+        installed!(source, "board", %{"entry" => "index.html", "canvas" => @board}),
+        installed!(source, "notes", %{"entry" => "index.html"}),
+        installed!(source, "clock", %{"entry" => "index.html"})
+      ]
+
+      actor = Sanctum.Context.actor(source)
+
+      {:ok,
+       source: source,
+       actor: actor,
+       cards: cards,
+       board: hd(cards),
+       moon: workspace!(actor, "Moon report"),
+       sun: workspace!(actor, "Sun report")}
+    end
+
+    test "a workspace thread's frame stands under its id, its row names the thread and its handshake carries it; the daily thread's names daily",
+         %{source: source, board: board, moon: moon} do
+      t = shown(source, Frames.new(), thread(moon), board)
+
+      assert %{state: :live, credential_id: id} = frame = Frames.get(t, {:canvas, moon.id})
+      assert {:ok, %{thread: thread_id}} = TinctureAuth.frame_binding(source, id)
+      assert thread_id == moon.id
+
+      assert {:ok, %{"canvas" => %{"thread" => handed}}, _frame, _t} =
+               Frames.handshake(t, frame.id, desktop())
+
+      assert handed == %{"kind" => "workspace", "id" => moon.id, "title" => "Moon report"}
+
+      t = shown(source, t, @daily, board)
+      assert %{state: :live, credential_id: daily_id} = daily = Frames.get(t, {:canvas, "daily"})
+      assert {:ok, %{thread: "daily"}} = TinctureAuth.frame_binding(source, daily_id)
+
+      assert {:ok, %{"canvas" => %{"thread" => daily_thread}}, _frame, _t} =
+               Frames.handshake(t, daily.id, desktop())
+
+      assert daily_thread == %{"kind" => "daily", "id" => "daily", "title" => "Today"}
+    end
+
+    test "it runs the canvas it is handed and reads no layout, so a layout naming another canvas changes nothing",
+         %{source: source, actor: actor, board: board, moon: moon} do
+      {:ok, _revision} =
+        Arca.Layouts.publish(
+          actor,
+          actor.user_id,
+          %{Prima.Layout.default() | daily: "t:local.notes", workspace: "t:local.notes"},
+          0
+        )
+
+      t = shown(source, Frames.new(), thread(moon), board)
+
+      assert %{state: :live, reference: %{name: "board"}, credential_id: id} =
+               Frames.get(t, {:canvas, moon.id})
+
+      assert {:ok, %{reference: %{name: "board", version: "1.0.0"}}} =
+               TinctureAuth.frame_binding(source, id)
+    end
+
+    test "its apps are placed from the thread's arrangement under its subject, apart from another thread's; hidden it is frozen with them and shown thawed; discarded each credential is revoked",
+         %{source: source, cards: cards, board: board, moon: moon, sun: sun} do
+      t =
+        Frames.new()
+        |> then(&Frames.show_thread(source, &1, moon.id, arranged(["notes"]), cards, "desk"))
+        |> then(&Frames.open_thread(source, &1, thread(moon), board))
+
+      notes = {:app, moon.id, "t:local.notes"}
+      assert %{state: :live, visible: true, placement: {:window, _}} = Frames.get(t, notes)
+      assert %{state: :live, visible: true} = Frames.get(t, {:canvas, moon.id})
+
+      t =
+        t
+        |> then(&Frames.show_thread(source, &1, sun.id, arranged(["clock"]), cards, "desk"))
+        |> then(&Frames.open_thread(source, &1, thread(sun), board))
+
+      clock = {:app, sun.id, "t:local.clock"}
+      assert Frames.visible_canvas(t) == sun.id
+      assert %{state: :live, visible: true} = Frames.get(t, clock)
+      assert Frames.get(t, {:app, sun.id, "t:local.notes"}) == nil
+      assert Frames.get(t, {:app, moon.id, "t:local.clock"}) == nil
+
+      # The thread left, its canvas and its app, frozen: each credential
+      # suspended.
+      moon_keys = [{:canvas, moon.id}, notes]
+
+      for key <- moon_keys do
+        assert %{state: :frozen, credential_id: id} = Frames.get(t, key)
+        assert TinctureAuth.frame_binding(source, id) == {:error, :suspended}
+      end
+
+      t = Frames.show_thread(source, t, moon.id, arranged(["notes"]), cards, "desk")
+
+      for key <- moon_keys do
+        assert %{state: :live, credential_id: id} = Frames.get(t, key)
+        assert {:ok, %{thread: _}} = TinctureAuth.frame_binding(source, id)
+      end
+
+      assert %{state: :frozen} = Frames.get(t, {:canvas, sun.id})
+
+      moon_ids = for key <- moon_keys, do: Frames.get(t, key).credential_id
+      t = Frames.discard_thread(source, t, moon.id)
+
+      for key <- moon_keys, do: assert(Frames.get(t, key) == nil)
+      for id <- moon_ids, do: assert(TinctureAuth.frame_binding(source, id) == {:error, :revoked})
+
+      # The other thread's frames stand as they were.
+      assert %{state: :frozen, credential_id: sun_id} = Frames.get(t, {:canvas, sun.id})
+      assert %{state: :frozen} = Frames.get(t, clock)
+      assert TinctureAuth.frame_binding(source, sun_id) == {:error, :suspended}
+    end
+
+    test "a show opens a picture of a card of the bound thread large and downloads a document; another thread's file, or a frame of no thread, is refused",
+         %{source: source, actor: actor, cards: cards, board: board, moon: moon, sun: sun} do
+      moon_post =
+        filed!(actor, moon, [{"moon.png", "image/png"}, {"moon.pdf", "application/pdf"}])
+
+      sun_post = filed!(actor, sun, [{"sun.png", "image/png"}])
+      {:ok, day} = Arca.ThreadStorage.daily(actor, Date.utc_today())
+      day_post = filed!(actor, day, [{"day.png", "image/png"}])
+
+      t = shown(source, Frames.new(), thread(moon), board)
+
+      {:ok, frame} = Frames.attribute(t, Frames.get(t, {:canvas, moon.id}).id)
+
+      assert {:ok, {:picture, %{post: ^moon_post, name: "moon.png", media_type: "image/png"}}} =
+               Frames.show_file(source, frame, "#{moon_post}/s-moon.png")
+
+      assert {:ok, {:download, %{post: ^moon_post, name: "moon.pdf"}}} =
+               Frames.show_file(source, frame, "#{moon_post}/s-moon.pdf")
+
+      for file <- [
+            "#{sun_post}/s-sun.png",
+            "#{day_post}/s-day.png",
+            "#{moon_post}/s-none",
+            "nothing"
+          ],
+          do: assert(Frames.show_file(source, frame, file) == {:error, :not_found})
+
+      # The daily thread's canvas reaches a daily card, and no workspace
+      # thread's.
+      t = shown(source, t, @daily, board)
+      daily = Frames.get(t, {:canvas, "daily"})
+
+      assert {:ok, {:picture, %{post: ^day_post}}} =
+               Frames.show_file(source, daily, "#{day_post}/s-day.png")
+
+      assert Frames.show_file(source, daily, "#{moon_post}/s-moon.png") == {:error, :not_found}
+
+      # An app over the thread's canvas, whose row is bound to no thread,
+      # shows nothing.
+      t = Frames.show_thread(source, t, moon.id, arranged(["notes"]), cards, "desk")
+      assert %{state: :live} = notes = Frames.get(t, {:app, moon.id, "t:local.notes"})
+      assert Frames.show_file(source, notes, "#{moon_post}/s-moon.png") == {:error, :unbound}
+    end
+
+    test "a show refuses a file of a post that names no card, and finds no file of another athanor's card, a daily one included",
+         %{source: source, actor: actor, board: board, moon: moon} do
+      loose = posted!(actor, moon, nil, [{"loose.png", "image/png"}])
+
+      other =
+        Sanctum.Context.actor(
+          person!(%{
+            Sanctum.TestContext.local()
+            | user_id: "local|local|d1other",
+              namespace: "d1other"
+          })
+        )
+
+      theirs = filed!(other, workspace!(other, "Their report"), [{"theirs.png", "image/png"}])
+      {:ok, their_day} = Arca.ThreadStorage.daily(other, Date.utc_today())
+      their_daily = filed!(other, their_day, [{"their-day.png", "image/png"}])
+
+      t = shown(source, Frames.new(), thread(moon), board)
+      frame = Frames.get(t, {:canvas, moon.id})
+
+      assert Frames.show_file(source, frame, "#{loose}/s-loose.png") == {:error, :not_found}
+      assert Frames.show_file(source, frame, "#{theirs}/s-theirs.png") == {:error, :not_found}
+
+      # The daily canvas reaches a card of any daily thread, of its own
+      # athanor alone.
+      t = shown(source, t, @daily, board)
+      daily = Frames.get(t, {:canvas, "daily"})
+
+      assert Frames.show_file(source, daily, "#{their_daily}/s-their-day.png") ==
+               {:error, :not_found}
+    end
+
+    test "discarding a thread revokes its validation trial's credential with its canvas's and its apps'",
+         %{source: source, actor: actor, cards: cards, board: board, moon: moon} do
+      t =
+        Frames.new()
+        |> then(&Frames.show_thread(source, &1, moon.id, arranged(["notes"]), cards, "desk"))
+        |> then(&Frames.open_thread(source, &1, thread(moon), board))
+        |> then(
+          &Frames.open_validation(
+            source,
+            &1,
+            moon.id,
+            board,
+            fn ctx, ref, digest, revision, frame_id ->
+              TinctureAuth.mint_validation_credential(ctx, ref, digest, revision, frame_id)
+            end
+          )
+        )
+
+      keys = [{:canvas, moon.id}, {:validation, moon.id}, {:app, moon.id, "t:local.notes"}]
+      ids = for key <- keys, do: Frames.get(t, key).credential_id
+
+      for id <- ids, do: assert({:ok, %{state: "active"}} = Arca.FrameCredentials.get(actor, id))
+
+      t = Frames.discard_thread(source, t, moon.id)
+
+      for key <- keys, do: assert(Frames.get(t, key) == nil)
+      for id <- ids, do: assert({:ok, %{state: "revoked"}} = Arca.FrameCredentials.get(actor, id))
+    end
+  end
+
+  # ---- the store's fixtures -----------------------------------------------------
+
+  defp thread(%{id: id, title: title}), do: %{kind: "workspace", id: id, title: title}
+
+  # `thread` shown with no app and its canvas opened, as the shell shows a
+  # thread.
+  defp shown(source, t, %{id: subject} = thread, canvas) do
+    t
+    |> then(&Frames.show_thread(source, &1, subject, arranged(), [canvas], "desk"))
+    |> then(&Frames.open_thread(source, &1, thread, canvas))
+  end
+
+  # A thread's arrangement with `names` as windows on the desk.
+  defp arranged(names \\ []) do
+    tinctures =
+      for {name, order} <- Enum.with_index(names) do
+        %{
+          "tincture" => "t:local.#{name}",
+          "placement" => "window",
+          "order" => order,
+          "minimised" => false,
+          "geometry" => %{"x" => 0, "y" => 0, "w" => 3000, "h" => 5000}
+        }
+      end
+
+    {:ok, arrangement} =
+      Prima.Layout.validate_thread_arrangement(%{
+        "postures" => %{"desk" => %{"tinctures" => tinctures}}
+      })
+
+    arrangement
+  end
+
+  defp desktop,
+    do: %{
+      "prefs" => %{"document" => Prima.CanvasPrefs.empty(), "revision" => 0},
+      "appearance" => Prism.Appearance.block(%{}),
+      "person" => %{"name" => nil}
+    }
+
+  # A tincture version of `name` installed and granted, as the shell lists
+  # it.
+  defp installed!(source, name, tincture) do
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "tincture" => tincture
+    }
+
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
+    {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(source), %{
+        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: "1.0.0",
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: digest,
+        release_digest: release_digest,
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|testns",
+        source: Compendium.Source.filesystem(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
+
+    %{
+      id: "iframe_#{name}",
+      publisher: "local",
+      name: name,
+      version: "1.0.0",
+      manifest: manifest,
+      entry: "index.html",
+      athanor_segment: nil,
+      public: false
+    }
+  end
+
+  defp workspace!(actor, title) do
+    {:ok, daily} = Arca.ThreadStorage.daily(actor, Date.utc_today())
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: title,
+        opened_from: "msg_ask",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: actor.user_id,
+          content: title,
+          payload: %{"ask" => title}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: title, payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: actor.user_id,
+        origin: :interactive
+      })
+
+    workspace
+  end
+
+  # A person's session in an athanor of their own, established as the
+  # shell's is.
+  defp person!(ctx) do
+    {person, user} = Sanctum.TestContext.person!(ctx)
+    own = Sanctum.Test.People.athanor!(user)
+    issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
+    {:ok, session} = Sanctum.TestContext.create_session(issuer)
+
+    {:ok, source} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
+    source
+  end
+
+  # A card Aqua writes in `thread`, under a turn that then ends, and a
+  # post of Aqua's naming it with `files`, each `{name, type}` stored as
+  # `s-<name>`. Answers the post's id.
+  defp filed!(actor, thread, files) do
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "file it"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, [%{id: card}]} =
+      Arca.Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => "Files"}]})
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    posted!(actor, thread, card, files)
+  end
+
+  # A post of Aqua's in `thread` naming the card `card` (none for nil) with
+  # `files`, each `{name, type}` stored as `s-<name>`. Answers its id.
+  defp posted!(actor, thread, card, files) do
+    attachments =
+      for {name, type} <- files do
+        %{"filename" => name, "stored_name" => "s-" <> name, "media_type" => type, "size" => 1}
+      end
+
+    {:ok, %{message: post}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{
+          author: "aqua",
+          sent_by: "aqua",
+          content: "the files",
+          card_id: card,
+          payload: %{"attachments" => attachments}
+        }
+      })
+
+    post.id
   end
 end

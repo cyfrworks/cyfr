@@ -43,7 +43,7 @@ defmodule Emissary.External.ServerTest do
 
       config = [
         name: name,
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         headers: raw,
         instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
@@ -68,7 +68,7 @@ defmodule Emissary.External.ServerTest do
         Keyword.merge(
           [
             name: name,
-            url: "https://localhost:99999/mcp",
+            url: "https://localhost:9/mcp",
             instance: Arca.Test.SuiteBoot.instance(),
             athanor_id: athanor_id
           ],
@@ -178,7 +178,7 @@ defmodule Emissary.External.ServerTest do
     } do
       config = [
         name: name,
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
       ]
@@ -205,7 +205,7 @@ defmodule Emissary.External.ServerTest do
     } do
       config = [
         name: name,
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
       ]
@@ -230,7 +230,7 @@ defmodule Emissary.External.ServerTest do
 
       config = [
         name: name,
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         headers: %{"authorization" => "vault:RECON_TOKEN"},
         instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
@@ -248,7 +248,7 @@ defmodule Emissary.External.ServerTest do
 
       config = [
         name: name,
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         headers: %{"authorization" => "vault:OLD_TOKEN"},
         instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
@@ -601,7 +601,7 @@ defmodule Emissary.External.ServerTest do
     } do
       config = [
         name: name,
-        url: "https://localhost:99999/mcp",
+        url: "https://localhost:9/mcp",
         instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
       ]

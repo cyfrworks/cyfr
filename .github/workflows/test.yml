@@ -492,10 +492,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The containment library and the host queue
+      - name: The containment library, the host queue and the desktop proof's launch
         run: |
           bash tests/contain-test.sh
           bash tests/heavy-check-test.sh
+          bash tests/desktop-launch-test.sh
       # The stage table's test reads the workflows through PyYAML, which -I
       # finds only among the system interpreter's packages.
       - name: The run names, the stage table, the shared images, the archive's key and the janitor
@@ -555,7 +556,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Node 24, the runtime every pinned action runs on.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -1129,11 +1130,11 @@ jobs:
           # MinIO's publisher ships no image and has archived the server;
           # pgsty/silo is the maintained community build of the same server,
           # with the same variables and health route. Pinned by digest
-          # (RELEASE.2026-09-16T00-00-00Z, the multi-arch index), as every
+          # (RELEASE.2026-11-12T00-00-00Z, the multi-arch index), as every
           # action this workflow uses is.
           docker run -d --name minio -p 9000:9000 \
             -e MINIO_ROOT_USER=cyfrtest -e MINIO_ROOT_PASSWORD=cyfrtest123 \
-            pgsty/silo@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46 \
+            pgsty/silo@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329 \
             server /data
       - name: Install dependencies
         run: |
@@ -1265,7 +1266,7 @@ jobs:
         with:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -1322,7 +1323,7 @@ jobs:
         with:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm

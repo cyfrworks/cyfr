@@ -13,14 +13,13 @@ defmodule Emissary.Web.FrameAdmission do
   its row and its source's rows at every request, so a suspended,
   revoked, expired or retired-source credential is refused at the next
   request (`frame/3`). The context it builds is the frame's person in the
-  frame's athanor, bound to the tincture version the frame opened. That
-  version is read again (`Compendium.inspect_entry/2`) and must still
-  carry the release digest the credential names, and the grant that
-  version opens under must still be the revision it names
-  (`Sanctum.Consent.tincture_grant/2`): a credential presented for
-  another version or another grant is refused, and one whose version
-  reads more than its grant's shape, or whose tincture holds no grant, is
-  refused `consent_required`. A bearer copied out of its frame carries
+  frame's athanor, bound to the tincture version the frame opened, which
+  must still stand on the installed release and the grant the credential
+  names (`Compendium.tincture_frame_version/4`, the one comparison the
+  shell's dispatcher of a canvas's acts makes too): a credential
+  presented for another version or another grant is refused, and one
+  whose version reads more than its grant's shape, or whose tincture
+  holds no grant, is refused `consent_required`. A bearer copied out of its frame carries
   exactly this authority and nothing wider.
 
   On a canvas's own data path the bearer is established first and refused
@@ -130,48 +129,9 @@ defmodule Emissary.Web.FrameAdmission do
   defp frame_grant(%Context{frame: frame} = ctx) do
     %{reference: reference, version_digest: digest, grant_revision: revision} = frame
 
-    with {:ok, manifest} <- version(ctx, reference, digest),
-         :ok <- grant_revision(ctx, reference, revision),
+    with {:ok, manifest} <- Compendium.tincture_frame_version(ctx, reference, digest, revision),
          {:ok, declaration} <- declaration(manifest) do
       {:ok, %{manifest: manifest, declaration: declaration}}
-    end
-  end
-
-  # The version the credential names, when its release digest is still
-  # the credential's; any other answer opens nothing.
-  defp version(ctx, %{publisher: publisher, name: name, version: version}, digest) do
-    reference = Prima.EntryRef.build("t", publisher, name, version)
-
-    case Compendium.inspect_entry(ctx, reference) do
-      {:ok, %{"release_digest" => ^digest} = row} -> {:ok, decode_manifest(row["manifest"])}
-      {:ok, _another_digest} -> {:error, frame_moved()}
-      {:error, {:not_found, _reference}} -> {:error, frame_moved()}
-      {:error, _unanswered} -> {:error, Prima.Refusal.classify(:unavailable)}
-    end
-  end
-
-  # The grant the version opens under (`Sanctum.Consent.tincture_grant/2`,
-  # read as the shell reads it when it mints), whose revision must be the
-  # credential's: a version that reads more than the grant names, or a
-  # tincture with no grant, waits for the person and reaches nothing.
-  defp grant_revision(ctx, %{publisher: publisher, name: name, version: version}, revision) do
-    reference = Prima.EntryRef.build("t", publisher, name, version)
-
-    case Sanctum.Consent.tincture_grant(ctx, reference) do
-      {:ok, %{revision: ^revision}} ->
-        :ok
-
-      {:ok, _another_revision} ->
-        {:error, frame_moved()}
-
-      {:error, :ungranted} ->
-        {:error, Prima.Refusal.classify(:consent_required)}
-
-      {:error, :unavailable} ->
-        {:error, Prima.Refusal.classify(:unavailable)}
-
-      {:error, {:refused, reason}} ->
-        {:error, Sanctum.Refusals.classify(reason)}
     end
   end
 
@@ -187,18 +147,7 @@ defmodule Emissary.Web.FrameAdmission do
     end
   end
 
-  defp decode_manifest(manifest) when is_map(manifest), do: manifest
-
-  defp decode_manifest(manifest) when is_binary(manifest) do
-    case Jason.decode(manifest) do
-      {:ok, decoded} when is_map(decoded) -> decoded
-      _ -> %{}
-    end
-  end
-
-  defp decode_manifest(_manifest), do: %{}
-
-  @doc "Whether `declaration` is a canvas's: a tincture that declares the `tincture.desktop` block."
+  @doc "Whether `declaration` is a canvas's: a tincture that declares the `tincture.canvas` block."
   @spec canvas?(term()) :: boolean()
   def canvas?(%Prima.Manifest.Tincture{} = declaration),
     do: Prima.Manifest.Tincture.canvas?(declaration)
@@ -263,14 +212,6 @@ defmodule Emissary.Web.FrameAdmission do
         :frame_path_mismatch,
         "This frame credential opens only its own frame's data path (frame_path_mismatch)"
       )
-
-  defp frame_moved do
-    %Prima.Refusal{
-      class: :forbidden,
-      reason: :frame_moved,
-      message: "This tincture changed since its frame opened — open it again"
-    }
-  end
 
   defp undeclared_refusal(reason, message),
     do: %Prima.Refusal{class: :forbidden, reason: reason, message: message}

@@ -35,8 +35,9 @@
 #                                   refuses it keyless against another
 #                                   identity. Needs the network.
 #
-# The version is the one the release workflow signs with
-# (sigstore/cosign-installer's default in .github/workflows/release.yml).
+# The version is the one the release workflow signs with: the
+# cosign-release that .github/workflows/release.yml hands
+# sigstore/cosign-installer.
 # The checksums are upstream's cosign_checksums.txt lines for the two
 # binaries, which GitHub's recorded sha256 for each release asset matches,
 # and the release key's is the sha256 of release-cosign.pub as that
@@ -44,11 +45,11 @@
 # this version, signed in the new bundle format both ways.
 set -euo pipefail
 
-VERSION=3.1.4
-SHA256_AMD64=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
-SHA256_ARM64=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
+VERSION=3.1.6
+SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 RELEASE_KEY_SHA256=f4cea466e5e887a45da5031757fa1d32655d83420639dc1758749b744179f126
-CHECK_IMAGE=ghcr.io/sigstore/cosign/cosign@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d
+CHECK_IMAGE=ghcr.io/sigstore/cosign/cosign@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769
 CHECK_IDENTITY='^keyless@projectsigstore\.iam\.gserviceaccount\.com$'
 CHECK_ISSUER='^https://accounts\.google\.com$'
 

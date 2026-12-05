@@ -73,13 +73,17 @@ defmodule Sanctum.Consent.PlanTest do
   # A tincture row written as the registry holds one, so a declaration the
   # provider roster does not serve (a stream subject) can still be asked for.
   defp tincture!(ctx, name, version, declaration) do
-    manifest = %{
+    entry!(ctx, %{
       "name" => name,
       "version" => version,
       "publisher" => "local",
       "tincture" => Map.put(declaration, "entry", "index.html")
-    }
+    })
+  end
 
+  # A local tincture entry holding `manifest` whole, under its own name and
+  # version; answers its versionless reference.
+  defp entry!(ctx, %{"name" => name, "version" => version} = manifest) do
     digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name <> version), case: :lower)
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
@@ -2812,7 +2816,7 @@ defmodule Sanctum.Consent.PlanTest do
          %{ctx: ctx} do
       ref =
         tincture!(ctx, "plan-desk", "1.0.0", %{
-          "desktop" => %{
+          "canvas" => %{
             "data" => ["runs.changes"],
             "feeds" => ["vpn"],
             "controls" => [
@@ -2835,7 +2839,7 @@ defmodule Sanctum.Consent.PlanTest do
                 }
               }
             ],
-            "prefs" => %{"desktop" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
+            "prefs" => %{"canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
           }
         })
 
@@ -2872,9 +2876,82 @@ defmodule Sanctum.Consent.PlanTest do
              ]
 
       # A desktop that offers no control has no controls row.
-      bare = tincture!(ctx, "plan-bare-desk", "1.0.0", %{"desktop" => %{}})
+      bare = tincture!(ctx, "plan-bare-desk", "1.0.0", %{"canvas" => %{}})
       {:ok, plan} = Plan.plan(ctx, %{ref: bare})
       refute Map.has_key?(by_kind(decode!(plan.rows)), {:controls, bare})
+    end
+
+    # The SHA-256 of the canonical rows of a canvas reading runs.changes
+    # with one control and no act, as the builder made them before a
+    # canvas could declare acts.
+    @no_acts_rows "90756a16f5a89c8d38e24059008c673e22e5cbc0d776e8f2cbaa894dde27ee5d"
+
+    test "a canvas's acts on a card are one row, exactly the acts it declares, sorted; one that " <>
+           "declares none has the rows it had",
+         %{ctx: ctx} do
+      canvas = fn name, block ->
+        ref =
+          tincture!(ctx, name, "1.0.0", %{
+            "canvas" =>
+              Map.merge(
+                %{
+                  "data" => ["runs.changes"],
+                  "controls" => [
+                    %{"id" => "pause", "label" => "Pause", "operation" => "schedule.pause"}
+                  ]
+                },
+                block
+              )
+          })
+
+        {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+        {ref, plan.rows}
+      end
+
+      {acting, rows} =
+        canvas.("plan-acting", %{"acts" => ["dismiss", "answer", "change.params"]})
+
+      assert by_kind(decode!(rows))[{:card_acts, acting}] == [
+               %{"acts" => ["answer", "change.params", "dismiss"]}
+             ]
+
+      # A canvas that declares no act, by no key or by an empty list, has
+      # the rows it had before a canvas could declare any: their canonical
+      # bytes are the ones the builder made then, pinned by their digest.
+      # Beside the declared act's row, the acting canvas's rows are those.
+      node = fn rows -> Enum.map(rows, &Map.put(&1, "node", "t:local.plan-silent")) end
+
+      digest = fn rows ->
+        {:ok, bytes} = Prima.JCS.encode(node.(rows))
+        Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+      end
+
+      {_silent, none} = canvas.("plan-silent", %{})
+      {_empty, empty} = canvas.("plan-silent-empty", %{"acts" => []})
+
+      for rows <- [none, empty, Enum.reject(rows, &(&1["kind"] == "card_acts"))],
+          do: assert(digest.(rows) == @no_acts_rows)
+    end
+
+    test "the shipped canvas's grant keeps its reach: placement canvas and one row of every control",
+         %{ctx: ctx} do
+      shipped = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
+      ref = entry!(ctx, shipped.manifest)
+      assert ref == shipped.ref
+
+      {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+      grouped = by_kind(decode!(plan.rows))
+
+      assert grouped[{:frame, ref}] == [
+               %{"capabilities" => [], "background" => false, "placement" => "canvas"}
+             ]
+
+      assert [%{"controls" => controls}] = grouped[{:controls, ref}]
+
+      assert Enum.map(controls, &{&1["label"], &1["operation"]}) ==
+               shipped.manifest["tincture"]["canvas"]["controls"]
+               |> Enum.sort_by(& &1["id"])
+               |> Enum.map(&{&1["label"], &1["operation"]})
     end
 
     test "a version adding background permission and widening a stream's subject changes " <>

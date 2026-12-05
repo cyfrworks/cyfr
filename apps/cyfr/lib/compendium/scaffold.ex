@@ -11,7 +11,8 @@ defmodule Compendium.Scaffold do
   a `lib.rs` that implements it. A tincture starts from one of the frame's
   templates (`Compendium.tincture_templates/0`): vanilla HTML, JS and CSS,
   or Vite, or React on Vite, the built two with the lockfile their build
-  installs from.
+  installs from. The vanilla and React ones, the two a canvas is written
+  on, hold the card pieces (`template_files/2`).
 
   Creates the standard layout under the athanor's
   `entries/local/{kind}/{name}/{version}/`.
@@ -160,10 +161,13 @@ defmodule Compendium.Scaffold do
                tincture_manifest_for(name, version, template)},
               {base_path ++ ["index.html"], tincture_index_html(name)},
               {base_path ++ ["app.js"], tincture_app_js()},
-              {base_path ++ ["style.css"], tincture_style_css()},
-              {base_path ++ Compendium.Tincture.default_icon(), placeholder_icon_svg()},
-              {base_path ++ Compendium.Tincture.default_preview(), placeholder_preview_svg()}
-            ]
+              {base_path ++ ["style.css"], tincture_style_css()}
+            ] ++
+              own_files(base_path, name, "vanilla") ++
+              [
+                {base_path ++ Compendium.Tincture.default_icon(), placeholder_icon_svg()},
+                {base_path ++ Compendium.Tincture.default_preview(), placeholder_preview_svg()}
+              ]
 
           {"r", nil} ->
             [
@@ -523,6 +527,9 @@ defmodule Compendium.Scaffold do
     // At a public tincture's address the same calls run with no credential,
     // under its public profile. No page in Prism, the CYFR app or the command
     // line makes a tincture public yet.
+    //
+    // On a canvas, cards.js holds the pieces that draw the cards of the thread
+    // it is bound to; a module script imports them (cards.js says how).
 
     cyfr.ready()
     """
@@ -564,34 +571,243 @@ defmodule Compendium.Scaffold do
   end
 
   # ============================================================================
+  # The card pieces
+  # ============================================================================
+
+  # The pieces that draw the cards of the thread a canvas is bound to: one
+  # ES module, the same text for every template that holds it. The kinds it
+  # draws by their look are `Prima.Card.kinds/0`, written into the text when
+  # this module compiles; the JS test of the pieces reads this heredoc and
+  # puts the kinds in as `Prima.Card` spells them.
+  @card_pieces_kinds "__KINDS__"
+  @card_pieces_source ~S"""
+  // The card pieces: they draw the cards of the thread this canvas is bound
+  // to. `fold` takes the items of the stream cards.changes into a picture,
+  // one at a time; `cards` answers the picture's cards in their order, each
+  // with its jobs and its files; `drawCard`, and the pieces it is made of,
+  // build one card's elements. Every text is set as text, never as markup.
+  // A press on a choice or on Dismiss sends with cyfr.card, a press on a
+  // file opens it with cyfr.show. No piece reads a card's `params`: what
+  // they hold is this canvas's own to read.
+  //
+  //   import {EMPTY, cards, drawCard, fold} from "./cards.js"
+  //   let picture = EMPTY
+  //   cyfr.stream("cards.changes", null, ({event, data}) => {
+  //     if (event === "resync") picture = EMPTY
+  //     else if (event === "cards.changes") picture = fold(picture, data)
+  //     else return
+  //     list.replaceChildren(...cards(picture).map((card) => drawCard(card)))
+  //   })
+
+  // The kinds drawn by their own look; any other kind is drawn plain.
+  export const KINDS = __KINDS__
+
+  // The stream's envelope: the field that names an item, and the kind
+  // that clears the picture.
+  export const KEY = "id"
+  export const RESET = "reset"
+
+  // A picture holds no item.
+  export const EMPTY = Object.freeze({items: new Map()})
+
+  // `item` folded into `picture`, which is left as it was: a reset clears
+  // the picture, and any other item stands in place of the one it names.
+  // An item that names nothing is no item.
+  export function fold(picture, item) {
+    if (item === null || typeof item !== "object" || typeof item[KEY] !== "string") return picture
+    if (item.kind === RESET) return EMPTY
+    const items = new Map(picture.items)
+    items.set(item[KEY], item)
+    return {items}
+  }
+
+  // The picture's cards by their `order`, each with the jobs and the
+  // files that name it, as `jobs` and `files`.
+  export function cards(picture) {
+    const jobsOf = new Map()
+    const filesOf = new Map()
+    const list = []
+    for (const item of picture.items.values()) {
+      const on = item.kind === "job" ? jobsOf : item.kind === "file" ? filesOf : null
+      if (item.kind === "card") list.push(item)
+      else if (on !== null && typeof item.card === "string") on.set(item.card, [...(on.get(item.card) ?? []), item])
+    }
+    return list
+      .sort((a, b) => rank(a) - rank(b) || (a[KEY] < b[KEY] ? -1 : a[KEY] > b[KEY] ? 1 : 0))
+      .map((card) => ({...card, jobs: jobsOf.get(card[KEY]) ?? [], files: filesOf.get(card[KEY]) ?? []}))
+  }
+
+  function rank(card) {
+    return typeof card.order === "number" ? card.order : Number.MAX_SAFE_INTEGER
+  }
+
+  // One card, whole: its header, its text, who is on it, its choices, its
+  // files and Dismiss. A card of a kind in KINDS carries the class
+  // `card-<kind>` beside `card`; any other is drawn plain.
+  export function drawCard(card, cyfr = globalThis.cyfr, doc = globalThis.document) {
+    const kind = KINDS.includes(card.card_kind) ? ` card-${card.card_kind}` : ""
+    const element = make(
+      doc,
+      "article",
+      `card${kind}`,
+      header(card, doc),
+      body(card, doc),
+      people(card, doc),
+      choices(card, cyfr, doc),
+      files(card, cyfr, doc),
+      dismiss(card, cyfr, doc)
+    )
+    element.setAttribute("data-card", card[KEY])
+    return element
+  }
+
+  // The title, how the card stands, and for a card with tasks inside it
+  // how many of them are done.
+  export function header(card, doc = globalThis.document) {
+    return make(doc, "header", "card-header", make(doc, "h3", "card-title", text(card.title)), mark(card, doc), count(card, doc))
+  }
+
+  // How the card stands: open, done or dropped, and "Needs you" while it
+  // waits for an answer.
+  export function mark(card, doc = globalThis.document) {
+    const words = {open: "Open", done: "Done", dropped: "Dropped"}
+    const said = card.waits === true ? "Needs you" : words[card.stands] ?? ""
+    return said === "" ? null : make(doc, "span", `card-mark card-mark-${card.waits === true ? "waits" : card.stands}`, said)
+  }
+
+  function count(card, doc) {
+    if (typeof card.of !== "number" || card.of < 1) return null
+    const done = typeof card.done === "number" ? card.done : 0
+    return make(doc, "span", "card-count", `${done} of ${card.of} ${card.of === 1 ? "task" : "tasks"} done`)
+  }
+
+  // The card's text, when it has any.
+  export function body(card, doc = globalThis.document) {
+    return text(card.text) === "" ? null : make(doc, "p", "card-text", card.text)
+  }
+
+  // Who is on the card: each job's member and how the job stands, and how
+  // many more jobs there are than were sent.
+  export function people(card, doc = globalThis.document) {
+    const jobs = card.jobs ?? []
+    if (jobs.length === 0) return null
+    const rows = jobs.map((job) =>
+      make(doc, "li", "card-job", make(doc, "span", "card-member", text(job.member)), make(doc, "span", "card-job-state", text(job.status)))
+    )
+    return make(doc, "ul", "card-people", ...rows, more(card.jobs_more, doc))
+  }
+
+  // The card's choices and its answer. A choice the person can press now
+  // carries its press value: pressed, it answers the card with
+  // cyfr.card([{card, act: "answer", press}]). The picked ones carry the
+  // class `picked`, and an answer in words is shown below them.
+  export function choices(card, cyfr = globalThis.cyfr, doc = globalThis.document) {
+    const labels = Array.isArray(card.choices) ? card.choices : []
+    const press = Array.isArray(card.press) ? card.press : []
+    const answer = card.answer && typeof card.answer === "object" ? card.answer : {}
+    const picked = Array.isArray(answer.picked) ? answer.picked : []
+    const buttons = labels.map((label, index) => {
+      const value = card.waits === true ? press[index] : undefined
+      const button = make(doc, "button", picked.includes(label) ? "card-choice picked" : "card-choice", text(label))
+      button.setAttribute("type", "button")
+      if (typeof value === "string" && value !== "") {
+        button.addEventListener("click", () => cyfr.card([{card: card[KEY], act: "answer", press: value}]))
+      } else button.disabled = true
+      return button
+    })
+    const words = text(answer.words) === "" ? null : make(doc, "p", "card-answer", answer.words)
+    return buttons.length === 0 && words === null ? null : make(doc, "div", "card-choices", ...buttons, words)
+  }
+
+  // The files on the card, each by its name: pressed, CYFR opens it in its
+  // own large view or downloads it.
+  export function files(card, cyfr = globalThis.cyfr, doc = globalThis.document) {
+    const list = card.files ?? []
+    if (list.length === 0) return null
+    const rows = list.map((file) => {
+      const button = make(doc, "button", "card-file", text(file.name))
+      button.setAttribute("type", "button")
+      button.addEventListener("click", () => cyfr.show(file[KEY]))
+      return make(doc, "li", null, button)
+    })
+    return make(doc, "ul", "card-files", ...rows, more(card.files_more, doc))
+  }
+
+  // Dismiss: pressed, it dismisses the card with
+  // cyfr.card([{card, act: "dismiss"}]).
+  export function dismiss(card, cyfr = globalThis.cyfr, doc = globalThis.document) {
+    const button = make(doc, "button", "card-dismiss", "Dismiss")
+    button.setAttribute("type", "button")
+    button.addEventListener("click", () => cyfr.card([{card: card[KEY], act: "dismiss"}]))
+    return button
+  }
+
+  function more(count, doc) {
+    return typeof count === "number" && count > 0 ? make(doc, "li", "card-more", `and ${count} more`) : null
+  }
+
+  function text(value) {
+    return typeof value === "string" ? value : ""
+  }
+
+  // An element of `tag` with `className`, holding `children`: strings as
+  // text and elements as they are, nulls left out.
+  function make(doc, tag, className, ...children) {
+    const element = doc.createElement(tag)
+    if (className) element.setAttribute("class", className)
+    for (const child of children) {
+      if (child === null) continue
+      element.append(typeof child === "string" ? doc.createTextNode(child) : child)
+    }
+    return element
+  }
+  """
+
+  @card_pieces String.replace(
+                 @card_pieces_source,
+                 @card_pieces_kinds,
+                 Jason.encode!(Prima.Card.kinds())
+               )
+
+  # ============================================================================
   # React Tincture Templates
   # ============================================================================
 
   @doc """
-  The React template's own files for a tincture named `name`, by relative
-  path: its package manifest, the lockfile that pins it, its TypeScript
-  configuration and its Vite configuration. Every React scaffold ships
-  them, and the `canvas` tool builds a React canvas with exactly these
-  (`Compendium.Canvas`), so its packages are the ones this lockfile pins.
+  The template's own files for a canvas or a tincture named `name`, by
+  relative path. The vanilla template's are the card pieces, `cards.js`.
+  The React template's are its package manifest, the lockfile that pins
+  it, its TypeScript configuration, its Vite configuration and the card
+  pieces, `src/cards.js`. Every scaffold of the template ships them, and
+  the `canvas` tool writes every canvas version with exactly these
+  (`Compendium.Canvas`), so a React canvas's packages are the ones this
+  lockfile pins.
   """
-  @spec react_template_files(String.t()) :: %{String.t() => String.t()}
-  def react_template_files(name) when is_binary(name) do
+  @spec template_files(String.t(), String.t()) :: %{String.t() => String.t()}
+  def template_files(_name, "vanilla"), do: %{"cards.js" => @card_pieces}
+
+  def template_files(name, "react") when is_binary(name) do
     %{
       "package.json" => package_json(name, "tsc -b && vite build", @react_packages),
       @lockfile => lockfile(name, @react_packages),
       "tsconfig.json" => react_tsconfig(),
-      "vite.config.ts" => react_vite_config()
+      "vite.config.ts" => react_vite_config(),
+      "src/cards.js" => @card_pieces
     }
   end
 
-  defp react_tincture_files(base_path, name, version, template) do
-    own = for {path, content} <- react_template_files(name), do: {base_path ++ [path], content}
+  # The template's own files under `base_path`, in path order.
+  defp own_files(base_path, name, template) do
+    for {path, content} <- Enum.sort(template_files(name, template)),
+        do: {base_path ++ String.split(path, "/"), content}
+  end
 
+  defp react_tincture_files(base_path, name, version, template) do
     [
       {base_path ++ [Compendium.EntryPath.manifest_name()],
        tincture_manifest_for(name, version, template)}
     ] ++
-      Enum.sort(own) ++
+      own_files(base_path, name, "react") ++
       [
         {base_path ++ ["index.html"], react_index_html(name)},
         {base_path ++ ["src", "main.tsx"], react_main_tsx()},
@@ -605,7 +821,8 @@ defmodule Compendium.Scaffold do
   # `tsc -b` only type-checks: Vite bundles the sources, and a `.js` file
   # tsc wrote beside a `.tsx` one would be bundled in its place, since Vite
   # resolves `./App` to `.js` first. The build info `tsc -b` keeps goes
-  # under `node_modules/`, which no version holds.
+  # under `node_modules/`, which no version holds. `allowJs` lets a source
+  # import the card pieces, `src/cards.js`, which it reads without checking.
   defp react_tsconfig do
     safe_encode_pretty(%{
       compilerOptions: %{
@@ -613,6 +830,7 @@ defmodule Compendium.Scaffold do
         module: "ESNext",
         lib: ["ES2020", "DOM", "DOM.Iterable"],
         jsx: "react-jsx",
+        allowJs: true,
         moduleResolution: "bundler",
         types: ["vite/client"],
         strict: true,
@@ -707,6 +925,9 @@ defmodule Compendium.Scaffold do
         // cyfr.invoke("r:local.my-reagent", "api#greet", { name: "world" })
         //   .then((result) => setData({ greeting: result }))
         //   .catch((error) => console.error(error.code, error.message));
+        //
+        // On a canvas, ./cards.js holds the pieces that draw the cards of the
+        // thread it is bound to (cards.js says how).
         cyfr.ready();
         setData(null);
       }, []);

@@ -5,11 +5,11 @@ description: "Write a canvas, one page of the person's screen, from the shapes o
 
 # Canvas
 
-A canvas is a tincture whose manifest carries the `tincture.desktop`
+A canvas is a tincture whose manifest carries the `tincture.canvas`
 block: one page of the person's screen, written in HTML, CSS and
 JavaScript on the `vanilla` template or in React on the `react` template.
 The first time you name a canvas to the person, say what it is in this
-sentence: "A canvas is the tincture beneath the others: your desktop page." And what a tincture is: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it."
+sentence: "A canvas is the tincture beneath the others: what fills your screen." And what a tincture is: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it."
 The Tincture Guide's "Tincture or Canvas" and "The canvas declaration" give
 every key of the block, its bounds and the chrome grammar; the write
 takes the keys as its arguments. CYFR puts its SDK,
@@ -31,7 +31,8 @@ streams.
   `dangerouslySetInnerHTML`.
 - Every key of the block is optional. Pass only the ones the page uses:
   `data` for the streams it opens, `feeds` for the feeds it reads, and
-  `controls`, `prefs` or `chrome` only when the person asked for them.
+  `controls`, `prefs`, `chrome`, `params` or `acts` only when the person
+  asked for them.
 - Declare each feed by name in `feeds`: the page reads a feed's results
   from the stream `feed.results`, with the feed's name as its subject.
 - A control runs `feed.press`, `execution.retry` or a write the person
@@ -50,8 +51,12 @@ streams.
   run's outcome from `runs.changes`, never as the press's answer.
 - Write with `canvas.write` what the person asked for, and declare only
   the streams the page opens.
-- Add a new canvas to the person's layout with `layout.edit`. It
-  rearranges their screen, so move or add one when they ask.
+- Each thread is shown on a canvas: the daily thread on the one the
+  layout's `daily` names, and each workspace thread on its own, or else
+  on the layout's `workspace`, the default. Name a canvas for either key
+  with `layout.edit` when the person asks: it changes what their screen
+  shows. Name one workspace thread's own canvas with `workspace.canvas`
+  when the person asks, without a version: `t:local.weather`.
 - `feed.bind` binds a feed and `feed.remove` removes one: a feed runs
   on its own, under the person's grant of its reagent, so say in your
   reply what you bound or removed.
@@ -64,7 +69,10 @@ streams.
    shape: `runs.changes`, `schedules.changes`, `schedule_runs.changes`,
    `threads.changes` (the person's own list of threads, whose subject is
    theirs and supplied for them), `attention.changes` (what waits for the
-   person, likewise theirs), `activity.changes` (the crew's jobs beginning
+   person, likewise theirs), `cards.changes` (the cards of the thread the
+   canvas draws, with their params, jobs and files, its subject supplied
+   for it, read again whole after each change, which the page hears as a
+   `resync` and the fresh picture), `activity.changes` (the crew's jobs beginning
    and ending), `entries.changes` (the installed reagents and tinctures),
    `vault.changes` (the vault's entries by name and standing, never a
    value), `files.changes` (the person's recent files and the offers
@@ -73,21 +81,22 @@ streams.
    `feed.results`. `feed(action: "list")` — the feeds the
    person bound, with their result shapes and actions.
 2. Write the page's files, as the page and the SDK below say.
-3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], controls: [...], prefs: {...}, chrome: "...")` —
+3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], controls: [...], prefs: {...}, chrome: "...", params: {...}, acts: [...])` —
    `template` is `vanilla` or `react`; `files` maps each file's relative
    path to its text; `data` lists every stream the page opens but a
    feed's, by name, and `feeds` the name of every feed it reads;
-   `controls`, `prefs` and `chrome` (the path of its `chrome.css` among
-   `files`) are as the Tincture Guide gives them. Leave out every one the
-   page does not use. Each write is the next
+   `controls`, `prefs`, `chrome` (the path of its `chrome.css` among
+   `files`), `params` and `acts` are as the Tincture Guide gives them.
+   Leave out every one the page does not use. Each write is the next
    version, whole; nothing is ever edited in place.
-4. For a new canvas, `layout(action: "get")` and then `layout.edit` with
-   the canvas added, from the revision `get` answered. `write` answers a
+4. When the person asks for a canvas on their daily thread, or as the
+   default for workspace threads, `layout(action: "get")` and then
+   `layout.edit` with `daily` or `workspace` naming it, from the revision
+   `get` answered, every other key as it was. `write` answers a
    `reference` pinned to the version it wrote, and the layout refuses a
    pinned reference: it names the canvas without its version and follows
    each version written after it. Drop the version:
-   `t:local.weather:0.1.0` is added as
-   `{"id": "weather", "tincture": "t:local.weather", "postures": {}}`.
+   `t:local.weather:0.1.0` is named as `{"daily": "t:local.weather"}`.
 
 `canvas(action: "versions", canvas: "...")` answers which version is
 working, which is kept, and which validation last failed.
@@ -149,7 +158,7 @@ working, which is kept, and which validation last failed.
   after five minutes or when the confirmation its call needed expired,
   `dismissed` or `too_soon`; a cancelled confirmation carries no reason);
   its `requested` promise holds the request's id while it waits. Declare a control instead for a
-  fixed act the desktop offers on a tap: the person sees it in the
+  fixed act the canvas offers on a tap: the person sees it in the
   canvas's grant before it ever runs. Never put a secret in a request.
 - `cyfr.settings(page, ref)` opens one of CYFR's pages; an
   `attention.changes` item whose `destination` names a page (a run, a

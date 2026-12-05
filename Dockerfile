@@ -17,7 +17,7 @@ ARG CYFR_RELEASE=cyfr
 FROM scratch AS enterprise
 
 # ---- What both releases build on ----
-FROM hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005@sha256:fd5f8520b3836b8b1e5d5e6dd890d1fda394e4e378bbc0cbc67cd618f321e29b AS builder
+FROM hexpm/elixir:1.20.5-erlang-29.1.3-debian-trixie-20261123@sha256:90396d7a201a288d2ccfc90c5f779f0487e2038bb36448b8994d3f4d64c13910 AS builder
 
 RUN apt-get update && apt-get install -y \
     build-essential \
@@ -122,7 +122,7 @@ COPY apps/codex/internal/link/ internal/link/
 RUN tags="$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")" \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags "$tags" -o /out/cyfr-link ./cmd/cyfr-link
 
-FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad AS runner
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runner
 
 # APT_REFRESH is the archive's key (scripts/apt-key.sh), which CI reads
 # when its build starts: the layer is reused while the archive holds what

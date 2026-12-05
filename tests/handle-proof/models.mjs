@@ -467,9 +467,9 @@ function models(S) {
   M["setup:handle_answer[proof]"] = () => handleAnswer(HANDLE, id);
 
   // A person's preferences hold the language and zone their browser
-  // reported, kept as the desktop's socket joined on the page they landed
+  // reported, kept as the shell's socket joined on the page they landed
   // at (`Aqua.Reading`).
-  const ZONE_KEPT = "the language and zone the proof's browser reports, kept as the desktop's socket joined";
+  const ZONE_KEPT = "the language and zone the proof's browser reports, kept as the shell's socket joined";
   const userRow = (window, admission, readKey, name) => ({
     id: anId("usr"),
     email: nil(),

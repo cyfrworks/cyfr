@@ -435,7 +435,7 @@ cat >"$scratch/raised.err" <<'ERR'
     {:error, %{token: "fixture-token-Q7w8E9r0", seed: <<91, 12, 200>>}}
 
     /home/runner/work/cyfr/cyfr/tests/release-boot/fixture.exs:871: (file)
-    (elixir 1.20.4) lib/code.ex:649: Code.validated_eval_string/4
+    (elixir 1.20.5) lib/code.ex:649: Code.validated_eval_string/4
 ERR
 said=$(drive cell fixture_raised "$scratch/raised.err")
 [ "$said" = "** (MatchError); /home/runner/work/cyfr/cyfr/tests/release-boot/fixture.exs:871; lib/code.ex:649 (elixir)" ] ||

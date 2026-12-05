@@ -7,7 +7,8 @@ defmodule Prima.ProviderTest do
   (none when it exports none), refused at the read when malformed, found
   by name among every provider's, and a subject admitted only by the
   stream's grammar whole. A canvas-readable stream's shape, refresh,
-  filter and delivery contract are held to their forms. Beside them, what
+  filter, delivery contract and its one line of what it reads are held to
+  their forms. Beside them, what
   a stream grant forwards.
   """
 
@@ -109,6 +110,7 @@ defmodule Prima.ProviderTest do
             },
             "required" => ["at", "revision"]
           },
+          reads: "reads a run's output as it is written",
           refresh: {__MODULE__, :latest},
           filter: "seq",
           key: "seq",
@@ -127,7 +129,8 @@ defmodule Prima.ProviderTest do
           topic: :x,
           projection: ["f"],
           deadline_bound: 1,
-          shape: %{"type" => "object", "fields" => %{"f" => %{"type" => "json"}}}
+          shape: %{"type" => "object", "fields" => %{"f" => %{"type" => "json"}}},
+          reads: "reads f"
         }
       ]
   end
@@ -168,22 +171,26 @@ defmodule Prima.ProviderTest do
     refute ProviderStream.valid?(%{name: "executions.deltas"})
   end
 
-  test "a stream binds its subject to its holder, or to nothing, and only with a grammar" do
-    refute ProviderStream.holder_bound?(@deltas)
+  test "a stream binds its subject to its holder, to the frame's thread, or to nothing, and only with a grammar" do
+    refute ProviderStream.bound?(@deltas)
     held = %{@deltas | bind: :holder}
     assert ProviderStream.valid?(held)
-    assert ProviderStream.holder_bound?(held)
+    assert ProviderStream.bound?(held)
+    threaded = %{@deltas | bind: :thread}
+    assert ProviderStream.valid?(threaded)
+    assert ProviderStream.bound?(threaded)
 
-    # A holder's topic is one of many, so a holder-bound stream has a
-    # subject grammar; any other binding is refused.
+    # A holder's topic, and a thread's, is one of many, so a bound stream
+    # has a subject grammar; any other binding is refused.
     refute ProviderStream.valid?(%{held | subject: nil})
+    refute ProviderStream.valid?(%{threaded | subject: nil})
     refute ProviderStream.valid?(%{@deltas | bind: :anyone})
     refute ProviderStream.valid?(%{@deltas | bind: "holder"})
   end
 
   test "a malformed argument is refused, and the report never prints it" do
     for call <- [
-          fn -> ProviderStream.holder_bound?(%{bind: @canary}) end,
+          fn -> ProviderStream.bound?(%{bind: @canary}) end,
           fn -> ProviderStream.admits?(%{subject: @canary}, @canary) end
         ] do
       assert {:raised, report} = raised(call)
@@ -217,6 +224,7 @@ defmodule Prima.ProviderTest do
         @deltas
         | projection: ["kind", "seq", "delta" | ProviderStream.delivery_fields()],
           shape: shape,
+          reads: "reads a run's output as it is written",
           stale_after: 60
       }
 
@@ -318,6 +326,32 @@ defmodule Prima.ProviderTest do
           ] do
         refute ProviderStream.valid?(%{canvas | refresh: refresh}), inspect(refresh)
       end
+    end
+
+    test "says what it reads in one line; a stream with no shape needs none",
+         %{canvas: canvas} do
+      assert ProviderStream.valid?(canvas)
+
+      for {why, reads} <- [
+            {"no sentence", nil},
+            {"an empty one", ""},
+            {"a blank one", "  "},
+            {"two lines", "reads a run's output\nas it is written"},
+            {"a carriage return", "reads a run's output\ras it is written"},
+            {"a vertical tab", "reads a run's output\vas it is written"},
+            {"a form feed", "reads a run's output\fas it is written"},
+            {"a next line", "reads a run's output\u0085as it is written"},
+            {"a line separator", "reads one\u2028reads two"},
+            {"a paragraph separator", "reads one\u2029reads two"},
+            {"no text", :output},
+            {"invalid UTF-8", <<0xFF>>}
+          ] do
+        refute ProviderStream.valid?(%{canvas | reads: reads}), why
+      end
+
+      assert @deltas.reads == nil
+      assert ProviderStream.valid?(@deltas)
+      assert ProviderStream.valid?(%{@deltas | reads: "reads a run's output as it is written"})
     end
 
     test "filters on a projected field, and only with a subject grammar" do

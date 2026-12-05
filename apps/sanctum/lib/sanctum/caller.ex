@@ -32,7 +32,9 @@ defmodule Sanctum.Caller do
       in the row's athanor, bound to the frame (`Sanctum.Context`'s
       `frame`: the tincture version and its digest, the grant revision,
       the frame id, the row's id and its mode, `:live` or `:validation`
-      for a candidate version's trial), with the frame's deadline as its
+      for a candidate version's trial), carrying the row's thread as its
+      `frame_thread` (`:unbound` for a row of no thread) and the frame's
+      tincture version as its `frame_ref`, with the frame's deadline as its
       credential deadline and no interactive class. A holder that keeps it
       establishes the bearer again rather than revalidating the context;
       `held: true` establishes it for a stream it already opened, whose
@@ -261,6 +263,10 @@ defmodule Sanctum.Caller do
               grant_revision: authority.grant_revision,
               mode: authority.mode
             },
+            # The opening's thread is the row's, so a renewal or a resume
+            # of the bearer never moves it.
+            frame_thread: authority.thread || :unbound,
+            frame_ref: authority.reference,
             authenticated: true
           )
 
@@ -1161,15 +1167,18 @@ defmodule Sanctum.Caller do
 
   # What the caller brought that the stored session does not say: its
   # request correlation and the admission it is inside, the origin that
-  # admission stamped, the paired client and the pending confirmation it
-  # names, its address, a guest plane it cannot leave, and no permission
-  # it did not already hold.
+  # admission stamped, the frame a call came from (its thread and its
+  # tincture's reference), the paired client and the pending confirmation
+  # it names, its address, a guest plane it cannot leave, and no
+  # permission it did not already hold.
   defp carried(%Context{} = fresh, %Context{} = held) do
     fresh = %{
       fresh
       | request_id: held.request_id,
         call_id: held.call_id,
         origin: held.origin,
+        frame_thread: held.frame_thread,
+        frame_ref: held.frame_ref,
         client_id: held.client_id,
         confirmation_id: held.confirmation_id,
         client_ip: held.client_ip,

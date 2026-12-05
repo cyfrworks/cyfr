@@ -467,8 +467,10 @@ defmodule Opus.BrainTest do
     } do
       brain = started!(fake, row, binding)
 
-      for n <- 1..2,
-          do: say(fake, row, %{"t" => "text", "gen" => 0, "message" => "m", "delta" => "#{n}"})
+      # Both lines in one write, so the brain's read meets them together
+      # and hands them as one batch.
+      said = for n <- 1..2, do: %{"t" => "text", "gen" => 0, "message" => "m", "delta" => "#{n}"}
+      Scripted.write_lines(fake, row.id, Enum.map(said, &Jason.encode!/1))
 
       {_boot, lines} = batch(brain)
       last = lines |> List.last() |> elem(0)
@@ -613,6 +615,14 @@ defmodule Opus.BrainTest do
   describe "the binding to admitted work" do
     setup %{fake: fake, row: row, binding: binding} do
       {:ok, brain: started!(fake, row, binding)}
+    end
+
+    test "a completed turn cannot reopen its driver", %{binding: binding, turn: turn} do
+      set_turn(turn, status: "completed")
+      flush_opens_and_closes()
+
+      assert Brain.open(binding) == {:error, {:not_admitted, :not_running}}
+      refute_received {:session, "open", _wire, _fields}
     end
 
     test "a binding that proves the running turn writes", %{brain: brain, binding: binding} do

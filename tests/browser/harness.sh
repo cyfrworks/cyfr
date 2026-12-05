@@ -30,8 +30,8 @@
 # `answer-<id>.json` here); this file holds that loop (`answer_asks`,
 # `proof_await`), and lib.mjs the proof's side of it (`ask`).
 
-# mcr.microsoft.com/playwright:v1.64.0-noble
-PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f"
+# mcr.microsoft.com/playwright:v1.65.2-noble
+PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5"
 BROWSER_HOME="$ROOT/tests/browser"
 
 # The run's authority (`browser_authority`), mounted at /authority, and the
@@ -96,7 +96,7 @@ browser_session() {
 }
 
 # Publish, for the person whose session token is `$2` on cell `$1`, the
-# layout document `$3` (version 2) over revision `${4:-0}`: `layout.edit`
+# layout document `$3` (version 4) over revision `${4:-0}`: `layout.edit`
 # under that session, through the gate. No console page publishes a layout.
 browser_layout() {
   local answer
@@ -104,10 +104,11 @@ browser_layout() {
   printf '%s' "$answer" | grep -q '"ok"' || fail "the layout was not published: $answer"
 }
 
-# A layout with no canvas: the shell runs no canvas and draws its picker,
-# which the frame experiments launch their tinctures from.
+# A layout whose canvas, for the daily thread and for workspace threads,
+# nobody installed: the shell runs no canvas and draws its picker, which
+# the frame experiments launch their tinctures from.
 browser_picker_layout() {
-  browser_layout "$1" "$2" '{"version":3,"canvases":[]}'
+  browser_layout "$1" "$2" '{"version":4,"daily":"t:local.no-canvas","workspace":"t:local.no-canvas","postures":{}}'
 }
 
 # ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@
 // Beside it, the messages the shell sends the frame over the port: its port
 // and its credential, a tincture's subject, and to a canvas its open
 // (`canvas`), what the shell tells it (`posture`, `covered`, `installed`,
-// `state`) and its answers (`pressed`, `prefs`), and to any frame the
+// `state`) and its answers (`pressed`, `prefs`, `card`), and to any frame the
 // answers to its open (`opened`) and its request (`requested`, `decided`).
 // They pass only between
 // the shell's bridge and the SDK, so they are defined here, once; the
@@ -39,17 +39,20 @@ export const VERBS = Object.freeze([
   "prefs",
   "ask",
   "settings",
-  "request"
+  "request",
+  "show",
+  "card"
 ])
 
 // The verbs only a canvas sends: from any other frame the SDK sends none
 // of them, and the shell drops them.
-export const CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings"])
+export const CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings", "show", "card"])
 
 // The verbs a frame sends for the person, which the shell honours only
 // within moments of the person's own input, one per input: a canvas's, and
-// `request`, which any frame sends.
-export const PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request"])
+// `request`, which any frame sends. A canvas's `card` is none of them: it
+// needs no input of the person's.
+export const PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show"])
 
 // The kinds of subject a tincture is opened on (`Prima.Manifest.Tincture`).
 export const SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"])
@@ -59,6 +62,13 @@ export const OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"])
 // What a control's press, and a write of the preferences, come to.
 export const PRESS_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"])
 export const PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cancelled"])
+// What a canvas's send of acts on cards comes to: every act written, refused
+// with the index of the entry refused (`at`), or not run.
+export const CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"])
+// The fields a change of a card sets, one or more of them, each whole.
+export const CARD_SET_FIELDS = Object.freeze(["title", "text", "params"])
+// The kinds of thread a canvas frame is bound to.
+export const THREAD_KINDS = Object.freeze(["daily", "workspace"])
 // Why an open, a press or a write was cancelled, when the answer says: `too_soon`,
 // sent while the activation its input gave was spent already.
 export const CANCEL_REASONS = Object.freeze(["too_soon"])
@@ -199,6 +209,47 @@ export const isPressValue = (value) => isBoundedText(value, MAX_PRESS_VALUE)
 export const isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL
 
 const isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null
+
+// The id of a card, or of the thread a frame is bound to, as its stream
+// carries it.
+export const isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id)
+
+// A file item's id, `<post id>/<stored name>`, is opaque: a stored name keeps
+// every character but C0 controls and DEL, so the wire holds it to a length
+// alone, and the shell's lookup says whether it names a file.
+const MAX_FILE_ID = 512
+const isFileId = (id) => typeof id === "string" && id !== "" && [...id].length <= MAX_FILE_ID
+
+// One act on one card: exactly `card` and `act`, with an answer's `press`, a
+// value the card's stream publishes, or a change's `set`, one or more of
+// `CARD_SET_FIELDS`. What each value holds is the shell's to judge.
+const isAct = (entry) => {
+  if (!isObject(entry) || !isItemId(entry.card)) return false
+  switch (entry.act) {
+    case "answer":
+      return sameKeys(entry, ["card", "act", "press"]) && isPressValue(entry.press)
+    case "dismiss":
+      return sameKeys(entry, ["card", "act"])
+    case "change":
+      return (
+        sameKeys(entry, ["card", "act", "set"]) &&
+        isObject(entry.set) &&
+        Object.keys(entry.set).length > 0 &&
+        only(entry.set, CARD_SET_FIELDS)
+      )
+    default:
+      return false
+  }
+}
+
+// A send's acts: a list of one or more, no card named twice, with no count.
+// Spread first, so an empty slot, which `every` skips, is read as the
+// `undefined` it is sent as.
+export const isActs = (acts) =>
+  Array.isArray(acts) &&
+  acts.length > 0 &&
+  [...acts].every(isAct) &&
+  new Set(acts.map(({card}) => card)).size === acts.length
 
 // What a request may ask for by its form: `grant` with exactly an entry's
 // reference, or an operation's name with an object of arguments. Which the
@@ -485,6 +536,12 @@ function argsError(verb, args) {
       return sameKeys(args, ["stage"]) && STAGES.includes(args.stage) ? null : "failed names a stage"
     case "grant":
       return isGrantArgs(args) ? null : "grant names an entry's reference"
+    case "show":
+      return sameKeys(args, ["file"]) && isFileId(args.file) ? null : "show names exactly a file by its id"
+    case "card":
+      return sameKeys(args, ["acts", "call"]) && isActs(args.acts) && isCall(args.call)
+        ? null
+        : "card carries its acts, one or more on cards each named once, and its call"
     default:
       return keys.length === 0 ? null : verb + " takes no arguments"
   }
@@ -527,7 +584,8 @@ export const TO_FRAME_VERBS = Object.freeze([
   "prefs",
   "requested",
   "decided",
-  "subject"
+  "subject",
+  "card"
 ])
 
 // What the shell tells a canvas, held as the latest of each and posted
@@ -537,14 +595,15 @@ export const TOLD_VERBS = Object.freeze(["posture", "covered", "installed", "sta
 // The shell's answers, each posted once under the call it answers, by the
 // verb each answers: any frame's open `opened`; a request is answered
 // `requested` once the person is asked, then `decided`, or `decided` alone
-// when it ended before; a canvas's write `prefs`; and its press of a
-// control `pressed`, or as a request is when the person approves the
-// control's operation first.
+// when it ended before; a canvas's write `prefs`; its send of acts `card`;
+// and its press of a control `pressed`, or as a request is when the person
+// approves the control's operation first.
 export const ANSWER_OF = Object.freeze({
   open: Object.freeze(["opened"]),
   press: Object.freeze(["pressed", "requested", "decided"]),
   prefs: Object.freeze(["prefs"]),
-  request: Object.freeze(["requested", "decided"])
+  request: Object.freeze(["requested", "decided"]),
+  card: Object.freeze(["card"])
 })
 export const ANSWER_VERBS = Object.freeze([...new Set(Object.values(ANSWER_OF).flat())])
 
@@ -553,9 +612,9 @@ export const ANSWER_VERBS = Object.freeze([...new Set(Object.values(ANSWER_OF).f
 export const APP_ANSWERS = Object.freeze([...new Set([...ANSWER_OF.open, ...ANSWER_OF.request])])
 
 // What a page hears through `cyfr.on`: on a canvas what the shell tells
-// it and `desktop`, its preferences, appearance and person; on another
+// it and `canvas`, its preferences, appearance and person; on another
 // tincture, `subject`, what it was opened on again.
-export const CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "desktop", "subject"])
+export const CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "canvas", "subject"])
 
 const POSTURES = ["desk", "hand"]
 const SHELL_STATES = ["live", "frozen"]
@@ -637,14 +696,24 @@ const isPerson = (person) =>
 
 const CANVAS_KEYS = ["mode", "data_path", "streams", "prefs", "appearance", "person"]
 
+// The thread a frame is bound to: its kind, its id and its title.
+const isThread = (thread) =>
+  isObject(thread) &&
+  sameKeys(thread, ["kind", "id", "title"]) &&
+  THREAD_KINDS.includes(thread.kind) &&
+  isItemId(thread.id) &&
+  isBoundedText(thread.title, MAX_TITLE)
+
 // A canvas block, as the handshake reply carries it and the `canvas`
 // message's args are: the open's mode, its frame's data path, the
-// version's declared streams, and the desktop's preferences, appearance
-// and person.
+// version's declared streams, the desktop's preferences, appearance
+// and person, and, for a frame bound to a thread, that thread.
 function canvasError(block, frame) {
-  if (!isObject(block) || !sameKeys(block, CANVAS_KEYS)) {
-    return "a canvas is exactly mode, data_path, streams, prefs, appearance and person"
+  const keys = isObject(block) && "thread" in block ? [...CANVAS_KEYS, "thread"] : CANVAS_KEYS
+  if (!isObject(block) || !sameKeys(block, keys)) {
+    return "a canvas is exactly mode, data_path, streams, prefs, appearance and person, and perhaps a thread"
   }
+  if ("thread" in block && !isThread(block.thread)) return "a canvas's thread is exactly a kind, an id and a title"
   if (!MODES.includes(block.mode)) return "a canvas's mode is live or validation"
   if (block.data_path !== dataPath(frame)) return "a canvas's data path is its frame's"
   if (!isStreams(block.streams)) {
@@ -686,6 +755,20 @@ function prefsAnswerError(args) {
     isOutcome(args, PREFS_OUTCOMES)
     ? null
     : "prefs is exactly a call, an outcome, a document and its revision, with a reason when refused or cancelled too soon"
+}
+
+// A send's answer: its call and outcome, with the refusal's class and the
+// index of the entry refused exactly when refused, and nothing more when
+// cancelled.
+function cardAnswerError(args) {
+  const refused = args.outcome === "refused"
+  const keys = refused ? ["call", "outcome", "reason", "at"] : ["call", "outcome"]
+  return sameKeys(args, keys) &&
+    isCall(args.call) &&
+    CARD_OUTCOMES.includes(args.outcome) &&
+    (!refused || (typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason) && Number.isInteger(args.at) && args.at >= 0))
+    ? null
+    : "card is exactly a call and its outcome, with a reason and the entry refused exactly when refused"
 }
 
 function decidedError(args) {
@@ -733,6 +816,8 @@ function toFrameArgsError(verb, args, frame) {
       return decidedError(args)
     case "subject":
       return isSubject(args) ? null : "subject is exactly a kind and an id"
+    case "card":
+      return cardAnswerError(args)
     default:
       return "unknown verb"
   }

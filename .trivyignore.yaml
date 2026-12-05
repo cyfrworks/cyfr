@@ -35,15 +35,13 @@
 #
 # One lives in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
-# its published checksum). cosign v3.1.4, the newest release on 2026-11-11,
-# is built with golang.org/x/net v0.61.0; cosign's main branch names
-# v0.62.0 and no release carries it. Building cosign in the image to move
-# one module would ship a binary that is no longer the one sigstore
-# published and signed. The server runs cosign only to verify, each run a
-# process of its own under a deadline, and a verification that does not
-# answer refuses the component. The same release is built with Go 1.27.3,
-# whose net/http carries a denial of service in an HTTP/1 server; cosign
-# here serves nothing, and no release is built with Go 1.27.4 yet.
+# its published checksum). cosign v3.1.6, the newest release on 2026-12-05,
+# is built with Go 1.27.3, whose net/http carries a denial of service in an
+# HTTP/1 server, and no release is built with Go 1.27.4 yet. Building
+# cosign in the image would ship a binary that is no longer the one
+# sigstore published and signed. The server runs cosign only to verify,
+# each run a process of its own under a deadline that serves nothing, and
+# a verification that does not answer refuses the component.
 #
 # misconfigurations: read by the repository's misconfiguration scan in
 # .github/workflows/security.yml, which fails on every other HIGH or
@@ -203,18 +201,7 @@ vulnerabilities:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
     statement: npm's bundled tar; no npm release bundles tar 7.5.24.
 
-  # golang.org/x/net v0.61.0 inside cosign v3.1.4: denial of service in the
-  # HTML parser on crafted input, fixed at v0.62.0. Lift by moving
-  # scripts/cosign.sh to the first cosign release built with v0.62.0 or
-  # later.
-  - id: CVE-2026-78661
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/bin/cosign"
-    statement: the release cosign binary's golang.org/x/net; no cosign release ships the fix.
-
-  # Go 1.27.3's standard library inside cosign v3.1.4: an HTTP/1 server
+  # Go 1.27.3's standard library inside cosign v3.1.6: an HTTP/1 server
   # that exceeds a MaxBytesReader limit can be made to hold its connection,
   # fixed at Go 1.27.4 and 1.26.11. cosign runs here as a client that
   # verifies a signature and serves no HTTP. Lift by moving

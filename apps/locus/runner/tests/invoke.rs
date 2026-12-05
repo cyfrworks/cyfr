@@ -2106,7 +2106,12 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
     let ops: Vec<&str> = calls.iter().map(|call| call.op.as_str()).collect();
     assert!(
         ops.contains(&"admit_child"),
-        "the child was admitted: {ops:?}"
+        "the child was admitted: {ops:?}; the parent's fail: {:?}",
+        calls
+            .iter()
+            .filter(|call| call.attempt == parent.attempt && call.op == "fail")
+            .map(|call| &call.args)
+            .collect::<Vec<_>>()
     );
     // The parent's stop ends only its own work: it closes, the subtree
     // completes, not clean for the stop, and the child, which ran nothing,

@@ -43,9 +43,8 @@ function wrapper(frame, {place = "window", box, active = false, ...data} = {}) {
   }
 }
 
-// The canvas layer: its frames container, geometry host and wrappers, and
-// the shelf's canvas dots.
-function layerOf({wrappers = [], dots = []} = {}) {
+// The canvas layer: its frames container, geometry host and wrappers.
+function layerOf({wrappers = []} = {}) {
   const events = new EventTarget()
   const style = {textContent: "", isConnected: true}
   const host = {children: [], appendChild(child) { this.children.push(child) }}
@@ -69,10 +68,7 @@ function layerOf({wrappers = [], dots = []} = {}) {
       }
       return null
     },
-    querySelectorAll(selector) {
-      if (selector === "#canvas-switcher button[data-canvas]") return dots.map((canvas) => ({dataset: {canvas}}))
-      return []
-    },
+    querySelectorAll: () => [],
     addEventListener: (type, fn) => events.addEventListener(type, fn),
     removeEventListener: (type, fn) => events.removeEventListener(type, fn),
     dispatch: (event) => events.dispatchEvent(event),
@@ -378,17 +374,15 @@ describe("the keys", () => {
     ])
   })
 
-  test("with no active app the arrows switch canvases; 1 to 8 show that canvas", () => {
-    const {pushed} = mount(layerOf({dots: ["main", "work", "play"]}))
+  test("with no active app the arrows move to the previous or the next thread; a digit is no chord", () => {
+    const {pushed} = mount(layerOf())
     assert.equal(press({key: "ArrowLeft"}), true)
     press({key: "ArrowRight"})
-    press({key: "2", code: "Digit2"})
-    press({key: "8", code: "Digit8"})
+    assert.equal(press({key: "2", code: "Digit2"}), false)
     press({key: "ArrowUp"})
     assert.deepEqual(pushed, [
       {event: "switch_canvas", payload: {direction: "previous"}},
-      {event: "switch_canvas", payload: {direction: "next"}},
-      {event: "switch_canvas", payload: {canvas: "work"}}
+      {event: "switch_canvas", payload: {direction: "next"}}
     ])
   })
 
@@ -408,7 +402,7 @@ describe("the keys", () => {
     // By code, so Alt's own characters change nothing.
     assert.deepEqual(chord({key: "µ", code: "KeyM"}), {act: "minimise"})
     assert.deepEqual(chord({key: "∑", code: "KeyW"}), {act: "close"})
-    assert.deepEqual(chord({key: "¡", code: "Digit1"}), {act: "canvas", index: 0})
+    assert.equal(chord({key: "¡", code: "Digit1"}), null)
     assert.equal(chord({key: "ArrowLeft", metaKey: true}), null)
     assert.equal(windowChord({key: "ArrowLeft", ctrlKey: true}), null)
     assert.equal(windowChord(null), null)

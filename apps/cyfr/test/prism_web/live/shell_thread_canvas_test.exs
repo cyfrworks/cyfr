@@ -1,0 +1,1290 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule PrismWeb.ShellThreadCanvasTest do
+  @moduledoc """
+  The threads a person's shell moves between, and the canvas each runs
+  (`PrismWeb.ShellLive`).
+
+  The shell lists the daily thread and every workspace thread of the
+  person's athanor not archived, none left out past the store's 200, in
+  the store's order after each announcement of a thread, and shows a
+  workspace thread, named by its id or reached by a swipe, only when the
+  lookup finds it a workspace thread of that athanor in the shell's own
+  CYFR, not archived. Each
+  thread shown opens one frame of its own canvas, whose credential's row
+  names the thread, and the thread left is frozen. The daily thread runs
+  the layout's `daily`, a workspace thread the canvas its row names, else
+  the layout's `workspace`, and a change of the layout or of a thread's
+  row replaces the frames of the threads it names and no other, at once
+  for the thread shown when it is named again. A thread's apps are its
+  own, kept across a reload and on a second shell, a write of them given
+  up lets go of that thread's alone, and its frames end with it at its
+  archive. A canvas shows only its own
+  thread's files. A frame that dies, a canvas not installed and a canvas
+  of another publisher each stay on their thread. The chooser of canvases
+  takes no event.
+
+  Opens a second CYFR beside the suite's for the module
+  (`Cyfr.Test.Instances`), seeded with the suite's local ids.
+  """
+
+  use PrismWeb.ConnCase, async: false
+
+  import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
+  import Prima.Test.Wait
+
+  alias Cyfr.Test.Instances
+  alias Prism.Frames
+  alias Sanctum.TinctureAuth
+
+  # The shipped canvas's versions, as the seed holds them.
+  @seed_canvas Path.expand("../../../../../seed/entries/local/t/canvas", __DIR__)
+
+  setup_all do
+    Instances.open_b!()
+    :ok
+  end
+
+  setup %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    athanor = seated_athanor()
+    ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
+
+    base =
+      Path.join(System.tmp_dir!(), "shell_thread_canvas_#{System.unique_integer([:positive])}")
+
+    # The restore is registered before the change, so a test killed at its
+    # timeout leaves the setting as it found it.
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
+
+    on_exit(fn ->
+      File.rm_rf(base)
+      reload_registry(athanor.id)
+    end)
+
+    person = person(user, athanor)
+
+    {:ok,
+     conn: conn,
+     user: user,
+     athanor: athanor,
+     ctx: ctx,
+     person: person,
+     actor: Sanctum.Context.actor(person)}
+  end
+
+  # ---- what the athanor holds -----------------------------------------------
+
+  # A tincture version laid in the athanor's tree with its entry row and
+  # granted: `tincture` its manifest's block, `files` its files, under
+  # `publisher` (`local` unless named).
+  defp lay!(ctx, name, version, tincture, files, opts \\ []) do
+    publisher = Keyword.get(opts, :publisher, "local")
+
+    manifest = %{
+      "name" => name,
+      "version" => version,
+      "publisher" => publisher,
+      "tincture" => tincture
+    }
+
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
+      manifest: manifest,
+      files: files
+    )
+
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name <> version), case: :lower)
+    {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
+        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: version,
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: digest,
+        release_digest: release_digest,
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: publisher,
+        publisher_id: "local|#{publisher}|#{ctx.namespace}",
+        source: Compendium.Source.filesystem(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    acknowledged!(ctx)
+    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:#{publisher}.#{name}")
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+    :ok
+  end
+
+  # The rows these fixtures write are the registry's, as a commit would
+  # have written them: the root's projection is told it holds them, so a
+  # read derives nothing over them from the units the fixtures commit.
+  defp acknowledged!(ctx) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+    :ok
+  end
+
+  # A canvas, version 1.0.0, installed and granted; a local one's working
+  # version is 1.0.0, so it opens live with no trial.
+  defp canvas!(ctx, name, opts \\ []) do
+    lay!(
+      ctx,
+      name,
+      "1.0.0",
+      %{"entry" => "index.html", "canvas" => %{"data" => ["runs.changes"]}},
+      [{"index.html", "<html><head></head><body>#{name}</body></html>"}],
+      opts
+    )
+
+    if Keyword.get(opts, :publisher, "local") == "local" do
+      {:ok, _} =
+        Arca.CanvasVersions.publish(
+          Sanctum.Context.actor(ctx),
+          name,
+          %{Arca.CanvasVersions.empty() | working: "1.0.0"},
+          0
+        )
+    end
+
+    :ok
+  end
+
+  # An app: a tincture that is no canvas, installed and granted.
+  defp app!(ctx, name) do
+    lay!(ctx, name, "1.0.0", %{"entry" => "index.html", "frame" => %{}}, [
+      {"index.html", "<html><head></head><body>#{name}</body></html>"}
+    ])
+  end
+
+  # The shipped canvas: the newest version the seed holds.
+  defp seed,
+    do: Path.join(@seed_canvas, Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version)
+
+  defp seed_manifest,
+    do: seed() |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
+
+  # The install media ships the canvas, a seed tree of the test's own
+  # restored when it ends, and the athanor holds it as the seed does: a
+  # fallback has the shipped canvas to open.
+  defp seeded!(ctx) do
+    tree =
+      Path.join(
+        System.tmp_dir!(),
+        "shell_thread_canvas_seed_#{System.unique_integer([:positive])}"
+      )
+
+    on_exit(fn -> File.rm_rf(tree) end)
+    File.mkdir_p!(Path.join(tree, "entries/local/t/canvas"))
+    File.cp_r!(seed(), Path.join(tree, "entries/local/t/canvas/#{Path.basename(seed())}"))
+    Prima.Test.Env.put_app_env(:arca, :seed_path, tree)
+
+    manifest = seed_manifest()
+
+    files =
+      for path <- Path.wildcard(Path.join(seed(), "**/*")),
+          File.regular?(path),
+          relative = Path.relative_to(path, seed()),
+          relative != "cyfr-manifest.json",
+          do: {relative, File.read!(path)}
+
+    lay!(ctx, "canvas", manifest["version"], manifest["tincture"], files)
+  end
+
+  # The person's own context, as another of their sessions holds it.
+  defp person(user, athanor) do
+    Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
+      user_id: user.user_id,
+      athanor_id: athanor.id,
+      permissions: Sanctum.Context.person_permissions(),
+      scope: :athanor,
+      auth_method: :session,
+      authenticated: true
+    )
+  end
+
+  # The person's layout with `keys` in place of its own, edited through
+  # the layout tool from another session of theirs, which announces it to
+  # each shell they have open.
+  defp edit!(person, keys) do
+    {:ok, %{document: document, revision: revision}} = Compendium.Providers.Layout.read(person)
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", person, %{
+        "action" => "edit",
+        "document" => Map.merge(Prima.Layout.to_json(document), keys),
+        "revision" => revision
+      })
+  end
+
+  # Workspace thread `thread`'s apps, each of `names` a window on the
+  # desk, written through the layout tool as the person.
+  defp arranged!(person, thread, names) do
+    tinctures =
+      for {name, order} <- Enum.with_index(names) do
+        %{
+          "tincture" => "t:local.#{name}",
+          "placement" => "window",
+          "order" => order,
+          "minimised" => false,
+          "geometry" => %{"x" => 1000, "y" => 1000, "w" => 3000, "h" => 5000}
+        }
+      end
+
+    {:ok, _} =
+      Compendium.Providers.Layout.handle("layout", person, %{
+        "action" => "arrange",
+        "thread" => thread,
+        "arrangement" => %{"postures" => %{"desk" => %{"tinctures" => tinctures}}},
+        "revision" => 0
+      })
+  end
+
+  # A workspace thread's row as the store writes it, of athanor
+  # `athanor_id`, its last activity `at`: `:id` its id (a new one unless
+  # named), `:canvas` the canvas it names (none unless named), archived
+  # when `:archived`.
+  defp thread_row(athanor_id, title, at, opts) do
+    %{
+      id: Keyword.get_lazy(opts, :id, fn -> Prima.UUID7.generate_id("thread") end),
+      athanor_id: athanor_id,
+      kind: "workspace",
+      workspace_state: "done",
+      title: title,
+      canvas: Keyword.get(opts, :canvas),
+      created_by: Prima.Author.system(),
+      last_message_at: at,
+      archived_at: if(Keyword.get(opts, :archived, false), do: DateTime.utc_now()),
+      inserted_at: at,
+      updated_at: at
+    }
+  end
+
+  defp insert!(instance, rows) do
+    {_count, _} =
+      Arca.Instance.bind(instance, fn -> Arca.Repo.insert_all(Arca.Schemas.Thread, rows) end)
+
+    rows
+  end
+
+  # Workspace threads of athanor `athanor_id` in the suite's CYFR, the
+  # first `minutes_back` minutes before now and each next one a minute
+  # older, so the list reads them in this order: each a title, or
+  # `{title, canvas}` with the canvas its row names. Archived when
+  # `archived: true`.
+  defp workspaces!(athanor_id, threads, minutes_back, opts \\ []) do
+    now = DateTime.utc_now()
+
+    rows =
+      for {thread, i} <- Enum.with_index(threads) do
+        {title, canvas} =
+          case thread do
+            {title, canvas} -> {title, canvas}
+            title -> {title, nil}
+          end
+
+        at = DateTime.add(now, -(minutes_back + i) * 60, :second)
+        thread_row(athanor_id, title, at, Keyword.put(opts, :canvas, canvas))
+      end
+
+    insert!(Instances.a(), rows)
+  end
+
+  # Aqua names `canvas` for workspace thread `thread_id` from its turn in
+  # the daily thread, as `workspace.canvas` writes it; once it commits,
+  # the person's list announces the thread.
+  defp named!(actor, user, thread_id, canvas) do
+    {:ok, daily} = Arca.ThreadStorage.daily(actor, Date.utc_today())
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: user.user_id, sent_by: "person", content: "draw it as a tracker"},
+        turn: %{agent: "aqua", requested_by: user.user_id, origin: :interactive}
+      })
+
+    {:ok, _} =
+      Arca.ThreadStorage.name_workspace(actor, turn.id, thread_id, %{
+        fence: turn.fence,
+        canvas: canvas
+      })
+  end
+
+  # A workspace thread Aqua opened for the person's ask.
+  defp asked!(actor, title) do
+    {:ok, daily} = Arca.ThreadStorage.daily(actor, Date.utc_today())
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: title,
+        opened_from: "msg_ask",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: actor.user_id,
+          content: title,
+          payload: %{"ask" => title}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: title, payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: actor.user_id,
+        origin: :interactive
+      })
+
+    workspace
+  end
+
+  # A card Aqua writes in `thread`, under a turn that then ends, and a
+  # post of Aqua's naming it with `files`, each `{name, type}` stored as
+  # `s-<name>`. Answers the post's id.
+  defp filed!(actor, thread, files) do
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "file it"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, [%{id: card}]} =
+      Arca.Cards.put(actor, turn.id, %{fence: turn.fence, cards: [%{"title" => "Files"}]})
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    attachments =
+      for {name, type} <- files do
+        %{"filename" => name, "stored_name" => "s-" <> name, "media_type" => type, "size" => 1}
+      end
+
+    {:ok, %{message: post}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{
+          author: "aqua",
+          sent_by: "aqua",
+          content: "the files",
+          card_id: card,
+          payload: %{"attachments" => attachments}
+        }
+      })
+
+    post.id
+  end
+
+  # ---- the shell --------------------------------------------------------------
+
+  # The person's shell, once it has read the layout and its threads and
+  # decided the daily thread's canvas, which has loaded.
+  defp shell!(conn) do
+    {view, _html} = mount_desktop(conn)
+
+    settle!(view, fn ->
+      %{arrangement: arrangement, showing: showing} = assigns(view)
+      arrangement != nil and showing != :pending
+    end)
+
+    ready!(view)
+  end
+
+  # What the shell does follows messages it handles in turn: render until
+  # `check` holds, for a bounded time.
+  defp settle!(view, check),
+    do: wait_until(fn -> render(view) && check.() end, 5_000, "the shell to settle")
+
+  defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
+  defp frames(view), do: assigns(view).frames
+  defp flash(view), do: Phoenix.Flash.get(assigns(view).flash, :error)
+  defp shown(view), do: Frames.visible_canvas(frames(view))
+  defp canvas(view, subject), do: Frames.get(frames(view), {:canvas, subject})
+  defp app(view, subject, name), do: Frames.get(frames(view), {:app, subject, "t:local.#{name}"})
+  defp fallback(view, subject), do: get_in(assigns(view).fallbacks, [subject, :fallback])
+
+  # The threads the shell holds, in its order, by subject.
+  defp subjects(view), do: Enum.map(assigns(view).arrangement, & &1.id)
+
+  # The canvas each thread's frame runs, by subject.
+  defp running(view) do
+    for %{key: {:canvas, subject}, reference: %{name: name}} <- Frames.list(frames(view)),
+        into: %{},
+        do: {subject, name}
+  end
+
+  # What a frame stands as: the same frame and credential, in the same
+  # state and place.
+  defp standing(nil), do: nil
+
+  defp standing(frame),
+    do: Map.take(frame, [:id, :credential_id, :reference, :state, :visible, :placement])
+
+  # The threads the shell holds, in its order, each by subject and title.
+  defp titled(view), do: Enum.map(assigns(view).arrangement, &{&1.id, &1.title})
+
+  # The canvas shown reports `ready`, as its page does once it loads, so
+  # no ready deadline falls it back while the test runs.
+  defp ready!(view) do
+    case canvas(view, shown(view)) do
+      %{state: :live, id: id} -> canvas_verb!(view, id, :ready)
+      _none -> :ok
+    end
+
+    view
+  end
+
+  # Thread `subject` named, as the switcher names it, and its canvas loaded.
+  defp show!(view, subject) do
+    render_hook(view, "switch_canvas", %{"canvas" => subject})
+    ready!(view)
+  end
+
+  defp canvas_verb!(view, frame_id, verb, args \\ %{}),
+    do:
+      render_hook(view, "frame_verb", %{
+        "input" => System.unique_integer([:positive, :monotonic]),
+        "frame" => frame_id,
+        "message" => Prima.TinctureWire.shell_message(verb, frame_id, with_call(verb, args))
+      })
+
+  # An open carries the call number its answer comes back under.
+  defp with_call(:open, args),
+    do: Map.put_new(args, "call", System.unique_integer([:positive, :monotonic]))
+
+  defp with_call(_verb, args), do: args
+
+  # The thread a canvas frame's handshake hands it.
+  defp handshake!(view, frame) do
+    render_hook(view, "frame_handshake", %{"frame" => frame.id})
+    assert_reply(view, %{"canvas" => %{"thread" => thread}})
+    thread
+  end
+
+  # The frame's binding as its credential's row answers it, under the
+  # shell's own context.
+  defp binding(view, %{credential_id: id}),
+    do: TinctureAuth.frame_binding(assigns(view).context, id)
+
+  defp credential(%{id: frame_id}),
+    do: Arca.Repo.one(from(f in Arca.Schemas.FrameCredential, where: f.frame_id == ^frame_id))
+
+  # Every frame credential whose row names thread `thread`.
+  defp credentials_of(thread),
+    do: Arca.Repo.all(from(f in Arca.Schemas.FrameCredential, where: f.thread == ^thread))
+
+  # Where workspace thread `thread`'s arrangement, as stored, places
+  # `name` on the desk, read through the layout tool as the person.
+  defp stored_geometry(person, thread, name) do
+    {:ok, %{arrangement: placed}} =
+      Compendium.Providers.Layout.handle("layout", person, %{
+        "action" => "get",
+        "thread" => thread,
+        "posture" => "desk"
+      })
+
+    placed |> Enum.find(&(&1["tincture"] == "t:local.#{name}")) |> Map.fetch!("geometry")
+  end
+
+  # Another screen of the person writes workspace thread `thread`'s
+  # arrangement again, as it stands, each time the shell is admitted to
+  # write an arrangement and before its write reaches the store: every
+  # write of `thread` the shell makes meets a newer revision.
+  defp rearranging!(view, person, thread) do
+    pid = view.pid
+    handler = "shell-thread-canvas-rearranging-#{System.unique_integer([:positive])}"
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:cyfr, :sanctum, :decision, :admitted],
+        fn _event, _measurements, meta, _config ->
+          if self() == pid and meta[:tool] == "layout" and meta[:action] == "arrange" do
+            # The view's process is not bound to a CYFR outside its calls.
+            Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+              {:ok, %{document: document, revision: revision}} =
+                Compendium.Providers.Layout.handle("layout", person, %{
+                  "action" => "get",
+                  "thread" => thread
+                })
+
+              {:ok, _} =
+                Compendium.Providers.Layout.handle("layout", person, %{
+                  "action" => "arrange",
+                  "thread" => thread,
+                  "arrangement" => document,
+                  "revision" => revision
+                })
+            end)
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  # ===========================================================================
+
+  describe "the threads a person moves between" do
+    test "are the daily thread and every workspace thread not archived, none left out past the store's 200: the swipe reaches the oldest, and the oldest is shown when named",
+         %{conn: conn, athanor: athanor, person: person} do
+      # Canvases nobody installed: a thread shown opens no frame.
+      edit!(person, %{"daily" => "t:local.no-daily", "workspace" => "t:local.no-canvas"})
+      listed = workspaces!(athanor.id, Enum.map(1..201, &"Work #{&1}"), 1)
+      _shelved = workspaces!(athanor.id, ["Shelved"], 300, archived: true)
+      _theirs = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+      oldest = List.last(listed)
+
+      view = shell!(conn)
+      expected = ["daily" | Enum.map(listed, & &1.id)]
+
+      assert length(expected) == 202
+      assert subjects(view) == expected
+      assert shown(view) == "daily"
+
+      for _thread <- listed, do: render_hook(view, "switch_canvas", %{"direction" => "next"})
+
+      assert shown(view) == oldest.id
+
+      # Nothing wraps, at either end.
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+      assert shown(view) == oldest.id
+      show!(view, "daily")
+      render_hook(view, "switch_canvas", %{"direction" => "previous"})
+      assert shown(view) == "daily"
+
+      show!(view, oldest.id)
+      assert shown(view) == oldest.id
+    end
+
+    test "a named thread that is archived, another athanor's or no thread is not shown, and one archived since the list was read leaves it",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [open, later] = workspaces!(athanor.id, ["Open", "Archived later"], 1)
+      [shelved] = workspaces!(athanor.id, ["Shelved"], 10, archived: true)
+      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+
+      view = shell!(conn)
+      show!(view, open.id)
+      assert shown(view) == open.id
+
+      for id <- [shelved.id, theirs.id, "thread_none"] do
+        show!(view, id)
+
+        assert shown(view) == open.id
+        refute id in subjects(view)
+        refute Enum.any?(Frames.list(frames(view)), &(Frames.canvas_of(&1.key) == id))
+      end
+
+      # Archived with no announcement reaching the shell, which still
+      # lists it: named, it is looked up, not shown, and leaves the list.
+      assert later.id in subjects(view)
+
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^later.id),
+          set: [archived_at: DateTime.utc_now()]
+        )
+
+      show!(view, later.id)
+
+      assert shown(view) == open.id
+      refute later.id in subjects(view)
+    end
+
+    test "a thread a swipe reaches is looked up as a named one is: one archived since the list was read is not shown and has no frame",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [open, later] = workspaces!(athanor.id, ["Open", "Archived later"], 1)
+
+      view = shell!(conn)
+      show!(view, open.id)
+      assert subjects(view) == ["daily", open.id, later.id]
+
+      # Archived with no announcement reaching the shell, which still
+      # lists it next.
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^later.id),
+          set: [archived_at: DateTime.utc_now()]
+        )
+
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+
+      assert shown(view) == open.id
+      refute later.id in subjects(view)
+      assert canvas(view, later.id) == nil
+      assert credentials_of(later.id) == []
+    end
+
+    test "are in the store's order after a thread's activity is announced, as a shell opened then draws them",
+         %{conn: conn, athanor: athanor, person: person, user: user, actor: actor} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [first, second] = workspaces!(athanor.id, ["First", "Second"], 1)
+
+      view = shell!(conn)
+      assert subjects(view) == ["daily", first.id, second.id]
+
+      second_id = second.id
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user.user_id))
+
+      # A message lands in the second thread, and the thread is announced
+      # to the person's list as it reads now.
+      {:ok, _} =
+        Arca.TurnStorage.accept_message(actor, second.id, %{
+          message: %{author: "aqua", sent_by: "aqua", content: "done"}
+        })
+
+      :ok = Cyfr.Providers.Threads.changed(actor, second.id)
+
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :workspace, id: ^second_id}, 5_000
+      settle!(view, fn -> subjects(view) == ["daily", second.id, first.id] end)
+
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+      assert shown(view) == second.id
+
+      assert subjects(shell!(conn)) == subjects(view)
+    end
+  end
+
+  describe "a thread's frame" do
+    test "showing a workspace thread opens one frame whose credential's row names it and freezes the one left; the daily thread's row names daily",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+
+      view = shell!(conn)
+
+      assert %{state: :live, visible: true} = daily = canvas(view, "daily")
+      assert {:ok, %{thread: "daily", reference: %{name: "board"}}} = binding(view, daily)
+      assert handshake!(view, daily) == %{"kind" => "daily", "id" => "daily", "title" => "Today"}
+
+      show!(view, moon.id)
+
+      assert %{state: :live, visible: true} = frame = canvas(view, moon.id)
+      assert [%{frame_id: frame_id, state: "active"}] = credentials_of(moon.id)
+      assert frame_id == frame.id
+      assert {:ok, %{thread: thread, reference: %{name: "board"}}} = binding(view, frame)
+      assert thread == moon.id
+
+      assert handshake!(view, frame) == %{
+               "kind" => "workspace",
+               "id" => moon.id,
+               "title" => "Moon report"
+             }
+
+      # The daily thread's frame stands, frozen: its credential suspended,
+      # still naming the daily thread.
+      assert %{id: daily_id, state: :frozen, visible: false} = canvas(view, "daily")
+      assert daily_id == daily.id
+      assert %{state: "suspended", thread: "daily"} = credential(daily)
+
+      show!(view, "daily")
+
+      assert %{id: ^daily_id, state: :live, visible: true} = canvas(view, "daily")
+      assert %{id: ^frame_id, state: :frozen} = canvas(view, moon.id)
+      assert [%{state: "suspended"}] = credentials_of(moon.id)
+    end
+
+    test "each thread runs its own canvas, the daily thread the layout's daily and a workspace thread its row's, else the layout's workspace; a change of either replaces only the frames of the threads it names",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      for name <- ~w(sun moon board tracker dawn dusk), do: canvas!(ctx, name)
+      edit!(person, %{"daily" => "t:local.sun", "workspace" => "t:local.moon"})
+
+      [boarded, tracked, plain] =
+        workspaces!(
+          athanor.id,
+          [{"Board", "t:local.board"}, {"Tracker", "t:local.tracker"}, "Plain"],
+          1
+        )
+
+      view = shell!(conn)
+      for thread <- [boarded, tracked, plain], do: show!(view, thread.id)
+      show!(view, "daily")
+
+      assert running(view) == %{
+               "daily" => "sun",
+               boarded.id => "board",
+               tracked.id => "tracker",
+               plain.id => "moon"
+             }
+
+      held = Map.new([boarded, tracked, plain], &{&1.id, standing(canvas(view, &1.id))})
+      sun = canvas(view, "daily")
+
+      # Another canvas for the daily thread, while it is shown: its frame
+      # is replaced, and every workspace thread's stands.
+      edit!(person, %{"daily" => "t:local.dawn"})
+      settle!(view, fn -> match?(%{reference: %{name: "dawn"}}, canvas(view, "daily")) end)
+      ready!(view)
+
+      assert %{state: :live, visible: true} = dawn = canvas(view, "daily")
+      assert {:ok, %{thread: "daily"}} = binding(view, dawn)
+      assert credential(sun).state == "revoked"
+
+      for {subject, frame} <- held, do: assert(standing(canvas(view, subject)) == frame)
+
+      # Another default for workspace threads, while the thread that names
+      # none is shown: its frame is replaced; the threads that name their
+      # own, and the daily thread, keep theirs.
+      show!(view, plain.id)
+      dawn = standing(canvas(view, "daily"))
+      edit!(person, %{"workspace" => "t:local.dusk"})
+      settle!(view, fn -> match?(%{reference: %{name: "dusk"}}, canvas(view, plain.id)) end)
+      ready!(view)
+
+      assert running(view) == %{
+               "daily" => "dawn",
+               boarded.id => "board",
+               tracked.id => "tracker",
+               plain.id => "dusk"
+             }
+
+      assert %{state: :live, visible: true} = dusk = canvas(view, plain.id)
+      assert {:ok, %{thread: thread}} = binding(view, dusk)
+      assert thread == plain.id
+      assert credential(held[plain.id]).state == "revoked"
+      assert standing(canvas(view, "daily")) == dawn
+
+      for thread <- [boarded, tracked],
+          do: assert(standing(canvas(view, thread.id)) == held[thread.id])
+    end
+
+    test "a canvas named for a workspace thread reaches the screen: its frame is let go and its fallback ended, the canvas named opens bound to that thread, its apps stay where they were and every other thread's frame stands",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor, person: person, actor: actor} do
+      seeded!(ctx)
+      canvas!(ctx, "board")
+      canvas!(ctx, "tracker")
+      app!(ctx, "notes")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon, sun] = workspaces!(athanor.id, ["Moon report", "Sun report"], 1)
+      arranged!(person, moon.id, ["notes"])
+
+      view = shell!(conn)
+      show!(view, sun.id)
+      show!(view, moon.id)
+      assert %{state: :live, visible: true} = notes = app(view, moon.id, "notes")
+
+      # The thread's canvas died: the shipped canvas stands on that thread.
+      render_hook(view, "frame_gone", %{"frame" => canvas(view, moon.id).id})
+      assert %{reason: :gone} = fallback(view, moon.id)
+      assert %{reference: %{name: "canvas"}} = shipped = canvas(view, moon.id)
+      others = Map.new(["daily", sun.id], &{&1, standing(canvas(view, &1))})
+
+      named!(actor, user, moon.id, "t:local.tracker")
+
+      settle!(view, fn -> match?(%{reference: %{name: "tracker"}}, canvas(view, moon.id)) end)
+      ready!(view)
+
+      assert fallback(view, moon.id) == nil
+      assert credential(shipped).state == "revoked"
+      assert %{state: :live, visible: true} = tracker = canvas(view, moon.id)
+      assert {:ok, %{thread: thread, reference: %{name: "tracker"}}} = binding(view, tracker)
+      assert thread == moon.id
+      assert standing(app(view, moon.id, "notes")) == standing(notes)
+      for {subject, frame} <- others, do: assert(standing(canvas(view, subject)) == frame)
+      refute has_element?(view, "#system-layer-desktop-notice")
+    end
+
+    test "a press on the thread shown whose canvas changed since it was drawn shows the new canvas at once, bound to that thread",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      canvas!(ctx, "tracker")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+
+      view = shell!(conn)
+      show!(view, moon.id)
+      assert %{state: :live, reference: %{name: "board"}} = board = canvas(view, moon.id)
+
+      # Its row names another canvas, with no announcement reaching the
+      # shell.
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^moon.id),
+          set: [canvas: "t:local.tracker"]
+        )
+
+      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+
+      assert credential(board).state == "revoked"
+
+      assert %{state: :live, visible: true, reference: %{name: "tracker"}} =
+               tracker = canvas(view, moon.id)
+
+      assert {:ok, %{thread: thread, reference: %{name: "tracker"}}} = binding(view, tracker)
+      assert thread == moon.id
+    end
+  end
+
+  describe "a thread's apps" do
+    test "a tile placed on a thread's canvas is there after a reload and on a second shell of the person, and absent on another thread; archiving the thread ends its frames",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person, actor: actor} do
+      canvas!(ctx, "board")
+      app!(ctx, "notes")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon, sun] = workspaces!(athanor.id, ["Moon report", "Sun report"], 1)
+
+      first = shell!(conn)
+      second = shell!(conn)
+      show!(second, moon.id)
+      show!(first, moon.id)
+
+      canvas_verb!(first, canvas(first, moon.id).id, :open, %{"ref" => "t:local.notes"})
+      opened = app(first, moon.id, "notes")
+
+      render_hook(first, "frame_tile", %{"frame" => opened.id, "side" => "right", "share" => 2500})
+
+      wait_until(
+        fn ->
+          match?(
+            {:ok,
+             %{
+               arrangement: %{
+                 postures: %{
+                   "desk" => %{
+                     apps: [%{tincture: "t:local.notes", placement: :tile, side: :right}]
+                   }
+                 }
+               }
+             }},
+            Arca.ThreadArrangements.get(actor, moon.id)
+          )
+        end,
+        5_000,
+        "the thread's arrangement to be written"
+      )
+
+      # The second shell, showing the thread, reads its arrangement again.
+      settle!(second, fn ->
+        match?(%{placement: {:tile, :right, 2500}}, app(second, moon.id, "notes"))
+      end)
+
+      assert %{state: :live, visible: true} = app(second, moon.id, "notes")
+
+      # A reload opens it where it was placed.
+      GenServer.stop(first.pid, :normal)
+      again = shell!(conn)
+      show!(again, moon.id)
+
+      assert %{state: :live, visible: true, placement: {:tile, :right, 2500}} =
+               app(again, moon.id, "notes")
+
+      # Another thread places nothing.
+      show!(again, sun.id)
+      sun_id = sun.id
+      refute Enum.any?(Frames.list(frames(again)), &match?(%{key: {:app, ^sun_id, _}}, &1))
+      assert %{visible: false} = app(again, moon.id, "notes")
+
+      held =
+        for view <- [second, again],
+            frame <- Frames.list(frames(view)),
+            Frames.canvas_of(frame.key) == moon.id,
+            do: frame
+
+      assert length(held) == 4
+
+      {:ok, _} = Arca.ThreadStorage.archive(actor, moon.id)
+
+      for view <- [second, again] do
+        settle!(view, fn ->
+          not Enum.any?(Frames.list(frames(view)), &(Frames.canvas_of(&1.key) == moon.id))
+        end)
+
+        refute moon.id in subjects(view)
+      end
+
+      assert shown(second) == "daily"
+      assert shown(again) == sun.id
+      for frame <- held, do: assert(credential(frame).state == "revoked")
+    end
+
+    test "a write given up lets go of its own thread's gestures alone: another thread's gesture waiting behind it is written",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      app!(ctx, "notes")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [busy, calm] = workspaces!(athanor.id, ["Busy", "Calm"], 1)
+      arranged!(person, busy.id, ["notes"])
+      arranged!(person, calm.id, ["notes"])
+      saved = stored_geometry(person, busy.id, "notes")
+      moved = %{"x" => 500, "y" => 600, "w" => 4000, "h" => 5000}
+
+      view = shell!(conn)
+
+      # The other screen is at work before the first gesture, so a write
+      # the shell's timer starts at any moment meets it and the case ends
+      # the same: when the timer fires between the two gestures, busy's
+      # gesture is given up alone and calm's is written by the write sent
+      # below, which proves nothing of a gesture waiting behind it; only a
+      # write with both waiting proves that.
+      rearranging!(view, person, busy.id)
+
+      for thread <- [busy, calm] do
+        show!(view, thread.id)
+        frame = app(view, thread.id, "notes")
+        render_hook(view, "frame_move", %{"frame" => frame.id, "geometry" => moved})
+      end
+
+      send(view.pid, :write_layout)
+
+      assert render(view) =~ "Your arrangement could not be saved"
+      assert assigns(view).pending == []
+      assert stored_geometry(person, calm.id, "notes") == moved
+      assert stored_geometry(person, busy.id, "notes") == saved
+
+      assert %{postures: %{"desk" => %{apps: [%{geometry: %{x: 1000, y: 1000}}]}}} =
+               assigns(view).arrangements[busy.id].arrangement
+    end
+  end
+
+  describe "a workspace thread's address" do
+    test "is its canvas: the page mounts with nothing over the canvas, and the thread the page's hook hands the shell from it is shown, bound to that thread; one of no thread of the person's is not",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      for id <- [moon.id, theirs.id] do
+        {:ok, page, html} = live(conn, PrismWeb.DesktopLive.thread_path(route, id))
+        assert page.module == PrismWeb.DesktopLive
+        refute html =~ ~s(id="settings-overlay")
+      end
+
+      view = shell!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+      ready!(view)
+
+      assert shown(view) == moon.id
+
+      assert %{state: :live, visible: true, reference: %{name: "board"}} =
+               frame = canvas(view, moon.id)
+
+      assert %{"kind" => "workspace", "id" => id} = handshake!(view, frame)
+      assert id == moon.id
+
+      render_hook(view, "switch_canvas", %{"canvas" => theirs.id})
+      assert shown(view) == moon.id
+      refute theirs.id in subjects(view)
+    end
+
+    test "naming one the lookup refuses (no thread, archived, deleted, another athanor's) moves nothing: the person is told so, and the address follows the thread shown",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [open, gone] = workspaces!(athanor.id, ["Open", "Gone"], 1)
+      [shelved] = workspaces!(athanor.id, ["Shelved"], 10, archived: true)
+      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+      {:ok, _} = Aqua.Tape.delete_thread(person, gone.id)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      today = PrismWeb.DesktopLive.thread_path(route, "daily")
+      here = PrismWeb.DesktopLive.thread_path(route, open.id)
+
+      # A cold open of the address: today's canvas is shown, under its own
+      # address.
+      view = shell!(conn)
+      show!(view, "thread_none")
+      assert shown(view) == "daily"
+      assert flash(view) == "This workspace thread is not here."
+      assert_push_event(view, "navigate", %{to: ^today, replace: true})
+
+      # With a workspace thread shown, it stays, under its address.
+      show!(view, open.id)
+
+      for id <- [shelved.id, theirs.id, gone.id, "thread_none"] do
+        render_hook(view, "lv:clear-flash", %{"key" => "error"})
+        show!(view, id)
+
+        assert shown(view) == open.id
+        assert flash(view) == "This workspace thread is not here."
+        assert_push_event(view, "navigate", %{to: ^here, replace: true})
+      end
+
+      refute render(view) =~ "Theirs"
+    end
+
+    test "the one shown, deleted, leaves the shell: today's canvas is shown and the address follows it",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [open] = workspaces!(athanor.id, ["Open"], 1)
+
+      today =
+        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), "daily")
+
+      view = shell!(conn)
+      show!(view, open.id)
+      assert shown(view) == open.id
+
+      {:ok, _} = Aqua.Tape.delete_thread(person, open.id)
+
+      assert_push_event(view, "navigate", %{to: ^today, replace: true}, 5_000)
+      assert shown(view) == "daily"
+      refute open.id in subjects(view)
+    end
+  end
+
+  describe "Aqua's browser view" do
+    test "opens in a window on a workspace thread's canvas alone, keeps the place the person moves it to, and mints no frame credential",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      window = ~s([data-canvas-frame="browser"][data-canvas-place="window"])
+
+      view = shell!(conn)
+      refute has_element?(view, window)
+      refute find_live_child(view, "shell-browser-" <> moon.id)
+      held_before = for frame <- Frames.list(frames(view)), do: frame.id
+
+      show!(view, moon.id)
+      assert has_element?(view, window)
+      assert find_live_child(view, "shell-browser-" <> moon.id)
+
+      # Each credential on the thread is a frame's the move added to
+      # this shell: the browser view is no frame.
+      held = for frame <- Frames.list(frames(view)), do: frame.id
+      refute Enum.any?(Frames.list(frames(view)), &match?({:app, _, "browser"}, &1.key))
+      minted = for row <- credentials_of(moon.id), do: row.frame_id
+
+      assert Enum.sort(minted) == Enum.sort(held -- held_before)
+
+      moved = %{"x" => 700, "y" => 800, "w" => 3000, "h" => 4000}
+      render_hook(view, "frame_move", %{"frame" => "browser", "geometry" => moved})
+      send(view.pid, :write_layout)
+      assert has_element?(view, ~s(#{window}[data-canvas-geometry="700 800 3000 4000"]))
+
+      # The daily thread's canvas carries none.
+      show!(view, "daily")
+      refute has_element?(view, window)
+      refute find_live_child(view, "shell-browser-" <> moon.id)
+
+      again = shell!(conn)
+      show!(again, moon.id)
+      assert has_element?(again, ~s(#{window}[data-canvas-geometry="700 800 3000 4000"]))
+    end
+  end
+
+  describe "a thread's files" do
+    test "show from a thread's canvas opens a picture of that thread's card in the large view, and is refused for a file of another thread",
+         %{conn: conn, ctx: ctx, person: person, actor: actor} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      moon = asked!(actor, "Moon report")
+      sun = asked!(actor, "Sun report")
+      moon_post = filed!(actor, moon, [{"moon.png", "image/png"}])
+      sun_post = filed!(actor, sun, [{"sun.png", "image/png"}])
+
+      view = shell!(conn)
+      show!(view, moon.id)
+      frame = canvas(view, moon.id)
+
+      canvas_verb!(view, frame.id, :show, %{"file" => "#{moon_post}/s-moon.png"})
+      assert has_element?(view, ~s(#shell-large-view img[alt="moon.png"]))
+
+      view |> element("#shell-large-view button", "Close") |> render_click()
+      refute has_element?(view, "#shell-large-view")
+
+      dropped = Frames.dropped(frames(view))
+      canvas_verb!(view, frame.id, :show, %{"file" => "#{sun_post}/s-sun.png"})
+
+      refute has_element?(view, "#shell-large-view")
+      refute_push_event(view, "download", _)
+      assert Frames.dropped(frames(view)) == dropped + 1
+    end
+  end
+
+  describe "a failure" do
+    test "stays on its thread: a workspace thread's frame that dies falls back there, bound to it with its apps kept, and every other thread keeps its canvas; one not installed shows none, its apps and chat working",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      seeded!(ctx)
+      canvas!(ctx, "board")
+      app!(ctx, "notes")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+
+      [moon, sun, bare] =
+        workspaces!(athanor.id, ["Moon report", "Sun report", {"Bare", "t:local.absent"}], 1)
+
+      arranged!(person, moon.id, ["notes"])
+      arranged!(person, bare.id, ["notes"])
+
+      view = shell!(conn)
+      show!(view, sun.id)
+      show!(view, moon.id)
+      notes = standing(app(view, moon.id, "notes"))
+      others = Map.new(["daily", sun.id], &{&1, standing(canvas(view, &1))})
+      dead = canvas(view, moon.id)
+
+      render_hook(view, "frame_gone", %{"frame" => dead.id})
+
+      assert Map.keys(assigns(view).fallbacks) == [moon.id]
+      assert %{reason: :gone} = fallback(view, moon.id)
+      assert credential(dead).state == "revoked"
+
+      assert %{reference: %{name: "canvas"}, state: :live, visible: true} =
+               shipped = canvas(view, moon.id)
+
+      assert {:ok, %{thread: thread}} = binding(view, shipped)
+      assert thread == moon.id
+      assert standing(app(view, moon.id, "notes")) == notes
+      for {subject, frame} <- others, do: assert(standing(canvas(view, subject)) == frame)
+      assert has_element?(view, "#system-layer-desktop-notice")
+
+      # Each other thread shows the canvas it held, with no line.
+      for subject <- ["daily", sun.id] do
+        show!(view, subject)
+
+        assert %{id: id, reference: %{name: "board"}, state: :live} = canvas(view, subject)
+        assert id == others[subject].id
+        refute has_element?(view, "#system-layer-desktop-notice")
+      end
+
+      assert Map.keys(assigns(view).fallbacks) == [moon.id]
+
+      # A thread whose canvas is not installed shows none, and nothing is
+      # trialled: the picker is drawn, and its apps open.
+      show!(view, bare.id)
+
+      assert canvas(view, bare.id) == nil
+      assert Frames.get(frames(view), {:validation, bare.id}) == nil
+      assert has_element?(view, "#shell-picker")
+      assert %{state: :live, visible: true} = app(view, bare.id, "notes")
+
+      # Its chat opens: Aqua's panel, asked for the thread, shows the
+      # thread here, and the page's address names it.
+      show!(view, "daily")
+      panel = find_live_child(view, "aqua-panel")
+      render(panel)
+      _ = render(view)
+      render_hook(view, "shell_key", %{"key" => "threads", "ref" => bare.id})
+
+      to =
+        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), bare.id)
+
+      assert_push_event(view, "navigate", %{to: ^to, replace: true}, 2_000)
+      assert shown(view) == bare.id
+    end
+
+    test "a canvas of another publisher, installed and granted, named for a workspace thread, shows the shipped canvas as the fallback on that thread alone",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      seeded!(ctx)
+      canvas!(ctx, "board")
+      # The local canvas of the same name holds the versions the other
+      # publisher's would be read under: only its publisher keeps it from
+      # opening.
+      canvas!(ctx, "garden")
+      canvas!(ctx, "garden", publisher: "acme")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [garden] = workspaces!(athanor.id, [{"Garden", "t:acme.garden"}], 1)
+
+      view = shell!(conn)
+      daily = canvas(view, "daily")
+      show!(view, garden.id)
+
+      assert %{reason: :not_ready} = fallback(view, garden.id)
+
+      assert %{reference: %{publisher: "local", name: "canvas"}, state: :live} =
+               shipped = canvas(view, garden.id)
+
+      assert {:ok, %{thread: thread}} = binding(view, shipped)
+      assert thread == garden.id
+      refute Enum.any?(credentials_of(garden.id), &(&1.publisher == "acme"))
+
+      show!(view, "daily")
+
+      assert %{id: id, reference: %{name: "board"}, state: :live} = canvas(view, "daily")
+      assert id == daily.id
+      assert Map.keys(assigns(view).fallbacks) == [garden.id]
+    end
+  end
+
+  test "the chooser's events and the shell key canvases are no events: each reaches the clause of an event no handler takes and changes nothing, and neither the chooser nor its button is drawn",
+       %{conn: conn, ctx: ctx, person: person} do
+    canvas!(ctx, "board")
+    edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+    view = shell!(conn)
+    held = Map.take(assigns(view), [:frames, :arrangement, :document, :fallbacks, :pending])
+
+    for {event, params} <- [
+          {"choose_desktop", %{"tincture" => "t:local.canvas"}},
+          {"close_chooser", %{}},
+          {"shell_key", %{"key" => "canvases"}}
+        ] do
+      log = capture_log(fn -> render_hook(view, event, params) end)
+
+      assert log =~ "PrismWeb.ShellLive: unhandled event #{inspect(event)}"
+      assert Map.take(assigns(view), Map.keys(held)) == held
+    end
+
+    html = render(view)
+
+    for drawn <- [
+          ~s(id="desktop-chooser"),
+          ~s(id="shelf-desktops"),
+          "choose_desktop",
+          "close_chooser"
+        ],
+        do: refute(html =~ drawn)
+  end
+
+  test "two CYFRs: a shell shows a thread id both hold with its own CYFR's title and canvas, refuses an id only the other holds as it refuses one naming no thread, and lists none of the other's",
+       %{conn: conn, ctx: ctx, athanor: athanor, person: person} = tags do
+    _b = Arca.Test.Sandbox.owner!(Instances.b(), tags)
+    canvas!(ctx, "board")
+    canvas!(ctx, "tracker")
+    edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+    now = DateTime.utc_now()
+    id = Prima.UUID7.generate_id("thread")
+    only_b = Prima.UUID7.generate_id("thread")
+
+    insert!(Instances.a(), [
+      thread_row(athanor.id, "A's work", now, id: id, canvas: "t:local.tracker")
+    ])
+
+    insert!(Instances.b(), [
+      thread_row(athanor.id, "B's work", now, id: id, canvas: "t:local.board"),
+      thread_row(athanor.id, "B's alone", now, id: only_b)
+    ])
+
+    # B's file holds both rows, under the same athanor: a shell that read
+    # B's file would find them.
+    b_actor = Prima.Actor.in_athanor(Instances.b(), athanor.id)
+
+    for {thread, title} <- [{id, "B's work"}, {only_b, "B's alone"}] do
+      assert {:ok, %{title: ^title}} =
+               Arca.Instance.bind(Instances.b(), fn -> Arca.ThreadStorage.get(b_actor, thread) end)
+    end
+
+    view = shell!(conn)
+
+    assert titled(view) == [{"daily", "Today"}, {id, "A's work"}]
+
+    show!(view, id)
+
+    assert %{reference: %{name: "tracker"}, state: :live} = frame = canvas(view, id)
+    assert handshake!(view, frame) == %{"kind" => "workspace", "id" => id, "title" => "A's work"}
+
+    for named <- [only_b, "thread_none"] do
+      show!(view, named)
+
+      assert shown(view) == id
+      assert canvas(view, named) == nil
+    end
+
+    assert subjects(view) == ["daily", id]
+  end
+end

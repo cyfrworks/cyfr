@@ -57,7 +57,7 @@ defmodule PrismWeb.ShellProgramsTest do
       "name" => "markets",
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => %{"entry" => "index.html", "desktop" => %{}}
+      "tincture" => %{"entry" => "index.html", "canvas" => %{}}
     }
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "markets", "1.0.0",
@@ -101,15 +101,14 @@ defmodule PrismWeb.ShellProgramsTest do
         0
       )
 
-    canvases = [
-      %{
-        "id" => "main",
-        "tincture" => "t:local.markets",
-        "postures" => %{"desk" => %{"tinctures" => []}}
-      }
-    ]
+    document = %{
+      "version" => 4,
+      "daily" => "t:local.markets",
+      "workspace" => "t:local.markets",
+      "postures" => %{"desk" => %{"tinctures" => []}}
+    }
 
-    {:ok, layout} = Prima.Layout.validate(%{"version" => 3, "canvases" => canvases})
+    {:ok, layout} = Prima.Layout.validate(document)
     {:ok, _revision} = Arca.Layouts.publish(Sanctum.Context.actor(ctx), user.user_id, layout, 0)
     :ok
   end

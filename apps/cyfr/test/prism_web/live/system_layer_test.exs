@@ -700,7 +700,7 @@ defmodule PrismWeb.SystemLayerTest do
   # the panel and the pane once the pane is on the thread.
   defp panel_pane(conn, thread_id) do
     {desktop, _html} = mount_desktop(conn)
-    wait_until(fn -> find_live_child(desktop, "aqua-panel") end, 5_000, "the desktop's panel")
+    wait_until(fn -> find_live_child(desktop, "aqua-panel") end, 5_000, "the canvas's panel")
     panel = find_live_child(desktop, "aqua-panel")
     panel |> element("#aqua-panel-button") |> render_click()
     send(panel.pid, {:open, thread_id})
@@ -5663,7 +5663,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       fallback =
         Prism.Fallback.enter(:gone, %{
-          canvas: "main",
+          canvas: "daily",
           tincture: "t:local.markets",
           kept: nil
         })
@@ -5730,10 +5730,10 @@ defmodule PrismWeb.SystemLayerTest do
   describe "the fallback's notice" do
     setup :signed_in
 
-    # The canvas `main` on markets, fallen back, keeping `kept`.
+    # The daily thread's canvas, markets, fallen back, keeping `kept`.
     defp fallback(kept \\ "1.0.0") do
       Prism.Fallback.enter(:gone, %{
-        canvas: "main",
+        canvas: "daily",
         tincture: "t:local.markets",
         kept: kept
       })
@@ -5748,7 +5748,7 @@ defmodule PrismWeb.SystemLayerTest do
     defp offer(view, offer),
       do: element(view, ~s(#system-layer-notice button[phx-value-offer="#{offer}"]))
 
-    # Markets installed at `versions`, each with the desktop block
+    # Markets installed at `versions`, each with the canvas block
     # `desktops` names for it (one that reads nothing unless named),
     # granted as the person would grant its newest, its versions document
     # `fields`.
@@ -5761,7 +5761,7 @@ defmodule PrismWeb.SystemLayerTest do
               "version" => version,
               "tincture" => %{
                 "entry" => "index.html",
-                "desktop" => Map.get(desktops, version, %{})
+                "canvas" => Map.get(desktops, version, %{})
               }
             },
             files: [{"index.html", "<html><head></head><body>markets #{version}</body></html>"}]

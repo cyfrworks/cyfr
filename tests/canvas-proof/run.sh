@@ -5,15 +5,18 @@
 # The canvas proof (README.md), on SQLite: a `cyfr` release started as the
 # browser harness starts one (tests/browser/harness.sh), holding the shipped
 # canvas and the proof's tinctures (tinctures/), the canvases written for it
-# with `canvas.write` and the feeds bound for them, and a signed-in person's
-# layout placing them, driven in every browser of the harness's matrix at
-# one viewport (proof.mjs).
+# with `canvas.write` and the feeds bound for them, a signed-in person's
+# layout naming their daily thread's canvas, and the workspace threads that
+# name the others, driven in every browser of the harness's matrix at one
+# viewport (proof.mjs).
 #
 # What the person does goes through the console's own path and the gate
-# (the release fixture's `console`): the layout, `canvas.write`, `feed.bind`,
-# `feed.remove` and `feed.press`. The feed's source, its profile and each
-# fixed result the feeds show are the proof's own fixture (fixture.exs): no
-# run executes, and no model or execution worker is started.
+# (the release fixture's `console`): the layout, a workspace thread's
+# arrangement and its archive, `canvas.write`, `feed.bind`, `feed.remove`
+# and `feed.press`. The feed's source, its profile, each fixed result the
+# feeds show and each workspace thread Aqua would open and name a canvas
+# for are the proof's own fixture (fixture.exs): no run executes, and no
+# model or execution worker is started.
 #
 # The proof asks for its fixture actions mid-run through the output
 # directory (`ask-N.json`, each the command and its non-secret arguments),
@@ -177,9 +180,9 @@ for published in \
 done
 
 # The shipped canvas is installed by the seed; its page reads four bus
-# streams, so the person grants it (version 0.7.0) before the proof shows
-# it, as they grant every canvas.
-server_fixture "$CELL" grant "$TOKEN" canvas 0.7.0 >/dev/null
+# streams and its thread's cards, so the person grants it (version 0.9.0)
+# before the proof shows it, as they grant every canvas.
+server_fixture "$CELL" grant "$TOKEN" canvas 0.9.0 >/dev/null
 
 source_answer="$(canvas_fixture source "$TOKEN" candles)"
 [ -n "$source_answer" ] || fail "the feed's source was not published"
@@ -253,16 +256,27 @@ for written in "markets $READS_CANDLES" "measure {}"; do
   server_fixture "$CELL" grant "$TOKEN" "$canvas" "$(field "$answer" ok version)" >/dev/null
 done
 
-# The person's layout, version 3, published through the console at the
+# The person's layout, version 4, published through the console at the
 # revision the layout holds now, read just before: the shell writes the
-# layout too, once a canvas opens a tincture, so no count kept here could
-# know it. The console's answer is left in LAYOUT_ANSWER. The proof
-# chooses each layout.
+# layout too, once the daily thread's canvas opens a tincture, so no count
+# kept here could know it. The console's answer is left in LAYOUT_ANSWER.
+# The proof chooses each layout.
 LAYOUT_ANSWER=""
 publish_layout() {
   local revision
   revision="$(field "$(console layout/get '{}')" ok revision)"
   LAYOUT_ANSWER="$(console layout/edit "{\"document\":$1,\"revision\":${revision:-0}}")"
+}
+
+# Workspace thread `$1`'s arrangement `$2`, written through the console at
+# the revision the thread's arrangement holds now, read just before, as the
+# layout is: the shell writes it too. The console's answer is left in
+# ARRANGE_ANSWER.
+ARRANGE_ANSWER=""
+arrange_thread() {
+  local revision
+  revision="$(field "$(console layout/get "{\"thread\":\"$1\"}")" ok revision)"
+  ARRANGE_ANSWER="$(console layout/arrange "{\"thread\":\"$1\",\"arrangement\":$2,\"revision\":${revision:-0}}")"
 }
 
 binding_of() { python3 -c 'import json, sys; print(json.load(sys.stdin)["ok"]["binding"])'; }
@@ -298,8 +312,18 @@ answer_ask() {
       publish_layout "$(asked "$ask" document)"
       ANSWER="$LAYOUT_ANSWER"
       ;;
-    layout_read)
-      ANSWER="$(console layout/get '{}')"
+    thread)
+      ANSWER="$(canvas_fixture thread "$TOKEN" "$(asked "$ask" title)" "$(asked "$ask" canvas)")"
+      ;;
+    arrange)
+      arrange_thread "$(asked "$ask" thread)" "$(asked "$ask" arrangement)"
+      ANSWER="$ARRANGE_ANSWER"
+      ;;
+    arrangement)
+      ANSWER="$(console layout/get "{\"thread\":\"$(asked "$ask" thread)\"}")"
+      ;;
+    archive)
+      ANSWER="$(console thread/archive "{\"thread\":\"$(asked "$ask" thread)\"}")"
       ;;
     accept)
       ANSWER="$(accept_fixed "$(asked "$ask" feed)" "$(asked "$ask" data)")"

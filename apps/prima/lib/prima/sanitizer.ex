@@ -33,7 +33,7 @@ defmodule Prima.Sanitizer do
   # no other `args`.
   #
   # `browser_input` is what a person types and clicks into the window of
-  # Aqua's browser they watch (`PrismWeb.WorkspaceLive.BrowserLive`), which
+  # Aqua's browser they watch (`PrismWeb.ShellLive.BrowserLive`), which
   # may be a password a site asks for.
   #
   # `confirmation_id` and `confirmationId` are a pending confirmation's

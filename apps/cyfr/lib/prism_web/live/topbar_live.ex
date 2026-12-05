@@ -618,7 +618,7 @@ defmodule PrismWeb.TopbarLive do
                 navigate={PrismWeb.DesktopLive.path(@athanor_route)}
                 class="block mt-2 text-xs text-blue-400 hover:text-blue-300"
               >
-                Open the desktop →
+                Open the canvas →
               </.link>
             </:popover>
           </.indicator>

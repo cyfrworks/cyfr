@@ -3,7 +3,7 @@
 
 defmodule Compendium.Desktop do
   @moduledoc """
-  What a desktop (a tincture with the `tincture.desktop` block) asks of
+  What a canvas (a tincture with the `tincture.canvas` block) asks of
   the Compendium while the shell runs it: the call a declared
   control makes when the person presses it, what a frame's request asks
   the person for, and the person's preferences document for one of their
@@ -23,11 +23,32 @@ defmodule Compendium.Desktop do
   value the picked stream publishes now: the stream's current state is
   read at the press, under the caller's context and only once the gate
   admits the caller to open that stream (`Sanctum.Catalog.authorize_stream/2`),
-  and the value must be one of the strings at the pick's field in it. A
+  as the frame's binding sees it: a stream bound to the frame's thread
+  (`bind: :thread`) is read for the context's `frame_thread`, and refused
+  for a call whose frame is bound to none. The value must be one of the
+  strings at the pick's field in it. A
   value is never substituted, and a control without a pick takes none.
   Which resource the operation reaches, and whether the caller owns it,
   is the gate's to decide when the caller runs the call; nothing is run
   here.
+
+  ## A canvas's acts on cards
+
+  `card/3` reads a canvas's send of acts on cards (`Prima.TinctureWire`'s
+  `card`) before the shell runs it as `card.act`, with no input of the
+  person's asked. The frame must be bound to a thread (the context's
+  `frame_thread`). Then, each check over every entry in the list's order
+  before the next check: the act is one the served version's declaration
+  lists (`acts`: a `set` of `title` or `text` wants `change.words`, one of
+  `params` wants `change.params`); the card is one the stream of its
+  thread's cards (`Prima.Manifest.Tincture.cards_stream/0`) publishes
+  now, read as a pick is read, as the frame's binding sees it, and an
+  answer's `press` one value that stream publishes for that card; and a
+  change's `set` is the person's fields within their bounds
+  (`Prima.Card.check_set/2`). The first entry refused refuses the whole
+  send, naming its index. The same holds for every canvas, whoever
+  published it; each card's state and question are the operation's to
+  check when it runs.
 
   ## Requests
 
@@ -45,8 +66,11 @@ defmodule Compendium.Desktop do
   ## Preferences
 
   The document is `Prima.CanvasPrefs`', kept by `Arca.CanvasPrefs`: one
-  per person and canvas id in the athanor. `prefs/3` reads the caller's
-  own for a canvas, reduced to what the version's schema declares now;
+  per person and canvas in the athanor, under the canvas's key
+  (`Prima.EntryRef.canvas_key/2`), its publisher and name, so one document
+  serves every thread that canvas draws and every version of it. A frame
+  reads the document of the canvas it runs, the shipped canvas's when it
+  stands in as the fallback. `prefs/3` reads the caller's own for a canvas, reduced to what the version's schema declares now;
   `put_prefs/5` writes the caller's own over the revision the caller
   read, validated against the schema, and answers a stale revision with
   the current document. Only the caller's own document is ever read or
@@ -106,7 +130,7 @@ defmodule Compendium.Desktop do
   defp declared(desktop, id) do
     case Enum.find(desktop.controls, &(&1.id == id)) do
       %Tincture.Control{} = control -> {:ok, control}
-      nil -> {:error, {:invalid_argument, "This desktop declares no control #{id}."}}
+      nil -> {:error, {:invalid_argument, "This canvas declares no control #{id}."}}
     end
   end
 
@@ -139,21 +163,33 @@ defmodule Compendium.Desktop do
     end
   end
 
-  # The strings the pick's field holds across the stream's current state,
-  # read as the stream's refresh reads it for a subscriber: each item
-  # projected to the stream's fields and, for a filtering stream, only
-  # those its subject selects.
+  # The strings the pick's field holds across the stream's current state.
   defp published(ctx, %Tincture.Pick{stream: name, subject: subject, field: field}) do
+    with {:ok, items} <- state(ctx, name, subject) do
+      case Tincture.pointer_segments(field) do
+        {:ok, segments} ->
+          {:ok, items |> Enum.flat_map(&strings_at(&1, segments)) |> Enum.uniq()}
+
+        :error ->
+          {:error, {:unavailable, "The stream's current state"}}
+      end
+    end
+  end
+
+  # A stream's current state, read as its refresh reads it for a
+  # subscriber, under the caller's context and only once the gate admits
+  # the caller to open it, for the subject the frame's binding admits:
+  # each item projected to the stream's fields and, for a filtering
+  # stream, only those its subject selects.
+  defp state(ctx, name, subject) do
     with :ok <- authorized(name, ctx),
          {:ok, stream} <- refreshing(name),
-         {:ok, items} <- current(stream, ctx, subject),
-         {:ok, segments} <- Tincture.pointer_segments(field) do
+         {:ok, subject} <- Sanctum.Streams.admitted_subject(stream, ctx, subject),
+         {:ok, items} <- current(stream, ctx, subject) do
       {:ok,
        items
        |> Enum.map(&project(stream, &1))
-       |> Enum.filter(&selected?(stream, subject, &1))
-       |> Enum.flat_map(&strings_at(&1, segments))
-       |> Enum.uniq()}
+       |> Enum.filter(&selected?(stream, subject, &1))}
     else
       :error -> {:error, {:unavailable, "The stream's current state"}}
       {:error, _} = refused -> refused
@@ -207,6 +243,100 @@ defmodule Compendium.Desktop do
   defp strings_at(values, []) when is_list(values), do: Enum.filter(values, &is_binary/1)
   defp strings_at(%{} = value, [segment | rest]), do: strings_at(Map.get(value, segment), rest)
   defp strings_at(_value, _segments), do: []
+
+  # ---- acts on cards ----------------------------------------------------------
+
+  @doc """
+  `acts`, a canvas's send, held to what the frame of `ctx` may send:
+  `{:ok, acts}` to run as `card.act` under `ctx`, or the refusal, nothing
+  run. `{:invalid_argument, sentence}` for a frame bound to no thread;
+  then the refusal of a credential no longer standing on the release
+  digest and grant revision of `standing`, which it was minted under
+  (`Compendium.tincture_frame_version/4`); a refusal of the cards' stream
+  as its open or its read answers it;
+  `{:entry, index, {:invalid_argument, sentence}}` for the first entry
+  whose act `desktop` does not declare, then whose card or press the
+  stream does not publish now, then whose `set` the card grammar refuses.
+  """
+  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], %{
+          required(:version_digest) => String.t(),
+          required(:grant_revision) => non_neg_integer(),
+          optional(atom()) => term()
+        }) ::
+          {:ok, [map()]} | {:error, term()}
+  def card(%Context{frame_thread: thread} = ctx, desktop, acts, standing)
+      when is_binary(thread) and is_list(acts) do
+    %{version_digest: digest, grant_revision: revision} = standing
+    declared = if desktop, do: desktop.acts, else: []
+
+    with {:ok, _manifest} <-
+           Compendium.tincture_frame_version(ctx, ctx.frame_ref, digest, revision),
+         :ok <- each_entry(acts, &act_declared(declared, &1)),
+         {:ok, items} <- state(ctx, Tincture.cards_stream(), nil),
+         cards = for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item}),
+         :ok <- each_entry(acts, &card_published(cards, &1)),
+         :ok <- each_entry(acts, &act_fields/1) do
+      {:ok, acts}
+    end
+  end
+
+  def card(%Context{}, _desktop, _acts, _standing),
+    do: {:error, {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
+
+  defp each_entry(acts, check) do
+    acts
+    |> Enum.with_index()
+    |> Enum.reduce_while(:ok, fn {entry, index}, :ok ->
+      case check.(entry) do
+        :ok -> {:cont, :ok}
+        {:error, sentence} -> {:halt, {:error, {:entry, index, {:invalid_argument, sentence}}}}
+      end
+    end)
+  end
+
+  defp act_declared(declared, entry) do
+    case Enum.reject(acts_wanted(entry), &(&1 in declared)) do
+      [] -> :ok
+      [act | _] -> {:error, "This canvas does not declare the act #{act}."}
+    end
+  end
+
+  defp acts_wanted(%{"act" => "change", "set" => set}) do
+    words = if Map.has_key?(set, "title") or Map.has_key?(set, "text"), do: ["change.words"]
+    params = if Map.has_key?(set, "params"), do: ["change.params"]
+    List.wrap(words) ++ List.wrap(params)
+  end
+
+  defp acts_wanted(%{"act" => act}), do: [act]
+
+  defp card_published(cards, %{"card" => id} = entry) do
+    case {Map.fetch(cards, id), entry} do
+      {:error, _entry} ->
+        {:error, "The canvas's thread publishes no card #{id} now."}
+
+      {{:ok, card}, %{"act" => "answer", "press" => press}} ->
+        if press in List.wrap(card["press"]),
+          do: :ok,
+          else: {:error, "Card #{id} publishes no such choice now."}
+
+      {{:ok, _card}, _entry} ->
+        :ok
+    end
+  end
+
+  defp act_fields(%{"act" => "change", "set" => set}) do
+    case Prima.Card.check_set(set, :person) do
+      {:ok, _set} ->
+        :ok
+
+      {:error, {field, reason}} ->
+        {:error,
+         "The change's #{field || "set"} is refused: " <>
+           "#{reason |> Atom.to_string() |> String.replace("_", " ")}."}
+    end
+  end
+
+  defp act_fields(_entry), do: :ok
 
   # ---- requests --------------------------------------------------------------
 
@@ -286,15 +416,16 @@ defmodule Compendium.Desktop do
   # ---- preferences -----------------------------------------------------------
 
   @doc """
-  The caller's preferences for their canvas `canvas_id`, reduced to what
+  The caller's preferences for the canvas whose key is `canvas_key`
+  (`Prima.EntryRef.canvas_key/2`), reduced to what
   `desktop`'s schema declares (`Prima.CanvasPrefs.project/2`), with the
   revision they are stored at: the empty document at revision 0 where
   none was written. A store that cannot answer is refused as it answers.
   """
   @spec prefs(Context.t(), String.t(), Tincture.Desktop.t()) ::
           {:ok, stored_prefs()} | {:error, term()}
-  def prefs(%Context{user_id: user_id} = ctx, canvas_id, %Tincture.Desktop{prefs: schema}) do
-    case Arca.CanvasPrefs.get(Context.actor(ctx), user_id, canvas_id) do
+  def prefs(%Context{user_id: user_id} = ctx, canvas_key, %Tincture.Desktop{prefs: schema}) do
+    case Arca.CanvasPrefs.get(Context.actor(ctx), user_id, canvas_key) do
       {:ok, %{document: document, revision: revision}} ->
         {:ok, %{document: Prima.CanvasPrefs.project(document, schema), revision: revision}}
 
@@ -307,8 +438,8 @@ defmodule Compendium.Desktop do
   end
 
   @doc """
-  Write `incoming` into the caller's preferences for their canvas
-  `canvas_id` over `revision`, the revision the caller holds:
+  Write `incoming` into the caller's preferences for the canvas whose key
+  is `canvas_key` over `revision`, the revision the caller holds:
   `{:ok, stored}` once written; `{:error, {:stale, stored}}` with the
   current document when another write came first, nothing merged;
   `{:error, {:invalid_argument, sentence}}` for a document the schema
@@ -318,7 +449,7 @@ defmodule Compendium.Desktop do
           {:ok, stored_prefs()} | {:error, term()}
   def put_prefs(
         %Context{user_id: user_id} = ctx,
-        canvas_id,
+        canvas_key,
         %Tincture.Desktop{prefs: schema},
         incoming,
         revision
@@ -326,7 +457,7 @@ defmodule Compendium.Desktop do
       when is_map(incoming) and is_integer(revision) and revision >= 0 do
     actor = Context.actor(ctx)
 
-    case Arca.CanvasPrefs.write(actor, user_id, canvas_id, incoming, schema, revision) do
+    case Arca.CanvasPrefs.write(actor, user_id, canvas_key, incoming, schema, revision) do
       {:ok, %{document: document, revision: written}} ->
         {:ok, %{document: document, revision: written}}
 

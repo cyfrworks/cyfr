@@ -169,6 +169,166 @@ defmodule PrismWeb.AquaLiveTest do
     settled(fn -> Enum.all?(entries(view, browser), &elem(&1, 1)) end, "all of them on")
   end
 
+  describe "the canvas settings" do
+    setup %{conn: conn} do
+      user = test_user()
+      mine = Sanctum.Test.People.athanor!(user.user_id)
+      ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: mine.id}
+
+      installed!(ctx, "local", "garden", %{"canvas" => %{}})
+      installed!(ctx, "alice", "garden", %{"canvas" => %{}})
+      installed!(ctx, "local", "notes-app", %{})
+
+      {:ok, conn: log_in_user(conn, user), athanor: mine, ctx: ctx}
+    end
+
+    # Tincture `name` of `publisher` installed in the athanor, with
+    # `block` beside its entry.
+    defp installed!(ctx, publisher, name, block) do
+      manifest = %{
+        "name" => name,
+        "version" => "1.0.0",
+        "publisher" => publisher,
+        "tincture" => Map.put(block, "entry", "index.html")
+      }
+
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, "1.0.0",
+        manifest: manifest,
+        files: [{"index.html", "<!doctype html><title>#{name}</title>"}]
+      )
+
+      Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+    end
+
+    # The person's layout as the gate answers it to them.
+    defp layout_keys(ctx) do
+      {:ok, %{document: document}} = PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+      Map.take(document, ["daily", "workspace"])
+    end
+
+    # The daily thread's apps as the layout stands: `ref` placed as a
+    # window on the desk, written through the gate as the person. Answers
+    # the layout's postures as read back.
+    defp placed!(ctx, ref) do
+      {:ok, %{document: document, revision: revision}} =
+        PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+
+      window = %{
+        "tincture" => ref,
+        "placement" => "window",
+        "order" => 0,
+        "minimised" => false,
+        "geometry" => %{"x" => 1000, "y" => 1000, "w" => 3000, "h" => 5000}
+      }
+
+      {:ok, _} =
+        PrismWeb.Ops.call_tool(ctx, "layout/edit", %{
+          "document" => Map.put(document, "postures", %{"desk" => %{"tinctures" => [window]}}),
+          "revision" => revision
+        })
+
+      postures(ctx)
+    end
+
+    defp postures(ctx) do
+      {:ok, %{document: document}} = PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+      document["postures"]
+    end
+
+    defp name_canvas!(ctx, key, ref) do
+      {:ok, %{document: document, revision: revision}} =
+        PrismWeb.Ops.call_tool(ctx, "layout/get", %{})
+
+      {:ok, _} =
+        PrismWeb.Ops.call_tool(ctx, "layout/edit", %{
+          "document" => Map.put(document, key, ref),
+          "revision" => revision
+        })
+
+      :ok
+    end
+
+    defp canvas_choices(view, key) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#aqua-canvas-#{key}-ref option")
+      |> Enum.map(fn option ->
+        [value] = LazyHTML.attribute(option, "value")
+        {value, String.trim(LazyHTML.text(option))}
+      end)
+    end
+
+    test "each lists every installed canvas, one of another publisher with its publisher",
+         %{conn: conn, athanor: athanor} do
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+      for key <- ["daily", "workspace"] do
+        shown = canvas_choices(view, key)
+        assert {"t:local.garden", "garden"} in shown, key
+        assert {"t:alice.garden", "garden by alice"} in shown, key
+        refute Enum.any?(shown, fn {ref, _} -> ref == "t:local.notes-app" end), key
+      end
+
+      refute has_element?(view, ~s(#aqua-canvases[open]))
+    end
+
+    test "a pick writes its own key through the gate as the person and leaves the other, and the daily thread's apps where they stand",
+         %{conn: conn, athanor: athanor, ctx: ctx} do
+      placed = placed!(ctx, "t:local.notes-app")
+      assert %{"desk" => %{"tinctures" => [%{"tincture" => "t:local.notes-app"}]}} = placed
+      %{"workspace" => workspace} = layout_keys(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+      view
+      |> element("#aqua-canvas-daily")
+      |> render_change(%{"key" => "daily", "ref" => "t:alice.garden"})
+
+      assert layout_keys(ctx) == %{"daily" => "t:alice.garden", "workspace" => workspace}
+      assert postures(ctx) == placed
+
+      assert has_element?(
+               view,
+               ~s(#aqua-canvas-daily-ref option[selected][value="t:alice.garden"])
+             )
+
+      view
+      |> element("#aqua-canvas-workspace")
+      |> render_change(%{"key" => "workspace", "ref" => "t:local.garden"})
+
+      assert layout_keys(ctx) == %{"daily" => "t:alice.garden", "workspace" => "t:local.garden"}
+      assert postures(ctx) == placed
+    end
+
+    for key <- ["daily", "workspace"] do
+      test "a canvas #{key} names that is not installed reads so",
+           %{conn: conn, athanor: athanor, ctx: ctx} do
+        key = unquote(key)
+        other = if key == "daily", do: "workspace", else: "daily"
+        name_canvas!(ctx, key, "t:bob.gone")
+        name_canvas!(ctx, other, "t:local.garden")
+
+        {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+        assert has_element?(
+                 view,
+                 ~s(#aqua-canvas-#{key} [data-test="aqua-canvas-missing"]),
+                 "gone by bob is not installed"
+               )
+
+        assert {"t:bob.gone", "gone by bob, not installed"} in canvas_choices(view, key)
+        refute has_element?(view, ~s(#aqua-canvas-#{other} [data-test="aqua-canvas-missing"]))
+      end
+    end
+
+    test "?canvases=1 opens the page at the settings", %{conn: conn, athanor: athanor} do
+      {view, _html} = mount_athanor(conn, "/aqua?canvases=1", athanor)
+
+      assert has_element?(view, ~s(#aqua-canvases[open]))
+      assert has_element?(view, ~s(#aqua-canvases[phx-mounted*="aqua-canvas-daily-ref"]))
+    end
+  end
+
   # Seat the soul on a crew member of its own that names `ref`, and put it
   # back afterwards: Aqua runs on the brain of the member it names, and the
   # agent files live in the suite's shared tree, so a write left behind is

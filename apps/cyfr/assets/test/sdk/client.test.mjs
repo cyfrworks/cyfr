@@ -1506,7 +1506,7 @@ describe("a canvas hears what the shell tells it", () => {
 
   test("on takes the four events and a function", async () => {
     const {api} = await canvasClient()
-    assert.throws(() => api.on("canvas", () => {}), TypeError)
+    assert.throws(() => api.on("desktop", () => {}), TypeError)
     assert.throws(() => api.on("tree", () => {}), TypeError)
     assert.throws(() => api.on("posture"), TypeError)
   })
@@ -1645,24 +1645,25 @@ describe("a canvas reports its own failure, once", () => {
   })
 })
 
-// ---- a desktop's verbs and what its open tells it --------------------------------
+// ---- a canvas's verbs and what its open tells it --------------------------------
 
-describe("a desktop's verbs and data", () => {
+describe("a canvas's verbs and data", () => {
   const answerOn = (port, verb, args) => port.postMessage(toFrameMessage(verb, CANVAS, args))
   const sent = (heard, verb) => heard.filter((message) => message.verb === verb)
 
-  test("its preferences, appearance and person come with its open, read through desktop and its event", async () => {
+  test("its preferences, appearance and person come with its open, read through canvas and its event", async () => {
     const {api, open} = await canvasClient()
     const seen = []
-    api.on("desktop", (desktop) => seen.push(desktop))
-    assert.equal(api.desktop, null)
+    api.on("canvas", (canvas) => seen.push(canvas))
+    assert.equal(api.canvas, null)
 
     open(SHOWN)
     await eventually(() => seen.length === 1)
 
     const expected = {prefs: OPEN.canvas.prefs, appearance: OPEN.canvas.appearance, person: OPEN.canvas.person}
-    assert.deepEqual({...api.desktop}, expected)
+    assert.deepEqual({...api.canvas}, expected)
     assert.deepEqual({...seen[0]}, expected)
+    assert.equal(api.desktop, undefined)
   })
 
   test("an open posts the wire's message under its call and settles with the shell's answer", async () => {
@@ -1714,23 +1715,23 @@ describe("a desktop's verbs and data", () => {
     await assert.rejects(api.press("pause-digest", ""), {code: "invalid_argument"})
   })
 
-  test("a write of the preferences settles with the answer, and desktop follows the document the shell holds", async () => {
+  test("a write of the preferences settles with the answer, and canvas follows the document the shell holds", async () => {
     const client = await canvasClient()
     const port = client.open(SHOWN)
     const {api, heard} = client
     const seen = []
-    api.on("desktop", (desktop) => seen.push(desktop))
+    api.on("canvas", (canvas) => seen.push(canvas))
     await eventually(() => seen.length === 1)
 
     const writing = api.prefs({widgets: {runs: {on: false}}})
     await eventually(() => sent(heard, "prefs").length === 1)
     assert.deepEqual(sent(heard, "prefs")[0].args, {document: {widgets: {runs: {on: false}}}, call: 1})
 
-    const current = {widgets: {runs: {on: true}, apps: {on: false}}, desktop: {}}
+    const current = {widgets: {runs: {on: true}, apps: {on: false}}, canvas: {}}
     answerOn(port, "prefs", {call: 1, outcome: "stale", document: current, revision: 8})
     assert.deepEqual({...(await writing)}, {outcome: "stale", document: current, revision: 8})
     await eventually(() => seen.length === 2)
-    assert.deepEqual(api.desktop.prefs, {document: current, revision: 8})
+    assert.deepEqual(api.canvas.prefs, {document: current, revision: 8})
 
     await assert.rejects(api.prefs([]), {code: "invalid_argument"})
   })
@@ -1759,7 +1760,7 @@ describe("a desktop's verbs and data", () => {
     const client = await canvasClient()
     const port = client.open(SHOWN)
     const {api, heard} = client
-    const document = {widgets: {runs: {on: false}}, desktop: {}}
+    const document = {widgets: {runs: {on: false}}, canvas: {}}
 
     const first = api.prefs({widgets: document.widgets})
     const second = api.prefs({widgets: {apps: {on: false}}})
@@ -1781,10 +1782,10 @@ describe("a desktop's verbs and data", () => {
     const port = client.open(SHOWN)
     const {api, heard} = client
     const seen = []
-    api.on("desktop", (desktop) => seen.push(desktop))
+    api.on("canvas", (canvas) => seen.push(canvas))
     await eventually(() => seen.length === 1)
-    const older = {widgets: {runs: {on: false}}, desktop: {}}
-    const newer = {widgets: {runs: {on: true}}, desktop: {}}
+    const older = {widgets: {runs: {on: false}}, canvas: {}}
+    const newer = {widgets: {runs: {on: true}}, canvas: {}}
 
     const first = api.prefs(older)
     await eventually(() => sent(heard, "prefs").length === 1)
@@ -1800,23 +1801,23 @@ describe("a desktop's verbs and data", () => {
     // The first write's answer comes again.
     answerOn(port, "prefs", {call: one, outcome: "saved", document: older, revision: 4})
     await tick()
-    assert.deepEqual(api.desktop.prefs, {document: newer, revision: 5})
+    assert.deepEqual(api.canvas.prefs, {document: newer, revision: 5})
     assert.equal(seen.length, 3)
   })
 
-  test("unknown prefs reply leaves desktop and desktop events untouched", async () => {
+  test("unknown prefs reply leaves canvas and canvas events untouched", async () => {
     const client = await canvasClient()
     const port = client.open(SHOWN)
     const {api} = client
     const seen = []
-    api.on("desktop", (desktop) => seen.push(desktop))
+    api.on("canvas", (canvas) => seen.push(canvas))
     await eventually(() => seen.length === 1)
-    const before = {...api.desktop}
+    const before = {...api.canvas}
 
-    const document = {widgets: {runs: {on: false}}, desktop: {}}
+    const document = {widgets: {runs: {on: false}}, canvas: {}}
     answerOn(port, "prefs", {call: 999, outcome: "saved", document, revision: 99})
     await tick()
-    assert.deepEqual({...api.desktop}, before)
+    assert.deepEqual({...api.canvas}, before)
     assert.equal(seen.length, 1)
   })
 
@@ -2055,5 +2056,140 @@ describe("a request asks the person, from any frame", () => {
     } finally {
       t.mock.timers.reset()
     }
+  })
+})
+
+// ---- a canvas's thread, its files and its acts on cards ---------------------------
+
+describe("a canvas reads its thread, shows a file and sends acts on cards", () => {
+  const answerOn = (port, verb, args) => port.postMessage(toFrameMessage(verb, CANVAS, args))
+  const sent = (heard, verb) => heard.filter((message) => message.verb === verb)
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  const BOUND = fixture.canvas.handshake.valid.find(({reply}) => reply.canvas.thread?.kind === "workspace").reply.canvas
+  const SHOW = fixture.shell.find(({verb}) => verb === "show").message.args
+  const [SEND, ONE] = fixture.shell.filter(({verb}) => verb === "card").map(({message}) => message.args)
+  const dismissals = (count) =>
+    Array.from({length: count}, (_, i) => ({card: `msg_0190f3a2-7b1c-7d2e-8f3a-${String(i).padStart(12, "0")}`, act: "dismiss"}))
+
+  test("a canvas's open carrying its thread is read as cyfr.thread; one bound to none reads null", async () => {
+    const bound = await canvasClient({block: BOUND})
+    assert.equal(bound.api.thread, null)
+    bound.open(SHOWN)
+    await settled(bound)
+    assert.deepEqual({...bound.api.thread}, BOUND.thread)
+    assert.ok(Object.isFrozen(bound.api.thread))
+
+    const unbound = await canvasClient()
+    unbound.open(SHOWN)
+    await settled(unbound)
+    assert.equal(unbound.api.thread, null)
+  })
+
+  test("show posts the wire's show over the shell's port and answers nothing", async () => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+
+    assert.equal(api.show(SHOW.file), undefined)
+    await eventually(() => sent(heard, "show").length === 1)
+    assert.deepEqual(sent(heard, "show"), [{v: 1, verb: "show", frame: CANVAS, args: SHOW}])
+  })
+
+  test("card posts its acts under its call, and settles with the answer under its call, a refusal's entry among it", async () => {
+    const client = await canvasClient()
+    const port = client.open(SHOWN)
+    const {api, heard} = client
+
+    const refused = api.card(SEND.acts)
+    const accepted = api.card(ONE.acts)
+    const many = dismissals(200)
+    const whole = api.card(many)
+    await eventually(() => sent(heard, "card").length === 3)
+    const [first, second, third] = sent(heard, "card").map(({args}) => args)
+    assert.deepEqual(first, {acts: SEND.acts, call: first.call})
+    assert.deepEqual(second, {acts: ONE.acts, call: first.call + 1})
+    // A list of 200 is sent whole: the send has no count.
+    assert.deepEqual(third, {acts: many, call: first.call + 2})
+
+    answerOn(port, "card", {call: second.call, outcome: "accepted"})
+    answerOn(port, "card", {call: third.call, outcome: "cancelled"})
+    answerOn(port, "card", {call: first.call, outcome: "refused", reason: "not_found", at: 2})
+    assert.deepEqual({...(await accepted)}, {outcome: "accepted"})
+    assert.deepEqual({...(await whole)}, {outcome: "cancelled"})
+    assert.deepEqual({...(await refused)}, {outcome: "refused", reason: "not_found", at: 2})
+  })
+
+  test("a send no answer reaches settles refused uncertain after 30 s, with no entry named", async (t) => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+    await settled(client)
+
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    try {
+      let outcome = null
+      api.card(ONE.acts).then((answer) => (outcome = {...answer}))
+      for (let i = 0; i < 100 && sent(heard, "card").length === 0; i++) await flush()
+      assert.equal(sent(heard, "card").length, 1)
+
+      t.mock.timers.tick(30_000 - 1)
+      await flush()
+      assert.equal(outcome, null)
+      t.mock.timers.tick(1)
+      for (let i = 0; i < 100 && outcome === null; i++) await flush()
+      assert.deepEqual(outcome, {outcome: "refused", reason: "uncertain"})
+    } finally {
+      t.mock.timers.reset()
+    }
+  })
+
+  test("acts outside the wire's three shapes reject invalid_argument and send nothing", async () => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+    // The fixture's refused sends whose acts alone are wrong.
+    const refused = fixture.shell_invalid
+      .filter(({message: {verb, args}}) => verb === "card" && Object.keys(args).sort().join() === "acts,call" && args.call === 10)
+      .map(({why, message}) => [why, message.args.acts])
+    const whys = refused.map(([why]) => why)
+    for (const why of [
+      "a send with no acts",
+      "a send naming a card twice",
+      "a send with an act outside the three",
+      "a change that sets another field",
+      "a change that sets nothing",
+      "an answer without its press"
+    ]) {
+      assert.ok(whys.includes(why), why)
+    }
+
+    for (const [why, acts] of [
+      ...refused,
+      ["no list", undefined],
+      ["one act, not a list", ONE.acts[0]],
+      // An empty slot is sent as null, which no act is.
+      ["a list with an empty slot", Array(1)]
+    ]) {
+      await assert.rejects(api.card(acts), {code: "invalid_argument"}, why)
+    }
+    // The positive control: a verb after them arrives, and no send did.
+    await settled(client)
+    assert.deepEqual(sent(heard, "card"), [])
+  })
+
+  test("a page that is no canvas has none of the three: no thread, show sends nothing, card did not run", async () => {
+    const {api, handshake} = await frameClient()
+    const shell = handshake()
+    const received = []
+    shell.onmessage = (event) => received.push(event.data)
+    await eventually(() => api.frame === FRAME)
+
+    assert.equal(api.thread, null)
+    api.show(SHOW.file)
+    assert.deepEqual({...(await api.card(ONE.acts))}, {outcome: "cancelled"})
+    api.ready()
+    await eventually(() => received.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(received, [{v: 1, verb: "ready", frame: FRAME, args: {}}])
   })
 })
