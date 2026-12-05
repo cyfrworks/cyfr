@@ -564,28 +564,15 @@ defmodule PrismWeb.CanvasLiveTest do
     assert_push_event(view, "frame_state", %{frame: ^column_id, state: "live"})
   end
 
-  test "the shelf carries a dot per thread, named by its title, when there is more than one",
+  test "with more than one thread, the shelf takes the swipe between them and the apps stand above it",
        %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
     layout!(ctx, user, document())
-    work = workspace!(ctx, user, "Moon report")
+    _work = workspace!(ctx, user, "Moon report")
 
     {view, _html} = mount_desktop(conn)
 
-    assert has_element?(
-             view,
-             ~s(#canvas-shelf #canvas-switcher button[data-canvas="daily"][aria-pressed="true"][aria-label="Today"])
-           )
-
-    assert has_element?(
-             view,
-             ~s(#canvas-shelf #canvas-switcher button[data-canvas="#{work.id}"][aria-pressed="false"][aria-label="Moon report"])
-           )
-
-    assert has_element?(
-             view,
-             ~s(#canvas-switcher button[phx-click="switch_canvas"][phx-value-canvas="#{work.id}"])
-           )
+    refute has_element?(view, "#canvas-switcher")
 
     # The edge strip is gone: the shelf takes its swipe. The apps stand
     # above the shelf.

@@ -111,19 +111,8 @@ defmodule PrismWeb.ThreadPaneLive do
   the chat at a card with `{:open_card, id}`: that card of the thread
   shown, of any day on a daily thread, is drawn above the composer.
 
-  What the thread made is told to the host as it is read, for a host that
-  shows it beside the thread's posts (`PrismWeb.WorkspaceLive`): Aqua's
-  posts that hold a picture, a file or a link, `{:results, thread_id,
-  results, window}` when a thread opens and `{:result, thread_id, result}`
-  as each one lands, each `%{id, seq, content, attachments, links}` from
-  the rows the pane reads under its own context; and Aqua's newest answer,
-  its soul's last post in the same shape (nil for none), `{:answer,
-  thread_id, answer}` when a thread opens and as each one lands. The
-  pane reads a thread's newest posts only, `@window` of them, and has no
-  way to earlier ones:
-  `window` is that number when the read filled it, so earlier posts and
-  what they hold may exist and are shown nowhere here, and nil when the
-  pane holds the whole thread.
+  The pane reads a thread's newest posts only, `@window` of them, and has
+  no way to earlier ones, which may exist and are shown nowhere here.
 
   What a turn asks of the browser is its sender's alone: a page the
   assistant points at is offered as a link under the thread
@@ -371,7 +360,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
         # What the thread drew live is what it draws opened again: the
         # newest rows it draws (`drawn_kinds/0`), however many of a turn's
-        # own rows stand between them. Its cards and results are posts
+        # own rows stand between them. Its cards are posts
         # too, read with them.
         rows =
           case Threads.latest_messages(Sanctum.Context.actor(ctx), thread.id, @window,
@@ -385,15 +374,6 @@ defmodule PrismWeb.ThreadPaneLive do
         {rows, choices} = read_choices(rows, ctx)
 
         {shown, requests} = file_replies(rows, ctx)
-
-        tell_host(
-          socket,
-          {:results, thread.id, rows |> Enum.map(&result/1) |> Enum.reject(&is_nil/1),
-           if(length(rows) >= @window, do: @window)}
-        )
-
-        answer = rows |> Enum.filter(&answer?/1) |> Enum.max_by(& &1.seq, fn -> nil end)
-        tell_host(socket, {:answer, thread.id, answer && post(answer)})
 
         # Cards are drawn where they were written, among the posts read,
         # and read apart from them: neither a card nor a change of one
@@ -806,33 +786,6 @@ defmodule PrismWeb.ThreadPaneLive do
   # A row's files: those `files_kept/2` read, else the stored refs.
   defp attachments(row),
     do: Map.get(row, :attachments) || Threads.payload(row)["attachments"] || []
-
-  # What the thread made: a post of Aqua's that holds a picture, a file or
-  # a link, as a host draws it; nil for any other row.
-  defp result(%{author: @agent_author} = row) do
-    post = post(row)
-    if post.attachments != [] or post.links != [], do: post
-  end
-
-  defp result(_row), do: nil
-
-  # A post of Aqua's as a host draws it.
-  defp post(row) do
-    %{
-      id: row.id,
-      seq: row.seq,
-      content: row.content,
-      attachments: attachments(row),
-      links: Threads.payload(row)["links"] || []
-    }
-  end
-
-  # An answer of Aqua's: a post its soul wrote, neither a request to a
-  # crew member nor a reply from one.
-  defp answer?(%{kind: "text", author: @agent_author, sent_by: sent_by} = row),
-    do: Prima.AgentRef.soul?(sent_by) and is_nil(crew(row))
-
-  defp answer?(_row), do: false
 
   # A room's crew threads, or a crew thread's room.
   defp relatives(socket, %{kind: "crew", parent_id: room_id}),
@@ -1465,8 +1418,6 @@ defmodule PrismWeb.ThreadPaneLive do
   # A row a turn writes for itself lands as the thread reads it on open:
   # as its steps, never as a post.
   defp handle_thread_event(socket, :message, row) do
-    if result = result(row), do: tell_host(socket, {:result, row.thread_id, result})
-    if answer?(row), do: tell_host(socket, {:answer, row.thread_id, post(row)})
     {row, socket} = hold_choice(socket, row)
 
     # The cards are read again up to a post that lands before it is drawn,
@@ -3113,8 +3064,7 @@ defmodule PrismWeb.ThreadPaneLive do
   holds, whoever wrote it, a picture in place, which opens large over the
   page, any other file a chip that downloads (`attachment_href`, a
   function of the stored name), a file marked `"removed"` (deleted from
-  Files) a line saying so, and a link a link, never fetched. The
-  workspace layer draws a thread's results with it.
+  Files) a line saying so, and a link a link, never fetched.
   """
   def message_bubble(assigns) do
     # The model's surrounding whitespace would inflate the bubble.

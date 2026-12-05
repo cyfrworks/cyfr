@@ -630,7 +630,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       question = Prompt.question_id(ref)
       pages = signed_in_pages(workspace!(setup.ctx))
 
-      # The workspace's page is opened in both its states.
+      # A workspace thread's address is opened naming a thread and naming none.
       entries = Enum.map(pages, &elem(&1, 0))
       assert "/a/:athanor/workspace/:id" in entries
       assert "/a/:athanor/workspace/:id (missing)" in entries

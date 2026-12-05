@@ -8,15 +8,17 @@
 //
 // The shell's `navigate` (a desktop's `settings` verb) moves the page's
 // LiveView to the Dashboard page named, which opens as the overlay over
-// the desktop, the desktop and its frames untouched. A hook hears the
-// event from any view of the document, so Aqua's panel, nested in the
-// desktop, moves the page the same way to a workspace thread's layer. And the desktop's own
+// the desktop, the desktop and its frames untouched; with `replace` the
+// move takes the current address's place in the history, as the shell's
+// own move to the address of the thread it shows does. The desktop's own
 // address with `?publisher=&tincture_name=` (the palette's and Aqua's focus
 // on a tincture, PrismWeb.DesktopLive) is handed to the shell as
 // `focus_named`, once: the shell's answer names the desktop's plain address,
 // which replaces the named one, and with `?shell=threads&ref=<id>` (the
-// palette's threads, the ref optional) as the shell's key `shell_key`,
-// each read when the hook mounts and after each move of the page.
+// palette's threads, the ref optional) as the shell's key `shell_key`. A
+// workspace thread's address, `/a/<athanor>/workspace/<id>`, is a desktop
+// address too, handed to the shell as `switch_canvas` naming that thread.
+// Each is read when the hook mounts and after each move of the page.
 //
 // The shell's `download` (a thread's canvas showing a file that is no
 // picture) fetches the file's address as a download, the page staying
@@ -50,8 +52,10 @@ export function desktopKey(event) {
   return target.closest(OVER) === null
 }
 
-// The desktop's own addresses: `/`, `/a` and `/a/<athanor>`.
+// The desktop's own addresses: `/`, `/a` and `/a/<athanor>`, and a
+// workspace thread's, `/a/<athanor>/workspace/<id>`, which names the thread.
 const DESKTOP = /^\/(?:a(?:\/[^/]+)?)?\/?$/
+const THREAD = /^\/a\/[^/]+\/workspace\/([^/]+)\/?$/
 
 // A desktop address of this origin as a URL, or null.
 function desktopUrl(href, origin) {
@@ -83,6 +87,23 @@ function shellAsk(href, origin) {
   return ref ? {key, ref} : {key}
 }
 
+// The workspace thread an address of this origin names, or null.
+export function threadOf(href, origin) {
+  let url
+  try {
+    url = new URL(href, origin)
+  } catch {
+    return null
+  }
+  const named = url.origin === origin && THREAD.exec(url.pathname)
+  if (!named) return null
+  try {
+    return decodeURIComponent(named[1])
+  } catch {
+    return null
+  }
+}
+
 // The tincture a desktop address asks the picker to show, or null.
 export function focusOf(href, origin) {
   const url = desktopUrl(href, origin)
@@ -94,8 +115,9 @@ export function focusOf(href, origin) {
 
 const ShellPage = {
   mounted() {
-    this.handleEvent("navigate", ({to}) => {
-      if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) this.js().navigate(to)
+    this.handleEvent("navigate", ({to, replace}) => {
+      if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//"))
+        this.js().navigate(to, {replace: replace === true})
     })
 
     this.handleEvent("download", ({url}) => {
@@ -119,6 +141,8 @@ const ShellPage = {
         })
       const ask = shellAsk(href, window.location.origin)
       if (ask) this.pushEvent("shell_key", ask)
+      const thread = threadOf(href, window.location.origin)
+      if (thread) this.pushEvent("switch_canvas", {canvas: thread})
     }
 
     const shown = (href) => {
@@ -128,7 +152,7 @@ const ShellPage = {
       } catch {
         return
       }
-      const desktop = DESKTOP.test(url.pathname)
+      const desktop = DESKTOP.test(url.pathname) || THREAD.test(url.pathname)
       if (desktop !== this._desktop) {
         this._desktop = desktop
         this.pushEvent("page_shown", {desktop})

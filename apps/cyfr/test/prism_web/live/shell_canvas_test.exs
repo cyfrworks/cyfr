@@ -807,7 +807,7 @@ defmodule PrismWeb.ShellCanvasTest do
              ]
     end
 
-    test "the daily thread alone, its canvas nobody installed and nothing placed, opens and mints nothing: the picker is drawn, with no switcher",
+    test "the daily thread alone, its canvas nobody installed and nothing placed, opens and mints nothing: the picker is drawn",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       tincture!(ctx, "app-dash")
@@ -817,7 +817,6 @@ defmodule PrismWeb.ShellCanvasTest do
       assert opened(view) == []
       assert Frames.visible_canvas(frames(view)) == "daily"
       assert render(view) =~ ~s(id="shell-picker")
-      refute render(view) =~ ~s(id="canvas-switcher")
       assert rows() == []
     end
 
@@ -934,14 +933,14 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
       # The full frame and its capsule, the shell's own Devices control, the
-      # switcher, the system layer and the shelf's right end, the gear, the
-      # chat and the assistant's panel, stay reachable. The top bar is the
+      # system layer and the shelf's right end, the gear, the chat and the
+      # assistant's panel, stay reachable. The top bar is the
       # page's, outside the desktop.
       refute has_element?(view, ~s([data-canvas-place="full"][inert]))
       refute has_element?(view, ~s([inert] button[phx-click="close_active_tincture"]))
 
       for reachable <-
-            ~w(#shell-devices #canvas-switcher #system-layer-desktop #shelf-end #shelf-gear #chat-overlay #aqua-panel) do
+            ~w(#shell-devices #system-layer-desktop #shelf-end #shelf-gear #chat-overlay #aqua-panel) do
         assert has_element?(view, reachable), reachable
         refute has_element?(view, "[inert] #{reachable}"), reachable
         refute has_element?(view, "#{reachable}[inert]"), reachable
@@ -1510,17 +1509,13 @@ defmodule PrismWeb.ShellCanvasTest do
       column = Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
       assert %{state: :live, visible: true} = column
 
-      html = render(view)
-      assert html =~ ~s(id="canvas-switcher")
-      assert html =~ ~s(data-canvas="daily")
-      assert html =~ ~s(data-canvas="#{work}")
-      assert html =~ ~s(id="canvas-shelf")
+      assert render(view) =~ ~s(id="canvas-shelf")
 
       # The chord at the daily thread, the first: no wrap.
       render_hook(view, "switch_canvas", %{"direction" => "previous"})
       assert Frames.visible_canvas(frames(view)) == "daily"
 
-      view |> element(~s(#canvas-switcher button[data-canvas="#{work}"])) |> render_click()
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
 
       assert Frames.visible_canvas(frames(view)) == work
       assert %{state: :live, visible: true} = shown = canvas(view, work)

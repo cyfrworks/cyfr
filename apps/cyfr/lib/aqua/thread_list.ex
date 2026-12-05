@@ -90,9 +90,9 @@ defmodule Aqua.ThreadList do
   a workspace thread carries, matched whole by the store over every
   thread of theirs before the window, archived ones among them, ASCII
   letters folded to lower case (`:tag`); nil asks for none. `kind: :workspace`
-  and `archived: false` ask for those threads as such, before the
-  window: the unarchived workspace threads are the latest of their own,
-  whatever other threads are newer.
+  and `archived: false` ask for those threads as such, every one of them,
+  in no window: the list of Aqua's panel, which a press on any of them
+  shows on screen.
   """
   @spec threads(Context.t(), keyword()) :: {:ok, [entry()]} | {:error, term()}
   def threads(%Context{} = ctx, opts) when is_list(opts) do
@@ -206,7 +206,7 @@ defmodule Aqua.ThreadList do
     kinds = if kind == :workspace, do: ["workspace"], else: @listed
     tag = Keyword.get(opts, :tag)
     windows = if Keyword.get(opts, :archived) == false, do: [false], else: [false, true]
-    query = [kind: kinds, title: title, tag: tag]
+    query = [kind: kinds, title: title, tag: tag] ++ whole(kind, windows)
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
@@ -231,6 +231,11 @@ defmodule Aqua.ThreadList do
       end
     end)
   end
+
+  # The unarchived workspace threads are read whole; every other read is
+  # the store's window.
+  defp whole(:workspace, [false]), do: [limit: :none]
+  defp whole(_kind, _windows), do: []
 
   # A shared thread carries no tags, so a search by one reads none.
   defp shared(_instance, _user_id, :workspace, _tag), do: {:ok, []}

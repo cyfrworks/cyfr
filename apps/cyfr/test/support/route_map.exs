@@ -500,9 +500,9 @@
           verb: "GET",
           path: "/a/:athanor/workspace/:id",
           plug: "Phoenix.LiveView.Plug",
-          plug_opts: ":show",
+          plug_opts: ":thread",
           auth: "browser_authenticated",
-          live_view: "PrismWeb.WorkspaceLive",
+          live_view: "PrismWeb.DesktopLive",
           pipe_through: ["browser"]
         },
         %{

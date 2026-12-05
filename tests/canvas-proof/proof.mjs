@@ -677,10 +677,6 @@ async function heldFrames(page) {
   return held;
 }
 
-// The subjects of the threads the shell lists.
-const listedSubjects = (page) =>
-  page.$$eval("#canvas-switcher button[data-canvas]", (els) => els.map((e) => e.getAttribute("data-canvas"))).catch(() => []);
-
 // The shown canvas frame (shownCanvasFrame) with the thread it draws, its
 // `subject` and the proof's `name` for it; null while no canvas frame is
 // shown or its page has not taken its open.
@@ -970,8 +966,7 @@ async function makeThread(name, canvas, postures = null) {
 }
 
 // The person archives thread `name` (`thread.archive`), and the shell on
-// `page` lets it go: no frame it holds draws the thread and its list of
-// threads no longer names it.
+// `page` lets it go: no frame it holds draws the thread.
 async function archiveThread(page, name) {
   const subject = threads.get(name);
   const answer = await ask({ op: "archive", thread: subject });
@@ -981,9 +976,8 @@ async function archiveThread(page, name) {
   let left = null;
   await lib.waitFor(async () => {
     const frames = (await heldFrames(page)).filter((f) => f.subject === subject).map((f) => f.id);
-    const listed = (await listedSubjects(page)).includes(subject);
-    left = { frames, listed };
-    return frames.length === 0 && !listed ? true : null;
+    left = { frames };
+    return frames.length === 0 ? true : null;
   }, { timeoutMs: 15_000, what: `archived thread ${name} let go by the shell` }).catch(() => {
     throw new Error(`archived thread ${name} stayed in the shell: ${JSON.stringify(left)}`);
   });

@@ -433,25 +433,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   defp standing(frame),
     do: Map.take(frame, [:id, :credential_id, :reference, :state, :visible, :placement])
 
-  # The switcher's dots in order, each thread's subject and the title it
-  # is labelled by.
-  defp dots(view) do
-    view
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#canvas-switcher button[data-canvas]")
-    |> Enum.map(fn dot ->
-      {hd(LazyHTML.attribute(dot, "data-canvas")), hd(LazyHTML.attribute(dot, "aria-label"))}
-    end)
-  end
-
-  defp pressed(view) do
-    view
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query(~s(#canvas-switcher button[aria-pressed="true"]))
-    |> LazyHTML.attribute("data-canvas")
-  end
+  # The threads the shell holds, in its order, each by subject and title.
+  defp titled(view), do: Enum.map(assigns(view).arrangement, &{&1.id, &1.title})
 
   # The canvas shown reports `ready`, as its page does once it loads, so
   # no ready deadline falls it back while the test runs.
@@ -495,6 +478,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   # shell's own context.
   defp binding(view, %{credential_id: id}),
     do: TinctureAuth.frame_binding(assigns(view).context, id)
+
+  defp frame_credentials, do: Arca.Repo.all(Arca.Schemas.FrameCredential)
 
   defp credential(%{id: frame_id}),
     do: Arca.Repo.one(from(f in Arca.Schemas.FrameCredential, where: f.frame_id == ^frame_id))
@@ -571,13 +556,11 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert length(expected) == 202
       assert subjects(view) == expected
-      assert Enum.map(dots(view), &elem(&1, 0)) == expected
       assert shown(view) == "daily"
 
       for _thread <- listed, do: render_hook(view, "switch_canvas", %{"direction" => "next"})
 
       assert shown(view) == oldest.id
-      assert pressed(view) == [oldest.id]
 
       # Nothing wraps, at either end.
       render_hook(view, "switch_canvas", %{"direction" => "next"})
@@ -588,7 +571,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       show!(view, oldest.id)
       assert shown(view) == oldest.id
-      assert pressed(view) == [oldest.id]
     end
 
     test "a named thread that is archived, another athanor's or no thread is not shown, and one archived since the list was read leaves it",
@@ -623,7 +605,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert shown(view) == open.id
       refute later.id in subjects(view)
-      refute later.id in Enum.map(dots(view), &elem(&1, 0))
     end
 
     test "a thread a swipe reaches is looked up as a named one is: one archived since the list was read is not shown and has no frame",
@@ -972,6 +953,79 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
   end
 
+  describe "a workspace thread's address" do
+    test "is its canvas: the page mounts with nothing over the canvas, and the thread the page's hook hands the shell from it is shown, bound to that thread; one of no thread of the person's is not",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      for id <- [moon.id, theirs.id] do
+        {:ok, page, html} = live(conn, PrismWeb.DesktopLive.thread_path(route, id))
+        assert page.module == PrismWeb.DesktopLive
+        refute html =~ ~s(id="settings-overlay")
+      end
+
+      view = shell!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+      ready!(view)
+
+      assert shown(view) == moon.id
+
+      assert %{state: :live, visible: true, reference: %{name: "board"}} =
+               frame = canvas(view, moon.id)
+
+      assert %{"kind" => "workspace", "id" => id} = handshake!(view, frame)
+      assert id == moon.id
+
+      render_hook(view, "switch_canvas", %{"canvas" => theirs.id})
+      assert shown(view) == moon.id
+      refute theirs.id in subjects(view)
+    end
+  end
+
+  describe "Aqua's browser view" do
+    test "opens in a window on a workspace thread's canvas alone, keeps the place the person moves it to, and mints no frame credential",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      window = ~s([data-canvas-frame="browser"][data-canvas-place="window"])
+
+      view = shell!(conn)
+      refute has_element?(view, window)
+      refute find_live_child(view, "shell-browser-" <> moon.id)
+
+      show!(view, moon.id)
+      assert has_element?(view, window)
+      assert find_live_child(view, "shell-browser-" <> moon.id)
+
+      # Each credential minted is a frame's the shell holds: the browser
+      # view is no frame.
+      held = for frame <- Frames.list(frames(view)), do: frame.id
+      refute Enum.any?(Frames.list(frames(view)), &match?({:app, _, "browser"}, &1.key))
+
+      assert Enum.sort(for row <- frame_credentials(), do: row.frame_id) ==
+               Enum.sort(held)
+
+      moved = %{"x" => 700, "y" => 800, "w" => 3000, "h" => 4000}
+      render_hook(view, "frame_move", %{"frame" => "browser", "geometry" => moved})
+      send(view.pid, :write_layout)
+      assert has_element?(view, ~s(#{window}[data-canvas-geometry="700 800 3000 4000"]))
+
+      # The daily thread's canvas carries none.
+      show!(view, "daily")
+      refute has_element?(view, window)
+      refute find_live_child(view, "shell-browser-" <> moon.id)
+
+      again = shell!(conn)
+      show!(again, moon.id)
+      assert has_element?(again, ~s(#{window}[data-canvas-geometry="700 800 3000 4000"]))
+    end
+  end
+
   describe "a thread's files" do
     test "show from a thread's canvas opens a picture of that thread's card in the large view, and is refused for a file of another thread",
          %{conn: conn, ctx: ctx, person: person, actor: actor} do
@@ -1057,17 +1111,19 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert has_element?(view, "#shell-picker")
       assert %{state: :live, visible: true} = app(view, bare.id, "notes")
 
-      # Its chat opens: Aqua's panel, asked for the thread, takes the page
-      # to the thread's own.
+      # Its chat opens: Aqua's panel, asked for the thread, shows the
+      # thread here, and the page's address names it.
+      show!(view, "daily")
       panel = find_live_child(view, "aqua-panel")
       render(panel)
       _ = render(view)
       render_hook(view, "shell_key", %{"key" => "threads", "ref" => bare.id})
 
       to =
-        PrismWeb.WorkspaceLive.address(Sanctum.Tenancy.Athanors.route_slug(athanor), bare.id)
+        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), bare.id)
 
-      assert_push_event(panel, "navigate", %{to: ^to}, 2_000)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true}, 2_000)
+      assert shown(view) == bare.id
     end
 
     test "a canvas of another publisher, installed and granted, named for a workspace thread, shows the shipped canvas as the fallback on that thread alone",
@@ -1162,7 +1218,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
     view = shell!(conn)
 
-    assert dots(view) == [{"daily", "Today"}, {id, "A's work"}]
+    assert titled(view) == [{"daily", "Today"}, {id, "A's work"}]
 
     show!(view, id)
 
