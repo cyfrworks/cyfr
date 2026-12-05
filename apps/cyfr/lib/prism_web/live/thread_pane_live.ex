@@ -3638,7 +3638,9 @@ defmodule PrismWeb.ThreadPaneLive do
   defp shown_content(row, _members, _ctx), do: shown_content(row)
 
   defp stopped_by(_members, user_id, %{user_id: user_id}), do: "You stopped this turn."
-  defp stopped_by(members, user_id, ctx), do: "#{label_for(members, user_id, ctx)} stopped this turn."
+
+  defp stopped_by(members, user_id, ctx),
+    do: "#{label_for(members, user_id, ctx)} stopped this turn."
 
   defp shown_content(%{kind: "text", sent_by: "person"} = row) do
     case Threads.payload(row) do
