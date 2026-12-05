@@ -2825,7 +2825,7 @@ defmodule Opus.BrainTest do
       deadline = Wire.version_wait_ms() + Wire.update_wait_ms() + Wire.version_wait_ms()
 
       assert_receive {:trace, ^holder, :call, {:erlang, :send_after, [ms, ^holder, due | _]}}
-                     when ms in (deadline - 5_000)..deadline,
+                     when ms >= deadline - 5_000 and ms <= deadline,
                      1_000
 
       send(holder, due)
