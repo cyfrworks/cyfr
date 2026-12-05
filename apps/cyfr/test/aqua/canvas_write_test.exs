@@ -34,7 +34,7 @@ defmodule Aqua.CanvasWriteTest do
     "style.css" => "body { margin: 0 }"
   }
   @data ["cards.changes", "runs.changes", "schedules.changes"]
-  @acts ["answer", "dismiss"]
+  @acts ["answer.words", "dismiss"]
   @feeds ["btc"]
   @params %{
     "type" => "object",

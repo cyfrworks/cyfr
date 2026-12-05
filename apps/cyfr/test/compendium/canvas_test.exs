@@ -1336,7 +1336,7 @@ defmodule Compendium.CanvasTest do
                ~w(actions at binding feed label result revision)
 
       assert Enum.sort(Map.keys(card_fields)) ==
-               ~w(after answer asked_at asks at at_work card card_key card_kind choices closed_at closed_more delivered_at done ended_at files_more id inside jobs_more kind made_at mark media_type member name of open_more order params post press question revision size stands status stored_name text threads_more title waits)
+               ~w(after answer asked_at asks at at_work card card_key card_kind choices closed_at closed_more delivered_at done ended_at files_more id inside jobs_more kind made_at mark media_type member name of open_more order params post question revision size stands status stored_name text threads_more title waits)
 
       assert Enum.sort(Map.keys(attention_fields)) ==
                ~w(at destination id kind label outcome revision since)
