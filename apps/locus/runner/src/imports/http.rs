@@ -65,6 +65,7 @@
 //! What an answer means for its attempt is recorded when it arrives,
 //! whether or not its guest reads it (`Watcher`): its `http.request`
 //! event when its head arrives (or with `error` when it ends with none),
+//! sent from the watcher's own task in no order among the run's requests,
 //! and the relay's refusal reported to CYFR; an attached answer lost or
 //! uncertain leaves the relay in doubt, so its runner is not reused.
 //!
@@ -1192,7 +1193,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
         };
         let ending = Ending::new();
         let reading = BodyRead(ending.clone());
-        let watcher = Watcher::start(
+        Watcher::start(
             &run,
             &sent,
             EventFields::of(&run, &asked, started),
@@ -1206,14 +1207,6 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
             // is answered alone.
             Err(error) => return Ok(Err(error)),
         };
-        // The request's event is queued before its guest sees the head, so
-        // a run's events keep the order its requests were answered in and
-        // each is stamped at its head's arrival. While `reading` is held
-        // this settling records no report: it queues the event alone, and
-        // waits only while the control channel's queue is full, as a
-        // storage call's event does; past the events' budget, or with the
-        // channel closed, it returns at once.
-        watcher.settle(&run.host).await;
         if let Some(pin) = &sent.pin {
             redirected(&run.hops, &asked, pin, status, &headers.0);
         }
@@ -1522,8 +1515,7 @@ pub struct Watcher {
 
 impl Watcher {
     /// Watch `sent`'s answer for its attempt, `run`, from now until its
-    /// end, beside its guest's reads; the watcher, for the fetch to settle
-    /// when its head arrives.
+    /// end, beside its guest's reads.
     fn start(
         run: &Run,
         sent: &Sent,
@@ -1531,7 +1523,7 @@ impl Watcher {
         host: &str,
         ticket: Ticket,
         ending: Arc<Ending>,
-    ) -> Arc<Watcher> {
+    ) {
         let watcher = Arc::new(Watcher {
             settling: tokio::sync::Mutex::new(()),
             evented: AtomicBool::new(false),
@@ -1547,9 +1539,7 @@ impl Watcher {
         let attempt = Arc::downgrade(&run.host);
         let mut changed = sent.fetch.watch();
         let mut reading = watcher.ending.changed.subscribe();
-        let watching = watcher.clone();
         tokio::spawn(async move {
-            let watcher = watching;
             loop {
                 let Some(host) = Weak::upgrade(&attempt) else {
                     return;
@@ -1564,7 +1554,6 @@ impl Watcher {
                 }
             }
         });
-        watcher
     }
 
     /// Record what has arrived and is not yet recorded, once; whether the
