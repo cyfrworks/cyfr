@@ -344,21 +344,25 @@ defmodule Arca.SchemaVocabularyTest do
         )
       end
 
-      refused!(
-        "threads",
-        thread(ctx, %{
-          kind: "workspace",
-          day: nil,
-          workspace_state: "done",
-          workspace_outcome: "failed"
-        }),
-        "threads_workspace_outcome_known"
-      )
+      # Nor is `needs_you` an outcome: a thread waits on its person only
+      # through a card, which its state reads.
+      for outcome <- ["failed", "needs_you"] do
+        refused!(
+          "threads",
+          thread(ctx, %{
+            kind: "workspace",
+            day: nil,
+            workspace_state: "done",
+            workspace_outcome: outcome
+          }),
+          "threads_workspace_outcome_known"
+        )
+      end
 
       for {state, outcome} <- [
             {"stopped", "stopped"},
             {"error", "error"},
-            {"needs_you", "needs_you"}
+            {"needs_you", "done"}
           ] do
         row =
           thread(ctx, %{

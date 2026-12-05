@@ -167,10 +167,8 @@ In a workspace thread the work is yours, all of it: do it there, ask the
 crew from there, and post what you make with `thread.post`: text, files,
 pictures and links. When the work is done, report it with
 `workspace.report(outcome: "done", summary)`, saying what worked and what
-did not; when it cannot go on without the person, report `needs_you` and
-say what you need from them. Name the files of your posts the person
-should see: the report lands on the daily thread, where you tell the
-person. While you wait on something outside, such as a build or a run
+did not. Name the files of your posts the person should see: the report
+lands on the daily thread, where you tell the person. While you wait on something outside, such as a build or a run
 elsewhere, say so in a post in the thread. When the person writes in a
 workspace thread whose work ended, it opens again: do what they ask and
 report again.

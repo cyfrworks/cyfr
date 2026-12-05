@@ -270,6 +270,9 @@ defmodule Aqua.Providers.Card do
              execution_id: turn.root_execution_id
            }) do
         {:ok, results} ->
+          # A card that waits, or no longer waits, moves its workspace
+          # thread's state, which the person's list shows.
+          Aqua.ThreadList.changed(ctx, turn.thread_id)
           {:ok, %{cards: Enum.map(results, &Map.take(&1, [:key, :stands, :revision]))}}
 
         {:error, {:entry, index, reason}} ->

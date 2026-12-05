@@ -1378,8 +1378,7 @@ defmodule Aqua.Crew do
 
   # What a report says: the summary the soul wrote in the workspace
   # thread; the server's `error` report says Aqua could not run there, and
-  # why; a report with no summary says the thread is done or needs the
-  # person.
+  # why; a report with no summary says the thread is done.
   defp report_text(%{"outcome" => "error", "title" => title} = snapshot) do
     case String.trim(snapshot["summary"] || "") do
       "" -> "Aqua could not run the workspace thread \"#{title}\"."
@@ -1389,17 +1388,14 @@ defmodule Aqua.Crew do
 
   defp report_text(%{"summary" => summary} = snapshot) when is_binary(summary) do
     case String.trim(summary) do
-      "" -> moved(snapshot)
+      "" -> done(snapshot)
       text -> text
     end
   end
 
-  defp report_text(snapshot), do: moved(snapshot)
+  defp report_text(snapshot), do: done(snapshot)
 
-  defp moved(%{"outcome" => "needs_you", "title" => title}),
-    do: "The workspace thread \"#{title}\" needs you."
-
-  defp moved(%{"title" => title}), do: "The workspace thread \"#{title}\" is done."
+  defp done(%{"title" => title}), do: "The workspace thread \"#{title}\" is done."
 
   # What a report row names beside its text: the workspace thread and its
   # title, the outcome, the turn it came from, whose read threads a turn

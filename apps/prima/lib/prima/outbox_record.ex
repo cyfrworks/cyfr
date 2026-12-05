@@ -54,7 +54,7 @@ defmodule Prima.OutboxRecord do
   whose turn the delivery starts), `person_id` and `origin`.
 
   `workspace_report` is a report of a workspace thread's work: Aqua's
-  `done` or `needs_you`, or the server's `error` (`workspace_report/1`):
+  `done`, or the server's `error` (`workspace_report/1`):
   its source is the workspace thread, its revision the move's instant,
   and its snapshot holds `workspace_id`, `title`, `turn_id` (the turn that
   reported, or the turn whose end the host reported; none for an
@@ -97,9 +97,8 @@ defmodule Prima.OutboxRecord do
   # to the one bound every message passes (`Aqua.Runner.Admission`).
   @max_reply_bytes 32 * 1024
   @reply_outcomes ~w(done failed cancelled uncertain)
-  # Aqua reports `done` or `needs_you`; `error` is the server's, when Aqua
-  # could not run.
-  @report_outcomes ~w(done needs_you error)
+  # Aqua reports `done`; `error` is the server's, when Aqua could not run.
+  @report_outcomes ~w(done error)
   # The files one report carries, as a message carries at most.
   @max_report_files 10
   @origins Prima.Origin.values()

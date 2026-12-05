@@ -1249,8 +1249,7 @@ defmodule Aqua.Loop.RequestTest do
                ~s|[Report from the workspace thread "Moon report" (thr_work): done]\nThe report is written.|
     end
 
-    test "a report names its outcome as the reader is told it: done, needing the person, " <>
-           "or Aqua's error" do
+    test "a report names its outcome as the reader is told it: done, or Aqua's error" do
       report = fn seq, payload ->
         %{
           row(seq, "report", @agent, "Summary #{seq}.", Map.put(payload, "title", "Moon report"))
@@ -1261,16 +1260,14 @@ defmodule Aqua.Loop.RequestTest do
 
       rows = [
         report.(1, %{"outcome" => "done"}),
-        report.(2, %{"outcome" => "needs_you"}),
-        report.(3, %{"outcome" => "error"})
+        report.(2, %{"outcome" => "error"})
       ]
 
       [%{"role" => "user", "content" => content}] = Request.messages(rows, reading(me: "aqua"))
 
       assert Enum.map(content, & &1["text"]) == [
                ~s|[Report from the workspace thread "Moon report" (thr_work): done]\nSummary 1.|,
-               ~s|[Report from the workspace thread "Moon report" (thr_work): needs the person]\nSummary 2.|,
-               ~s|[Report from the workspace thread "Moon report" (thr_work): error, Aqua could not run it]\nSummary 3.|
+               ~s|[Report from the workspace thread "Moon report" (thr_work): error, Aqua could not run it]\nSummary 2.|
              ]
     end
 

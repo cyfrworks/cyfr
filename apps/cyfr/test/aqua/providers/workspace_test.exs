@@ -672,7 +672,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
 
       assert {:error, {:workspace_state, "done"}} =
-               Tape.report_workspace(ctx, turn, "needs_you", %{summary: "again"})
+               Tape.report_workspace(ctx, turn, "done", %{summary: "again"})
 
       assert [%{snapshot: %{"outcome" => "done", "summary" => "Done."}}] =
                records(ctx, "workspace_report")
@@ -694,14 +694,18 @@ defmodule Aqua.Providers.WorkspaceTest do
                records(ctx, "workspace_report")
     end
 
-    test "Aqua reports its work needs the person: once its turn ends the thread needs them, " <>
-           "until the person writes there",
+    test "Aqua asks the person with a card: once its turn ends the thread needs them, " <>
+           "until the person acts on the card",
          %{ctx: ctx, daily: daily} do
       script!([
+        call("c1", "card", %{
+          "action" => "put",
+          "cards" => [%{"title" => "Which account should the report go to?", "asks" => "words"}]
+        }),
         call("r1", "workspace", %{
           "action" => "report",
-          "outcome" => "needs_you",
-          "summary" => "Which account should the report go to?"
+          "outcome" => "done",
+          "summary" => "Asked which account the report goes to."
         }),
         reply("Asked.")
       ])
@@ -712,33 +716,42 @@ defmodule Aqua.Providers.WorkspaceTest do
       await_status(ctx, turn_id, "completed")
       assert thread(ctx, workspace.id).workspace_state == "needs_you"
 
-      assert [%{snapshot: %{"outcome" => "needs_you", "turn_id" => ^turn_id} = snapshot}] =
+      assert [%{snapshot: %{"outcome" => "done", "turn_id" => ^turn_id}}] =
                records(ctx, "workspace_report")
 
-      assert snapshot["summary"] == "Which account should the report go to?"
-
-      # Only new work clears it: the person's post.
+      # A post of the person's is new work, and the card still waits.
       post!(ctx, workspace, "the work account")
+      assert thread(ctx, workspace.id).workspace_state == "needs_you"
+
+      [card] = for %{kind: "card", card_id: nil} = row <- rows(ctx, workspace.id), do: row
+
+      {:ok, _} =
+        TurnStorage.accept_message(actor(ctx), workspace.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "not now", client_id: "d-1"},
+          card: %{"card" => card.id, "act" => "dismiss"}
+        })
+
       assert thread(ctx, workspace.id).workspace_state == "open"
     end
 
-    test "workspace.report takes done or needs_you; failed is refused, and nothing is written",
+    test "workspace.report takes done; failed and needs_you are refused, and nothing is written",
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
       turn = work!(ctx, workspace)
 
-      assert {:error,
-              {:invalid_argument, "workspace.report takes an 'outcome' of done or needs_you"}} =
-               Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), %{
-                 "action" => "report",
-                 "outcome" => "failed",
-                 "summary" => "It broke.",
-                 "thread_id" => workspace.id,
-                 "root_execution_id" => "exe_root"
-               })
+      for outcome <- ["failed", "needs_you"] do
+        assert {:error, {:invalid_argument, "workspace.report takes an 'outcome' of done"}} =
+                 Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), %{
+                   "action" => "report",
+                   "outcome" => outcome,
+                   "summary" => "Which account?",
+                   "thread_id" => workspace.id,
+                   "root_execution_id" => "exe_root"
+                 })
 
-      assert {:error, :illegal_transition} =
-               Tape.report_workspace(ctx, turn, "failed", %{summary: "It broke."})
+        assert {:error, :illegal_transition} =
+                 Tape.report_workspace(ctx, turn, outcome, %{summary: "Which account?"})
+      end
 
       assert records(ctx, "workspace_report") == []
       assert thread(ctx, workspace.id).workspace_state == "open"
@@ -779,7 +792,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert length(records(ctx, "workspace_report")) == length(reported) + 1
     end
 
-    test "a finished one, or one that needs the person, opens again when the person writes in it, or when an ask is sent there, and reports nothing",
+    test "a finished one opens again when the person writes in it, or when an ask is sent there, and reports nothing",
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
       first = work!(ctx, workspace)
@@ -791,9 +804,9 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert thread(ctx, workspace.id).workspace_state == "open"
 
       {:ok, _} =
-        Tape.report_workspace(ctx, turn!(ctx, workspace.id), "needs_you", %{summary: "Which?"})
+        Tape.report_workspace(ctx, turn!(ctx, workspace.id), "done", %{summary: "Done again."})
 
-      assert thread(ctx, workspace.id).workspace_state == "needs_you"
+      assert thread(ctx, workspace.id).workspace_state == "done"
 
       assert {:ok, %{workspace: id, state: "open"}} =
                open(ctx, daily, %{
@@ -1719,7 +1732,13 @@ defmodule Aqua.Providers.WorkspaceTest do
       end
 
       asks = result.(waiting)
-      {:ok, _} = Tape.report_workspace(ctx, asks, "needs_you", %{summary: "Which account?"})
+
+      {:ok, [_]} =
+        Arca.Cards.put(actor(ctx), asks.id, %{
+          fence: asks.fence,
+          cards: [%{"title" => "Which account?", "asks" => "words"}]
+        })
+
       stop!(ctx, asks)
 
       _stopping = result.(stopped)

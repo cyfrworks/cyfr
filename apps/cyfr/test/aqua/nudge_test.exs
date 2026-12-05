@@ -311,10 +311,14 @@ defmodule Aqua.NudgeTest do
          "which Aqua answers in a turn of its own, and the post moves no wait",
        %{ctx: ctx, daily: daily} do
     script!([
+      call("c1", "card", %{
+        "action" => "put",
+        "cards" => [%{"title" => "Which account should the report go to?", "asks" => "words"}]
+      }),
       call("r1", "workspace", %{
         "action" => "report",
-        "outcome" => "needs_you",
-        "summary" => "Which account should the report go to?"
+        "outcome" => "done",
+        "summary" => "Asked which account the report goes to."
       }),
       reply("Asked."),
       reply("The moon report needs you."),
@@ -764,9 +768,11 @@ defmodule Aqua.NudgeTest do
   end
 
   # A workspace thread of the athanor's reading `state` since `since`, its
-  # wait begun past the quiet period unless named.
+  # wait begun past the quiet period unless named: `error` as its work last
+  # ended, or `needs_you` as a card of it that waits reads, its work done.
   defp waiting!(ctx, title, state \\ "error", since \\ past()) do
     id = Prima.UUID7.generate_id("thread")
+    outcome = if state == "needs_you", do: "done", else: state
 
     Arca.Repo.insert!(%Thread{
       id: id,
@@ -775,7 +781,7 @@ defmodule Aqua.NudgeTest do
       kind: "workspace",
       title: title,
       workspace_state: state,
-      workspace_outcome: state,
+      workspace_outcome: outcome,
       waits_since: since
     })
 

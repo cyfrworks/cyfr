@@ -308,7 +308,7 @@ defmodule Aqua.Providers.Thread do
             ),
             Arg.new("message", :string,
               description:
-                "send: the text to say (at most 32 KiB of text); a send that is no press says a line or carries files",
+                "send: the text to say (at most 32 KiB of text); a send says a line or carries files",
               max: 32768
             ),
             Arg.new(
@@ -335,16 +335,6 @@ defmodule Aqua.Providers.Thread do
                 "send: a pre-minted message id (mint one, attach the files under it, then send)"
             ),
             Arg.new("model", :string, description: "send: a model override for this turn"),
-            Arg.new(
-              "choice",
-              {:record,
-               [
-                 Arg.new("row", :string, required: true),
-                 Arg.new("index", :integer, required: true, min: 0)
-               ]},
-              description:
-                "send: a press of a choice on Aqua's question (row, index): the message row the question is in and the choice's place, from 0. A press names nothing else but a client_id: it lands where the question is, a daily thread's question in today's daily thread, and says the choice's label, read on the server, to Aqua"
-            ),
             Arg.new(
               "room",
               {:record,
@@ -757,23 +747,9 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
-  # A send that is no press and says nothing, refused before a thread is
+  # A send that says nothing, refused before a thread is
   # chosen, and by admission (`:empty`) for a line that trims to nothing.
-  @says_nothing "A send that is no press says a line or carries files."
-
-  # A press of Aqua's question names its choice and a client id, and
-  # nothing else: no argument the card did not show, and no destination.
-  # It is checked before anything is written, today's thread included, and
-  # it lands where its card is (`press_lands/2`).
-  defp dispatch(ctx, %{"action" => "send", "choice" => %{} = choice} = args) do
-    with :ok <- press_only(args),
-         {:ok, id} <- press_lands(ctx, choice, args["client_id"]) do
-      act("send", ctx, id, args)
-    else
-      {:error, {:invalid_argument, _} = refused} -> {:error, refused}
-      {:error, reason} -> {:error, refusal(reason, nil)}
-    end
-  end
+  @says_nothing "A send says a line or carries files."
 
   # A send that names no thread, or names a daily thread of today or
   # another day, joins the daily thread its client id was accepted in, or
@@ -811,34 +787,11 @@ defmodule Aqua.Providers.Thread do
   defp dispatch(_ctx, _args),
     do: {:error, {:invalid_argument, "thread requires an 'action' and a 'thread'"}}
 
-  # What a press may name: its choice and the sender's client id. An
-  # argument supplied counts, however empty.
-  @press ~w(action choice client_id)
-
-  defp press_only(args) do
-    if args |> Map.reject(fn {_, v} -> is_nil(v) end) |> Map.keys() |> Enum.all?(&(&1 in @press)),
-      do: :ok,
-      else: {:error, {:invalid_argument, "A press carries only its choice."}}
-  end
-
-  # Where a press lands, from its card alone: the workspace thread the card
-  # is in, or the daily thread a daily card's press lands in
-  # (`daily_lands/2`), as a line typed there lands.
-  defp press_lands(ctx, choice, client_id) do
-    with {:ok, room} <- Aqua.Choices.room(ctx, choice) do
-      case room do
-        %{kind: "daily"} -> daily_lands(ctx, client_id)
-        %{id: id} -> {:ok, id}
-      end
-    end
-  end
-
-  # The one way a send bound for a daily thread, a press or not, is given
-  # its thread: where its client id was already accepted across the
-  # person's daily threads (`Arca.ThreadStorage.daily_message/2`), else
-  # today's. So the day's turning never splits one send in two: the runner
-  # there answers the same send's receipt and refuses any other under that
-  # id, a plain line under a press's included.
+  # The one way a send bound for a daily thread is given its thread: where
+  # its client id was already accepted across the person's daily threads
+  # (`Arca.ThreadStorage.daily_message/2`), else today's. So the day's
+  # turning never splits one send in two: the runner there answers the
+  # same send's receipt and refuses any other under that id.
   defp daily_lands(ctx, client_id) when is_binary(client_id) do
     case Arca.ThreadStorage.daily_message(Sanctum.Context.actor(ctx), client_id) do
       {:ok, %{thread_id: id}} -> {:ok, id}
@@ -884,10 +837,7 @@ defmodule Aqua.Providers.Thread do
   # attached under it, the model, the sender's client id, and
   # the shared thread open beside it — read server-side under the
   # sender's seat into the text the turn reads beside the task
-  # (`Aqua.Loop.Turn`), never stored; and a press of Aqua's question,
-  # which names only its row and index, is read again where the thread's
-  # sends are taken (`Aqua.Choices.press/2`), and carries nothing the card
-  # did not show. The gate has cast every argument against the
+  # (`Aqua.Loop.Turn`), never stored. The gate has cast every argument against the
   # declaration, and an empty send was refused before a thread was chosen.
   defp act("send", ctx, id, args) do
     text = args["message"] || ""
@@ -904,7 +854,6 @@ defmodule Aqua.Providers.Thread do
       |> put_opt(:client_id, args["client_id"])
       |> put_opt(:model, args["model"])
       |> put_opt(:room, args["room"])
-      |> put_opt(:choice, args["choice"])
 
     case Runner.send_message(ctx, id, text, opts) do
       {:ok, accepted} ->
@@ -1190,9 +1139,6 @@ defmodule Aqua.Providers.Thread do
 
   defp translate(:files_need_thread, _id),
     do: {:invalid_argument, "A send with files names the thread they were attached to."}
-
-  defp translate(:no_choice, _id),
-    do: {:invalid_argument, "No question of Aqua's offers that choice."}
 
   defp translate(:unavailable, _id), do: {:unavailable, "Threads"}
   defp translate(:database_error, _id), do: {:unavailable, "Storage"}

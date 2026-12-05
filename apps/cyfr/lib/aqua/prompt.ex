@@ -110,18 +110,6 @@ defmodule Aqua.Prompt do
   @typedoc "A composed prompt: the instructions, the turn's facts, and the two joined as `text`."
   @type composed :: %{instructions: String.t(), facts: String.t(), text: String.t()}
 
-  # Said to the soul alone, on every turn of its own: the person's thread
-  # is between them and Aqua, so a card in it is Aqua's question
-  # (`Aqua.Choices`).
-  @buttons "\n\n---\n\n## Choices as buttons\n\n" <>
-             "When you ask the person to decide, you may offer the choices as buttons: end " <>
-             "that reply with a block and nothing after it: a line of three backticks, " <>
-             "`choices`, a space and this turn's id; the question on one line, at most 200 " <>
-             "characters; each choice on a line of its own after `- `, one to eight, each " <>
-             "different and at most 100 characters; optionally a line `file: ` and the path " <>
-             "of a file in Files the person should open first; and a line of three " <>
-             "backticks. Neither the question nor a choice holds « or »."
-
   # Said to the soul alone, when it is offered `card.put`: how the work is
   # written as cards, the two rules a canvas's `params` keep, and what a
   # canvas's message is. It names no canvas: the manifest that governs is
@@ -174,8 +162,7 @@ defmodule Aqua.Prompt do
           [
             String.trim_trailing(prompt),
             "\n\n---\n\n",
-            briefing(ctx.instance, own_tools?, search?, loader?, writes?),
-            @buttons
+            briefing(ctx.instance, own_tools?, search?, loader?, writes?)
           ]
 
         %{"prompt" => nil} ->
@@ -446,9 +433,8 @@ defmodule Aqua.Prompt do
       "\", which the person's daily thread opened for one piece of work. ",
       Reader.asked(ask),
       "\n\nDo the work here and post what you make with `thread.post`. When it is done, " <>
-        "report it with `workspace.report` as `done`, saying what worked and what did not; " <>
-        "when it cannot go on without the person, report `needs_you` and say what you need " <>
-        "from them. The report lands on the daily thread. While you wait on something " <>
+        "report it with `workspace.report` as `done`, saying what worked and what did not. " <>
+        "The report lands on the daily thread. While you wait on something " <>
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
         "On your first turn here, read what was asked: if a better title, or a canvas " <>
         "that fits the work, would serve, set them with `workspace.canvas`, and leave the " <>

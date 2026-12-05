@@ -101,7 +101,7 @@ defmodule Aqua.Nudge do
 
   @nudge "Nothing has happened in this workspace thread for #{div(@quiet_seconds, 60)} minutes, " <>
            "and its work is not finished. Say where it stands: report it done, " <>
-           "report that it needs the person, or post what you are waiting for."
+           "or post what you are waiting for."
 
   @doc "The quiet period, in seconds: the one value both the nudge and the reminder wait."
   @spec quiet_seconds() :: pos_integer()

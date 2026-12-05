@@ -25,10 +25,9 @@ defmodule Aqua.Providers.Workspace do
       answers. The calling turn goes on, as `crew.ask`'s does. A thread asked again is new work there, whatever its state.
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
-      what did not in its summary) or `needs_you` (the work waits on
-      something only the person can give), with the files of the
-      thread's posts it carries, which the thread becomes once nothing
-      else it accepted remains to run, and the
+      what did not in its summary), with the files of the thread's posts
+      it carries, which the thread becomes once nothing else it accepted
+      remains to run and no card of it waits on its person, and the
       `workspace_report` record lands the report on the daily thread
       current when it is delivered. The host makes the other moves, and
       alone says a thread is `stopped` or in `error`
@@ -74,8 +73,9 @@ defmodule Aqua.Providers.Workspace do
   # The most daily-thread posts an opening refers to.
   @refs_max 20
   @ask_max 32 * 1024
-  # What Aqua reports of its work; `stopped` and `error` are the host's.
-  @outcomes ~w(done needs_you)
+  # What Aqua reports of its work; `stopped` and `error` are the host's. A
+  # thread waits on its person only through a card that asks.
+  @outcomes ~w(done)
 
   @impl true
   def service, do: "aqua"
@@ -152,14 +152,13 @@ defmodule Aqua.Providers.Workspace do
           [
             Arg.new("outcome", :string,
               required: true,
-              description:
-                "report: done when the work is finished, needs_you when it waits on the person",
+              description: "report: done, the work is finished",
               enum: @outcomes
             ),
             Arg.new("summary", :string,
               required: true,
               description:
-                "report: what worked and what did not, or what the person must give or decide, for the daily thread (at most 32 KiB)",
+                "report: what worked and what did not, for the daily thread (at most 32 KiB)",
               max: @ask_max
             ),
             Arg.new("attachments", {:array, file},
@@ -201,7 +200,7 @@ defmodule Aqua.Providers.Workspace do
         )
       ],
       description:
-        "Workspace threads: open one for a piece of real work from the daily thread, which shows a post pointing at it, or send a further ask to one already open; the work goes on there and its report comes back to the daily thread when it is done or needs the person. report, from a turn of a workspace thread, says it is done, with what worked and what did not, or that it needs something from the person. canvas names the canvas a workspace thread is shown on, its title or both: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its state and how many of its posts the person has not seen.",
+        "Workspace threads: open one for a piece of real work from the daily thread, which shows a post pointing at it, or send a further ask to one already open; the work goes on there and its report comes back to the daily thread when it is done. report, from a turn of a workspace thread, says it is done, with what worked and what did not. canvas names the canvas a workspace thread is shown on, its title or both: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its state and how many of its posts the person has not seen.",
       title: "Workspace threads"
     )
   end
@@ -474,7 +473,7 @@ defmodule Aqua.Providers.Workspace do
   end
 
   defp report(%Context{plane: :guest}, _args),
-    do: {:error, {:invalid_argument, "workspace.report takes an 'outcome' of done or needs_you"}}
+    do: {:error, {:invalid_argument, "workspace.report takes an 'outcome' of done"}}
 
   defp report(%Context{}, _args), do: {:error, :not_in_a_turn}
 
@@ -736,8 +735,8 @@ defmodule Aqua.Providers.Workspace do
     end
   end
 
-  # It needs the person once Aqua reported so, which its state says
-  # (`needs_you`).
+  # It needs the person while a card of it waits on them, which its state
+  # says (`needs_you`).
   defp record_of(actor, thread) do
     with {:ok, unread} <- Arca.ThreadStorage.unread(actor, thread) do
       {:ok,
