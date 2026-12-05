@@ -166,6 +166,31 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       refute_received {:driver, :req, _session, %{"op" => "cast"}}
     end
 
+    test "in the hand the browser view is full, as every tincture there, and is minimised and restored as one",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {view, _browser} = browser!(conn, work)
+      view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+      full = ~s([data-canvas-frame="browser"][data-canvas-place="full"])
+
+      wait_until(
+        fn -> has_element?(view, ~s(#{full}[data-canvas-shown="true"])) end,
+        2_000,
+        "the browser view drawn full"
+      )
+
+      refute has_element?(view, ~s([data-canvas-grip="browser"]))
+      refute has_element?(view, "#{full}[data-canvas-geometry]")
+      refute has_element?(view, "#{full} .canvas-edge")
+
+      view |> element(~s(#{full} [data-canvas-action="minimise"])) |> render_click()
+      assert has_element?(view, ~s(#{full}[data-canvas-shown="false"]))
+
+      view |> element(~s(#canvas-shelf [data-canvas-shelf-app="browser"])) |> render_click()
+      assert has_element?(view, ~s(#{full}[data-canvas-shown="true"]))
+    end
+
     test "asked, the window shows the stream, each image drawn before the next, the person's input goes to it, and closing ends it",
          %{conn: conn, me: me, daily: daily, driver: driver} do
       work = open!(me, daily, "Look it up")

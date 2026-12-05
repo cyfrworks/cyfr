@@ -74,7 +74,10 @@ defmodule PrismWeb.CanvasLive do
   above the apps' windows and under a full app. Its title bar, edges and
   shelf entry are drawn, and it is shown, only while the view has
   something to show (the assign's `shown`, which the view tells the
-  shell); otherwise the wrapper stays, hidden, holding the view.
+  shell); otherwise the wrapper stays, hidden, holding the view. In the
+  hand, where every app is full, it is full too: no title bar, edges or
+  geometry, a capsule with minimise its one control, and minimised and
+  restored as an app is there.
 
   The shelf (`#canvas-shelf`, along the bottom, its height
   `--canvas-shelf-height` in `canvas_chrome.css`, drawn with the
@@ -360,17 +363,45 @@ defmodule PrismWeb.CanvasLive do
         :if={@browser}
         id={"#{@id}-browser"}
         data-canvas-frame="browser"
-        data-canvas-place="window"
-        data-canvas-geometry={geometry_attribute({:window, @browser.placement.geometry})}
+        data-canvas-place={if(@posture == "hand", do: "full", else: "window")}
+        data-canvas-geometry={
+          @posture != "hand" && geometry_attribute({:window, @browser.placement.geometry})
+        }
         data-canvas-shown={to_string(@browser.shown and not @browser.placement.minimised)}
         inert={@covering != nil}
         class={[
-          "canvas-window pointer-events-auto absolute overflow-hidden",
+          if(@posture == "hand",
+            do: "pointer-events-auto absolute inset-0 z-[64] flex flex-col bg-surface-base",
+            else: "canvas-window pointer-events-auto absolute overflow-hidden"
+          ),
           (@browser.placement.minimised or not @browser.shown) && "hidden"
         ]}
-        style={browser_box(@browser.placement)}
+        style={@posture != "hand" && browser_box(@browser.placement)}
       >
-        <div :if={@browser.shown} class="canvas-titlebar" data-canvas-grip="browser">
+        <div
+          :if={@browser.shown and @posture == "hand"}
+          class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
+          role="toolbar"
+          aria-label="Aqua's browser controls"
+        >
+          <button
+            type="button"
+            class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+            data-canvas-action="minimise"
+            phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
+            aria-label="Minimise"
+            title="Minimise"
+          >
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" d="M6 16h12" />
+            </svg>
+          </button>
+        </div>
+        <div
+          :if={@browser.shown and @posture != "hand"}
+          class="canvas-titlebar"
+          data-canvas-grip="browser"
+        >
           <span class="canvas-app-icon" aria-hidden="true">◎</span>
           <span class="canvas-app-name">Aqua's browser</span>
           <div class="canvas-controls" role="toolbar" aria-label="Aqua's browser controls">
@@ -390,7 +421,7 @@ defmodule PrismWeb.CanvasLive do
           {render_slot(@browser_view, @browser.thread)}
         </div>
         <div
-          :for={edge <- if(@browser.shown, do: edges(:window), else: [])}
+          :for={edge <- if(@browser.shown and @posture != "hand", do: edges(:window), else: [])}
           class="canvas-edge"
           data-canvas-edge={edge}
           aria-hidden="true"
