@@ -4761,7 +4761,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           origin: :interactive
         })
 
-      Prima.Test.Wait.wait_until(fn -> has_element?(pane, card_el(id, "title"), "Score: 3") end)
+      # The announcement reached the pane in the writing process, ahead of
+      # this read.
+      assert has_element?(pane, card_el(id, "title"), "Score: 3")
       Cyfr.Test.Sandbox.end_views()
     end
 
