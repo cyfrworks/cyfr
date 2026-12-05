@@ -6,10 +6,13 @@
 // Command cyfr-claude-code drives Claude Code as a brain of CYFR's. It is
 // the start of a `driven` program row's command, before the harness's own:
 //
-//	cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.323
+//	cyfr-claude-code claude
 //
-// On a terminal it runs the harness's command unchanged, in its place, so
-// the person signs in to Claude Code on the same row. Otherwise its one
+// `claude` is Claude Code where Anthropic's installer leaves it, in the
+// row's `~/.local/bin`; the driver holds the program's install, update and
+// version commands and its floor (program). On a terminal it runs the
+// harness's command in its place, once that installer has installed a
+// missing `claude`, so the person signs in to Claude Code on the same row. Otherwise its one
 // host, Opus.Brain, speaks the brain wire to it over the `run` session's
 // standard input and output (tests/fixtures/brain_wire.json, its
 // "comment"; internal/brainwire serves it, as it does for every brain
@@ -62,5 +65,17 @@ func main() {
 }
 
 func run(command []string) int {
-	return brainwire.Main(driverName, command, newDriver)
+	return brainwire.Main(driverName, program, command, newDriver)
+}
+
+// program is Claude Code as Anthropic's installer installs it and its own
+// updater updates it, and the oldest version this driver was proved
+// against, 2.1.318 (harness.go).
+var program = brainwire.Program{
+	Title:        "Claude Code",
+	Word:         "claude",
+	Install:      "curl -fsSL https://claude.ai/install.sh | bash",
+	Update:       "claude update",
+	VersionWords: []string{"--version"},
+	Floor:        [3]int{2, 1, 318},
 }

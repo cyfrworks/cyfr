@@ -228,6 +228,7 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "fake-mini", "effort": "xhigh", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
+        expect(started.get("version") == "0.169.0", "the start names the version the program names", json.dumps(started))
         thread = started["session"]
         expect(started["fresh"] is True and started["held"] == [] and len(thread) == 36, "a new thread holding nothing",
                started)

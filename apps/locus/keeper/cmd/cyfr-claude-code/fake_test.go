@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -84,6 +85,12 @@ const stderrCanary = "FAKE-STDERR-CANARY the harness writes this to its stderr"
 
 func fakeClaude() int {
 	args := os.Args[1:]
+	if len(args) > 0 && args[len(args)-1] == "--version" {
+		// It names its version as the program does, the one FAKE_VERSION
+		// names or the driver's floor.
+		fmt.Printf("%s (Claude Code)\n", cmp.Or(os.Getenv("FAKE_VERSION"), "2.1.318"))
+		return 0
+	}
 	flag := func(name string) string {
 		for i, a := range args {
 			if a == name && i+1 < len(args) {

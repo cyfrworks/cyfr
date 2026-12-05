@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -108,6 +107,19 @@ type Conn struct {
 	ErrOut io.Writer
 	// Boot is this driver process's, fresh for each.
 	Boot string
+	// UpdateWait bounds the program's updater, updateWait when zero.
+	UpdateWait time.Duration
+
+	// The program the row's command runs (Runs), and what the driver read
+	// of it: none for a driver bound to no program, which reads nothing.
+	program     *Program
+	managed     bool
+	run         []string
+	home        string
+	checkedOnce bool
+	version     string
+	refusal     *checked
+	updating    *updating
 }
 
 // NewConn writes the wire's events to out, for the driver `name`.
@@ -209,14 +221,22 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		if p := d.Process(); p != nil {
 			lines, exited = p.Lines, p.Done
 		}
+		var updated chan *Event
+		if c.updating != nil {
+			updated = c.updating.answer
+		}
 		var err error
 		select {
 		case line, ok := <-commands:
 			if !ok {
+				c.stopUpdate()
 				d.Close()
 				return 0
 			}
-			err = command(d, line)
+			err = c.command(d, line)
+		case answer := <-updated:
+			c.updating = nil
+			err = c.Emit(answer)
 		case line := <-lines:
 			err = d.Line(line)
 		case <-exited:
@@ -226,6 +246,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		case handed := <-d.Inbox():
 			err = handed()
 		case <-stop:
+			c.stopUpdate()
 			d.Close()
 			return 0
 		}
@@ -238,6 +259,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 			// The holder reads the end's Why before the process ends, and
 			// before its harness is closed, however long that takes; an
 			// output that no longer takes it ends the driver the same.
+			c.stopUpdate()
 			_ = c.Emit(NewEvent("ending").Set("why", end.why.code))
 			d.Close()
 			return end.status
@@ -268,7 +290,12 @@ func Unserved(c *Conn, end Fatal) int {
 	return e.status
 }
 
-func command(d Driver, line []byte) error {
+// command reads one command and hands it to the driver, but for what
+// brainwire answers for every driver: `update`, and, before the driver
+// first runs its program, the program's version held to its floor, which
+// ends a start (`outdated` or `unsupported`) and refuses a listing or a
+// forget.
+func (c *Conn) command(d Driver, line []byte) error {
 	if line == nil {
 		return Fail(2, WhyBroken, "a command past the wire's bound")
 	}
@@ -276,29 +303,49 @@ func command(d Driver, line []byte) error {
 	if err != nil {
 		return Fail(2, WhyBroken, fmt.Sprintf("a command the wire does not read (%v)", err))
 	}
+	if c.updating != nil {
+		return Fail(2, WhyBroken, "a command before the update was answered")
+	}
+	if t == "update" {
+		c.startUpdate(Str(members, "id"))
+		return nil
+	}
+	if refusal := c.check(); refusal != nil {
+		if t == "start" {
+			return Fail(1, refusal.why, refusal.words)
+		}
+		return c.Refuse(Str(members, "id"), refusal.words)
+	}
 	return d.Command(t, members)
 }
 
-// Main runs a driver as its command: `args` is the harness's own command.
-// On a terminal it runs that command unchanged, in its place, so the
-// person signs in to the harness on the same row; otherwise it serves the
-// wire on standard input and output until either ends, a hangup or a
-// TERM.
-func Main(name string, args []string, newDriver func(command []string, c *Conn, home string) Driver) int {
+// Main runs a driver as its command: `args` is the harness's own command,
+// its first word read in the row's folder when it begins with `~/`
+// (HomeWord). On a terminal it runs that command in its place, so the
+// person signs in to the harness on the same row, once the vendor's
+// installer has installed a managed command's program that is missing;
+// otherwise it serves the wire on standard input and output until either
+// ends, a hangup or a TERM, and installs nothing.
+func Main(name string, program Program, args []string, newDriver func(command []string, c *Conn, home string) Driver) int {
 	if len(args) == 0 {
 		return Usage(name, fmt.Sprintf("usage: %s HARNESS [ARG]...", name))
 	}
-	if isTerminal(int(os.Stdin.Fd())) {
-		return runUnchanged(name, args)
-	}
 	home, err := os.UserHomeDir()
+	if isTerminal(int(os.Stdin.Fd())) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: no home: %v\n", name, err)
+			return 1
+		}
+		return runOnTerminal(name, program, args, home)
+	}
 	if err != nil {
 		return Unserved(NewConn(name, os.Stdout, os.Stderr), Fail(1, WhyUnrunnable, "no home: "+err.Error()))
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, unix.SIGTERM, unix.SIGHUP)
 	c := NewConn(name, os.Stdout, os.Stderr)
-	return Serve(c, newDriver(args, c, home), os.Stdin, stop)
+	command := c.Runs(program, args, home)
+	return Serve(c, newDriver(command, c, home), os.Stdin, stop)
 }
 
 func isTerminal(fd int) bool {
@@ -306,15 +353,14 @@ func isTerminal(fd int) bool {
 	return err == nil
 }
 
-// runUnchanged replaces the driver with the harness's command, as it was
-// given, so the terminal is the harness's.
-func runUnchanged(name string, command []string) int {
-	path, err := exec.LookPath(command[0])
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
-		return 127
+// runOnTerminal replaces the driver with the harness's command, its words
+// as given, so the terminal is the harness's.
+func runOnTerminal(name string, program Program, command []string, home string) int {
+	path, st := installed(name, program, command, home, os.Stdin, os.Stdout, os.Stderr)
+	if st != 0 {
+		return st
 	}
-	err = syscall.Exec(path, command, os.Environ())
+	err := syscall.Exec(path, append([]string{HomeWord(command[0], home)}, command[1:]...), os.Environ())
 	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 	if errors.Is(err, syscall.ENOENT) {
 		return 127

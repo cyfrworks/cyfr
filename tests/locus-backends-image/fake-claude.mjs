@@ -58,6 +58,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
+// Its version, named as claude names it, which the driver reads before it
+// runs the program.
+if (process.argv.at(-1) === '--version') {
+  process.stdout.write('2.1.323 (Claude Code)\n');
+  process.exit(0);
+}
+
 const args = process.argv.slice(2);
 const flag = (name) => {
   const at = args.indexOf(name);

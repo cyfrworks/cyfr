@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -130,7 +131,25 @@ var fakeBigText = strings.Repeat("€", 1000)
 // fakeQuestion is a stand-in's question asked in its reply, with its choices.
 const fakeQuestion = "Which database should the export target?\n\n- [1] PostgreSQL\n- [2] SQLite"
 
+// fakeVersion names the stand-in's version as its program does, the
+// version FAKE_VERSION names or the one each was probed at.
+func fakeVersion() int {
+	version := os.Getenv("FAKE_VERSION")
+	switch {
+	case os.Getenv("FAKE_CURSOR") != "":
+		fmt.Println(cmp.Or(version, "2026.11.22-e9042b2"))
+	case os.Getenv("FAKE_OPENCODE") != "":
+		fmt.Println("opencode v" + cmp.Or(version, "2.4.1"))
+	default:
+		fmt.Println(cmp.Or(version, "1.5.16"))
+	}
+	return 0
+}
+
 func fakeACP() int {
+	if args := os.Args[1:]; len(args) > 0 && args[len(args)-1] == "--version" {
+		return fakeVersion()
+	}
 	if os.Getenv("FAKE_CURSOR") != "" {
 		return fakeCursor()
 	}
@@ -741,9 +760,6 @@ func fakeACP() int {
 				answer(m.ID, "ready")
 			case m.Method == "initialize" && oc:
 				version := "2.4.1"
-				if v := os.Getenv("FAKE_VERSION"); v != "" {
-					version = v
-				}
 				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true,
 					"mcpCapabilities":     map[string]any{"http": true, "sse": false},
 					"promptCapabilities":  map[string]any{"embeddedContext": true, "image": true},
@@ -753,9 +769,6 @@ func fakeACP() int {
 					"agentInfo":   map[string]any{"name": "OpenCode", "version": version}})
 			case m.Method == "initialize":
 				version := "1.5.16"
-				if v := os.Getenv("FAKE_VERSION"); v != "" {
-					version = v
-				}
 				sessionCaps := map[string]any{"close": map[string]any{}, "load": map[string]any{}, "list": map[string]any{}}
 				if os.Getenv("FAKE_NO_RESUME") == "" {
 					sessionCaps["resume"] = map[string]any{}

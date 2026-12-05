@@ -204,6 +204,7 @@ def main():
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": MODEL, "access": "full-access"}, "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started, before any listing")
+        expect(started.get("version") == "2026.11.22-e9042b2", "the start names the version the program names", json.dumps(started))
         first = started["session"]
         expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "account": "signed_in"}
                and uuid.UUID(first), "a new UUID session, holding nothing, signed in", started)

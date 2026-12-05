@@ -56,8 +56,7 @@ exactly its members.
   sign-in reaches a line of the driver's.
 - On a terminal, the driver runs the program's command unchanged: the
   program's own words, not the wire, are what the terminal shows.
-- The image holds cyfr-antigravity as cyfr-acp under its name, and cyfr-fetch,
-  which refuses a command line it does not read with status 2.
+- The image holds cyfr-antigravity as cyfr-acp under its name.
 
 Prerequisites: harness.py's. Usage: tests/locus-backends-image/brain_antigravity.py IMAGE
 """
@@ -193,10 +192,6 @@ def main():
         linked = stack.exec('cmp /opt/cyfr/bin/cyfr-acp /opt/cyfr/bin/cyfr-antigravity && echo same')
         expect(linked.stdout.strip() == "same", "the image holds cyfr-antigravity as cyfr-acp under Antigravity's name",
                linked.stdout + linked.stderr)
-        fetch = stack.exec('/opt/cyfr/bin/cyfr-fetch agy; echo "status=$?"')
-        expect(fetch.stdout.strip() == "status=2" and "usage: cyfr-fetch NAME VERSION" in fetch.stderr,
-               "the image holds cyfr-fetch, which refuses a command line it does not read with status 2",
-               fetch.stdout + fetch.stderr)
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
         status, synced, _ = c.sync(OWNER, [PROGRAM, LOADING, probe(home="kept")])
@@ -224,6 +219,7 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash", "effort": "medium", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
+        expect(started.get("version") == "1.5.16", "the start names the version the program names", json.dumps(started))
         first = started["session"]
         expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "account": "signed_in"}
                and len(first) == 36, "a new session holding nothing, signed in", started)

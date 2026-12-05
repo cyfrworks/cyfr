@@ -218,6 +218,7 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "probe/think", "effort": "medium", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
+        expect(started.get("version") == "2.4.1", "the start names the version the program names", json.dumps(started))
         first = started["session"]
         expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "account": "signed_in"}
                and SESSION.match(first), "a new session of OpenCode's own id, holding nothing, signed in", started)

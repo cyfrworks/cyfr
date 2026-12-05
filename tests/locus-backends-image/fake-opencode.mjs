@@ -53,6 +53,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
+// Its version, named as opencode names it, which the driver reads before it
+// runs the program.
+if (process.argv.at(-1) === '--version') {
+  process.stdout.write('opencode v2.4.1\n');
+  process.exit(0);
+}
+
 if (process.argv.slice(2).join(' ') === 'debug config --standalone') {
   process.stdout.write(JSON.stringify([
     { type: 'document', path: `${process.env.HOME}/.config/opencode/opencode.json`,

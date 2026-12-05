@@ -8,7 +8,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,9 +96,6 @@ func idKey(raw json.RawMessage) string {
 type initialized struct {
 	ProtocolVersion json.RawMessage `json:"protocolVersion"`
 	Capabilities    json.RawMessage `json:"agentCapabilities"`
-	Info            struct {
-		Version string `json:"version"`
-	} `json:"agentInfo"`
 }
 
 type agentCapabilities struct {
@@ -113,33 +109,15 @@ type agentCapabilities struct {
 	} `json:"sessionCapabilities"`
 }
 
-var versionForm = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
-
 // qualify is why the program's initialize answer does not qualify it under
-// p, with what the person reads of it, or "": protocol 1, at least the
-// profile's version where it names one, and a load of a session, with a
-// resume where the profile goes on by one. The words are the driver's, for
-// its standard error; they name the program's own version, so only the
-// code reaches the wire.
+// p, with what the person reads of it, or "": protocol 1 and a load of a
+// session, with a resume where the profile goes on by one. The words are
+// the driver's, for its standard error; only the code reaches the wire.
+// The program's version is read and held to its floor before the driver
+// first runs it (brainwire.Program).
 func qualify(p *profile, answer initialized, caps agentCapabilities) (brainwire.Why, string) {
 	if string(answer.ProtocolVersion) != strconv.Itoa(protocolVersion) {
 		return brainwire.WhyUnsupported, fmt.Sprintf("%s answered ACP protocol version %s, not %d, the one CYFR speaks", p.title, answer.ProtocolVersion, protocolVersion)
-	}
-	if p.minVersion != [3]int{} {
-		minimum := fmt.Sprintf("%d.%d.%d", p.minVersion[0], p.minVersion[1], p.minVersion[2])
-		parts := versionForm.FindStringSubmatch(answer.Info.Version)
-		if parts == nil {
-			return brainwire.WhyUnsupported, fmt.Sprintf("%s named no version CYFR reads; CYFR drives %s or later", p.title, minimum)
-		}
-		for i := 0; i < 3; i++ {
-			n, _ := strconv.Atoi(parts[i+1])
-			if n != p.minVersion[i] {
-				if n < p.minVersion[i] {
-					return brainwire.WhyOutdated, fmt.Sprintf("%s %s is older than %s, the first CYFR drives; update it", p.title, parts[0], minimum)
-				}
-				break
-			}
-		}
 	}
 	resumes := len(caps.Session.Resume) != 0 && string(caps.Session.Resume) != "null"
 	switch {
@@ -265,6 +243,21 @@ func listedModels(answer sessionAnswer, efforts map[string][]string) []brainwire
 		models = brainwire.AppendModel(models, c.value, c.name, listed)
 	}
 	return models
+}
+
+// currentModel is the model a session has as it was made, its `model`
+// option's current value, when that is one of the models it offers, or "".
+func currentModel(answer sessionAnswer) string {
+	model := option(answer.Options, "model")
+	if model == nil {
+		return ""
+	}
+	for _, c := range model.choices() {
+		if c.value == model.Current && brainwire.IsID(c.value) {
+			return c.value
+		}
+	}
+	return ""
 }
 
 // unsetEffort is the value of an effort option that names no effort of its

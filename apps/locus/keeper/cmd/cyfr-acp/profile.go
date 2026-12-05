@@ -26,11 +26,9 @@ type profile struct {
 	name, title string
 	// args follow the row's own command to start the program's ACP server.
 	args []string
-	// minVersion is the first version the profile was probed at that does
-	// what it needs, as initialize's agentInfo.version names it; none
-	// (zeros) for a program that names no version there, whose version is
-	// its row's pin.
-	minVersion [3]int
+	// program is the program as its vendor installs and updates it, and its
+	// floor (brainwire.Program), its title the profile's.
+	program brainwire.Program
 	// steer is how the program takes a message written while its turn
 	// runs (steer's kinds); with none a post mid-turn is answered `later`.
 	steer steer
@@ -180,20 +178,28 @@ const (
 // profiles are the programs the driver runs as, by the name it runs under.
 var profiles = map[string]*profile{antigravity.name: antigravity, opencode.name: opencode, cursor.name: cursor}
 
+// programOf is the profile's program, titled as the profile is.
+func programOf(p *profile) brainwire.Program {
+	program := p.program
+	program.Title = p.title
+	return program
+}
+
 // antigravity is Antigravity's standalone CLI, `agy acp`, as probed at
-// 1.5.16. A session's files are its brain folder, its database and its
+// 1.5.16, which Google's installer puts in `~/.local/bin` as one file. A session's files are its brain folder, its database and its
 // annotations, each named by the session's id. Each session's title and
 // summary are also kept in the program's one index of every session
 // (antigravity_words.go), which CYFR never writes: a forget leaves them,
 // Antigravity's lack.
 var antigravity = &profile{
-	name:       "cyfr-antigravity",
-	title:      "Antigravity",
-	args:       []string{"acp"},
-	minVersion: [3]int{1, 5, 0},
-	steer:      steerPrompt,
-	sessionID:  brainwire.IsUUID,
-	signedOut:  -32000,
+	name:  "cyfr-antigravity",
+	title: "Antigravity",
+	args:  []string{"acp"},
+	program: brainwire.Program{Word: "agy", Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+		Update: "agy update", VersionWords: []string{"--version"}, Floor: [3]int{1, 5, 16}},
+	steer:     steerPrompt,
+	sessionID: brainwire.IsUUID,
+	signedOut: -32000,
 	// Seen in Antigravity 1.5.16: "Failed to read session <id>; retry, or
 	// load it with session/load" (-32603) for a resume, and "Session not
 	// found: <id>" (-32002) for a load. Only the load's answer is read as
@@ -330,8 +336,9 @@ func geminiPath(home string, steps ...string) homepath.Path {
 	return homepath.Path{Root: home, Rel: filepath.Join(append([]string{".gemini"}, steps...)...)}
 }
 
-// opencode is OpenCode 2's `opencode acp`, as probed at 2.4.1, fetched
-// from OpenCode's own release by cyfr-fetch. Its sessions, and its sign-in
+// opencode is OpenCode 2's `opencode acp`, as probed at 2.4.1, which its
+// v2 installer puts in `~/.opencode/bin`, a folder of its own that a kept
+// program's PATH lacks, so its word is that path in the row's folder. Its sessions, and its sign-in
 // with them, are in one database of its own, so a forget is its own
 // session/delete, proved by its load's not-found answer. A message mid-turn
 // is its own steer request. It shows no MCP server's tool to its model as a
@@ -349,11 +356,12 @@ func geminiPath(home string, steps ...string) homepath.Path {
 // for any silent program. A sub-agent's result makes it work on after its
 // turn has ended, outside any prompt: that work is not shown.
 var opencode = &profile{
-	name:       "cyfr-opencode",
-	title:      "OpenCode",
-	args:       []string{"acp"},
-	minVersion: [3]int{2, 4, 1},
-	steer:      steerRequest,
+	name:  "cyfr-opencode",
+	title: "OpenCode",
+	args:  []string{"acp"},
+	program: brainwire.Program{Word: "~/.opencode/bin/opencode", Install: "curl -fsSL https://opencode.ai/v2/install | bash",
+		Update: "~/.opencode/bin/opencode upgrade", VersionWords: []string{"--version"}, Floor: [3]int{2, 4, 1}},
+	steer: steerRequest,
 	// Seen in OpenCode 2.4.1: `_session/steering` answers
 	// {"outcome":"injected"} while a turn runs, and
 	// {"outcome":"promptRequired","reason":"noRunningTurn"} when none does.
@@ -462,10 +470,10 @@ func agyServers(out []byte) ([]string, bool) {
 	return names, true
 }
 
-// cursor is Cursor's agent, `agent acp`, as probed at 2026.11.22-e9042b2,
-// fetched from Cursor's own archive by cyfr-fetch as a tree, its row
-// passing `--disable-auto-update` so it does not replace itself. It names
-// no version in initialize and offers no resume: a session goes on by its
+// cursor is Cursor's agent, `cursor-agent acp`, as probed at
+// 2026.11.22-e9042b2, which Cursor's installer puts in
+// `~/.local/share/cursor-agent/versions/` as a tree, linked from
+// `~/.local/bin/cursor-agent`. It offers no resume: a session goes on by its
 // load. Its sessions are its folders `acp-sessions/<id>/` under its
 // configuration folder, and it keeps no index of them elsewhere, so a
 // forget removes that folder and reads it absent, which proves it; its
@@ -492,6 +500,8 @@ var cursor = &profile{
 	name:  "cyfr-cursor",
 	title: "Cursor",
 	args:  []string{"acp"},
+	program: brainwire.Program{Word: "cursor-agent", Install: "curl https://cursor.com/install -fsS | bash",
+		Update: "cursor-agent update", VersionWords: []string{"--version"}, Floor: [3]int{2026, 11, 22}},
 	steer: steerLater,
 	// Seen in Cursor 2026.11.22-e9042b2: crypto.randomUUID() names each.
 	sessionID: brainwire.IsUUID,

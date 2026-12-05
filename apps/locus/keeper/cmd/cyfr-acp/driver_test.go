@@ -968,14 +968,12 @@ func TestAStopCancelsBeforeTheTerminate(t *testing.T) {
 	}
 }
 
-// An initialize below the profile's version, or lacking a resume or a
-// load, is refused with the driver's words before any session, the holder
-// told outdated or unsupported and never the version the program named.
+// An initialize lacking a resume or a load is refused with the driver's
+// words before any session, the holder told unsupported.
 func TestAnInitializeThatDoesNotQualifyIsRefused(t *testing.T) {
 	for env, said := range map[string][2]string{
-		"FAKE_VERSION=1.4.9": {"Antigravity 1.4.9 is older than 1.5.0", "outdated"},
-		"FAKE_NO_RESUME=1":   {"does not offer both to resume and to load a session", "unsupported"},
-		"FAKE_NO_LOAD=1":     {"does not offer both to resume and to load a session", "unsupported"},
+		"FAKE_NO_RESUME=1": {"does not offer both to resume and to load a session", "unsupported"},
+		"FAKE_NO_LOAD=1":   {"does not offer both to resume and to load a session", "unsupported"},
 	} {
 		words, why := said[0], said[1]
 		t.Run(env, func(t *testing.T) {
@@ -987,7 +985,7 @@ func TestAnInitializeThatDoesNotQualifyIsRefused(t *testing.T) {
 			if status := s.exit(); status != 1 || !strings.Contains(s.stderr.String(), words) || strings.Contains(s.output(), `"started"`) {
 				t.Fatalf("the start is refused with its words: %d %q", status, s.stderr.String())
 			}
-			if s.why() != why || strings.Contains(s.output(), "1.4.9") {
+			if s.why() != why {
 				t.Fatalf("the holder is told %s alone: %s", why, s.output())
 			}
 		})
@@ -1155,6 +1153,9 @@ func TestModelsAreListedWithOrWithoutASessionAndTheListingForgotten(t *testing.T
 		!reflect.DeepEqual(listing["access"], []any{map[string]any{"id": "full-access", "name": "Full access, no approvals"}}) {
 		t.Fatalf("the listing names each model, its efforts and the access: %v", listing)
 	}
+	if listing["default"] != "fake-neon" {
+		t.Fatalf("the listing names the model a session of the program's own starts with: %v", listing)
+	}
 	databases, _ := filepath.Glob(filepath.Join(s.home, ".gemini", "antigravity-cli", agySessionDatabases, "*.db"))
 	brains, _ := filepath.Glob(filepath.Join(s.home, ".gemini", "antigravity-cli", "brain", "*"))
 	if len(databases)+len(brains) != 0 {
@@ -1166,7 +1167,7 @@ func TestModelsAreListedWithOrWithoutASessionAndTheListingForgotten(t *testing.T
 	s.send(startCommand("", map[string]any{}, filesTool))
 	s.expect("started")
 	s.send(map[string]any{"t": "models", "id": "mdl_2"})
-	if again := s.expect("models"); !reflect.DeepEqual(again["models"], want) {
+	if again := s.expect("models"); !reflect.DeepEqual(again["models"], want) || again["default"] != nil {
 		t.Fatalf("the running session lists the same: %v", again)
 	}
 }

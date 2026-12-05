@@ -55,6 +55,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
+// Its version, named as agy names it, which the driver reads before it
+// runs the program.
+if (process.argv.at(-1) === '--version') {
+  process.stdout.write('1.5.16\n');
+  process.exit(0);
+}
+
 if (process.argv.slice(2).join(' ') === 'mcp list') {
   process.stdout.write('No MCP servers configured.\n');
   process.exit(0);

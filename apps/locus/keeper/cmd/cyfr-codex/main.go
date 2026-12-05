@@ -6,10 +6,14 @@
 // Command cyfr-codex drives OpenAI Codex as a brain of CYFR's. It is the
 // start of a `driven` program row's command, before the harness's own:
 //
-//	cyfr-codex npx -y @openai/codex@0.169.0
+//	cyfr-codex codex
 //
-// On a terminal it runs the harness's command unchanged, in its place, so
-// the person signs in to Codex on the same row (`login --device-auth`).
+// `codex` is Codex where OpenAI's installer leaves it, in the row's
+// `~/.local/bin`; the driver holds the program's install, update and
+// version commands and its floor (program). On a terminal it runs the
+// harness's command in its place, once that installer has installed a
+// missing `codex`, so the person signs in to Codex on the same row
+// (`login --device-auth`).
 // Otherwise its one host, Opus.Brain, speaks the brain wire to it over the
 // `run` session's standard input and output (tests/fixtures/brain_wire.json,
 // its "comment"; internal/brainwire serves it, as it does for every brain
@@ -65,5 +69,21 @@ func main() {
 }
 
 func run(command []string) int {
-	return brainwire.Main(driverName, command, newDriver)
+	return brainwire.Main(driverName, program, command, newDriver)
+}
+
+// codexInstaller is OpenAI's installer, run again to update, since Codex
+// has no update command of its own: CODEX_NON_INTERACTIVE keeps it from
+// asking on a terminal whether to start Codex, which the driver starts.
+const codexInstaller = `sc=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 sh -c "$sc"`
+
+// program is Codex as OpenAI's installer installs and updates it, and the
+// oldest version this driver was proved against, 0.167.0 (codex.go).
+var program = brainwire.Program{
+	Title:        "OpenAI Codex",
+	Word:         "codex",
+	Install:      codexInstaller,
+	Update:       codexInstaller,
+	VersionWords: []string{"--version"},
+	Floor:        [3]int{0, 167, 0},
 }

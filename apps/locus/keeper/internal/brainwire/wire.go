@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 9, a driver's side, for
+// Package brainwire is the brain wire, version 10, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
 // from the holder on standard input, events go to it on standard output,
 // one JSON object per line, each read strictly. Beside the wire it holds
 // what every driver does the same way: a line reader with its bound, the
-// harness's process, the loop that serves the wire (serve.go), and the
-// terminal on which a driver runs its harness unchanged.
+// harness's process, the loop that serves the wire (serve.go), the
+// terminal on which a driver installs and runs its harness, and the
+// program's version, floor and update (program.go).
 package brainwire
 
 import (
@@ -29,7 +30,7 @@ import (
 )
 
 const (
-	Version      = 9
+	Version      = 10
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -90,6 +91,7 @@ const (
 	tSignedIn
 	tSignedOut
 	tWhy
+	tKind
 )
 
 // Spec is one message: the members it always carries, those it may, and
@@ -120,6 +122,19 @@ var mediaTypes = map[string][]string{
 }
 var nativeEvents = []string{"text", "said", "own", "ask", "usage", "idle", "error"}
 
+// Kinds are what an own tool's run does (`own.kind`), as its driver reads
+// the program's own tool: a tool it does not know is KindOther.
+const (
+	KindRead   = "read"
+	KindEdit   = "edit"
+	KindRun    = "run"
+	KindSearch = "search"
+	KindFetch  = "fetch"
+	KindOther  = "other"
+)
+
+var kinds = []string{KindRead, KindEdit, KindRun, KindSearch, KindFetch, KindOther}
+
 // Commands are the messages the holder writes.
 var Commands = map[string]Spec{
 	"start": {[]string{"t", "gen", "config"}, []string{"session", "system", "pending", "tools"},
@@ -132,14 +147,15 @@ var Commands = map[string]Spec{
 		map[string]fieldType{"id": tID, "ask": tID, "content": tString, "is_error": tBoolean}},
 	"models": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
+	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 }
 
 // Events are the messages a driver writes.
 var Events = map[string]Spec{
 	"hello": {[]string{"t", "v", "driver", "boot"}, nil,
 		map[string]fieldType{"v": tCount, "driver": tID, "boot": tID}},
-	"started": {[]string{"t", "session", "fresh", "held"}, []string{"account"},
-		map[string]fieldType{"session": tID, "fresh": tBoolean, "held": tIDs, "account": tAccount}},
+	"started": {[]string{"t", "session", "fresh", "held"}, []string{"account", "version"},
+		map[string]fieldType{"session": tID, "fresh": tBoolean, "held": tIDs, "account": tAccount, "version": tID}},
 	"gone":     {[]string{"t"}, nil, map[string]fieldType{}},
 	"accepted": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"later":    {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
@@ -149,8 +165,8 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "message": tID, "delta": tString}},
 	"said": {[]string{"t", "gen", "message", "text"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "message": tID, "text": tString}},
-	"own": {[]string{"t", "gen", "call", "name", "phase"}, []string{"work", "detail"},
-		map[string]fieldType{"gen": tCount, "work": tID, "call": tID, "name": tString, "phase": tPhase, "detail": tDetail}},
+	"own": {[]string{"t", "gen", "call", "name", "kind", "phase"}, []string{"work", "detail"},
+		map[string]fieldType{"gen": tCount, "work": tID, "call": tID, "name": tString, "kind": tKind, "phase": tPhase, "detail": tDetail}},
 	"ask": {[]string{"t", "gen", "ask", "name", "arguments"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "ask": tID, "name": tString, "arguments": tObject}},
 	"usage": {[]string{"t", "gen", "accounting"}, []string{"work", "result", "total", "models"},
@@ -159,9 +175,11 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "answered": tIDs, "stop": tStop}},
 	"error": {[]string{"t", "gen", "type", "message"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "type": tErrorType, "message": tString}},
-	"models": {[]string{"t", "id", "models", "access"}, []string{"account"},
-		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "account": tSignedIn}},
+	"models": {[]string{"t", "id", "models", "access"}, []string{"account", "default"},
+		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "account": tSignedIn, "default": tID}},
 	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
+	"updated": {[]string{"t", "id", "before", "after"}, nil,
+		map[string]fieldType{"id": tID, "before": tID, "after": tID}},
 	"ending": {[]string{"t", "why"}, nil, map[string]fieldType{"why": tWhy}},
 }
 
@@ -324,6 +342,8 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return OneOf(raw, []string{SignedOut})
 	case tWhy:
 		return OneOf(raw, whyCodes())
+	case tKind:
+		return OneOf(raw, kinds)
 	}
 	return false
 }

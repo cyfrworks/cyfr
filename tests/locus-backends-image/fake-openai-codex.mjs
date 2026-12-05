@@ -50,6 +50,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
+// Its version, named as codex names it, which the driver reads before it
+// runs the program.
+if (process.argv.at(-1) === '--version') {
+  process.stdout.write('codex-cli 0.169.0\n');
+  process.exit(0);
+}
+
 if (process.argv.slice(2).join(' ') !== 'app-server') {
   process.stderr.write(`fake-openai-codex: started with ${process.argv.slice(2).join(' ')}, not app-server\n`);
   process.exit(2);

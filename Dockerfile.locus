@@ -136,8 +136,8 @@ WORKDIR /src/apps/locus/runner
 RUN cargo build --locked --release \
     && install -D -m 0755 /src/_build/runner/release/cyfr-runner /out/cyfr-runner
 
-# ---- The process helper, cyfr-locus, cyfr-stub, cyfr-browser, cyfr-fetch
-# and the brain drivers cyfr-claude-code, cyfr-codex and cyfr-acp: static Go binaries, pinned
+# ---- The process helper, cyfr-locus, cyfr-stub, cyfr-browser and the
+# brain drivers cyfr-claude-code, cyfr-codex and cyfr-acp: static Go binaries, pinned
 # to the Go release apps/locus/keeper/go.mod names ----
 FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS keeper
 WORKDIR /src
@@ -150,7 +150,6 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-locus . \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-claude-code ./cmd/cyfr-claude-code \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-codex ./cmd/cyfr-codex \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-acp ./cmd/cyfr-acp \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-fetch ./cmd/cyfr-fetch \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-guest ./cmd/cyfr-guest
 
 # ---- A person's machine (apps/locus/keeper/internal/vm): the guest kernel,
@@ -406,10 +405,6 @@ COPY --from=keeper /out/cyfr-codex /opt/cyfr/bin/cyfr-codex
 COPY --from=keeper /out/cyfr-acp /opt/cyfr/bin/cyfr-acp
 RUN ln -s cyfr-acp /opt/cyfr/bin/cyfr-antigravity && ln -s cyfr-acp /opt/cyfr/bin/cyfr-opencode \
     && ln -s cyfr-acp /opt/cyfr/bin/cyfr-cursor
-# The pinned, checksummed fetch of a program that is not on npm into the
-# row's own folder, before it runs it (Antigravity's, OpenCode's and
-# Cursor's rows): the image carries no program.
-COPY --from=keeper /out/cyfr-fetch /opt/cyfr/bin/cyfr-fetch
 COPY apps/locus/keeper/seccomp/keeper.json /etc/cyfr/keeper.json
 # The name of the AppArmor profile this release runs under, which the
 # keeper proves at its boot (its stage.ProfileNameFile).

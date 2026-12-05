@@ -449,6 +449,9 @@ func (d *driver) models(id string) error {
 	// session of the driver's own even while one runs, whose model the
 	// listing must not change.
 	listed := listing{answer: d.answer}
+	// The program's default is the model a session of the driver's own
+	// starts with, which a running session's choice is not.
+	var byDefault string
 	if d.h == nil || d.p.efforts != nil {
 		var account string
 		var err error
@@ -459,6 +462,7 @@ func (d *driver) models(id string) error {
 		if account == brainwire.SignedOut {
 			return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
 		}
+		byDefault = currentModel(listed.answer)
 	} else if d.signedOut {
 		return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
 	}
@@ -467,7 +471,7 @@ func (d *driver) models(id string) error {
 		choices = append(choices, a.Choice)
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", listedModels(listed.answer, listed.efforts)).Set("access", choices).
-		Set("account", brainwire.SignedIn))
+		Set("account", brainwire.SignedIn).SetOptional("default", byDefault))
 }
 
 // ---------------------------------------------------------------------------
@@ -639,7 +643,7 @@ func (d *driver) configure(s *starting) error {
 func (d *driver) started(s *starting) error {
 	d.starting = nil
 	return d.c.Emit(brainwire.NewEvent("started").Set("session", d.session).Set("fresh", !s.resume).Set("held", []string{}).
-		Set("account", brainwire.SignedIn))
+		Set("account", brainwire.SignedIn).SetOptional("version", d.c.Version()))
 }
 
 // startedSignedOut answers a start the program refused for want of a
@@ -653,7 +657,7 @@ func (d *driver) startedSignedOut(s *starting) error {
 		d.session = brainwire.NewUUID()
 	}
 	return d.c.Emit(brainwire.NewEvent("started").Set("session", d.session).Set("fresh", !s.resume).Set("held", []string{}).
-		Set("account", brainwire.SignedOut))
+		Set("account", brainwire.SignedOut).SetOptional("version", d.c.Version()))
 }
 
 // update is one session/update of the running session's, read while a

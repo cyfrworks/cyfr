@@ -212,6 +212,7 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "fake-haiku", "effort": "high", "harness_tools": ["Bash", "Read"]},
                 "system": SYSTEM})
         started = d.expect("started", "a fresh start answers started")
+        expect(started.get("version") == "2.1.323", "the start names the version the program names", json.dumps(started))
         session = started["session"]
         expect(started["fresh"] is True and started["held"] == [] and len(session) == 36, "a new session holding nothing",
                started)

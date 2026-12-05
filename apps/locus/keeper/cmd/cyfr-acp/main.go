@@ -106,7 +106,7 @@ func run(name string, command []string) int {
 		return brainwire.Usage(name, fmt.Sprintf("usage: %s HARNESS [ARG]...: cyfr-acp runs under a program's name, one of %s",
 			strings.Join(names, " | "), strings.Join(names, ", ")))
 	}
-	return brainwire.Main(p.name, command, func(command []string, c *brainwire.Conn, home string) brainwire.Driver {
+	return brainwire.Main(p.name, programOf(p), command, func(command []string, c *brainwire.Conn, home string) brainwire.Driver {
 		return newDriver(p, command, c, home)
 	})
 }
