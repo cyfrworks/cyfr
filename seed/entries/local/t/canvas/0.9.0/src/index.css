@@ -508,3 +508,153 @@ button.chip {
   color: var(--t3);
   font-weight: 400;
 }
+
+/* The thread's cards: tiles that fill the width, a group's tiles inside it. */
+.items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  padding: 4px 16px 10px;
+}
+
+.items.closed {
+  opacity: 0.6;
+}
+
+.item {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--overlay);
+}
+
+.item.waits {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 60%, transparent) inset;
+}
+
+/* A group spans the row, its cards inside it. */
+.item.kind-group {
+  grid-column: 1 / -1;
+  background: color-mix(in srgb, var(--overlay) 55%, transparent);
+}
+
+.item > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.item .title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mark {
+  font-size: 11px;
+  color: var(--t2);
+  background: color-mix(in srgb, var(--raised) 70%, transparent);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.mark.waits {
+  color: var(--base);
+  background: var(--warn);
+}
+
+.item .text {
+  margin: 0;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.item .chips {
+  margin-top: 0;
+}
+
+.chip.picked {
+  color: var(--t1);
+  box-shadow: 0 0 0 1px var(--accent-2) inset;
+}
+
+.answer {
+  flex-basis: 100%;
+  color: var(--t2);
+  white-space: pre-wrap;
+}
+
+.jobs,
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+section > .jobs {
+  padding: 4px 16px 10px;
+}
+
+.jobs b {
+  font-weight: 500;
+}
+
+.files .link {
+  font: inherit;
+  color: var(--accent-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.inside {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.inside .item {
+  background: var(--overlay);
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A workspace thread on the daily thread's canvas: one row, a press shows it. */
+.thread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 9px 16px;
+  cursor: pointer;
+}
+
+.thread + .thread {
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.thread:hover,
+.thread:focus-visible {
+  background: color-mix(in srgb, var(--overlay) 60%, transparent);
+  outline: none;
+}
