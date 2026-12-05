@@ -194,10 +194,35 @@ describe("a desktop address naming the person's threads", () => {
 })
 
 describe("a workspace thread's address", () => {
-  test("is handed to the shell as the thread to show when the hook mounts on it", () => {
+  // The address the shell begins at names the screen's first thread: at
+  // the hook's mount and at the shell's rejoin, no move, so the shell keeps
+  // no thread it came from. A page's join is no beginning of the shell's.
+  test("is handed to the shell as its first thread when the hook mounts on it", () => {
     at("/a/@alice/workspace/thr_01")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01"}}])
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true}}])
+  })
+
+  test("is handed to the shell as its first thread when the shell joins again", () => {
+    at("/a/@alice/workspace/thr_03")
+    const {hook, pushed} = mount()
+    pushed.length = 0
+    hook.reconnected()
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_03", first: true}}])
+  })
+
+  // One navigation from the daily thread's address to a workspace
+  // thread's: the move's stop, then the new page's join's stop, at the
+  // address it moved to.
+  test("is a move, never the shell's first, at both stops of a navigation to it", () => {
+    const {pushed} = mount()
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
+    window.location.href = ORIGIN + "/a/@alice/workspace/thr_02"
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
+    assert.deepEqual(pushed, [
+      {event: "switch_canvas", payload: {canvas: "thr_02"}},
+      {event: "switch_canvas", payload: {canvas: "thr_02"}}
+    ])
   })
 
   test("is handed to the shell when the page moves to it", () => {

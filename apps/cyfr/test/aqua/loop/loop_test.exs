@@ -2570,6 +2570,159 @@ defmodule Aqua.LoopTest do
                    5_000
   end
 
+  describe "ui.thread.show, the opener's rule" do
+    @show %{"kind" => "ui.thread.show", "thread" => "previous"}
+    @moves_refused "ui.thread.show moves the screen only in a turn the person's own message " <>
+                     "opened, by its own call"
+
+    # The turn's one ui step, and what its call's result row says.
+    defp shown_step(ctx, thread, turn) do
+      {:ok, steps} = Tape.steps(ctx, turn)
+      [step] = Enum.filter(steps, &(&1.kind == "ui"))
+
+      [result] =
+        for %{kind: "tool_result", turn_id: id} = row <- lines(ctx, thread.id),
+            id == turn.id,
+            do: row.content
+
+      {step.outcome, result}
+    end
+
+    defp refuted_move!(thread_id) do
+      refute_received %ThreadEvent{kind: :intents, thread_id: ^thread_id}
+    end
+
+    test "a turn of Aqua's that the person's message opened announces the move on its thread, " <>
+           "and so does one a canvas's message opened, sent as the person",
+         %{ctx: ctx, thread: thread} do
+      user = ctx.user_id
+
+      for message <- [
+            %{author: user, sent_by: "person", content: "switch back"},
+            %{
+              author: Prima.Author.system(),
+              sent_by: "person",
+              content: "The canvas sent: moved a card",
+              payload: %{"card_send" => %{"acts" => []}}
+            }
+          ] do
+        {:ok, %{turn: turn}} =
+          Tape.accept(ctx, thread.id, %{
+            message: message,
+            turn: %{agent: "aqua", requested_by: user}
+          })
+
+        script!([calls([{"s", "ui", @show}]), reply("moved")])
+        assert :completed = Task.await(run(ctx, turn), 30_000)
+        thread_id = thread.id
+
+        assert_receive %ThreadEvent{
+                         kind: :intents,
+                         thread_id: ^thread_id,
+                         data: %{
+                           intents: [%{kind: "thread_show", thread: "previous"}],
+                           user_id: ^user
+                         }
+                       },
+                       5_000
+
+        assert {"ok", "done"} = shown_step(ctx, thread, turn)
+        stop_supervised!(ScriptedWorker)
+      end
+    end
+
+    test "a schedule's turn, a nudge's, and a schedule's turn the person's message joined are " <>
+           "refused with the sentence and announce nothing",
+         %{ctx: ctx, thread: thread} do
+      user = ctx.user_id
+      scheduled = %{ctx | origin: :schedule}
+
+      opened = [
+        fn ->
+          Tape.accept(scheduled, thread.id, %{
+            message: %{author: Prima.Author.system(), sent_by: "person", content: "brief me"},
+            turn: %{agent: "aqua", requested_by: user}
+          })
+        end,
+        fn ->
+          Tape.accept(ctx, thread.id, %{
+            message: %{
+              author: Prima.Author.system(),
+              sent_by: Prima.Author.system(),
+              content: Aqua.Nudge.nudge_line()
+            },
+            turn: %{agent: "aqua", requested_by: user}
+          })
+        end,
+        fn ->
+          {:ok, %{turn: turn}} =
+            accepted =
+            Tape.accept(scheduled, thread.id, %{
+              message: %{author: Prima.Author.system(), sent_by: "person", content: "brief me"},
+              turn: %{agent: "aqua", requested_by: user}
+            })
+
+          {:ok, %{message: %{turn_id: joined}}} =
+            Tape.accept(ctx, thread.id, %{
+              message: %{author: user, sent_by: "person", content: "and switch back"},
+              steer_turn_id: turn.id
+            })
+
+          assert joined == turn.id
+          accepted
+        end
+      ]
+
+      for open <- opened do
+        {:ok, %{turn: turn}} = open.()
+        script!([calls([{"s", "ui", @show}]), reply("stayed")])
+        assert :completed = Task.await(run(ctx, turn), 30_000)
+
+        assert {"error", result} = shown_step(ctx, thread, turn)
+        assert result =~ @moves_refused
+        refuted_move!(thread.id)
+        stop_supervised!(ScriptedWorker)
+      end
+    end
+
+    @tag timeout: @turn_end_test_timeout
+    test "a crew member's turn is refused with the sentence and announces nothing",
+         %{ctx: ctx, thread: daily} do
+      room = room!(ctx, daily, "reader", "Reader")
+      :ok = Aqua.Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
+      start_supervised!({ScriptedWorker, ref: @model, script: []})
+      ScriptedWorker.script([calls([{"s", "ui", @show}]), reply("stayed")])
+
+      {turn, _author, _sent_by} = asked!(ctx, daily, "reader", "switch back")
+      assert %{status: "completed", agent: "reader"} = turn
+
+      assert {"error", result} = shown_step(ctx, room, turn)
+      assert result =~ @moves_refused
+      refuted_move!(room.id)
+      refuted_move!(daily.id)
+    end
+
+    test "a page's call within the person's own turn is refused with the sentence and " <>
+           "announces nothing",
+         %{ctx: ctx, thread: thread} do
+      turn = accept!(ctx, thread, "switch back")
+      script!([{:probe, self()}, reply("stayed")])
+      task = run(ctx, turn)
+      assert_receive {:scripted_probe, model, _child}, 30_000
+      page = page!(ctx, turn, "ui", @show, false)
+      send(model, :continue)
+      assert :completed = Task.await(task, 60_000)
+
+      assert %{purpose: "page", outcome: "error"} = step!(ctx, turn, page.id)
+
+      assert [%{kind: "page_result", content: body}] =
+               Enum.filter(page_rows(ctx, thread), &(&1.kind == "page_result"))
+
+      assert body =~ @moves_refused
+      refuted_move!(thread.id)
+    end
+  end
+
   defp turn_root(ctx, turn) do
     {:ok, %{root_execution_id: root}} = Tape.turn(ctx, turn.id)
     root

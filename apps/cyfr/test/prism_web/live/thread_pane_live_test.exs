@@ -1034,6 +1034,68 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert links(pane) == []
   end
 
+  test "a thread Aqua's turn shows is asked of the host by the sender's pane on the turn's " <>
+         "thread, with no link; another person's pane and a pane on another thread ask nothing",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "Moon report",
+          payload: %{"workspace" => "w", "title" => "Moon report"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    {desktop, _html} = mount_desktop(conn)
+    panel = child!(desktop, "aqua-panel")
+    send(panel.pid, {:open, thread.id})
+    render(panel)
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), thread.id)
+
+    shown = fn ->
+      Prism.Frames.visible_canvas(:sys.get_state(desktop.pid).socket.assigns.frames)
+    end
+
+    show = [%{kind: "thread_show", thread: workspace.id}]
+
+    # Each announcement handled down the chain: the pane, its host, the
+    # screen.
+    heard = fn thread_id, user_id ->
+      Aqua.Tape.announce(here, thread_id, :intents, %{intents: show, user_id: user_id})
+      render(pane)
+      render(panel)
+      render(desktop)
+    end
+
+    heard.(thread.id, "someone-else")
+    heard.(workspace.id, here.user_id)
+    assert shown.() == "daily"
+
+    heard.(thread.id, here.user_id)
+    assert shown.() == workspace.id
+    assert links(pane) == []
+    refute_push_event(pane, "aqua:intents", %{intents: _})
+    to = PrismWeb.DesktopLive.thread_path(route(athanor), workspace.id)
+    assert_push_event(desktop, "navigate", %{to: ^to, replace: true})
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a navigate is offered only for a page the console serves", %{
     conn: conn,
     user: user,
