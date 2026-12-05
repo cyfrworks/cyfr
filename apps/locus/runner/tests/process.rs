@@ -2226,7 +2226,15 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
         input.as_bytes(),
         &unread.as_bytes()[16..],
     ];
-    let found = support::scan(service.pid(), &needles);
+    // Each AES-GCM call expands the seal key into its schedule on the
+    // stack: two consecutive round keys give the key back, so each is
+    // looked for.
+    let schedule = support::round_keys(&job.seal_key);
+    let rounds = schedule.iter().map(|round| &round[..]);
+    let found = support::scan(
+        service.pid(),
+        &needles.into_iter().chain(rounds).collect::<Vec<_>>(),
+    );
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
@@ -2234,6 +2242,7 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
         (&[0, 0, 0, 0, 0][..], 0),
         "token, keys' hex, keys' bytes, unread secret"
     );
+    assert_eq!(&found[8..], &[0; 28][..], "the seal key's round keys");
     // The input's string argument: the call document and the runner's own
     // values built from it are wiped; what may be left is Wasmtime's own
     // copy, which it makes of the values at the call and frees unwiped, the

@@ -276,17 +276,8 @@ pub fn seal_call(
     iv: &[u8; IV_BYTES],
 ) -> Result<String, InvalidField> {
     let aad = additional_data(direction, fields)?;
-    let cipher = Aes256Gcm::new(seal_key.into());
-    let sealed = cipher
-        .encrypt(
-            &Nonce::from(*iv),
-            Payload {
-                msg: plaintext,
-                aad: aad.as_bytes(),
-            },
-        )
+    let sealed = gcm(seal_key, iv, plaintext, aad.as_bytes(), true)
         .expect("AES-GCM seals any message a host call carries");
-    wipe_cipher_stack();
     // The cipher writes the ciphertext and then its tag; the wire carries
     // the IV, the tag and then the ciphertext.
     let (ciphertext, tag) = sealed.split_at(sealed.len() - TAG_BYTES);
@@ -316,18 +307,9 @@ pub fn open_call(
     message.extend_from_slice(ciphertext);
     message.extend_from_slice(tag);
     let iv: [u8; IV_BYTES] = iv.try_into().map_err(|_| Unsealable)?;
-    let opened = Aes256Gcm::new(seal_key.into())
-        .decrypt(
-            &Nonce::from(iv),
-            Payload {
-                msg: &message,
-                aad: aad.as_bytes(),
-            },
-        )
+    gcm(seal_key, &iv, &message, aad.as_bytes(), false)
         .map(Zeroizing::new)
-        .map_err(|_| Unsealable);
-    wipe_cipher_stack();
-    opened
+        .map_err(|_| Unsealable)
 }
 
 fn additional_data(direction: Direction, fields: &CallFields) -> Result<String, InvalidField> {
@@ -711,32 +693,58 @@ fn open_sealed(key: &[u8; 32], aad: &str, sealed: &[u8]) -> Option<Zeroizing<Vec
     message.extend_from_slice(ciphertext);
     message.extend_from_slice(tag);
     let iv: [u8; IV_BYTES] = iv.try_into().ok()?;
-    let opened = Aes256Gcm::new(key.into())
-        .decrypt(
-            &Nonce::from(iv),
-            Payload {
-                msg: &message,
-                aad: aad.as_bytes(),
-            },
-        )
+    gcm(key, &iv, &message, aad.as_bytes(), false)
         .ok()
-        .map(Zeroizing::new);
-    wipe_cipher_stack();
-    opened
+        .map(Zeroizing::new)
 }
 
-/// The most stack an AES-GCM call writes below its caller's frame on any
-/// backend `aes` picks at run time on x86_64 (VAES-512, VAES-256, AES-NI
-/// or its fixsliced software), in a debug or a release build: 17,984 bytes
-/// at most, VAES-512's in a debug build, measured with the crate's
-/// versions; rounded up to five pages.
+/// `msg` sealed (`seal`) or opened under `key`, then the stack the cipher
+/// used wiped: the crate's one AES-GCM call.
+fn gcm(
+    key: &[u8; 32],
+    iv: &[u8; IV_BYTES],
+    msg: &[u8],
+    aad: &[u8],
+    seal: bool,
+) -> Result<Vec<u8>, aes_gcm::Error> {
+    let done = gcm_below(key, iv, msg, aad, seal);
+    wipe_cipher_stack();
+    done
+}
+
+/// The cipher's whole life, its key's expansion included, in a frame of
+/// its own below `gcm`'s, so the wipe reaches every copy it makes: built
+/// inline in its caller, the cipher's constructor expands the schedule
+/// into the caller's frame, which a wipe below that frame never reaches.
+#[inline(never)]
+fn gcm_below(
+    key: &[u8; 32],
+    iv: &[u8; IV_BYTES],
+    msg: &[u8],
+    aad: &[u8],
+    seal: bool,
+) -> Result<Vec<u8>, aes_gcm::Error> {
+    let cipher = Aes256Gcm::new(key.into());
+    let payload = Payload { msg, aad };
+    if seal {
+        cipher.encrypt(&Nonce::from(*iv), payload)
+    } else {
+        cipher.decrypt(&Nonce::from(*iv), payload)
+    }
+}
+
+/// The most stack `gcm_below` writes below `gcm`'s frame on any backend
+/// `aes` picks at run time on x86_64 (VAES-512, VAES-256, AES-NI or its
+/// fixsliced software), in a debug or a release build: 18,912 bytes at
+/// most, VAES-512's in a debug build, measured with the crate's versions;
+/// rounded up to five pages.
 const CIPHER_STACK_BYTES: usize = 20 * 1024;
 
-/// Zeroes the stack an AES-GCM call just used below the caller's frame.
-/// The x86 backends copy the key's expanded schedule into their own
-/// frames (VAES-512 broadcasts each round key into a local the cipher's
-/// drop never reaches), and those frames stay in the thread's stack after
-/// the call. Run after each call, from the frame that made it.
+/// Zeroes the stack an AES-GCM call just used below `gcm`'s frame. The
+/// cipher's constructor expands the key's schedule into `gcm_below`'s
+/// frame and the x86 backends copy it into their own (VAES-512 broadcasts
+/// each round key into a local the cipher's drop never reaches), and
+/// those frames stay in the thread's stack after the call.
 ///
 /// Every thread that seals or opens runs on a `STACK_BYTES` stack: the
 /// runner's, its workers' and wasmtime's fibers, where the host keeps all

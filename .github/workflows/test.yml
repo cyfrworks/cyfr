@@ -962,9 +962,11 @@ jobs:
   # rust-toolchain.toml names (scripts/runner.sh), and the guard that
   # refuses a pair built from other sources (tests/runner-pair-test.sh).
   # Its release build is locus-bins', whose runner binary the imports test
-  # reads too: the list beside the filter holds for what ships, not only
-  # for the test build's binary (tests/libc_imports.rs). One job per
-  # architecture, each waiting for its own architecture's binaries alone.
+  # reads too and the memory tests run: the list beside the filter, and
+  # no key left in the runner's memory, hold for what ships, not only for
+  # the test build's binary (tests/libc_imports.rs, tests/support). One
+  # job per architecture, each waiting for its own architecture's
+  # binaries alone.
   runner:
     name: The runner's crate (amd64)
     needs: locus-bins
@@ -993,9 +995,12 @@ jobs:
       - uses: ./.github/actions/locus-bins
         with:
           arch: ${{ env.LOCUS_ARCH }}
-      - name: The release binary's imports
+      - name: The release binary's imports and memory
         working-directory: apps/locus/runner
-        run: CYFR_TEST_RUNNER_BINARY="$(../../../scripts/runner.sh pair)" cargo test --locked --test libc_imports
+        run: >-
+          CYFR_TEST_RUNNER_BINARY="$(../../../scripts/runner.sh pair)" cargo test --locked
+          --test libc_imports --test process --test invoke --
+          every_libc_import _left_in_the_runners_memory
       - name: Check the pair's guard
         run: bash tests/runner-pair-test.sh
 
