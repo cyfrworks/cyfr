@@ -392,7 +392,13 @@ defmodule PrismWeb.CanvasLive do
             aria-label="Minimise"
             title="Minimise"
           >
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <svg
+              class="h-4 w-4"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+            >
               <path stroke-linecap="round" d="M6 16h12" />
             </svg>
           </button>
