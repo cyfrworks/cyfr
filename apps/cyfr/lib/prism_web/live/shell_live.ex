@@ -131,6 +131,9 @@ defmodule PrismWeb.ShellLive do
   screen. After a move by a direction or the panel the page's address
   names the thread then shown, in place of the one before it; Aqua's
   panel is told each thread shown (`{:shown, subject}`) and follows it.
+  A page a turn of Aqua's opens for the person, the Schedules form it
+  filled, reaches this view from Aqua's panel (`{:open_page, href}`) and
+  opens over the canvas as any of Prism's pages does.
 
   A workspace thread's canvas carries Aqua's browser view of that thread
   (`PrismWeb.ShellLive.BrowserLive`, rendered here under the person's
@@ -4175,6 +4178,12 @@ defmodule PrismWeb.ShellLive do
 
   def handle_info({:show_thread, subject}, socket) when is_binary(subject),
     do: {:noreply, switch_followed(socket, %{"canvas" => subject})}
+
+  # A page a turn of Aqua's opened for the person through the pane and
+  # Aqua's panel (`{:open_page, href}`, the Schedules form it filled): it
+  # opens over the canvas as any of Prism's pages does.
+  def handle_info({:open_page, href}, socket) when is_binary(href),
+    do: {:noreply, push_event(socket, "navigate", %{to: href})}
 
   def handle_info({:deliver, tag, message}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &handle_info(message, &1))

@@ -99,7 +99,7 @@ var scheduleUpdateCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("Invalid --input: %w", err)
 			}
-			toolArgs.Input = ops.Nullable(inputMap)
+			toolArgs.Input = ops.Value(inputMap)
 		}
 		toolArgs.MissedRuns, toolArgs.CatchUpLimit = missedRunsFlags(cmd)
 

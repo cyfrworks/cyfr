@@ -4092,7 +4092,7 @@ type ScheduleCreateArgs struct {
 	ProfileId Field[string] `json:"profile_id,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
-	// Optional metadata (create/update). `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
+	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
@@ -4218,9 +4218,9 @@ type ScheduleUpdateArgs struct {
 	// Profile the schedule fires under; its consent authorizes the binding (create, required; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument.
 	ProfileId Field[string] `json:"profile_id,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
-	Input Field[*map[string]any] `json:"input,omitzero"`
-	// Optional metadata (create/update). `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
-	Metadata Field[*map[string]any] `json:"metadata,omitzero"`
+	Input Field[map[string]any] `json:"input,omitzero"`
+	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
+	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first

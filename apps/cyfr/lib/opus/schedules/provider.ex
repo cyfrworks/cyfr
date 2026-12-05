@@ -129,6 +129,12 @@ defmodule Opus.Schedules.Provider do
                        "name (e.g. 'api#fetch') and its arguments; for a line for Aqua " <>
                        "(reference agent:local.aqua), {\"line\": text} (create/update)"
 
+  @metadata_description "Optional metadata (create/update); an empty object is none, and " <>
+                          "clears it at update. `keep_outcome: true` files every completed " <>
+                          "run's output as a note in the schedule's athanor, named by " <>
+                          "`note_name` or, when unset, by the schedule's id; each run replaces " <>
+                          "the note before it."
+
   @behaviour Prima.Provider
 
   @impl true
@@ -190,8 +196,7 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
               Arg.new("metadata", {:map, Arg.new(nil, :json)},
-                description:
-                  "Optional metadata (create/update). `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it."
+                description: @metadata_description
               ),
               Arg.new("concurrency", :string,
                 description:
@@ -274,14 +279,9 @@ defmodule Opus.Schedules.Provider do
                 description:
                   "Profile the schedule fires under; its consent authorizes the binding (create, required; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument."
               ),
-              Arg.new("input", {:map, Arg.new(nil, :json)},
-                nullable: true,
-                description: @input_description
-              ),
+              Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
               Arg.new("metadata", {:map, Arg.new(nil, :json)},
-                nullable: true,
-                description:
-                  "Optional metadata (create/update). `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it."
+                description: @metadata_description
               ),
               Arg.new("concurrency", :string,
                 description:
@@ -393,7 +393,7 @@ defmodule Opus.Schedules.Provider do
         reference: @aqua_line,
         resolved_reference: @aqua_line,
         input: input_json,
-        metadata: if(args["metadata"], do: safe_encode(args["metadata"])),
+        metadata: metadata(args["metadata"]),
         profile_id: nil,
         concurrency: args["concurrency"] || "forbid"
       }
@@ -414,8 +414,6 @@ defmodule Opus.Schedules.Provider do
          :ok <- verify_reagent_exists(ctx, resolved_reference),
          :ok <- authorize_profile_binding(ctx, resolved_reference, args["profile_id"]),
          {:ok, input_json} <- call_input(args["input"]) do
-      metadata_json = if args["metadata"], do: safe_encode(args["metadata"]), else: nil
-
       attrs = %{
         user_id: ctx.user_id,
         maker: writer.maker,
@@ -424,7 +422,7 @@ defmodule Opus.Schedules.Provider do
         reference: reference,
         resolved_reference: resolved_reference,
         input: input_json,
-        metadata: metadata_json,
+        metadata: metadata(args["metadata"]),
         profile_id: args["profile_id"],
         concurrency: args["concurrency"] || "forbid"
       }
@@ -487,12 +485,7 @@ defmodule Opus.Schedules.Provider do
       with {:ok, update_attrs} <- target_update(ctx, schedule, args, update_attrs, line) do
         update_attrs =
           if Map.has_key?(args, "metadata"),
-            do:
-              Map.put(
-                update_attrs,
-                :metadata,
-                if(args["metadata"], do: safe_encode(args["metadata"]))
-              ),
+            do: Map.put(update_attrs, :metadata, metadata(args["metadata"])),
             else: update_attrs
 
         case Arca.CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, update_attrs,
@@ -1373,6 +1366,10 @@ defmodule Opus.Schedules.Provider do
   defp maybe_resolve_reference(_ctx, _args, update_attrs), do: {:ok, update_attrs}
 
   defp safe_encode(value), do: Prima.Json.safe_encode(value)
+
+  # Metadata as stored: an empty object, or none given, is none.
+  defp metadata(metadata) when metadata == %{} or is_nil(metadata), do: nil
+  defp metadata(metadata), do: safe_encode(metadata)
 
   # Binding a schedule to a profile mints a standing, attacker-timed
   # invocation conduit for that profile's authority — the consent

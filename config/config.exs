@@ -119,6 +119,12 @@ config :sanctum, :link_secret, nil
 # `proxy`, Caddy's with `domain`.
 config :cyfr, :hsts, :none
 
+# The longest request line a listener reads, its CRLF included: a longer
+# one is refused before routing. An address Aqua offers the person is held
+# to it (`Aqua.Loop`), so it is set here once for both.
+max_request_line_length = 10_000
+config :cyfr, :max_request_line_length, max_request_line_length
+
 # Configures the endpoint
 # The one endpoint: the API, the MCP transport, tinctures, and the Prism
 # LiveViews all answer on it — one origin, one cookie, one login — on its
@@ -147,7 +153,8 @@ config :cyfr, CyfrWeb.Endpoint,
     # config/runtime.exs says too, so dev and test serve what the release
     # serves. A WebSocket upgrades from HTTP/1.1 and SSE streams as an
     # HTTP/1.1 response, so neither needs HTTP/2.
-    http_2_options: [enabled: false]
+    http_2_options: [enabled: false],
+    http_1_options: [max_request_line_length: max_request_line_length]
   ]
 
 # Include module metadata in Logger output for filtering by emitter.

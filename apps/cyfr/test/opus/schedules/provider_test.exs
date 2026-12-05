@@ -269,6 +269,24 @@ defmodule Opus.Schedules.ProviderTest do
       assert result.metadata == %{"env" => "test"}
     end
 
+    # A caller that cannot send a null clears metadata with an empty object.
+    test "an update's empty metadata clears it, and its declaration takes no null", %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} =
+        Provider.handle(
+          "schedule",
+          ctx,
+          Map.put(schedule_args("cleared-metadata"), "metadata", %{"keep_outcome" => true})
+        )
+
+      clear = %{"action" => "update", "schedule_id" => id, "metadata" => %{}}
+      assert {:ok, _} = cast(clear)
+      assert {:ok, %{metadata: nil}} = Provider.handle("schedule", ctx, clear)
+      {:ok, row} = Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), id)
+      assert row.metadata == nil
+
+      assert {:error, _} = cast(%{clear | "metadata" => nil})
+    end
+
     test "rejects invalid cron expression", %{ctx: ctx} do
       args = %{
         "action" => "create",
@@ -426,7 +444,7 @@ defmodule Opus.Schedules.ProviderTest do
       {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args("kept-call"))
       update = %{"action" => "update", "schedule_id" => id, "input" => nil}
 
-      assert {:ok, _} = cast(update)
+      assert {:error, _} = cast(update)
 
       assert Provider.handle("schedule", ctx, update) ==
                {:error, {:invalid_argument, @call_input}}

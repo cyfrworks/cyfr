@@ -126,7 +126,10 @@ defmodule PrismWeb.ThreadPaneLive do
   What a turn asks of the browser is its sender's alone, heard by each of
   their panes on the turn's thread: a page the assistant points at is
   offered as a link under the thread (`<dom>-links`), never followed, so
-  the page the person is reading stays; a thread it shows
+  the page the person is reading stays, but for one the loop marks `open`
+  (the Schedules form Aqua filled for the person to press Create on,
+  `Aqua.Loop`), which is also handed to the host, `{:open_page, href}`,
+  whose screen opens it; a thread it shows
   (`ui.thread.show`) is handed to the host, `{:show_thread, subject}`
   with `daily`, `previous` or a workspace thread's id, whose screen
   decides what it shows; every other intent is pushed as `aqua:intents`
@@ -2192,6 +2195,8 @@ defmodule PrismWeb.ThreadPaneLive do
       end)
       |> Enum.filter(&served?/1)
       |> Enum.split_with(&(&1.kind == "navigate"))
+
+    for %{open: true, to: to} <- navigates, do: tell_host(socket, {:open_page, to})
 
     socket =
       Enum.reduce(navigates, socket, fn %{to: to}, socket ->

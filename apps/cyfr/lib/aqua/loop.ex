@@ -51,6 +51,28 @@ defmodule Aqua.Loop do
   runs as any turn of its member. A refused call is no question, so the
   turn goes on without it.
 
+  ## A schedule of a reagent
+
+  A turn cannot bind a profile to a timer: the binding is the person's
+  consent, which nothing on the guest plane gives. So a turn's own
+  `schedule.create` of a reagent is answered here, never dispatched: the
+  Schedules page's New Schedule form, filled in with what the call asked
+  (`PrismWeb.SchedulesLive`'s `?new`), is offered to the turn's sender as
+  a `navigate` intent: the link every `ui.navigate` makes under their
+  chat. It is marked `open`, which their screen follows at once, only in a
+  turn that may move the screen as `ui.thread.show` may: Aqua's own,
+  opened by the person's message, by its own call. The person's own Create
+  makes the schedule through their session. Nothing waits: a sender who is
+  not on the thread now sees no form and no link. The ask is read first,
+  and one the form cannot hold exactly is refused, naming what it holds: a
+  field it has not (`at`, since a reagent's schedule made there recurs,
+  `metadata`, `concurrency`), a value not as the form takes it (a line
+  break or other control character in a single line field among them), an
+  input that is not a call (`Prima.Call`), or an address longer than a
+  listener reads (`:max_request_line_length`). Nothing is dropped or
+  defaulted. A line for Aqua, and a page's call, are dispatched as any
+  call.
+
   ## The turn's read threads
 
   Every way a turn reads a thread's posts joins that thread to the turn's
@@ -108,6 +130,22 @@ defmodule Aqua.Loop do
   # each note this large at most.
   @flush_call Aqua.Loop.Policy.flush_call()
   @flush_note_max_bytes 64 * 1024
+  # A turn's schedule of a reagent: what the Schedules form holds, and the
+  # answer once it is offered (`schedule_form/2`).
+  @aqua_line Arca.CronSchedule.aqua_line()
+  @schedule_form_args ~w(name cron_expression reference profile_id input missed_runs catch_up_limit)
+  @schedule_form_holds "The person's Schedules form holds name, cron_expression, reference, " <>
+                         "profile_id, input {\"function\": name, \"args\": {…}}, and missed_runs " <>
+                         "(skip, or catch_up with a whole catch_up_limit)"
+  @schedule_form_once "A reagent's schedule made through the person's Schedules form recurs by " <>
+                        "cron_expression: a run at one time (at) is not on the form"
+  @schedule_form_long "The arguments are too long for the person's Schedules form to open with " <>
+                        "them: the person can make this schedule on the Schedules page themself"
+  @schedule_form_offered "The New Schedule form, filled in with this, is linked under the chat; " <>
+                           "when the person's own message asked for it and this thread is open on " <>
+                           "their screen, it opens there too. Nothing is scheduled until they " <>
+                           "press Create on it."
+
   # The sentence a move of the screen is refused with (`may_announce/3`).
   @moves_refused "ui.thread.show moves the screen only in a turn the person's own message " <>
                    "opened, by its own call"
@@ -1812,20 +1850,140 @@ defmodule Aqua.Loop do
     end
   end
 
+  defp execute(
+         %State{} = state,
+         %{purpose: purpose} = step,
+         %Call{
+           kind: :catalog,
+           tool: "schedule",
+           action: "create",
+           args: %{"reference" => reference} = args
+         }
+       )
+       when purpose != "page" and reference != @aqua_line,
+       do: schedule_form(state, step, args)
+
   defp execute(%State{} = state, step, %Call{} = call), do: dispatch_call(state, step, call)
+
+  # A reagent's schedule asked by the turn, offered to the sender as the
+  # form they press Create on: a link, which opens by itself only where a
+  # move of the screen is the turn's to make (`may_announce/3`).
+  defp schedule_form(%State{} = state, step, args) do
+    with :ok <- form_holds(args),
+         path = "/schedules?" <> URI.encode_query(form_query(args), :www_form),
+         :ok <- form_fits(state, path),
+         {:ok, link} <- Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path}) do
+      opened = Map.put(link, :open, true)
+      intent = if may_announce(state, step, opened) == :ok, do: opened, else: link
+      announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
+
+      {:ok, @schedule_form_offered}
+    end
+  end
+
+  defp form_holds(%{"at" => _}), do: {:error, @schedule_form_once}
+
+  defp form_holds(args) do
+    case Map.keys(args) -- @schedule_form_args do
+      [] ->
+        # In the form's order, so one ask is always refused for the same field.
+        Enum.find_value(@schedule_form_args, :ok, fn key ->
+          case is_map_key(args, key) && form_value(key, args[key], args) do
+            {:error, said} -> {:error, "#{@schedule_form_holds}; #{said}"}
+            _held -> nil
+          end
+        end)
+
+      unheld ->
+        {:error, "#{@schedule_form_holds}, not #{Enum.join(Enum.sort(unheld), ", ")}"}
+    end
+  end
+
+  # Whether one asked value is as the form takes it: nil when it is, else
+  # what is wrong with it.
+  defp form_value("input", %{"function" => function, "args" => call_args} = input, _args)
+       when map_size(input) == 2 do
+    case Prima.Call.new(function, call_args) do
+      {:ok, _call} -> nil
+      {:error, :function} -> {:error, "input's function is a canonical name, as api#fetch"}
+      {:error, :args} -> {:error, "input's args are a JSON object"}
+    end
+  end
+
+  defp form_value("input", _input, _args),
+    do: {:error, "input must be exactly {\"function\": name, \"args\": {…}}"}
+
+  defp form_value("missed_runs", value, _args) when value in ["skip", "catch_up"], do: nil
+  defp form_value("missed_runs", _value, _args), do: {:error, "missed_runs is skip or catch_up"}
+
+  defp form_value("catch_up_limit", limit, %{"missed_runs" => "catch_up"})
+       when is_integer(limit),
+       do: nil
+
+  defp form_value("catch_up_limit", _limit, _args),
+    do: {:error, "catch_up_limit is a whole number, with missed_runs catch_up"}
+
+  # Every field but the arguments is a single line input, which drops a
+  # line break; no control character is shown as asked.
+  defp form_value(key, value, _args) when is_binary(value) do
+    if String.match?(value, ~r/\p{Cc}/u),
+      do: {:error, "#{key} is one line, with no line break or other control character"}
+  end
+
+  defp form_value(key, _value, _args), do: {:error, "#{key} is text"}
+
+  # The form's query for an ask `form_holds/1` passed, each value as the
+  # form shows it.
+  defp form_query(args) do
+    input = Map.get(args, "input", %{})
+
+    [
+      {"new", ""},
+      {"name", args["name"]},
+      {"cron_expression", args["cron_expression"]},
+      {"reference", args["reference"]},
+      {"profile_id", args["profile_id"]},
+      {"function", input["function"]},
+      {"args", input["args"] && Jason.encode!(input["args"])},
+      {"missed_runs", args["missed_runs"]},
+      {"catch_up_limit", args["catch_up_limit"] && Integer.to_string(args["catch_up_limit"])}
+    ]
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
+  # The request line a browser sends to open the address, under the
+  # athanor's route as the console spells it (`PrismWeb.Focus.path/2`),
+  # read in whole by a listener only up to its bound.
+  defp form_fits(%State{} = state, path) do
+    ctx = ctx(state)
+
+    with {:ok, athanor} <- Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id) do
+      line =
+        "GET /a/" <> Sanctum.Tenancy.Athanors.route_slug(athanor) <> path <> " HTTP/1.1\r\n"
+
+      if byte_size(line) <= Application.fetch_env!(:cyfr, :max_request_line_length),
+        do: :ok,
+        else: {:error, @schedule_form_long}
+    end
+  end
 
   # Moving a screen is the person's to ask: a turn of Aqua's own that a
   # person's message opened (`Aqua.Loop.Turn.again/1`) may, by its own
   # call. A schedule's turn, a nudge's, a crew member's and a page's call
   # may not, nor does a person's message joining a turn another source
-  # opened change whose turn it is.
-  defp may_announce(%State{turn: turn}, step, %{kind: "thread_show"}) do
-    if Turn.again(turn) == :message and step.purpose != "page",
-      do: :ok,
-      else: {:error, @moves_refused}
+  # opened change whose turn it is. A thread shown and a page marked
+  # `open` move it; any other intent does not.
+  defp may_announce(%State{turn: turn}, step, intent) do
+    cond do
+      not moves_screen?(intent) -> :ok
+      Turn.again(turn) == :message and step.purpose != "page" -> :ok
+      true -> {:error, @moves_refused}
+    end
   end
 
-  defp may_announce(_state, _step, _intent), do: :ok
+  defp moves_screen?(%{kind: "thread_show"}), do: true
+  defp moves_screen?(%{open: true}), do: true
+  defp moves_screen?(_intent), do: false
 
   defp dispatch_call(%State{spec: spec} = state, step, %Call{} = call) do
     Binding.dispatch(call, %{

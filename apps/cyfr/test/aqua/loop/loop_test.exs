@@ -384,6 +384,17 @@ defmodule Aqua.LoopTest do
     }
   end
 
+  @schedule_ask %{
+    "action" => "create",
+    "name" => "supplier-check",
+    "cron_expression" => "* * * * *",
+    "reference" => "r:local.http",
+    "profile_id" => "prof_x",
+    "input" => %{"function" => "api#head", "args" => %{"url" => "https://x.invalid/"}},
+    "missed_runs" => "catch_up",
+    "catch_up_limit" => 3
+  }
+
   defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
 
   defp keep(events) do
@@ -428,6 +439,166 @@ defmodule Aqua.LoopTest do
 
     {:ok, steps} = Tape.steps(ctx, turn)
     assert %{outcome: "ok"} = Enum.find(steps, &(&1.kind == "ui"))
+  end
+
+  # The person's consent binds a profile to a timer; a turn cannot give
+  # it, so its ask reaches the person as the form they press Create on.
+  test "a turn's schedule of a reagent offers its sender the filled Schedules form, and makes none",
+       %{ctx: ctx, thread: thread} do
+    script!([calls([{"c1", "schedule", @schedule_ask}]), reply("ok")])
+
+    turn = accept!(ctx, thread, "check the supplier every minute")
+    assert :completed = Task.await(run(ctx, turn), 30_000)
+    user = ctx.user_id
+
+    assert_receive %ThreadEvent{
+                     kind: :intents,
+                     data: %{intents: [%{kind: "navigate", to: to, open: true}], user_id: ^user}
+                   },
+                   5_000
+
+    assert ["/schedules", query] = String.split(to, "?")
+
+    assert URI.decode_query(query) == %{
+             "new" => "",
+             "name" => "supplier-check",
+             "cron_expression" => "* * * * *",
+             "reference" => "r:local.http",
+             "profile_id" => "prof_x",
+             "function" => "api#head",
+             "args" => ~s({"url":"https://x.invalid/"}),
+             "missed_runs" => "catch_up",
+             "catch_up_limit" => "3"
+           }
+
+    {:ok, steps} = Tape.steps(ctx, turn)
+    assert [%{outcome: "ok"}] = Enum.filter(steps, &(&1.tool == "schedule"))
+    assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
+  end
+
+  # Only a turn that may move the screen (`ui.thread.show`'s rule) opens
+  # the form; any other offers its link alone, and its answer is the same.
+  @tag timeout: @turn_end_test_timeout
+  test "a schedule's turn and a crew member's turn offer the filled form as a link that " <>
+         "opens nothing",
+       %{ctx: ctx, thread: daily} do
+    user = ctx.user_id
+
+    {:ok, %{turn: scheduled}} =
+      Tape.accept(%{ctx | origin: :schedule}, daily.id, %{
+        message: %{author: Prima.Author.system(), sent_by: "person", content: "check stock"},
+        turn: %{agent: "aqua", requested_by: user}
+      })
+
+    script!([calls([{"c1", "schedule", @schedule_ask}]), reply("ok")])
+    assert :completed = Task.await(run(ctx, scheduled), 30_000)
+    stop_supervised!(ScriptedWorker)
+
+    room = room!(ctx, daily, "reader", "Reader")
+    :ok = Aqua.Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
+    start_supervised!({ScriptedWorker, ref: @model, script: []})
+    ScriptedWorker.script([calls([{"c1", "schedule", @schedule_ask}]), reply("ok")])
+    {crew, _author, _sent_by} = asked!(ctx, daily, "reader", "check stock")
+    assert %{status: "completed", agent: "reader"} = crew
+
+    for {thread_id, turn} <- [{daily.id, scheduled}, {room.id, crew}] do
+      assert_receive %ThreadEvent{
+                       kind: :intents,
+                       thread_id: ^thread_id,
+                       data: %{intents: [%{kind: "navigate", to: "/schedules?" <> _} = link]}
+                     },
+                     5_000
+
+      refute Map.has_key?(link, :open)
+
+      assert [said] =
+               for(
+                 %{kind: "tool_result", turn_id: id} = row <- lines(ctx, thread_id),
+                 id == turn.id,
+                 do: row.content
+               )
+
+      assert said =~ "is linked under the chat"
+    end
+
+    assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
+  end
+
+  # Nothing of an ask is dropped or defaulted, and no address is offered
+  # that a listener would refuse to read.
+  test "an ask the form cannot hold exactly is refused, saying what the form holds",
+       %{ctx: ctx, thread: thread} do
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
+    bound = Application.fetch_env!(:cyfr, :max_request_line_length)
+    long = &put_in(@schedule_ask, ["input", "args"], %{"url" => String.duplicate("a", &1)})
+    fits = bound - request_line_bytes(athanor, long.(0))
+    assert request_line_bytes(athanor, long.(fits)) == bound
+
+    holds = "The person's Schedules form holds name, cron_expression"
+    too_long = "too long for the person's Schedules form"
+
+    asks = [
+      {put_in(@schedule_ask, ["input", "args"], ["https://x.invalid/"]),
+       [holds, "input's args are a JSON object"]},
+      {%{@schedule_ask | "missed_runs" => "sometimes"},
+       [holds, "missed_runs is skip or catch_up"]},
+      {%{@schedule_ask | "name" => "supplier\ncheck"},
+       [holds, "name is one line, with no line break or other control character"]},
+      {Map.put(@schedule_ask, "at", "2027-01-01T09:00:00Z"),
+       ["recurs by cron_expression", "a run at one time (at) is not on the form"]},
+      {long.(10_000), [too_long, "on the Schedules page"]},
+      {long.(fits + 1), [too_long]},
+      {long.(fits), []}
+    ]
+
+    script!([
+      calls(
+        for({ask, _said} <- asks, do: {"c#{System.unique_integer([:positive])}", "schedule", ask})
+      ),
+      reply("ok")
+    ])
+
+    turn = accept!(ctx, thread, "check the supplier every minute")
+    assert :completed = Task.await(run(ctx, turn), 30_000)
+
+    {:ok, steps} = Tape.steps(ctx, turn)
+    asked = steps |> Enum.filter(&(&1.tool == "schedule")) |> Enum.sort_by(& &1.seq)
+    assert length(asked) == length(asks)
+
+    for {step, {_ask, said}} <- Enum.zip(asked, asks) do
+      if said == [] do
+        assert step.outcome == "ok"
+      else
+        assert %{outcome: "error", error: error} = step
+        for words <- said, do: assert(error =~ words)
+      end
+    end
+
+    assert_receive %ThreadEvent{kind: :intents, data: %{intents: [%{to: to}]}}, 5_000
+    assert to =~ String.duplicate("a", fits)
+    refute_received %ThreadEvent{kind: :intents}
+  end
+
+  # The request line a browser sends for the offer of `ask`, under the
+  # athanor's route, as `Aqua.Loop` measures it.
+  defp request_line_bytes(athanor, ask) do
+    input = ask["input"]
+
+    query =
+      ask
+      |> Map.drop(["action", "input"])
+      |> Map.merge(%{
+        "new" => "",
+        "function" => input["function"],
+        "args" => Jason.encode!(input["args"])
+      })
+      |> Map.update("catch_up_limit", nil, &Integer.to_string/1)
+
+    byte_size(
+      "GET /a/" <>
+        Sanctum.Tenancy.Athanors.route_slug(athanor) <>
+        "/schedules?" <> URI.encode_query(query, :www_form) <> " HTTP/1.1\r\n"
+    )
   end
 
   test "a later turn reads that a file of an earlier post was deleted from Files, and runs",

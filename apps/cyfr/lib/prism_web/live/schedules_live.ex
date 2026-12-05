@@ -23,9 +23,21 @@ defmodule PrismWeb.SchedulesLive do
   object is told in the form and saves nothing.
 
   A schedule runs its reagent under the profile it names, standing on
-  the person's grant: making it on this page is the person's decision that
-  it runs, so no grant asks again who may start it. A run a schedule
-  starts records the `schedule` origin.
+  the person's grant: the form picks it from the reagent's own grants
+  (`PrismWeb.ProfileSelect`), chosen again whenever the reagent changes,
+  the rest of the form standing; an edited schedule's own grant is offered
+  though it is no longer listed, while the form names its reagent.
+  Making it on this page is the person's decision that it runs, so no
+  grant asks again who may start it. A run a schedule starts records the
+  `schedule` origin.
+
+  Aqua asks for a schedule of a reagent here: its `schedule.create` from
+  a turn opens this page's New Schedule form, filled in, through a link
+  under the person's chat (`Aqua.Loop`), and the person's own Create makes
+  it. The query `?new` opens the form with what it names: `name`,
+  `cron_expression`, `reference`, `profile_id`, `function`, `args`,
+  `missed_runs` and `catch_up_limit`, and the form it opened
+  closes back to the bare page.
 
   A schedule may instead hold a line for Aqua: each time it runs, Aqua is
   sent the line in the person's daily thread, under the schedule's name,
@@ -53,7 +65,7 @@ defmodule PrismWeb.SchedulesLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
-  alias PrismWeb.SystemLayer
+  alias PrismWeb.{ProfileSelect, SystemLayer}
 
   require Logger
 
@@ -116,6 +128,7 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:rooms, %{})
       |> assign(:feeds, [])
       |> assign(:reagents, [])
+      |> assign(:profiles, [])
       |> assign(:loading, true)
       |> assign(:show_create, false)
       |> assign(:cron_preset, "")
@@ -124,6 +137,7 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:editing, nil)
       |> assign(:form_error, nil)
       |> assign(:focused_id, nil)
+      |> assign(:offered, false)
 
     {:ok, socket}
   end
@@ -159,6 +173,14 @@ defmodule PrismWeb.SchedulesLive do
       when target in ["reagent", "aqua"] do
     form = Map.merge(socket.assigns.form.params, %{"target" => target})
     {:noreply, assign(socket, :form, to_form(form))}
+  end
+
+  # Another reagent named: the rest of the form stands, and the grant,
+  # which is the reagent's, is chosen again from that reagent's grants. The
+  # browser sends the one field.
+  def handle_event("reference_change", %{"reference" => reference}, socket) do
+    form = Map.merge(socket.assigns.form.params, %{"reference" => reference, "profile_id" => ""})
+    {:noreply, socket |> assign(:form, to_form(form)) |> load_profiles()}
   end
 
   def handle_event("create", %{"name" => name, "target" => "aqua"} = params, socket) do
@@ -291,8 +313,44 @@ defmodule PrismWeb.SchedulesLive do
     # no detail row to open — a schedule IS its row — so focus marks the
     # row instead of expanding it. Unlike the pages with a click-driven
     # expansion, nothing else sets this, so an absent key clears it.
-    {:noreply, assign(socket, :focused_id, focused_id(params["id"]))}
+    {:noreply,
+     socket
+     |> assign(:focused_id, focused_id(params["id"]))
+     |> open_new(params)}
   end
+
+  # `?new` opens the New Schedule form filled with what the query names;
+  # the form's own reads (reagents and grants) wait for the connection.
+  defp open_new(socket, %{"new" => _} = params) do
+    # A field the query holds as other than a string (`name[a]=b`) is
+    # read as absent.
+    params = for {key, value} <- params, is_binary(value), into: %{}, do: {key, value}
+    cron = params["cron_expression"] || ""
+
+    preset =
+      cond do
+        cron == "" -> ""
+        Enum.any?(@cron_presets, &(elem(&1, 1) == cron)) -> cron
+        true -> "custom"
+      end
+
+    form = Map.merge(@empty_form, Map.take(params, Map.keys(@empty_form) -- ["target", "line"]))
+
+    socket =
+      assign(socket,
+        show_create: true,
+        offered: true,
+        editing: nil,
+        form_error: nil,
+        cron_preset: preset,
+        cron_custom: cron,
+        form: to_form(form)
+      )
+
+    if connected?(socket), do: socket |> fetch_reagents() |> load_profiles(), else: socket
+  end
+
+  defp open_new(socket, _params), do: socket
 
   defp focused_id(id) when is_binary(id) and id != "", do: id
   defp focused_id(_id), do: nil
@@ -348,6 +406,18 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
+  # A form `?new` opened closes back to the bare page, so a reload after
+  # its Create shows the list rather than the same form filled again.
+  defp close_form(%{assigns: %{offered: true}} = socket) do
+    socket
+    |> assign(:offered, false)
+    |> push_patch(
+      to: PrismWeb.Focus.path(socket.assigns.athanor_route, "/schedules"),
+      replace: true
+    )
+    |> close_form()
+  end
+
   defp close_form(socket) do
     assign(socket,
       show_create: false,
@@ -355,6 +425,7 @@ defmodule PrismWeb.SchedulesLive do
       form_error: nil,
       cron_preset: "",
       cron_custom: "",
+      profiles: [],
       form: to_form(@empty_form)
     )
   end
@@ -372,6 +443,7 @@ defmodule PrismWeb.SchedulesLive do
       cron_custom: cron,
       form: to_form(edit_params(sched))
     )
+    |> load_profiles()
   end
 
   # The schedule changed after the form was opened: the form shows it as
@@ -479,6 +551,30 @@ defmodule PrismWeb.SchedulesLive do
 
   defp reagent_options(reagents, _current), do: reagents
 
+  # The grants of the reagent the form names, read when it is named.
+  defp load_profiles(socket),
+    do:
+      assign(
+        socket,
+        :profiles,
+        ProfileSelect.offered(socket, socket.assigns.form.params["reference"])
+      )
+
+  # The grants the select offers: the reagent's own, and an edited
+  # schedule's stored grant though it is no longer listed, while the form
+  # still names that schedule's reagent, so its other changes save without
+  # binding it again.
+  defp profile_options(profiles, %{} = editing, form) do
+    stored = f(editing, :profile_id)
+
+    if is_binary(stored) and form.params["reference"] == f(editing, :reference) and
+         not Enum.any?(profiles, &(&1.id == stored)),
+       do: [%{id: stored} | profiles],
+       else: profiles
+  end
+
+  defp profile_options(profiles, nil, _form), do: profiles
+
   defp cron_of(socket, params) do
     case socket.assigns.cron_preset do
       "custom" -> params["cron_custom"] || ""
@@ -499,7 +595,7 @@ defmodule PrismWeb.SchedulesLive do
         {:error, "Please select a schedule frequency"}
 
       not is_binary(params["profile_id"]) or String.trim(params["profile_id"]) == "" ->
-        {:error, "Please enter the profile that authorizes this schedule"}
+        {:error, "Please choose the grant this schedule runs under"}
 
       true ->
         with {:ok, call} <- read_call(params["function"], params["args"] || ""),
@@ -638,9 +734,15 @@ defmodule PrismWeb.SchedulesLive do
   defp status_badge_color("paused"), do: "yellow"
   defp status_badge_color(_), do: "gray"
 
-  defp cron_label(expr) do
+  # A schedule's time as the form's Frequency shows it: a preset's name
+  # and its cron, a custom cron alone, and one set for one time as Once.
+  defp cron_label(%{once: true} = sched), do: "Once — " <> f(sched, :cron_expression)
+
+  defp cron_label(sched) do
+    expr = f(sched, :cron_expression)
+
     case Enum.find(@cron_presets, fn {_label, val} -> val == expr end) do
-      {label, _} -> label
+      {label, _} -> "#{label} — #{expr}"
       nil -> expr
     end
   end
@@ -746,6 +848,7 @@ defmodule PrismWeb.SchedulesLive do
                   <select
                     name="reference"
                     required
+                    phx-change="reference_change"
                     class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="" disabled selected={@form[:reference].value == ""}>
@@ -759,6 +862,8 @@ defmodule PrismWeb.SchedulesLive do
                   <.input
                     name="reference"
                     value={@form[:reference].value}
+                    phx-change="reference_change"
+                    phx-debounce="blur"
                     placeholder="r:local.weather:1.0.0"
                     required
                     class="font-mono"
@@ -770,15 +875,10 @@ defmodule PrismWeb.SchedulesLive do
               </div>
               <div :if={@form[:target].value != "aqua"}>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Profile</label>
-                <.input
-                  name="profile_id"
-                  value={@form[:profile_id].value}
-                  required
-                  placeholder="profile id"
+                <ProfileSelect.profile_select
+                  profiles={profile_options(@profiles, @editing, @form)}
+                  selected={@form[:profile_id].value}
                 />
-                <p class="mt-1 text-xs text-gray-500">
-                  Enter a consented profile for this reagent. Its consent authorizes each run.
-                </p>
               </div>
               <div :if={@form[:target].value != "aqua"}>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Function</label>
@@ -923,12 +1023,7 @@ defmodule PrismWeb.SchedulesLive do
                     </span>
                   </td>
                   <td class="px-4 py-3 text-sm whitespace-nowrap">
-                    <span class="text-gray-300" title={f(sched, :cron_expression)}>
-                      {if f(sched, :once), do: "Once", else: cron_label(f(sched, :cron_expression))}
-                    </span>
-                    <span class="block text-xs text-gray-500 font-mono">
-                      {f(sched, :cron_expression)}
-                    </span>
+                    <span class="text-gray-300">{cron_label(sched)}</span>
                   </td>
                   <td class="px-4 py-3 text-sm">
                     <form

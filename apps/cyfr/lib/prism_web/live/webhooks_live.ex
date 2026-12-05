@@ -20,7 +20,7 @@ defmodule PrismWeb.WebhooksLive do
   wherever the person proved it.
 
   The form picks that profile from the target reagent's own grants
-  (`profile.list`), so the person never types an id.
+  (`PrismWeb.ProfileSelect`), so the person never types an id.
 
   A webhook calls one function of its target reagent: the form names the
   function and the arguments template, a JSON object read strictly as the
@@ -40,6 +40,7 @@ defmodule PrismWeb.WebhooksLive do
   on_mount PrismWeb.SystemLayer.Hook
 
   alias Phoenix.LiveView.JS
+  alias PrismWeb.ProfileSelect
   alias PrismWeb.SystemLayer
   require Logger
 
@@ -377,31 +378,17 @@ defmodule PrismWeb.WebhooksLive do
   # profiles, read when the target is named. A target that names no
   # reagent, or one never granted, offers none.
   defp load_profiles(socket, target_ref),
-    do: assign(socket, :profiles, offered_profiles(socket, target_ref))
-
-  defp offered_profiles(socket, target_ref) when is_binary(target_ref) and target_ref != "" do
-    case call_tool(socket, "profile/list", %{"ref" => target_ref}) do
-      {:ok, %{profiles: profiles}} -> Enum.filter(profiles, &(&1[:status] == :active))
-      _unread -> []
-    end
-  end
-
-  defp offered_profiles(_socket, _target_ref), do: []
+    do: assign(socket, :profiles, ProfileSelect.offered(socket, target_ref))
 
   # A submit names a grant the form offers for its target, read again as
   # the select is filled: one it never offered is refused, nothing made.
   defp offered_profile(socket, params) do
-    offered = Enum.map(offered_profiles(socket, params["target_ref"]), & &1.id)
+    offered = Enum.map(ProfileSelect.offered(socket, params["target_ref"]), & &1.id)
 
     if params["profile_id"] in offered,
       do: :ok,
       else: {:error, "Choose one of the target reagent's grants."}
   end
-
-  defp profile_option(%{label: label, id: id}) when is_binary(label) and label != "",
-    do: "#{label} (#{id})"
-
-  defp profile_option(%{id: id}), do: id
 
   defp fetch_webhooks(socket) do
     list =
@@ -521,22 +508,7 @@ defmodule PrismWeb.WebhooksLive do
 
           <div>
             <label class="block text-xs text-gray-500 uppercase mb-1">Profile</label>
-            <select
-              name="profile_id"
-              required
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
-            >
-              <option value="">
-                {if @profiles == [], do: "No grant to choose", else: "Choose a grant"}
-              </option>
-              <option
-                :for={profile <- @profiles}
-                value={profile.id}
-                selected={profile.id == @form_profile_id}
-              >
-                {profile_option(profile)}
-              </option>
-            </select>
+            <ProfileSelect.profile_select profiles={@profiles} selected={@form_profile_id} />
             <p class="text-xs text-gray-600 mt-1">
               Deliveries run under this grant of the target reagent. Name the target first;
               a reagent never granted has none, so grant it from its page.

@@ -21,7 +21,9 @@ defmodule PrismWeb.AquaPanelLive do
   thread, whose room's canvas is shown.
   A thread Aqua's turn shows (`ui.thread.show`), which the pane hands on,
   is asked of the shell as it is named, `daily`, `previous` or a workspace
-  thread's id, and the panel follows the screen.
+  thread's id, and the panel follows the screen. A page the pane hands on
+  to open (`{:open_page, href}`, the Schedules form Aqua filled) is asked
+  of the shell, which opens it over the canvas as it opens any page.
 
   Today's daily thread is made through the tool a headless client asks
   (`thread.today`). Only the person opening the panel on it makes it,
@@ -806,6 +808,13 @@ defmodule PrismWeb.AquaPanelLive do
   # decides it as it decides a press; the panel follows what it shows.
   def handle_info({:pane, _pane, {:show_thread, subject}}, socket) when is_binary(subject),
     do: {:noreply, ask_screen(socket, subject)}
+
+  # A page Aqua's turn opened for the person (`{:open_page, href}`), asked
+  # of the shell, which holds the page's address.
+  def handle_info({:pane, _pane, {:open_page, href}}, socket) when is_binary(href) do
+    if socket.parent_pid, do: send(socket.parent_pid, {:open_page, href})
+    {:noreply, socket}
+  end
 
   # A grant the pane's turn needs: asked in the panel's own layer, under
   # the panel's context; the outcome goes back to the pane.
