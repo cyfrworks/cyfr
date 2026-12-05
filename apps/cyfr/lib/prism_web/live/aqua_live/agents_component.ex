@@ -2556,7 +2556,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             value={m.id}
             selected={@chosen_model == m.id}
           >
-            {m.name}
+            {m.name}{if m.id == @program_default, do: " (the program's default)"}
           </option>
         </select>
       </form>
@@ -3274,6 +3274,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       asked: if(not here? or ready?, do: program),
       asked_listing: if(mine?, do: assigns.listings[program]),
       program_models: listing && listing.models,
+      # The model the program takes when a member names none, marked among
+      # its models; the empty value stays the member's way to follow it.
+      program_default: listing && Map.get(listing, :default),
       options_here: options,
       access: if(here?, do: access_choices(listing), else: [])
     ]
