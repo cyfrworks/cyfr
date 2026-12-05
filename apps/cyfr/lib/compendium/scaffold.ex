@@ -602,24 +602,22 @@ defmodule Compendium.Scaffold do
   // The kinds drawn by their own look; any other kind is drawn plain.
   export const KINDS = __KINDS__
 
-  // The stream's envelope: the field that names an item, the kind that
-  // takes one away, and the kind that clears the picture.
+  // The stream's envelope: the field that names an item, and the kind
+  // that clears the picture.
   export const KEY = "id"
-  export const REMOVAL = "removed"
   export const RESET = "reset"
 
   // A picture holds no item.
   export const EMPTY = Object.freeze({items: new Map()})
 
-  // `item` folded into `picture`, which is left as it was: a removal takes
-  // its item away, a reset clears the picture, and any other item stands
-  // in place of the one it names. An item that names nothing is no item.
+  // `item` folded into `picture`, which is left as it was: a reset clears
+  // the picture, and any other item stands in place of the one it names.
+  // An item that names nothing is no item.
   export function fold(picture, item) {
     if (item === null || typeof item !== "object" || typeof item[KEY] !== "string") return picture
     if (item.kind === RESET) return EMPTY
     const items = new Map(picture.items)
-    if (item.kind === REMOVAL) items.delete(item[KEY])
-    else items.set(item[KEY], item)
+    items.set(item[KEY], item)
     return {items}
   }
 
@@ -694,7 +692,7 @@ defmodule Compendium.Scaffold do
     const jobs = card.jobs ?? []
     if (jobs.length === 0) return null
     const rows = jobs.map((job) =>
-      make(doc, "li", "card-job", make(doc, "span", "card-member", text(job.member)), make(doc, "span", "card-job-state", text(job.state)))
+      make(doc, "li", "card-job", make(doc, "span", "card-member", text(job.member)), make(doc, "span", "card-job-state", text(job.status)))
     )
     return make(doc, "ul", "card-people", ...rows, more(card.jobs_more, doc))
   }

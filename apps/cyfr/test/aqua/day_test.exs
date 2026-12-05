@@ -202,12 +202,12 @@ defmodule Aqua.DayTest do
     assert today in days
   end
 
-  # The zone database is read in one module: the node's own
-  # `:time_zone_database` stays unset, so no other code reads zones by
-  # accident.
+  # The zone database is read in one module, `Cyfr.Day`, whose date the
+  # day reads: the node's own `:time_zone_database` stays unset, so no
+  # other code reads zones by accident.
   @root Path.expand("../../../..", __DIR__)
 
-  test "no source but Aqua.Day and the one definition of a zone names the zone database" do
+  test "no source but Cyfr.Day and the one definition of a zone names the zone database" do
     sources =
       (Path.wildcard(Path.join(@root, "apps/*/lib/**/*")) ++
          Path.wildcard(Path.join(@root, "config/**/*")))
@@ -220,14 +220,14 @@ defmodule Aqua.DayTest do
           do: Path.relative_to(path, @root)
 
     # The positive control: the scan reads lib and config, and finds the
-    # modules that name it: the day, and CYFR's one definition of a zone,
-    # which Aqua's browser holds where its argument is built and Aqua where
-    # the zone is stored (`Opus.Browser.zone?/1`).
-    assert "apps/cyfr/lib/aqua/day.ex" in naming
+    # modules that name it: a person's date, and CYFR's one definition of
+    # a zone, which Aqua's browser holds where its argument is built and
+    # Aqua where the zone is stored (`Opus.Browser.zone?/1`).
+    assert "apps/cyfr/lib/cyfr/day.ex" in naming
     assert Enum.any?(sources, &String.ends_with?(&1, "config/config.exs"))
 
     assert Enum.sort(naming) == [
-             "apps/cyfr/lib/aqua/day.ex",
+             "apps/cyfr/lib/cyfr/day.ex",
              "apps/cyfr/lib/opus/browser/frame.ex"
            ]
   end

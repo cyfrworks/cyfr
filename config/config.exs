@@ -90,6 +90,9 @@ config :sanctum,
     # `cyfr`: a person's recent files and the offers waiting for them, the
     # stream a canvas reads; no tool (the files are `Arca.Providers.Files`').
     Cyfr.Providers.Files,
+    # `cyfr`: the cards of the thread a canvas draws, the stream a canvas
+    # reads; no tool (the cards are `Aqua.Providers.Card`'s).
+    Cyfr.Providers.Cards,
     # `aqua`: how the person's CYFR stands, the stream a canvas reads; no tool.
     Aqua.Providers.Status
   ]
