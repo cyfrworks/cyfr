@@ -81,9 +81,9 @@ import {
   text,
   today,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.9.1/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.9.2/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.1/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.2/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -301,8 +301,11 @@ const threadOf = (binding) =>
 
 // A binding's picture heard whole, as after an open: each item at its own
 // revision, then its snapshot.
-// A time as the canvas shows one: the hour and minute in the person's locale.
-const clockOf = (iso) => new Date(iso).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"})
+// A time as the canvas shows one in UTC on a day that is today: the hour
+// and minute in the person's locale.
+const clockOf = (iso) => new Date(iso).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit", timeZone: "UTC"})
+// A state whose person is in `zone`, as the canvas's open tells it.
+const zoned = (zone, state = EMPTY) => canvas(state, {prefs: {document: {}, revision: 1}, appearance: {time_zone: zone}})
 const pictured = (binding, picture = binding.picture, state = bound(EMPTY, threadOf(binding))) =>
   snapshotted(
     picture.reduce((held, item) => fold(held, CARDS, item, item.revision), resynced(state, CARDS)),
@@ -389,6 +392,28 @@ describe("an entry's reference", () => {
     // The page offers Grant only on an entry with a ref.
     assert.match(page(), /cause\.grantable && ref !== null \? \(/)
     assert.match(page(), /onClick=\{\(\) => grantEntry\(cyfr, ref\)\}/)
+  })
+})
+
+describe("the runs", () => {
+  test("an agent's run, Aqua's turn, is neither listed nor counted: the runs are the reagents'", () => {
+    const state = folded(
+      run("weather", "completed"),
+      failed("nudge", {reference: "agent:local.aqua", origin: "schedule", error: {class: "internal", cause: "failed"}})
+    )
+    assert.deepEqual(state.runs.map((r) => r.execution_id), ["weather"])
+    assert.deepEqual(recentRows(state, 8).rows.map((row) => row.name), ["weather"])
+    assert.deepEqual(causes(state), [])
+    assert.equal(today(state, new Date("2026-12-05T09:00:00Z")).sentence, "Your last run finished.")
+  })
+
+  test("the day is said in the person's zone", () => {
+    const now = new Date("2026-12-05T11:00:00Z")
+    const said = (timeZone) => now.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long", timeZone})
+    // The 6th at Kiritimati and the 4th twelve hours west of Greenwich, whatever the frame's own zone.
+    assert.equal(today(zoned("Pacific/Kiritimati"), now).date, said("Pacific/Kiritimati"))
+    assert.equal(today(zoned("Etc/GMT+12"), now).date, said("Etc/GMT+12"))
+    assert.notEqual(said("Pacific/Kiritimati"), said("Etc/GMT+12"))
   })
 })
 
@@ -1259,13 +1284,13 @@ describe("the thread's cards", () => {
 
     const errands = titled(view, "Errands")
     assert.equal(errands.kind, "group")
-    assert.equal(errands.count, "1 of 2 done")
+    assert.equal(errands.count, "1 of 2 tasks done")
     assert.ok(view.open.includes(errands))
     const parcel = errands.inside.find((card) => card.title === "Pick up the parcel")
     assert.deepEqual(parcel.jobs.map((job) => [job.member, job.status]), [["Lin", "at work"]])
 
     assert.deepEqual(view.threads, [
-      {id: workspace.subject, title: "Move the blog", status: "Needs you", waits: true, count: "1 of 2 done", atWork: ["Ada"]}
+      {id: workspace.subject, title: "Move the blog", status: "Needs you", waits: true, count: "1 of 2 tasks done", atWork: ["Ada"]}
     ])
     assert.equal(view.openMore, 30)
     assert.match(page(), /\{view\.openMore > 0 && <p className="more">\{view\.openMore\} more open<\/p>\}/)
@@ -1298,18 +1323,20 @@ describe("the thread's cards", () => {
     assert.equal(await dismissCard(cyfr, question), "No answer came: the card shows what stands")
 
     assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, press\)\.then\(say\)\}/)
-    assert.match(page(), /onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*Dismiss/)
+    assert.match(page(), /onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.holds > 0 \? `Dismiss all \$\{card\.holds\}` : "Dismiss"\}/)
     assert.match(page(), /onClick=\{\(\) => showThread\(cyfr, thread\)\}/)
   })
 
-  test("on a workspace thread: a task shows its member, the job's state and when it was handed over and ended, a group its count, and a job with no card shows on its own", () => {
-    const state = pictured(workspace)
+  test("on a workspace thread: a task shows its member, the job's state and when it was handed over and ended, a group its count, and a job with no card shows on its own", (t) => {
+    // The picture's day, in the person's zone.
+    t.mock.timers.enable({apis: ["Date"], now: Date.parse("2026-12-05T12:00:00Z")})
+    const state = pictured(workspace, workspace.picture, bound(zoned("UTC"), threadOf(workspace)))
     const view = board(state)
     assert.deepEqual(drawn(view).map((card) => card.id).sort(), [...workspace.cards].sort())
-    assert.deepEqual([view.title, view.status, view.count, view.atWork], ["Move the blog", "Needs you", "1 of 2 done", ["Ada"]])
+    assert.deepEqual([view.title, view.status, view.count, view.atWork], ["Move the blog", "Needs you", "1 of 2 tasks done", ["Ada"]])
 
     const group = titled(view, "Ship the site")
-    assert.deepEqual([group.kind, group.count], ["group", "1 of 2 done"])
+    assert.deepEqual([group.kind, group.count], ["group", "1 of 2 tasks done"])
     const pages = group.inside.find((card) => card.title === "Write the pages")
     assert.deepEqual(pages.jobs.map((job) => [job.member, job.status, job.asked, job.ended]), [["Ada", "at work", clockOf("2026-12-05T09:06:00Z"), ""]])
     assert.equal(pages.files.length, 20)
@@ -1363,6 +1390,34 @@ describe("the thread's cards", () => {
     const habit = titled(board(state), "Walk at noon")
     assert.equal(habit.kind, "")
     assert.equal(habit.mark, "Open")
+  })
+
+  test("a thread stands in the words Aqua's panel says it in, and its count says tasks", () => {
+    const own = workspace.picture.find((item) => item.kind === "thread" && item.id === workspace.subject)
+    const said = (status) => board(pictured(workspace, workspace.picture.map((item) => (item === own ? {...item, status} : item)))).status
+    assert.deepEqual(["open", "needs_you", "done", "stopped", "error"].map(said), ["Working", "Needs you", "Finished", "Stopped", "Error"])
+    const summary = (status) => board(pictured(daily, daily.picture.map((item) => (item.id === workspace.subject ? {...item, status} : item)))).threads[0]
+    assert.deepEqual([summary("open").status, summary("done").status, summary("done").count], ["Working", "Finished", "1 of 2 tasks done"])
+  })
+
+  test("a group's Edit and Dismiss come before the cards inside it, and its Dismiss says how many it takes", () => {
+    const group = titled(board(pictured(workspace)), "Ship the site")
+    assert.equal(group.holds, 2)
+    assert.equal(titled(board(pictured(workspace)), "Write the pages").holds, 0)
+    assert.match(page(), /<\/footer>\s*\{card\.inside\.length > 0 && \(\s*<div className="inside">/)
+  })
+
+  test("a job's time of another day says its day, in the person's zone", (t) => {
+    t.mock.timers.enable({apis: ["Date"], now: Date.parse("2026-12-06T02:00:00Z")})
+    const job = workspace.picture.find((item) => item.kind === "job" && item.card === null)
+    const asked = (zone, at) =>
+      board(pictured(workspace, workspace.picture.map((item) => (item === job ? {...item, asked_at: at} : item)), bound(zoned(zone), threadOf(workspace)))).jobs[0].asked
+    const day = (iso, timeZone) => new Date(iso).toLocaleDateString(undefined, {day: "numeric", month: "short", timeZone})
+    const time = (iso, timeZone) => new Date(iso).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit", timeZone})
+    assert.equal(asked("UTC", "2026-12-06T01:00:00Z"), time("2026-12-06T01:00:00Z", "UTC"))
+    // 13:00 on the 5th in UTC, yesterday there, is 01:00 today twelve hours west of Greenwich.
+    assert.equal(asked("UTC", "2026-12-05T13:00:00Z"), `${day("2026-12-05T13:00:00Z", "UTC")} ${time("2026-12-05T13:00:00Z", "UTC")}`)
+    assert.equal(asked("Etc/GMT+12", "2026-12-05T13:00:00Z"), time("2026-12-05T13:00:00Z", "Etc/GMT+12"))
   })
 
   test("the Cards heading counts the open cards as the stream does: a group and each card inside it, and those not sent", () => {
@@ -1471,6 +1526,12 @@ describe("the first steps", () => {
     assert.ok(opens.some((open) => open.name === "system.changes"), opens.map((open) => open.name).join())
     stop()
     assert.ok(manifest().tincture.canvas.data.includes("system.changes"), manifest().tincture.canvas.data.join())
+  })
+
+  test("Choose a canvas is the daily thread's: a workspace thread's canvas does not offer it", () => {
+    const [aqua, canvases] = STEPS
+    assert.deepEqual(firstSteps(bound(EMPTY, {kind: "workspace", id: "thr_1", title: "Move the blog"})), {offered: [aqua], hidden: []})
+    assert.deepEqual(firstSteps(bound(EMPTY, {kind: "daily", id: "daily", title: "2026-12-05"})), {offered: [aqua, canvases], hidden: []})
   })
 
   test("opening a step opens its page and hides nothing: the tap carries one verb", () => {
@@ -1676,10 +1737,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.9.1, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.9.2, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.9.1")
+    assert.equal(declared.version, "0.9.2")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

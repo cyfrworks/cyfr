@@ -254,7 +254,7 @@ function JobTimes({ job }: { job: JobView }) {
 }
 
 // A card: its title, how it stands, its text, who is on it, its choices,
-// its files, the cards inside it, and Edit and Dismiss. A refused press
+// its files, Edit and Dismiss, and the cards inside it. A refused press
 // says why for a moment; an accepted one shows in the next picture.
 function CardItem({ card }: { card: CardView }) {
   const [said, say] = useSaid();
@@ -305,13 +305,6 @@ function CardItem({ card }: { card: CardView }) {
           {card.filesMore > 0 && <li className="muted">{card.filesMore} more</li>}
         </ul>
       )}
-      {card.inside.length > 0 && (
-        <div className="inside">
-          {card.inside.map((inner) => (
-            <CardItem key={inner.id} card={inner} />
-          ))}
-        </div>
-      )}
       <footer className="acts">
         {card.inChat && (
           <button className="chip action" onClick={() => openChat(cyfr, card)}>
@@ -322,10 +315,17 @@ function CardItem({ card }: { card: CardView }) {
           Edit
         </button>
         <button className="chip" onClick={() => dismissCard(cyfr, card).then(say)}>
-          Dismiss
+          {card.holds > 0 ? `Dismiss all ${card.holds}` : "Dismiss"}
         </button>
         {said !== null && <span className="reason bad">{said}</span>}
       </footer>
+      {card.inside.length > 0 && (
+        <div className="inside">
+          {card.inside.map((inner) => (
+            <CardItem key={inner.id} card={inner} />
+          ))}
+        </div>
+      )}
     </article>
   );
 }
