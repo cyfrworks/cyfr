@@ -1031,6 +1031,113 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  describe "a workspace thread's tags in All threads" do
+    # The tags a thread's row of All threads shows, in their order.
+    defp tags_on(panel, thread) do
+      panel
+      |> element("#aqua-panel-thread-#{thread.id}")
+      |> render()
+      |> then(&Regex.scan(~r/data-tag="([^"]*)"/, &1, capture: :all_but_first))
+      |> List.flatten()
+    end
+
+    defp listed_ids(panel),
+      do: Enum.sort(drawn(panel, "#aqua-panel-threads", "aqua-panel-thread-"))
+
+    defp edit_tags(panel, thread, text) do
+      panel |> element("#aqua-panel-thread-#{thread.id} [data-edit-tags]") |> render_click()
+      panel |> form("#aqua-panel-tags-#{thread.id}", %{"tags" => text}) |> render_submit()
+    end
+
+    test "a row shows its tags; a press narrows the list to the tag, with the title typed, " <>
+           "and its way out shows every thread again",
+         %{conn: conn, me: me, team: team} do
+      actor = Sanctum.Context.actor(me)
+      today = today!(me)
+      moon = workspace!(me, "Moon report")
+      sun = workspace!(me, "Sun report")
+      plain = workspace!(me, "Plain")
+      {:ok, _} = Threads.tag_workspace(actor, moon.id, ["space", "moon"])
+      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["space"])
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+
+      assert tags_on(panel, moon) == ["space", "moon"]
+      assert tags_on(panel, sun) == ["space"]
+      assert tags_on(panel, plain) == []
+      assert tags_on(panel, team) == []
+      refute has_element?(panel, "#aqua-panel-threads-tag")
+
+      panel |> element(~s(#aqua-panel-thread-#{moon.id} [data-tag="space"])) |> render_click()
+
+      assert listed_ids(panel) == Enum.sort([moon.id, sun.id])
+      assert has_element?(panel, "#aqua-panel-threads-tag", "space")
+
+      assert has_element?(
+               panel,
+               ~s(#aqua-panel-thread-#{sun.id} [data-tag="space"][aria-pressed="true"])
+             )
+
+      panel |> form("#aqua-panel-threads-search", %{"title" => "SUN"}) |> render_change()
+      assert listed_ids(panel) == [sun.id]
+
+      panel |> form("#aqua-panel-threads-search", %{"title" => ""}) |> render_change()
+      panel |> element(~s(#aqua-panel-thread-#{moon.id} [data-tag="moon"])) |> render_click()
+      assert listed_ids(panel) == [moon.id]
+      assert has_element?(panel, "#aqua-panel-threads-tag", "moon")
+
+      panel |> element("#aqua-panel-threads-tag") |> render_click()
+
+      refute has_element?(panel, "#aqua-panel-threads-tag")
+
+      assert listed_ids(panel) ==
+               Enum.sort([today.id, moon.id, sun.id, plain.id, team.id])
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an edit is written through the person's action and shows on the row without a " <>
+           "reload; a refusal is said and writes nothing, and a change elsewhere reaches the row",
+         %{conn: conn, me: me} do
+      actor = Sanctum.Context.actor(me)
+      sun = workspace!(me, "Sun report")
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      assert has_element?(panel, "#aqua-panel-thread-#{sun.id} [data-edit-tags]", "Add tags")
+
+      edit_tags(panel, sun, " Solar , space,solar")
+
+      refute has_element?(panel, "#aqua-panel-tags-#{sun.id}")
+      assert tags_on(panel, sun) == ["solar", "space"]
+      assert {:ok, %{tags: ["solar", "space"]}} = Threads.get(actor, sun.id)
+
+      # Nine tags are past the action's rule: it says so, under the box.
+      edit_tags(panel, sun, Enum.map_join(1..9, ",", &"t#{&1}"))
+
+      assert has_element?(panel, "#aqua-panel-threads [role=alert]", "thread.tags")
+      assert has_element?(panel, "#aqua-panel-tags-#{sun.id}")
+      assert {:ok, %{tags: ["solar", "space"]}} = Threads.get(actor, sun.id)
+
+      panel |> element("#aqua-panel-tags-#{sun.id} button", "Cancel") |> render_click()
+      refute has_element?(panel, "#aqua-panel-threads [role=alert]")
+      assert tags_on(panel, sun) == ["solar", "space"]
+
+      # Aqua's change, written elsewhere, reaches the open list.
+      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["star"])
+      wait_until(fn -> tags_on(panel, sun) == ["star"] end)
+
+      # An empty list clears them.
+      edit_tags(panel, sun, "")
+
+      assert tags_on(panel, sun) == []
+      assert {:ok, %{tags: nil}} = Threads.get(actor, sun.id)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   test "a crew member's turn ending under a workspace thread moves its row in the panel",
        %{conn: conn, me: me} do
     me = %{me | origin: :interactive}
