@@ -79,13 +79,18 @@ defmodule Cyfr.SeedOfferTest do
     refute JobClaims.live?(instance, row), "seed_release was left claimed"
   end
 
-  # The boot's offer follows the openings: B, opened after it started,
-  # is offered the media when its opening is published, under B's own
-  # claim, and the offer then waits for the next opening.
-  test "a CYFR opened after the offer started is offered it when its opening is published", %{
-    key: key
-  } do
+  # The boot's offer follows the openings: B, whose opening is published
+  # after it started, is offered the media then, under B's own claim, and
+  # the offer then waits for the next opening. B is opened, and its pool
+  # given its owner, before the offer starts: B's opening publishes
+  # `:opened` while its pool is not yet the sandbox's, and an offer
+  # started by it would give its claim back on a pool turned manual under
+  # it. The offer hears the opening the case publishes.
+  test "a CYFR whose opening is published after the offer started is offered it", %{key: key} do
     test = self()
+    b = Cyfr.Test.Instances.open_b!()
+    _owner = Arca.Test.Sandbox.owner!(b)
+    {:ok, activation} = Arca.ControlPlane.owner(b)
 
     {:ok, pid} =
       start_supervised(
@@ -96,25 +101,12 @@ defmodule Cyfr.SeedOfferTest do
          sync: fn offered -> send(test, {:synced, offered}) end}
       )
 
-    b = Cyfr.Test.Instances.open_b!()
-    _owner = Arca.Test.Sandbox.owner!(b)
-    {:ok, activation} = Arca.ControlPlane.owner(b)
     :ok = Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), Cyfr.Bus.InstanceEvent.new(:opened, b))
 
     assert_receive {:synced, ^b}, 5_000
 
     assert_receive {:event, [:cyfr, :seed_offer, :completed], _measurements, %{instance: ^b}},
                    5_000
-
-    # B's opening publishes `:opened` itself, and the case publishes it
-    # again once B's pool has its owner: the second can start a second
-    # offer of B after the first completed, under a claim of its own. The
-    # claim is read once the server runs no offer.
-    Wait.wait_until(
-      fn -> match?(%{instance: nil, pending: [], task: nil}, :sys.get_state(pid)) end,
-      5_000,
-      "the server running no offer"
-    )
 
     assert {:ok, %{owner: ^activation} = row} = JobClaims.read(b, "seed_release", key)
     refute JobClaims.live?(b, row), "seed_release was left claimed"
