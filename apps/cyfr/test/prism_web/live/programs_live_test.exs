@@ -1085,7 +1085,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     Scripted.end_sessions(fake, row.id, 0)
 
     assert eventually(fn ->
-             has_element?(view, ~s([data-test="terminal-ended"]), "The program ended.")
+             has_element?(
+               view,
+               ~s([data-test="terminal-ended"]),
+               "The program ended. Open it again to go on."
+             )
            end)
 
     # A session whose owner died outright is said to have ended too.
@@ -1251,6 +1255,17 @@ defmodule PrismWeb.ProgramsLiveTest do
     controller!()
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     view |> element("button", "Add program") |> render_click()
+
+    # The programs Aqua runs on are installed from Aqua's setup, which the
+    # blank form names and leads to.
+    aqua = ~s(form#add-program [data-test="add-brain-from-aqua"])
+    assert has_element?(view, aqua, "Claude Code, OpenAI Codex, Antigravity, OpenCode or Cursor")
+
+    assert has_element?(
+             view,
+             aqua <> ~s( a[href="#{PrismWeb.Focus.path(athanor, "/aqua?setup=1")}"]),
+             "install from Aqua's setup"
+           )
 
     # A program's folder is its own: no other program's is offered.
     refute has_element?(view, ~s(form#add-program [name="login_entry"]))

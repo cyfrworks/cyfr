@@ -100,10 +100,13 @@ defmodule Compendium.AquaTemplate do
 
   @doc """
   Each aqua unit the athanor holds, in the one provenance vocabulary
-  (`Compendium.Provenance`): `:bundled` (a copy of what ships, byte for
-  byte), `:bundled_modified` (the athanor wrote into its copy), `:user`
+  (`Compendium.Provenance`): `:bundled` (a copy of what ships),
+  `:bundled_modified` (the athanor wrote into its copy), `:user`
   (athanor-made). A shipped unit the athanor does not hold is not the
-  athanor's and is not listed.
+  athanor's and is not listed. Aqua's own file is edited by its prompt's
+  words alone: the settings the Aqua page writes into it, the crew
+  member it runs on and what it may use, are the person's choices and
+  leave it a copy; every other unit is edited by its bytes.
   """
   @spec status(Context.t()) ::
           {:ok, [%{path: String.t(), state: Compendium.Provenance.t()}]} | {:error, term()}
@@ -134,10 +137,10 @@ defmodule Compendium.AquaTemplate do
 
   defp pack?(path), do: List.starts_with?(path, AquaPath.scrolls_root())
 
-  # A held copy is bundled or edited by its bytes; the athanor's own is
+  # A held copy is bundled or edited (`edited?/2`); the athanor's own is
   # the athanor's; what it does not hold is not listed.
   defp unit_provenance(ctx, unit, :shipped) do
-    with {:ok, edited?} <- Arca.Overlay.edited?(Sanctum.Context.actor(ctx), unit) do
+    with {:ok, edited?} <- edited?(ctx, unit) do
       {:ok, if(edited?, do: :bundled_modified, else: :bundled)}
     end
   end
@@ -145,9 +148,32 @@ defmodule Compendium.AquaTemplate do
   defp unit_provenance(_ctx, _unit, :own), do: {:ok, :user}
   defp unit_provenance(_ctx, _unit, _available_or_absent), do: {:ok, nil}
 
+  # Whether a held copy differs from what ships, for its provenance and
+  # for a reset alike, so a reset reverts exactly what reads edited: Aqua's
+  # own file by its prompt (a copy that does not parse differs), every
+  # other unit by its bytes. The seed is read as the install.
+  defp edited?(ctx, unit) do
+    actor = Sanctum.Context.actor(ctx)
+
+    if unit == AquaPath.soul_file() do
+      with {:ok, held} <- Arca.get(actor, unit),
+           {:ok, shipped} <- seed_soul(Sanctum.system_context(ctx.instance)) do
+        {:ok, prompt(held) != {:ok, String.trim(shipped.prompt || "")}}
+      end
+    else
+      Arca.Overlay.edited?(actor, unit)
+    end
+  end
+
+  defp prompt(binary) do
+    with {:ok, %{prompt: prompt}} <- AquaAgent.parse(AquaPath.soul_name(), binary),
+         do: {:ok, String.trim(prompt || "")}
+  end
+
   @doc """
   Reset the soul, the rules file and the crew to what ships: every edited
-  copy of a shipped one is restored to the shipped bytes, and every
+  copy of a shipped one (edited as `status/1` reads it) is restored to
+  the shipped bytes, and every
   shipped one the athanor does not hold is copied in. The packs of
   `aqua/scrolls/` are no part of it: `cyfr` follows CYFR's release (`Compendium.Packs`), and
   every other pack is the person's. By default athanor-made agents are KEPT
@@ -209,7 +235,7 @@ defmodule Compendium.AquaTemplate do
   # the athanor lacks is copied in, and the athanor's own work is kept —
   # or, with `all: true`, deleted so the shipped set is all that remains.
   defp reset_unit(ctx, unit, :shipped, _all?) do
-    case Arca.Overlay.edited?(Sanctum.Context.actor(ctx), unit) do
+    case edited?(ctx, unit) do
       {:ok, true} -> outcome(Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit))
       {:ok, false} -> :unchanged
       {:error, _} = error -> error

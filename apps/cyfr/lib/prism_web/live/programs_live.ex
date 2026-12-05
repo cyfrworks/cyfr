@@ -1042,6 +1042,12 @@ defmodule PrismWeb.ProgramsLive do
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
 
+  # The program brains CYFR ships a driver for, by title: "A, B or C".
+  defp brain_titles do
+    titles = Enum.map(Opus.Programs.Definition.brains(), & &1.title)
+    Enum.join(Enum.drop(titles, -1), ", ") <> " or " <> List.last(titles)
+  end
+
   # ————— the page —————
 
   @impl true
@@ -1050,6 +1056,7 @@ defmodule PrismWeb.ProgramsLive do
       assigns
       |> assign(:placeholder_config, @placeholder_config)
       |> assign(:placeholder_env, @placeholder_env)
+      |> assign(:brain_titles, brain_titles())
 
     ~H"""
     <div class="space-y-6">
@@ -1113,6 +1120,19 @@ defmodule PrismWeb.ProgramsLive do
             A program the backends service runs under a user of its own, such as an
             <code class="text-gray-400">npx</code>
             package. Its command fetches or runs it; CYFR ships none.
+          </p>
+          <p
+            :if={!@install && !@editing && !@adding_browser}
+            data-test="add-brain-from-aqua"
+            class="text-xs text-gray-500"
+          >
+            {@brain_titles}:
+            <.link
+              navigate={PrismWeb.Focus.path(@athanor_route, "/aqua?setup=1")}
+              class="text-blue-400 hover:underline"
+            >
+              install from Aqua's setup
+            </.link>
           </p>
           <div>
             <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
@@ -1269,14 +1289,14 @@ defmodule PrismWeb.ProgramsLive do
                   data-test="program-row"
                   data-name={server[:name]}
                 >
-                  <td class="px-4 py-3 text-sm md:whitespace-nowrap">
+                  <td class="px-4 py-3 text-sm">
                     <span class="font-mono text-blue-400 break-all">{server[:name]}</span>
-                    <span class="block text-xs text-gray-500 md:ml-2 md:inline" data-test="transport">
+                    <span class="block text-xs text-gray-500" data-test="transport">
                       {kind(server)}
                     </span>
                   </td>
-                  <td class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell">
-                    <span class="text-gray-400 text-xs font-mono truncate max-w-xs inline-block">
+                  <td class="hidden px-4 py-3 text-sm text-gray-300 md:table-cell">
+                    <span class="text-gray-400 text-xs font-mono break-all">
                       {endpoint(server)}
                     </span>
                   </td>
@@ -1592,7 +1612,7 @@ defmodule PrismWeb.ProgramsLive do
           <.input
             name="terminal_args"
             value=""
-            placeholder="none, or such as login --device-auth"
+            placeholder="none, or such as login"
             class="font-mono"
           />
         </div>

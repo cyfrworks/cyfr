@@ -19,9 +19,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   what the member runs on, its model, effort and access. A closed card
   shows the stored values, a model by the name last known for it and by
   its id while none is known, and an access by its name while it is a
-  choice, so reading the page asks nothing.
+  choice, and asks nothing to show them.
   A crew member is made in the one form (`member_form/1`), shown in the
-  setup's step for the crew and above the cards alike: the name the
+  setup's step for the crew while the setup is open and above the cards
+  while it is closed, and closed again once Make wrote the member: the name the
   person gives it, the program or key it runs on (`brains/4`), a model
   that one lists, each option it declares for that model, a program's
   access, and what it is good at and should avoid. CYFR names no member.
@@ -78,7 +79,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   for work kept apart, is not added, the group offers to add it on the
   Programs page, where its definition is confirmed as any program's is.
 
-  Beside them stand the person's two canvas settings, the layout's
+  After them stand the person's two canvas settings, the layout's
   `daily`, the canvas of the daily thread, and `workspace`, the canvas of
   each workspace thread whose own row names none. Each lists every canvas
   installed in the athanor, of any publisher, and says of a named one
@@ -136,6 +137,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      # key are read with the open editors'.
      |> assign(:making, false)
      |> assign(:draft, %{})
+     |> assign(:setup_open, false)
      # The editors a press opened, by member: each with the program or key
      # chosen in it to move the member to (`to`, or nil) and the programs
      # this opening asked, whose lists alone authorize its writes.
@@ -1182,8 +1184,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # How a brain stands on its card: a program known signed out, whatever
   # else it waits on (Aqua's grant, say), since what is known is a
-  # standing row's alone; a ready key or a program signed in, connected;
-  # and a ready program nothing is known of, installed.
+  # standing row's alone; a ready key, connected; a ready program known
+  # signed in, signed in; and a ready program nothing is known of,
+  # installed.
   defp standing(status, agent, known) do
     program = program_of(agent)
     ready? = match?({:ready, _name}, status)
@@ -1192,7 +1195,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> :connected
-      get_in(known, [program, :account]) == :signed_in -> :connected
+      get_in(known, [program, :account]) == :signed_in -> :signed_in
       true -> :installed
     end
   end
@@ -1562,7 +1565,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       send(self(), {:refresh, :agents})
       send(self(), {:refresh, :setup})
 
-      {:noreply, socket |> assign(:draft, %{}) |> drafted() |> put_flash(:info, "Made #{name}.")}
+      {:noreply,
+       socket
+       |> assign(:draft, %{})
+       |> assign(:making, false)
+       |> drafted()
+       |> put_flash(:info, "Made #{name}.")}
     else
       :error ->
         send(self(), {:refresh, :setup})
@@ -1842,8 +1850,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <.section_flash flash={@flash} target={@myself} />
 
       <%!-- Offered once the roster is read: the one form that makes a
-            crew member, as the setup's step for the crew shows it. --%>
-      <div :if={@loaded and is_nil(@agents_unread)} class="text-xs text-gray-300">
+            crew member, which the setup's step for the crew shows while
+            the setup is open, and this place while it is closed. --%>
+      <div :if={@loaded and is_nil(@agents_unread) and not @setup_open} class="text-xs text-gray-300">
         <.member_form
           id="aqua-new-member"
           brains={@brains}
@@ -2333,6 +2342,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <span :if={@standing == :connected} class="text-emerald-400">
           Model connected
         </span>
+        <span :if={@standing == :signed_in} class="text-emerald-400">Signed in</span>
         <span :if={@standing == :installed} class="text-gray-400">Installed</span>
         <%!-- The crew's grant, which a member holds none of its own of
              and which names no brain, is said on Aqua's card once, at
@@ -2648,12 +2658,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :servers_read, :boolean, default: true
 
   # What Aqua and every crew member may use: the grant any switch moves,
-  # said once, then CYFR's own groups, then the MCP servers'.
+  # said once, then CYFR's own groups, then the MCP servers', then the
+  # canvas settings, which are no tools.
   defp may_use(assigns) do
     {own, servers} = assigns.groups
-
-    # The canvas settings stand among CYFR's own groups in their order.
-    own = Enum.sort_by([%{id: "canvases", title: "Canvases"} | own], &String.downcase(&1.title))
 
     assigns =
       assign(assigns,
@@ -2754,12 +2762,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                   left_out={@left_out}
                   target={@myself}
                 />
-              <% group.id == "canvases" -> %>
-                <.canvas_settings
-                  canvases={@canvases}
-                  asked={@canvases_asked}
-                  target={@myself}
-                />
               <% group.id == "family-browser" and @browser != nil -> %>
                 <.group
                   group={group}
@@ -2791,6 +2793,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </div>
       </div>
     </section>
+    <div class="rounded border border-gray-800">
+      <.canvas_settings canvases={@canvases} asked={@canvases_asked} target={@myself} />
+    </div>
     """
   end
 
@@ -3253,7 +3258,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :myself, :any, default: "#aqua-agents"
 
   # Where an ask stands in an editor: being asked, or why no list came,
-  # with Try again. A list that came says nothing.
+  # with Try again. In the form that makes a crew member, one its driver
+  # read signed out offers its Sign in too; a member's card offers its own
+  # once it greys. A list that came says nothing.
   defp listing_line(%{listing: {:ok, _listed}} = assigns), do: ~H""
 
   defp listing_line(%{listing: :asking} = assigns) do
@@ -3273,9 +3280,24 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp listing_line(assigns) do
     ~H"""
     <p class="flex flex-wrap items-center gap-2 text-[11px]">
-      <span :if={match?({:error, _}, @listing)} data-test="listing-failed" class="text-amber-300">
+      <span
+        :if={match?({kind, _} when kind in [:error, :signed_out], @listing)}
+        data-test="listing-failed"
+        class="text-amber-300"
+      >
         {elem(@listing, 1)}
       </span>
+      <button
+        :if={is_nil(@member) and match?({:signed_out, _}, @listing)}
+        type="button"
+        phx-click="sign_in"
+        phx-value-program={@program}
+        phx-target={@myself}
+        data-test="listing-sign-in"
+        class="text-blue-400 hover:underline"
+      >
+        Sign in
+      </button>
       <button
         type="button"
         phx-click="list_again"
