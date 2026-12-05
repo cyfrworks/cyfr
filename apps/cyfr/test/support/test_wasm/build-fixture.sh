@@ -27,7 +27,7 @@
 # one.
 set -euo pipefail
 
-rustc_version=1.93.0
+rustc_version=1.100.1
 target=wasm32-wasip2
 
 usage() { echo "usage: $0 NAME OUT_DIR [--check]" >&2; exit 2; }

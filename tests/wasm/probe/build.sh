@@ -11,13 +11,13 @@
 #   build.sh            build and write probe.wasm, and print its digest
 #   build.sh --check    build and compare with the checked-in binary
 #
-# Requires rustc 1.93.0 with its wasm32-wasip2 target, the toolchain the
+# Requires rustc 1.100.1 with its wasm32-wasip2 target, the toolchain the
 # suites' Rust fixtures are built with; refuses a missing or other one by
 # name. Exit 0 built or identical; 1 the binary differs; 2 usage; 69 the
 # toolchain is missing.
 set -euo pipefail
 
-rustc_version=1.93.0
+rustc_version=1.100.1
 target=wasm32-wasip2
 case "$#:${1:-}" in
   0: | 1:--check) ;;
