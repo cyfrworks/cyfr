@@ -58,10 +58,10 @@ defmodule Aqua.Loop do
   `schedule.create` of a reagent is answered here, never dispatched: the
   Schedules page's New Schedule form, filled in with what the call asked
   (`PrismWeb.SchedulesLive`'s `?new`), is offered to the turn's sender as
-  a `navigate` intent, the link every `ui.navigate` makes under their
-  chat, and the person's own Create makes the schedule through their
-  session. Nothing waits: a sender who is not on the thread now sees no
-  link. The ask is read first, and one the form cannot hold exactly is
+  a `navigate` intent marked `open`: the link every `ui.navigate` makes
+  under their chat, which their screen also follows at once. The
+  person's own Create makes the schedule through their session. Nothing
+  waits: a sender who is not on the thread now sees no form and no link. The ask is read first, and one the form cannot hold exactly is
   refused, naming what it holds: a field it has not (`at`, since a
   reagent's schedule made there recurs, `metadata`, `concurrency`), a
   value not as the form takes it, an input that is not a call
@@ -138,9 +138,10 @@ defmodule Aqua.Loop do
                         "cron_expression: a run at one time (at) is not on the form"
   @schedule_form_long "The arguments are too long for the person's Schedules form to open with " <>
                         "them: the person can make this schedule on the Schedules page themself"
-  @schedule_form_offered "The New Schedule form, filled in with this, is offered to the person " <>
-                           "under the chat. Nothing is scheduled until they open it and press " <>
-                           "Create; if this thread is not open on their screen now, they see no form."
+  @schedule_form_offered "The New Schedule form, filled in with this, opens on the person's " <>
+                           "screen, with a link to it under the chat. Nothing is scheduled until " <>
+                           "they press Create there; if this thread is not open on their screen " <>
+                           "now, nothing opens."
 
   @moves_refused "ui.thread.show moves the screen only in a turn the person's own message " <>
                    "opened, by its own call"
@@ -1867,7 +1868,11 @@ defmodule Aqua.Loop do
          path = "/schedules?" <> URI.encode_query(form_query(args), :www_form),
          :ok <- form_fits(state, path),
          {:ok, intent} <- Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path}) do
-      announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
+      announce(state, :intents, %{
+        intents: [Map.put(intent, :open, true)],
+        user_id: ctx(state).user_id
+      })
+
       {:ok, @schedule_form_offered}
     end
   end

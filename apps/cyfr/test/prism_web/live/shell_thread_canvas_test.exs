@@ -1301,6 +1301,37 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       end
     end
 
+    # The form Aqua filled for a reagent's schedule (`Aqua.Loop`), which
+    # the loop marks `open`; a page Aqua merely points at stays a link.
+    test "a page the turn marks open opens over the canvas, its link kept; one it points at " <>
+           "stays a link",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      view = conn |> shell!() |> aqua!()
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      form = "/schedules?new=&name=supplier-check&reference=r%3Alocal.http"
+      to = PrismWeb.Nav.href(form, route)
+
+      for intent <- [
+            %{kind: "navigate", to: "/schedules"},
+            %{kind: "navigate", to: form, open: true}
+          ] do
+        Aqua.Tape.announce(person, pane_thread(view).id, :intents, %{
+          intents: [intent],
+          user_id: person.user_id
+        })
+
+        heard!(view)
+      end
+
+      assert_push_event(view, "navigate", %{to: ^to})
+      plain = PrismWeb.Nav.href("/schedules", route)
+      refute_push_event(view, "navigate", %{to: ^plain})
+
+      links = :sys.get_state(pane(view).pid).socket.assigns.links
+      assert links == [to, plain]
+    end
+
     test "is kept nowhere: one asked with no screen open is not shown by a screen opened " <>
            "later, a screen opened after one moved shows the daily thread, and the layout is " <>
            "as it was",

@@ -453,7 +453,7 @@ defmodule Aqua.LoopTest do
 
     assert_receive %ThreadEvent{
                      kind: :intents,
-                     data: %{intents: [%{kind: "navigate", to: to}], user_id: ^user}
+                     data: %{intents: [%{kind: "navigate", to: to, open: true}], user_id: ^user}
                    },
                    5_000
 
