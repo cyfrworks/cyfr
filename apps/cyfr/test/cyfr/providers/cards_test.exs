@@ -704,6 +704,26 @@ defmodule Cyfr.Providers.CardsTest do
       assert [%{"id" => ^daily_job, "card" => nil}] = of_kind(items, "job")
       assert ws.id in Enum.map(of_kind(items, "thread"), & &1["id"])
     end
+
+    test "is handed the cards closed today in the person's zone, and none closed before its midnight",
+         %{ctx: ctx, actor: actor} do
+      # Fourteen hours ahead of UTC, whose midnight is never the person's.
+      :ok = Aqua.put_reading(ctx.instance, ctx.user_id, %{"time_zone" => "Etc/GMT-14"})
+      local_today = DateTime.utc_now() |> DateTime.add(14, :hour) |> DateTime.to_date()
+      midnight = local_today |> DateTime.new!(~T[00:00:00]) |> DateTime.add(-14, :hour)
+      today = day!(actor, local_today)
+
+      [after_midnight, before_midnight] =
+        put!(actor, today, [
+          %{"title" => "Paid the rent", "kind" => "task", "mark" => "done"},
+          %{"title" => "Posted the letter", "kind" => "task", "mark" => "done"}
+        ])
+
+      dated!(card_rows(after_midnight.id), DateTime.add(midnight, 1, :second))
+      dated!(card_rows(before_midnight.id), DateTime.add(midnight, -1, :second))
+
+      assert picture(ctx, "daily") |> of_kind("card") |> ids() == MapSet.new([after_midnight.id])
+    end
   end
 
   describe "each write" do
