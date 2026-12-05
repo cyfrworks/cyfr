@@ -2020,10 +2020,14 @@ defmodule Arca.ThreadStorage do
   # which orders the thread among the daily picture's summaries, and the
   # thread's row is noted (`noted/2`). Every row is, a plain post too; a
   # row's later write is not, so a streamed reply, inserted once and
-  # written whole at its end (`update_message/3`), is noted once. Answers
-  # the row.
+  # written whole at its end (`update_message/3`), is noted once. The
+  # thread is the actor's athanor's, as the row is. Answers the row.
   # arca:db-raise-ok inside the caller's transaction
-  defp put!(actor, thread, %Message{} = msg) do
+  defp put!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Thread{athanor_id: athanor_id} = thread,
+         %Message{athanor_id: athanor_id} = msg
+       ) do
     thread
     |> Thread.changeset(%{last_message_at: msg.inserted_at})
     |> Repo.update!()
