@@ -323,13 +323,6 @@ defmodule Aqua do
           {:ok, [Aqua.Steps.step()]} | {:error, term()}
   defdelegate steps(ctx, thread_id, opts \\ []), to: Aqua.Steps
 
-  @doc """
-  Who is at work in a workspace thread now, one row an agent, each with
-  the last thing it did and when (`Aqua.Steps.at_work/2`).
-  """
-  @spec at_work(Context.t(), String.t()) :: {:ok, [Aqua.Steps.at_work()]} | {:error, term()}
-  defdelegate at_work(ctx, workspace_id), to: Aqua.Steps
-
   @doc "An empty stream of a running turn's answers (`Aqua.Loop.Stream.new/0`)."
   @spec stream_new() :: Aqua.Loop.Stream.t()
   defdelegate stream_new(), to: Aqua.Loop.Stream, as: :new
