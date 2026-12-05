@@ -75,6 +75,23 @@ defmodule Aqua.StepsTest do
     assert Steps.sentence(nil, nil) == "Used a tool"
   end
 
+  # The shipped soul's file, whose tools every athanor's Aqua and crew are
+  # offered until a person changes them.
+  @soul Path.expand("../../../../seed/aqua/aqua.md", __DIR__)
+
+  test "every action the shipped Aqua is offered reads as what it does, never as a tool's use" do
+    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(@soul))
+
+    unworded =
+      for tool <- soul.tools,
+          [name, action] <- [String.split(tool, ".", parts: 2)],
+          Steps.sentence(name, action) == Steps.sentence(nil, nil),
+          do: tool
+
+    assert soul.tools != []
+    assert unworded == []
+  end
+
   test "a thread's steps span its turns, newest first, with their states, and no model step",
        %{ctx: ctx, thread: thread} do
     first = turn!(ctx, thread)

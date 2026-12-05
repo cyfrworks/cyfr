@@ -14,10 +14,11 @@ defmodule PrismWeb.ThreadPaneLive do
   reads and attachment writes use that context, independently of the
   host's.
 
-  The composer's Stop (`thread.stop`) stands while the pane's own turn
-  runs or waits and, on a workspace thread, while the thread is at work
-  as the person's list reads it (its state `open`, Working), so it stops
-  a crew member's work there too.
+  The composer's Stop (`thread.stop`) stands only while it ends
+  something: while a turn of the thread runs, waits or is queued and, on
+  a workspace thread, while work remains in it or in a crew thread under
+  it (`Aqua.at_work?/2`), so it stops a crew member's work
+  there too. The line a stopped turn leaves says who stopped it.
 
   The host names the thread at mount and turns the pane to another with
   `{:switch_thread, id | nil}` — the athanor's reads (the row, the
@@ -65,9 +66,9 @@ defmodule PrismWeb.ThreadPaneLive do
   member taken out of the crew keeps its thread, which the list leaves
   out. A member's thread names its member and leads back to its room; it
   has no composer, since the person speaks to Aqua, who hands the member
-  its jobs, and offers only Stop while a turn runs there and, while it
-  stands, archiving (`thread.archive`). The pane opens
-  none of them: it asks its host to open the thread, `{:open_thread,
+  its jobs, and offers only Stop while a turn runs, waits or is queued
+  there and, while it stands, archiving (`thread.archive`). The pane
+  opens none of them: it asks its host to open the thread, `{:open_thread,
   id}`. Any thread it shows is deleted from its menu (`thread.delete`), a
   room with its crew threads, once the person says yes to what goes and
   what stays; the host leaves a thread the person's list announces
@@ -331,11 +332,18 @@ defmodule PrismWeb.ThreadPaneLive do
   defp crew?(%{kind: "crew"}), do: true
   defp crew?(_thread), do: false
 
-  # A workspace thread at work, by the state the person's list reads as
-  # Working: its Stop stands while any of its work runs, a crew member's
-  # included, not only while this pane's own turn does.
-  defp working?(%{kind: "workspace", workspace_state: "open"}), do: true
-  defp working?(_thread), do: false
+  # Whether work remains in a workspace thread or in a crew thread under
+  # it, which its Stop ends (`Aqua.at_work?/2`): a crew member's job runs
+  # on while no turn of the pane's own does. A thread of another kind, or
+  # a read that fails, is none.
+  defp at_work(ctx, %{kind: "workspace", id: id}), do: Aqua.at_work?(ctx, id) == true
+
+  defp at_work(_ctx, _thread), do: false
+
+  # Whether the pane's Stop ends something: a turn of the thread running,
+  # paused or queued, or work that remains under a workspace thread.
+  defp stoppable?(%{running: running, paused: paused, queued: queued, at_work: at_work}),
+    do: running or paused or queued > 0 or at_work
 
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
@@ -363,6 +371,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:card_from, 0)
       |> assign(:opened_card, nil)
       |> assign(:editing, nil)
+      |> assign(:at_work, false)
       |> reset_live()
 
     case {connected?(socket), thread} do
@@ -404,6 +413,7 @@ defmodule PrismWeb.ThreadPaneLive do
         |> assign(:requests, requests)
         |> assign(:any_messages, rows != [])
         |> apply_live(live)
+        |> assign(:at_work, at_work(ctx, thread))
         |> relatives(thread)
         |> seen(rows |> Enum.map(& &1.seq) |> Enum.max(fn -> nil end))
 
@@ -561,7 +571,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp cards_of(ctx, thread_id) do
-    case Arca.Cards.read(Sanctum.Context.actor(ctx), thread_id, per_card: 0) do
+    case Arca.Cards.read(Sanctum.Context.actor(ctx), thread_id) do
       {:ok, %{cards: entries}} -> Map.new(entries, &{&1.card.id, &1})
       {:error, _unread} -> %{}
     end
@@ -595,10 +605,10 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A card as drawn: how it reads now, its key as named from the thread
-  # read, and the cards inside it.
-  defp view(%{card: card, key: key}, children) do
+  # read, the files on it, and the cards inside it.
+  defp view(%{card: card, key: key, files: files}, children) do
     members = for entry <- Map.get(children, card.id, []), do: view(entry, children)
-    %{card: card, key: key, members: members}
+    %{card: card, key: key, files: files, members: members}
   end
 
   defp holds?(%{card: %{id: id}}, id), do: true
@@ -995,7 +1005,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> then(&if(words == "", do: &1, else: Map.put(&1, "words", words)))
 
     if picked == [] and words == "",
-      do: {:noreply, socket},
+      do: {:noreply, put_flash(socket, :error, "Pick a choice or write an answer.")},
       else: card_act(socket, entry)
   end
 
@@ -1228,9 +1238,9 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
   # The thread shown as the person's list announces it, read again: a
-  # workspace thread's state on every announcement, a daily thread when
-  # archived or taken out of the archive by new work. A Stop asked while
-  # the thread worked is done asking once the thread works no more.
+  # workspace thread's state and whether work remains in it on every
+  # announcement, a daily thread when archived or taken out of the
+  # archive by new work. A Stop asked is done asking once it ends nothing.
   def handle_info(
         %ThreadListed{kind: kind, id: id, archived: archived},
         %{assigns: %{thread: %{id: id, archived_at: at} = thread}} = socket
@@ -1241,7 +1251,9 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       socket
       |> assign(:thread, thread)
-      |> update(:cancel_requested, &(&1 and (socket.assigns.running or working?(thread))))
+      |> assign(:at_work, at_work(socket.assigns.context, thread))
+
+    socket = update(socket, :cancel_requested, &(&1 and stoppable?(socket.assigns)))
 
     if kind == :workspace, do: {:noreply, reread_works(socket, [id])}, else: {:noreply, socket}
   end
@@ -2251,10 +2263,10 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
         <div class="flex items-center gap-1">
           <span
-            :if={@running and @turn_user}
+            :if={@running and asker?(@turn_user, @context)}
             class="text-xs text-gray-500 truncate max-w-[12rem]"
           >
-            {asking(@members, @turn_user, @context)}
+            {label_for(@members, @turn_user, @context)} is asking…
           </span>
         </div>
       </header>
@@ -2519,6 +2531,7 @@ defmodule PrismWeb.ThreadPaneLive do
                     id={@dom <> "-card-" <> msg.id}
                     view={msg.shown_card.view}
                     editing={@editing}
+                    athanor_route={@athanor_route}
                   />
                 <% Map.has_key?(msg, :shown_change) -> %>
                   <p id={@dom <> "-change-" <> msg.id} class="px-1 text-xs text-gray-500">
@@ -2588,7 +2601,7 @@ defmodule PrismWeb.ThreadPaneLive do
                     <.message_bubble
                       id={@dom <> "-msg-" <> msg.id}
                       role={role_of(msg)}
-                      content={shown_content(msg)}
+                      content={shown_content(msg, @members, @context)}
                       author={author_label(msg, @members, @context)}
                       attachments={attachments(msg)}
                       attachment_href={&attachment_path(@athanor_route, msg.id, &1)}
@@ -2616,20 +2629,16 @@ defmodule PrismWeb.ThreadPaneLive do
           <% end %>
         </div>
 
-        <ul :if={Aqua.stream_activity(@partials) != []} class="space-y-1" data-test="tool-activity">
-          <li :for={entry <- Aqua.stream_activity(@partials)} class="space-y-1 text-xs">
-            <div class="flex items-center gap-2">
-              <span class="inline-flex items-center px-2 py-0.5 rounded bg-gray-800 text-gray-300 font-mono shrink-0">
-                {entry.tool}
-              </span>
-              <.status_indicator status={if entry.status == :done, do: "completed", else: "running"} />
-            </div>
-            <%!-- What the harness said the run does, then what it changed:
-                  its own words, drawn as text, never as markup. --%>
-            <pre
-              :for={detail <- entry.details}
-              class="max-h-32 overflow-auto whitespace-pre-wrap rounded bg-gray-950 px-2 py-1 font-mono text-xs text-gray-400 [overflow-wrap:anywhere]"
-            >{detail}</pre>
+        <%!-- What runs now, each worded from the one table a kept step
+              is worded by (`Aqua.Steps`): never a tool's name, its
+              arguments or what its harness said of it. --%>
+        <ul :if={running_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
+          <li
+            :for={entry <- running_calls(@partials)}
+            class="flex items-center gap-2 text-xs text-gray-400"
+          >
+            <span class="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-400" />
+            <span>{entry.sentence}</span>
           </li>
         </ul>
 
@@ -2642,9 +2651,7 @@ defmodule PrismWeb.ThreadPaneLive do
         />
 
         <div
-          :if={
-            @running and Aqua.stream_texts(@partials) == [] and Aqua.stream_activity(@partials) == []
-          }
+          :if={@running and Aqua.stream_texts(@partials) == [] and running_calls(@partials) == []}
           class="flex items-center gap-2 text-xs text-gray-500"
         >
           <span class="inline-block h-2 w-2 animate-pulse rounded-full bg-blue-400" />
@@ -2768,7 +2775,7 @@ defmodule PrismWeb.ThreadPaneLive do
       </label>
 
       <div
-        :if={crew?(@thread) and (@running or @paused)}
+        :if={crew?(@thread) and (@running or @paused or @queued > 0)}
         id={@dom <> "-crew-stop"}
         class="flex justify-end border-t border-border-default px-3 pt-2.5 pb-3"
       >
@@ -2784,6 +2791,7 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-opened-" <> @opened_card.id}
           view={@opened_card.view}
           editing={@editing}
+          athanor_route={@athanor_route}
         />
       </div>
 
@@ -2844,7 +2852,7 @@ defmodule PrismWeb.ThreadPaneLive do
             Send
           </button>
           <.stop_button
-            :if={@running or @paused or working?(@thread)}
+            :if={@running or @paused or @queued > 0 or @at_work}
             cancel_requested={@cancel_requested}
           />
         </div>
@@ -2902,18 +2910,18 @@ defmodule PrismWeb.ThreadPaneLive do
   defp model_label(assistant, _usage), do: (assistant && assistant["model"]) || "default"
 
   # The turn's tokens as they were told: unknown when the program could
-  # count none of them, and said to be partial when it counted only some.
+  # count none of them, and a floor when it counted only some.
   defp tokens(%{accounting: :unavailable}), do: "unknown"
 
   defp tokens(%{accounting: :partial} = usage),
-    do: "#{usage.input} in · #{usage.output} out, partial"
+    do: "at least #{usage.input} in · #{usage.output} out"
 
   defp tokens(usage), do: "#{usage.input} in · #{usage.output} out"
 
   # The status line is drawn only while it says something.
   defp status?(assigns) do
     assigns.preparing? or assigns.roster == [] or assigns.queued > 0 or
-      (assigns.running and assigns.turn_user != nil)
+      (assigns.running and asker?(assigns.turn_user, assigns.context))
   end
 
   attr :id, :string, required: true
@@ -3301,11 +3309,13 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :id, :string, required: true
   attr :view, :map, required: true
   attr :editing, :any, default: nil
+  attr :athanor_route, :any, required: true
 
   # A card as it reads now: its key, its title and text, how it stands, a
-  # group's count, its answer; while it is open and not hidden, Edit and
-  # Dismiss; while it waits, its choices and a box for the person's own
-  # words; and the cards inside it. A hidden card offers nothing.
+  # group's count, its answer, the files on it; while it is open and not
+  # hidden, Edit and Dismiss; while it waits, its choices and a box for
+  # the person's own words; and the cards inside it. A hidden card offers
+  # nothing.
   defp thread_card(assigns) do
     card = assigns.view.card
     open? = card.stands == "open" and not card.hidden
@@ -3382,6 +3392,16 @@ defmodule PrismWeb.ThreadPaneLive do
         class="whitespace-pre-wrap text-xs text-gray-400 [overflow-wrap:anywhere]"
         phx-no-format
       >{answered(@card.answer.labels, @card.answer.words)}</p>
+      <div :if={@view.files != []} id={@id <> "-files"} class="flex flex-wrap gap-1">
+        <a
+          :for={file <- @view.files}
+          href={attachment_path(@athanor_route, file.post, file.stored_name)}
+          download={file.name}
+          class="inline-flex min-h-6 items-center rounded bg-black/20 px-1.5 py-0.5 text-xs hover:bg-black/40 underline-offset-2 hover:underline [overflow-wrap:anywhere]"
+        >
+          📎 {file.name || file.stored_name}
+        </a>
+      </div>
       <div :if={@asks == "one"} class="flex flex-wrap gap-2">
         <button
           :for={{label, at} <- @choices}
@@ -3397,11 +3417,13 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
       <%!-- The answer's form is its question's: a question that changes
             draws a new one, so words typed under the old one are not sent
-            under the new. --%>
+            under the new. Until then the browser keeps what the person
+            ticked and typed, which no redraw while they answer touches. --%>
       <form
         :if={@asks}
         id={@id <> "-reply-" <> @card.question}
         phx-submit="card_answer"
+        phx-update="ignore"
         class="space-y-1.5"
       >
         <input type="hidden" name="card" value={@card.id} />
@@ -3466,6 +3488,7 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@id <> "-member-" <> member.card.id}
           view={member}
           editing={@editing}
+          athanor_route={@athanor_route}
         />
       </div>
     </div>
@@ -3596,6 +3619,27 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # The person's act on a card shows what they did; any other row its
   # text.
+  # The line a stopped turn leaves, by who stopped it: the person looking,
+  # another person, or the server as it restarted. A row that names none
+  # is drawn in its own words.
+  defp shown_content(%{kind: "turn_aborted"} = row, members, ctx) do
+    case Threads.payload(row) do
+      %{"stopped_by" => user_id} when is_binary(user_id) ->
+        stopped_by(members, user_id, ctx)
+
+      %{"restarted" => true} ->
+        "CYFR stopped this turn when it restarted."
+
+      _other ->
+        row.content
+    end
+  end
+
+  defp shown_content(row, _members, _ctx), do: shown_content(row)
+
+  defp stopped_by(_members, user_id, %{user_id: user_id}), do: "You stopped this turn."
+  defp stopped_by(members, user_id, ctx), do: "#{label_for(members, user_id, ctx)} stopped this turn."
+
   defp shown_content(%{kind: "text", sent_by: "person"} = row) do
     case Threads.payload(row) do
       %{"card" => %{"act" => _} = act} = payload -> did(act, payload["card_as_read"] || %{})
@@ -3789,6 +3833,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp drawn_kinds, do: Threads.post_kinds() ++ ["nudge", "turn_aborted"]
 
+  # The calls of the running turn that still run: one that ended is gone
+  # from the strip at once, not at the turn's end.
+  defp running_calls(partials),
+    do: Enum.filter(Aqua.stream_activity(partials), &(&1.status == :running))
+
   defp role_of(%{kind: "error"}), do: "error"
   # The server's lines: a note, a nudge, and the line a stopped turn leaves.
   defp role_of(%{kind: kind}) when kind in ["system", "nudge", "turn_aborted"], do: "system"
@@ -3850,10 +3899,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp label_for(_members, _user_id, _ctx), do: nil
 
-  # Who the running turn is for, with the verb that agrees with them: the
-  # person looking reads as "You".
-  defp asking(_members, user_id, %{user_id: user_id}), do: "You are asking…"
-  defp asking(members, user_id, ctx), do: "#{label_for(members, user_id, ctx)} is asking…"
+  # Whether the running turn is for someone other than the person looking,
+  # who is the one named.
+  defp asker?(user_id, ctx), do: is_binary(user_id) and user_id != ctx.user_id
 
   defp role_align("user"), do: "items-end"
   defp role_align(_), do: "items-start"

@@ -905,11 +905,13 @@ defmodule Arca.TurnStorage do
   `attrs` carry the root's grant as `finish/4` takes it and `:error`,
   the cancelled turns' error. The server's slot is judged last, so a
   server that lost it while the stop ran writes none of it (`{:error,
-  :not_owner}`). Answers the cancelled turns with the steps
+  :not_owner}`). Each turn the stop ended that had started leaves the
+  row that says it was interrupted (`turn_aborted`), naming the person
+  who stopped it (`"stopped_by"`, the actor's user); a queued one ran
+  nothing and leaves none. Answers the cancelled turns with the steps
   their holders' runtime stops after the commit (`cancel_open!/4`), and
-  the rows that say a crew member's job was interrupted, which the
-  caller announces after it (`aborted`, none for a workspace thread); a
-  thread that is neither, a daily thread, is `{:error, :not_a_workspace}`.
+  those rows, which the caller announces after it (`aborted`); a thread
+  that is neither, a daily thread, is `{:error, :not_a_workspace}`.
   """
   @spec stop_work(Prima.Actor.t(), String.t(), map()) ::
           {:ok, %{cancelled: [map()], aborted: [map()]}} | {:error, term()}
@@ -958,9 +960,7 @@ defmodule Arca.TurnStorage do
   # (`Arca.ThreadStorage.lock_threads!/2`): its open turns' waiting
   # requests expired before the turns end, so the end that settles a
   # workspace room finds them answered for. Each job that had started
-  # leaves the row that says it was interrupted, covering what it had
-  # dispatched, after its steps are settled, as a loop's own abort leaves
-  # one; a queued job ran nothing and leaves none. A workspace room then
+  # leaves its stopped row (`stopped_rows!/4`). A workspace room then
   # ends as the person's stop ends it (`work_state!/2`): at work while
   # anything else remains, `stopped` once nothing does.
   # arca:db-raise-ok inside the caller's transaction
@@ -996,17 +996,7 @@ defmodule Arca.TurnStorage do
     cancelled = settle_reservations!(actor, cancel_open!(actor, member.id, attrs, :reply))
     ended = MapSet.new(cancelled, & &1.turn_id)
 
-    aborted =
-      for %Turn{status: status, id: id} <- open,
-          status in @held,
-          MapSet.member?(ended, id),
-          do:
-            aborted_row!(
-              actor,
-              athanor_id,
-              turn!(athanor_id, id),
-              Map.get(attrs, :error, "cancelled")
-            )
+    aborted = stopped_rows!(actor, open, ended, attrs)
 
     with true <- cancelled != [] or expired > 0,
          %Thread{} = workspace <- work_of(athanor_id, member),
@@ -1032,6 +1022,8 @@ defmodule Arca.TurnStorage do
         if Arca.Repo.all(work_turns(athanor_id, workspace_id)) -- chosen != [],
           do: Arca.Repo.rollback(:turns_moved)
 
+        open = for id <- chosen, do: turn!(athanor_id, id)
+
         cancelled =
           settle_reservations!(
             actor,
@@ -1040,13 +1032,14 @@ defmodule Arca.TurnStorage do
           )
 
         expired = expire_waiting!(actor, workspace_id)
+        aborted = stopped_rows!(actor, open, MapSet.new(cancelled, & &1.turn_id), attrs)
 
         if cancelled != [] or expired > 0 do
           workspace = thread!(athanor_id, workspace_id)
           settle_work!(actor, ended_as!(athanor_id, workspace, "stopped"))
         end
 
-        {cancelled, []}
+        {cancelled, aborted}
 
       %Thread{} ->
         Arca.Repo.rollback(:not_a_workspace)
@@ -1057,6 +1050,26 @@ defmodule Arca.TurnStorage do
   end
 
   defp by_id(threads, id), do: Enum.find(threads, &(&1.id == id))
+
+  # The row each turn of `open` that had started and the stop `ended`
+  # leaves, after its steps are settled, covering what it had dispatched
+  # and naming the person who stopped it (`"stopped_by"`); a queued turn
+  # ran nothing and leaves none. `open` is read under the stop's locks,
+  # before the cancel.
+  # arca:db-raise-ok inside the caller's transaction
+  defp stopped_rows!(%Prima.Actor{athanor_id: athanor_id} = actor, open, ended, attrs) do
+    for %Turn{status: status, id: id} <- open,
+        status in @held,
+        MapSet.member?(ended, id),
+        do:
+          aborted_row!(
+            actor,
+            athanor_id,
+            turn!(athanor_id, id),
+            Map.get(attrs, :error, "cancelled"),
+            %{"stopped_by" => actor.user_id}
+          )
+  end
 
   # The open turns of a workspace thread and of the crew threads under it.
   defp work_turns(athanor_id, workspace_id) do
@@ -1294,6 +1307,27 @@ defmodule Arca.TurnStorage do
     Arca.Repo.Errors.bound!(actor)
     work!(athanor_id, room)
   end
+
+  @doc """
+  Whether work remains in the workspace thread `workspace_id` or in a
+  crew thread under it, read on its own by the one rule's reading
+  (`work_remains?/2`): what the person's stop there ends (`stop_work/3`).
+  Any other thread, or none, is false.
+  """
+  @spec at_work?(Prima.Actor.t(), String.t()) :: boolean() | {:error, term()}
+  def at_work?(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.at_work?", fn ->
+      case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: workspace_id) do
+        %Thread{kind: "workspace"} = workspace -> work!(athanor_id, workspace)
+        _other_or_none -> false
+      end
+    end)
+    |> Arca.Data.project()
+  end
+
+  def at_work?(%Prima.Actor{}, _workspace_id),
+    do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.at_work?/2")
 
   # What the one rule reads of a room, a daily or a workspace thread, and
   # the crew threads under it: whether work remains there. Work remains
@@ -3120,9 +3154,10 @@ defmodule Arca.TurnStorage do
     |> Arca.Repo.update_all(set: [cancel_requested_at: now])
   end
 
-  # The covering aborted row: every step dispatched or uncertain now.
+  # The covering aborted row: every step dispatched or uncertain now,
+  # with `said`, what the row says beside them of who ended the turn.
   # arca:db-raise-ok inside the caller's transaction
-  defp aborted_row!(actor, athanor_id, %Turn{} = turn, content) do
+  defp aborted_row!(actor, athanor_id, %Turn{} = turn, content, said \\ %{}) do
     covers =
       Arca.Repo.all(
         from(s in TurnStep,
@@ -3140,7 +3175,7 @@ defmodule Arca.TurnStorage do
       sent_by: turn.agent,
       kind: "turn_aborted",
       content: content,
-      payload: %{"covers" => covers},
+      payload: Map.put(said, "covers", covers),
       turn_id: turn.id,
       execution_id: turn.root_execution_id
     })
