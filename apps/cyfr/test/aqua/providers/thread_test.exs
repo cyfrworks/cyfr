@@ -212,7 +212,7 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 14
+      assert map_size(actions) == 15
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
         assert spec.planes == [:external], "#{name} is reachable in-chain"
@@ -1142,6 +1142,122 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert {:error, :message_too_long} =
                post(ctx, turn, %{"text" => String.duplicate("a", 33_000)})
+    end
+  end
+
+  describe "a workspace thread's tags" do
+    defp tags(ctx, id), do: elem(Threads.get(Sanctum.Context.actor(ctx), id), 1).tags
+
+    defp tag(ctx, id, tags),
+      do: call(ctx, %{"action" => "tags", "thread" => id, "tags" => tags})
+
+    test "the person writes a workspace thread's whole list, through the gate, an archived " <>
+           "one's too, and an empty list clears it",
+         %{ctx: ctx} do
+      moon = workspace!(ctx, "Moon report")
+
+      assert {:ok, _} =
+               Sanctum.Gate.call_external("thread", ctx, %{
+                 "action" => "tags",
+                 "thread" => moon.id,
+                 "tags" => ["Moon", " report ", "moon"]
+               })
+
+      assert tags(ctx, moon.id) == ["moon", "report"]
+
+      # Measured as kept: 32 letters with a space either side, and nine
+      # with one repeat, pass the declaration and are written as kept.
+      for {given, kept} <- [
+            {[" " <> String.duplicate("X", 32) <> " "], [String.duplicate("x", 32)]},
+            {~w(a b c d e f g h A), ~w(a b c d e f g h)}
+          ] do
+        assert {:ok, _} =
+                 Sanctum.Gate.call_external("thread", ctx, %{
+                   "action" => "tags",
+                   "thread" => moon.id,
+                   "tags" => given
+                 })
+
+        assert tags(ctx, moon.id) == kept
+      end
+
+      # Its work is done, so it may be archived.
+      Arca.Schemas.Thread
+      |> Arca.Repo.get!(moon.id)
+      |> Ecto.Changeset.change(workspace_state: "done", workspace_outcome: "done")
+      |> Arca.Repo.update!()
+
+      {:ok, %{archived: true}} = call(ctx, %{"action" => "archive", "thread" => moon.id})
+
+      assert {:ok, %{id: id, tags: ["notes"], archived_at: %DateTime{}}} =
+               tag(ctx, moon.id, ["notes"])
+
+      assert id == moon.id
+      assert tags(ctx, moon.id) == ["notes"]
+
+      assert {:ok, %{tags: []}} = tag(ctx, moon.id, [])
+      assert tags(ctx, moon.id) == nil
+    end
+
+    test "a daily thread, a crew member's thread and another athanor's are refused or not " <>
+           "found, and tags out of their rule are refused, each writing nothing",
+         %{ctx: ctx, thread: daily} do
+      moon = workspace!(ctx, "Moon report")
+      {:ok, _} = tag(ctx, moon.id, ["moon"])
+      {:ok, crew} = Threads.crew_thread(Sanctum.Context.actor(ctx), moon.id, "planner")
+
+      assert {:error, {:invalid_argument, _}} = tag(ctx, daily.id, ["day"])
+      assert {:error, {:invalid_argument, _}} = tag(ctx, crew.id, ["crew"])
+
+      elsewhere = %{ctx | athanor_id: "ath_elsewhere"}
+      assert {:error, {:not_found, "thread", _}} = tag(elsewhere, moon.id, ["theirs"])
+
+      for refused <- [
+            ["a, b"],
+            ["two\nlines"],
+            [String.duplicate("m", 33)],
+            ["  "],
+            Enum.map(1..9, &"t#{&1}")
+          ],
+          do: assert({:error, {:invalid_argument, _}} = tag(ctx, moon.id, refused))
+
+      # The gate refuses a list left out.
+      assert {:refused, {:invalid_argument, _}} =
+               admission(ctx, "thread", %{"action" => "tags", "thread" => moon.id})
+
+      assert tags(ctx, moon.id) == ["moon"]
+      assert tags(ctx, daily.id) == nil
+      assert tags(ctx, crew.id) == nil
+    end
+
+    test "a turn of Aqua's, a page's call through it and a reagent's call are on a plane the " <>
+           "action does not name, and an API key is no person",
+         %{ctx: ctx} do
+      moon = workspace!(ctx, "Moon report")
+      args = %{"action" => "tags", "thread" => moon.id, "tags" => ["theirs"]}
+
+      for marks <- [
+            %{},
+            %{"called_by_page" => true},
+            %{"parent_execution_id" => "exe_reagent"}
+          ] do
+        assert {:error, %Prima.Refusal{stage: :admission, reason: {:guest_plane_call, "thread"}}} =
+                 Sanctum.Gate.call_external(
+                   "thread",
+                   Sanctum.Context.enter_guest(ctx),
+                   Map.merge(args, marks)
+                 )
+      end
+
+      star = %{ctx | auth_method: :api_key, permissions: MapSet.new([:*])}
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                reason: {:consent_class_required, {:surface_not_permitted, :api_key}}
+              }} = Sanctum.Gate.call_external("thread", star, args)
+
+      assert tags(ctx, moon.id) == nil
     end
   end
 
