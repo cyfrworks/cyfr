@@ -349,6 +349,60 @@ defmodule PrismWeb.ShellProgramsTest do
     assert eventually(fn -> Opus.Programs.running(me) == {:ok, []} end)
   end
 
+  test "the session Aqua's browser runs draws no chip of its own, beside a person's program that does",
+       %{conn: conn, user: user, athanor: athanor, row: row, fake: fake} do
+    require Ecto.Query
+    me = person(user, athanor)
+    session = start!(user, athanor, row)
+
+    {:ok, _browser} =
+      Arca.McpServerStorage.insert(Sanctum.Context.actor(me), %{
+        cap: 0,
+        name: Opus.Programs.Definition.browser_name(),
+        transport: "program",
+        mark: "driven",
+        url: nil,
+        home: "kept",
+        config_json: Jason.encode!(%{"command" => "cyfr-browser", "env" => %{}})
+      })
+
+    answer = fn _request -> {:ok, %{"url" => "https://example.com/", "title" => "Example"}} end
+    Scripted.set(fake, :terminal, Cyfr.Test.ScriptedDriver.start(self(), answer: answer))
+
+    actor = Sanctum.Context.actor(me)
+    {:ok, thread} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: user.user_id, sent_by: "person", content: "look it up"},
+        turn: %{agent: "aqua", requested_by: user.user_id, origin: :interactive}
+      })
+
+    root = "exe_shelf_browser_#{System.unique_integer([:positive])}"
+
+    {1, _} =
+      Arca.Repo.update_all(
+        Ecto.Query.from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [root_execution_id: root, status: "running"]
+      )
+
+    assert {:ok, _opened} =
+             Aqua.Providers.Browser.handle("browser", Sanctum.Context.enter_guest(me), %{
+               "action" => "open",
+               "url" => "https://example.com/",
+               "thread_id" => thread.id,
+               "root_execution_id" => root,
+               "parent_execution_id" => root
+             })
+
+    {:ok, running} = Opus.Programs.running(me)
+    assert [%{session: browser}] = Enum.filter(running, &(&1.by == :browser))
+
+    {desktop, _html} = mount_desktop(conn)
+    assert has_element?(desktop, chip(session))
+    refute has_element?(desktop, chip(browser))
+  end
+
   test "Close's answers read in the terminal's own words, and the shelf lists what is running after",
        %{conn: conn, user: user, athanor: athanor, row: row, fake: fake} do
     {desktop, _html} = mount_desktop(conn)

@@ -59,7 +59,9 @@ const COVERING = ["window"]
  * previous or the next thread as
  * `switch_canvas` (`previous` or `next`). A horizontal swipe on the shelf
  * moves too, leftward `next` and rightward `previous`. A frame's keys and pointer stay in the frame's
- * document and never reach it.
+ * document and never reach it: the arrows of the chord pressed in a frame
+ * come from its bridge as `cyfr:frame-key`, the frame's `key` verb, and
+ * act as the same keys pressed here do (`./windows.js`).
  *
  * While the socket is down the connection is marked, and every frame's
  * bridge is told the socket is down so no frame acts until it is back.

@@ -1668,11 +1668,13 @@ defmodule Compendium.Registry do
         reference: Prima.EntryRef.build(kind, publisher, name, version)
       )
 
-  # Each `provides` entry names a need its dependency declares, as a
-  # credential need with an attach rule, at the version that resolves
-  # here: one it does not, or declares disclose-only, is refused, since it
-  # would provide nothing. A dependency that does not resolve at publish —
-  # a pull lands the app before the dependencies it pulls next — is not
+  # Each `provides` entry names a need its dependency is offered
+  # (`Prima.Manifest.Needs.offered/1`, as `Sanctum.Consent.BlobBuilder.provided/3`
+  # reads it: a canvas is offered none), as a credential need with an
+  # attach rule, at the version that resolves here: one it does not, or
+  # declares disclose-only, is refused, since it would provide nothing. A
+  # dependency that does not resolve at publish — a pull lands the app
+  # before the dependencies it pulls next — is not
   # checked, and the publish says so. A value whose name reads as a
   # private key's (`Prima.Sanitizer.sensitive_key?/1`) is published by
   # its publisher's declaration; the publish warns and refuses nothing,
@@ -1704,7 +1706,7 @@ defmodule Compendium.Registry do
     case resolve_provided_dependency(ctx, dep) do
       {:ok, dep_manifest} ->
         declared =
-          for need <- Prima.Manifest.Needs.from_manifest(dep_manifest) || [],
+          for need <- Prima.Manifest.Needs.offered(dep_manifest) || [],
               need.kind in Prima.Manifest.Needs.binding_kinds(),
               into: %{},
               do: {need.name, need}

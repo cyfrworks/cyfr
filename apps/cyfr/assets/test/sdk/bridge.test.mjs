@@ -6,7 +6,7 @@ import {afterEach, beforeEach, describe, test} from "node:test"
 
 import IframeBridge from "../../js/hooks/iframe_bridge.js"
 import {createClient} from "../../js/sdk/client.js"
-import {FRAME_BEARER_EVENT, FRAME_STATE_EVENT} from "../../js/canvas/signals.js"
+import {FRAME_BEARER_EVENT, FRAME_KEY_EVENT, FRAME_STATE_EVENT} from "../../js/canvas/signals.js"
 import {CREDENTIAL, HANDSHAKE, PERSON_VERBS, toFrameMessage} from "../../js/sdk/wire.js"
 import {credentialOf, eventually, fixture, frameWindow} from "./support.mjs"
 
@@ -119,9 +119,9 @@ describe("what the port carries", () => {
   // An app's request is the person's, held to their input
   // (test/canvas/hook.test.mjs); a send of acts on cards is a canvas's
   // alone (below); every other verb of an app's needs none.
-  test("each shell verb but a request and a send of acts reaches the view as frame_verb for this frame", async () => {
+  test("each shell verb but the person's and a send of acts reaches the view as frame_verb for this frame", async () => {
     const {port, events} = await connected()
-    const verbs = fixture.shell.filter(({verb}) => verb !== "request" && verb !== "card")
+    const verbs = fixture.shell.filter(({verb}) => !["request", "key", "card"].includes(verb))
 
     for (const {message} of verbs) port.postMessage(message)
 
@@ -377,6 +377,25 @@ describe("a canvas's send of acts on cards", () => {
     )
   })
 
+  test("a person's verb dropped as too soon is told to the view once for each spend, whichever verb it was", async () => {
+    const frame = await frameOf()
+    frame.hook.lifespan = 100
+    const told = () => frame.events.filter(({event}) => event === "frame_too_soon").map(({payload}) => payload)
+
+    input(frame.el)
+    await send(frame, "press", {control: "pause-digest", call: 1})
+    assert.deepEqual(told(), [])
+
+    await send(frame, "show", shellArgs("show"))
+    await send(frame, "settings", shellArgs("settings"))
+    assert.deepEqual(told(), [{frame: CANVAS}])
+
+    await new Promise((resolve) => setTimeout(resolve, 120)) // sleep-ok: the interval of 100 ms passes
+    await send(frame, "press", {control: "pause-digest", call: 2})
+    await send(frame, "show", shellArgs("show"))
+    assert.deepEqual(told(), [{frame: CANVAS}, {frame: CANVAS}])
+  })
+
   test("a card whose call number was used already is dropped and answered nothing", async () => {
     const frame = await frameOf()
     await send(frame, "card", card(5))
@@ -462,6 +481,30 @@ describe("a canvas's send of acts on cards", () => {
     assert.deepEqual(app.heard, [])
   })
 
+  test("a key from a canvas or an app is the person's, and goes to the page's chord, never to the view", async () => {
+    for (const app of [false, true]) {
+      const frame = await frameOf(app ? {reply: {credential: LIVE.reply.credential}, app: true} : {})
+      const keys = []
+      frame.el.addEventListener(FRAME_KEY_EVENT, (event) => keys.push([event.bubbles, event.detail]))
+      frame.hook.lifespan = 0
+
+      noInput()
+      await send(frame, "key", {direction: "next"})
+      assert.deepEqual(keys, [], `no input, app ${app}`)
+
+      // Honoured, it is no event of the view's: it is heard on the frame's element.
+      input(frame.el)
+      frame.port.postMessage({v: 1, verb: "key", frame: CANVAS, args: {direction: "previous"}})
+      await eventually(() => keys.length > 0)
+      assert.deepEqual(keys, [[true, {direction: "previous"}]], `app ${app}`)
+      assert.deepEqual(
+        forwarded(frame).filter(({message}) => message.verb === "key"),
+        [],
+        `app ${app}`
+      )
+    }
+  })
+
   test("every other verb keeps the guard as today: dropped with no input and inside the interval, each answered as before", async () => {
     const prefs = LIVE.reply.canvas.prefs
     // Each verb's message, with its call when it has one, and its answer
@@ -474,7 +517,8 @@ describe("a canvas's send of acts on cards", () => {
       ["show", () => shellArgs("show"), null],
       ["grant", () => shellArgs("grant"), null],
       ["ask", () => shellArgs("ask"), null],
-      ["settings", () => shellArgs("settings"), null]
+      ["settings", () => shellArgs("settings"), null],
+      ["key", () => shellArgs("key"), null]
     ]
     // Every verb of the person's, and card none of them.
     assert.deepEqual(guarded.map(([verb]) => verb).sort(), [...PERSON_VERBS].sort())

@@ -10,8 +10,8 @@
 //   const result = await cyfr.invoke("r:local.weather:1.0.0", "api#forecast", {city: "Lisbon"})
 //
 // Its listeners are registered here, before the page loads, so the shell's
-// handshake on the frame's load always finds them, and every uncaught error
-// of the page is heard.
+// handshake on the frame's load always finds them, every uncaught error of
+// the page is heard, and the person's thread keys reach the shell.
 
 import {createClient} from "./client.js"
 
@@ -26,4 +26,6 @@ const client = createClient({
 window.addEventListener("message", client.onWindowMessage)
 window.addEventListener("error", client.onPageError)
 window.addEventListener("unhandledrejection", client.onPageError)
+// In the capture phase, so no handler of the page's stops the key first.
+window.addEventListener("keydown", client.onKeydown, true)
 window.cyfr = client.api

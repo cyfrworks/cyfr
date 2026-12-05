@@ -41,7 +41,7 @@ import {
   snapAt,
   snapBox
 } from "./geometry.js"
-import {windowChord} from "./signals.js"
+import {FRAME_KEY_EVENT, frameChord, windowChord} from "./signals.js"
 
 const ACTIVE = '[data-canvas-frame][data-canvas-active="true"]'
 const CONTROL = "button, a, input, select, textarea"
@@ -71,6 +71,11 @@ export const WindowGestures = {
     this._layer.addEventListener?.("pointercancel", this._onWindowLost)
     this._layer.addEventListener?.("lostpointercapture", this._onWindowLost)
     this._layer.addEventListener?.("dblclick", this._onDoubleClick)
+    this._onFrameKey = (event) => {
+      const chord = frameChord(event.detail)
+      if (chord) this._windowChord(chord)
+    }
+    this._layer.addEventListener?.(FRAME_KEY_EVENT, this._onFrameKey)
     globalThis.window?.addEventListener("blur", this._onBlur)
     globalThis.document?.addEventListener?.("visibilitychange", this._onVisibility)
   },
@@ -91,25 +96,33 @@ export const WindowGestures = {
     this._layer.removeEventListener?.("pointercancel", this._onWindowLost)
     this._layer.removeEventListener?.("lostpointercapture", this._onWindowLost)
     this._layer.removeEventListener?.("dblclick", this._onDoubleClick)
+    this._layer.removeEventListener?.(FRAME_KEY_EVENT, this._onFrameKey)
     globalThis.window?.removeEventListener("blur", this._onBlur)
     globalThis.document?.removeEventListener?.("visibilitychange", this._onVisibility)
   },
 
-  // The keys: what windowChord reads, acting on the active app; with none,
-  // the arrows move to the previous or the next thread. True when the key
+  // The keys: what windowChord reads (`_windowChord`). True when the key
   // was the canvas's.
   _windowKey(event) {
     const chord = windowChord(event)
     if (chord === null) return false
     event.preventDefault?.()
-    if (!this._connected) return true
+    this._windowChord(chord)
+    return true
+  },
+
+  // A chord, of the shell's page's keys or a frame's (`FRAME_KEY_EVENT`),
+  // acting on the active app; with none, the arrows move to the previous
+  // or the next thread.
+  _windowChord(chord) {
+    if (!this._connected) return
 
     const active = this._layer.querySelector(ACTIVE)
     if (!active) {
       if (chord.act === "tile") {
         this.pushEvent("switch_canvas", {direction: chord.side === "left" ? "previous" : "next"})
       }
-      return true
+      return
     }
 
     const frame = active.dataset.canvasFrame
@@ -133,7 +146,6 @@ export const WindowGestures = {
         this.pushEvent("frame_close", {frame})
         break
     }
-    return true
   },
 
   _windowDown(event) {

@@ -41,7 +41,8 @@ export const VERBS = Object.freeze([
   "settings",
   "request",
   "show",
-  "card"
+  "card",
+  "key"
 ])
 
 // The verbs only a canvas sends: from any other frame the SDK sends none
@@ -50,9 +51,12 @@ export const CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", 
 
 // The verbs a frame sends for the person, which the shell honours only
 // within moments of the person's own input, one per input: a canvas's, and
-// `request`, which any frame sends. A canvas's `card` is none of them: it
-// needs no input of the person's.
-export const PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show"])
+// `request` and `key`, which any frame sends. A canvas's `card` is none of
+// them: it needs no input of the person's.
+export const PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show", "key"])
+
+// Where a `key` moves: to the previous thread or the next.
+export const KEY_DIRECTIONS = Object.freeze(["previous", "next"])
 
 // The kinds of subject a tincture is opened on (`Prima.Manifest.Tincture`).
 export const SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"])
@@ -534,6 +538,10 @@ function argsError(verb, args) {
         : "request carries exactly grant or an operation, its args and its call"
     case "failed":
       return sameKeys(args, ["stage"]) && STAGES.includes(args.stage) ? null : "failed names a stage"
+    case "key":
+      return sameKeys(args, ["direction"]) && KEY_DIRECTIONS.includes(args.direction)
+        ? null
+        : "key names a direction, previous or next"
     case "grant":
       return isGrantArgs(args) ? null : "grant names an entry's reference"
     case "show":

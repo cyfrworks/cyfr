@@ -90,6 +90,7 @@ Every library is bundled; nothing is imported from a remote URL.
 | `cyfr.ready()` | the shell's port, `ready` |
 | `cyfr.credential(name)` | the shell's port, `credential` |
 | `cyfr.request(operation, args)` | the shell's port, `request` |
+| Ctrl+Alt with the left or the right arrow, pressed in the frame | the shell's port, `key` |
 <!-- /tincture:sdk -->
 
 A canvas's own calls, and what `installed` tells it of each tincture:
@@ -111,7 +112,7 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 - `cyfr.action(name, args)` runs a system action the declaration's `actions` lists.
 - `cyfr.stream(name, subject, onEvent)` opens a declared stream over the frame's one stream connection and resolves with a handle (`close()`, `closed`); the returned promise's own `close()` cancels an open still waiting; `onEvent` gets `{id, event, data}`.
 - A frame never asks for a secret: `cyfr.credential(name)` has the shell prompt the person and store the value in the vault as `name`, for a tincture that declares `vault.create`, and resolves with `{saved}` alone.
-- A frame never raises itself: no verb places, sizes or raises a frame.
+- A frame never places, sizes or raises itself or another: the SDK's `key`, sent on the person's own `Ctrl+Alt` arrow inside the frame, asks the shell for that chord, which tiles the active tincture or moves threads.
 - A frame never performs the person's own acts (a grant, a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers.
 - A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `consent_required`, `unauthenticated`, …), with its `message` and, when the server refused it, its `stage`.
 - A public tincture's page at its address calls the same SDK with no credential, under its public profile. No page in Prism, the CYFR app or the command line makes a tincture public yet.

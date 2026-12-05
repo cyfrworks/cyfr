@@ -762,6 +762,10 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ ~s(data-kind="grant")
       assert has_element?(view, ~s(#system-layer-dialog [data-test="grant-sheet"]))
 
+      # Focus enters at the heading (`firstFocus` in
+      # assets/js/system_layer/index.js), so the sheet opens at its top.
+      assert has_element?(view, ~s(#system-layer-dialog h2[data-focus-first][tabindex="-1"]))
+
       assert has_element?(
                view,
                ~s([data-test="grant-needs"]),
@@ -5681,7 +5685,7 @@ defmodule PrismWeb.SystemLayerTest do
       Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
       assert CyfrWeb.ContextGuard.check(ctx) == {:error, :unavailable}
 
-      send(view.pid, {:notice, %{id: "fallback-outage", fallback: fallback}})
+      send(view.pid, {:notice, %{id: "fallback-outage", fallback: fallback, standard: :showing}})
       render(view)
       assert has_element?(view, "#system-layer-notice", "Your canvas stopped.")
 
@@ -5825,7 +5829,7 @@ defmodule PrismWeb.SystemLayerTest do
 
     test "is one line offering to try again and the kept version, beside the prompts and holding no focus",
          %{view: view, ctx: ctx} do
-      notice(view, %{id: "fallback-1", fallback: fallback()})
+      notice(view, %{id: "fallback-1", fallback: fallback(), standard: :showing})
 
       assert has_element?(
                view,
@@ -5859,6 +5863,20 @@ defmodule PrismWeb.SystemLayerTest do
       refute has_element?(view, "#system-layer-notice")
     end
 
+    test "says the standard canvas shows only while it does: waiting for its grant, or none opened, it says that",
+         %{view: view} do
+      for {standard, said} <- [
+            showing: "Your canvas stopped. Showing the standard one.",
+            ungranted:
+              "Your canvas stopped. The standard one asks for what you have not granted it yet.",
+            none: "Your canvas stopped. The standard one cannot be opened."
+          ] do
+        notice(view, %{id: "fallback-1", fallback: fallback(), standard: standard})
+        assert has_element?(view, "#system-layer-notice", said)
+        if standard != :showing, do: refute(has_element?(view, "#system-layer-notice", "Showing"))
+      end
+    end
+
     test "with no kept version offers trying again alone, and a kept version of any publisher's " <>
            "canvas is offered",
          %{view: view} do
@@ -5869,7 +5887,7 @@ defmodule PrismWeb.SystemLayerTest do
         fallback =
           Prism.Fallback.enter(:not_ready, Map.merge(Map.from_struct(fallback()), fields))
 
-        notice(view, %{id: id, fallback: fallback})
+        notice(view, %{id: id, fallback: fallback, standard: :showing})
         assert has_element?(view, ~s(#system-layer-notice button[phx-value-offer="retry"]))
 
         assert has_element?(view, ~s(#system-layer-notice button[phx-value-offer="kept"])) ==
@@ -5879,11 +5897,11 @@ defmodule PrismWeb.SystemLayerTest do
 
     test "trying again is reported and reads nothing; a click meant for a notice gone acts on nothing",
          %{view: view} do
-      notice(view, %{id: "fallback-1", fallback: fallback()})
+      notice(view, %{id: "fallback-1", fallback: fallback(), standard: :showing})
       view |> offer("retry") |> render_click()
       assert outcome("fallback-1") == {:confirmed, :retry}
 
-      notice(view, %{id: "fallback-2", fallback: fallback()})
+      notice(view, %{id: "fallback-2", fallback: fallback(), standard: :showing})
 
       view
       |> with_target("#system-layer")
@@ -5895,7 +5913,7 @@ defmodule PrismWeb.SystemLayerTest do
 
     test "the kept version restores through canvas.restore", %{view: view, ctx: ctx} do
       markets!(ctx, ["1.0.0", "1.0.1"], %{working: "1.0.1", kept: "1.0.0"})
-      notice(view, %{id: "fallback-1", fallback: fallback()})
+      notice(view, %{id: "fallback-1", fallback: fallback(), standard: :showing})
 
       view |> offer("kept") |> render_click()
 
@@ -5906,7 +5924,7 @@ defmodule PrismWeb.SystemLayerTest do
     test "versions published since the canvas fell back are said on the line, and nothing is merged",
          %{view: view, ctx: ctx} do
       markets!(ctx, ["1.0.0", "1.0.1"], %{working: "1.0.1", kept: "1.0.0"})
-      notice(view, %{id: "fallback-1", fallback: fallback()})
+      notice(view, %{id: "fallback-1", fallback: fallback(), standard: :showing})
       hold_after_read!(view.pid)
 
       # The restore reads the versions; another glass publishes them before
@@ -5949,7 +5967,7 @@ defmodule PrismWeb.SystemLayerTest do
       markets!(ctx, ["1.0.0", "1.0.1"], %{working: "1.0.1", kept: "1.0.0"})
       needs_consent!(ctx)
 
-      notice(view, %{id: "fallback-1", fallback: fallback()})
+      notice(view, %{id: "fallback-1", fallback: fallback(), standard: :showing})
       view |> offer("kept") |> render_click()
 
       # The grant is shown, and nothing moved.
@@ -5977,7 +5995,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # The grant names the newest, 1.0.1; the kept 1.0.0 reads another
       # set of streams.
-      notice(view, %{id: "fallback-1", fallback: fallback()})
+      notice(view, %{id: "fallback-1", fallback: fallback(), standard: :showing})
       view |> offer("kept") |> render_click()
 
       html = render(view)
@@ -5998,7 +6016,7 @@ defmodule PrismWeb.SystemLayerTest do
       markets!(ctx, ["1.0.0", "1.0.1"], %{working: "1.0.1", kept: "1.0.0"})
       needs_consent!(ctx)
 
-      notice(view, %{id: "fallback-1", fallback: fallback()})
+      notice(view, %{id: "fallback-1", fallback: fallback(), standard: :showing})
       view |> offer("kept") |> render_click()
       grant = open_prompt(view)
 

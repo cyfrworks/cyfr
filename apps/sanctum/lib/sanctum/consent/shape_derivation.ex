@@ -331,8 +331,9 @@ defmodule Sanctum.Consent.ShapeDerivation do
   end
 
   @doc """
-  The declared manifest blocks for a source ref's latest release:
-  `{:ok, needs, caps}` with `nil` for an absent block, or an error when
+  The manifest blocks for a source ref's latest release: `{:ok, needs,
+  caps}`, the needs those it is offered (`Prima.Manifest.Needs.offered/1`,
+  none for a canvas), with `nil` for an absent block, or an error when
   the row cannot be read, its manifest does not decode, or its caps block
   does not meet the grammar (`declared_caps/2`).
   """
@@ -341,7 +342,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
   def manifest_blocks(ctx, source_ref) do
     with {:ok, _row, manifest} <- manifest_row(ctx, source_ref, :latest),
          {:ok, caps} <- declared_caps(manifest, source_ref) do
-      {:ok, Needs.from_manifest(manifest), if(Map.has_key?(manifest, "caps"), do: caps)}
+      {:ok, Needs.offered(manifest), if(Map.has_key?(manifest, "caps"), do: caps)}
     end
   end
 

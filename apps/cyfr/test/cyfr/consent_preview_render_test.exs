@@ -331,18 +331,6 @@ defmodule Cyfr.ConsentPreviewRenderTest do
 
   test "Prism's consent sheet draws every row of every kind and each value, and never asks " <>
          "who may start the entry" do
-    ctx =
-      Context.build(
-        instance: Arca.Test.SuiteBoot.instance(),
-        user_id: "render_test_user",
-        namespace: "render_test_user",
-        athanor_id: "ath_test",
-        permissions: [:*],
-        scope: :athanor,
-        auth_method: :session,
-        authenticated: true
-      )
-
     preview = preview()
 
     html =
@@ -350,7 +338,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
         id: "render",
         ref: @ref,
         walk: walk(preview),
-        context: ctx
+        context: render_context()
       )
 
     assert_every_row(html, preview)
@@ -364,6 +352,38 @@ defmodule Cyfr.ConsentPreviewRenderTest do
         ] do
       assert doc |> LazyHTML.query(selector) |> Enum.count() == 0, selector
     end
+  end
+
+  test "no limits row is drawn for a canvas's node; another node's limits stand" do
+    preview = preview()
+    canvas = "t:local.desk"
+    limits = Enum.find(preview.rows, &(&1["kind"] == "limits"))
+    canvas_limits = %{limits | "node" => canvas}
+
+    drawn = fn rows ->
+      render_component(PrismWeb.ConsentSheetComponent,
+        id: "render",
+        ref: canvas,
+        walk: walk(%{preview | rows: rows, removed: []}),
+        context: render_context()
+      )
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-test="grant-rows"] [data-row="limits"]))
+      |> Enum.flat_map(&LazyHTML.attribute(&1, "data-node"))
+    end
+
+    # Beside a reagent, the canvas's limits leave and the reagent's stay.
+    assert drawn.(preview.rows ++ [canvas_limits]) == [limits["node"]]
+
+    # A canvas alone draws no limits row.
+    own = Enum.filter(preview.rows, &(&1["node"] == canvas))
+
+    assert Enum.any?(
+             own,
+             &match?(%{"kind" => "frame", "values" => %{"placement" => "canvas"}}, &1)
+           )
+
+    assert drawn.(own ++ [canvas_limits]) == []
   end
 
   test "the system layer's grant prompt draws the same rows", %{conn: conn} do
@@ -393,6 +413,19 @@ defmodule Cyfr.ConsentPreviewRenderTest do
     dialog = html |> LazyHTML.from_fragment() |> LazyHTML.query("#system-layer-dialog")
     assert Enum.count(dialog) == 1
     assert_every_row(LazyHTML.to_html(dialog), preview)
+  end
+
+  defp render_context do
+    Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
+      user_id: "render_test_user",
+      namespace: "render_test_user",
+      athanor_id: "ath_test",
+      permissions: [:*],
+      scope: :athanor,
+      auth_method: :session,
+      authenticated: true
+    )
   end
 
   defp named_lines(word, values) do

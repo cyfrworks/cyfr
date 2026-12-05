@@ -17,8 +17,9 @@ defmodule Prism.Fallback do
     * `:not_ready` — the canvas did not send `ready` in time, failed before
       it, or could not be opened;
     * `:gone` — its frame died: the page loaded a second time;
-    * `:not_validated` — its new version did not start, and it has no
-      earlier version to show.
+    * `:not_validated` — its new version could not be used, whether it
+      did not start or its activation did not hold, and it has no earlier
+      version to show.
 
   Its offers (`offers/1`), on the one line the system layer draws:
 

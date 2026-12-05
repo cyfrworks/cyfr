@@ -2348,6 +2348,51 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     refute text =~ @opens_file
   end
 
+  test "a canvas's grant, offered no slot by its plan, draws no vault entries, no limits and no " <>
+         "word on what a reagent holds; an app tincture's draws its slot and its limits" do
+    slot = %{
+      need: "@ingress",
+      reason: "credentials this source may use when invoked",
+      required: false,
+      hosts: nil,
+      paths: nil,
+      disclose: false,
+      candidates: [],
+      suggested: nil,
+      choice_required: false,
+      source: nil,
+      newer_shipped: nil
+    }
+
+    drawn = fn ref, declared, needs ->
+      limits = %{
+        "kind" => "limits",
+        "node" => ref,
+        "narrowed" => false,
+        "values" => %{"timeout" => "3m", "max_concurrent_tasks" => 10}
+      }
+
+      rows = declared_rows(ref, declared) ++ [limits]
+
+      sheet(
+        %{source_ref: ref, candidates: [], needs: needs, dependency_needs: [], rows: rows},
+        preview: keyed_preview(rows)
+      )
+      |> LazyHTML.from_fragment()
+    end
+
+    canvas = drawn.("t:alice.sheet-plain", [streams: ["cards.changes"]], [])
+    assert LazyHTML.query(canvas, ~s([data-kind="streams"])) |> Enum.count() == 1
+    assert LazyHTML.query(canvas, ~s([data-test="grant-needs"])) |> Enum.empty?()
+    assert LazyHTML.query(canvas, ~s([data-kind="limits"])) |> Enum.empty?()
+    refute LazyHTML.text(canvas) =~ "A reagent never holds"
+    assert LazyHTML.query(canvas, ~s([data-row="credential"])) |> Enum.empty?()
+
+    app = drawn.("t:alice.sheet-tool", [canvas: false, streams: ["runs.changes"]], [slot])
+    assert LazyHTML.query(app, ~s([data-kind="limits"])) |> Enum.count() == 1
+    assert LazyHTML.query(app, ~s([data-test="grant-needs"])) |> Enum.count() == 1
+  end
+
   test "every verb of the walk is a registered profile action" do
     {:ok, tool} = Sanctum.Catalog.get_tool("profile")
 

@@ -115,7 +115,10 @@ defmodule PrismWeb.ShellLive do
 
   The person moves between threads with `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
-  each sent as `switch_canvas`, with no wrap at either end. A workspace
+  each sent as `switch_canvas`, with no wrap at either end; the same keys
+  pressed inside a frame act as they do on the page, the frame's bridge
+  handing them to the page's chord (the frame's `key` verb, which reaches
+  no view). A workspace
   thread's address (`/a/<athanor>/workspace/<id>`, `PrismWeb.DesktopLive`)
   names its thread, which the shell's page hook sends as `switch_canvas`,
   and Aqua's panel asks for the thread a press in it reaches, or one a
@@ -144,7 +147,8 @@ defmodule PrismWeb.ShellLive do
   ## Running programs
 
   The shelf lists the person's own running program sessions (C8,
-  `Opus.Programs`): only ever what `running/1` answers, read when the
+  `Opus.Programs`) but the one Aqua's browser runs (`by: :browser`), which
+  its window and its chip stand for: only ever what `running/1` answers, read when the
   shell mounts and again at each `Cyfr.Bus.Program` on the person's own
   `Cyfr.Bus.programs/2` topic, whose fields it never lists, so a program
   whose tab was closed still stands there until it ends. A read that
@@ -815,7 +819,8 @@ defmodule PrismWeb.ShellLive do
       %{key: {:canvas, subject} = key} ->
         cond do
           Map.has_key?(socket.assigns.fallbacks, subject) ->
-            {:noreply, socket |> spend(subject) |> frames(&Frames.discard(ctx, &1, key))}
+            {:noreply,
+             socket |> spend(subject) |> frames(&Frames.discard(ctx, &1, key)) |> sync_notice()}
 
           subject == Frames.visible_canvas(frames) ->
             {:noreply, enter_fallback(socket, :gone)}
@@ -830,6 +835,43 @@ defmodule PrismWeb.ShellLive do
   end
 
   def handle_event("frame_gone", _params, socket), do: {:noreply, socket}
+
+  # A person's press in a frame came too soon after the last one spent the
+  # page's activation, and the bridge dropped it: the person is told to
+  # press again, whichever frame it was.
+  def handle_event("frame_too_soon", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
+    case Frames.find_frame(socket.assigns.frames, frame_id) do
+      nil -> {:noreply, socket}
+      _held -> {:noreply, put_flash(socket, :info, "Tap again in a moment")}
+    end
+  end
+
+  def handle_event("frame_too_soon", _params, socket), do: {:noreply, socket}
+
+  # A frame refused for want of its grant offers the grant again on the
+  # person's press, for the version whose refusal it shows and nothing
+  # decided again: a canvas's as its own refusal asks for it
+  # (`ask_canvas_grant/3`), an app's as its open does. A sheet already
+  # open for that grant stands and nothing more is asked (`offering?/2`).
+  def handle_event("grant_again", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
+    case Frames.find_frame(socket.assigns.frames, frame_id) do
+      %{state: :refused, refusal: :ungranted, key: {:canvas, subject}, reference: reference} ->
+        case ask_canvas_grant(socket, %{id: subject}, reference) do
+          {:ok, asked} -> {:noreply, asked}
+          :error -> {:noreply, socket}
+        end
+
+      %{state: :refused, refusal: :ungranted, tincture_id: tincture_id} = frame ->
+        if offering?(socket.assigns, tincture_id),
+          do: {:noreply, socket},
+          else: {:noreply, offer_grant(socket, frame)}
+
+      _live_another_or_none ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("grant_again", _params, socket), do: {:noreply, socket}
 
   # A workspace thread's address names its thread, which the shell's hook
   # hands here: it is shown as the lookup admits it. The hook mounts after
@@ -2893,7 +2935,8 @@ defmodule PrismWeb.ShellLive do
   # and the shell goes on as the answer says.
   defp validation_ended(socket, subject, event) do
     %{context: ctx, frames: frames} = socket.assigns
-    tried = tried(frames, subject)
+    trial = trial(frames, subject)
+    tried = trial && trial.version
     call = fn tool, args -> call_tool(socket, tool, args) end
     {later, next} = CanvasValidation.conclude(ctx, frames, subject, event, call)
     socket = put_frames(socket, later)
@@ -2903,17 +2946,71 @@ defmodule PrismWeb.ShellLive do
         socket
 
       {_next, %{id: ^subject} = entry} ->
-        socket |> decided(subject) |> after_activation(entry, next, tried)
+        socket
+        |> decided(subject)
+        |> after_activation(entry, next, tried)
+        |> did_not_start(subject, event, trial)
 
       {_next, _another} ->
         decided(socket, subject)
     end
   end
 
-  # The version thread `subject`'s validation frame trials, while held.
-  defp tried(frames, subject) do
+  # A trial that ended other than ready, on the thread shown: the person is
+  # told the version tried did not start, and what the thread's place
+  # holds now (`shown/2`). Each canvas is named by the frame the shell
+  # opened for it, the trial by its own, so a name and a version said
+  # together are one canvas's. In a fallback the fallback's line says what
+  # its place holds.
+  defp did_not_start(socket, _subject, :ready, _trial), do: socket
+  defp did_not_start(socket, _subject, _event, nil), do: socket
+
+  defp did_not_start(socket, subject, _event, trial) do
+    said = "#{named(trial)} did not start"
+
+    line =
+      if Map.has_key?(socket.assigns.fallbacks, subject) do
+        said <> "."
+      else
+        case shown(socket.assigns.frames, subject) do
+          {:showing, ^trial} ->
+            nil
+
+          {:showing, reference} ->
+            "#{said}; showing #{named(reference)}"
+
+          {:ungranted, reference} ->
+            "#{said}. #{named(reference)} asks for what you have not granted it yet."
+
+          {:refused, reference} ->
+            "#{said}. #{named(reference)} cannot be opened."
+
+          :none ->
+            said <> "."
+        end
+      end
+
+    if line, do: put_flash(socket, :info, line), else: socket
+  end
+
+  defp named(%{name: name, version: version}), do: "#{name} #{version}"
+
+  # What thread `subject`'s place holds, by the canvas frame held there and
+  # that frame's reference: one showing, one refused for want of its grant
+  # or refused otherwise, or none.
+  defp shown(frames, subject) do
+    case Frames.get(frames, {:canvas, subject}) do
+      %{state: :refused, refusal: :ungranted, reference: reference} -> {:ungranted, reference}
+      %{state: :refused, reference: reference} -> {:refused, reference}
+      %{reference: reference} -> {:showing, reference}
+      nil -> :none
+    end
+  end
+
+  # The reference thread `subject`'s validation frame trials, while held.
+  defp trial(frames, subject) do
     case Frames.get(frames, {:validation, subject}) do
-      %{reference: %{version: version}} -> version
+      %{reference: reference} -> reference
       nil -> nil
     end
   end
@@ -3399,6 +3496,12 @@ defmodule PrismWeb.ShellLive do
   # tries again, so a canvas that keeps dying never loops.
   defp spend(socket, subject), do: update(socket, :spent, &MapSet.put(&1, subject))
 
+  # What the fallback's place holds, as its line says it: the shipped
+  # canvas showing, waiting for its grant, or nothing.
+  defp standard({:showing, _reference}), do: :showing
+  defp standard({:ungranted, _reference}), do: :ungranted
+  defp standard(_refused_or_none), do: :none
+
   # The canvas fallen back whose notice is `notice_id`, if any.
   defp fallen_back(fallbacks, notice_id) do
     Enum.find_value(fallbacks, fn
@@ -3411,9 +3514,11 @@ defmodule PrismWeb.ShellLive do
   # fell back, and none otherwise; it is told only when that changes.
   defp sync_notice(socket) do
     notice =
-      case visible_entry(socket.assigns) do
-        %{id: id} -> Map.get(socket.assigns.fallbacks, id)
-        nil -> nil
+      with %{id: id} <- visible_entry(socket.assigns),
+           %{} = fallback <- Map.get(socket.assigns.fallbacks, id) do
+        Map.put(fallback, :standard, standard(shown(socket.assigns.frames, id)))
+      else
+        _none -> nil
       end
 
     if notice == socket.assigns.noticed do
@@ -3763,7 +3868,8 @@ defmodule PrismWeb.ShellLive do
   defp superseded?(_assigns, _prompt_id, _prompt), do: false
 
   # The shelf's programs: what `Opus.Programs.running/1` answers of the
-  # person's own sessions, oldest first, and nothing else. A read that
+  # person's own sessions, oldest first, and nothing else, but the
+  # browser's, which Aqua's browser's own chip and window stand for. A read that
   # fails keeps what is shown and is tried again shortly, one retry
   # pending at a time; the timer ends with the shell.
   defp load_programs(socket) do
@@ -3774,6 +3880,7 @@ defmodule PrismWeb.ShellLive do
         |> assign(
           :programs,
           running
+          |> Enum.reject(&(&1.by == :browser))
           |> Enum.map(&Map.take(&1, @program_fields))
           |> Enum.sort_by(& &1.started_at, DateTime)
         )
@@ -3918,6 +4025,22 @@ defmodule PrismWeb.ShellLive do
   # full frame like everything else.
   defp picker?(%{frames: frames, showing: showing}) do
     Frames.active(frames) == nil and showing == :none
+  end
+
+  # The canvas the thread shown names when it is not installed, by its
+  # name, and its publisher's beside it unless that is the default; nil
+  # when it is installed, the thread names none or no thread is shown.
+  defp missing_canvas(assigns) do
+    with %{tincture: ref} when is_binary(ref) <- visible_entry(assigns),
+         nil <- Frames.resolve(ref, assigns.canvases),
+         nil <- Frames.resolve(ref, assigns.tinctures),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <- Prima.EntryRef.parse(ref) do
+      if publisher == Prima.EntryPath.default_publisher(),
+        do: name,
+        else: "#{name} by #{publisher}"
+    else
+      _installed_or_none -> nil
+    end
   end
 
   defp prompting?(%{
@@ -4190,7 +4313,8 @@ defmodule PrismWeb.ShellLive do
   # A frame's renewal, armed for one deadline. One superseded by a later
   # arm, or for a frame no longer held live at that deadline, changes
   # nothing; one the store could not answer is tried again while the
-  # deadline allows.
+  # deadline allows. A renewal refused for good leaves the frame showing
+  # its refusal, so a fallback's notice is said again of what shows.
   def handle_info({:frame_renewal, frame_id, deadline, token}, socket) do
     case socket.assigns.renewals do
       %{^frame_id => {_timer, ^token}} ->
@@ -4199,7 +4323,7 @@ defmodule PrismWeb.ShellLive do
         {outcome, later} =
           Frames.renew(socket.assigns.context, socket.assigns.frames, frame_id, deadline)
 
-        socket = put_frames(socket, later)
+        socket = socket |> put_frames(later) |> sync_notice()
 
         if outcome == :retry,
           do: {:noreply, retry_renewal(socket, frame_id, deadline)},
@@ -4528,6 +4652,13 @@ defmodule PrismWeb.ShellLive do
         id="shell-picker"
         class="absolute inset-0 z-10 flex h-full flex-col"
       >
+        <p
+          :if={missing_canvas(assigns)}
+          data-test="picker-missing-canvas"
+          class="px-12 pt-6 text-center text-sm text-text-muted"
+        >
+          {missing_canvas(assigns)} is not installed, so no canvas shows here.
+        </p>
         <%= if @tinctures == [] do %>
           <.picker_empty_state />
         <% else %>
