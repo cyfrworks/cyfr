@@ -70,8 +70,8 @@ defmodule PrismWeb.ThreadPaneLive do
   none of them: it asks its host to open the thread, `{:open_thread,
   id}`. Any thread it shows is deleted from its menu (`thread.delete`), a
   room with its crew threads, once the person says yes to what goes and
-  what stays, and the deletion is told to the host, `{:deleted, id}`; the
-  host leaves a thread the person's list announces removed.
+  what stays; the host leaves a thread the person's list announces
+  removed.
 
   The pane sits beside the shared thread the chat overlay shows, when it
   shows one (`PrismWeb.RoomFeed`, the session's `room_feed` and `room`):
@@ -1125,8 +1125,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # question. The tool refuses a thread whose turn still runs, so work the
   # pane sees running is the person's stop first (`thread.stop`). The
   # removal reaches every screen as the person's list announces it, and
-  # each host leaves the thread there, this one included; this host is
-  # also told that the deletion was its person's own here.
+  # each host leaves the thread there, this one included.
   def handle_event("delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
     stopped =
       if socket.assigns.running,
@@ -1135,7 +1134,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
     with {:ok, _} <- stopped,
          {:ok, _} <- PrismWeb.Ops.call_tool(socket, "thread/delete", %{"thread" => id}) do
-      tell_host(socket, {:deleted, id})
       {:noreply, socket}
     else
       {:error, reason} ->
