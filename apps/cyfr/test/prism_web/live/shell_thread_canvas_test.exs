@@ -1833,6 +1833,32 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       end
     end
 
+    test "a newer version of a changed shape whose sheet is dismissed leaves the working version open",
+         %{conn: conn, ctx: ctx, garden: garden} do
+      canvas!(ctx, "garden", publisher: "alice")
+
+      canvas!(ctx, "garden",
+        publisher: "alice",
+        version: "1.0.1",
+        working: nil,
+        granted: false,
+        data: ["runs.changes", "mcp_servers.changes"]
+      )
+
+      view = shell!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => garden})
+      settle!(view, fn -> asked(view) != [] end)
+      assert [{_prompt, ^garden, "t:alice.garden:1.0.1"}] = asked(view)
+
+      dismiss!(view)
+      settle!(view, fn -> match?(%{state: :live}, canvas(view, garden)) end)
+
+      assert %{reference: %{publisher: "alice", version: "1.0.0"}} = canvas(view, garden)
+      assert trial(view, garden) == nil
+      assert asked(view) == []
+      assert %{working: "1.0.0"} = versions(ctx, "alice", "garden")
+    end
+
     test "a live frame that dies falls back on its thread alone, and its kept version, restored, opens",
          %{conn: conn, ctx: ctx, garden: garden} do
       seeded!(ctx)
