@@ -50,7 +50,7 @@ async function frameClient({
   cleanups.push(server.close)
   const endpoint = stubSockets({answer: streams, opens})
   const win = frameWindow({framed, pathname})
-  const {api, onWindowMessage, onPageError} = createClient({
+  const {api, onWindowMessage, onPageError, onKeydown} = createClient({
     win,
     fetchFn,
     socketFn: socketFn || endpoint.socketFn,
@@ -66,7 +66,7 @@ async function frameClient({
     return channel.port1
   }
 
-  return {api, onWindowMessage, onPageError, handshake, server, win, sockets: endpoint.sockets, sent: endpoint.sent}
+  return {api, onWindowMessage, onPageError, onKeydown, handshake, server, win, sockets: endpoint.sockets, sent: endpoint.sent}
 }
 
 const route = (url) => Object.entries(fixture.routes).find(([, path]) => path === url)?.[0]
@@ -385,17 +385,34 @@ describe("the shell replaces the credential over the port", () => {
   })
 })
 
+// A key press as the browser makes one, Ctrl and Alt held unless `held` says otherwise.
+const keyPress = (key, held = {}) => ({
+  key,
+  isTrusted: true,
+  ctrlKey: true,
+  altKey: true,
+  metaKey: false,
+  shiftKey: false,
+  ...held,
+  prevented: false,
+  preventDefault() {
+    this.prevented = true
+  }
+})
+
 describe("shell verbs go over the port", () => {
   // A canvas's own verbs, `press`, `failed` and `grant`, are its page's alone (below).
   test("each verb is the wire's message for this frame", async () => {
-    const {api, handshake} = await frameClient()
+    const {api, handshake, onKeydown} = await frameClient()
     const shell = handshake()
     await eventually(() => api.frame === FRAME)
 
     for (const {verb, message} of fixture.shell.filter(({verb}) => !CANVAS_VERBS.includes(verb))) {
       const received = nextMessage(shell)
       let asking = null
-      if (verb === "open") asking = api.open(message.args.ref, message.args.subject ?? null)
+      // `key` is no call: the person's own key press sends it.
+      if (verb === "key") onKeydown(keyPress(message.args.direction === "previous" ? "ArrowLeft" : "ArrowRight"))
+      else if (verb === "open") asking = api.open(message.args.ref, message.args.subject ?? null)
       else if (verb === "title") api.title(message.args.title)
       else if (verb === "credential") api.credential(message.args.name)
       else if (verb === "request") asking = api.request(message.args.operation, message.args.args)
@@ -413,6 +430,37 @@ describe("shell verbs go over the port", () => {
         assert.deepEqual({...(await asking)}, {outcome: "approved"})
       }
     }
+  })
+
+  test("the person's Ctrl+Alt with the left or the right arrow is sent as key, and no other key press is", async () => {
+    const {api, handshake, onKeydown} = await frameClient()
+    // Before the shell says which the page is, nothing is sent.
+    const early = keyPress("ArrowLeft")
+    onKeydown(early)
+    const shell = handshake()
+    const heard = []
+    shell.onmessage = (event) => heard.push(event.data)
+    // The page's kind is known once its first verb has gone.
+    api.ready()
+    await eventually(() => heard.length === 1)
+
+    for (const held of [{ctrlKey: false}, {altKey: false}, {shiftKey: true}, {metaKey: true}, {isTrusted: false}]) {
+      onKeydown(keyPress("ArrowRight", held))
+    }
+    onKeydown(keyPress("ArrowUp"))
+    const right = keyPress("ArrowRight")
+    const left = keyPress("ArrowLeft")
+    onKeydown(right)
+    onKeydown(left)
+
+    const keys = () => heard.filter((message) => message.verb === "key")
+    await eventually(() => keys().length >= 2)
+    await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: room for a stray message to arrive
+    assert.deepEqual(keys(), [
+      {v: 1, verb: "key", frame: FRAME, args: {direction: "next"}},
+      {v: 1, verb: "key", frame: FRAME, args: {direction: "previous"}}
+    ])
+    assert.deepEqual([early.prevented, right.prevented, left.prevented], [false, true, true])
   })
 
   test("a page that is no canvas sends no press, no failure and no grant", async () => {

@@ -115,7 +115,9 @@ defmodule PrismWeb.ShellLive do
 
   The person moves between threads with `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
-  each sent as `switch_canvas`, with no wrap at either end. A workspace
+  each sent as `switch_canvas`, with no wrap at either end; the same keys
+  pressed inside a frame reach here as the frame's `key` verb, honoured as
+  every verb of the person's is, only for an input of theirs. A workspace
   thread's address (`/a/<athanor>/workspace/<id>`, `PrismWeb.DesktopLive`)
   names its thread, which the shell's page hook sends as `switch_canvas`,
   and Aqua's panel asks for the thread a press in it reaches, or one a
@@ -787,8 +789,8 @@ defmodule PrismWeb.ShellLive do
         Frames.canvas_key?(key) ->
           {:noreply, canvas_input(socket, frame, decoded, Map.get(params, "input"))}
 
-        decoded.verb == :request ->
-          {:noreply, app_request(socket, frame, decoded, Map.get(params, "input"))}
+        decoded.verb in [:request, :key] ->
+          {:noreply, app_input(socket, frame, decoded, Map.get(params, "input"))}
 
         true ->
           {:noreply, shell_verb(socket, frame, decoded)}
@@ -1243,7 +1245,7 @@ defmodule PrismWeb.ShellLive do
   # already honoured, or that names none, is dropped (and a press or a
   # write told it did not run). A send of acts on cards is the canvas's
   # own, no verb of the person's: no input is asked of it.
-  @person_verbs [:open, :press, :grant, :prefs, :ask, :settings, :request, :show]
+  @person_verbs [:open, :press, :grant, :prefs, :ask, :settings, :request, :show, :key]
 
   defp canvas_input(socket, frame, %{verb: verb} = decoded, input) when verb in @person_verbs do
     honoured = Map.get(socket.assigns.inputs, frame.id, 0)
@@ -1328,6 +1330,9 @@ defmodule PrismWeb.ShellLive do
 
   defp live_canvas_verb(socket, frame, %{verb: :show, args: %{"file" => file_id}}),
     do: show_file(socket, frame, file_id)
+
+  defp live_canvas_verb(socket, _frame, %{verb: :key, args: args}),
+    do: switch_followed(socket, args)
 
   defp live_canvas_verb(socket, _frame, _another_verb), do: drop_message(socket)
 
@@ -1580,18 +1585,26 @@ defmodule PrismWeb.ShellLive do
   # How long a request waits for the person before it ends undecided.
   @request_ttl_ms 300_000
 
-  # An app's request is the person's as a canvas's is: only for an input
-  # of the person's that this view has not honoured, from a frame they see.
-  defp app_request(socket, %{visible: true} = frame, decoded, input) do
+  # An app's request and its thread key are the person's as a canvas's
+  # verbs are: only for an input of the person's that this view has not
+  # honoured, from a frame they see. The key moves to the previous or the
+  # next thread, as the same keys do on the shell's own page.
+  defp app_input(socket, %{visible: true} = frame, decoded, input) do
     honoured = Map.get(socket.assigns.inputs, frame.id, 0)
 
-    if is_integer(input) and input > honoured,
-      do:
-        socket |> update(:inputs, &Map.put(&1, frame.id, input)) |> request(frame, decoded.args),
-      else: socket |> drop_message() |> not_run(frame, decoded)
+    cond do
+      not (is_integer(input) and input > honoured) ->
+        socket |> drop_message() |> not_run(frame, decoded)
+
+      decoded.verb == :key ->
+        socket |> update(:inputs, &Map.put(&1, frame.id, input)) |> switch_followed(decoded.args)
+
+      true ->
+        socket |> update(:inputs, &Map.put(&1, frame.id, input)) |> request(frame, decoded.args)
+    end
   end
 
-  defp app_request(socket, frame, decoded, _input),
+  defp app_input(socket, frame, decoded, _input),
     do: socket |> drop_message() |> not_run(frame, decoded)
 
   # A frame asked the person for one of their own acts: the Compendium

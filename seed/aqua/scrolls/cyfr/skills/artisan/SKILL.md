@@ -90,6 +90,7 @@ Every library is bundled; nothing is imported from a remote URL.
 | `cyfr.ready()` | the shell's port, `ready` |
 | `cyfr.credential(name)` | the shell's port, `credential` |
 | `cyfr.request(operation, args)` | the shell's port, `request` |
+| Ctrl+Alt with the left or the right arrow, pressed in the frame | the shell's port, `key` |
 <!-- /tincture:sdk -->
 
 A canvas's own calls, and what `installed` tells it of each tincture:

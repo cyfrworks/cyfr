@@ -38,7 +38,7 @@ const TOLD = TOLD_VERBS
 
 // The person's verbs an app's frame sends, held to the person's input as a
 // canvas's are; an app's other verbs reach the view while it acts.
-const FROM_APP_PERSON = Object.freeze(["request"])
+const FROM_APP_PERSON = Object.freeze(["request", "key"])
 
 /**
  * IframeBridge hook — the shell's end of a tincture frame's MessagePort.
@@ -76,15 +76,15 @@ const FROM_APP_PERSON = Object.freeze(["request"])
  *
  * From a canvas only `ready`, `failed`, `card` and the person's verbs
  * (`open`, `press`, `grant`, `prefs`, `ask`, `settings`, `request`,
- * `show`) reach the view, and from a validation frame only `ready` and
+ * `show`, `key`) reach the view, and from a validation frame only `ready` and
  * `failed`. A canvas's `ready` and `failed` are forwarded whatever its
  * shown state, needing no input. A live canvas's `card` is forwarded while
  * the frame is shown and acting, needing no input: it carries no input's
  * ordinal and spends nothing, so the person's next verb is judged as if it
  * had not been sent. One the bridge drops is answered `cancelled` at once,
  * never `too_soon`. From an app every verb but `card` reaches the view
- * while it acts, its `request` held to the person's input as a canvas's
- * person's verb is.
+ * while it acts, its `request` and `key` held to the person's input as a
+ * canvas's person's verb is.
  *
  * A person's verb is forwarded once per input of the person's, never from
  * a script on its own. The bridge sees no input made inside a frame, and in

@@ -1594,6 +1594,41 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Frames.visible_canvas(frames(view)) == "daily"
     end
 
+    test "the thread keys pressed in a canvas or an app move as the chord does, only for an input of the person's",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "app-dash")
+
+      work =
+        two_canvases!(ctx, user, athanor, %{
+          "desk" => posture([app("t:local.app-dash", "window")])
+        })
+
+      view = shell!(conn)
+      main = canvas(view)
+      app = Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
+
+      key = fn frame, direction ->
+        Prima.TinctureWire.shell_message(:key, frame, %{"direction" => direction})
+      end
+
+      # With no input of the person's, nothing moves.
+      render_hook(view, "frame_verb", %{"frame" => main.id, "message" => key.(main.id, "next")})
+      assert Frames.visible_canvas(frames(view)) == "daily"
+
+      canvas_verb!(view, main.id, :key, %{"direction" => "next"})
+      assert Frames.visible_canvas(frames(view)) == work
+
+      canvas_verb!(view, canvas(view, work).id, :key, %{"direction" => "previous"})
+      assert Frames.visible_canvas(frames(view)) == "daily"
+
+      # From an app alike.
+      render_hook(view, "frame_verb", %{"frame" => app.id, "message" => key.(app.id, "next")})
+      assert Frames.visible_canvas(frames(view)) == "daily"
+
+      canvas_verb!(view, app.id, :key, %{"direction" => "next"})
+      assert Frames.visible_canvas(frames(view)) == work
+    end
+
     test "a hidden canvas reads and acts on nothing; shown again, it reads its streams once more, once",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       tincture!(ctx, "app-dash")

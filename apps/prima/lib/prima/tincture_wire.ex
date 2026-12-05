@@ -169,13 +169,18 @@ defmodule Prima.TinctureWire do
       field's new value whole. The list has no count: what bounds it is
       the shell's socket. What each value may hold, and whether the act
       stands, are the shell's;
+    * `key` — the person pressed Ctrl+Alt with the left or the right
+      arrow inside the frame: `args.direction`, `previous` or `next`,
+      and nothing else. The SDK sends it itself on
+      that key press, in every frame, and the shell moves to the previous
+      or the next thread, as the same keys do on its own page;
     * `ready`, `close` — no arguments.
 
   No verb places, sizes or raises a frame: which frame is shown is the
   shell's and the person's. Which verbs the shell acts on is the shell's,
   by the frame's kind: `press`, `failed`, `grant`, `prefs`, `ask`,
   `settings`, `show` and `card` only from a canvas (`canvas_verbs/0`), and
-  `request` from any frame.
+  `request` and `key` from any frame.
 
   The shell answers a frame's `request`, and a canvas's press of a
   control whose operation the person approves first, over the frame's
@@ -285,9 +290,10 @@ defmodule Prima.TinctureWire do
   @idle_ms 60_000
   @close_codes %{unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000, closing: 1001}
 
-  @verbs ~w(open close title ready credential press failed grant prefs ask settings request show card)a
+  @verbs ~w(open close title ready credential press failed grant prefs ask settings request show card key)a
   @canvas_verbs ~w(press failed grant prefs ask settings show card)a
   @stages ~w(load runtime)
+  @key_directions ~w(previous next)
 
   @refusal_event "refusal"
 
@@ -367,6 +373,7 @@ defmodule Prima.TinctureWire do
           | :request
           | :show
           | :card
+          | :key
 
   @typedoc "The public tincture a request names in place of a bearer."
   @type public_identity :: %{athanor: String.t(), publisher: String.t(), name: String.t()}
@@ -1536,6 +1543,12 @@ defmodule Prima.TinctureWire do
       do: {:ok, args},
       else: {:error, Prima.Refusal.message(:invalid_params)}
   end
+
+  defp shell_args(:key, %{"direction" => direction} = args)
+       when map_size(args) == 1 and direction in @key_directions,
+       do: {:ok, args}
+
+  defp shell_args(:key, _args), do: {:error, Prima.Refusal.message(:invalid_params)}
 
   defp shell_args(:failed, %{"stage" => stage} = args)
        when map_size(args) == 1 and stage in @stages,
