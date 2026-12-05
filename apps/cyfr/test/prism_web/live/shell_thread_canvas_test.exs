@@ -231,9 +231,11 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   end
 
   # A canvas version installed as a pull installs it, through the
-  # registry's archive path, which commits the unit and announces the
-  # athanor's tinctures changed: `block` its canvas block. Nothing else is
-  # told of it.
+  # registry's archive path, which commits the unit: `block` its canvas
+  # block. The projection of the athanor's entries then reflects it and
+  # announces the athanor's tinctures changed, as the reconciler, which
+  # the suite runs on demand, does after a commit. Nothing else is told
+  # of it.
   defp pulled!(ctx, publisher, name, version, block) do
     manifest = %{
       "publisher" => publisher,
@@ -258,7 +260,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
                }
              )
 
-    :ok
+    :ok = Compendium.ProjectionReconciler.await(ctx, "entries")
   end
 
   # An app: a tincture that is no canvas, installed and granted.

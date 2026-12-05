@@ -2064,7 +2064,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     for asked_at <- ["activation", "open"] do
       @tag asked_at: asked_at
-      test "asked at its #{asked_at}, answered once a newer trial of its canvas is held, it tears down nothing and shows nothing",
+      test "asked at its #{asked_at}, withdrawn once a newer trial of its canvas is held, it tears down nothing and shows nothing",
            %{conn: conn, ctx: ctx, user: user, athanor: athanor, asked_at: asked_at} do
         canvas!(ctx, "markets")
         canvas!(ctx, "notes-canvas")
@@ -2093,8 +2093,9 @@ defmodule PrismWeb.ShellCanvasTest do
                  Map.to_list(assigns(view).grant_prompts)
 
         # The person granted it another way, and the layout published
-        # again decides the canvas, still shown, anew: a newer trial starts
-        # while the first prompt is still open.
+        # again decides the canvas, still shown, anew: a newer trial starts,
+        # and the first prompt, which that decision does not ask for, is
+        # withdrawn.
         owner_head!(ctx, :active)
 
         layout!(user, athanor, "t:local.markets", workspace: "t:local.notes-canvas")
@@ -2103,13 +2104,8 @@ defmodule PrismWeb.ShellCanvasTest do
         assert %{state: :live} = newer = validation(view)
         if first, do: refute(first.id == newer.id)
 
-        view
-        |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
-        |> render_click()
-
-        _ = render(view)
-
         assert assigns(view).grant_prompts == %{}
+        refute render(view) =~ ~s(data-kind="grant")
         newer_id = newer.id
         assert %{id: ^newer_id, state: :live} = validation(view)
         assert row(newer_id).state == "active"
@@ -2161,13 +2157,13 @@ defmodule PrismWeb.ShellCanvasTest do
       {view, prompt, refused}
     end
 
-    test "dismissed after a newer trial ended in not_owner, it leaves the canvas's refusal: no fallback, nothing opened",
+    test "withdrawn by the decision that started the newer trial, which ended in not_owner, it leaves the canvas's refusal: no fallback, nothing opened",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       {view, _prompt, refused} = decided_since!(conn, ctx, user, athanor)
       held = opened(view)
       minted = rows()
 
-      dismiss!(view)
+      refute render(view) =~ ~s(data-kind="grant")
 
       assert assigns(view).grant_prompts == %{}
       assert assigns(view).fallbacks == %{}
