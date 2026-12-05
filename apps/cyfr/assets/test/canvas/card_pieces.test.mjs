@@ -230,6 +230,19 @@ describe("the card pieces", () => {
     }
   })
 
+  test("draw a question answered with its mark, its pick shown and no press, and a card's files past its window as how many more", () => {
+    const question = asking("one")
+    const answered = {...question, waits: false, press: [], answer: {picked: [question.choices[1]], words: null, at: "2026-12-05T10:00:00Z"}}
+    const drawn = drawCard(answered, null, doc)
+    assert.equal(ofClass(drawn, "card-mark")[0].attributes.class, "card-mark card-mark-open")
+    assert.deepEqual(ofClass(drawn, "picked").map(textOf), answered.answer.picked)
+    assert.ok(ofClass(drawn, "card-choice").every((choice) => choice.disabled))
+
+    const task = byKind("task")
+    assert.ok(task.files.length > 0)
+    assert.equal(textOf(ofClass(drawCard({...task, files_more: 1}, null, doc), "card-more")[0]), "and 1 more")
+  })
+
   test("send a choice and Dismiss through cyfr.card, each a list of one, and send no change", async () => {
     const sdk = await canvasSdk()
     try {
