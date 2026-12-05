@@ -215,7 +215,7 @@ defmodule Arca.Repo.ConnectionTest do
     test "whose supervisor ends while its start waits on the file takes the start's opening with it",
          %{target: target} do
       # A file another connection holds exclusively: the start's opening of
-      # it waits in SQLite's busy handler, up to the busy timeout.
+      # it waits, attempting it again and again.
       {:ok, holder} = Exqlite.Sqlite3.open(target.database)
       on_exit(fn -> Exqlite.Sqlite3.close(holder) end)
       :ok = Exqlite.Sqlite3.execute(holder, "BEGIN EXCLUSIVE")
