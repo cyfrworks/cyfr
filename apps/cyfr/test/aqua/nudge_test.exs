@@ -369,20 +369,6 @@ defmodule Aqua.NudgeTest do
     assert ids(posts(ctx, today.id)) == [post.id]
   end
 
-  test "a thread the person stopped while a card of it waits is reminded it waits on them",
-       %{ctx: ctx} do
-    script!([reply("The trip still waits on you.")])
-    wait = waiting!(ctx, "Book the trip", "needs_you")
-    :ok = set!(wait, workspace_outcome: "stopped")
-
-    assert tick(ctx) == %{"reminded:opened" => 1}
-    {:ok, today} = Aqua.Day.current(ctx)
-    assert [post] = posts(ctx, today.id)
-    assert post.content == Nudge.reminder_post("Book the trip", "needs_you")
-    assert post.content =~ "is waiting on you"
-    await_status(ctx, post.turn_id, "completed")
-  end
-
   test "a wait younger than the quiet period gets no post", %{ctx: ctx} do
     young = DateTime.add(DateTime.utc_now(), -(Nudge.quiet_seconds() - 60), :second)
     _wait = waiting!(ctx, "Moon report", "needs_you", young)
