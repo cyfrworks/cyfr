@@ -2249,12 +2249,12 @@ defmodule Prima.Refusal do
   defp start_failed(member, :outdated),
     do:
       {"#{member} could not start: its program is older than CYFR can drive.",
-       "Change the version in its command on the Programs page."}
+       "Update it on the Programs page."}
 
   defp start_failed(member, :unsupported),
     do:
       {"#{member} could not start: this version of its program is not one CYFR can drive.",
-       "Change the version in its command on the Programs page."}
+       "Check its command on the Programs page."}
 
   defp start_failed(member, :ended),
     do: {"#{member} could not start: its program ended while starting.", :again}

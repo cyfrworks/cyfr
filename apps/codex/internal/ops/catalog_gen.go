@@ -174,6 +174,7 @@ const (
 	McpServersRestart       = "restart"
 	McpServersTest          = "test"
 	McpServersUpdate        = "update"
+	McpServersUpgrade       = "upgrade"
 	NotesForget             = "forget"
 	NotesKeep               = "keep"
 	NotesList               = "list"
@@ -332,7 +333,7 @@ var Actions = map[string][]string{
 	"key":                 {"create", "get", "list", "reenable", "revoke", "rotate"},
 	"layout":              {"arrange", "edit", "get"},
 	"mcp_log":             {"correlate", "get", "list", "stats"},
-	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "test", "update"},
+	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "test", "update", "upgrade"},
 	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":               {"delete_client", "list", "set_client"},
 	"pairing":             {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
@@ -2535,6 +2536,25 @@ func (args *McpServersUpdateArgsConfig) UnmarshalJSON(data []byte) error {
 	}
 	*args = McpServersUpdateArgsConfig(value)
 	return nil
+}
+
+// McpServersUpgradeArgs carries arguments for mcp_servers.upgrade.
+type McpServersUpgradeArgs struct {
+	// The program's server name; a program CYFR drives
+	Name string `json:"name"`
+	// The row's id as the caller read it; another row of the name is refused
+	Id string `json:"id"`
+	// The row's epoch as the caller read it; a row changed since is refused
+	Epoch int `json:"epoch"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args McpServersUpgradeArgs) MarshalJSON() ([]byte, error) {
+	type fields McpServersUpgradeArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: McpServersUpgrade, fields: fields(args)})
 }
 
 // NotesForgetArgs carries arguments for notes.forget.

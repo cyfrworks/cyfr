@@ -18,7 +18,7 @@ defmodule Emissary.MCP.McpServersConsentTest do
   alias Sanctum.Visibility
   alias Emissary.External.Provider
 
-  @defining ~w(create update open reset_home)
+  @defining ~w(create update open reset_home upgrade)
   @operating ~w(delete list get test refresh enable disable restart)
 
   setup tags do

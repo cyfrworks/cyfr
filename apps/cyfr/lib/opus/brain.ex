@@ -100,10 +100,11 @@ defmodule Opus.Brain do
   or sets its tools. A turn the store reads as anything but running or
   paused writes nothing.
 
-  ## Two paths no turn admits
+  ## Paths no turn admits
 
-  A `models` or a `forget` is never a delivery: `write/3` refuses both
-  with nothing written, so no turn and no binding reaches either. Each
+  A `models`, a `forget` or an `update` is never a delivery: `write/3`
+  refuses each with nothing written, so no turn and no binding reaches
+  one. Each
   runs in a process of its own under the holders' supervisor, which holds
   the row's owner, opens a new process of the driver, writes the one
   command after its `hello`, reads the one answer and ends; it starts no
@@ -137,6 +138,12 @@ defmodule Opus.Brain do
       for a brain's row of that athanor: the models, each with the efforts
       it takes, and the access choices the harness's driver lists. A turn's
       caller is a stranger to it.
+    * **Update** (`update/3`) runs, as discovery does, only for a person
+      at a screen and for a brain's row of that athanor, read by id at the
+      epoch the caller showed: the program's own updater, run by its
+      driver in the row's folder (the wire's `update`). Its answer is the
+      versions before and after, or the driver's refusal, whose words,
+      the updater's own among them, go to that caller alone.
 
   A forgetting transaction answers the sessions it owed
   (`t:Arca.ThreadStorage.forgotten/0`), and its caller closes their holders
@@ -153,8 +160,9 @@ defmodule Opus.Brain do
   listing that answered is known beside it, for the names a person reads,
   with the model the program takes when a start names none (`default`,
   nil where its driver named none). So is the version a session's
-  `started` names: a listing, a refusal and an answer that did not come
-  name none, and change nothing of it.
+  `started` names, and the version after an update (`updated`'s
+  `after`): a listing, a refusal and an answer that did not come name
+  none, and change nothing of it.
 
   This module is the one writer of all three, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning. A
@@ -192,7 +200,10 @@ defmodule Opus.Brain do
   itself.
 
   A holder of one command ends the same ways, on its caller's exit, and
-  at the command's deadline, a minute from when its caller asked. The
+  at the command's deadline, from when its caller asked: a minute, or
+  for an update the driver's own bound on it, twelve minutes. Ending
+  there ends the driver, and its updater's process group with it; what
+  the updater had done by then stands. The
   deadline is the whole command's: the box's hold, the session's open
   (once more after a stale boot) and the write are each given what is
   left of it and no more, so the way out begins by then, whatever was
@@ -241,6 +252,11 @@ defmodule Opus.Brain do
   # A cleanup's or a discovery's deadline, from when its caller asked: all
   # of it, the hold, the open, the write and the wait for the answer.
   @once_ms 60_000
+  # An update's: the driver's bound on its program's updater, ten minutes,
+  # and on each of the two version reads around it, a minute each
+  # (`internal/brainwire/program.go`), so the driver's own refusal at its
+  # bound comes before this one.
+  @update_ms :timer.minutes(12)
   # The refusals of a session route that say the session is not on the
   # service any more.
   @gone [:unknown_session, :stale_boot, :epoch_ahead, :unknown_owner, :lapsed]
@@ -399,8 +415,8 @@ defmodule Opus.Brain do
   Write `command` (a brain wire command: `start`, `work`, `post` or
   `answer`) under `binding`, read again from the store just before it is
   written (moduledoc). Answers `:ok` once the service took it, or
-  `{:error, reason}` with nothing written: `:not_a_delivery` (a `models`
-  or a `forget`, which no binding writes), `:busy` (before the `hello`, or
+  `{:error, reason}` with nothing written: `:not_a_delivery` (a `models`,
+  a `forget` or an `update`, which no binding writes), `:busy` (before the `hello`, or
   while the last command's answer is outstanding), `:not_attached`,
   `:unreadable`, `:running` (a `start` while a harness runs),
   `:not_started`, `:not_this_work`, `:not_this_generation` (a `start`
@@ -519,7 +535,7 @@ defmodule Opus.Brain do
   @doc """
   Remove from its row's folder the native session one `brain_forget`
   record of `instance` names, for the `brain_cleanup` consumer
-  (moduledoc, "Two paths no turn admits"). Answers `:forgot` once the
+  (moduledoc, "Paths no turn admits"). Answers `:forgot` once the
   driver answered `forgot` for the record's id and session, and otherwise
   what stands in the way:
   `{:error, :not_owed}` (no such record is owed to the consumer),
@@ -658,6 +674,59 @@ defmodule Opus.Brain do
     :exit, _ -> {:error, :unavailable}
   end
 
+  @doc """
+  Update the program of the brain's row `row_id`, as it stood at `epoch`,
+  with its own updater, for a person at a screen (moduledoc, "Paths no
+  turn admits"): `{:ok, %{before: before, after: after}}`, the versions
+  the driver read before and after, the same twice when nothing was
+  newer; `{:error, {:refused, reason}}` when the driver did not update
+  it, `reason` its words, the updater's last words among them, for that
+  person alone; `{:error, :not_interactive}` for any other caller;
+  `:not_standing` or `:unavailable` as `Opus.Programs.caller/1` answers;
+  `{:error, :row_not_found}`, `:row_changed` (the row is at another
+  epoch), `:not_a_brain_row`, `:no_driver` or `:disabled` for the row; or
+  the refusal of the owner's hold, the session's open or the line's
+  write, and `{:error, :lost}` for an answer that did not come by the
+  deadline, the driver's own bound on the updater with the way out and a
+  margin.
+  """
+  @spec update(Sanctum.Context.t(), String.t(), pos_integer()) ::
+          {:ok, %{before: String.t(), after: String.t()}} | {:error, term()}
+  def update(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
+             is_integer(epoch) do
+    id = "upd_" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+
+    with :ok <- interactive(ctx),
+         {:ok, row} <-
+           read(
+             Arca.McpServerStorage.get_by_id(Sanctum.Context.actor(ctx), row_id),
+             :row_not_found
+           ),
+         :ok <- if(row.epoch == epoch, do: :ok, else: {:error, :row_changed}),
+         :ok <- brain_row(row),
+         {:ok, pid} <- holder(instance, {athanor_id, id}) do
+      command = %{"t" => "update", "id" => id}
+      ask = &{:once, owner(instance, athanor_id, row), command, &1}
+
+      case ask_once(pid, ask, @update_ms) do
+        {:ok, %{"t" => "updated", "id" => ^id, "before" => before, "after" => later}} ->
+          {:ok, %{before: before, after: later}}
+
+        {:ok, %{"t" => "refused", "reason" => reason}} ->
+          {:error, {:refused, reason}}
+
+        {:ok, _another_answer} ->
+          {:error, :unreadable}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
   # A holder of the key is ended, and gone, before a new one starts. It
   # ends only once it has read `binding` itself and found it proves, so
   # the check and the ending are one step of that holder's: a request it
@@ -690,10 +759,10 @@ defmodule Opus.Brain do
   # The one command asked of its holder: its deadline goes with it, and
   # the wait is that deadline, the way out's own bound (`disconnect/1`)
   # and a margin, since the holder answers on its way out.
-  defp ask_once(pid, message) do
+  defp ask_once(pid, message, deadline_ms \\ @once_ms) do
     way_out = Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
-    until = System.monotonic_time(:millisecond) + @once_ms
-    call(pid, message.(until), @once_ms + way_out + @answer_margin_ms)
+    until = System.monotonic_time(:millisecond) + deadline_ms
+    call(pid, message.(until), deadline_ms + way_out + @answer_margin_ms)
   end
 
   defp call(pid, message, timeout) do
@@ -870,7 +939,7 @@ defmodule Opus.Brain do
   defp answering(state, answer), do: %{state | once: %{state.once | answer: answer}}
 
   defp answer(%{"t" => t, "id" => id} = event, %{"id" => id})
-       when t in ["forgot", "models", "refused"],
+       when t in ["forgot", "models", "updated", "refused"],
        do: {:ok, event}
 
   defp answer(_event, _command), do: {:error, :unreadable}
@@ -893,8 +962,8 @@ defmodule Opus.Brain do
   # ===========================================================================
 
   # An event's account member, which only the three events that may say
-  # it carry, and a `started`'s version (`Opus.Brain.Wire`); any other
-  # event changes nothing.
+  # it carry, and a `started`'s version and an `updated`'s after
+  # (`Opus.Brain.Wire`); any other event changes nothing.
   defp learn(owner, event) do
     case event do
       %{"account" => "signed_in"} -> remember(owner, :account, :signed_in)
@@ -904,6 +973,7 @@ defmodule Opus.Brain do
 
     case event do
       %{"t" => "started", "version" => version} -> remember(owner, :version, version)
+      %{"t" => "updated", "after" => version} -> remember(owner, :version, version)
       _no_version -> :ok
     end
   end
@@ -1209,7 +1279,7 @@ defmodule Opus.Brain do
       ) do
     Process.monitor(caller)
     state = %{state | owner: owner, until: until}
-    Process.send_after(self(), :once_over, left(state, @once_ms))
+    Process.send_after(self(), :once_over, left(state, @update_ms))
 
     # Each refusal stops with the state that holds what was taken, so the
     # way out (`terminate/2`) closes the lifetime a failed open was given
@@ -1427,7 +1497,7 @@ defmodule Opus.Brain do
   defp cut(%{until: nil}, call), do: call.()
 
   defp cut(state, call) do
-    case left(state, @once_ms) do
+    case left(state, @update_ms) do
       0 ->
         {:error, :deadline}
 
@@ -1615,9 +1685,9 @@ defmodule Opus.Brain do
   # ---------------------------------------------------------------------------
   # Writing
 
-  # Neither path no turn admits is a delivery: nothing a binding proves
-  # writes either.
-  defp deliver(state, _binding, %{"t" => t}) when t in ["models", "forget"],
+  # No path no turn admits is a delivery: nothing a binding proves writes
+  # one.
+  defp deliver(state, _binding, %{"t" => t}) when t in ["models", "forget", "update"],
     do: {:reply, {:error, :not_a_delivery}, state}
 
   defp deliver(state, binding, %{"t" => t} = command) when is_binary(t) do

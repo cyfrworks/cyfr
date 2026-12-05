@@ -31,8 +31,12 @@ defmodule Emissary.External.Provider do
   which reaches `Opus.Programs` directly under the same person's
   standing; `reset_home` empties a kept program's home under the same
   uid, and is refused `conflict` while the program starts in it or an
-  earlier change of it has not finished. Each is a person's act:
-  interactive, admin.
+  earlier change of it has not finished; `upgrade` runs the program's
+  own updater in a brain's row's folder (`Opus.Brain.update/3`), for the
+  row the caller's page showed, by its id and epoch, and answers the
+  versions before and after, or the driver's words, the updater's own
+  among them, to that caller alone. Each is a person's act: interactive,
+  admin.
 
   `remove_disk` is a platform administrator's (`scope: :platform`):
   the removal of an archived person's disk, every kept folder of theirs
@@ -394,6 +398,30 @@ defmodule Emissary.External.Provider do
         ),
         Operation.new(
           "mcp_servers",
+          "upgrade",
+          "Update a program with its own updater",
+          [
+            Arg.new("name", :string,
+              required: true,
+              description: "The program's server name; a program CYFR drives"
+            ),
+            Arg.new("id", :string,
+              required: true,
+              description:
+                "The row's id as the caller read it; another row of the name is refused"
+            ),
+            Arg.new("epoch", :integer,
+              required: true,
+              description: "The row's epoch as the caller read it; a row changed since is refused"
+            )
+          ],
+          kind: :execute,
+          planes: [:external],
+          consent: :interactive,
+          permission: :admin
+        ),
+        Operation.new(
+          "mcp_servers",
           "reset_home",
           "Reset a program's kept home",
           [
@@ -443,6 +471,7 @@ defmodule Emissary.External.Provider do
   defp dispatch("restart", ctx, args), do: handle_restart(ctx, args)
   defp dispatch("open", ctx, args), do: handle_open(ctx, args)
   defp dispatch("reset_home", ctx, args), do: handle_reset_home(ctx, args)
+  defp dispatch("upgrade", ctx, args), do: handle_upgrade(ctx, args)
   defp dispatch("remove_disk", ctx, args), do: handle_remove_disk(ctx, args)
 
   # ============================================================================
@@ -1270,6 +1299,56 @@ defmodule Emissary.External.Provider do
       end
     end
   end
+
+  # The row is read by name under the caller and must be the one their
+  # page showed, by its id and epoch: a press on a page left open while the
+  # row was replaced or changed runs nothing. Its answer is the versions
+  # before and after, or the driver's own words.
+  defp handle_upgrade(ctx, args) do
+    with {:ok, name} <- name_arg(args),
+         {:ok, id, epoch} <- shown_row(args),
+         {:ok, server} <- program_row(ctx, name),
+         :ok <- shown(server, id, epoch) do
+      case Opus.Brain.update(ctx, server.id, epoch) do
+        {:ok, %{before: before, after: later}} ->
+          {:ok, %{name: name, before: before, after: later}}
+
+        {:error, reason} ->
+          {:error, upgrade_refusal(reason, name)}
+      end
+    end
+  end
+
+  defp shown_row(%{"id" => id, "epoch" => epoch})
+       when is_binary(id) and id != "" and is_integer(epoch),
+       do: {:ok, id, epoch}
+
+  defp shown_row(_args),
+    do: {:error, {:invalid_argument, "Missing required parameters: id and epoch"}}
+
+  defp shown(%{id: id, epoch: epoch}, id, epoch), do: :ok
+  defp shown(%{name: name}, _id, _epoch), do: {:error, changed_since_shown(name)}
+
+  defp changed_since_shown(name),
+    do: {:conflict, "#{name} changed since the page showed it; open Programs again."}
+
+  defp upgrade_refusal({:refused, reason}, _name), do: {:conflict, reason}
+  defp upgrade_refusal(:row_changed, name), do: changed_since_shown(name)
+  defp upgrade_refusal(:row_not_found, name), do: changed_since_shown(name)
+
+  defp upgrade_refusal(reason, name) when reason in [:not_a_brain_row, :no_driver],
+    do: {:invalid_argument, "'#{name}' is not a program CYFR drives, so CYFR does not update it."}
+
+  defp upgrade_refusal(:disabled, name),
+    do: {:invalid_argument, "'#{name}' is turned off: turn it on to update it."}
+
+  defp upgrade_refusal(:lost, _name),
+    do:
+      {:timeout,
+       "The update's answer did not come, so whether it finished is not known. " <>
+         "The version shows again after the program's next start."}
+
+  defp upgrade_refusal(reason, name), do: programs_refusal(reason, "Updating #{name}")
 
   # An administrator's removal of an archived person's disk. Every answer
   # is said here, once: done, still finishing, refused with nothing
