@@ -4528,8 +4528,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       pane = open_pane(conn, athanor, today)
       stale = pane |> element(card_el(id, "choice-0")) |> render() |> press_of()
 
+      # The pane hears the change as it commits and draws it; a press drawn
+      # before it is still the stale one.
       aqua_cards!(here, today, [%{"card" => key, "choices" => ["Monday", "Friday"]}])
-      assert has_element?(pane, card_el(id, "choice-0"), "Yes")
+      assert has_element?(pane, card_el(id, "choice-0"), "Monday")
 
       html = render_click(pane, "card_press", %{"press" => stale})
       assert html =~ "question changed"
@@ -4749,6 +4751,28 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       heard(pane, athanor, today)
       assert has_element?(pane, card_el(id, "title"), "Score: 3")
       refute has_element?(pane, ~s([id$="-#{act.id}"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a card a canvas changed reads the new way when its stream's announcement arrives, " <>
+           "with no message of the thread's",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{id: id}] = aqua_cards!(here, today, [%{"title" => "Score"}])
+      pane = open_pane(conn, athanor, today)
+
+      {:ok, _} =
+        Arca.Cards.send(Sanctum.Context.actor(here), today.id, %{
+          frame: today.id,
+          canvas: @canvas,
+          acts: [%{"card" => id, "act" => "change", "set" => %{"title" => "Score: 3"}}],
+          person_id: here.user_id,
+          origin: :interactive
+        })
+
+      # The announcement reached the pane in the writing process, ahead of
+      # this read.
+      assert has_element?(pane, card_el(id, "title"), "Score: 3")
       Cyfr.Test.Sandbox.end_views()
     end
 

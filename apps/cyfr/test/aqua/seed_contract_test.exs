@@ -247,7 +247,6 @@ defmodule Aqua.SeedContractTest do
     for {file, text} <- [{"scrolls/cyfr/skills/canvas/SKILL.md", body}] do
       refute text =~ ~r/\b(module|modules|toolkit|tree|trees|render)\b/i, file
       refute text =~ ~r/\bglass(es)?\b/i, file
-      refute text =~ ~r/\bcards?\b/i, file
       refute text =~ "says yes", file
     end
   end

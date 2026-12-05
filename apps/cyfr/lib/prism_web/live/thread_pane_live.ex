@@ -107,7 +107,8 @@ defmodule PrismWeb.ThreadPaneLive do
   canvas's act draws nothing of its own, and its message to Aqua is drawn
   from the acts its payload lists, labelled with the canvas. The cards
   are read again when the thread opens, as a drawn row lands, as a turn
-  ends and after the person's own act (`reread_cards/1`). The host opens
+  ends, after the person's own act and as a change of the thread's cards
+  is announced (`Cyfr.Bus.cards/2`), whoever made it (`reread_cards/1`). The host opens
   the chat at a card with `{:open_card, id}`: that card of the thread
   shown, of any day on a daily thread, is drawn above the composer.
 
@@ -350,7 +351,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     case {connected?(socket), thread} do
       {true, %{} = thread} ->
-        follow_thread(socket.assigns.context.instance, thread.id, thread.athanor_id)
+        follow_thread(socket.assigns.context.instance, thread)
         live = Aqua.thread_state(socket.assigns.context.instance, thread.id, thread.athanor_id)
 
         # Newest window only: unbounded, this read loaded every row of a
@@ -828,23 +829,30 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp seen(socket, _seq), do: socket
 
-  defp unsubscribe_thread(%{assigns: %{thread: %{id: id, athanor_id: athanor_id}}} = socket) do
-    unfollow_thread(socket.assigns.context.instance, id, athanor_id)
+  defp unsubscribe_thread(%{assigns: %{thread: %{id: _, athanor_id: _} = thread}} = socket) do
+    unfollow_thread(socket.assigns.context.instance, thread)
     socket
   end
 
   defp unsubscribe_thread(socket), do: socket
 
-  # A thread's broadcasts: the bus topic its athanor's actor names.
-  defp follow_thread(instance, thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(instance, athanor_id)
-    Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread_id))
+  # A thread's broadcasts, and the changes of its cards (a daily thread's
+  # are every daily thread's): the bus topics its athanor's actor names.
+  defp follow_thread(instance, thread) do
+    actor = Prima.Actor.in_athanor(instance, thread.athanor_id)
+    Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+    for topic <- cards_topic(actor, thread), do: Cyfr.Bus.subscribe(actor, topic)
   end
 
-  defp unfollow_thread(instance, thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(instance, athanor_id)
-    Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread_id))
+  defp unfollow_thread(instance, thread) do
+    actor = Prima.Actor.in_athanor(instance, thread.athanor_id)
+    Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+    for topic <- cards_topic(actor, thread), do: Cyfr.Bus.unsubscribe(actor, topic)
   end
+
+  defp cards_topic(actor, %{kind: "daily"}), do: [Cyfr.Bus.cards(actor, "daily")]
+  defp cards_topic(actor, %{kind: "workspace", id: id}), do: [Cyfr.Bus.cards(actor, id)]
+  defp cards_topic(_actor, _thread), do: []
 
   defp reset_live(socket) do
     socket
@@ -1354,6 +1362,10 @@ defmodule PrismWeb.ThreadPaneLive do
      |> assign(:input, input)
      |> push_event("aqua:composer", %{pane: pane_id(socket), value: input})}
   end
+
+  # A card of the thread, a job or a file on one, moved: the cards read
+  # again, whoever wrote it (Aqua, the person elsewhere, a canvas).
+  def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, reread_cards(socket)}
 
   # The chat overlay opened another shared thread, or none: the thread this
   # pane reads changed.

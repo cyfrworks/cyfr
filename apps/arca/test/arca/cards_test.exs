@@ -132,6 +132,23 @@ defmodule Arca.CardsTest do
     })
   end
 
+  # A request of Aqua's to the planner in `thread`.
+  defp ask(actor, thread, task, attrs \\ []) do
+    TurnStorage.accept_message(actor, thread.id, %{
+      message:
+        Map.merge(
+          %{
+            author: "aqua",
+            sent_by: "aqua",
+            addressee: "planner",
+            status: "pending",
+            content: task
+          },
+          Map.new(attrs)
+        )
+    })
+  end
+
   defp canvas(actor, thread, acts, frame \\ nil) do
     Cards.send(actor, thread.id, %{
       frame: frame || thread.id,
@@ -1472,6 +1489,104 @@ defmodule Arca.CardsTest do
                Cards.read(actor, day.id, card: key, per_card: 1)
     end
 
+    test "the jobs that name no card: the newest 50, newest first, with the count of the rest, " <>
+           "each standing as a card's job does",
+         %{actor: actor} do
+      workspace = workspace!(actor)
+      [%{id: card_id, key: key}] = aqua!(actor, workspace, [%{"title" => "Report"}])
+      start = ~U[2026-03-01 09:00:00.000000Z]
+
+      ids =
+        for n <- 1..60 do
+          {:ok, %{message: row}} = ask(actor, workspace, "task #{n}")
+
+          from(m in Message, where: m.id == ^row.id)
+          |> Arca.Repo.update_all(set: [inserted_at: DateTime.add(start, n, :second)])
+
+          row.id
+        end
+
+      {:ok, %{message: on_card}} = ask(actor, workspace, "on the card", card_id: card_id)
+      newest = ids |> Enum.reverse() |> Enum.take(50)
+
+      assert {:ok, %{jobs: jobs, jobs_more: 10, cards: [%{jobs: [%{id: on_card_id}]}]}} =
+               Cards.read(actor, workspace.id)
+
+      assert Enum.map(jobs, & &1.id) == newest
+      assert on_card_id == on_card.id
+      assert Enum.all?(jobs, &(&1.state == "asked" and &1.thread_id == workspace.id))
+
+      assert {:ok, %{jobs: [%{id: a}, %{id: b}], jobs_more: 58}} =
+               Cards.read(actor, workspace.id, jobs: 2)
+
+      assert [a, b] == Enum.take(newest, 2)
+      assert {:ok, %{jobs: [], jobs_more: 0}} = Cards.read(actor, workspace.id, card: key)
+
+      # How each stands, by the one rule a card's jobs are read by.
+      [answered, stopped, at_work | _] = newest
+
+      {:ok, _} =
+        TurnStorage.accept_message(actor, workspace.id, %{
+          message: %{
+            author: "aqua",
+            sent_by: "planner",
+            addressee: "aqua",
+            reply_to: answered,
+            outcome: "done",
+            content: "done"
+          },
+          answers: [answered]
+        })
+
+      from(m in Message, where: m.id == ^stopped)
+      |> Arca.Repo.update_all(set: [status: "expired", resolved_at: DateTime.utc_now()])
+
+      {:ok, child} = Threads.crew_thread(actor, workspace.id, "planner")
+
+      {:ok, _} =
+        TurnStorage.accept_message(actor, child.id, %{
+          message: %{
+            author: actor.user_id,
+            sent_by: "aqua",
+            addressee: "planner",
+            content: "carried",
+            payload: %{"request_id" => at_work}
+          }
+        })
+
+      assert {:ok, %{jobs: [one, two, three | _]}} = Cards.read(actor, workspace.id)
+
+      assert [
+               %{id: ^answered, state: "done", ended_at: %DateTime{}},
+               %{id: ^stopped, state: "stopped"},
+               %{id: ^at_work, state: "at work", delivered_at: %DateTime{}}
+             ] = [one, two, three]
+    end
+
+    test "a daily thread's jobs that name no card are those of every day, its title each, " <>
+           "and no workspace thread's",
+         %{actor: actor} do
+      monday = day!(actor)
+      tuesday = day!(actor)
+      workspace = workspace!(actor)
+      {:ok, %{message: titled}} = ask(actor, monday, "plan it", payload: %{"title" => "Plan"})
+      {:ok, %{message: untitled}} = ask(actor, tuesday, "check it")
+      {:ok, _} = ask(actor, workspace, "elsewhere")
+
+      assert {:ok, %{jobs: jobs, jobs_more: 0}} = Cards.read(actor, tuesday.id)
+
+      assert jobs |> Enum.map(&{&1.id, &1.title, &1.member, &1.text}) |> Enum.sort() ==
+               Enum.sort([
+                 {titled.id, "Plan", "planner", "plan it"},
+                 {untitled.id, nil, "planner", "check it"}
+               ])
+
+      assert {:ok, %{jobs: [%{id: id, title: nil}], jobs_more: 0}} =
+               Cards.read(actor, workspace.id)
+
+      refute id in [titled.id, untitled.id]
+    end
+
     @tag :own_connections
     test "reads one snapshot: a day deleted between its reads is seen whole or not at all" do
       actor = unboxed_athanor!()
@@ -1597,7 +1712,7 @@ defmodule Arca.CardsTest do
   end
 
   describe "the announcement" do
-    test "each committed change is told once, with the thread and the cards; a refusal tells nothing",
+    test "each committed change is told once, with its CYFR, athanor and thread; a refusal tells nothing",
          %{actor: actor} do
       ref = make_ref()
       me = self()
@@ -1616,14 +1731,13 @@ defmodule Arca.CardsTest do
       day = day!(actor)
       [%{id: id}] = aqua!(actor, day, [%{"title" => "Told"}])
 
-      assert_receive {^ref, %{count: 1},
-                      %{thread_id: thread_id, cards: [^id], instance: instance}}
+      told = %{instance: actor.instance, athanor_id: actor.athanor_id, thread_id: day.id}
 
-      assert thread_id == day.id
-      assert instance == actor.instance
+      assert_receive {^ref, %{count: 1}, ^told}
+      thread_id = day.id
 
       {:ok, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
-      assert_receive {^ref, %{count: 1}, %{cards: [^id]}}
+      assert_receive {^ref, %{count: 1}, ^told}
 
       {:error, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
       {:error, :no_acts} = canvas(actor, day, [])

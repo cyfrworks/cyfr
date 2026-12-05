@@ -9,7 +9,19 @@ defmodule Arca.Cards do
   (`Arca.TurnStorage.accept_message/3`'s `:card`, checked by `act!/4`), a
   canvas's send (`send/3`), the batch of a thread's canvas acts that no
   message has told (`batch/2`) and the record that has them told, and a
-  thread's cards with their jobs and files (`read/3`).
+  thread's cards with their jobs and files, and the jobs that name no
+  card (`read/3`).
+
+  ## What a thread's stream hears
+
+  Every write a daily or a workspace thread's cards stream shows, its
+  card rows, a request written, delivered, answered or stopped, a post
+  naming a card, the thread's state moving and its deletion, is
+  announced once, after its commit, by one emitter (`announcing/2`): the
+  steps inside the transaction note the thread they moved, with their
+  own writer's CYFR and athanor (`note/2`), and the writer that opened
+  the transaction tells the notes once it has committed. An announcement
+  says only that the thread's cards moved, never what moved.
 
   ## Rows and revisions
 
@@ -85,6 +97,8 @@ defmodule Arca.Cards do
   @consumer "crew_delivery"
   @record_kind "card_send"
   @event [:cyfr, :arca, :card, :changed]
+  # The notes of a writer's changes, kept until its commit (`announcing/2`).
+  @notes {__MODULE__, :notes}
   # An `as` name never reads as a key: a lowercase letter first.
   @as_name ~r/\A[a-z][a-z0-9-]{0,31}\z/
   # The jobs and the files each card of a read carries at most.
@@ -106,11 +120,12 @@ defmodule Arca.Cards do
           revision: pos_integer()
         }
 
-  @typedoc "A job on a card: a request that names it."
+  @typedoc "A job: a request, on the card it names or on none, with its title if it has one."
   @type job :: %{
           id: String.t(),
           thread_id: String.t(),
           member: String.t(),
+          title: String.t() | nil,
           text: String.t(),
           state: String.t(),
           asked_at: DateTime.t(),
@@ -180,10 +195,11 @@ defmodule Arca.Cards do
              is_list(entries) do
     Repo.Errors.on_file(actor, "Arca.Cards.put", fn ->
       Arca.TurnStorage.with_seq_retry(fn ->
-        Repo.locking_transaction(fn -> put!(actor, turn_id, attrs, entries) end)
+        announcing(actor, fn ->
+          Repo.locking_transaction(fn -> put!(actor, turn_id, attrs, entries) end)
+        end)
       end)
     end)
-    |> announced(actor)
     |> Arca.Data.project()
   end
 
@@ -240,23 +256,21 @@ defmodule Arca.Cards do
     moved = for step <- planned.plan, Map.has_key?(step.set, "inside"), uniq: true, do: step.card
     settled = settle!(actor, cards, moved)
     Arca.TurnStorage.settle_state!(actor, thread.id)
+    if cards != [], do: note(actor, thread.id)
 
     seqs = Map.new(written, &{&1.id, &1.seq})
     scope = %{scope | seqs: Map.merge(scope.seqs, seqs)}
 
-    results =
-      Enum.map(planned.plan, fn step ->
-        card = Map.fetch!(settled, step.card)
+    Enum.map(planned.plan, fn step ->
+      card = Map.fetch!(settled, step.card)
 
-        %{
-          id: step.card,
-          key: key(scope, thread, %{card | seq: card.seq || seqs[step.card]}),
-          stands: card.stands,
-          revision: step.row.card_rev
-        }
-      end)
-
-    {:announce, thread.id, cards, results}
+      %{
+        id: step.card,
+        key: key(scope, thread, %{card | seq: card.seq || seqs[step.card]}),
+        stands: card.stands,
+        revision: step.row.card_rev
+      }
+    end)
   end
 
   # One entry of a put: the card it names or makes, its `as`, its fields
@@ -455,6 +469,7 @@ defmodule Arca.Cards do
       end)
 
     deep = if body["act"] == "dismiss", do: [card_id], else: []
+    note(actor, thread.id)
     {message, %{id: card_id, rev: cards[card_id].revision + 1, deep: deep}}
   end
 
@@ -689,10 +704,11 @@ defmodule Arca.Cards do
       frame when is_binary(frame) and frame != "" ->
         Repo.Errors.on_file(actor, "Arca.Cards.send", fn ->
           Arca.TurnStorage.with_seq_retry(fn ->
-            Repo.locking_transaction(fn -> send!(actor, thread_id, frame, attrs) end)
+            announcing(actor, fn ->
+              Repo.locking_transaction(fn -> send!(actor, thread_id, frame, attrs) end)
+            end)
           end)
         end)
-        |> announced(actor)
         |> Arca.Data.project()
 
       _unbound ->
@@ -754,8 +770,9 @@ defmodule Arca.Cards do
     _settled = settle!(actor, ids, dismissed)
     Arca.TurnStorage.settle_state!(actor, thread.id)
     recorded = record!(actor, thread, attrs)
+    note(actor, thread.id)
 
-    {:announce, thread.id, ids, %{rows: written, recorded: recorded}}
+    %{rows: written, recorded: recorded}
   end
 
   # One act of a send, checked against the cards as the send's earlier
@@ -1104,15 +1121,19 @@ defmodule Arca.Cards do
   jobs and the files on it, the newest `:per_card` of each (50 by
   default) with a count of the rest, and its `threads`: every thread
   that holds a row of that card, its jobs' and posts' among them, which
-  a turn that reads the card records among its read threads. With
-  `:card`, a key, that card alone. Everything is read from one
+  a turn that reads the card records among its read threads. Beside
+  them, the `jobs` of the thread's reach that name no card, the newest
+  `:jobs` (50 by default) with a count of the rest (`jobs_more`), each
+  as a card's jobs are. With `:card`, a key, that card alone, and no
+  jobs beside it. Everything is read from one
   snapshot (`Arca.Repo.read_transaction/1`), so a deletion or a write
   committed meanwhile is seen whole or not at all. A thread the actor's
   athanor does not hold, a crew thread, or a key that names no card is
   `{:error, :not_found}`.
   """
   @spec read(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, %{cards: [entry()]}} | {:error, term()}
+          {:ok, %{cards: [entry()], jobs: [job()], jobs_more: non_neg_integer()}}
+          | {:error, term()}
   def read(actor, thread_id, opts \\ [])
 
   def read(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, opts)
@@ -1132,14 +1153,15 @@ defmodule Arca.Cards do
          scope = scope!(actor, thread),
          {:ok, cards} <- Prima.Card.fold_set(scope.rows),
          {:ok, ids} <- chosen(Keyword.get(opts, :card), cards, scope, thread) do
+      {jobs, jobs_more} =
+        if Keyword.has_key?(opts, :card),
+          do: {[], 0},
+          else: cardless(athanor_id, thread, Keyword.get(opts, :jobs, @per_card))
+
       {:ok,
-       entries(
-         actor,
-         thread,
-         scope,
-         Map.take(cards, ids),
-         Keyword.get(opts, :per_card, @per_card)
-       )}
+       actor
+       |> entries(thread, scope, Map.take(cards, ids), Keyword.get(opts, :per_card, @per_card))
+       |> Map.merge(%{jobs: jobs, jobs_more: jobs_more})}
     else
       {:error, {_kind, _id, _reason} = unreadable} -> {:error, {:unreadable_card, unreadable}}
       {:error, :not_found} -> {:error, :not_found}
@@ -1190,6 +1212,31 @@ defmodule Arca.Cards do
       end)
 
     %{cards: entries}
+  end
+
+  # The requests of the thread's reach that name no card, the newest
+  # `limit` as jobs, newest first as `rows_naming/3` orders them, and how
+  # many more there are.
+  defp cardless(athanor_id, %Thread{} = thread, limit) when is_integer(limit) and limit >= 0 do
+    reach =
+      from(m in Message,
+        join: c in Thread,
+        on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
+        where: m.athanor_id == ^athanor_id and is_nil(m.card_id) and is_nil(m.card_rev),
+        where: not is_nil(m.addressee) and is_nil(m.reply_to)
+      )
+
+    reach =
+      if thread.kind == "daily",
+        do: from([m, c] in reach, where: c.kind == "daily"),
+        else: from(m in reach, where: m.thread_id == ^thread.id)
+
+    requests =
+      from(m in reach, order_by: [desc: m.inserted_at, desc: m.id], limit: ^limit)
+      |> Repo.all()
+
+    total = Repo.one(from(m in reach, select: count(m.id)))
+    {Map.get(jobs(athanor_id, requests), nil, []), total - length(requests)}
   end
 
   # The requests or the posts that name the cards `ids`, newest first by
@@ -1250,6 +1297,7 @@ defmodule Arca.Cards do
          id: request.id,
          thread_id: request.thread_id,
          member: request.addressee,
+         title: title(ThreadStorage.payload(request)),
          text: request.content,
          state: job_state(request, delivered_at, outcomes),
          asked_at: request.inserted_at,
@@ -1259,6 +1307,10 @@ defmodule Arca.Cards do
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
+
+  # A request's title, as the crew writes it beside its task.
+  defp title(%{"title" => title}) when is_binary(title), do: title
+  defp title(_payload), do: nil
 
   defp job_state(%Message{status: "pending"}, nil, _outcomes), do: "asked"
   defp job_state(%Message{status: "pending"}, _delivered, _outcomes), do: "at work"
@@ -1595,22 +1647,68 @@ defmodule Arca.Cards do
   # ---------------------------------------------------------------------------
 
   @doc false
-  # A card's change, told once it is committed: the thread its rows
-  # landed in and the cards they name.
-  @spec announce(Prima.Actor.t(), String.t(), [String.t()]) :: :ok
-  def announce(%Prima.Actor{} = actor, thread_id, cards) do
-    :telemetry.execute(@event, %{count: length(cards)}, %{
-      instance: actor.instance,
-      athanor_id: actor.athanor_id,
-      thread_id: thread_id,
-      cards: cards
+  # Run `fun`, a writer's outermost transaction, with the notes of what it
+  # changes for a thread's cards stream open, and announce them once it
+  # has committed (`{:ok, _}`): one `[:cyfr, :arca, :card, :changed]` a
+  # thread noted, with the CYFR, the athanor and the thread (a daily or a
+  # workspace thread) of the writer that noted it, never what moved. Any
+  # other answer, or a raise, drops the notes, so a refused or rolled-back
+  # attempt announces nothing and a retried transaction
+  # (`Arca.TurnStorage.with_seq_retry/1`) announces its committed attempt
+  # alone. Inside notes already open, `fun` runs with no notes of its own:
+  # what it notes is its outer writer's, announced after that one commits.
+  # Inside a transaction that opened no notes, what it notes is dropped:
+  # every writer of a noted step opens its transaction here, so no caller
+  # reaches one inside a transaction of its own.
+  #
+  # The notes live in the process's dictionary: Arca.Repo has no hook
+  # after a commit, and the steps that see a change (`note/2`) run deep
+  # inside the transaction its writer opens, so the dictionary carries
+  # them to the writer. They are taken out before the announcement, so a
+  # handler's own write opens notes of its own.
+  @spec announcing(Prima.Actor.t(), (-> result)) :: result when result: term()
+  def announcing(%Prima.Actor{}, fun) when is_function(fun, 0) do
+    if Process.get(@notes) || Repo.in_transaction?() do
+      fun.()
+    else
+      Process.put(@notes, MapSet.new())
+
+      {result, notes} =
+        try do
+          {fun.(), Process.get(@notes)}
+        after
+          Process.delete(@notes)
+        end
+
+      with {:ok, _} <- result, do: Enum.each(Enum.sort(notes), &announce/1)
+      result
+    end
+  end
+
+  @doc false
+  # Note, inside a writer's transaction, that `actor`'s write moved what
+  # `thread_id`'s cards stream shows. Each note keeps its own writer's CYFR
+  # and athanor, so two athanors' writes in one transaction are each
+  # announced on their own. Dropped when no writer opened notes
+  # (`announcing/2`), so nothing reaches a later write of the process.
+  @spec note(Prima.Actor.t(), String.t()) :: :ok
+  def note(%Prima.Actor{instance: instance, athanor_id: athanor_id}, thread_id)
+      when is_binary(athanor_id) and is_binary(thread_id) do
+    case Process.get(@notes) do
+      nil ->
+        :ok
+
+      notes ->
+        Process.put(@notes, MapSet.put(notes, {instance, athanor_id, thread_id}))
+        :ok
+    end
+  end
+
+  defp announce({instance, athanor_id, thread_id}) do
+    :telemetry.execute(@event, %{count: 1}, %{
+      instance: instance,
+      athanor_id: athanor_id,
+      thread_id: thread_id
     })
   end
-
-  defp announced({:ok, {:announce, thread_id, cards, answer}}, actor) do
-    announce(actor, thread_id, cards)
-    {:ok, answer}
-  end
-
-  defp announced(other, _actor), do: other
 end
