@@ -441,6 +441,19 @@ export function createClient({
     verb("failed", {stage: failure})
   }
 
+  // The person's Ctrl+Alt with the left or the right arrow, pressed in a
+  // frame whose kind the shell has told it: the shell moves to the previous
+  // or the next thread, as the keys do on its own page. Only a key press
+  // the browser made is sent, never one a script dispatched.
+  function onKeydown(event) {
+    if (!framed || kind === null || !event || event.isTrusted !== true) return
+    if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return
+    const direction = {ArrowLeft: "previous", ArrowRight: "next"}[event.key]
+    if (!direction) return
+    event.preventDefault()
+    send("key", {direction})
+  }
+
   // Who a request is made as: the frame's bearer, or a public page's
   // identity; a page that is neither makes none.
   function identity() {
@@ -1151,5 +1164,5 @@ export function createClient({
     }
   }
 
-  return {api: Object.freeze(api), onWindowMessage, onPageError}
+  return {api: Object.freeze(api), onWindowMessage, onPageError, onKeydown}
 }

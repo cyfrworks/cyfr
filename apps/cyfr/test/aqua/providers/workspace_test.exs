@@ -624,6 +624,50 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert [_one] = Threads.list(actor(ctx), kind: "workspace")
     end
+
+    test "a new thread the person's own message asked for moves their screen to it; a further ask, " <>
+           "a schedule's turn, a page's call, a reagent's call and the person's own session move nothing",
+         %{ctx: ctx, daily: daily} do
+      :ok = Runner.subscribe(ctx.instance, daily.id, ctx.athanor_id)
+      guest = Sanctum.Context.enter_guest(ctx)
+      args = %{"action" => "open", "title" => "Moon report", "ask" => "write it"}
+
+      from = fn lineage, more ->
+        Workspace.handle("workspace", guest, Map.merge(args, Map.merge(more, lineage)))
+      end
+
+      {daily_id, user_id} = {daily.id, ctx.user_id}
+
+      own = lineage!(turn!(ctx, daily.id))
+      assert {:ok, %{workspace: moon}} = from.(own, %{})
+
+      assert_received %Cyfr.Bus.ThreadEvent{
+        kind: :intents,
+        thread_id: ^daily_id,
+        data: %{intents: [%{kind: "thread_show", thread: ^moon}], user_id: ^user_id}
+      }
+
+      # A further ask opens no thread.
+      assert {:ok, %{workspace: ^moon}} =
+               from.(own, %{"title" => nil, "workspace" => moon})
+
+      {:ok, %{turn: scheduled}} =
+        TurnStorage.accept_message(actor(ctx), daily.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "the morning brief"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :schedule}
+        })
+
+      assert {:ok, _} = from.(lineage!(scheduled), %{"title" => "Schedule's"})
+      assert {:ok, _} = from.(Map.put(own, "called_by_page", true), %{"title" => "Page's"})
+
+      assert {:ok, _} =
+               from.(Map.put(own, "parent_execution_id", "exe_reagent"), %{"title" => "Reagent's"})
+
+      assert {:ok, _} = open(ctx, daily, %{"title" => "Session's"})
+
+      assert length(Threads.list(actor(ctx), kind: "workspace")) == 5
+      refute_received %Cyfr.Bus.ThreadEvent{kind: :intents}
+    end
   end
 
   describe "posting and reporting under the turn's fence" do
@@ -1564,8 +1608,8 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert named(ctx, sun.id) == %{title: "Sun report", canvas: nil}
     end
 
-    test "a title alone, a canvas alone or both are written; a title left out or null stays; " <>
-           "a blank, a two-line or a 65-character title, or neither field, is refused and writes nothing",
+    test "a title alone, a canvas alone or both are written; a title left out stays; " <>
+           "a null, blank, two-line or 65-character title, or neither field, is refused and writes nothing",
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
       workspace = open!(ctx, daily)
@@ -1578,9 +1622,6 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: nil}
 
       assert {:ok, _} = name(ctx, lineage, Map.put(args, "canvas", board))
-      assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: board}
-
-      assert {:ok, _} = name(ctx, lineage, Map.merge(args, %{"canvas" => board, "title" => nil}))
       assert named(ctx, workspace.id) == %{title: "Moon notes", canvas: board}
 
       tracker = tincture!(ctx, "tracker", %{"canvas" => %{}, "entry" => "index.html"})
@@ -1597,6 +1638,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       for refused <- [
             %{},
             %{"title" => nil},
+            %{"title" => nil, "canvas" => board},
             %{"title" => ""},
             %{"title" => "   "},
             %{"title" => "", "canvas" => board},
@@ -1727,8 +1769,8 @@ defmodule Aqua.Providers.WorkspaceTest do
              }
     end
 
-    test "canvas with tags alone changes them and leaves the title and the canvas; null leaves " <>
-           "them and an empty list clears them; each change is announced once",
+    test "canvas with tags alone changes them and leaves the title and the canvas; left out " <>
+           "they stay and an empty list clears them; each change is announced once",
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
       workspace = open!(ctx, daily, %{"tags" => ["moon"]})
@@ -1747,7 +1789,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       refute_received {:named, _, _}
 
       assert {:ok, %{title: "Moon notes", tags: ["report", "moon"]}} =
-               name(ctx, lineage, Map.merge(args, %{"title" => "Moon notes", "tags" => nil}))
+               name(ctx, lineage, Map.put(args, "title", "Moon notes"))
 
       assert tagged(ctx, workspace.id) ==
                %{title: "Moon notes", canvas: board, tags: ["report", "moon"]}
@@ -1785,6 +1827,13 @@ defmodule Aqua.Providers.WorkspaceTest do
                  open(ctx, daily, %{"title" => "Sun report", "tags" => tags}),
                "#{inspect(tags)} opened a thread"
       end
+
+      assert {:error, {:invalid_argument, _}} =
+               name(ctx, lineage, %{
+                 "workspace" => workspace.id,
+                 "tags" => nil,
+                 "title" => "Renamed"
+               })
 
       assert tagged(ctx, workspace.id) == %{title: "Moon report", canvas: nil, tags: ["moon"]}
       refute_received {:named, _, _}

@@ -15,13 +15,13 @@
 #   build.sh            build and write the three binaries, and print their digests
 #   build.sh --check    build and compare with the checked-in binaries
 #
-# Requires rustc 1.93.0 with its wasm32-wasip2 target, the toolchain the
+# Requires rustc 1.100.1 with its wasm32-wasip2 target, the toolchain the
 # suites' Rust fixtures are built with, and _tools/wac at the version
 # scripts/wac.sh pins; refuses a missing or other one by name. Exit 0
 # built or identical; 1 a binary differs; 2 usage; 69 a tool is missing.
 set -euo pipefail
 
-rustc_version=1.93.0
+rustc_version=1.100.1
 target=wasm32-wasip2
 case "$#:${1:-}" in
   0: | 1:--check) ;;
@@ -37,6 +37,11 @@ case "$(rustc --version 2>/dev/null)" in
   *) refuse "rustc $rustc_version" ;;
 esac
 [ -d "$(rustc --print sysroot)/lib/rustlib/$target" ] || refuse "rustc's $target target"
+# std's sources, named by their path in the sysroot when rust-src is
+# installed, are mapped back to the /rustc/<commit> path std was built
+# under, as build-fixture.sh does.
+rust_src="$(rustc --print sysroot)/lib/rustlib/src/rust"
+rust_commit="$(rustc -vV | sed -n 's/^commit-hash: //p')"
 cargo_home="$(cd "${CARGO_HOME:-$HOME/.cargo}" 2>/dev/null && pwd -P)" ||
   refuse "a Cargo home at ${CARGO_HOME:-$HOME/.cargo}"
 wac="$root/_tools/wac"
@@ -54,7 +59,7 @@ work="$(cd "$work" && pwd -P)"
 # build CRATE: the crate's sources, as they are laid out in $work/CRATE,
 # built to $work/CRATE.wasm.
 build() {
-  (cd "$work/$1" && RUSTFLAGS="--remap-path-prefix=$work/$1=/$1 --remap-path-prefix=$cargo_home=/cargo" \
+  (cd "$work/$1" && RUSTFLAGS="--remap-path-prefix=$work/$1=/$1 --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rust_src=/rustc/$rust_commit" \
     cargo build --release --target "$target" --locked >&2)
   cp "$work/$1/target/$target/release/$1.wasm" "$work/$1.wasm"
 }

@@ -524,20 +524,24 @@ defmodule Aqua.Loop do
   the runner's own (`Aqua.Runner`), by default the context's own: each
   write of the abort is taken only while that opening still acts
   (`Arca.ControlPlane.owner?/2`), `{:error, :control_plane_lost}`
-  otherwise.
+  otherwise. `said` is what the aborted mark says beside its reason
+  (`Aqua.Tape.append_aborted/4`): a person's stop names them
+  (`"stopped_by"`).
   """
   @spec abort(
           Context.t(),
           Tape.turn(),
           String.t(),
           (-> term()),
-          Prima.Instance.activation() | nil
+          Prima.Instance.activation() | nil,
+          map()
         ) ::
           {:ok, Tape.turn()} | {:error, term()}
   def abort(%Context{} = ctx, turn, reason, stop \\ fn -> :ok end),
     do: abort(ctx, turn, reason, stop, ctx.instance.activation)
 
-  def abort(%Context{} = ctx, turn, reason, stop, activation) when is_function(stop, 0) do
+  def abort(%Context{} = ctx, turn, reason, stop, activation, said \\ %{})
+      when is_function(stop, 0) do
     guest = Context.enter_guest(ctx)
     holder = holder(ctx.instance, turn.id)
 
@@ -547,7 +551,7 @@ defmodule Aqua.Loop do
          :ok <- stop_aborted(stop, holder),
          :ok <- acting(ctx, activation),
          :ok <- settle_aborted(ctx, superseded, reason, activation),
-         {:ok, _} <- Tape.append_aborted(guest, superseded, reason) do
+         {:ok, _} <- Tape.append_aborted(guest, superseded, reason, said) do
       {:ok, superseded}
     end
   end

@@ -14,6 +14,8 @@ import {
   clamp,
   dockResized,
   docked,
+  pinRoom,
+  pinned,
   initial,
   moved,
   opened,
@@ -177,11 +179,23 @@ describe("docked", () => {
     assert.deepEqual(docked({x: 100, y: 120, w: 420, h: 480}, DESK), {x: 860, y: 48, w: 420, h: 752})
   })
 
-  test("sized from its left edge, keeping the floating placement, within the minimum", () => {
+  test("sized from its left edge, keeping the floating placement, within the minimum and " +
+    "the room that leaves the page the desk's narrowest width", () => {
     const rect = {x: 100, y: 120, w: 420, h: 480}
     assert.deepEqual(dockResized(rect, -80, DESK), {x: 100, y: 120, w: 500, h: 480})
     assert.deepEqual(dockResized(rect, 400, DESK), {x: 100, y: 120, w: 300, h: 480})
-    assert.deepEqual(dockResized(rect, -5000, DESK), {x: 100, y: 120, w: 1280, h: 480})
+    assert.deepEqual(dockResized(rect, -5000, DESK), {x: 100, y: 120, w: 1280 - 768, h: 480})
+  })
+
+  test("stands docked on the desk only with room for its least width beside the page's", () => {
+    assert.equal(pinRoom(area(768 + 300, 800, 48)), 300)
+    assert.equal(pinRoom(area(768 + 299, 800, 48)), 0)
+    assert.equal(pinned(true, "desk", area(768 + 300, 800, 48)), true)
+    assert.equal(pinned(true, "desk", area(768 + 299, 800, 48)), false)
+    assert.equal(pinned(false, "desk", DESK), false)
+    const narrow = area(768 + 299, 800, 48)
+    const rect = {x: 100, y: 120, w: 420, h: 480}
+    assert.deepEqual(shown({rect, docked: true, level: "rest"}, "desk", narrow), clamp(rect, narrow))
   })
 })
 

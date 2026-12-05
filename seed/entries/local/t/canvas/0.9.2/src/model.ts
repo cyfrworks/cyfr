@@ -153,6 +153,9 @@ export interface State {
   system: Item | null;
   // The thread this canvas draws, as the SDK tells it.
   thread: Thread | null;
+  // The person's time zone, which every date and time is said in, as the
+  // canvas's open tells it; null before it has, the frame's own then.
+  zone: string | null;
   // The picture of `cards.changes`: its cards, jobs, files and threads,
   // by their ids.
   cards: Map<string, Item>;
@@ -213,6 +216,7 @@ export const EMPTY: State = {
   prefs: {},
   system: null,
   thread: null,
+  zone: null,
   cards: new Map(),
 };
 
@@ -380,6 +384,9 @@ export const STEPS: Step[] = [
     field: "hide_canvases",
     title: "Choose a canvas",
     text: "Pick the canvas your threads are drawn on, on Aqua's page, or ask Aqua to change it.",
+    // The daily thread's step: a workspace thread's canvas is the one its
+    // Aqua set or the default.
+    done: (state) => state.thread?.kind === "workspace",
   },
 ];
 
@@ -442,9 +449,13 @@ export function postured(state: State, posture: unknown): State {
   return posture === "desk" || posture === "hand" ? { ...state, posture } : state;
 }
 
+// The person's preferences and time zone, as the canvas's open tells them.
 export function canvas(state: State, value: unknown): State {
-  const prefs = isItem(value) && isItem(value.prefs) ? value.prefs : null;
-  return prefs && isItem(prefs.document) ? { ...state, prefs: prefs.document } : state;
+  if (!isItem(value)) return state;
+  const prefs = isItem(value.prefs) && isItem(value.prefs.document) ? value.prefs.document : state.prefs;
+  const appearance = isItem(value.appearance) ? value.appearance : {};
+  const zone = typeof appearance.time_zone === "string" ? appearance.time_zone : state.zone;
+  return { ...state, prefs, zone };
 }
 
 // The thread the canvas draws, as the SDK holds it from the canvas's open.
@@ -460,6 +471,9 @@ export function bound(state: State, thread: unknown): State {
 // that names no item is a notice, shown and never compared.
 export function fold(state: State, stream: string, item: Item, revision: number | null = null): State {
   if (stream === CARDS && !CARD_ITEMS.includes(text(item.kind))) return state;
+  // An agent's run is Aqua's turn, whose outcome its chat shows: the runs
+  // the canvas lists and counts are the reagents'.
+  if (stream === "runs.changes" && text(item.reference).startsWith("agent:")) return state;
   const key = keyOf(stream, item);
   let next = state;
   if (key !== null) {
@@ -548,7 +562,7 @@ export function deliveryNote(state: State, streams: string[]): { state: Delivery
     if (held && (!worst || rank[held.state] > rank[worst.state])) worst = held;
   }
   if (!worst) return null;
-  const time = clock(worst.at);
+  const time = clock(worst.at, state.zone);
   if (worst.state === "denied") return { state: "denied", text: "No longer granted to this canvas." };
   if (worst.state === "unavailable") {
     return { state: "unavailable", text: time ? `Can't be read now · trying again at ${time}` : "Can't be read now" };
@@ -556,10 +570,35 @@ export function deliveryNote(state: State, streams: string[]): { state: Delivery
   return { state: "stale", text: time ? `As of ${time}` : "Not fresh" };
 }
 
-function clock(iso: string | null): string {
+// A time as the person reads it in `zone`: "16:14" today, "3 Dec 16:14"
+// on an earlier or later day.
+function clock(iso: string | null, zone: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  if (Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", timeZone: zone ?? undefined });
+  const day = calendarDay(date, zone);
+  return day === calendarDay(new Date(), zone) ? time : `${said(day, { day: "numeric", month: "short" })} ${time}`;
+}
+
+// The calendar day `at` falls on in the person's zone (the frame's own
+// while the canvas has none), as that day's midnight in UTC, so days
+// compare, count and are said alike whatever zone the frame is in. Every
+// day the canvas names is read here.
+function calendarDay(at: Date, zone: string | null): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone ?? undefined,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(at);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return Date.UTC(part("year"), part("month") - 1, part("day"));
+}
+
+// A calendar day `calendarDay` answered, in the person's locale.
+function said(day: number, options: Intl.DateTimeFormatOptions): string {
+  return new Date(day).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
 }
 
 function keyOf(stream: string, item: Item): string | null {
@@ -599,14 +638,18 @@ export interface CardView {
   // Whether it is answered in the chat: it waits and asks for several
   // choices or for words, which the chat takes.
   inChat: boolean;
-  // "1 of 3 done", for a card with cards inside it.
+  // "1 of 3 tasks done", for a card with tasks inside it.
   count: string | null;
   jobs: JobView[];
   jobsMore: number;
   files: { id: string; name: string }[];
   filesMore: number;
-  // The cards inside it, in its order.
+  // The cards inside it the picture holds, in its order.
   inside: CardView[];
+  // What its Dismiss says: that the cards inside go with it, on a group
+  // and on a card shown holding any, with no count, since the picture is
+  // a window and may hold only some of them.
+  dismiss: string;
 }
 
 export interface JobView {
@@ -614,8 +657,9 @@ export interface JobView {
   member: string;
   title: string;
   status: string;
-  // When it was handed over and when it ended, as clock times; "" for
-  // one the job does not carry, as a job still running has no end.
+  // When it was handed over and when it ended, as clock times, with the
+  // day when it is not today; "" for one the job does not carry, as a job
+  // still running has no end.
   asked: string;
   ended: string;
 }
@@ -626,7 +670,7 @@ export interface Summary {
   title: string;
   status: string;
   waits: boolean;
-  // "1 of 2 done", for a thread with tasks.
+  // "1 of 2 tasks done", for a thread with tasks.
   count: string | null;
   atWork: string[];
 }
@@ -657,12 +701,13 @@ export interface Board {
   threadsMore: number;
 }
 
-// How a card stands, and a thread, in the canvas's words.
+// How a card stands, in the canvas's words, and a thread, in the words
+// Aqua's panel says it in.
 const STANDS: Record<string, string> = { open: "Open", done: "Done", dropped: "Dropped" };
 const THREAD_STATUS: Record<string, string> = {
-  open: "Open",
+  open: "Working",
   needs_you: "Needs you",
-  done: "Done",
+  done: "Finished",
   stopped: "Stopped",
   error: "Error",
 };
@@ -685,6 +730,7 @@ export function board(state: State): Board {
     const press = Array.isArray(card.press) ? card.press : [];
     const labels = Array.isArray(card.choices) ? card.choices.map(text) : [];
     const pressable = waits && card.asks === "one";
+    const inside = cards.filter((inner) => inner.inside === id).map(view);
     return {
       id,
       title: text(card.title),
@@ -701,11 +747,12 @@ export function board(state: State): Board {
       words: text(answer.words),
       inChat: waits && card.asks !== "one",
       count: tally(card.done, card.of),
-      jobs: jobs.filter((job) => job.card === id).sort(byAsked).map(jobView),
+      jobs: jobs.filter((job) => job.card === id).sort(byAsked).map((job) => jobView(job, state.zone)),
       jobsMore: number(card.jobs_more),
       files: files.filter((file) => file.card === id).map((file) => ({ id: text(file.id), name: text(file.name) })),
       filesMore: number(card.files_more),
-      inside: cards.filter((inner) => inner.inside === id).map(view),
+      inside,
+      dismiss: card.card_kind === "group" || inside.length > 0 ? "Dismiss with all inside" : "Dismiss",
     };
   };
 
@@ -717,7 +764,10 @@ export function board(state: State): Board {
     atWork: Array.isArray(own.at_work) ? own.at_work.map(text).filter(Boolean) : [],
     open: [...top.filter((card) => !card.closed && card.waits), ...top.filter((card) => !card.closed && !card.waits)],
     closed: top.filter((card) => card.closed),
-    jobs: jobs.filter((job) => !(typeof job.card === "string" && ids.has(job.card))).sort(byAsked).map(jobView),
+    jobs: jobs
+      .filter((job) => !(typeof job.card === "string" && ids.has(job.card)))
+      .sort(byAsked)
+      .map((job) => jobView(job, state.zone)),
     threads: items
       .filter((item) => item.kind === "thread" && item.id !== state.thread?.id)
       .map((item) => ({
@@ -737,14 +787,14 @@ export function board(state: State): Board {
   };
 }
 
-function jobView(job: Item): JobView {
+function jobView(job: Item, zone: string | null): JobView {
   return {
     id: text(job.id),
     member: text(job.member),
     title: text(job.title),
     status: text(job.status),
-    asked: clock(typeof job.asked_at === "string" ? job.asked_at : null),
-    ended: clock(typeof job.ended_at === "string" ? job.ended_at : null),
+    asked: clock(typeof job.asked_at === "string" ? job.asked_at : null, zone),
+    ended: clock(typeof job.ended_at === "string" ? job.ended_at : null, zone),
   };
 }
 
@@ -753,10 +803,10 @@ export function atWork(names: string[]): string {
   return names.length > 0 ? `${names.join(", ")} at work` : "";
 }
 
-// "1 of 3 done", or null with nothing to count.
+// "1 of 3 tasks done", the chat's words, or null with no task to count.
 function tally(done: unknown, of: unknown): string | null {
   const total = number(of);
-  return total > 0 ? `${number(done)} of ${total} done` : null;
+  return total > 0 ? `${number(done)} of ${total} tasks done` : null;
 }
 
 function number(value: unknown): number {
@@ -906,7 +956,7 @@ export function shortReason(cause: string): string {
 
 // What the day says: the date, and one sentence about the held runs.
 export function today(state: State, now: Date): { date: string; sentence: string } {
-  const date = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  const date = said(calendarDay(now, state.zone), { weekday: "long", day: "numeric", month: "long" });
   const settled = state.runs.filter((run) => run.kind !== "started");
   const failed = settled.filter((run) => run.kind === "failed").length;
   if (settled.length === 0) return { date, sentence: "No runs yet." };
@@ -1048,8 +1098,8 @@ export function scheduleRows(state: State, now: Date): ScheduleRow[] {
       name: text(schedule.name) || text(schedule.reference),
       paused: schedule.status === "paused",
       control: schedule.status === "active" ? PAUSE : schedule.status === "paused" ? RESUME : null,
-      next: schedule.status === "paused" ? "paused" : relative(schedule.next_run_at, now, "not planned"),
-      last: relative(schedule.last_run_at, now, "never"),
+      next: schedule.status === "paused" ? "paused" : relative(schedule.next_run_at, now, "not planned", state.zone),
+      last: relative(schedule.last_run_at, now, "never", state.zone),
       runs: text(schedule.run_count) || "0",
       errors: text(schedule.error_count) || "0",
       lastOutcome: lastRun ? (lastRun.kind === "failed" ? "bad" : "ok") : null,
@@ -1065,17 +1115,17 @@ export interface Day {
   next: string[];
 }
 
-// The next seven days from `now`'s, each with the live schedules whose
-// next run (the stream's `next_run_at`, as the server plans it) falls on
-// it. The canvas reads no cron expression: what fires after the next run
-// is the server's to say.
+// The next seven days from `now`'s, in the person's zone, each with the
+// live schedules whose next run (the stream's `next_run_at`, as the server
+// plans it) falls on it. The canvas reads no cron expression: what fires
+// after the next run is the server's to say.
 export function week(state: State, now: Date): Day[] {
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const start = calendarDay(now, state.zone);
   const days: Day[] = Array.from({ length: 7 }, (_, i) => {
-    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const day = start + i * DAY_MS;
     return {
-      label: day.toLocaleDateString(undefined, { weekday: "short" }),
-      day: day.getDate(),
+      label: said(day, { weekday: "short" }),
+      day: new Date(day).getUTCDate(),
       today: i === 0,
       next: [],
     };
@@ -1084,18 +1134,16 @@ export function week(state: State, now: Date): Day[] {
     if (schedule.status === "paused" || typeof schedule.next_run_at !== "string") continue;
     const t = Date.parse(schedule.next_run_at);
     if (Number.isNaN(t)) continue;
-    const at = new Date(t);
-    const index = Math.round(
-      (new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() - start.getTime()) / DAY_MS
-    );
+    const index = Math.round((calendarDay(new Date(t), state.zone) - start) / DAY_MS);
     if (index >= 0 && index < 7) days[index].next.push(text(schedule.name) || text(schedule.reference));
   }
   return days;
 }
 
 // When `value` (a time) is from `now`, in words: "in 5 minutes", "3 hours
-// ago", "yesterday"; `absent` for no time.
-export function relative(value: unknown, now: Date, absent: string): string {
+// ago", "yesterday", or past a few weeks its date in `zone`; `absent` for
+// no time.
+export function relative(value: unknown, now: Date, absent: string, zone: string | null): string {
   const t = typeof value === "string" ? Date.parse(value) : NaN;
   if (Number.isNaN(t)) return absent;
   const seconds = Math.round((t - now.getTime()) / 1000);
@@ -1105,7 +1153,7 @@ export function relative(value: unknown, now: Date, absent: string): string {
   if (size < 45 * 60) return words.format(Math.round(seconds / 60), "minute");
   if (size < 22 * 3600) return words.format(Math.round(seconds / 3600), "hour");
   if (size < 26 * 86400) return words.format(Math.round(seconds / 86400), "day");
-  return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return said(calendarDay(new Date(t), zone), { day: "numeric", month: "short" });
 }
 
 // Where "Needs attention" goes in the desk's columns (`{x, width}` in the

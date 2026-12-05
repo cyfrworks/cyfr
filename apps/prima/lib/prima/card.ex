@@ -182,6 +182,14 @@ defmodule Prima.Card do
   @spec acts() :: [String.t()]
   def acts, do: @acts
 
+  @doc "The most choices a card holds."
+  @spec choices_max() :: pos_integer()
+  def choices_max, do: @choices_max
+
+  @doc "The most code points a choice holds."
+  @spec label_max() :: pos_integer()
+  def label_max, do: @label_max
+
   # ---------------------------------------------------------------------------
   # Bounds
   # ---------------------------------------------------------------------------

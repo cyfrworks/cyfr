@@ -609,42 +609,56 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     menu = told.(%{input: 12, output: 3, models: ["claude-opus-5-5"], accounting: :partial})
     assert menu =~ "claude-opus-5-5"
-    assert menu =~ "Tokens 12 in · 3 out, partial"
+    assert menu =~ "Tokens at least 12 in · 3 out"
 
     menu = told.(%{input: 20, output: 5, models: ["claude-opus-5-5"], accounting: :complete})
     assert menu =~ "Tokens 20 in · 5 out"
-    refute menu =~ "partial"
+    refute menu =~ "at least"
 
     # An API brain's turn tells its tokens alone.
     assert told.(%{input: 7, output: 2}) =~ "Model default"
     assert told.(%{input: 7, output: 2}) =~ "Tokens 7 in · 2 out"
   end
 
-  test "the line a stopped turn leaves is drawn as it lands, as the thread draws it on open, " <>
-         "as the server's and never as the person's",
+  test "the line a stopped turn leaves says who stopped it, and a turn the restart carried " <>
+         "on that it restarted, as it lands and as the thread draws it on open, as the " <>
+         "server's and never as the person's",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     pane = open_pane(conn, athanor, thread)
+    other = Arca.Test.Shares.person!(%{display_name: "Ada Lovelace"})
 
-    {:ok, stopped} =
-      Threads.append(Sanctum.Context.actor(here), thread.id, %{
-        author: Prima.Author.system(),
-        sent_by: "aqua",
-        kind: "turn_aborted",
-        content: "stopped"
-      })
+    lines =
+      for {payload, said} <- [
+            {%{"stopped_by" => here.user_id}, "You stopped this turn."},
+            {%{"stopped_by" => other.id}, "Ada Lovelace stopped this turn."},
+            {%{"restarted" => true}, "CYFR restarted during this turn."},
+            {%{}, "a call's outcome is unknown"}
+          ] do
+        {:ok, row} =
+          Threads.append(Sanctum.Context.actor(here), thread.id, %{
+            author: Prima.Author.system(),
+            sent_by: "aqua",
+            kind: "turn_aborted",
+            content: "a call's outcome is unknown",
+            payload: payload
+          })
 
-    send(pane.pid, %Cyfr.Bus.ThreadEvent{
-      athanor_id: athanor.id,
-      thread_id: thread.id,
-      kind: :message,
-      data: stopped
-    })
+        send(pane.pid, %Cyfr.Bus.ThreadEvent{
+          athanor_id: athanor.id,
+          thread_id: thread.id,
+          kind: :message,
+          data: row
+        })
 
-    landed = ~s([id$="-m-#{stopped.id}"])
-    Prima.Test.Wait.wait_until(fn -> has_element?(pane, landed, "stopped") end)
+        {~s([id$="-m-#{row.id}"]), said}
+      end
 
-    for pane <- [pane, open_pane(conn, athanor, thread)] do
-      assert has_element?(pane, landed <> " .italic", "stopped")
+    {last, said} = List.last(lines)
+    Prima.Test.Wait.wait_until(fn -> has_element?(pane, last, said) end)
+
+    for pane <- [pane, open_pane(conn, athanor, thread)], {landed, said} <- lines do
+      text = pane |> element(landed <> " .italic") |> render() |> LazyHTML.from_fragment()
+      assert String.trim(LazyHTML.text(text)) == said
       refute has_element?(pane, landed <> " .bg-indigo-600")
       refute has_element?(pane, landed <> " .items-end")
     end
@@ -1274,7 +1288,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       turn_id: "trn_drawn",
       fence: 1,
       entries: [
-        %{tool: "files.read", sentence: "Used a tool", status: :running, details: ["notes.md"]}
+        %{tool: "files.read", sentence: "Read a file", status: :running, details: ["notes.md"]}
       ]
     })
 
@@ -1290,9 +1304,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     html = render(pane)
 
     for drawn <- [
-          "You are asking…",
           "2 queued",
-          "files.read",
+          "Read a file",
           "send it again",
           "draft.txt",
           "kept-elsewhere.txt"
@@ -1356,7 +1369,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, ~s([data-test="upload-refusal"]))
   end
 
-  test "the person a running turn is for is named with the verb that agrees with them", %{
+  test "a running turn another person asked names them; the person's own names no one", %{
     conn: conn,
     user: user,
     athanor: athanor,
@@ -1376,9 +1389,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       render(pane)
     end
 
-    html = starting.(user.user_id)
-    assert html =~ "You are asking…"
-    refute html =~ "You is asking"
+    refute starting.(user.user_id) =~ "asking"
 
     assert starting.(other) =~
              "#{PrismWeb.People.label(other, Arca.Test.SuiteBoot.instance())} is asking…"
@@ -1592,6 +1603,66 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         assert doc |> LazyHTML.query(~s(#{large} [role=dialog] #{focused})) |> Enum.count() == 1
       end
     end
+  end
+
+  test "Stop shows only while it ends something: not on a Working thread at rest, and while " <>
+         "a crew member works under it",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    here = %{here | origin: :interactive}
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{author: Prima.Author.agent(), sent_by: "aqua", content: "Moon report"},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    # The opening's turn ends with nothing reported: the thread reads
+    # Working, and nothing of it runs.
+    [opening] = Threads.messages(actor, workspace.id)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: here.user_id, sent_by: "person", content: opening.content},
+        opening_id: opening.id,
+        turn: %{agent: "aqua", requested_by: here.user_id, origin: :interactive}
+      })
+
+    {:ok, current} = Aqua.Tape.turn(here, turn.id)
+    {:ok, _} = Aqua.Tape.finish(here, current, "cancelled", %{error: "ended"})
+    assert {:ok, %{workspace_state: "open"}} = Threads.get(actor, workspace.id)
+
+    stop = ~s(button[phx-click="stop"])
+    pane = open_pane(conn, athanor, workspace)
+    refute has_element?(pane, stop)
+
+    {:ok, crew} = Threads.crew_thread(actor, workspace.id, "planner")
+
+    {:ok, %{turn: planner}} =
+      Arca.TurnStorage.accept_message(actor, crew.id, %{
+        message: %{author: here.user_id, sent_by: "person", content: "plan it"},
+        turn: %{agent: "planner", requested_by: here.user_id, origin: :interactive}
+      })
+
+    Aqua.ThreadList.changed(here, workspace.id)
+    Prima.Test.Wait.wait_until(fn -> has_element?(pane, stop, "Stop") end)
+
+    {:ok, current} = Aqua.Tape.turn(here, planner.id)
+    {:ok, _} = Aqua.Tape.finish(here, current, "cancelled", %{error: "ended"})
+    Prima.Test.Wait.wait_until(fn -> not has_element?(pane, stop) end)
+
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "a turn stopped on an unknown outcome shows so until it goes on", %{
@@ -4134,8 +4205,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     defp listed(turn_id, fence, entries), do: %{turn_id: turn_id, fence: fence, entries: entries}
 
-    defp ran(tool, status, details \\ []),
-      do: %{tool: tool, sentence: "Used a tool", status: status, details: details}
+    # A call worded by `sentence`, under a tool's name no row draws.
+    defp ran(sentence, status, details \\ []),
+      do: %{tool: "tool_name", sentence: sentence, status: status, details: details}
 
     @rows ~s([data-test="tool-activity"])
 
@@ -4146,53 +4218,61 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       told = told(pane, thread)
 
       runs(told, user, "trn_a")
-      told.(:tool_activity, listed("trn_a", 1, [ran("Read", :running)]))
-      assert has_element?(pane, @rows, "Read")
+      told.(:tool_activity, listed("trn_a", 1, [ran("Read a file", :running)]))
+      assert has_element?(pane, @rows, "Read a file")
 
       # After A's end.
       told.(:turn_finished, nil)
-      told.(:tool_activity, listed("trn_a", 1, [ran("Read", :done)]))
+      told.(:tool_activity, listed("trn_a", 1, [ran("Read a file", :running)]))
       refute has_element?(pane, @rows)
 
       # Again after B starts.
       runs(told, user, "trn_b")
-      told.(:tool_activity, listed("trn_a", 1, [ran("Read", :done)]))
+      told.(:tool_activity, listed("trn_a", 1, [ran("Read a file", :running)]))
       refute has_element?(pane, @rows)
-      told.(:tool_activity, listed("trn_b", 1, [ran("Bash", :running)]))
-      assert has_element?(pane, @rows, "Bash")
+      told.(:tool_activity, listed("trn_b", 1, [ran("Wrote a file", :running)]))
+      assert has_element?(pane, @rows, "Wrote a file")
 
       # B taken over under a new fence: the earlier holder's list is not B's.
       told.(:turn_fence, %{turn_id: "trn_b", fence: 2})
       refute has_element?(pane, @rows)
-      told.(:tool_activity, listed("trn_b", 1, [ran("Bash", :done)]))
+      told.(:tool_activity, listed("trn_b", 1, [ran("Wrote a file", :running)]))
       refute has_element?(pane, @rows)
-      told.(:tool_activity, listed("trn_b", 2, [ran("Grep", :running)]))
-      assert has_element?(pane, @rows, "Grep")
-      refute has_element?(pane, @rows, "Bash")
+      told.(:tool_activity, listed("trn_b", 2, [ran("Searched the files", :running)]))
+      assert has_element?(pane, @rows, "Searched the files")
+      refute has_element?(pane, @rows, "Wrote a file")
     end
 
-    test "a run says what it ran and then what it changed, a harness's words drawn as text " <>
-           "and never as markup",
+    test "a run reads as its sentence alone while it runs: never its tool's name or what its " <>
+           "harness said of it, and gone once it ends",
          %{conn: conn, athanor: athanor, thread: thread, user: user} do
       pane = open_pane(conn, athanor, thread)
       told = told(pane, thread)
       runs(told, user, "trn_a")
       start = ~s|echo "<img src=x onerror=alert(1)>"|
       change = "-<b>old</b>\n+<script>alert(2)</script>"
-      told.(:tool_activity, listed("trn_a", 1, [ran("<i>Bash</i>", :done, [start, change])]))
 
-      assert [ran, changed] =
+      told.(
+        :tool_activity,
+        listed("trn_a", 1, [
+          ran("Used a tool", :running, [start, change]),
+          ran("Read a file", :done)
+        ])
+      )
+
+      assert [entry] =
                pane
                |> render()
                |> LazyHTML.from_fragment()
-               |> LazyHTML.query(@rows <> " pre")
-               |> Enum.map(&LazyHTML.text/1)
+               |> LazyHTML.query(@rows <> " li")
+               |> Enum.map(&String.trim(LazyHTML.text(&1)))
 
-      assert {ran, changed} == {start, change}
-      assert has_element?(pane, @rows <> " span", "<i>Bash</i>")
+      assert entry == "Used a tool"
       html = pane |> element(@rows) |> render()
+      for said <- ["tool_name", "echo", "old", "alert"], do: refute(html =~ said)
 
-      for tag <- ~w(img b script i), do: refute(html =~ "<#{tag}")
+      told.(:tool_activity, listed("trn_a", 1, [ran("Used a tool", :done, [start, change])]))
+      refute has_element?(pane, @rows)
     end
 
     test "a pane opened while its thread's turn runs in another opening draws that turn's " <>
@@ -4238,28 +4318,28 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         here,
         thread.id,
         :tool_activity,
-        listed(turn.id, 1, [ran("Read", :running)])
+        listed(turn.id, 1, [ran("Read a file", :running)])
       )
 
-      Prima.Test.Wait.wait_until(fn -> has_element?(pane, @rows, "Read") end)
+      Prima.Test.Wait.wait_until(fn -> has_element?(pane, @rows, "Read a file") end)
 
       Aqua.Tape.announce(
         here,
         thread.id,
         :tool_activity,
-        listed("trn_older", 1, [ran("Grep", :done)])
+        listed("trn_older", 1, [ran("Searched the files", :running)])
       )
 
       Aqua.Tape.announce(
         here,
         thread.id,
         :tool_activity,
-        listed(turn.id, 0, [ran("Bash", :done)])
+        listed(turn.id, 0, [ran("Wrote a file", :running)])
       )
 
-      assert has_element?(pane, @rows, "Read")
-      refute has_element?(pane, @rows, "Grep")
-      refute has_element?(pane, @rows, "Bash")
+      assert has_element?(pane, @rows, "Read a file")
+      refute has_element?(pane, @rows, "Searched the files")
+      refute has_element?(pane, @rows, "Wrote a file")
     end
 
     test "a running turn shows its answer and its rows and no fold of reasoning, and at its " <>
@@ -4289,11 +4369,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       told.(:delta, answer.(1, "The answer "))
       told.(:delta, answer.(2, "is 42."))
-      told.(:tool_activity, listed(turn.id, 1, [ran("Read", :done, ["notes.md"])]))
+      told.(:tool_activity, listed(turn.id, 1, [ran("Read a file", :running)]))
 
       streaming = ~s([id$="-streaming-msg_1"])
       assert pane |> element(streaming) |> render() =~ "The answer is 42."
-      assert has_element?(pane, @rows, "notes.md")
+      assert has_element?(pane, @rows, "Read a file")
       refute has_element?(pane, "details")
 
       # The answer's row lands in place of what streamed.
@@ -4302,7 +4382,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       answered = ~s([id$="-msg-#{row.id}"][data-raw-content="The answer is 42."])
       Prima.Test.Wait.wait_until(fn -> not has_element?(pane, streaming) end)
       assert has_element?(pane, answered)
-      assert has_element?(pane, @rows, "notes.md")
+      assert has_element?(pane, @rows, "Read a file")
 
       turn_status!(turn, "completed")
       turn_finished(pane, athanor, today)

@@ -24,9 +24,12 @@ class Addon {
 }
 
 beforeEach(() => {
-  globalThis.window = {addEventListener() {}, removeEventListener() {}}
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  }
 })
-afterEach(() => delete globalThis.window)
+afterEach(() => delete globalThis.ResizeObserver)
 
 let focused
 

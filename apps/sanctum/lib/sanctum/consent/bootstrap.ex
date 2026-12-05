@@ -466,14 +466,15 @@ defmodule Sanctum.Consent.Bootstrap do
   defp person?(%Context{}), do: true
 
   # The one need of a shipped entry a shared key can meet (it
-  # attaches, and the entry never reads it), or nil when it has none
-  # or several, whatever the entry's kind. A stored manifest that does
+  # attaches, and the entry never reads it), among those it is offered
+  # (`Prima.Manifest.Needs.offered/1`), or nil when it has none, as a
+  # canvas has, or several. A stored manifest that does
   # not decode declares no need this walk can read: the source is skipped
   # as damaged, as its shape derivation refuses it, never bound or minted
   # as one with no need.
   defp attached_need(entry, source_ref) do
     with {:ok, manifest} <- Prima.Manifest.decode_strict(Map.get(entry, :manifest)),
-         needs when is_list(needs) <- Prima.Manifest.Needs.from_manifest(manifest),
+         needs when is_list(needs) <- Prima.Manifest.Needs.offered(manifest),
          [need] <-
            Enum.filter(needs, fn need ->
              need.kind in Prima.CredentialKinds.all() and is_map(need.attach) and
@@ -791,7 +792,7 @@ defmodule Sanctum.Consent.Bootstrap do
   defp release_digest(row), do: Map.get(row, :release_digest)
 
   defp credential_needs(manifest) do
-    case Prima.Manifest.Needs.from_manifest(manifest) do
+    case Prima.Manifest.Needs.offered(manifest) do
       needs when is_list(needs) ->
         for need <- needs, need.kind in Prima.Manifest.Needs.binding_kinds(), do: need.name
 

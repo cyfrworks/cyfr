@@ -102,18 +102,27 @@ export function resized(rect, edge, dx, dy, space) {
   return {x, y, w, h}
 }
 
+// The widest the panel may stand docked in `space`: the page beside it
+// keeps the desk's narrowest width (HAND_BELOW_PX). An area with no room
+// for the panel's least width beside that gives 0: there the panel floats.
+export function pinRoom(space) {
+  const room = space.w - HAND_BELOW_PX
+  return room >= MIN.w ? room : 0
+}
+
 // The panel docked: against the area's right edge, its whole height, as
-// wide as `rect` (within the minimum and the area).
+// wide as `rect` (within the minimum and the pin room).
 export function docked(rect, space) {
-  const w = bound(rect.w, Math.min(MIN.w, space.w), space.w)
+  const w = bound(rect.w, MIN.w, pinRoom(space))
   return {x: space.x + space.w - w, y: space.y, w, h: space.h}
 }
 
 // A docked panel resized from its left edge by `dx`: `rect` with only its
-// width changed, which is the width it keeps for when it floats again.
+// width changed, which is the width it keeps for when it floats again. It
+// stops at the minimum and at the pin room.
 export function dockResized(rect, dx, space) {
   const shown = docked(rect, space)
-  const w = bound(shown.w - dx, Math.min(MIN.w, space.w), space.w)
+  const w = bound(shown.w - dx, MIN.w, pinRoom(space))
   return {...rect, w}
 }
 
@@ -138,11 +147,17 @@ export function settled(level, dy, space) {
   return "rest"
 }
 
-// The rectangle the panel is drawn in: a sheet in the hand, docked or
-// floating on the desk.
+// Whether a panel the person docked stands docked: on the desk, with room
+// to pin beside the page.
+export function pinned(isDocked, posture, space) {
+  return isDocked && posture === "desk" && pinRoom(space) > 0
+}
+
+// The rectangle the panel is drawn in: a sheet in the hand, docked while
+// it is pinned, floating otherwise.
 export function shown({rect, docked: isDocked, level}, posture, space) {
   if (posture === "hand") return sheet(level, space)
-  return isDocked ? docked(rect, space) : clamp(rect, space)
+  return pinned(isDocked, posture, space) ? docked(rect, space) : clamp(rect, space)
 }
 
 function sheetOf(h, space) {

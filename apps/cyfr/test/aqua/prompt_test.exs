@@ -188,7 +188,7 @@ defmodule Aqua.PromptTest do
            "workspace turn, with a crew or none",
          %{ctx: ctx} do
       builder = [%{"name" => "builder", "brain" => "claude", "description" => "", "avoid" => ""}]
-      workspace = %{kind: :workspace, title: "Export", ask: "Export the notes."}
+      workspace = %{kind: :workspace, title: "Export", tags: [], ask: "Export the notes."}
 
       texts =
         for(
@@ -558,6 +558,54 @@ defmodule Aqua.PromptTest do
     end
   end
 
+  # An athanor keeps its own copy of the soul across a release
+  # (`Compendium.AquaTemplate`): a copy filled before `workspace.open`
+  # moved the screen still tells Aqua to show the thread after the call,
+  # and the prelude every turn reads says what the call does.
+  test "a soul whose copy predates the move is told by the prelude that workspace.open " <>
+         "moves the screen at the call",
+       %{ctx: ctx} do
+    shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
+
+    now =
+      "the new thread. When a workspace thread already covers the ask, send it\n" <>
+        "there instead, with `workspace.open(workspace, ask)`; `workspace.list`\n" <>
+        "names the ones at work.\n"
+
+    before =
+      "the new thread: tell the person you opened it, in a line, and go on.\n" <>
+        "When their own message asked for the work, end your turn by showing them\n" <>
+        "the new thread with `ui.thread.show`. When a workspace thread already\n" <>
+        "covers the ask, send it there instead, with\n" <>
+        "`workspace.open(workspace, ask)`; `workspace.list` names the ones at work.\n"
+
+    assert shipped =~ now
+    actor = Sanctum.Context.actor(ctx)
+
+    :ok =
+      Arca.put(
+        actor,
+        Compendium.AquaPath.agent_file("aqua"),
+        String.replace(shipped, now, before)
+      )
+
+    {:ok, soul} = Compendium.AquaAgent.get(ctx, "aqua")
+
+    instructions =
+      Prompt.compose(ctx,
+        agent: %{"name" => "aqua", "prompt" => soul.prompt, "tools" => soul.tools},
+        authority: nil
+      ).instructions
+
+    assert instructions =~ "end your turn by showing them\nthe new thread with `ui.thread.show`"
+
+    assert instructions =~
+             "- In a turn the person's own message opened, `workspace.open` moves\n" <>
+               "  their screen to the new thread it opens, at the call: say what you\n" <>
+               "  have to say before it, since what you write after it lands on the\n" <>
+               "  thread they have left, and call no `ui.thread.show` after it.\n"
+  end
+
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do
     prompt =
       Prompt.compose(ctx, agent: agent(%{"entry.pull" => "ask"}), authority: nil).text
@@ -577,16 +625,43 @@ defmodule Aqua.PromptTest do
       "- Write `params` only as that manifest lays them out, whole, and none while " <>
         "`card.read` names no version.\n"
     ]
+    @other_thread "- `card.read` reads the cards of the thread named in `thread`, else your " <>
+                    "own: your own thread's id always, and from a daily thread a workspace " <>
+                    "thread's id; naming another from a workspace thread is refused. A `next` " <>
+                    "continues only the list it came from: pass it as `cursor` with the same " <>
+                    "`thread` and the same `closed`, since anything else is refused or reads " <>
+                    "another thread. You write cards only in your own thread.\n"
     @canvas_message "A message from a canvas says what a canvas did to cards on the person's " <>
                       "screen: the person did not type it."
 
     # The soul offered `card.put` writes its work as cards, on any brain
     # and wherever it is; no brain is told of a plan file any longer.
+    # One instruction for one decision: a soul offered card.put asks with a
+    # card and is not told to ask in its reply; one not offered it is.
+    test "a soul offered card.put is told to ask with a card and not in its reply; one not " <>
+           "offered it, the reverse",
+         %{ctx: ctx} do
+      reply = "When you need the person to decide, ask in your reply"
+      card = "Ask the person with a card that asks, never in your reply"
+
+      with_cards =
+        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.put"]), authority: nil)
+
+      assert with_cards.instructions =~ card
+      refute with_cards.instructions =~ reply
+
+      without =
+        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.read"]), authority: nil)
+
+      assert without.instructions =~ reply
+      refute without.instructions =~ card
+    end
+
     test "the soul offered card.put is told how to write cards, with a canvas's two rules and " <>
            "its message; one not offered it neither Cards nor Plans",
          %{ctx: ctx} do
       soul = Map.put(agent(), "tools", ["card.put", "card.read", "files.write"])
-      workspace = %{kind: :workspace, title: "Export", ask: "Export the notes."}
+      workspace = %{kind: :workspace, title: "Export", tags: [], ask: "Export the notes."}
 
       for own_tools? <- [true, false], where <- [nil, %{kind: :daily}, workspace] do
         composed =
@@ -594,7 +669,13 @@ defmodule Aqua.PromptTest do
 
         assert [_, cards] = String.split(composed.instructions, @cards, parts: 2)
         assert cards =~ "Write the work as cards as the talk goes, with `card.put`"
-        assert cards =~ "Ask the person with a card that asks"
+        assert cards =~ "Ask the person with a card that asks, never in your reply"
+
+        assert cards =~
+                 "An answer stands only while the card's title, text, asks and choices stand: " <>
+                   "change one and the answer no longer applies, and the card waits again if " <>
+                   "it still asks."
+
         assert cards =~ "`crew.ask` naming it in `card`"
         assert cards =~ "`thread.post` naming it in `card`"
         assert cards =~ "close a card with its `mark` when its work is accepted"
@@ -604,6 +685,7 @@ defmodule Aqua.PromptTest do
                    "answer, or else ask the person with a card, your recommendation in its words."
 
         for rule <- @two_rules, do: assert(cards =~ rule)
+        assert cards =~ @other_thread
         assert String.ends_with?(cards, @canvas_message)
         refute composed.text =~ "## Plans"
         refute composed.text =~ "plans/"
@@ -1110,12 +1192,13 @@ defmodule Aqua.PromptTest do
           where: %{
             kind: :workspace,
             title: "Moon report",
+            tags: [],
             ask: "write the moon report\nwith a chart"
           }
         ).text
 
       [_, where] = String.split(prompt, "## Where you are", parts: 2)
-      assert where =~ ~s(the workspace thread "Moon report")
+      assert where =~ ~s(the workspace thread "Moon report", which the person's daily thread)
       assert where =~ "> write the moon report\n> with a chart"
       assert where =~ "`workspace.report`"
 
@@ -1169,7 +1252,9 @@ defmodule Aqua.PromptTest do
                "Where you are"
     end
 
-    test "where/2 reads a workspace thread's first opening", %{ctx: ctx} do
+    test "where/2 reads a workspace thread's first opening and its tags as they stand, which " <>
+           "the prompt says beside its title",
+         %{ctx: ctx} do
       actor = Sanctum.Context.actor(ctx)
       {:ok, daily} = Arca.Test.Days.thread(actor)
       id = Prima.UUID7.generate_id("thread")
@@ -1192,7 +1277,21 @@ defmodule Aqua.PromptTest do
         })
 
       assert Prompt.where(ctx, workspace) ==
-               %{kind: :workspace, title: "Moon report", ask: "write the moon report"}
+               %{kind: :workspace, title: "Moon report", tags: [], ask: "write the moon report"}
+
+      {:ok, tagged} = Arca.ThreadStorage.tag_workspace(actor, id, ["moon", "weekly"])
+      where = Prompt.where(ctx, tagged)
+
+      assert where ==
+               %{
+                 kind: :workspace,
+                 title: "Moon report",
+                 tags: ["moon", "weekly"],
+                 ask: "write the moon report"
+               }
+
+      assert Prompt.compose(ctx, agent: agent(), authority: nil, where: where).instructions =~
+               ~s(the workspace thread "Moon report", tagged moon, weekly, which the person's)
     end
   end
 end

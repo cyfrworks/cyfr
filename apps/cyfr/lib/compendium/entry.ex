@@ -306,7 +306,7 @@ defmodule Compendium.Entry do
   # ============================================================================
 
   defp declared_needs(manifest) do
-    Prima.Manifest.Needs.from_manifest(manifest) || []
+    Prima.Manifest.Needs.offered(manifest) || []
   end
 
   # The decoded manifest's `dependencies.static` entries: a ref string, or

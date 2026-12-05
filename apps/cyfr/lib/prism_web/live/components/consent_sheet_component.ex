@@ -17,7 +17,13 @@ defmodule PrismWeb.ConsentSheetComponent do
   grant says what every canvas can do, and what a canvas that declares a
   feed can do on a tap; on its controls' row and on its acts' row it says
   what those rows permit. Each sentence follows from the canvas's own
-  declaration and is the same for every publisher. Before a preview is read it draws the plan's
+  declaration and is the same for every publisher. Nothing runs under a
+  canvas's grant, so the sheet draws no limits row for a canvas's node;
+  every other node keeps its limits, an app tincture's among them, since
+  they bound the runs of the reagents it calls. The vault entries, and
+  the word on what a reagent holds, are drawn when the plan offers a
+  slot, the source's or a dependency's; a canvas is offered none
+  (`Prima.Manifest.Needs.offered/1`). Before a preview is read it draws the plan's
   rows, the ask. A plan whose closure is unresolved is drawn as that,
   naming what is missing, or the dependency stored damaged, with no rows
   and nothing to commit. Beneath the rows, before the person confirms,
@@ -1292,6 +1298,10 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp one_field([name]) when is_binary(name), do: name
   defp one_field(_none_or_several), do: PrismWeb.SystemLayer.Prompt.default_field()
 
+  # Whether the plan offers a slot to bind, the source's or a dependency's.
+  defp offers_slots?(plan),
+    do: List.wrap(field(plan, :needs)) != [] or List.wrap(field(plan, :dependency_needs)) != []
+
   # Whether no credential need is declared by the app or any dependency.
   defp asks_no_credentials?(plan) do
     not Enum.any?(List.wrap(field(plan, :needs)), &declared?/1) and
@@ -1304,9 +1314,12 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   @impl true
   def render(assigns) do
+    shown = shown_rows(assigns.plan, assigns.preview)
+
     assigns =
       assigns
-      |> assign(:shown, shown_rows(assigns.plan, assigns.preview))
+      |> assign(:shown, shown)
+      |> assign(:offers_slots?, offers_slots?(assigns.plan))
       |> assign(:approving?, approving?(assigns.preview))
       |> assign(:now, DateTime.utc_now())
       |> assign(:word, word(assigns.plan[:source_ref] || assigns.ref))
@@ -1387,7 +1400,11 @@ defmodule PrismWeb.ConsentSheetComponent do
           </div>
         </section>
 
-        <section class="consent-sheet__needs space-y-2" data-test="grant-needs">
+        <section
+          :if={@offers_slots?}
+          class="consent-sheet__needs space-y-2"
+          data-test="grant-needs"
+        >
           <h4 class="font-medium">Vault entries</h4>
           <.refusal refusal={@refusal} at={:suggestion} />
           <.refusal refusal={@account_refusal} at={:account} />
@@ -1479,7 +1496,11 @@ defmodule PrismWeb.ConsentSheetComponent do
             re-registers on the next scan and runs at the same version.
           </p>
 
-          <div :for={{kind, rows} <- @shown} class="consent-sheet__kind" data-kind={kind}>
+          <div
+            :for={{kind, rows} <- drawn_kinds(@shown)}
+            class="consent-sheet__kind"
+            data-kind={kind}
+          >
             <h5 class="text-xs font-semibold uppercase tracking-wider text-gray-400">
               {kind_heading(kind)}
             </h5>
@@ -1528,7 +1549,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             </p>
           </div>
 
-          <p class="consent-sheet__note text-gray-400">
+          <p :if={@offers_slots?} class="consent-sheet__note text-gray-400">
             Vault entries are sealed at rest. A reagent never holds a vault entry's value
             unless its row says the value is disclosed to it.
           </p>
@@ -3008,6 +3029,19 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp subject_label("*"), do: "— any subject"
   defp subject_label(subject) when is_binary(subject), do: "— for #{subject}"
   defp subject_label(_none), do: "— its own"
+
+  # No limits row is drawn for a canvas's node: nothing runs under a
+  # canvas's grant, so its limits bound nothing. Another node's stand.
+  defp drawn_kinds(shown) do
+    canvas_nodes = MapSet.new(canvases(shown), & &1.node)
+
+    shown
+    |> Enum.map(fn
+      {"limits", rows} -> {"limits", Enum.reject(rows, &MapSet.member?(canvas_nodes, &1["node"]))}
+      group -> group
+    end)
+    |> Enum.reject(fn {_kind, rows} -> rows == [] end)
+  end
 
   # Each canvas among the rows, by the node its frame row names, and
   # whether it reads a feed's results, which a tap on it can act on.

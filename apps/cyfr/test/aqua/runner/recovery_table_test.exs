@@ -9,7 +9,8 @@ defmodule Aqua.Runner.RecoveryTableTest do
   launch step never dispatched leaves the turn to continue, and a turn
   another process holds is left to it. A running turn whose take finds
   this member's slot taken by a successor refuses the plan as a lost
-  slot, with nothing written: its turns are the slot holder's.
+  slot, with nothing written: its turns are the slot holder's. A running
+  turn taken over, and carried on, says the restart happened during it.
   """
 
   use ExUnit.Case, async: false
@@ -247,6 +248,17 @@ defmodule Aqua.Runner.RecoveryTableTest do
     assert {:ok, %{dispatch_state: "dispatched"}} = Tape.step(ctx, launch.id)
     assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn_id)
     assert aborted(ctx, turn) == []
+  end
+
+  test "a running turn taken over at recovery is carried on, with the line that says the " <>
+         "restart happened during it",
+       %{ctx: ctx} do
+    turn = started!(ctx)
+    turn_id = turn.id
+
+    assert {:ok, [{:adopt, %{id: ^turn_id}}]} = RecoveryTable.plan(ctx, turn.thread_id)
+    assert [row] = aborted(ctx, turn)
+    assert {row.turn_id, Threads.payload(row)} == {turn_id, %{"restarted" => true}}
   end
 
   # This member still believes it holds its slot (its cached standing)

@@ -261,6 +261,22 @@ defmodule Prima.Manifest.Needs do
   def from_manifest(_manifest), do: nil
 
   @doc """
+  The needs an entry is offered a binding for, as a grant's source, as a
+  dependency on another's edge or as a lender: one definition for every
+  path that offers a binding (the plan and the setup plan), admits one
+  (the commit, its selections and its lenders, the bootstrap) or provides
+  one (a `provides` block, at publish and in the grant). It is what the
+  entry declares (`from_manifest/1`), or `nil` for a manifest with no
+  `needs` block, which keeps the one `@ingress` slot the entry reads
+  itself. A canvas is offered none, `[]`, whatever it declares: it
+  declares no egress and no dependency, and runs nothing of its own, so
+  no credential it held could be read.
+  """
+  @spec offered(map() | nil) :: [map()] | nil
+  def offered(%{"tincture" => %{"canvas" => %{}}}), do: []
+  def offered(manifest), do: from_manifest(manifest)
+
+  @doc """
   The kinds of need a consent binds: the credential kinds, each met by
   an entry. The other kind, `reagent`, names a reagent.
   """

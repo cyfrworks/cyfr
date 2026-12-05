@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The Tailscale stand-in's own proof (main.go): it does what the Compose
-# proof relies on it for, as tailscale/tailscale v1.104.1 does, and breaking
+# proof relies on it for, as tailscale/tailscale v1.106.4 does, and breaking
 # any of that (`standin mutations`) fails this proof. No CYFR runs: the
 # upstream is the stand-in's echo, answering as cyfr on a network of this
 # run's own, and the client is its fetch. It does not certify a Tailscale

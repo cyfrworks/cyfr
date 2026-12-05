@@ -219,14 +219,17 @@ defmodule Aqua.Tape do
     end
   end
 
-  @doc "The `turn_aborted` system row: tools may have partially executed."
-  @spec append_aborted(Context.t(), turn(), String.t()) :: {:ok, row()} | {:error, term()}
-  def append_aborted(%Context{} = ctx, turn, reason) when is_binary(reason) do
-    turn_row(ctx, turn, %{
-      author: Prima.Author.system(),
-      kind: "turn_aborted",
-      content: reason
-    })
+  @doc """
+  The `turn_aborted` system row: tools may have partially executed.
+  `said` is what the row says beside its reason of who ended the turn:
+  `%{"restarted" => true}` when the server's restart did.
+  """
+  @spec append_aborted(Context.t(), turn(), String.t(), map()) ::
+          {:ok, row()} | {:error, term()}
+  def append_aborted(%Context{} = ctx, turn, reason, said \\ %{})
+      when is_binary(reason) and is_map(said) do
+    row = %{author: Prima.Author.system(), kind: "turn_aborted", content: reason}
+    turn_row(ctx, turn, if(said == %{}, do: row, else: Map.put(row, :payload, said)))
   end
 
   @doc """
@@ -929,8 +932,8 @@ defmodule Aqua.Tape do
 
     with {:ok, %{cancelled: cancelled, aborted: aborted}} = stopped <-
            TurnStorage.stop_work(actor, thread_id, standing(%{error: stopped()}, :retiring)) do
-      # Each row that says a member's job was interrupted, told to the
-      # thread's viewers as `append_aborted/3` tells one; then what a
+      # Each row a stopped turn left, told to its thread's viewers as
+      # `append_aborted/3` tells one; then what a
       # turn's own end does after its commit (`finish/4`), for each turn
       # the stop ended, and the deliveries it left nothing to land woken
       # to say so.
@@ -1092,6 +1095,15 @@ defmodule Aqua.Tape do
   @spec thread_steps(Context.t(), String.t(), keyword()) :: {:ok, [step()]} | {:error, term()}
   def thread_steps(%Context{} = ctx, thread_id, opts \\ []),
     do: TurnStorage.thread_steps(Sanctum.Context.actor(ctx), thread_id, opts)
+
+  @doc """
+  Whether work remains under the workspace thread `thread_id`, in it or in
+  a crew thread under it: what the person's stop there ends
+  (`Arca.TurnStorage.at_work?/2`).
+  """
+  @spec at_work?(Context.t(), String.t()) :: boolean() | {:error, term()}
+  def at_work?(%Context{} = ctx, thread_id),
+    do: TurnStorage.at_work?(Sanctum.Context.actor(ctx), thread_id)
 
   @doc "The requests of a thread still waiting on a crew member's reply, oldest first."
   @spec pending_requests(Context.t(), String.t()) :: [row()] | {:error, term()}

@@ -47,6 +47,24 @@ defmodule Aqua.Providers.Card do
   hands the loop (`read_threads/2`): every thread that holds a row of a
   card in the answer, its jobs' and its posts' among them.
 
+  `read` is of the turn's own thread, unless `thread` names another: a
+  daily thread's turn reads a workspace thread's cards so, never writing
+  them (`put` keeps its own thread). Another thread from a workspace
+  thread's turn is refused `:invalid_argument`; a daily thread, a crew
+  thread, another athanor's or a missing one is not found, an archived
+  workspace thread is read. A named thread is joined to the turn's read
+  threads under its fence before the answer is handed over
+  (`Aqua.Tape.join_read/5`), with every thread the answer names, even
+  for an empty page, and on every page. A read is of the thread named in
+  `thread`, else of the turn's own. A list's `next` continues that list
+  alone: passed as `cursor` with the same `thread` and the same `closed`,
+  it reads the page after, a named thread checked and joined again;
+  passed with any other, it is refused `:invalid_argument` or reads
+  another thread. Deleted after the read's snapshot, the named thread
+  answers not found; another thread the answer names, deleted so, has
+  the answer withheld with a word to read again; a holder a takeover
+  replaced joins nothing and is refused as superseded.
+
   ## The acts: `act`
 
   `act` is external and interactive: a signed-in person or a paired
@@ -130,7 +148,8 @@ defmodule Aqua.Providers.Card do
                "what the card asks the person: one choice, many choices or their words; none asks nothing; words or none clears the choices"
            ),
            Arg.new("choices", {:array, Arg.new(nil, :string)},
-             description: "the choices of a card that asks one or many"
+             description:
+               "the choices of a card that asks one or many: at most #{Prima.Card.choices_max()}, each at most #{Prima.Card.label_max()} characters"
            ),
            Arg.new("inside", :string,
              description: "the key or as name of the card this one sits in; \"\" takes it out"
@@ -206,6 +225,10 @@ defmodule Aqua.Providers.Card do
           "read",
           "Read cards",
           [
+            Arg.new("thread", :string,
+              description:
+                "read: a workspace thread's id, to read its cards from a daily thread's turn; none reads this thread's"
+            ),
             Arg.new("card", :string, description: "read: one card's key, for that card whole"),
             Arg.new("closed", :boolean,
               description: "read: list the closed and the hidden cards in place of the open ones"
@@ -278,25 +301,104 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  defp read(ctx, %{"card" => key} = args) when is_binary(key) do
+  defp read(ctx, args) do
+    with {:ok, turn} <- own_turn(ctx, args),
+         {:ok, thread_id} <- target(ctx, turn, args["thread"]) do
+      if thread_id == turn.thread_id,
+        do: of_thread(ctx, thread_id, args),
+        else: named(ctx, turn, thread_id, args)
+    end
+  end
+
+  # The thread a read is of: the turn's own, unless `thread` names
+  # another, which only a daily thread's turn may, and only a workspace
+  # thread of the actor's athanor, archived or not. Anything else is not
+  # found, so a read tells nothing of a thread it may not reach.
+  defp target(_ctx, turn, nil), do: {:ok, turn.thread_id}
+  defp target(_ctx, %{thread_id: own}, own), do: {:ok, own}
+
+  defp target(ctx, turn, id) when is_binary(id) do
     actor = Context.actor(ctx)
 
-    with {:ok, turn} <- own_turn(ctx, args),
-         {:ok, %{cards: [entry]}} <-
-           cards(Arca.Cards.read(actor, turn.thread_id, card: key), key),
-         {:ok, keys} <- related(actor, turn.thread_id, entry.card) do
+    case Arca.ThreadStorage.get(actor, turn.thread_id) do
+      {:ok, %{kind: "daily"}} ->
+        case Arca.ThreadStorage.get(actor, id) do
+          {:ok, %{kind: "workspace"}} -> {:ok, id}
+          {:ok, _other_kind} -> {:error, {:not_found, "thread", id}}
+          {:error, :not_found} -> {:error, {:not_found, "thread", id}}
+          {:error, reason} -> {:error, turn_refusal(reason)}
+        end
+
+      {:ok, _not_daily} ->
+        {:error,
+         {:invalid_argument,
+          "card.read names another thread only from a daily thread, and only a workspace thread"}}
+
+      {:error, :not_found} ->
+        {:error, turn_refusal(:thread_not_found)}
+
+      {:error, reason} ->
+        {:error, turn_refusal(reason)}
+    end
+  end
+
+  # A read of another thread, joined to the turn's read threads under its
+  # fence before it is answered (`Aqua.Tape.join_read/5`), the thread read
+  # among them even when the page is empty. A thread the answer names that
+  # was deleted after the read took its snapshot is not joined: the read
+  # thread itself answers not found, any other withholds the answer.
+  defp named(ctx, turn, thread_id, args) do
+    with {:ok, answer} <- of_named(ctx, thread_id, args) do
+      read = Enum.uniq([thread_id | answer.read_threads])
+
+      case Tape.join_read(ctx, turn, read, []) do
+        {:ok, %{threads: standing, read_threads: joined}} ->
+          cond do
+            thread_id not in standing ->
+              {:error, {:not_found, "thread", thread_id}}
+
+            not Enum.all?(read, &(&1 in standing)) ->
+              {:error,
+               {:conflict,
+                "A thread these cards name was deleted while they were read. Read them again."}}
+
+            true ->
+              {:ok, %{answer | read_threads: joined}}
+          end
+
+        {:error, reason} ->
+          {:error, turn_refusal(reason)}
+      end
+    end
+  end
+
+  # A named thread that is gone, or no thread a list reads, is not found
+  # by its id, whichever read found it so.
+  defp of_named(ctx, thread_id, args) do
+    case of_thread(ctx, thread_id, args) do
+      {:error, reason} when reason in [:not_found, :cards_not_a_turn] ->
+        {:error, {:not_found, "thread", thread_id}}
+
+      answered ->
+        answered
+    end
+  end
+
+  defp of_thread(ctx, thread_id, %{"card" => key}) when is_binary(key) do
+    actor = Context.actor(ctx)
+
+    with {:ok, %{cards: [entry]}} <- cards(Arca.Cards.read(actor, thread_id, card: key), key),
+         {:ok, keys} <- related(actor, thread_id, entry.card) do
       {:ok, %{card: whole(entry, keys), read_threads: entry.threads}}
     end
   end
 
-  defp read(ctx, args) do
+  defp of_thread(ctx, thread_id, args) do
     closed? = args["closed"] == true
 
-    with {:ok, turn} <- own_turn(ctx, args),
-         {:ok, cursor} <- cursor(args["cursor"], closed?),
-         {:ok, %{cards: entries}} <-
-           cards(Arca.Cards.read(Context.actor(ctx), turn.thread_id), nil),
-         {:ok, canvas} <- canvas(ctx, turn.thread_id) do
+    with {:ok, cursor} <- cursor(args["cursor"], closed?),
+         {:ok, %{cards: entries}} <- cards(Arca.Cards.read(Context.actor(ctx), thread_id), nil),
+         {:ok, canvas} <- canvas(ctx, thread_id) do
       {:ok, page(entries, closed?, cursor, canvas)}
     end
   end

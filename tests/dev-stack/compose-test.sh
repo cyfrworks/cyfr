@@ -76,7 +76,7 @@ fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # The boundary cases, defined below; DEV_STACK_CASES names some of them.
-BOUNDARY_CASES="case_provision case_retained case_refused case_release_root case_port_held case_network_overlap case_remembered case_all_taken case_start_fails case_image_fails case_image_build_fails case_claim_named case_claim_unverified case_server_ends case_interrupted case_check case_failed_read case_failed_parse case_project_env case_server_child case_blank_root case_locked case_two_checkouts case_down_orphan case_new_database case_same_stack case_stack_reset case_cyfr_run_absent case_stack_env case_unresolved case_untrusted case_apparmor case_port_443 case_mixed_address case_missing_bind case_volume_replaced case_new_commit case_export_symlink case_export_cleanup"
+BOUNDARY_CASES="case_provision case_retained case_refused case_release_root case_port_held case_port_published case_network_overlap case_remembered case_all_taken case_start_fails case_image_fails case_image_build_fails case_claim_named case_claim_unverified case_server_ends case_interrupted case_check case_failed_read case_failed_parse case_project_env case_server_child case_blank_root case_locked case_two_checkouts case_down_orphan case_new_database case_same_stack case_stack_reset case_cyfr_run_absent case_stack_env case_unresolved case_untrusted case_apparmor case_port_443 case_mixed_address case_missing_bind case_volume_replaced case_new_commit case_export_symlink case_export_cleanup"
 for c in ${DEV_STACK_CASES:-}; do
   case " $BOUNDARY_CASES " in
     *" $c "*) ;;
@@ -88,6 +88,7 @@ holders=()
 trap 'for p in "${holders[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$scratch"' EXIT
 SHAPE="$ROOT/tests/dev-stack/compose_shape.py"
 REAL_DOCKER="$(command -v docker)"
+REAL_SS="$(command -v ss)"
 # shellcheck source=../../scripts/lib/run-names.sh
 . "$ROOT/scripts/lib/run-names.sh"
 SLOTS="$(seq 0 19)"
@@ -326,6 +327,16 @@ stubs="$scratch/bin"
 mkdir -p "$stubs"
 cat >"$stubs/docker" <<'STUB'
 #!/usr/bin/env bash
+# Who publishes a held port, the question the loop asks when ss names no
+# holder, is answered from STUB_PUBLISHER and recorded apart from the
+# stack's calls, so a port this host holds changes no call a case expects.
+case "$*" in
+  "ps --filter publish="*)
+    printf '%s\n' "${3#publish=}" >>"$STUB_LOG/docker.published"
+    [ -z "${STUB_PUBLISHER:-}" ] || echo "the container $STUB_PUBLISHER"
+    exit 0
+    ;;
+esac
 # One record a call: a script handed to `sh -c` keeps to its line.
 args="$*"
 printf '%s|LOCUS_RUNTIME_KEY=%s|CYFR_LOCUS_BACKENDS_KEY=%s|CYFR_LOCUS_BUILDS_KEY=%s|slot=%s\n' "${args//$'\n'/ }" \
@@ -369,6 +380,14 @@ case " $* " in
 esac
 exit 0
 STUB
+# ss names no listener under STUB_SS_BLIND, as for a port another user's
+# process or Docker's proxy holds; the host's ss otherwise.
+cat >"$stubs/ss" <<'STUB'
+#!/usr/bin/env bash
+[ -z "${STUB_SS_BLIND:-}" ] || exit 0
+exec "$REAL_SS" "$@"
+STUB
+chmod +x "$stubs/ss"
 cat >"$stubs/image.sh" <<'STUB'
 #!/usr/bin/env bash
 # Fails every call with STUB_IMAGE_STATUS, or only the build (the call
@@ -663,7 +682,7 @@ launch() {
   (cd "$case_dir" && exec env -i PATH="$stubs:$PATH" HOME="$HOME" LC_ALL=C.UTF-8 TMPDIR="$case_dir/tmp" \
     XDG_RUNTIME_DIR="${run_dir:-$case_dir/run}" XDG_STATE_HOME="$case_dir/state" DEV_STACK_GRACE=1 \
     STUB_IMAGE="$stub_image" STUB_LOG="$case_dir/log" STUB_EBINS="$ebins" STUB_TOKEN="$token" \
-    REAL_DOCKER="$REAL_DOCKER" ERL_INETRC="$resolving" STUB_ROOT="$trusted_root" STUB_VOLUME_MADE="$made_at" \
+    REAL_DOCKER="$REAL_DOCKER" REAL_SS="$REAL_SS" ERL_INETRC="$resolving" STUB_ROOT="$trusted_root" STUB_VOLUME_MADE="$made_at" \
     STUB_STACK_ID="$stack_id" "$@" \
     python3 -I -c 'import os, signal, sys
 for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -940,6 +959,24 @@ case_port_held() {
     echo "the run did not say why it passed slot $slot_a: $(cat "$case_dir/out")"
   grep -qxF "dev-stack: CYFR starts at $(private "$public_a" "$(value "$slot_b" DEV_STACK_PRISM_PORT)") and reloads as its files change." "$case_dir/out" ||
     echo "the run did not print slot $slot_b's address: $(cat "$case_dir/out")"
+  [ "$(calls)" = "$(full_run "$slot_b" "$root_a" "$key_b" "$key_c" "$slot_a")" ] || echo "docker was handed: $(calls)"
+  remembers "$slot_b"
+}
+# A slot whose Prism port a container publishes, which ss cannot name, is
+# passed: the loop asks Docker who publishes it, says so, and takes the
+# next free slot.
+case_port_published() {
+  local port
+  port="$(value "$slot_a" DEV_STACK_PRISM_PORT)"
+  hold "$port"
+  STACK_SLOT="$slot_a" stack "$1" port-published "$complete" 0600 "" STUB_SERVER_STATUS=0 STUB_SS_BLIND=1 \
+    STUB_PUBLISHER=someones-cyfr
+  kill "$holder" 2>/dev/null
+  wait "$holder" 2>/dev/null
+  status_is 0
+  grep -qxF "$port" "$case_dir/log/docker.published" || echo "the loop did not ask Docker who publishes $port: $(record docker.published)"
+  grep -qxF "dev-stack: slot $slot_a is taken (127.0.0.1:$port, held by the container someones-cyfr), so this worktree's loop takes slot $slot_b." "$case_dir/out" ||
+    echo "the run did not say who holds slot $slot_a: $(cat "$case_dir/out")"
   [ "$(calls)" = "$(full_run "$slot_b" "$root_a" "$key_b" "$key_c" "$slot_a")" ] || echo "docker was handed: $(calls)"
   remembers "$slot_b"
 }

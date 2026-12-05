@@ -43,10 +43,12 @@
     "settings",
     "request",
     "show",
-    "card"
+    "card",
+    "key"
   ]);
   var CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings", "show", "card"]);
-  var PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show"]);
+  var PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show", "key"]);
+  var KEY_DIRECTIONS = Object.freeze(["previous", "next"]);
   var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
   var PRESS_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
@@ -612,6 +614,14 @@
       if (event && BENIGN_ERRORS.includes(event.message)) return;
       failure = "load";
       verb("failed", { stage: failure });
+    }
+    function onKeydown(event) {
+      if (!framed || kind === null || !event || event.isTrusted !== true) return;
+      if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return;
+      const direction = { ArrowLeft: "previous", ArrowRight: "next" }[event.key];
+      if (!direction) return;
+      event.preventDefault();
+      send("key", { direction });
     }
     function identity() {
       if (standalone) return Promise.resolve({ public: standalone });
@@ -1207,7 +1217,7 @@
         });
       }
     };
-    return { api: Object.freeze(api), onWindowMessage, onPageError };
+    return { api: Object.freeze(api), onWindowMessage, onPageError, onKeydown };
   }
 
   // js/sdk/index.js
@@ -1221,5 +1231,6 @@
   window.addEventListener("message", client.onWindowMessage);
   window.addEventListener("error", client.onPageError);
   window.addEventListener("unhandledrejection", client.onPageError);
+  window.addEventListener("keydown", client.onKeydown, true);
   window.cyfr = client.api;
 })();

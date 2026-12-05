@@ -861,7 +861,7 @@ defmodule Aqua.Runner do
         stop_work(state, ctx)
 
       :ok ->
-        case cancel_work(state, Tape.stopped(), :person) do
+        case cancel_work(state, Tape.stopped(), :person, %{"stopped_by" => ctx.user_id}) do
           {:ok, state} -> {:reply, {:ok, []}, state}
           {:error, reason, state} -> {:stop, :normal, {:error, reason}, retire_runtime(state)}
         end
@@ -1361,28 +1361,33 @@ defmodule Aqua.Runner do
     end
   end
 
+  # The count goes out after the next turn has started, so a viewer never
+  # hears a moment with no turn running and none queued between the two.
   defp start_next(%{queue: [entry | rest]} = state) do
     state = %{answer_ended(state) | queue: rest}
-    broadcast(state, :queued, length(rest))
 
-    cond do
-      not Users.own_athanor?(state.instance, entry.user_id, state.athanor_id) ->
-        state
-        |> end_turn(
-          entry,
-          "cancelled",
-          "the athanor is no longer the sender's",
-          :recovery
-        )
-        |> start_next()
+    state =
+      cond do
+        not Users.own_athanor?(state.instance, entry.user_id, state.athanor_id) ->
+          state
+          |> end_turn(
+            entry,
+            "cancelled",
+            "the athanor is no longer the sender's",
+            :recovery
+          )
+          |> start_next()
 
-      # Queued from its row by a recovery: it runs as its sender's continuation.
-      is_nil(entry.ctx) ->
-        recovered_start(state, entry)
+        # Queued from its row by a recovery: it runs as its sender's continuation.
+        is_nil(entry.ctx) ->
+          recovered_start(state, entry)
 
-      true ->
-        start(state, entry)
-    end
+        true ->
+          start(state, entry)
+      end
+
+    broadcast(state, :queued, length(state.queue))
+    state
   end
 
   # ---------------------------------------------------------------------------
@@ -1740,14 +1745,8 @@ defmodule Aqua.Runner do
   # of the end reaches it. Answers whether the thread is gone, and
   # whether anything was stopped.
   defp ended_elsewhere(state) do
-    held =
-      Enum.flat_map([state.live, state.paused], fn
-        nil -> []
-        entry -> [entry.turn_id]
-      end) ++ Map.keys(state.held) ++ Enum.map(state.queue, & &1.turn_id)
-
     stopped =
-      Enum.reduce(held, state, fn id, state ->
+      Enum.reduce(open_turns(state), state, fn id, state ->
         case Tape.turn(state.ctx, id) do
           {:ok, turn} ->
             if another_end?(state, turn),
@@ -1816,21 +1815,15 @@ defmodule Aqua.Runner do
   # The target set belongs to this handler invocation. Retire each local
   # entry only after its durable cancellation succeeds; a later send is
   # processed after this call and opens new work. `by` is who cancelled
-  # the turns, which their end names (`Arca.TurnStorage.finish/4`).
-  defp cancel_work(state, reason, by) do
-    targets =
-      Enum.uniq(
-        Enum.flat_map([state.live, state.paused], fn
-          nil -> []
-          entry -> [entry.turn_id]
-        end) ++ Map.keys(state.held) ++ Enum.map(state.queue, & &1.turn_id)
-      )
-
-    Enum.reduce_while(targets, {:ok, state}, fn id, {:ok, state} ->
+  # the turns, which their end names (`Arca.TurnStorage.finish/4`); `said`
+  # what each started one's aborted mark says beside the reason
+  # (`Aqua.Loop.abort/6`).
+  defp cancel_work(state, reason, by, said \\ %{}) do
+    Enum.reduce_while(Enum.uniq(open_turns(state)), {:ok, state}, fn id, {:ok, state} ->
       cancelled =
         with :ok <- acting(state),
              {:ok, turn} <- Tape.turn(state.ctx, id),
-             do: cancel_turn(state, turn, reason, "cancelled", by)
+             do: cancel_turn(state, turn, reason, "cancelled", by, said)
 
       case cancelled do
         :ok -> {:cont, {:ok, retire_turn(state, id)}}
@@ -1843,7 +1836,7 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp cancel_turn(state, %{id: id} = turn, reason, status, by \\ nil) do
+  defp cancel_turn(state, %{id: id} = turn, reason, status, by \\ nil, said \\ %{}) do
     if Tape.terminal?(turn) do
       with {:ok, steps} <- Tape.steps(state.ctx, turn),
            do: stop_ended(state, id, Enum.filter(steps, & &1.cancel_requested_at))
@@ -1854,7 +1847,8 @@ defmodule Aqua.Runner do
                turn,
                reason,
                fn -> Aqua.Loop.Worker.stop(local_holder(state, id)) end,
-               state.instance.activation
+               state.instance.activation,
+               said
              ),
            :ok <- acting(state),
            {:ok, _} <- Tape.finish(state.ctx, aborted, status, ended(reason, by)) do
@@ -1889,6 +1883,16 @@ defmodule Aqua.Runner do
       error ->
         error
     end
+  end
+
+  # Every turn this runner answers for: the running and the paused one, those
+  # another process on this boot holds, and the queued. A stop cancels each
+  # (`cancel_work/3`); a viewer offers Stop while any is (`public_state/1`).
+  defp open_turns(state) do
+    Enum.flat_map([state.live, state.paused], fn
+      nil -> []
+      entry -> [entry.turn_id]
+    end) ++ Map.keys(state.held) ++ Enum.map(state.queue, & &1.turn_id)
   end
 
   defp local_holder(%{live: %{turn_id: id, task: task}}, id), do: task.pid
@@ -2342,8 +2346,11 @@ defmodule Aqua.Runner do
   defp public_state(state) do
     current = state.live || state.paused
 
+    # A turn another process on this boot holds runs, and its loop
+    # announces its end: running, paused and queued together are
+    # `open_turns/1`, what Stop ends.
     %{
-      running: state.live != nil,
+      running: state.live != nil or state.held != %{},
       paused: state.paused != nil,
       paused_reason: state.paused && state.paused.reason,
       athanor_id: state.athanor_id,

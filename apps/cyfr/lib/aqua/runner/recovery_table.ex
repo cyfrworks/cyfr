@@ -167,7 +167,12 @@ defmodule Aqua.Runner.RecoveryTable do
     case Tape.bump_recovery(ctx, turn) do
       {:ok, taken} ->
         _ =
-          Tape.append_aborted(ctx, taken, "the server restarted while the assistant was working")
+          Tape.append_aborted(
+            ctx,
+            taken,
+            "the server restarted while the assistant was working",
+            %{"restarted" => true}
+          )
 
         {:adopt, taken}
 

@@ -643,6 +643,17 @@ defmodule Aqua.Providers.CardTest do
                read(ctx, turn, %{"card" => key})
     end
 
+    # Every program's model reads the bounds of a card's choices before it
+    # writes, in the argument's description: some drop a schema's bounds.
+    test "card.put's choices say the bounds a card holds them to" do
+      choices =
+        Card.definition().input_schema["properties"]["cards"]["items"]["properties"]["choices"]
+
+      assert choices["description"] =~
+               "at most #{Prima.Card.choices_max()}, each at most #{Prima.Card.label_max()} " <>
+                 "characters"
+    end
+
     test "a page stops short of 200,000 rendered bytes, its cursor goes on from there, and one big card is a page",
          %{ctx: ctx, room: room} do
       # A value nested deep: some 1,800 bytes written plain, over a million
@@ -1168,6 +1179,428 @@ defmodule Aqua.Providers.CardTest do
       {:ok, pending} = Arca.Outbox.pending(actor(ctx), "crew_delivery", "card_send")
       assert [_one] = Enum.filter(pending, &(&1.source_id == workspace.id))
     end
+  end
+
+  describe "another thread's cards, from a daily thread's turn" do
+    test "a daily turn reads a workspace thread's open cards, one card whole, and an archived " <>
+           "one's, and its read threads hold the thread read",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+
+      [%{key: menu}, %{key: asks}] =
+        cards!(ctx, work, [
+          %{"title" => "Menu"},
+          %{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}
+        ])
+
+      [_] = cards!(ctx, daily, [%{"title" => "The day's own"}])
+      turn = running!(ctx, daily)
+      work_id = work.id
+
+      assert {:ok, %{cards: listed, canvas: canvas, read_threads: [^work_id]}} =
+               read(ctx, turn, %{"thread" => work.id})
+
+      assert Enum.map(listed, &{&1.key, &1.title}) == [{asks, "Which?"}, {menu, "Menu"}]
+      assert is_binary(canvas)
+      assert read_threads(ctx, turn) == [work.id]
+
+      assert {:ok, %{card: %{key: ^asks, choices: ["A", "B"]}, read_threads: [^work_id]}} =
+               read(ctx, turn, %{"thread" => work.id, "card" => asks})
+
+      # The turn's own thread named reads as no thread named does.
+      assert read(ctx, turn, %{"thread" => daily.id}) == read(ctx, turn)
+
+      archived = workspace!(ctx, daily)
+      [%{key: kept}] = cards!(ctx, archived, [%{"title" => "Kept"}])
+
+      # Its work is done, so it may be archived.
+      Arca.Schemas.Thread
+      |> Arca.Repo.get!(archived.id)
+      |> Ecto.Changeset.change(workspace_state: "done", workspace_outcome: "done")
+      |> Arca.Repo.update!()
+
+      assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor(ctx), archived.id)
+
+      assert {:ok, %{cards: [%{key: ^kept}]}} = read(ctx, turn, %{"thread" => archived.id})
+      assert read_threads(ctx, turn) == Enum.sort([work.id, archived.id])
+      assert keys(ctx, work.id) == [menu, asks]
+    end
+
+    test "an empty workspace thread's page still records the thread read",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      turn = running!(ctx, daily)
+      work_id = work.id
+
+      assert {:ok, %{cards: [], next: nil, read_threads: [^work_id]}} =
+               read(ctx, turn, %{"thread" => work.id})
+
+      assert read_threads(ctx, turn) == [work.id]
+    end
+
+    test "a named list's second page, asked with its thread and the cursor, reads that thread " <>
+           "under the same checks and joins it; the cursor alone reads the turn's own thread",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      titles = for n <- 1..53, do: "Work #{n}"
+
+      for chunk <- Enum.chunk_every(titles, 20),
+          do: cards!(ctx, work, Enum.map(chunk, &%{"title" => &1}))
+
+      [_] = cards!(ctx, daily, [%{"title" => "The day's own"}])
+      first = running!(ctx, daily)
+      named = %{"thread" => work.id}
+
+      assert {:ok, %{cards: page, next: next}} = read(ctx, first, named)
+      assert length(page) == 50 and is_binary(next)
+
+      # Another turn reading on from that cursor, the thread repeated.
+      today = today!(ctx)
+      second = running!(ctx, today)
+      work_id = work.id
+
+      assert {:ok, %{cards: rest, next: nil, read_threads: [^work_id]}} =
+               read(ctx, second, Map.put(named, "cursor", next))
+
+      assert Enum.map(page ++ rest, & &1.title) == titles
+      assert read_threads(ctx, second) == [work.id]
+
+      # The same checks on the second page: a workspace thread's turn may
+      # not name it, cursor or none.
+      elsewhere = running!(ctx, workspace!(ctx, daily))
+
+      assert {:error, {:invalid_argument, _}} =
+               read(ctx, elsewhere, Map.put(named, "cursor", next))
+
+      # The cursor alone reads the turn's own thread, not the workspace
+      # thread's cards.
+      assert {:ok, %{cards: own}} = read(ctx, first, %{"cursor" => next})
+      assert Enum.map(own, & &1.title) == ["The day's own"]
+      assert read_threads(ctx, first) == [work.id]
+      assert read_threads(ctx, elsewhere) == []
+
+      # A cursor continues only the list it came from: a closed list's
+      # next passed alone, its closed left out, is refused.
+      done = workspace!(ctx, daily)
+
+      for chunk <- Enum.chunk_every(1..51, 20),
+          do: cards!(ctx, done, Enum.map(chunk, &%{"title" => "Done #{&1}", "mark" => "done"}))
+
+      assert {:ok, %{next: closed_next}} =
+               read(ctx, first, %{"thread" => done.id, "closed" => true})
+
+      assert is_binary(closed_next)
+      assert {:error, {:invalid_argument, _}} = read(ctx, first, %{"cursor" => closed_next})
+    end
+
+    test "a page's call naming a thread that is no string is refused at the gate, before " <>
+           "any provider code runs; a string reaches the provider, which refuses the page",
+         %{ctx: ctx} do
+      auth = reading_cards()
+      chain = Sanctum.Context.enter_guest(ctx)
+
+      lineage =
+        Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth, called_by_page: true})
+
+      call = fn thread ->
+        Sanctum.Gate.call_in_chain("card", chain, %{"action" => "read", "thread" => thread}, auth,
+          lineage: lineage
+        )
+      end
+
+      assert {:error, %Prima.Refusal{stage: :admission, reason: {:invalid_argument, _}}} =
+               call.(17)
+
+      assert {:error, refused} = call.("thread_somewhere")
+      refute match?(%Prima.Refusal{stage: :admission}, refused)
+      assert inspect(refused) =~ "cards_not_a_turn"
+    end
+
+    test "a workspace thread's turn naming another thread is refused, and naming itself reads " <>
+           "as today",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      other = workspace!(ctx, daily)
+      [%{key: key}] = cards!(ctx, other, [%{"title" => "Not yours to read"}])
+      [%{key: own}] = cards!(ctx, work, [%{"title" => "Yours"}])
+      turn = running!(ctx, work)
+
+      for id <- [other.id, daily.id] do
+        assert {:error, {:invalid_argument, said}} = read(ctx, turn, %{"thread" => id})
+        assert said =~ "only from a daily thread, and only a workspace thread"
+
+        assert {:error, {:invalid_argument, _}} =
+                 read(ctx, turn, %{"thread" => id, "card" => key})
+      end
+
+      assert {:ok, %{cards: [%{key: ^own}]}} = read(ctx, turn, %{"thread" => work.id})
+      assert read(ctx, turn, %{"thread" => work.id}) == read(ctx, turn)
+      assert read_threads(ctx, turn) == []
+    end
+
+    test "a daily turn naming a daily thread, a crew thread, another athanor's thread or a " <>
+           "missing one is not found, and joins nothing",
+         %{ctx: ctx, room: yesterday} do
+      today = today!(ctx)
+      [_] = cards!(ctx, yesterday, [%{"title" => "Yesterday's"}])
+      work = workspace!(ctx, yesterday)
+      {:ok, crew} = Threads.crew_thread(actor(ctx), work.id, "planner")
+      elsewhere = %{ctx | athanor_id: "ath_elsewhere"}
+      {:ok, their_day} = Arca.Test.Days.thread(actor(elsewhere))
+      theirs = workspace!(elsewhere, their_day)
+      turn = running!(ctx, today)
+
+      for id <- [yesterday.id, crew.id, their_day.id, theirs.id, "thread_nothing"] do
+        assert {:error, {:not_found, "thread", ^id}} = read(ctx, turn, %{"thread" => id})
+
+        assert {:error, {:not_found, "thread", ^id}} =
+                 read(ctx, turn, %{"thread" => id, "closed" => true})
+      end
+
+      assert read_threads(ctx, turn) == []
+    end
+
+    test "a crew member's turn, a page's call and a reagent's call naming a thread are refused " <>
+           "as without one",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      [_] = cards!(ctx, work, [%{"title" => "Not theirs"}])
+      named = %{"thread" => work.id}
+      {:ok, crew} = Threads.crew_thread(actor(ctx), daily.id, "planner")
+      member = running!(ctx, crew, "planner")
+
+      assert {:error, :cards_not_a_turn} = read(ctx, member, named)
+
+      soul = running!(ctx, daily)
+
+      for marks <- [
+            %{"called_by_page" => true},
+            %{"parent_execution_id" => "exec_a_reagents_own"}
+          ] do
+        assert {:error, :cards_not_a_turn} =
+                 in_turn(ctx, soul, Map.merge(%{"action" => "read"}, Map.merge(named, marks)))
+      end
+
+      assert read_threads(ctx, member) == []
+      assert read_threads(ctx, soul) == []
+    end
+
+    test "a thread deleted after the read's snapshot, before its join, is neither joined nor " <>
+           "answered",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      [_] = cards!(ctx, work, [%{"title" => "Soon gone"}])
+      turn = running!(ctx, daily)
+      work_id = work.id
+
+      on_snapshot!(fn -> {:ok, _} = Tape.delete_thread(ctx, work.id) end)
+
+      assert {:error, {:not_found, "thread", ^work_id}} = read(ctx, turn, %{"thread" => work.id})
+      assert_received :after_snapshot
+      assert read_threads(ctx, turn) == []
+      assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
+    end
+
+    test "another thread the cards name, deleted after the read's snapshot, withholds the " <>
+           "answer with a word to read again",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      [%{id: card_id}] = cards!(ctx, work, [%{"title" => "Named elsewhere"}])
+      elsewhere = workspace!(ctx, daily)
+      on_card!(ctx, elsewhere, card_id)
+      turn = running!(ctx, daily)
+      elsewhere_id = elsewhere.id
+
+      assert {:ok, %{read_threads: named}} = read(ctx, turn, %{"thread" => work.id})
+      assert Enum.sort(named) == Enum.sort([work.id, elsewhere.id])
+
+      reader = running!(ctx, today!(ctx))
+      on_snapshot!(fn -> {:ok, _} = Tape.delete_thread(ctx, elsewhere.id) end)
+
+      assert {:error, {:conflict, said}} = read(ctx, reader, %{"thread" => work.id})
+      assert_received :after_snapshot
+      assert said =~ "Read them again"
+      refute elsewhere_id in read_threads(ctx, reader)
+    end
+
+    test "a thread deleted after the read joined it stops the turn, and the read's result is " <>
+           "never written",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      [_] = cards!(ctx, work, [%{"title" => "A secret plan"}])
+      turn = running!(ctx, daily)
+      step = read_step!(ctx, turn, work.id)
+
+      assert {:ok, %{cards: [_]}} = read(ctx, turn, %{"thread" => work.id})
+      assert {:ok, %{cancelled: [_ | _]}} = Tape.delete_thread(ctx, work.id)
+      assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
+
+      assert {:error, _} =
+               Tape.close_step(ctx, turn, step, "ok", %{
+                 result: %{content: "A secret plan", payload: %{}}
+               })
+
+      refute Enum.any?(rows(ctx, daily.id), &(&1.content == "A secret plan"))
+    end
+
+    test "a holder whose fence moved after its turn was read joins nothing and is refused as " <>
+           "superseded; a turn that ended meanwhile is refused too",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      [_] = cards!(ctx, work, [%{"title" => "Fenced"}])
+      turn = running!(ctx, daily)
+
+      on_snapshot!(fn ->
+        {1, _} =
+          from(t in Arca.Schemas.Turn, where: t.id == ^turn.id)
+          |> Arca.Repo.update_all(set: [fence: turn.fence + 1])
+      end)
+
+      assert {:error, {:conflict, "The turn's owner changed. Retry the operation."}} =
+               read(ctx, turn, %{"thread" => work.id})
+
+      assert_received :after_snapshot
+      assert read_threads(ctx, turn) == []
+
+      ended = running!(ctx, today!(ctx))
+      on_snapshot!(fn -> stop!(ctx, ended) end)
+
+      assert {:error, {:conflict, "The turn changed while this request was running. " <> _}} =
+               read(ctx, ended, %{"thread" => work.id})
+
+      assert read_threads(ctx, ended) == []
+    end
+  end
+
+  # A chain authority granting `card.read` alone, as a turn's root holds
+  # one.
+  defp reading_cards do
+    node = "r:local.card-reader"
+
+    graph = %{
+      "canonical" => "jcs-1",
+      "nodes" => %{
+        node => %{
+          "limits" => %{
+            "timeout" => "1m",
+            "max_memory_bytes" => 67_108_864,
+            "max_request_size" => 1_048_576,
+            "max_response_size" => 5_242_880,
+            "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
+            "max_concurrent_tasks" => 10
+          },
+          "edges" => %{"@ingress" => %{"tools" => ["card.read"]}}
+        }
+      }
+    }
+
+    {:ok, blob} = Prima.Authority.Blob.parse(graph)
+
+    {:ok, auth} =
+      Prima.Authority.root(
+        %{
+          profile_id: "prof-card-reader",
+          consent_id: "consent-card-reader",
+          source_ref: node,
+          kind: :owner,
+          invoke_mode: :open_inert,
+          activation: %{node => "sha256:card-reader"}
+        },
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
+
+    auth
+  end
+
+  # The turn's read threads as its row records them.
+  defp read_threads(ctx, turn) do
+    {:ok, %{read_threads: read}} = Tape.turn(ctx, turn.id)
+    Enum.sort(Threads.threads_of(read))
+  end
+
+  # The person's post in `thread` on the card `card_id` of another
+  # thread, its turn ended: a row that names the card from elsewhere.
+  defp on_card!(ctx, thread, card_id) do
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor(ctx), thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "see it", card_id: card_id},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    stop!(ctx, turn)
+  end
+
+  # `fun`, run once in this process right after a list read's snapshot,
+  # before the read is joined: at its read of the person's layout, the
+  # first query outside a transaction after the cards' rows were read.
+  defp on_snapshot!(fun) do
+    id = {__MODULE__, make_ref()}
+    Process.put(:after_snapshot, {:armed, fun})
+    :ok = :telemetry.attach(id, [:arca, :repo, :query], &__MODULE__.after_snapshot/4, self())
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def after_snapshot(_event, _measurements, %{source: source}, me) when self() == me do
+    case {Process.get(:after_snapshot), source} do
+      {{:armed, fun}, "messages"} ->
+        if Arca.Repo.in_transaction?(), do: Process.put(:after_snapshot, {:read, fun})
+
+      {{:read, fun}, "fenced_documents"} ->
+        unless Arca.Repo.in_transaction?() do
+          Process.put(:after_snapshot, :done)
+          fun.()
+          send(me, :after_snapshot)
+        end
+
+      _other ->
+        :ok
+    end
+  end
+
+  def after_snapshot(_event, _measurements, _metadata, _me), do: :ok
+
+  # A dispatched read step of `turn`'s, as the loop leaves one before the
+  # read's result closes it.
+  defp read_step!(ctx, turn, thread_id) do
+    {:ok, model_step} = Tape.record_model_intent(ctx, turn, %{})
+    arguments = %{"action" => "read", "thread" => thread_id}
+
+    {:ok, %{asks: [%{step: step}]}} =
+      Tape.commit_events(
+        ctx,
+        %{thread: turn.thread_id, agent: turn.agent, turn: %{id: turn.id, fence: turn.fence}},
+        %{
+          events: [
+            {:ask,
+             %{
+               kind: "tool",
+               tool: "card",
+               action: "read",
+               idempotency_key: "call:#{turn.id}:#{model_step.id}:r1",
+               call: %{
+                 kind: "tool_call",
+                 content: "card",
+                 payload: %{
+                   "tool_call_id" => "r1",
+                   "name" => "card",
+                   "tool" => "card",
+                   "action" => "read",
+                   "arguments" => arguments,
+                   "kind" => "read",
+                   "step_id" => model_step.id
+                 }
+               }
+             }}
+          ],
+          position: {:step, model_step.id}
+        }
+      )
+
+    {:ok, step} = Tape.mark_dispatched(ctx, turn, step)
+    step
   end
 
   # Versions of a canvas of `publisher`, each installed in the athanor: a

@@ -73,8 +73,22 @@ export function bearerSignal(payload) {
     : null
 }
 
-// What a keydown asks of the windows, heard on the shell's page alone (a
-// frame's keys stay in the frame): with Ctrl+Alt held, ArrowLeft and
+// A frame's `key` verb, which its bridge honoured as the person's (Ctrl+Alt
+// with an arrow pressed inside the frame): a DOM event from the frame's
+// element, bubbling to the layer, whose detail is `{direction}`, `previous`
+// or `next`. The `Canvas` hook takes it as the chord of that arrow
+// (`frameChord/1`), so it does what the same keys do on the shell's page.
+export const FRAME_KEY_EVENT = "cyfr:frame-key"
+
+// The chord a frame's key stands for: `previous` the left arrow's and
+// `next` the right's; null for anything else.
+export function frameChord(detail) {
+  const side = {previous: "left", next: "right"}[detail && detail.direction]
+  return side ? {act: "tile", side} : null
+}
+
+// What a keydown asks of the windows, heard on the shell's page (a
+// frame's own keys stay in the frame; its arrows come as `FRAME_KEY_EVENT`): with Ctrl+Alt held, ArrowLeft and
 // ArrowRight tile the active window at that side (`{act: "tile", side}`),
 // ArrowUp makes it full (`{act: "full"}`), ArrowDown makes it a window
 // (`{act: "window"}`), M minimises it and W closes it (`{act:

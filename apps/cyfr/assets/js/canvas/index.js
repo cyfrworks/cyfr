@@ -59,7 +59,9 @@ const COVERING = ["window"]
  * previous or the next thread as
  * `switch_canvas` (`previous` or `next`). A horizontal swipe on the shelf
  * moves too, leftward `next` and rightward `previous`. A frame's keys and pointer stay in the frame's
- * document and never reach it.
+ * document and never reach it: the arrows of the chord pressed in a frame
+ * come from its bridge as `cyfr:frame-key`, the frame's `key` verb, and
+ * act as the same keys pressed here do (`./windows.js`).
  *
  * While the socket is down the connection is marked, and every frame's
  * bridge is told the socket is down so no frame acts until it is back.
@@ -133,6 +135,7 @@ const Canvas = {
   destroyed() {
     this._wear(null)
     if (this._frameWatch) this._frameWatch.disconnect()
+    if (this._sizeWatch) this._sizeWatch.disconnect()
     this._windowsDestroy()
     globalThis.window?.removeEventListener("resize", this._onResize)
     globalThis.window?.removeEventListener("keydown", this._onKeydown)
@@ -145,7 +148,9 @@ const Canvas = {
   // changes the frames' container, not the hook's element, so the hook
   // watches the container and tells the canvases again, at most once a
   // frame: a canvas opened after the hook hears its posture and what
-  // covers it, and every canvas hears it again when a window settles.
+  // covers it, and every canvas hears it again when a window settles. The
+  // container's own size changes with no window resize when Aqua's panel
+  // is docked or resized beside it, so the hook watches its size too.
   _watchFrames() {
     const Observer = globalThis.MutationObserver
     const frames = this._layer.querySelector?.(`#${this._layer.id}-frames`)
@@ -157,6 +162,10 @@ const Canvas = {
       attributes: true,
       attributeFilter: ["style", "class", "data-canvas-shown", "data-canvas-place"]
     })
+    const Sized = globalThis.ResizeObserver
+    if (typeof Sized !== "function") return
+    this._sizeWatch = new Sized(() => this._relayout())
+    this._sizeWatch.observe(frames)
   },
 
   _relayout() {

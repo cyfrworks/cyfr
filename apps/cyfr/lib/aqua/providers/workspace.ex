@@ -24,6 +24,8 @@ defmodule Aqua.Providers.Workspace do
       new thread, and for a further ask the one its Aqua named, if it named
       one; nil when that read fails, since the thread is open whatever it
       answers. The calling turn goes on, as `crew.ask`'s does. A thread asked again is new work there, whatever its state, and keeps its title and its tags.
+      A new thread the person's own message asked for moves their screen
+      to it at the call, as `ui.thread.show` does; a further ask moves nothing.
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
       what did not in its summary), with the files of the thread's posts
@@ -39,8 +41,8 @@ defmodule Aqua.Providers.Workspace do
       tincture whose manifest carries the canvas block, named without a
       version, whose grant the person is asked for when the thread is
       shown; the title held to the open's rule (`Aqua.Crew.parse_title/2`),
-      a title left out or null left as it is and a blank one refused; the
-      tags held to their rule, left out or null left as they are and an
+      a title left out left as it is and a blank one refused; the
+      tags held to their rule, left out left as they are and an
       empty list clearing them. A
       thread whose row names no canvas draws the person's default for
       workspace threads. It answers the thread, its title, its tags and
@@ -117,8 +119,7 @@ defmodule Aqua.Providers.Workspace do
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "open: a new workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma",
-              false
+              "open: a new workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma"
             ),
             Arg.new("ask", :string,
               required: true,
@@ -192,13 +193,11 @@ defmodule Aqua.Providers.Workspace do
             ),
             Arg.new("title", :string,
               description:
-                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters; left out or null, the title stays",
-              max: Aqua.Crew.title_max(),
-              nullable: true
+                "canvas: the thread's new title, plain text on one line of at most #{Aqua.Crew.title_max()} characters; left out, the title stays",
+              max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out or null, the tags stay, and an empty list clears them",
-              true
+              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and an empty list clears them"
             )
           ],
           kind: :write,
@@ -219,13 +218,10 @@ defmodule Aqua.Providers.Workspace do
 
   # A workspace thread's tags, as an action takes them, bounded by their
   # rule alone (`Aqua.Crew.parse_tags/2`), which measures them as kept.
-  defp tags_arg(description, nullable) do
+  defp tags_arg(description) do
     alias Prima.Arg
 
-    Arg.new("tags", {:array, Arg.new(nil, :string)},
-      description: description,
-      nullable: nullable
-    )
+    Arg.new("tags", {:array, Arg.new(nil, :string)}, description: description)
   end
 
   @impl true
@@ -290,6 +286,8 @@ defmodule Aqua.Providers.Workspace do
 
       case Tape.open_workspace(ctx, attrs) do
         {:ok, %{workspace: workspace}} ->
+          :ok = show(ctx, from, args, target)
+
           {:ok,
            %{
              workspace: workspace.id,
@@ -309,6 +307,27 @@ defmodule Aqua.Providers.Workspace do
       {:error, reason} -> {:error, refusal(reason)}
     end
   end
+
+  # A new thread moves the person's screen to it, announced on the daily
+  # thread's topic as `ui.thread.show`'s move is, under the rule the loop
+  # keeps for that move (`Aqua.Loop`'s `may_announce`): the soul's own
+  # turn under its person, opened by the person's own message. A
+  # schedule's or a nudge's turn, a page's call, a reagent's call and the
+  # person's own session move nothing, nor does a further ask, which
+  # opens no thread.
+  defp show(ctx, %{turn: %{} = turn, daily: daily}, args, %{id: workspace_id}) do
+    with {:ok, _own} <- Arca.TurnStorage.own_turn(Context.actor(ctx), ctx.user_id, args),
+         :message <- Aqua.Loop.Turn.again(turn) do
+      Tape.announce(ctx, daily.id, :intents, %{
+        intents: [%{kind: "thread_show", thread: workspace_id}],
+        user_id: ctx.user_id
+      })
+    else
+      _unmoved -> :ok
+    end
+  end
+
+  defp show(_ctx, _from, _args, _target), do: :ok
 
   # The canvas that draws the thread an open committed.
   defp drawn(ctx, workspace_id) do
@@ -611,7 +630,7 @@ defmodule Aqua.Providers.Workspace do
     end
   end
 
-  defp named_title(%{"title" => title}) when not is_nil(title) do
+  defp named_title(%{"title" => title}) do
     case Aqua.Crew.parse_title(title, "workspace.canvas") do
       {:ok, nil} ->
         {:error, {:invalid_argument, "workspace.canvas takes a 'title' that is not blank"}}

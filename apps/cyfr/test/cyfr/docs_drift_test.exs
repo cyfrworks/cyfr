@@ -2090,10 +2090,17 @@ defmodule Cyfr.DocsDriftTest do
       "| `cyfr.#{name}(#{args})` | the stream connection, `GET #{Prima.TinctureWire.socket_path()}` |"
 
     # Every frame's verbs; a canvas's own are the guide's canvas section's.
+    # `key` is no call: the SDK sends it itself on the person's key press,
+    # and its row names the press.
     verbs =
-      for verb <- Prima.TinctureWire.verbs() -- Prima.TinctureWire.canvas_verbs(),
-          do:
-            "| `cyfr.#{verb}(#{Map.get(@sdk_verb_args, verb, "")})` | the shell's port, `#{verb}` |"
+      for verb <- Prima.TinctureWire.verbs() -- Prima.TinctureWire.canvas_verbs() do
+        call =
+          if verb == :key,
+            do: "Ctrl+Alt with the left or the right arrow, pressed in the frame",
+            else: "`cyfr.#{verb}(#{Map.get(@sdk_verb_args, verb, "")})`"
+
+        "| #{call} | the shell's port, `#{verb}` |"
+      end
 
     ["| Call | Carried by |", "|---|---|" | requests ++ [stream] ++ verbs]
   end
@@ -2238,11 +2245,12 @@ defmodule Cyfr.DocsDriftTest do
       |> Enum.sort()
 
     # `failed` is the SDK's own report of a page that fails before it is
-    # ready, never a call; `on` hears what the shell sends a canvas.
+    # ready and `key` its own forward of the person's key press, neither a
+    # call; `on` hears what the shell sends a canvas.
     wire =
       Enum.map(Prima.TinctureWire.kinds(), &elem(Map.fetch!(@sdk_requests, &1), 0)) ++
         [elem(@sdk_stream, 0)] ++
-        Enum.map(Prima.TinctureWire.verbs() -- [:failed], &Atom.to_string/1) ++ ["on"]
+        Enum.map(Prima.TinctureWire.verbs() -- [:failed, :key], &Atom.to_string/1) ++ ["on"]
 
     assert methods == Enum.sort(wire),
            "the SDK's calls #{inspect(methods)} are not the wire's #{inspect(Enum.sort(wire))}"

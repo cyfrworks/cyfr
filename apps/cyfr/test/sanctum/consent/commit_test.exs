@@ -124,15 +124,17 @@ defmodule Sanctum.Consent.CommitTest do
     })
   end
 
-  defp tincture_row!(ctx, name, tincture) do
+  defp tincture_row!(ctx, name, tincture, version \\ "1.0.0") do
     manifest = %{
       "name" => name,
-      "version" => "1.0.0",
+      "version" => version,
       "publisher" => "local",
       "tincture" => tincture
     }
 
-    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
+    digest =
+      "sha256:" <> Base.encode16(:crypto.hash(:sha256, "#{name}@#{version}"), case: :lower)
+
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -140,7 +142,7 @@ defmodule Sanctum.Consent.CommitTest do
       Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
-        version: "1.0.0",
+        version: version,
         kind: "t",
         description: name,
         tags: "[]",
@@ -1159,6 +1161,41 @@ defmodule Sanctum.Consent.CommitTest do
       {:ok, %{profile_id: plain_owner}} = walk!(ctx, plain)
       assert {:ok, %{plan_token: token}} = Commit.stage_publish(ctx, %{profile_id: plain_owner})
       assert is_binary(token)
+    end
+
+    test "a canvas is offered no credential slot, and a binding for it is refused at the commit",
+         %{ctx: ctx} do
+      ref = canvas!(ctx, "commit-canvas-vault")
+      entry = entry!(ctx)
+      binding = %{"need" => "@ingress", "entry_id" => entry.id}
+      {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+
+      assert plan.needs == []
+
+      # The profile flow, as a caller sends it: the commit the sheet would
+      # send, with a disclosed entry bound to the ingress slot.
+      {:ok, preview} = Commit.preview(ctx, %{ref: ref})
+
+      assert {:error, refusal} =
+               Profile.handle(ctx, %{
+                 "action" => "commit",
+                 "decisions" => %{"ref" => ref, "bindings" => [binding]},
+                 "plan_token" => plan.plan_token,
+                 "proof" => preview.proof,
+                 "commit_digest" => preview.commit_digest,
+                 "expected_consent_revision" => plan.expected_consent_revision
+               })
+
+      assert refusal =~ "unknown_need"
+
+      assert {:error, {:unknown_need, "@ingress"}} =
+               Commit.preview(ctx, %{
+                 ref: ref,
+                 bindings: [%{need: "@ingress", entry_id: entry.id}]
+               })
+
+      # Nothing was committed.
+      assert {:ok, []} = Arca.ConsentStorage.profile_entries(Sanctum.Context.actor(ctx), ref)
     end
 
     test "a public profile is never staged for a tincture whose declaration today's rules refuse",
@@ -2559,6 +2596,81 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert id == key.id
       assert Prima.Manifest.Needs.attach_to_map(edge.vault.attach) == @attach
+    end
+
+    test "a canvas reached as a dependency is offered no slot: an entry selected for it is refused at the commit, and a reagent dependency keeps its slot",
+         %{ctx: ctx} do
+      canvas = canvas!(ctx, "commit-dep-canvas")
+      plain = "r:local.commit-dep-plain"
+      publish!(ctx, "commit-dep-plain")
+
+      publish!(ctx, "commit-on-canvas", "1.0.0", %{
+        "caps" => @caps,
+        "dependencies" => %{"static" => [%{"ref" => canvas}, %{"ref" => plain}]}
+      })
+
+      ref = "r:local.commit-on-canvas"
+      entry = entry!(ctx)
+      {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+      {:ok, preview} = Commit.preview(ctx, %{ref: ref})
+
+      # A disclosed entry selected for the canvas with the need left out:
+      # refused, as the canvas's own slot is, in the preview and in the
+      # commit as a caller sends it.
+      assert {:error, {:unknown_need, "@ingress"}} =
+               Commit.preview(ctx, %{ref: ref, selections: [%{dep: canvas, entry_id: entry.id}]})
+
+      assert {:error, refusal} =
+               Profile.handle(ctx, %{
+                 "action" => "commit",
+                 "decisions" => %{
+                   "ref" => ref,
+                   "selections" => [%{"dep" => canvas, "entry_id" => entry.id}]
+                 },
+                 "plan_token" => plan.plan_token,
+                 "proof" => preview.proof,
+                 "commit_digest" => preview.commit_digest,
+                 "expected_consent_revision" => plan.expected_consent_revision
+               })
+
+      assert refusal =~ "unknown_need"
+
+      assert {:ok, []} = Arca.ConsentStorage.profile_entries(Sanctum.Context.actor(ctx), ref)
+
+      # A reagent that declares no needs keeps its one slot on its edge.
+      {:ok, %{profile_id: profile_id}} =
+        walk!(ctx, ref, %{selections: [%{dep: plain, entry_id: entry.id}]})
+
+      {:ok, blob} = Prima.Authority.Blob.parse(head!(ctx, profile_id).resolved_policy)
+      {:ok, edge} = Prima.Authority.Blob.lookup_edge(blob, ref, plain, "")
+      assert edge.vault.entry_id == entry.id
+    end
+
+    test "a canvas reached as a dependency lends nothing, whatever a profile of it bound before",
+         %{ctx: ctx} do
+      # Bound while its version was an app's, which keeps the one slot;
+      # its next version is a canvas, which the closure resolves.
+      lender = tincture_row!(ctx, "commit-lent-canvas", %{"entry" => "index.html"})
+      entry = entry!(ctx)
+      {:ok, _} = walk!(ctx, lender, %{bindings: [%{need: "@ingress", entry_id: entry.id}]})
+
+      tincture_row!(
+        ctx,
+        "commit-lent-canvas",
+        %{"entry" => "index.html", "canvas" => %{"data" => ["mcp_servers.changes"]}},
+        "1.0.1"
+      )
+
+      publish!(ctx, "commit-borrows", "1.0.0", %{
+        "caps" => @caps,
+        "dependencies" => %{"static" => [%{"ref" => lender}]}
+      })
+
+      assert {:error, {:unknown_need, "@ingress"}} =
+               Commit.preview(ctx, %{
+                 ref: "r:local.commit-borrows",
+                 selections: [%{dep: lender, label: "default"}]
+               })
     end
 
     test "a grant re-issues the head's entry selection with the lifetime its row holds", %{

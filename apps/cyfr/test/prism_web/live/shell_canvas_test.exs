@@ -821,6 +821,24 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Frames.visible_canvas(frames(view)) == "daily"
       assert render(view) =~ ~s(id="shell-picker")
       assert rows() == []
+
+      assert has_element?(
+               view,
+               ~s(#shell-picker [data-test="picker-missing-canvas"]),
+               "no-canvas is not installed, so no canvas shows here."
+             )
+    end
+
+    test "a canvas of another publisher that is not installed is named with its publisher in the picker",
+         %{conn: conn, user: user, athanor: athanor} do
+      layout!(user, athanor, "t:alice.no-canvas")
+      view = shell!(conn)
+
+      assert has_element?(
+               view,
+               ~s(#shell-picker [data-test="picker-missing-canvas"]),
+               "no-canvas by alice is not installed, so no canvas shows here."
+             )
     end
 
     test "a canvas nobody installed is not shown: the picker is drawn and its apps still open",
@@ -1107,6 +1125,82 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.count(rows(), &(&1.purpose == "validation")) == 1
       assert %{working: "1.0.0", failed: nil} = versions(ctx, "markets")
       assert %{state: :live, reference: %{version: "1.0.0"}} = canvas(view)
+    end
+
+    test "while a version is tried its place says so; one that does not start is said not to, beside the version shown",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets", "1.0.0")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      canvas!(ctx, "markets", "1.1.0")
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      assert %{reference: %{version: "1.1.0"}} = trial = validation(view)
+      assert has_element?(view, ~s([data-canvas-trial="1.1.0"]), "Trying markets 1.1.0…")
+
+      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
+
+      assert %{state: :live, reference: %{version: "1.0.0"}} = canvas(view)
+      refute has_element?(view, "[data-canvas-trial]")
+      assert render(view) =~ "markets 1.1.0 did not start; showing markets 1.0.0"
+    end
+
+    test "a trial that does not start, with the working version refused for its grant, says the trial did not start and what is asked, never that the working version shows",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets", "1.0.0")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      canvas!(ctx, "markets", "1.1.0")
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      assert %{reference: %{version: "1.1.0"}} = trial = validation(view)
+
+      # The grant is taken back while the trial runs: the working version
+      # is refused for it as it opens.
+      owner_head!(ctx, :needs_consent)
+      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
+
+      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
+               canvas(view)
+
+      assert render(view) =~ ~s(data-kind="grant")
+      html = render(view)
+
+      assert html =~
+               "markets 1.1.0 did not start. markets 1.0.0 asks for what you have not granted it yet."
+
+      refute html =~ "did not start; showing"
+    end
+
+    test "a trial that does not start with no working version falls back: its words name the trial alone, and the line says what shows",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      shipped = seeded!(ctx)
+      canvas!(ctx, "markets", "1.1.0")
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      assert %{reference: %{version: "1.1.0"}} = trial = validation(view)
+
+      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
+
+      assert %{reason: :not_validated} = fallback(view)
+      assert %{reference: %{name: "canvas", version: ^shipped}, state: :live} = canvas(view)
+
+      html = render(view)
+      assert html =~ "markets 1.1.0 did not start."
+      refute html =~ "did not start; showing"
+      refute html =~ "canvas 1.1.0"
+
+      assert notice_text(view) =~ "new version could not be used. Showing the standard one."
+    end
+
+    test "a press the bridge dropped as too soon is said, for the person to press again",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      layout!(user, athanor, "t:local.markets")
+      view = shell!(conn)
+      main = canvas(view)
+
+      render_hook(view, "frame_too_soon", %{"frame" => main.id})
+      assert render(view) =~ "Tap again in a moment"
     end
 
     test "a newer version whose trial records nothing is not trialled again when it stays the newest",
@@ -2253,6 +2347,66 @@ defmodule PrismWeb.ShellCanvasTest do
       refute another == prompt
     end
 
+    test "dismissed, the refusal says the canvas is not shown, and See what it asks opens its sheet again",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      owner_head!(ctx, :needs_consent)
+      layout!(user, athanor, "t:local.markets")
+
+      view = shell!(conn)
+      assert %{state: :refused, refusal: :ungranted} = canvas(view)
+      dismiss!(view)
+
+      assert assigns(view).grant_prompts == %{}
+
+      assert render(view) =~
+               "This canvas asks for what you have not granted it yet, so it is not shown."
+
+      view |> element("button", "See what it asks") |> render_click()
+
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
+               Map.to_list(assigns(view).grant_prompts)
+
+      assert render(view) =~ ~s(data-kind="grant")
+    end
+
+    test "See what it asks offers the grant of the version whose refusal shows, never a newer one decided again; pressed again while that sheet is open, it opens nothing new",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets", "1.0.0")
+      canvas!(ctx, "markets", "1.0.1")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      owner_head!(ctx, :needs_consent)
+      layout!(user, athanor, "t:local.markets")
+
+      view = shell!(conn)
+
+      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
+               Map.to_list(assigns(view).grant_prompts)
+
+      # Dismissed, the working version's refusal shows.
+      dismiss!(view)
+
+      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
+               refused = canvas(view)
+
+      assert assigns(view).grant_prompts == %{}
+
+      view |> element("button", "See what it asks") |> render_click()
+
+      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
+               Map.to_list(assigns(view).grant_prompts)
+
+      assert render(view) =~ ~s(data-kind="grant")
+      assert canvas(view) == refused
+      assert validation(view) == nil
+
+      render_hook(view, "grant_again", %{"frame" => refused.id})
+
+      assert [{^prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
+               Map.to_list(assigns(view).grant_prompts)
+    end
+
     test "dismissing a validation's grant prompt when the working version's grant also waits shows the refusal, with no second prompt; a switch back decides it again",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets", "1.0.0")
@@ -3224,7 +3378,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(
                view,
                "#system-layer-desktop-notice",
-               "Your canvas stopped. Showing the standard one."
+               "Your canvas did not start. Showing the standard one."
              )
 
       assert has_element?(
@@ -3464,11 +3618,17 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(shipped.id).state == "active"
       assert Map.has_key?(assigns(view).renewals, shipped.id)
 
+      assert notice_text(view) =~ "Your canvas stopped. Showing the standard one."
+
       render_hook(view, "frame_gone", %{"frame" => shipped.id})
 
       assert assigns(view).fallbacks == kept
       assert app_frame(view, "app-dash") == dash
       assert has_element?(view, "#system-layer-desktop-notice")
+
+      # Its line no longer says the standard canvas shows.
+      assert notice_text(view) =~ "Your canvas stopped. The standard one cannot be opened."
+      refute notice_text(view) =~ "Showing"
       assert row(shipped.id).state == "revoked"
       refute Map.has_key?(assigns(view).renewals, shipped.id)
       assert {:error, _} = verify(bearer)
@@ -3487,6 +3647,30 @@ defmodule PrismWeb.ShellCanvasTest do
       assert assigns(view).fallbacks == %{}
       assert %{reference: %{name: "markets"}, state: :live} = canvas(view)
       refute has_element?(view, "#system-layer-desktop-notice")
+    end
+
+    test "the shipped canvas's renewal refused for good leaves its fallback's line saying the standard one cannot be opened",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      seeded!(ctx)
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      render_hook(view, "frame_gone", %{"frame" => canvas(view).id})
+      shipped = canvas(view)
+      assert shipped.reference.name == "canvas"
+      handshake!(view, shipped.id)
+      canvas_verb!(view, shipped.id, :ready)
+      assert notice_text(view) =~ "Your canvas stopped. Showing the standard one."
+
+      %{deadline: deadline} = canvas(view)
+      {timer, token} = Map.fetch!(assigns(view).renewals, shipped.id)
+      {:ok, _} = Arca.FrameCredentials.revoke(Sanctum.Context.actor(ctx), row(shipped.id).id)
+      Process.cancel_timer(timer)
+      send(view.pid, {:frame_renewal, shipped.id, deadline, token})
+      _ = render(view)
+
+      assert %{state: :refused, reference: %{name: "canvas"}} = canvas(view)
+      assert notice_text(view) =~ "Your canvas stopped. The standard one cannot be opened."
+      refute notice_text(view) =~ "Showing"
     end
 
     test "a hidden canvas's frame dying is torn down with no call, and showing it again opens it anew",

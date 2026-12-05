@@ -140,5 +140,5 @@ It reads crates.io for the crates `Cargo.lock` names.
 ```
 src/lib.rs        sha256:86d93dba57175c3459e9b4fef49907a06416c1496fdb1c05b86e6eb200f20ace
 Cargo.lock        sha256:6898c0ab1738a649a167614c9a1e533f7f25846285cb4cee4d6150a70a37bc98
-chat_fixture.wasm sha256:bf6714ad755d43eb3bd93172e9451771c5925ef9726d8e0cc0a663f7374438fa
+chat_fixture.wasm sha256:34027d9ac00d71a11d438184c40b65264978af031ca8318987bb9d42bc36fc10
 ```

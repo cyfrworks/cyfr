@@ -18,6 +18,7 @@ import {
 import {
   CREDENTIAL_CLOSED_EVENT,
   FRAME_BEARER_EVENT,
+  FRAME_KEY_EVENT,
   FRAME_STATE_EVENT,
   SHELL_STATES,
   TO_CANVAS_EVENT,
@@ -38,7 +39,7 @@ const TOLD = TOLD_VERBS
 
 // The person's verbs an app's frame sends, held to the person's input as a
 // canvas's are; an app's other verbs reach the view while it acts.
-const FROM_APP_PERSON = Object.freeze(["request"])
+const FROM_APP_PERSON = Object.freeze(["request", "key"])
 
 /**
  * IframeBridge hook — the shell's end of a tincture frame's MessagePort.
@@ -76,15 +77,18 @@ const FROM_APP_PERSON = Object.freeze(["request"])
  *
  * From a canvas only `ready`, `failed`, `card` and the person's verbs
  * (`open`, `press`, `grant`, `prefs`, `ask`, `settings`, `request`,
- * `show`) reach the view, and from a validation frame only `ready` and
+ * `show`, `key`) reach the view, and from a validation frame only `ready` and
  * `failed`. A canvas's `ready` and `failed` are forwarded whatever its
  * shown state, needing no input. A live canvas's `card` is forwarded while
  * the frame is shown and acting, needing no input: it carries no input's
  * ordinal and spends nothing, so the person's next verb is judged as if it
  * had not been sent. One the bridge drops is answered `cancelled` at once,
  * never `too_soon`. From an app every verb but `card` reaches the view
- * while it acts, its `request` held to the person's input as a canvas's
- * person's verb is.
+ * while it acts, its `request` and `key` held to the person's input as a
+ * canvas's person's verb is. A `key` the bridge honours, from any frame,
+ * goes to no view: it is the chord of its arrow on this page, handed to the
+ * `Canvas` hook as `cyfr:frame-key` from the frame's element, so it does
+ * what the same keys pressed on the shell's page do.
  *
  * A person's verb is forwarded once per input of the person's, never from
  * a script on its own. The bridge sees no input made inside a frame, and in
@@ -100,7 +104,9 @@ const FROM_APP_PERSON = Object.freeze(["request"])
  * document holds activation, the frame is its active element and shown,
  * live and not inert, and the last spend is past the activation's
  * lifespan; one sent within that lifespan is dropped at once, never held,
- * and the verb forwarded carries the ordinal of the input it came with
+ * and told to the view as `frame_too_soon` once for each spend, for the
+ * shell to say "Tap again in a moment" whichever frame it came from; the
+ * verb forwarded carries the ordinal of the input it came with
  * (`input`), by which the view honours one verb per input too. A person's
  * verb dropped is counted, and an open, a press of a control, a write of
  * the preferences or a request is answered `cancelled` over the port (as
@@ -179,6 +185,8 @@ const IframeBridge = {
     // the page: activation the page holds as the bridge mounts was given by
     // no input in this frame, so it starts spent.
     this._spentAt = activated() ? now() : -Infinity
+    // The spend a too-soon drop was last told to the view for: once each.
+    this._toldSoon = null
     // The highest call number the frame has numbered a press, a write or a
     // request with: a frame numbers its calls upward, so one not above it
     // was used already, pending or answered.
@@ -366,13 +374,32 @@ const IframeBridge = {
     if (now() - this._spentAt < this.lifespan) {
       this._drop()
       this._cancelled(message, "too_soon")
+      this._tooSoon()
       return
     }
 
     // One input, one verb: forwarding spends the activation that carried it.
     this._input += 1
     this._spentAt = now()
+
+    // The thread keys are the shell page's own chord, taken on this page.
+    if (message.verb === "key") {
+      this.el.dispatchEvent(
+        new CustomEvent(FRAME_KEY_EVENT, {bubbles: true, detail: {direction: message.args.direction}})
+      )
+      return
+    }
+
     this.pushEvent("frame_verb", {frame: this._frameId, message, input: this._input})
+  },
+
+  // A person's press dropped as too soon is told to the view, which says
+  // so once for the person to press again: once for each spend, so no
+  // run of verbs from the frame tells it twice.
+  _tooSoon() {
+    if (this._toldSoon === this._spentAt) return
+    this._toldSoon = this._spentAt
+    this.pushEvent("frame_too_soon", {frame: this._frameId})
   },
 
   // Whether a verb this frame posted reaches the view, which it can only

@@ -322,6 +322,10 @@ defmodule Aqua do
           {:ok, [Aqua.Steps.step()]} | {:error, term()}
   defdelegate steps(ctx, thread_id, opts \\ []), to: Aqua.Steps
 
+  @doc "Whether work remains under a workspace thread, which its Stop ends (`Aqua.Tape.at_work?/2`)."
+  @spec at_work?(Context.t(), String.t()) :: boolean() | {:error, term()}
+  defdelegate at_work?(ctx, thread_id), to: Aqua.Tape
+
   @doc "An empty stream of a running turn's answers (`Aqua.Loop.Stream.new/0`)."
   @spec stream_new() :: Aqua.Loop.Stream.t()
   defdelegate stream_new(), to: Aqua.Loop.Stream, as: :new
