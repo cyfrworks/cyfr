@@ -150,15 +150,17 @@ defmodule Compendium.AquaTemplate do
 
   # Whether a held copy differs from what ships, for its provenance and
   # for a reset alike, so a reset reverts exactly what reads edited: Aqua's
-  # own file by its prompt (a copy that does not parse differs), every
-  # other unit by its bytes. The seed is read as the install.
+  # own file by its prompt as a turn receives it (`Aqua.Prompt.compose/2`:
+  # trailing space dropped, leading indentation kept; a copy that does not
+  # parse differs), every other unit by its bytes. The seed is read as the
+  # install.
   defp edited?(ctx, unit) do
     actor = Sanctum.Context.actor(ctx)
 
     if unit == AquaPath.soul_file() do
       with {:ok, held} <- Arca.get(actor, unit),
            {:ok, shipped} <- seed_soul(Sanctum.system_context(ctx.instance)) do
-        {:ok, prompt(held) != {:ok, String.trim(shipped.prompt || "")}}
+        {:ok, prompt(held) != {:ok, String.trim_trailing(shipped.prompt || "")}}
       end
     else
       Arca.Overlay.edited?(actor, unit)
@@ -167,7 +169,7 @@ defmodule Compendium.AquaTemplate do
 
   defp prompt(binary) do
     with {:ok, %{prompt: prompt}} <- AquaAgent.parse(AquaPath.soul_name(), binary),
-         do: {:ok, String.trim(prompt || "")}
+         do: {:ok, String.trim_trailing(prompt || "")}
   end
 
   @doc """

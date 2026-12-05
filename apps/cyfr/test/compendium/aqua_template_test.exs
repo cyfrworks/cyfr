@@ -203,6 +203,19 @@ defmodule Compendium.AquaTemplateTest do
 
     assert {:ok, [%{path: "aqua/aqua.md", state: :bundled_modified} | _]} =
              AquaTemplate.status(ctx)
+
+    # Indenting the prompt's first line changes what a turn receives (its
+    # Markdown), so it reads edited, and a reset puts the shipped words back.
+    indented = %{set | prompt: "    " <> soul.prompt}
+    :ok = Arca.put(actor, AquaPath.soul_file(), AquaAgent.serialize(indented))
+
+    assert {:ok, [%{path: "aqua/aqua.md", state: :bundled_modified} | _]} =
+             AquaTemplate.status(ctx)
+
+    assert {:ok, %{reverted: reverted}} = AquaTemplate.reset(ctx)
+    assert "aqua/aqua.md" in reverted
+    assert {:ok, %{prompt: prompt}} = AquaAgent.get(ctx, "aqua")
+    assert prompt == soul.prompt
   end
 
   test "reset restores edited copies, pulls what ships, and KEEPS athanor-made agents", %{
