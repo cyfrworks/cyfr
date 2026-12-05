@@ -353,7 +353,7 @@
 /* The shell's own chips stand on the shelf's left end, centred in it and
  * above it; they stay the shell's markup (PrismWeb.ShellLive). So does the
  * fallback's line after them (PrismWeb.SystemLayer), and while it stands
- * the chips' room widens to hold it, so the dots and the open apps stand to
+ * the chips' room widens to hold it, so the open apps stand to
  * its right rather than under it. The line starts after the Devices chip
  * (4.75rem) and ends before the right end's room. */
 #shell:has(#canvas-shelf) #shell-devices,
@@ -386,7 +386,7 @@
 :root[data-chrome-title-align="center"] .canvas-app-name { flex: 1 1 0; max-width: none; text-align: center; }
 :root[data-chrome-title-align="center"] .canvas-app-title { display: none; }
 
-/* The glyphs' shape: the controls and the dots. */
+/* The glyphs' shape: the controls. */
 :root[data-chrome-glyphs="round"] .canvas-ghost { border-radius: 9999px; }
 :root[data-chrome-glyphs="square"] .canvas-ghost,
 :root[data-chrome-glyphs="pixel"] .canvas-ghost,
