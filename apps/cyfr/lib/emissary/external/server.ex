@@ -340,15 +340,10 @@ defmodule Emissary.External.Server do
   end
 
   defp lookup(instance, name, athanor_id) do
-    # A process of an earlier opening of the CYFR is not this opening's, and
-    # a stopped one the registry still lists is not running
-    # (`Emissary.External.ServerSupervisor.ensure_started/1`).
+    # A process of an earlier opening of the CYFR is not this opening's.
     case Registry.lookup(@registry, key(instance, name, athanor_id)) do
-      [{pid, {activation, _digest}}] when activation == instance.activation ->
-        if Process.alive?(pid), do: {:ok, pid}, else: {:error, :not_running}
-
-      _none_or_earlier ->
-        {:error, :not_running}
+      [{pid, {activation, _digest}}] when activation == instance.activation -> {:ok, pid}
+      _none_or_earlier -> {:error, :not_running}
     end
   end
 

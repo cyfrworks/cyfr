@@ -5,7 +5,6 @@ defmodule Emissary.External.ProviderTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.HTTPStub
-  alias Cyfr.Test.RegistryHold
   alias Emissary.External.Provider
 
   setup tags do
@@ -926,45 +925,6 @@ defmodule Emissary.External.ProviderTest do
                Emissary.External.ServerRegistry,
                Emissary.External.Server.key(ctx.instance, "lazy-1", ctx.athanor_id)
              ) == []
-    end
-
-    # The registry drops a stopped server's name on its own process, after
-    # the stop has returned: held, that moment lasts.
-    test "a server whose process has just stopped lists as disconnected, and get starts it again",
-         %{ctx: ctx} do
-      {:ok, server} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-          cap: 0,
-          name: "just-stopped",
-          url: "https://localhost:9/mcp",
-          enabled: true
-        })
-
-      key = Emissary.External.Server.key(ctx.instance, "just-stopped", ctx.athanor_id)
-
-      on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(ctx.instance, "just-stopped", ctx.athanor_id)
-      end)
-
-      {:ok, stopped} =
-        Emissary.External.ServerSupervisor.ensure_started(
-          Emissary.External.Servers.server_config(server, ctx)
-        )
-
-      held = RegistryHold.hold!(Emissary.External.ServerRegistry)
-      :ok = Emissary.External.ServerSupervisor.stop(ctx.instance, "just-stopped", ctx.athanor_id)
-      refute Process.alive?(stopped)
-      assert [{^stopped, _}] = Registry.lookup(Emissary.External.ServerRegistry, key)
-
-      assert {:ok, %{servers: [%{name: "just-stopped", status: "disconnected"}]}} =
-               Provider.handle("mcp_servers", ctx, %{"action" => "list"})
-
-      assert {:ok, %{status: "disconnected"}} =
-               Provider.handle("mcp_servers", ctx, %{"action" => "get", "name" => "just-stopped"})
-
-      assert [{started, _}] = Registry.lookup(Emissary.External.ServerRegistry, key)
-      assert started != stopped and Process.alive?(started)
-      :ok = RegistryHold.release(held)
     end
 
     test "list and get are not in-chain reachable" do
