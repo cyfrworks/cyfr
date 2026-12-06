@@ -27,11 +27,16 @@
 #
 # What reaches it is a package a stdio server's backend command names, or
 # a tincture's own package.json, and running that package's code is
-# arbitrary execution by design, under a pooled uid of its own: a build's
-# `npm ci` runs the package's install scripts. A denial of service, or an
-# archive that writes outside the directory it is extracted into, sits
-# below what that caller already commands, since the write is made as the
-# same pooled uid the package's own scripts run as.
+# arbitrary execution by design: a build's `npm ci` runs the package's
+# install scripts and `npx` runs the package itself, under the uid Locus
+# gives that build or backend (a pooled one, or the person's kept one),
+# inside its own memory bound and the machine's. An archive that exhausts
+# memory, or writes outside the directory it is extracted into, does
+# nothing that package's own code could not: the write is made as the uid
+# that code runs as, and the memory is charged to the spawn that code runs
+# in, which its own bound or the machine's ends as it would for any
+# allocation of that code's, another spawn's end under the machine's
+# bound included.
 #
 # One lives in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
