@@ -1210,8 +1210,9 @@ defmodule Emissary.Web.MCPControllerTest do
   describe "session.whoami with no credential" do
     @describetag auth: :none
 
-    # The refusal a client words as "no key" for every tool, so the command
-    # line says one sentence for it, whoami included.
+    # whoami serves an authenticated caller alone: the gate refuses the
+    # rest with the code a client words as "no key" for every tool, so the
+    # command line says one sentence for it, whoami included.
     test "answers auth_required at 401", %{conn: conn} do
       conn =
         conn

@@ -32,14 +32,14 @@ defmodule Emissary.MCP.RouterTenancyTest do
     )
   end
 
-  defp tool_call_msg(tool_name, action) do
+  defp tool_call_msg(tool_name, action, args \\ %{}) do
     %Prima.MCP.Message{
       type: :request,
       method: "tools/call",
       id: "test-#{System.unique_integer([:positive])}",
       params: %{
         "name" => tool_name,
-        "arguments" => %{"action" => action}
+        "arguments" => Map.put(args, "action", action)
       }
     }
   end
@@ -66,7 +66,13 @@ defmodule Emissary.MCP.RouterTenancyTest do
     test "session and system.status stay reachable" do
       ctx = make_context(false)
 
-      refute refused?(Router.dispatch(ctx, tool_call_msg("session", "whoami")))
+      refute refused?(
+               Router.dispatch(
+                 ctx,
+                 tool_call_msg("session", "read_resource", %{"uri" => "sanctum://identity"})
+               )
+             )
+
       refute refused?(Router.dispatch(ctx, tool_call_msg("system", "status")))
     end
 

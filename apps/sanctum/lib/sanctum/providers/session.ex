@@ -57,9 +57,8 @@ defmodule Sanctum.Providers.Session do
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
     alias Prima.{Arg, Operation}
-    # Anonymous-allowed: `whoami` and the device-flow login actions need
-    # to work before a credential exists, and `logout` only ever
-    # destroys the caller's own session.
+    # Anonymous-allowed: `logout` only ever destroys the caller's own
+    # session, and `read_resource` tells a caller only its own context.
     Operation.tool(
       [
         Operation.new("session", "logout", "Logout session", [],
@@ -69,7 +68,6 @@ defmodule Sanctum.Providers.Session do
           planes: [:external]
         ),
         Operation.new("session", "whoami", "Whoami session", [],
-          auth: :anonymous,
           kind: :read,
           planes: [:external]
         ),
@@ -162,12 +160,6 @@ defmodule Sanctum.Providers.Session do
       title: "Session Management"
     )
   end
-
-  # An anonymous whoami is the authentication refusal every gated tool
-  # answers (`auth_required`), so a client words "no credential" once, for
-  # every call, at the one place it reads that code.
-  def handle(%Context{authenticated: false}, %{"action" => "whoami"}),
-    do: {:error, :unauthenticated}
 
   def handle(%Context{} = ctx, %{"action" => "whoami"}) do
     # Local identity only. Registry identity (push tokens, personal namespace,

@@ -187,11 +187,6 @@ defmodule Sanctum.ProviderTest do
                whoami.("weekly")
     end
 
-    test "whoami refuses an unauthenticated caller as a gated tool does" do
-      ctx = %Context{instance: instance(), authenticated: false, permissions: MapSet.new()}
-      assert {:error, :unauthenticated} = Provider.handle("session", ctx, %{"action" => "whoami"})
-    end
-
     test "whoami surfaces :email and :provider from the Context" do
       ctx =
         Context.build(
