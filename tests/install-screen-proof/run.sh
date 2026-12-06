@@ -518,7 +518,7 @@ box_install() {
   check "it asks where you will open CYFR once (asked ${PANE_ANSWERED[4]})" sh -c '[ "$1" = 1 ] && grep -qx "Where will you open CYFR?" "$2"' sh "${PANE_ANSWERED[4]}" "$GUEST_DIR/transcript-init.txt"
   check "it shows the screen's commands" transcript_has init '^  systemctl enable cyfr-screen$'
   check "it downloads no CYFR app: this release's is installed already" sh -c '! grep -q "^Downloading" "$1"' sh "$GUEST_DIR/transcript-init.txt"
-  check "the interrupt says cyfr up goes on from there" transcript_has init '^Interrupted\. CYFR is set up in its folder and has not started: cyfr up goes on from here\.$'
+  check "the interrupt says CYFR's setup in its folder is not finished and cyfr up finishes it" transcript_has init "^Interrupted\\. CYFR's setup in /home/proof/cyfr is not finished: run 'cyfr up' to finish it\\.\$"
   check "nothing started: no container runs" guest_root '[ -z "$(docker ps -q)" ]'
   check "nothing took the terminal: tty1's getty runs and the screen does not" guest_ssh 'systemctl is-active --quiet getty@tty1 && ! systemctl is-active --quiet cyfr-screen'
   check "no package is left behind, in the account's home or anywhere under /tmp, where root stages ($GUEST_DIR/left-packages.txt)" packages_left_none
