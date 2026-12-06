@@ -444,6 +444,45 @@ func TestLocked_SaysWhereALostKeyIsRemoved(t *testing.T) {
 var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
 <details><summary>Terms of Service</summary><p class="terms">` + accounttest.Terms + `</p></details>`
 
+// termsBlip refuses the first request for the terms' text, as a moment's
+// loss of the network would, and passes every other.
+type termsBlip struct {
+	base   http.RoundTripper
+	failed atomic.Bool
+}
+
+func (f *termsBlip) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/v1/legal/terms") && f.failed.CompareAndSwap(false, true) {
+		return nil, errors.New("a blip")
+	}
+	return f.base.RoundTrip(r)
+}
+
+// A read of the terms' text that failed keeps nothing: the next page
+// reads it again, and shows it once the account service answers.
+func TestSetup_ATermsReadThatFailedIsReadAgain(t *testing.T) {
+	home := newFakeHome(t)
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
+	blip := &termsBlip{}
+	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+		client := *c.Client
+		blip.base = client.Transport
+		if blip.base == nil {
+			blip.base = http.DefaultTransport
+		}
+		client.Transport = blip
+		c.Client = &client
+	})
+	b.page()
+	if !blip.failed.Load() {
+		t.Fatal("the first page read no terms")
+	}
+	b.page()
+	if shown := body(b.post("/passphrase", nil)); !strings.Contains(shown, termsShown) {
+		t.Fatalf("the account service answers the terms now, and the page shows none:\n%s", shown)
+	}
+}
+
 // Where the account service names terms, setting up without accepting
 // them makes nothing and shows them; accepted, the acceptance precedes the
 // name's claim, and newer terms the registry asks for meanwhile are asked

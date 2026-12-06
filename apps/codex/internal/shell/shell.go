@@ -244,7 +244,7 @@ type Shell struct {
 	unfinished *account.Attempt
 	// terms is the policy a new account accepts, once the directory named
 	// one; configured is whether the directory's configuration was read;
-	// text is the terms read at a policy's URL, empty where it served none.
+	// text is the terms last read at a policy's URL.
 	terms      *account.Policy
 	configured bool
 	text       *termsText
@@ -267,8 +267,7 @@ type shownState struct {
 	text       *termsText
 }
 
-// termsText is the text of the terms policy's URL served, empty where it
-// served none.
+// termsText is the text of the terms policy's URL served.
 type termsText struct {
 	policy account.Policy
 	terms  account.Terms
@@ -1204,9 +1203,10 @@ func (s *Shell) directoryConfig(ctx context.Context) (account.Config, error) {
 }
 
 // readTerms reads the directory's configuration once, and the text of
-// the terms it names once for each policy, so a page that makes an
-// account shows the terms it accepts before it is submitted. It holds the
-// shell only to keep what it read, in the generation it began reading in.
+// the terms it names until a read of it succeeds for that policy, so a
+// page that makes an account shows the terms it accepts before it is
+// submitted. It holds the shell only to keep what it read, in the
+// generation it began reading in.
 func (s *Shell) readTerms(parent context.Context) {
 	shown := s.shown.Load()
 	if shown.configured && (shown.terms == nil || shown.text != nil && shown.text.policy == *shown.terms) {
@@ -1224,8 +1224,9 @@ func (s *Shell) readTerms(parent context.Context) {
 	}
 	var text *termsText
 	if policy != nil {
-		t, _ := account.ReadTerms(ctx, s.cfg.Client, *policy)
-		text = &termsText{policy: *policy, terms: t}
+		if t, err := account.ReadTerms(ctx, s.cfg.Client, *policy); err == nil {
+			text = &termsText{policy: *policy, terms: t}
+		}
 	}
 	_, give, ok := s.take(ctx)
 	if !ok {
@@ -1485,9 +1486,10 @@ func (s *Shell) submit(ctx context.Context) {
 		m.attempt.Accepted = ""
 		// The account page that asks for them shows their text: a page
 		// read reads it for the setup's pages alone (readTerms).
-		if c, err := s.config(ctx); err == nil && c.Policy != nil && s.current() {
-			t, _ := account.ReadTerms(ctx, s.cfg.Client, *c.Policy)
-			s.text = &termsText{policy: *c.Policy, terms: t}
+		if c, err := s.config(ctx); err == nil && c.Policy != nil {
+			if t, err := account.ReadTerms(ctx, s.cfg.Client, *c.Policy); err == nil && s.current() {
+				s.text = &termsText{policy: *c.Policy, terms: t}
+			}
 		}
 		s.say("The account service's terms changed: accept them to finish.")
 		return
