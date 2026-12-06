@@ -254,6 +254,11 @@ defmodule Sanctum.Providers.Webhook do
       {:error, :already_exists} ->
         {:error, {:conflict, "Webhook already exists: #{name}"}}
 
+      {:error, :name_revoked} ->
+        {:error,
+         {:conflict,
+          "The name #{name} belonged to a webhook that was revoked, and a revoked webhook's name is not used again: choose another name"}}
+
       {:error, reason}
       when reason in [
              :delivery_param_in_template,

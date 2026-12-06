@@ -173,6 +173,33 @@ defmodule Arca.WebhookStorage do
   def get_by_name(%Prima.Actor{}, _name), do: {:error, :no_athanor}
 
   @doc """
+  Whether a new webhook may take `name` in the actor's athanor: `:ok`,
+  `{:error, :already_exists}` while a webhook of that name stands, or
+  `{:error, :name_revoked}` when one was revoked, since the `(athanor_id,
+  name)` index keeps a revoked webhook's name for good.
+  """
+  @spec name_free(Prima.Actor.t(), String.t()) ::
+          :ok
+          | {:error,
+             :already_exists | :name_revoked | :no_athanor | :database_error | :instance_closed}
+  def name_free(%Prima.Actor{athanor_id: athanor_id} = actor, name)
+      when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.name_free", fn ->
+      query =
+        from(w in Webhook, where: w.name == ^name, select: w.enabled, limit: 1)
+        |> where_athanor(athanor_id)
+
+      case Arca.Repo.one(query) do
+        nil -> :ok
+        true -> {:error, :already_exists}
+        false -> {:error, :name_revoked}
+      end
+    end)
+  end
+
+  def name_free(%Prima.Actor{}, _name), do: {:error, :no_athanor}
+
+  @doc """
   List an athanor's enabled webhooks, ordered by inserted_at, a suspended
   one among them with its flag.
 
