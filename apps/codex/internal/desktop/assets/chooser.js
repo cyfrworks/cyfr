@@ -4,21 +4,21 @@ const main=f.has("road")?{road:f.get("road"),box:f.get("box")==="1",told:(f.get(
 if(main.box)$("here").hidden=true;
 history.replaceState(main,"",location.pathname);
 const notices={unanswered:"The CYFR at {CYFR} did not answer.",unforgotten:"The app locked, and could not clear the sign-in it kept on this computer. To clear it, forget this CYFR on this computer from its menu on the left.",unleft:"The CYFR you left did not let go in time, so the app started again and opened nothing. Choose a CYFR on the left to open it.",unrouted:"The app could not open its way to the CYFR at {CYFR}, so it loaded nothing from it. Connect again."};
-let asked=null,picks=0,started=false,epoch=0,run=0,found=false,busy=false;
+let asked=null,started=false,epoch=0,run=0,found=false,busy=false;
 const steps={files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
 function say(t){$("notice").textContent=t||""}
-function folder(a){if(a.folder){$("folder").textContent=a.folder;picks=a.picks||0;found=!!a.found;offer()}}
+function folder(a){if(a.folder){$("folder").textContent=a.folder;found=!!a.found;offer()}}
 function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
 function checked(a){const d=a.docker||{},fix=d.commands||[];$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
 $("commands").textContent=fix.map(c=>"sudo "+c).join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("check").hidden=!!d.ready;$("start").hidden=!d.ready}
 function check(){$("docker").textContent="Checking whether Docker answers\u2026";$("run").hidden=$("commands").hidden=$("install").hidden=$("check").hidden=$("start").hidden=true;post("/bootstrap/docker",{}).then(checked)}
-function progress(p){run=p.run||0;const running=!p.done&&!p.error;busy=running;if(p.done&&p.folder===$("folder").textContent)found=true;$("choose").hidden=true;$("setup").hidden=false;$("progress").hidden=false;
+function progress(p){run=p.run||0;const running=!p.done&&!p.error;busy=running;if(p.done)found=true;$("choose").hidden=true;$("setup").hidden=false;$("progress").hidden=false;
 $("progress").textContent=["Setting up CYFR in "+p.folder].concat(p.steps.map(i=>steps[i]||i)).join("\n")+(running?"\u2026":"");
-$("change").hidden=$("back").hidden=running||!!p.done;$("check").hidden=$("start").hidden=true;$("retry").hidden=!p.error;offer();
+$("back").hidden=running||!!p.done;$("check").hidden=$("start").hidden=true;$("retry").hidden=!p.error;offer();
 if(p.error||p.done)say(p.error?p.error+".":"CYFR is set up in "+p.folder+" and started.");
 if(running)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error));else if(p.done&&started){started=false;opening()}}
-function begin(){started=true;say("");post("/bootstrap/start",{picks,run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error)})}
-function opening(){$("go").hidden=true;say("Opening CYFR\u2026");post("/bootstrap/open",{picks,run}).then(a=>{if(a.next){if(!passkey)location.replace(a.next);return}say(a.error||"CYFR did not open.");$("go").hidden=false})}
+function begin(){started=true;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error)})}
+function opening(){$("go").hidden=true;say("Opening CYFR\u2026");post("/bootstrap/open",{run}).then(a=>{if(a.next){if(!passkey)location.replace(a.next);return}say(a.error||"CYFR did not open.");$("go").hidden=false})}
 function ask(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({epoch},b))})}
 function answer(r){return r.ok?r.json():{error:"This page is not the app's own. Quit the app and open it again."}}
 function stopped(){return{error:"The app's connection stopped. Quit it and open it again."}}
@@ -65,7 +65,6 @@ $("start").addEventListener("click",begin);
 $("retry").addEventListener("click",begin);
 $("go").addEventListener("click",opening);
 $("back").addEventListener("click",()=>{$("setup").hidden=true;$("choose").hidden=false});
-$("change").addEventListener("click",()=>{post("/bootstrap/folder",{picks}).then(a=>a.error?say(a.error):folder(a));location.assign("/bootstrap/pick?epoch="+epoch+"&pick="+picks)});
 $("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootstrap/approve",{cyfr:asked.cyfr,directory:asked.confirm}).then(connected)});
 $("decline").addEventListener("click",()=>{const at=asked;show({});if(at)post("/bootstrap/cancel",{cyfr:at.cyfr});say("Nothing was sent to that account service.")});
 $("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
@@ -97,14 +96,14 @@ function field(o){return o.replace("-","")}
 function fields(){const k=chosen()||{};for(const o of new Set(ways.kinds.flatMap(k=>k.options||[])))$("for"+field(o)).hidden=!(k.options||[]).includes(o);unshown()}
 function unshown(){asking++;shownNo=0;$("shown").hidden=$("make").hidden=$("keep").hidden=true;$("show").hidden=false}
 function preview(){const k=chosen();if(!k||lost)return;const way={kind:k.kind};for(const o of k.options||[])way[o.replace("-","_")]=$(field(o)).value.trim();previewOf(way)}
-function previewOf(way){const mine=++asking;say("Working out the change\u2026");post("/bootstrap/preview",{picks,way}).then(a=>{if(mine!==asking)return;const w=a.ways||{};if(w.private)now(w);say(a.error||w.error);if(!w.preview)return;
+function previewOf(way){const mine=++asking;say("Working out the change\u2026");post("/bootstrap/preview",{way}).then(a=>{if(mine!==asking)return;const w=a.ways||{};if(w.private)now(w);say(a.error||w.error);if(!w.preview)return;
 shownNo=a.shown||0;$("shown").textContent=w.preview.join("\n");$("shown").hidden=false;$("make").hidden=$("keep").hidden=!shownNo;$("show").hidden=!!shownNo})}
 // A change setup's work answered with no reading of how CYFR is reached
 // now is one whose outcome the app does not know: its sentence says what to
 // do, and only Back is offered. One cyfr refused before asking anything
 // offers the change shown again.
 function make(){$("make").hidden=$("keep").hidden=$("leave").hidden=true;say("Making the change\u2026");
-post("/bootstrap/change",{picks,shown:shownNo}).then(a=>{const w=a.ways||{};reached(a);$("leave").hidden=false;$("shown").textContent=(w.said||[]).join("\n");$("shown").hidden=!w.said;
+post("/bootstrap/change",{shown:shownNo}).then(a=>{const w=a.ways||{};reached(a);$("leave").hidden=false;$("shown").textContent=(w.said||[]).join("\n");$("shown").hidden=!w.said;
 if(a.ways&&!w.kinds){lost=$("taking").disabled=true;$("show").hidden=$("linkswitch").hidden=true}else if(!w.kinds)unshown();say(a.error||w.error)})}
 $("wayin").addEventListener("click",reach);
 $("way").addEventListener("submit",e=>{e.preventDefault();preview()});

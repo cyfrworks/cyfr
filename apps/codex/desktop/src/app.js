@@ -22,14 +22,12 @@
 // returns only to the content session that hopped.
 
 import {spawn} from "node:child_process"
-import os from "node:os"
-import path from "node:path"
 
 import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, session, shell} from "electron"
 
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
 import {LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, accountPartition, documentHeaders, grants, homePartition, linkRoute, printed, readHop,
-  relyingParty, screenProject, setupProject, unlistedSwitch} from "./policy.js"
+  relyingParty, screenProject, unlistedSwitch} from "./policy.js"
 import {ABORTED, DEPARTURE_MS, atChooser, initial, kept, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
@@ -141,15 +139,6 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     process.platform)
   if (screen === null) {
     say("refused: --screen-project names no project: give its absolute path, on Linux")
-    app.exit(2)
-    return
-  }
-  // The folder cyfr setup opened the app in, which the chooser suggests
-  // in place of ~/cyfr (cmd/setup.go).
-  const setup = setupProject(app.commandLine.hasSwitch("setup-project"), app.commandLine.getSwitchValue("setup-project"),
-    process.platform)
-  if (setup === null) {
-    say("refused: --setup-project names no folder: give its absolute path")
     app.exit(2)
     return
   }
@@ -274,23 +263,11 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     }
     if (effect.reload && content) content.webContents.reload()
     if (effect.confirmation && content) openConfirmation(effect.confirmation.url)
-    if (effect.pick) pickFolder(effect.pick.id)
     if (effect.external) shell.openExternal(effect.external.url).catch(() => say("the person's browser did not open"))
     if (effect.show && frame && !frame.isDestroyed()) {
       if (frame.isMinimized()) frame.restore()
       frame.focus()
     }
-  }
-
-  // The system's folder dialog over the window, for pick `id`: whatever it
-  // gives, or a failure, is the answer, which step drops once the pick is
-  // no longer the one outstanding.
-  function pickFolder(id) {
-    const answer = (path) => on({type: "picked", id, path})
-    if (!content || !frame || frame.isDestroyed()) return setImmediate(() => answer(null))
-    dialog.showOpenDialog(frame, {title: "Set up CYFR in", defaultPath: os.homedir(), buttonLabel: "Choose",
-      properties: ["openDirectory", "createDirectory"]})
-      .then(({canceled, filePaths}) => answer(canceled ? null : filePaths?.[0] ?? null), () => answer(null))
   }
 
   // A row's menu on the rail, drawn by main: Forget, confirmed by the
@@ -1019,7 +996,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   function startCyfr() {
     const mine = screen
       ? spawn(cyfr, ["screen", "shell"], {cwd: screen, stdio: ["pipe", "pipe", "pipe"]})
-      : spawn(cyfr, setup ? ["desktop-serve", setup] : ["desktop-serve"], {stdio: ["pipe", "pipe", "pipe"], windowsHide: true})
+      : spawn(cyfr, ["desktop-serve"], {stdio: ["pipe", "pipe", "pipe"], windowsHide: true})
     child = mine
     const heard = (event) => {
       if (child === mine) on(event)

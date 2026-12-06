@@ -6,11 +6,7 @@
 // version 2, its type and exactly its type's fields: text, but for attempt,
 // the proposal's number, id, a departure's or an erase's, and offer, an
 // update's, whole ones from 1, erased's ok, true or false, erase's home
-// and account, each an
-// origin in its one spelling,
-// folder-picked's path, a
-// folder spelled from a root (absolute) or null, and its epoch and pick,
-// whole numbers from 0, the chooser's own as it asked for the pick.
+// and account, each an origin in its one spelling.
 
 export const VERSION = 2
 
@@ -33,7 +29,6 @@ const FIELDS = {
   lock: {required: []},
   leave: {required: ["id"]},
   shutdown: {required: []},
-  "folder-picked": {required: ["path", "epoch", "pick"]},
   forget: {required: ["home"]},
   erased: {required: ["id", "ok"]},
   update: {required: ["offer"]},
@@ -41,14 +36,7 @@ const FIELDS = {
 }
 
 const FROM_CYFR = ["ready", "home", "opened", "locked", "ending", "left", "erase"]
-const FROM_MAIN = ["home-ready", "lock", "leave", "shutdown", "folder-picked", "forget", "erased", "update", "update-closed"]
-
-/**
- * Whether `path` is a folder spelled from a root on any system the app
- * runs on: /, a drive's letter, colon and separator, or a share's two
- * backslashes (process.go absolute).
- */
-export const absolute = (path) => typeof path === "string" && /^(\/|\\\\|[A-Za-z]:[\\/])/.test(path)
+const FROM_MAIN = ["home-ready", "lock", "leave", "shutdown", "forget", "erased", "update", "update-closed"]
 
 export class Refused extends Error {
   constructor(reason) {
@@ -123,8 +111,6 @@ export function toCyfr(type, fields = {}) {
   const m = {version: VERSION, type}
   for (const key of required) {
     if (!Object.hasOwn(fields, key)) throw new Error(`${type} needs ${key}`)
-    if (key === "path" && fields.path !== null && !absolute(fields.path)) throw new Error(`${type} names no absolute folder`)
-    if ((key === "epoch" || key === "pick") && !(Number.isSafeInteger(fields[key]) && fields[key] >= 0)) throw new Error(`${type} needs ${key} as a whole number`)
     if (whole(key) && !(Number.isSafeInteger(fields[key]) && fields[key] > 0)) throw new Error(`${type} needs ${key} as a whole number from 1`)
     if (key === "ok" && typeof fields.ok !== "boolean") throw new Error(`${type} needs ok as true or false`)
     if (type === "forget" && key === "home" && !isOrigin(fields.home)) throw new Error(`forget needs home as an origin`)

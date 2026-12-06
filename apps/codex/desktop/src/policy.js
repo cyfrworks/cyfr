@@ -282,52 +282,26 @@ export function documentHeaders(kind, resourceType, headers, {pageGone = false} 
 
 /**
  * The switches the app takes on its command line: the box's screen's
- * project (screenProject), the folder cyfr setup opened the app in
- * (setupProject), --quit, which asks the app this account runs to end
- * (app.js), and --updated, with which the update Update CYFR started
- * opens the app again (states.js initial). The engine takes every other
+ * project (screenProject), --quit, which asks the app this account runs
+ * to end (app.js), and --updated, with which the update Update CYFR
+ * started opens the app again (states.js initial). The engine takes every other
  * switch, from opening a debugging port to trusting any certificate, so
  * the app refuses them all. A CYFR's route is no switch: main sets it on
  * that CYFR's own stores.
  */
-export const SWITCHES = ["screen-project", "setup-project", "quit", "updated"]
-
-/**
- * Whether `value` names a folder explicitly on `platform`, as the system
- * calls a path absolute with nothing after its volume to resolve: on
- * Windows a drive's letter, a colon and a separator, or a network share's
- * two backslashes, server and share (\\?\ and \\.\ among them),
- * elsewhere a "/". Each form is in tests/fixtures/setup-folders.json.
- */
-function explicitFolder(value, platform) {
-  const volume = platform === "win32"
-    ? /^(?:[A-Za-z]:(?=[\\/])|\\\\[^\\/]+[\\/][^\\/]+(?=[\\/]|$))/.exec(value)
-    : /^(?=\/)/.exec(value)
-  if (!volume) return false
-  return !value.slice(volume[0].length).split(platform === "win32" ? /[\\/]/ : "/").some((p) => p === "." || p === "..")
-}
+export const SWITCHES = ["screen-project", "quit", "updated"]
 
 /**
  * The project the app is the box's screen for, as `--screen-project`
  * names it (`present`, and its `value`): "" for no screen, null for a
  * switch that names no project explicitly, which the app refuses. Only
- * this switch makes the app a screen, and only for an absolute path with
- * nothing to resolve, on Linux, where the screen runs.
+ * this switch makes the app a screen, and only on Linux, where the screen
+ * runs, for an absolute path with nothing to resolve: a "/" first, and no
+ * . or .. after it.
  */
 export function screenProject(present, value, platform) {
   if (!present) return ""
-  return platform === "linux" && explicitFolder(value, platform) ? value : null
-}
-
-/**
- * The folder the chooser suggests for setting CYFR up on this computer,
- * as `--setup-project` names it (cyfr setup gives its working directory):
- * "" for none, so ~/cyfr, and null for a switch that names no folder
- * explicitly, which the app refuses.
- */
-export function setupProject(present, value, platform) {
-  if (!present) return ""
-  return explicitFolder(value, platform) ? value : null
+  return platform === "linux" && value.startsWith("/") && !value.split("/").some((p) => p === "." || p === "..") ? value : null
 }
 
 /**

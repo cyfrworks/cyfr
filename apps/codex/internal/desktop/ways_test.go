@@ -19,12 +19,12 @@ import (
 )
 
 // postWay is a Ways in request as the chooser's page sends it, in the
-// epoch and at the picks now, asking way where it names one, and naming
-// the preview shown where shown is not 0.
+// epoch now, asking way where it names one, and naming the preview shown
+// where shown is not 0.
 func (a *app) postWay(t *testing.T, ctx context.Context, path string, way *Way, shown ...uint64) answer {
 	t.Helper()
 	a.mu.Lock()
-	body := map[string]any{"epoch": a.epoch, "picks": a.picks}
+	body := map[string]any{"epoch": a.epoch}
 	a.mu.Unlock()
 	if way != nil {
 		body["way"] = way
@@ -179,20 +179,14 @@ func TestWaysInReachesTheEngineAsPressedAndShowsItsSentences(t *testing.T) {
 
 // Make this change makes only the change this chooser was shown, while
 // nothing it was shown under moved: none with no preview issued, none once
-// the folder picked moved, a lock came, a setup began or a newer preview
-// was asked, whether that one answered a change or a refusal.
+// a lock came, a setup began or a newer preview was asked, whether that
+// one answered a change or a refusal.
 func TestMakeThisChangeMakesOnlyTheChangeShown(t *testing.T) {
 	cases := []struct {
 		name  string
 		moved func(*app, chan WaysAnswer)
 	}{
 		{"no preview issued", nil},
-		{"the folder picked moved", func(a *app, _ chan WaysAnswer) {
-			a.FolderPicked(Message{Type: TypeFolderPicked, Path: new("/home/ada/other"), Epoch: a.epoch, Pick: a.picks})
-		}},
-		{"a pick answered for the same folder", func(a *app, _ chan WaysAnswer) {
-			a.FolderPicked(Message{Type: TypeFolderPicked, Path: nil, Epoch: a.epoch, Pick: a.picks})
-		}},
 		{"a lock", func(a *app, _ chan WaysAnswer) {
 			a.Lock("Locked.")
 			<-a.sent
@@ -309,8 +303,8 @@ func TestAPreviewAnsweredAfterANewerOneKeepsNothing(t *testing.T) {
 	}
 }
 
-// A preview still running when a setup begins, a pick is answered or a
-// lock comes keeps nothing when it ends.
+// A preview still running when a setup begins or a lock comes keeps
+// nothing when it ends.
 func TestAPreviewHeldAcrossADropKeepsNothing(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -320,12 +314,6 @@ func TestAPreviewHeldAcrossADropKeepsNothing(t *testing.T) {
 			d := driveSetup(a)
 			a.post(t, "/bootstrap/start", map[string]string{})
 			t.Cleanup(func() { d.ends <- nil })
-		}},
-		{"a pick answered", func(_ *testing.T, a *app) {
-			a.mu.Lock()
-			epoch, picks := a.epoch, a.picks
-			a.mu.Unlock()
-			a.FolderPicked(Message{Type: TypeFolderPicked, Epoch: epoch, Pick: picks})
 		}},
 		{"a lock", func(_ *testing.T, a *app) {
 			a.Lock("Locked.")
