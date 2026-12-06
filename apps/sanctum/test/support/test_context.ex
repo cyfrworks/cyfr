@@ -465,14 +465,22 @@ defmodule Sanctum.TestContext do
   names a person from here on, as `confirmed/3` answers it.
   """
   def create_key(%Context{} = ctx, attrs) do
-    ctx =
-      confirmed(ctx, :credential_issuance, %{
-        operation: "key.create",
-        arguments: attrs,
-        resource: Map.fetch!(attrs, :name)
-      })
-
+    ctx = confirmed(ctx, :credential_issuance, key_creation(attrs))
     Sanctum.ApiKey.create(ctx, attrs, generation_snapshot: snapshot!(ctx))
+  end
+
+  @doc """
+  The change minting a key with `attrs` asks to be confirmed, as
+  `Sanctum.ApiKey.creation/1` defines it; for attrs that make no key, the
+  bare change, which `Sanctum.ApiKey.create/3` refuses before it asks.
+  """
+  def key_creation(attrs) do
+    with %{name: name} when is_binary(name) <- attrs,
+         {:ok, change} <- Sanctum.ApiKey.creation(attrs) do
+      change
+    else
+      _no_key -> %{operation: "key.create", arguments: attrs, resource: attrs[:name]}
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -592,6 +600,9 @@ defmodule Sanctum.TestContext do
   name (the entry, the key, the webhook, the OAuth provider).
   """
   @spec confirmed_change(Context.t(), String.t(), map(), String.t() | nil) :: Context.t()
+  def confirmed_change(%Context{} = ctx, "key.create", arguments, _resource),
+    do: confirmed(ctx, :credential_issuance, key_creation(arguments))
+
   def confirmed_change(%Context{} = ctx, operation, arguments, resource) do
     action = Map.fetch!(@confirmed_actions, operation)
 

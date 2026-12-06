@@ -1366,19 +1366,20 @@ defmodule Prima.Refusal do
   # A webhook delivery whose signature was not verified, by its reason.
   # `header` is the header the reason concerns, as the webhook names it:
   # for a mismatch, the timestamp header when the time is signed with the
-  # body, else nil. Each sentence gives the format a sender signs in and
-  # never anything of the secret.
-  defp row({:webhook_signature, :missing_signature, header}),
+  # body, else nil; for a missing or malformed signature, the signature
+  # header and that timestamp header or nil. Each sentence gives the
+  # format a sender signs in and never anything of the secret.
+  defp row({:webhook_signature, :missing_signature, {header, timestamp}}),
     do:
       {:unauthenticated,
        "This delivery carries no #{header} header: send sha256=<hex>, the HMAC-SHA256 " <>
-         "of the body under the webhook's secret, in lowercase hex"}
+         "of #{signed_text(timestamp)} under the webhook's secret, in lowercase hex"}
 
-  defp row({:webhook_signature, :malformed_signature, header}),
+  defp row({:webhook_signature, :malformed_signature, {header, timestamp}}),
     do:
       {:unauthenticated,
-       "The #{header} header is not sha256=<hex>, the HMAC-SHA256 of the body under the " <>
-         "webhook's secret, in lowercase hex"}
+       "The #{header} header is not sha256=<hex>, the HMAC-SHA256 of " <>
+         "#{signed_text(timestamp)} under the webhook's secret, in lowercase hex"}
 
   defp row({:webhook_signature, :missing_timestamp, header}),
     do:
@@ -2113,6 +2114,13 @@ defmodule Prima.Refusal do
   defp row(reason) when is_binary(reason), do: {:internal, Prima.Sanitizer.sanitize(reason)}
 
   defp row(_reason), do: nil
+
+  # What a webhook's signature is over: the body, or, where the webhook
+  # names a timestamp header, the time and the body as `<time>.<body>`.
+  defp signed_text(nil), do: "the body"
+
+  defp signed_text(timestamp),
+    do: "<time>.<body> (the #{timestamp} header's value, a dot and the exact body)"
 
   defp env_edited,
     do:

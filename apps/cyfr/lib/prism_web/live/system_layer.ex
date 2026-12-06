@@ -183,7 +183,8 @@ defmodule PrismWeb.SystemLayer do
   (`PrismWeb.Ops.call_tool/4`'s `confirmation_id:`). The prompt names the
   record by its public ref (`Prima.Confirmation.ref/1`), reads the
   record's preview and the client that asked through `confirmation.pending`,
-  and shows them before any proof. It offers a passkey of the person's
+  and shows them before any proof, with the ref's first characters, which
+  a terminal that asked prints whole. It offers a passkey of the person's
   account where the record's `methods` offer one: this CYFR mints the
   record's `confirm` request (`confirmation.request`), and the browser
   opens the account pages with it in a new tab (`system_layer:hop`), so
@@ -3523,6 +3524,10 @@ defmodule PrismWeb.SystemLayer do
         Asked by {asker(@entry.asker)}{if @panel.own, do: " (this page)", else: ""}.
       </p>
 
+      <p class="text-xs text-gray-400" data-test="confirmation-ref">
+        Request {short_ref(@panel.ref)}
+      </p>
+
       <p
         class="text-sm"
         role="status"
@@ -3789,6 +3794,10 @@ defmodule PrismWeb.SystemLayer do
 
   defp offer_label(%{offer: :retry}), do: "Try again"
   defp offer_label(%{offer: :kept}), do: "Restore the last working one"
+
+  # A record's public ref as the terminal that asked prints it, cut to
+  # its first characters: enough to tell which waiting request is which.
+  defp short_ref(ref), do: String.slice(ref, 0, 12) <> "…"
 
   defp waiting([_one]), do: "One more prompt is waiting."
   defp waiting(queue), do: "#{length(queue)} more prompts are waiting."

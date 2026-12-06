@@ -868,13 +868,47 @@ defmodule Sanctum.ApiKeyTest do
       assert {:ok, [%{name: "proven"}]} = ApiKey.list(ctx)
     end
 
+    test "the confirmation asked shows what the key may do and the tools it may run",
+         %{ctx: ctx} do
+      assert {:error, {:confirmation_required, %{id: secret}}} =
+               ApiKey.create(ctx, %{
+                 name: "narrow",
+                 scope: ["execute", "admin"],
+                 tools: ["r:local.ship", "t:local.fetch", "r:local.ship"]
+               })
+
+      {:ok, record} =
+        Arca.PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(secret))
+
+      assert %{
+               "operation" => "key.create",
+               "resource" => "narrow",
+               "details" => %{
+                 "scope" => ["execute", "admin"],
+                 "tools" => ["r:local.ship", "t:local.fetch"]
+               }
+             } = Jason.decode!(record.preview)
+
+      # A key with no tools named runs any tool its person granted, and
+      # holds the first preset's permissions when none are named.
+      assert {:error, {:confirmation_required, %{id: secret}}} =
+               ApiKey.create(ctx, %{name: "plain"})
+
+      {:ok, record} =
+        Arca.PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(secret))
+
+      assert Jason.decode!(record.preview)["details"] == %{
+               "scope" => ["execute", "entry_read", "storage_read"]
+             }
+    end
+
     test "a confirmation proves its one key: another name asks again", %{ctx: ctx} do
       confirmed =
-        Sanctum.TestContext.confirmed(ctx, :credential_issuance, %{
-          operation: "key.create",
-          arguments: %{name: "one", scope: []},
-          resource: "one"
-        })
+        Sanctum.TestContext.confirmed(
+          ctx,
+          :credential_issuance,
+          Sanctum.TestContext.key_creation(%{name: "one", scope: []})
+        )
 
       assert {:error, {:confirmation_required, _}} =
                ApiKey.create(confirmed, %{name: "two", scope: []})
@@ -1055,11 +1089,11 @@ defmodule Sanctum.ApiKeyTest do
   # (`Sanctum.TestContext.confirmed/3`).
   defp create_key(ctx, opts, issuance \\ []) do
     confirmed =
-      Sanctum.TestContext.confirmed(ctx, :credential_issuance, %{
-        operation: "key.create",
-        arguments: opts,
-        resource: opts[:name]
-      })
+      Sanctum.TestContext.confirmed(
+        ctx,
+        :credential_issuance,
+        Sanctum.TestContext.key_creation(opts)
+      )
 
     ApiKey.create(confirmed, opts, issuance)
   end

@@ -280,6 +280,22 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignatureTest do
                )
     end
 
+    test "401 on a missing signature names <time>.<body> as what is signed", %{ctx: ctx} do
+      %{slug: slug} = create_hook!(ctx, "ts-no-sig", timestamp_header: "X-Cyfr-Timestamp")
+
+      ts = System.system_time(:second) |> Integer.to_string()
+      conn = build_request(slug, "{}", [{"x-cyfr-timestamp", ts}])
+
+      result = VerifyWebhookSignature.call(conn, [])
+
+      assert refused_401(result) ==
+               unauthenticated(
+                 "This delivery carries no x-cyfr-signature header: send sha256=<hex>, the " <>
+                   "HMAC-SHA256 of <time>.<body> (the x-cyfr-timestamp header's value, a dot " <>
+                   "and the exact body) under the webhook's secret, in lowercase hex"
+               )
+    end
+
     test "200 when valid timestamp + signed payload arrive together", %{ctx: ctx} do
       %{slug: slug, secret: secret} =
         create_hook!(ctx, "ts-valid", timestamp_header: "X-Cyfr-Timestamp")

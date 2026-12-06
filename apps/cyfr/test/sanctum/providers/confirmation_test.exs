@@ -450,11 +450,11 @@ defmodule Sanctum.Providers.ConfirmationTest do
       opts = %{name: name, scope: ["admin"]}
 
       issuing =
-        TestContext.confirmed(session_ctx, :credential_issuance, %{
-          operation: "key.create",
-          arguments: opts,
-          resource: name
-        })
+        TestContext.confirmed(
+          session_ctx,
+          :credential_issuance,
+          TestContext.key_creation(opts)
+        )
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
       {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw})

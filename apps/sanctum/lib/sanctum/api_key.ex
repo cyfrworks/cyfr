@@ -89,13 +89,17 @@ defmodule Sanctum.ApiKey do
 
   ## Options
 
-  - `:name` - Required. Human-readable name for the key.
+  - `:name` - Required. Human-readable name for the key, text the
+    confirmation shows (`Prima.Confirmation.Preview.max_text/0`, no
+    control character); any other is `{:error, :invalid_name}`.
   - `:scope` - Its permissions (`permissions/0`); absent or empty, the
     first preset's. A name outside them is `{:error, {:unknown_permission, name}}`.
   - `:tools` - The tools it may run, each a reagent's reference without
     its version (`r:local.ship`); absent or empty, any tool its person
     granted. One that is not such a reference is
-    `{:error, {:invalid_tool, name}}`.
+    `{:error, {:invalid_tool, name}}`; more tools, or a longer name, than
+    the confirmation can show (`Prima.Confirmation.Preview.max_list/0`,
+    `max_text/0`) is `{:error, :unshowable_tools}`.
   - `:ip_allowlist` - List of allowed IPs/CIDRs (e.g., ["192.168.1.0/24", "10.0.0.1"])
   - `:consent_capability` - `%{commit_digest, expires_at}`, the one commit
     the key may consent to until a future expiry (`consent_capability/2`),
@@ -109,20 +113,54 @@ defmodule Sanctum.ApiKey do
     # What the key may do is checked before a confirmation is asked: a
     # request that could make no key asks for none.
     with :ok <- tenant(ctx),
+         :ok <- named(name),
          {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
          :ok <-
-           Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
-             operation: "key.create",
-             arguments: opts,
-             resource: name
-           }),
+           Sanctum.Consent.Authz.confirm(
+             ctx,
+             :credential_issuance,
+             creation(opts, scope_list, tools)
+           ),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance) do
       create_validated(ctx, name, scope_list, tools, Map.put(opts, :expectation, expectation))
     end
   end
 
   def create(_ctx, _opts, _issuance), do: {:error, "name is required"}
+
+  @doc """
+  The sensitive change `create/3` asks the person to confirm for `opts`
+  (`t:Sanctum.Consent.Authz.change/0`): `key.create` with `opts` as its
+  arguments, the key by name, and as details the permissions it will hold
+  (`scope`) and, when it is narrowed to them, the tools it may run
+  (`tools`), each as the key will store it. `{:error, reason}` for options
+  that make no key, as `create/3` refuses them.
+  """
+  @spec creation(map()) :: {:ok, map()} | {:error, term()}
+  def creation(%{name: name} = opts) when is_binary(name) do
+    with :ok <- named(name),
+         {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
+         {:ok, tools} <- tools_of(Map.get(opts, :tools)),
+         do: {:ok, creation(opts, scope_list, tools)}
+  end
+
+  defp creation(opts, scope_list, tools) do
+    %{
+      operation: "key.create",
+      arguments: opts,
+      resource: opts.name,
+      details: Map.reject(%{"scope" => scope_list, "tools" => tools}, &match?({_, []}, &1))
+    }
+  end
+
+  # The key's confirmation shows its name, so a name is text the
+  # confirmation holds.
+  defp named(name) do
+    if Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text()),
+      do: :ok,
+      else: {:error, :invalid_name}
+  end
 
   defp tenant(ctx) do
     case Context.tenant_ok(ctx) do
@@ -797,12 +835,20 @@ defmodule Sanctum.ApiKey do
       end
     end)
     |> case do
-      {:ok, names} -> {:ok, names |> Enum.reverse() |> Enum.uniq()}
+      {:ok, names} -> shown(names |> Enum.reverse() |> Enum.uniq())
       refused -> refused
     end
   end
 
   defp tools_of(other), do: {:error, {:invalid_tool, other}}
+
+  # The key's confirmation shows every tool it may run, so a key names no
+  # more tools, nor longer names, than the confirmation's list holds.
+  defp shown(names) do
+    if Prima.Confirmation.Preview.list?(names),
+      do: {:ok, names},
+      else: {:error, :unshowable_tools}
+  end
 
   # A listed tool is one of two kinds, told apart by what precedes its
   # first `:`. A reference's kind there (`r`, `t`, or a source kind)
@@ -836,7 +882,9 @@ defmodule Sanctum.ApiKey do
   end
 
   defp outside_tool(name) do
-    if name =~ ~r/\A[^\s:]+:\S+\z/, do: {:ok, name}, else: :error
+    if String.valid?(name) and name =~ ~r/\A[^\s:[:cntrl:]]+:[^\s[:cntrl:]]+\z/,
+      do: {:ok, name},
+      else: :error
   end
 
   # The stored list split into its permissions and its tools. Every entry

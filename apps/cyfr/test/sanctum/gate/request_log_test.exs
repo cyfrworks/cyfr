@@ -929,11 +929,11 @@ defmodule Sanctum.Gate.RequestLogTest do
       opts = %{name: "shape-key", scope: []}
 
       confirmed =
-        Sanctum.TestContext.confirmed(issuer, :credential_issuance, %{
-          operation: "key.create",
-          arguments: opts,
-          resource: opts.name
-        })
+        Sanctum.TestContext.confirmed(
+          issuer,
+          :credential_issuance,
+          Sanctum.TestContext.key_creation(opts)
+        )
 
       {:ok, %{api_key: key}} = Sanctum.ApiKey.create(confirmed, opts)
 

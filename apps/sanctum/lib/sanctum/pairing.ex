@@ -724,8 +724,10 @@ defmodule Sanctum.Pairing do
   `webhook.reenable`) under a fresh confirmation, and with them every
   profile to consent to again and every vault entry to rotate in their
   athanor (`Arca.SecurityTransitions.restore_checklist/2`). `{:ok, nil}`
-  while no key or webhook of theirs is suspended: only a declared restore
-  suspends one, so a profile or entry blocked for another reason draws no
+  while no key or webhook of theirs is suspended and no vault entry of
+  theirs waits to be rotated: only a declared restore suspends one or
+  marks one so (`Arca.StatusTransitions`), whereas a profile asks for
+  consent again for other reasons too, so a profile alone draws no
   checklist.
   """
   @spec restore_checklist(Context.t()) ::
@@ -733,7 +735,7 @@ defmodule Sanctum.Pairing do
   def restore_checklist(%Context{instance: instance, user_id: user_id})
       when is_binary(user_id) and user_id != "" do
     case Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(instance), user_id) do
-      {:ok, %{api_keys: [], webhooks: []}} -> {:ok, nil}
+      {:ok, %{api_keys: [], webhooks: [], vault_entries: []}} -> {:ok, nil}
       {:ok, list} -> {:ok, list}
       {:error, _unanswered} -> {:error, :unavailable}
     end

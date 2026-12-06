@@ -68,6 +68,60 @@ defmodule Sanctum.Providers.DoorAdminTest do
     refute Tenancy.platform_admin?(instance(), mira.id)
   end
 
+  test "the confirmation names the person by their name here, never by their id",
+       %{admin: admin, mira: mira, n: n} do
+    for action <- ["mark_admin", "clear_admin"] do
+      assert {:error, {:confirmation_required, %{id: secret}}} = door(admin, action, mira.id)
+
+      {:ok, record} =
+        Arca.PendingConfirmations.get(
+          Sanctum.Context.actor(admin),
+          Prima.Confirmation.ref(secret)
+        )
+
+      preview = Jason.decode!(record.preview)
+      assert preview["resource"] == "@mira-#{n}"
+      refute record.preview =~ mira.id
+    end
+  end
+
+  test "the confirmation and the administrators' list name a person with no name here by their account's identifier, never as someone",
+       %{admin: admin, ops: ops, n: n} do
+    {:ok, unnamed} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|unnamed-#{n}",
+        provider: "github"
+      })
+
+    {:ok, identifier} = Users.identifier(instance(), unnamed.id)
+
+    for action <- ["mark_admin", "clear_admin"] do
+      assert {:error, {:confirmation_required, %{id: secret}}} = door(admin, action, unnamed.id)
+
+      {:ok, record} =
+        Arca.PendingConfirmations.get(
+          Sanctum.Context.actor(admin),
+          Prima.Confirmation.ref(secret)
+        )
+
+      assert Jason.decode!(record.preview)["resource"] == identifier
+      refute record.preview =~ "someone"
+      refute record.preview =~ unnamed.id
+    end
+
+    {:ok, ops_identifier} = Users.identifier(instance(), ops.id)
+
+    assert {:ok, %{platform_admin: true}} =
+             Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", unnamed.id))
+
+    assert {:ok, %{admins: admins}} = Door.handle(admin, %{"action" => "list"})
+
+    assert admins == [
+             %{user_id: ops.id, shown: ops_identifier},
+             %{user_id: unnamed.id, shown: identifier}
+           ]
+  end
+
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",
        %{admin: admin, ops: ops, mira: mira, n: n} do
     {:ok, identifier} = Users.identifier(instance(), mira.id)

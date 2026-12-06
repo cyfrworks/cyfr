@@ -124,11 +124,11 @@ defmodule Sanctum.Consent.AuthzTest do
     opts = %{name: name, consent_capability: %{commit_digest: digest, expires_at: expires_at}}
 
     confirmed =
-      Sanctum.TestContext.confirmed(session_ctx, :credential_issuance, %{
-        operation: "key.create",
-        arguments: opts,
-        resource: name
-      })
+      Sanctum.TestContext.confirmed(
+        session_ctx,
+        :credential_issuance,
+        Sanctum.TestContext.key_creation(opts)
+      )
 
     {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, opts)
 
@@ -1248,11 +1248,11 @@ defmodule Sanctum.Consent.AuthzTest do
       opts = %{name: name}
 
       confirmed =
-        Sanctum.TestContext.confirmed(session_ctx, :credential_issuance, %{
-          operation: "key.create",
-          arguments: opts,
-          resource: name
-        })
+        Sanctum.TestContext.confirmed(
+          session_ctx,
+          :credential_issuance,
+          Sanctum.TestContext.key_creation(opts)
+        )
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, opts)
       {:ok, key_ctx} = Sanctum.Caller.establish(SuiteBoot.instance(), {:api_key, raw})

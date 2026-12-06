@@ -150,6 +150,9 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:door_note, "")
       |> assign(:removing_disk, nil)
       |> assign(:invitations, [])
+      # Each link made gives the invitation form new inputs, so the browser
+      # keeps nothing typed into the last ones.
+      |> assign(:invitation_form, 0)
       |> assign(:installs, {:ok, []})
       |> assign(:new_link, nil)
       |> assign(:new_link_local, false)
@@ -325,6 +328,7 @@ defmodule PrismWeb.SettingsLive do
          socket
          |> assign(:new_link, link)
          |> assign(:new_link_local, Map.get(answer, :local_only, false))
+         |> update(:invitation_form, &(&1 + 1))
          |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
          |> load_invitations()}
 
@@ -703,10 +707,6 @@ defmodule PrismWeb.SettingsLive do
   defp more_days?(days, shown), do: days |> Enum.map(& &1.day) |> Enum.uniq() |> length() > shown
 
   defp more_days_words, do: "Show #{@memory_days} more days"
-
-  # How a person is named in the administrators' list.
-  defp admin_name(%{name: name}), do: "@" <> name
-  defp admin_name(%{user_id: id}), do: id
 
   # The door is the platform admin's; everyone else sees no section.
   defp load_door(%{assigns: %{context: %{platform_admin: true}}} = socket) do
@@ -1153,12 +1153,11 @@ defmodule PrismWeb.SettingsLive do
 
             <div :if={@door_requests != []} class="mb-4">
               <h4 class="text-xs text-gray-500 uppercase mb-2">Requests</h4>
+              <%!-- The name and the actions first, the long identifier last and left out on a phone. --%>
               <.table id="door-requests" rows={@door_requests}>
                 <:col :let={r} label="Name">
                   <span data-test="door-request-name">{entry_name(r)}</span>
                 </:col>
-                <:col :let={r} label="Identifier">{r.value}</:col>
-                <:col :let={r} label="Asked by">{asked_by(r)}</:col>
                 <:col :let={r} label="Actions">
                   <div class="flex gap-2">
                     <.button
@@ -1179,22 +1178,22 @@ defmodule PrismWeb.SettingsLive do
                     </.button>
                   </div>
                 </:col>
+                <:col :let={r} label="Asked by">{asked_by(r)}</:col>
+                <:col :let={r} label="Identifier" class="hidden sm:table-cell">{r.value}</:col>
               </.table>
             </div>
 
             <div :if={@door_entries == []} class="py-4">
               <.empty_state message="No entries: no account signs in here but by an invitation" />
             </div>
+            <%!-- The name, its effect and the actions first, the long entry last and left out on a phone. --%>
             <.table :if={@door_entries != []} id="door-entries" rows={@door_entries}>
-              <:col :let={e} label="Entry">{e.value}</:col>
               <:col :let={e} label="Name">
                 <span data-test="door-entry-name">{entry_name(e)}</span>
               </:col>
-              <:col :let={e} label="Kind">{e.kind}</:col>
               <:col :let={e} label="Effect">
                 <.badge color={if e.effect == "allow", do: "green", else: "red"}>{e.effect}</.badge>
               </:col>
-              <:col :let={e} label="Note">{e.note || "-"}</:col>
               <:col :let={e} label="Actions">
                 <.button
                   variant="ghost"
@@ -1221,6 +1220,9 @@ defmodule PrismWeb.SettingsLive do
                   Removing {entry_name(e)}'s disk…
                 </span>
               </:col>
+              <:col :let={e} label="Kind">{e.kind}</:col>
+              <:col :let={e} label="Note">{e.note || "-"}</:col>
+              <:col :let={e} label="Entry" class="hidden sm:table-cell">{e.value}</:col>
             </.table>
 
             <div id="admins" class="mt-6">
@@ -1237,7 +1239,7 @@ defmodule PrismWeb.SettingsLive do
                   data-test="admin"
                   data-id={admin.user_id}
                 >
-                  <span>{admin_name(admin)}</span>
+                  <span>{admin.shown}</span>
                   <.button
                     :if={length(@admins) > 1}
                     variant="ghost"
@@ -1385,7 +1387,7 @@ defmodule PrismWeb.SettingsLive do
                 <.input
                   name="name"
                   value=""
-                  id="invitation-name"
+                  id={"invitation-name-#{@invitation_form}"}
                   placeholder="filled in on their new account page"
                 />
               </label>
@@ -1394,7 +1396,7 @@ defmodule PrismWeb.SettingsLive do
                 <.input
                   name="request"
                   value=""
-                  id="invitation-request"
+                  id={"invitation-request-#{@invitation_form}"}
                   placeholder="cyfr-join/1/…"
                 />
               </label>
@@ -1529,9 +1531,9 @@ defmodule PrismWeb.SettingsLive do
           <section id="host-decisions">
             <h3 class="text-sm font-medium text-gray-400 mb-1">Decisions about the host</h3>
             <p class="text-xs text-gray-500 mb-4">
-              What the gate admitted or refused outside every athanor: sign-ins, setup and
-              the other calls no athanor holds. Each person's own athanor keeps its own, which
-              only they read.
+              What the gate admitted or refused outside every athanor: setup and the other
+              calls no athanor holds. Each person's own athanor keeps its own, which only they
+              read.
             </p>
             <div :if={@host_decisions == []} class="py-2">
               <.empty_state message="No decisions about the host yet" />
