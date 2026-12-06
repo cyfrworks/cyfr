@@ -42,7 +42,8 @@ defmodule Sanctum.Providers.Door do
   never the last one (`Sanctum.Tenancy.Users.mark_platform_admin/3`,
   `clear_platform_admin/2`). Each is a sensitive change
   (`platform_admin_marking`): the administrator's fresh confirmation names
-  the person (`Sanctum.Consent.Authz.confirm/3`).
+  the person by their name here, as the allowlist does, never by their id
+  (`Sanctum.Consent.Authz.confirm/3`).
   """
 
   require Logger
@@ -339,7 +340,7 @@ defmodule Sanctum.Providers.Door do
            Authz.confirm(ctx, :platform_admin_marking, %{
              operation: "door." <> action,
              arguments: %{"person" => value},
-             resource: user.id
+             resource: shown_name(ctx.instance, user)
            }) do
       result =
         case action do
@@ -638,4 +639,14 @@ defmodule Sanctum.Providers.Door do
 
   defp namespace({:ok, %{namespace: name}}) when is_binary(name) and name != "", do: name
   defp namespace(_unnamed), do: nil
+
+  # A person as the administrator confirming a change to them reads them:
+  # by their name here, as the allowlist shows it, else as people are
+  # named to other people; never by their id.
+  defp shown_name(instance, user) do
+    case namespace({:ok, user}) do
+      nil -> Users.display_name(instance, user.id)
+      name -> "@" <> name
+    end
+  end
 end

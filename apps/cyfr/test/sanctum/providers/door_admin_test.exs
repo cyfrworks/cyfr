@@ -68,6 +68,23 @@ defmodule Sanctum.Providers.DoorAdminTest do
     refute Tenancy.platform_admin?(instance(), mira.id)
   end
 
+  test "the confirmation names the person by their name here, never by their id",
+       %{admin: admin, mira: mira, n: n} do
+    for action <- ["mark_admin", "clear_admin"] do
+      assert {:error, {:confirmation_required, %{id: secret}}} = door(admin, action, mira.id)
+
+      {:ok, record} =
+        Arca.PendingConfirmations.get(
+          Sanctum.Context.actor(admin),
+          Prima.Confirmation.ref(secret)
+        )
+
+      preview = Jason.decode!(record.preview)
+      assert preview["resource"] == "@mira-#{n}"
+      refute record.preview =~ mira.id
+    end
+  end
+
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",
        %{admin: admin, ops: ops, mira: mira, n: n} do
     {:ok, identifier} = Users.identifier(instance(), mira.id)

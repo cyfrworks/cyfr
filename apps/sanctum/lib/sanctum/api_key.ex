@@ -112,17 +112,41 @@ defmodule Sanctum.ApiKey do
          {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
          :ok <-
-           Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
-             operation: "key.create",
-             arguments: opts,
-             resource: name
-           }),
+           Sanctum.Consent.Authz.confirm(
+             ctx,
+             :credential_issuance,
+             creation(opts, scope_list, tools)
+           ),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance) do
       create_validated(ctx, name, scope_list, tools, Map.put(opts, :expectation, expectation))
     end
   end
 
   def create(_ctx, _opts, _issuance), do: {:error, "name is required"}
+
+  @doc """
+  The sensitive change `create/3` asks the person to confirm for `opts`
+  (`t:Sanctum.Consent.Authz.change/0`): `key.create` with `opts` as its
+  arguments, the key by name, and as details the permissions it will hold
+  (`scope`) and, when it is narrowed to them, the tools it may run
+  (`tools`), each as the key will store it. `{:error, reason}` for options
+  that make no key, as `create/3` refuses them.
+  """
+  @spec creation(map()) :: {:ok, map()} | {:error, term()}
+  def creation(%{name: name} = opts) when is_binary(name) do
+    with {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
+         {:ok, tools} <- tools_of(Map.get(opts, :tools)),
+         do: {:ok, creation(opts, scope_list, tools)}
+  end
+
+  defp creation(opts, scope_list, tools) do
+    %{
+      operation: "key.create",
+      arguments: opts,
+      resource: opts.name,
+      details: Map.reject(%{"scope" => scope_list, "tools" => tools}, &match?({_, []}, &1))
+    }
+  end
 
   defp tenant(ctx) do
     case Context.tenant_ok(ctx) do

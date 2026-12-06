@@ -178,8 +178,7 @@ defmodule Sanctum.IssuanceTest do
   defp minted?(%{key_hash: hash}),
     do: Arca.Repo.exists?(from(k in ApiKey, where: k.key_hash == ^hash))
 
-  defp key_change(attrs),
-    do: %{operation: "key.create", arguments: attrs, resource: Map.fetch!(attrs, :name)}
+  defp key_change(attrs), do: Sanctum.TestContext.key_creation(attrs)
 
   defp usec(%DateTime{microsecond: {us, _precision}} = at), do: %{at | microsecond: {us, 6}}
 
