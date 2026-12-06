@@ -793,12 +793,12 @@ func TestTheFirstRunsScreenQuestionEndsOnAnInterrupt(t *testing.T) {
 		s, engine := initProjectOnScreen(t)
 		o := initOptions{noPull: true}
 		if release {
-			savedVersion, savedDownload := version.Version, downloadScaffold
-			t.Cleanup(func() { version.Version, downloadScaffold = savedVersion, savedDownload })
+			savedVersion, savedFetch := version.Version, fetchScaffold
+			t.Cleanup(func() { version.Version, fetchScaffold = savedVersion, savedFetch })
 			version.Version = "0.6.0-alpha.1"
-			downloadScaffold = func(string) error {
-				t.Error("the first run downloaded the scaffold before its question was answered")
-				return nil
+			fetchScaffold = func(string) (scaffoldRelease, error) {
+				t.Error("the first run fetched the scaffold before its question was answered")
+				return releaseFiles{}, nil
 			}
 		}
 		in, asked := blockAfter(t)

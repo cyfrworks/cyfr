@@ -117,18 +117,8 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 		}
 	}
 	template, compose := readShippedTemplate(t), shippedCompose(t)
-	saved := downloadScaffold
-	t.Cleanup(func() { downloadScaffold = saved })
-	downloadScaffold = func(string) error {
-		for name, data := range map[string][]byte{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")} {
-			if fileExists(name) {
-				continue
-			}
-			if err := os.WriteFile(name, data, 0o644); err != nil {
-				return err
-			}
-		}
-		return nil
+	fetchScaffold = func(string) (scaffoldRelease, error) {
+		return releaseFiles{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
 	s.answer("ps.out", "c0ffee\n")
 	s.answer("inspect.out", "2026-12-06T00:01:02.123456789Z\n")
@@ -141,6 +131,28 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 		}
 	})
 	return s
+}
+
+// releaseFiles is a release's files by name: Write lays each down in the
+// working directory where no file is, as a release's Write(false) does.
+type releaseFiles map[string][]byte
+
+func (r releaseFiles) Managed() []string { return nil }
+func (r releaseFiles) Check() error      { return nil }
+func (r releaseFiles) File(name string) ([]byte, bool) {
+	data, ok := r[name]
+	return data, ok
+}
+func (r releaseFiles) Write(bool) error {
+	for name, data := range r {
+		if fileExists(name) {
+			continue
+		}
+		if err := os.WriteFile(name, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // firstUp is `cyfr up --no-pull` run as the cyfr process runs it, at a
@@ -372,9 +384,9 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 			absent := filepath.Join(t.TempDir(), "cyfr")
 			t.Setenv(folderVar, absent)
 			t.Chdir(t.TempDir())
-			saved := downloadScaffold
-			t.Cleanup(func() { downloadScaffold = saved })
-			downloadScaffold = func(string) error { return c.err }
+			saved := fetchScaffold
+			t.Cleanup(func() { fetchScaffold = saved })
+			fetchScaffold = func(string) (scaffoldRelease, error) { return nil, c.err }
 			askTerminal = func() bool { return false }
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err == nil || ExitStatus(err) != exitFailure || !strings.Contains(err.Error(), c.says) {
@@ -619,7 +631,8 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	if got := ExitStatus(first.err); got != exitInterrupted {
 		t.Errorf("the interrupted first run exits %d (%v), want %d", got, first.err, exitInterrupted)
 	}
-	if first.err == nil || first.err.Error() != "Interrupted. CYFR is set up in its folder and has not started: cyfr up goes on from here." {
+	dir, _ := os.Getwd()
+	if first.err == nil || first.err.Error() != "Interrupted. CYFR's setup in "+dir+" is not finished: run 'cyfr up' to finish it." {
 		t.Errorf("the interrupted first run ends with %v", first.err)
 	}
 	if strings.Contains(first.out, reachQuestion) || s.engine.starts != 0 {
@@ -816,7 +829,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			if err := downloadScaffold("0.0.0"); err != nil {
+			if rel, err := fetchScaffold("0.0.0"); err != nil || rel.Write(false) != nil {
 				t.Fatal(err)
 			}
 			if c.env {
@@ -898,6 +911,43 @@ func TestAValueTheChangeRefusesIsAskedAgain(t *testing.T) {
 	}
 }
 
+// One computer holds one CYFR: where Docker holds another CYFR's stack, a
+// first run, ordinary or a hosting machine's, is refused before it writes
+// or asks anything, naming where that CYFR is. Docker is asked with the
+// networks the release's compose file fixes, for the folder the first run
+// would make.
+func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
+	for _, args := range [][]string{{"up", "--no-pull"}, {"up", "--no-pull", "--enterprise"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			absent := filepath.Join(t.TempDir(), "cyfr")
+			t.Setenv(folderVar, absent)
+			var asked []byte
+			saved := heldElsewhere
+			t.Cleanup(func() { heldElsewhere = saved })
+			heldElsewhere = func(_ context.Context, dir, _ string, compose []byte) string {
+				if dir != absent {
+					t.Errorf("Docker was asked for the folder %s, want %s", dir, absent)
+				}
+				asked = compose
+				return "this computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR"
+			}
+			askTerminal = func() bool { return false }
+			out, err := runCommand(t, t.Context(), args...)
+			want := "This computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR, so nothing was written in " + absent
+			if err == nil || err.Error() != want {
+				t.Errorf("the first run answered %v, want %q\n%s", err, want, out)
+			}
+			if _, err := os.Stat(absent); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the refused first run made %s (%v)", absent, err)
+			}
+			if !bytes.Equal(asked, shippedCompose(t)) || s.engine.starts != 0 {
+				t.Errorf("Docker was asked with the compose file %v, and CYFR started %d times", bytes.Equal(asked, shippedCompose(t)), s.engine.starts)
+			}
+		})
+	}
+}
+
 // An interrupt during the first run's Tailscale join says what the join
 // left first, in its own words, then ends the first run as an interrupt
 // does: the machine joined, or the join's cancel that failed.
@@ -933,7 +983,8 @@ func TestAnInterruptDuringTheFirstRunsJoinSaysWhatTheJoinLeft(t *testing.T) {
 			if got := ExitStatus(err); got != exitInterrupted {
 				t.Errorf("the interrupted first run exits %d (%v), want %d", got, err, exitInterrupted)
 			}
-			const ended = "\nInterrupted. CYFR is set up in its folder and has not started: cyfr up goes on from here."
+			dir, _ := os.Getwd()
+			ended := "\nInterrupted. CYFR's setup in " + dir + " is not finished: run 'cyfr up' to finish it."
 			if err == nil || !strings.HasPrefix(err.Error(), c.said) || !strings.HasSuffix(err.Error(), ended) {
 				t.Errorf("the interrupted first run ends with:\n%v\nwant %q first, then %q", err, c.said, ended)
 			}

@@ -9,10 +9,26 @@ import (
 	"net"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // labelNetwork is on every network compose makes.
 const labelNetwork = "com.docker.compose.network"
+
+// HeldBy is heldBy for compose, the content of a compose file not yet
+// written: the first run asks it before it writes anything, so a second
+// CYFR on this computer is refused with nothing written. A file that does
+// not read fixes nothing, and answers "".
+func (e *Engine) HeldBy(ctx context.Context, compose []byte) string {
+	var c struct {
+		Networks networks `yaml:"networks"`
+	}
+	if yaml.Unmarshal(compose, &c) != nil {
+		return ""
+	}
+	return e.redactor().text(e.heldBy(ctx, c.Networks))
+}
 
 // heldBy answers, for a start of c that failed, that this computer already
 // holds another CYFR's stack, running or stopped, or "" when Docker shows
@@ -24,9 +40,9 @@ const labelNetwork = "com.docker.compose.network"
 // same subnets. A network that merely holds an address range c fixes is
 // no CYFR, and the start keeps its own sentence. Docker is asked; its
 // error's words are never read, and any call that fails answers "".
-func (e *Engine) heldBy(ctx context.Context, c config) string {
+func (e *Engine) heldBy(ctx context.Context, c networks) string {
 	fixed := map[string][]string{}
-	for name, n := range c.Networks {
+	for name, n := range c {
 		for _, p := range n.Ipam.Config {
 			if _, s, err := net.ParseCIDR(p.Subnet); err == nil {
 				fixed[name] = append(fixed[name], s.String())

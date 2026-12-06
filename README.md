@@ -437,7 +437,7 @@ cyfr up          # the installer runs it at a terminal: installs Docker on Ubunt
 
 CYFR keeps its files in its folder, `~/cyfr`, or the absolute folder `CYFR_FOLDER` names. `cyfr up`, `cyfr down`, `cyfr access`, `cyfr update`, `cyfr backup`, `cyfr restore`, `cyfr uninstall` and `cyfr screen on` act on that folder whichever directory they run in. The folder holds a CYFR once it holds `docker-compose.yml` and a `.env` that says how CYFR is reached; where it holds none, or a first run not finished (the files the first run lays down first, its compose file and `keeper.seccomp.json`, with no `.env` that says how CYFR is reached), `cyfr up` is the first run, which goes on from what is there, `cyfr update` updates the program alone, `cyfr down` and `cyfr uninstall` act on a first run not finished, and every other command refuses, naming `cyfr up`. A folder that cannot be looked at, such as one under a file, is refused by every command, naming it and why, and nothing is written anywhere. A relative path you give one names a file in the directory you are in.
 
-`cyfr up` where CYFR's folder holds no CYFR is the first run. It makes the folder when it first writes to it, so a first run declined, refused or interrupted at a question leaves no folder behind. Each image it pulls is one line, `Pulling <image> ...`. Once the files and keys are written, at a terminal, it asks:
+`cyfr up` where CYFR's folder holds no CYFR is the first run. It makes the folder when it first writes to it, so a first run declined, refused or interrupted at a question leaves no folder behind. One computer holds one CYFR: where Docker holds another CYFR's stack, running or stopped by `cyfr down`, the first run, `--enterprise` too, is refused before it writes anything, naming that CYFR's folder (or, when no container of it is left to name it, its Compose project). Each image it pulls is one line, `Pulling <image> ...`. Once the files and keys are written, at a terminal, it asks:
 
 ```
 Where will you open CYFR?
@@ -1195,7 +1195,10 @@ curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install
 `cyfr up --enterprise`, where CYFR's folder holds no CYFR, writes
 `CYFR_ENTERPRISE=on` into `.env`, asks nothing about the screen or how
 CYFR is reached, and starts the machine; where the folder holds an
-ordinary CYFR it is refused and nothing is written. It and `cyfr update` pin the `cyfr` and `link` services of
+ordinary CYFR it is refused and nothing is written, and the refusal says
+the way that works: take that CYFR off with `cyfr uninstall`, install
+`cyfr` again, then run `cyfr up --enterprise` with `CYFR_FOLDER` naming a
+new folder. It and `cyfr update` pin the `cyfr` and `link` services of
 `docker-compose.yml` to the enterprise image by its digest in the verified
 `release.json`. `.env` holds the machine's keys (`CYFR_SECRET_KEY_BASE`
 and the Locus keys) and none of one CYFR's: no keyring, instance id, setup

@@ -6,6 +6,7 @@ package cmd
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -437,10 +438,6 @@ func forceRefetched(releaseBuild bool) []string {
 	return append([]string{"docker-compose.yml", "Caddyfile"}, scaffold.SeccompProfiles...)
 }
 
-// downloadScaffold lays the release's scaffold files down, keeping every
-// file that exists; a variable so a test substitutes the download.
-var downloadScaffold = scaffold.Download
-
 // refetchDeployFiles is cyfr up --force on a CYFR that exists: it removes
 // the deploy files (forceRefetched) so the download lays them down again
 // from this cyfr's release, and on a hosting machine pins its cyfr and
@@ -459,7 +456,11 @@ func refetchDeployFiles(ctx context.Context, hosting bool, errOut io.Writer) err
 			unremoved = append(unremoved, fmt.Sprintf("%s (%v)", name, err))
 		}
 	}
-	if err := downloadScaffold(version.Version); err != nil {
+	rel, err := fetchScaffold(version.Version)
+	if err == nil {
+		err = rel.Write(false)
+	}
+	if err != nil {
 		stop := scaffoldDownloadFailure(version.Version, err, "cyfr up --force")
 		// What --force removed is named here too: the refusal extracts
 		// nothing, so it is missing until it runs again.
@@ -918,6 +919,25 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 		}
 	}
 
+	// The release's files, the guides, wit/, aqua/ and the deploy files
+	// (docker-compose.yml, Caddyfile, .env.example and the services' env
+	// examples), are fetched and verified before anything is written, none
+	// for a dev build (version.Version "dev" or ""). A fetch that fails
+	// stops the first run (scaffoldDownloadFailure) with nothing written.
+	begin(initStepFiles)
+	rel, err := fetchScaffold(version.Version)
+	if err != nil {
+		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
+	}
+	// One computer holds one CYFR: where Docker holds another CYFR's
+	// stack, by the networks the release's compose file fixes, the first
+	// run is refused before anything is written (access HeldBy).
+	if compose, ok := rel.File("docker-compose.yml"); ok {
+		if err := oneCYFR(ctx, o, compose); err != nil {
+			return err
+		}
+	}
+
 	// The profile the Locus services run under is offered before anything
 	// is written, so a person who declines it keeps the folder as it was.
 	if err := ensureAppArmor(ctx, out, "cyfr up"); err != nil {
@@ -951,14 +971,10 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 		}
 	}
 
-	// Download scaffold files: guides, wit/, aqua/, and the deploy
-	// files (docker-compose.yml, Caddyfile, .env.example and the
-	// services' env examples). Idempotent — existing files kept. No-op
-	// for dev builds (version.Version=="dev"/""). A download that fails
-	// stops the first run (scaffoldDownloadFailure), the folder it made
+	// The release's files are written, each file that exists kept. One
+	// that cannot be written stops the first run, the folder it made
 	// removed while still empty.
-	begin(initStepFiles)
-	if err := downloadScaffold(version.Version); err != nil {
+	if err := rel.Write(false); err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
 	}
 
@@ -1069,6 +1085,43 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	return nil
 }
 
+// heldElsewhere answers, before the first run writes anything, that this
+// computer already holds another CYFR's stack, for the compose file the
+// release lays down in dir, the project named project ("" for dir's own
+// name), or "" (access HeldBy). A variable so a test stands in Docker's
+// answer.
+var heldElsewhere = func(ctx context.Context, dir, project string, compose []byte) string {
+	e, err := access.OpenAs(dir, cmp.Or(project, access.ProjectName(dir)), nil)
+	if err != nil {
+		return ""
+	}
+	return e.HeldBy(ctx, compose)
+}
+
+// oneCYFR refuses a first run, before it writes anything, where this
+// computer already holds another CYFR (heldElsewhere), naming where.
+func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
+	dir := o.dir
+	if dir == "" {
+		var err error
+		if dir, err = os.Getwd(); err != nil {
+			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so nothing was changed", err)
+		}
+	}
+	held := heldElsewhere(ctx, dir, o.project, compose)
+	if held == "" {
+		return nil
+	}
+	return fmt.Errorf("%s%s, so nothing was written in %s", strings.ToUpper(held[:1]), held[1:], dir)
+}
+
+// enterpriseInPlace is --enterprise's refusal where CYFR's folder holds an
+// ordinary CYFR, and the way that works: uninstall takes the stack and its
+// networks off, which one computer's one CYFR is told by (oneCYFR), and
+// this program with it, and leaves the folder's files, which a new folder
+// leaves alone.
+const enterpriseInPlace = "CYFR's folder holds an ordinary CYFR, and a CYFR does not become a hosting machine in place, so nothing was changed. To make a hosting machine of this computer, take this CYFR off with cyfr uninstall, install cyfr again, then run cyfr up --enterprise with CYFR_FOLDER naming a new folder"
+
 // hostingInit is whether cyfr up sets up a hosting machine: asked, in a new
 // folder; or a folder whose .env says it is one (CYFR_ENTERPRISE=on). A
 // CYFR that exists does not become one in place, so asked over an ordinary
@@ -1086,7 +1139,7 @@ func hostingInit(asked, envExisted bool) (bool, error) {
 		return false, err
 	}
 	if asked && !hosting {
-		return false, errors.New("This folder holds a CYFR, and a CYFR does not become a hosting machine in place: run cyfr up --enterprise with CYFR_FOLDER naming a new folder. Nothing was changed")
+		return false, errors.New(enterpriseInPlace)
 	}
 	return hosting, nil
 }
@@ -1393,7 +1446,7 @@ var upCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Start CYFR with Docker Compose in detached mode, as .env says CYFR is reached, from its folder, ~/cyfr or the absolute path CYFR_FOLDER names. Where that folder holds no CYFR yet, cyfr up is the first run: it sets CYFR up there, asks how it is reached, and starts it.
 
-THE FIRST RUN. It makes CYFR's folder when it first writes to it, so a first run declined, refused or interrupted at a question leaves no folder behind. It downloads docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json (the seccomp profiles Locus and every other service run under), .env.example, the services' own env examples and the bundled scaffold (` + strings.Join(scaffold.Guides, ", ") + `, wit/ definitions, the aqua/ soul, roles and scrolls) for this CLI's version; generates .gitignore and the data/aqua directories; writes .env from .env.example; and pulls the images the stack starts (--no-pull skips the pulls).
+THE FIRST RUN. It makes CYFR's folder when it first writes to it, so a first run declined, refused or interrupted at a question leaves no folder behind. One computer holds one CYFR: where Docker holds another CYFR's stack, running or stopped, by the networks the release's docker-compose.yml fixes, the first run is refused before it writes anything or offers the AppArmor profile, naming that CYFR's folder, or its Compose project where no container is left to name the folder. It downloads docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json (the seccomp profiles Locus and every other service run under), .env.example, the services' own env examples and the bundled scaffold (` + strings.Join(scaffold.Guides, ", ") + `, wit/ definitions, the aqua/ soul, roles and scrolls) for this CLI's version; generates .gitignore and the data/aqua directories; writes .env from .env.example; and pulls the images the stack starts (--no-pull skips the pulls).
 
 On Ubuntu 26.04 LTS at a terminal, when this account cannot reach Docker, the first run first shows the commands that install what is missing (docker.io, docker-compose-v2 and apparmor, the running service and this account's membership of the docker group), asks, and runs them through one sudo; answered no, it installs nothing, writes nothing and exits 0. CYFR never asks for, reads or keeps a password: when sudo will ask, it first says it asks for the password you log in to this machine with, and sudo asks in its own prompt before any command runs, so a refused password changes nothing. An account outside the sudo and admin groups is told so before anything is asked, with the commands as one sudo line for whoever administers the machine, and nothing is changed; answered 1 at the screen question, it is told before anything is written, in words alone, that whoever administers the machine can add it to the sudo group. The rest then runs in a process that has the group, and every later cyfr command gets the group the same way. On macOS and Windows at a terminal, while Docker does not answer, it offers to open Docker's installer page for Docker Desktop and says what the system's prompt will be (a Mac's login password or Touch ID; Windows asking to allow the app to make changes), or, with Docker Desktop installed, says to start it; then it waits, writing nothing, until Docker answers, and goes on. Answered no, it opens and writes nothing and exits 0.
 
@@ -1407,7 +1460,7 @@ Then, at a terminal, for a new CYFR, it asks where you will open CYFR: 1, the de
 
 The first run then starts CYFR as below, ending on how its first person is set up: the setup link (on a machine with no display and no browser address, with the ssh command that brings the address to another computer), or, with the screen, the reboot that shows setup there; then the link the CYFR app reaches it at, with its QR code.
 
-With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written.
+With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works, cyfr uninstall, cyfr installed again, then cyfr up --enterprise with CYFR_FOLDER naming a new folder.
 
 WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack; an ordinary CYFR that has never started is first asked, at a terminal, how it is reached, as the first run asks.
 

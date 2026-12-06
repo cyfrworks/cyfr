@@ -170,7 +170,7 @@ func TestUpEnterpriseRefusesAnOrdinaryCYFR(t *testing.T) {
 	}
 	starts := s.engine.starts
 	out, err := runCommand(t, t.Context(), "up", "--enterprise")
-	if err == nil || !strings.Contains(err.Error(), "does not become a hosting machine in place: run cyfr up --enterprise with CYFR_FOLDER naming a new folder") {
+	if err == nil || err.Error() != enterpriseInPlace {
 		t.Fatalf("up --enterprise over an ordinary CYFR answered %v\n%s", err, out)
 	}
 	if after, _ := os.ReadFile(".env"); !bytes.Equal(after, before) || s.engine.starts != starts {

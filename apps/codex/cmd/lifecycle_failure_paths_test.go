@@ -151,13 +151,19 @@ func TestUpForceDescribesFilesMissingAfterDownloadFailure(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(s.project, "Caddyfile", "kept"), 0755); err != nil {
 				t.Fatal(err)
 			}
-			savedTransport, savedDownload := http.DefaultTransport, downloadScaffold
-			t.Cleanup(func() { http.DefaultTransport, downloadScaffold = savedTransport, savedDownload })
+			savedTransport, savedFetch := http.DefaultTransport, fetchScaffold
+			t.Cleanup(func() { http.DefaultTransport, fetchScaffold = savedTransport, savedFetch })
+			fetchScaffold = fetchVerifiedScaffold
 			http.DefaultTransport = roundTripper(func(*http.Request) (*http.Response, error) {
 				return nil, fmt.Errorf("the scaffold download is offline")
 			})
 			if c.download != nil {
-				downloadScaffold = c.download
+				fetchScaffold = func(v string) (scaffoldRelease, error) {
+					if err := c.download(v); err != nil {
+						return nil, err
+					}
+					return releaseFiles{}, nil
+				}
 			}
 			savedForce, _ := upCmd.Flags().GetBool("force")
 			t.Cleanup(func() { _ = upCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
@@ -256,9 +262,11 @@ func TestUpForceReportsItsRemovalsWhenVerificationFails(t *testing.T) {
 			} else if err := os.WriteFile(caddyfile, []byte(":80\n"), 0644); err != nil {
 				t.Fatal(err)
 			}
-			savedDownload := downloadScaffold
-			t.Cleanup(func() { downloadScaffold = savedDownload })
-			downloadScaffold = func(string) error { return fmt.Errorf("signature refused: %w", release.ErrUnverified) }
+			savedFetch := fetchScaffold
+			t.Cleanup(func() { fetchScaffold = savedFetch })
+			fetchScaffold = func(string) (scaffoldRelease, error) {
+				return nil, fmt.Errorf("signature refused: %w", release.ErrUnverified)
+			}
 			savedForce, _ := upCmd.Flags().GetBool("force")
 			t.Cleanup(func() { _ = upCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
 			if err := upCmd.Flags().Set("force", "true"); err != nil {
