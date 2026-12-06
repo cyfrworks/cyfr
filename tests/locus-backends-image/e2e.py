@@ -233,7 +233,7 @@ class CyfrStack(Stack):
         self.override = os.path.join(self.project_dir, "compose.cyfr.yml")
         with open(self.override, "w", encoding="utf-8") as handle:
             handle.write(CYFR_OVERRIDE)
-        # The deployment file `cyfr init` writes, minted for this run: cyfr
+        # The deployment file `cyfr up` writes, minted for this run: cyfr
         # reads it (env_file), and compose hands the backends key to
         # Locus from it as well as from the Stack's environment.
         # A registry, its OCI host and a directory at an address this
@@ -244,16 +244,16 @@ class CyfrStack(Stack):
         with open(os.path.join(self.project_dir, ".env"), "w", encoding="utf-8") as handle:
             handle.write("\n".join([
                 "CYFR_BROWSER=none",
-                # The tunnel key's public half `cyfr init` mints, which names
+                # The tunnel key's public half the first run mints, which names
                 # cyfr's private address; any 32 bytes are an X25519 key.
                 f"CYFR_LINK_PUBLIC={secrets.token_hex(32)}",
                 f"CYFR_SECRET_KEY_BASE={secrets.token_urlsafe(48)}",
-                # The keyring `cyfr init` mints: one key of 32 random bytes.
+                # The keyring the first run mints: one key of 32 random bytes.
                 "CYFR_CRYPTO_KEYRING=" + json.dumps(
                     {"primary": "k1", "keys": {"k1": base64.b64encode(secrets.token_bytes(32)).decode()}},
                     separators=(",", ":"),
                 ),
-                # The CYFR's id `cyfr init` mints: 10 random bytes in
+                # The CYFR's id the first run mints: 10 random bytes in
                 # lowercase base32, which the server's boot requires.
                 "CYFR_INSTANCE_ID=" + base64.b32encode(secrets.token_bytes(10)).decode().lower(),
                 f"CYFR_LOCUS_BACKENDS_KEY={self.key.hex()}",

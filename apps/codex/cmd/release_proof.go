@@ -8,7 +8,7 @@
 // tests/desktop-proof/native/update.sh) and the install proof
 // (tests/install-screen-proof) build cyfr with this tag: a candidate has
 // no release on GitHub, so `cyfr update` reads each release's manifest,
-// scaffold and app installer, and `cyfr init` its release's scaffold, from
+// scaffold and app installer, and the first run (`cyfr up`) its release's scaffold, from
 // a folder fixed at the build, never from the network. The release refuses every binary built
 // with a tag or holding this file (scripts/ci/release-binary-check.sh, a
 // post hook of each build in .goreleaser.yml), and a build without the tag
@@ -99,7 +99,7 @@ func init() {
 		}
 		return r, nil
 	}
-	// cyfr init lays the scaffold down as scaffold.Download does a fetched
+	// The first run lays the scaffold down as scaffold.Download does a fetched
 	// one, keeping every file that exists.
 	downloadScaffold = func(version string) error {
 		r, err := fetchScaffold(version)

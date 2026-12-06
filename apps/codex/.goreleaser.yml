@@ -63,7 +63,7 @@ signs:
   # its reason. The path is from the workdir, apps/codex.
   - cmd: ../../scripts/ci/retry.sh
     signature: "${artifact}.sigstore.json"
-    # The protobuf bundle (media type v0.3) sigstore-go reads: `cyfr init`
+    # The protobuf bundle (media type v0.3) sigstore-go reads: `cyfr up`
     # and `cyfr update` verify checksums.txt with it.
     args:
       - "cosign"

@@ -241,7 +241,7 @@ fi
 if ! grep -q '^/data/$' .gitignore; then
   echo "::error::.gitignore must ignore /data/"; fail=1
 fi
-# The template `cyfr init` writes ignores it too. Anchored as the
+# The template the first run (`cyfr up`) writes ignores it too. Anchored as the
 # .gitignore check above is: an unanchored '/data/' also matches the
 # config template's `./data/cyfr.db` and a code comment, and would
 # pass with the ignore entry itself deleted.

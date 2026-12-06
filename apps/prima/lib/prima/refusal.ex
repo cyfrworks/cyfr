@@ -229,18 +229,17 @@ defmodule Prima.Refusal do
   @access %{
     access_missing:
       {:setup_required,
-       "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it " <>
-         "has. Nothing started. Run `cyfr init` for a new CYFR, or `cyfr access browser " <>
-         "none|tailnet|domain|proxy` for this one."},
+       "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing " <>
+         "started. Run `cyfr up` to finish it."},
     access_link_missing:
       {:setup_required,
        "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing " <>
-         "started. `cyfr init` writes it with the tunnel key it mints for a new CYFR; a CYFR " <>
-         "installed by an earlier build is not carried across."},
+         "started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR " <>
+         "up; a CYFR installed by an earlier build is not carried across."},
     access_link_invalid:
       {:invalid_argument,
        "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal " <>
-         "digits, as `cyfr init` writes it. Nothing started."},
+         "digits, as `cyfr up` writes it. Nothing started."},
     access_proxy_trust_missing:
       {:setup_required,
        "Your own proxy's forwarded headers are trusted only as you state, and .env states " <>

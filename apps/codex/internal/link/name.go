@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package link owns a server's tunnel key as cyfr keeps it: the key pair
-// `cyfr init` mints, and the private name and address its public half
+// the first run (`cyfr up`) mints, and the private name and address its public half
 // gives the server. tests/fixtures/link.json binds it to
 // Cyfr.RuntimeConfig (private_name/1, resolve_link/3), which derives the
 // same name from the same key. It also holds the link service, cyfr-link
@@ -68,7 +68,7 @@ var (
 )
 
 // ParsePublic reads CYFR_LINK_PUBLIC's text: exactly 64 lowercase
-// hexadecimal digits, the form `cyfr init` writes and the boot reads.
+// hexadecimal digits, the form the first run writes and the boot reads.
 func ParsePublic(text string) (Public, bool) {
 	var p Public
 	if !publicText.MatchString(text) {

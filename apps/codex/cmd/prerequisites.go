@@ -28,7 +28,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// dockerPackages are the packages cyfr init installs.
+// dockerPackages are the packages the first run installs.
 var dockerPackages = []string{"docker.io", "docker-compose-v2", "apparmor"}
 
 // machineSeams is how cyfr observes a machine and changes it.
@@ -300,9 +300,9 @@ func unlockSudo(out io.Writer, again string) error {
 		return sudoNeedsATerminal(again)
 	}
 	if machine.supported() {
-		fmt.Fprintln(out, "Ubuntu will now ask for your password: the one you log in to this machine with. Nothing shows while you type.")
+		fmt.Fprintln(out, "Ubuntu will now ask for your password: the one you log in to this machine with.")
 	} else {
-		fmt.Fprintln(out, "This machine will now ask for your password: the one you log in to it with. Nothing shows while you type.")
+		fmt.Fprintln(out, "This machine will now ask for your password: the one you log in to it with.")
 	}
 	if machine.authenticate() != nil {
 		return passwordRefused{again}
@@ -371,15 +371,15 @@ func requirementCommands(account string) []string {
 	return commands
 }
 
-// prepareMachine is cyfr init's first step. Where only a new login gives
-// this process the docker group (loginIsMissing) it says so and ends init,
+// prepareMachine is the first run's first step. Where only a new login gives
+// this process the docker group (loginIsMissing) it says so and ends the first run,
 // at a terminal or not. Otherwise, at a terminal when this account cannot
 // reach Docker: on Ubuntu 26.04 it shows what is missing,
 // asks, and installs it through one sudo (mayAdminister, unlockSudo); on macOS and Windows it
-// waits for Docker Desktop (awaitDockerDesktop). It answers true when init
+// waits for Docker Desktop (awaitDockerDesktop). It answers true when the run
 // ends here, the rest of it run in a process carrying the docker group or
 // the installation declined, false when this process goes on to prepare
-// the project. Running init again is the retry.
+// the project. Running cyfr up again is the retry.
 func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writer) (bool, error) {
 	// Only a new login cures this, with a terminal or without, so it is
 	// said before anything is installed or written.
@@ -405,7 +405,7 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 	commands := requirementCommands(account.Username)
 	if len(commands) > 0 {
 		fmt.Fprintln(out, "CYFR needs Docker on this machine.")
-		if err := mayAdminister(commands, out, "cyfr init"); err != nil {
+		if err := mayAdminister(commands, out, "cyfr up"); err != nil {
 			return false, err
 		}
 		fmt.Fprintln(out, "These commands install it, as root:")
@@ -417,12 +417,12 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 			return false, interruption{errQuestionInterrupted}
 		}
 		if !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
-			fmt.Fprintln(out, "Nothing was installed. Run cyfr init again when you want to continue.")
+			fmt.Fprintln(out, "Nothing was installed. Run cyfr up again when you want to continue.")
 			return true, nil
 		}
-		err = unlockSudo(out, "cyfr init")
+		err = unlockSudo(out, "cyfr up")
 		if err == nil && machine.apply(commands) != nil {
-			err = errors.New("Installing the requirements failed. Fix what is shown above, then run `cyfr init` again")
+			err = errors.New("Installing the requirements failed. Fix what is shown above, then run `cyfr up` again")
 		}
 		machine.forget()
 		if err != nil {
@@ -459,16 +459,16 @@ var dockerDesktopPrompts = map[string]string{
 	"windows": `While Docker Desktop installs, Windows asks "Do you want to allow this app to make changes to your device?": answer Yes.`,
 }
 
-// dockerPoll is how often init asks whether Docker answers yet.
+// dockerPoll is how often the first run asks whether Docker answers yet.
 var dockerPoll = 2 * time.Second
 
-// awaitDockerDesktop is init's first step on macOS and Windows while Docker
+// awaitDockerDesktop is the first run's first step on macOS and Windows while Docker
 // does not answer. Without Docker Desktop it offers to open Docker's own
 // installer page and says what the installer's prompt will be; declined,
-// init ends having written nothing. Then it waits, writing nothing, until
+// the run ends having written nothing. Then it waits, writing nothing, until
 // Docker answers, with Docker Desktop's own docker program on this
 // process's PATH, since a terminal opened before the install lacks it; an
-// interrupt ends init there.
+// interrupt ends the run there.
 func awaitDockerDesktop(ctx context.Context, system string, out io.Writer) (bool, error) {
 	app, bin := dockerDesktop(system)
 	if _, err := os.Stat(app); err != nil {
@@ -478,7 +478,7 @@ func awaitDockerDesktop(ctx context.Context, system string, out io.Writer) (bool
 			return false, interruption{errQuestionInterrupted}
 		}
 		if !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
-			fmt.Fprintln(out, "Nothing was opened or written. Install Docker Desktop, then run cyfr init again.")
+			fmt.Fprintln(out, "Nothing was opened or written. Install Docker Desktop, then run cyfr up again.")
 			return true, nil
 		}
 		if err := launchBrowser(dockerDesktopPage); err != nil {

@@ -64,17 +64,6 @@ var (
 	screenInstalled = func() bool { return fileExists(screenUnit) }
 )
 
-// stateMarker is the stack's state, which cyfr init makes beside the .env
-// naming how CYFR is reached: together, CYFR's own mark of a project.
-const stateMarker = ".cyfr"
-
-// isCYFRProject reports whether the working directory is a CYFR cyfr init
-// made: a compose file, .cyfr/, and a .env that names CYFR_BROWSER.
-func isCYFRProject() bool {
-	values, err := access.ReadEnvValues(".env")
-	return err == nil && values["CYFR_BROWSER"] != "" && access.HasComposeFile(".") && fileExists(stateMarker)
-}
-
 // uninstallPlan is what cyfr uninstall removes and leaves, read before
 // anything is removed.
 type uninstallPlan struct {
@@ -285,8 +274,11 @@ func (p *uninstallPlan) show(out io.Writer) {
 // runUninstall is `cyfr uninstall` in the working directory: the plan
 // shown, one question, then each removal in turn, and what is left named.
 func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
-	if !isCYFRProject() {
-		dir, _ := os.Getwd()
+	dir, _ := os.Getwd()
+	switch held, err := folderHolds(dir); {
+	case err != nil:
+		return err
+	case !held:
 		return noCYFR(dir)
 	}
 	p, err := readUninstallPlan()

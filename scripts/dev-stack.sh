@@ -34,7 +34,7 @@
 # from 0, so a lone loop keeps port 4000, and it remembers the slot it
 # takes. CYFR is at its private address on the slot's port, the name the
 # tunnel key in .env gives it (`mix cyfr.locus.dev_stack` mints the key
-# once, as `cyfr init` does), so a worktree keeps its name whatever slot it
+# once, as the first run (`cyfr up`) does), so a worktree keeps its name whatever slot it
 # takes. A slot is free when no other loop holds its claim (a lock under
 # XDG_RUNTIME_DIR, else TMPDIR, held for the loop's life), nothing listens
 # on its ports and no Docker network overlaps its subnet; when none is, the
@@ -99,7 +99,7 @@
 # The services' keys reach compose, and CYFR's settings the server, in
 # their environments alone; nothing here prints a key or the check's
 # bearer token. The one secret it prints is the setup link, on the run
-# that writes CYFR_SETUP_TOKEN, as `cyfr init` prints it to the operator.
+# that writes CYFR_SETUP_TOKEN, as the first run (`cyfr up`) prints it to the operator.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

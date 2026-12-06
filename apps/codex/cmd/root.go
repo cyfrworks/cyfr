@@ -70,7 +70,9 @@ joined, or HTTPS off; the message says what to do);
 		if !needsDocker(cmd) {
 			return nil
 		}
-		if cmd.Annotations[startsAnnotation] != "" {
+		// A first run has no .env of its own to refuse yet, and may be
+		// started in a directory that is not CYFR's folder.
+		if cmd.Annotations[startsAnnotation] != "" && folderHoldsCYFR() {
 			if err := refuseDevices(commandSaid(continued(cmd, args).said)); err != nil {
 				return err
 			}

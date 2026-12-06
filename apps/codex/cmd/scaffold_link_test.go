@@ -139,15 +139,14 @@ func TestSnapshotReadsNoScaffoldFileThroughAFolderLinkedOutside(t *testing.T) {
 	}
 }
 
-// cyfr init stops on a folder linked outside the project, as it stops on
+// The first run stops on a folder linked outside the project, as it stops on
 // an unverified release, rather than warning and going on.
-func TestInitStopsOnAFolderLinkedOutside(t *testing.T) {
+func TestTheFirstRunStopsOnAFolderLinkedOutside(t *testing.T) {
 	t.Chdir(t.TempDir())
 	outsideWit(t)
 	refusal := witRelease(t).Write(false)
-	var warn bytes.Buffer
-	err := scaffoldDownloadFailure("0.9.0", fmt.Errorf("extract: %w", refusal), &warn)
-	if err == nil || !errors.Is(err, scaffold.ErrLinkNotFollowed) || !strings.HasSuffix(err.Error(), "; no scaffold file was written") || warn.Len() != 0 {
-		t.Fatalf("init answered %v and warned %q", err, warn.String())
+	err := scaffoldDownloadFailure("0.9.0", fmt.Errorf("extract: %w", refusal), "cyfr up")
+	if !errors.Is(err, scaffold.ErrLinkNotFollowed) || !strings.HasSuffix(err.Error(), "; no scaffold file was written") {
+		t.Fatalf("the first run answered %v", err)
 	}
 }

@@ -397,7 +397,7 @@ defmodule Cyfr.RuntimeConfig do
     end
   end
 
-  # The setup token `cyfr init` writes, optional: it admits the CYFR's
+  # The setup token `cyfr up` writes, optional: it admits the CYFR's
   # first person (`Sanctum.Newcomer`), and unset, setup opens nothing.
   defp instance_setup_token!(getenv) do
     token = getenv.("CYFR_SETUP_TOKEN")
@@ -490,7 +490,7 @@ defmodule Cyfr.RuntimeConfig do
       unset when unset in [nil, ""] and required? ->
         {:error,
          "CYFR_CRYPTO_KEYRING is not set. It is the keyring this CYFR seals its " <>
-           "secrets with, and nothing derives it: `cyfr init` writes one into each " <>
+           "secrets with, and nothing derives it: `cyfr up` writes one into each " <>
            "new .env, and a CYFR that holds data needs the keyring that data was " <>
            "sealed with, as JSON #{@keyring_form}."}
 
@@ -1166,7 +1166,7 @@ defmodule Cyfr.RuntimeConfig do
   the server's port and whether this is a release: `{:ok, address}`, or a
   `Prima.Refusal` row as `resolve_access/1` answers one. The key is the
   64 lowercase hexadecimal digits of the public half of the tunnel key
-  `cyfr init` mints. A release without it is refused, since no address
+  `cyfr up` mints. A release without it is refused, since no address
   then names the server on its own machine; a development or test boot
   without it takes the development key's.
   """
@@ -1215,7 +1215,7 @@ defmodule Cyfr.RuntimeConfig do
   The link service's key to the control channel, `CYFR_LINK_SECRET` as
   the boot read it (`nil` when unset), which a boot with the link on
   requires: `{:ok, secret}` for 64 lowercase hexadecimal digits and
-  nothing else, as `cyfr init` mints it and the link service takes it, or
+  nothing else, as `cyfr up` mints it and the link service takes it, or
   `{:error, sentence}`, which never quotes the value. A space beside the
   digits is refused, not trimmed, since the link service would refuse it.
   """
@@ -1227,7 +1227,7 @@ defmodule Cyfr.RuntimeConfig do
         {:error,
          "CYFR_LINK is on, and CYFR_LINK_SECRET in .env is not 64 lowercase hexadecimal " <>
            "digits, so the link service could not open its control channel. Nothing started. " <>
-           "`cyfr init` mints it for a new CYFR; set it with `openssl rand -hex 32`, or run " <>
+           "`cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, or run " <>
            "`cyfr access link off`."}
   end
 

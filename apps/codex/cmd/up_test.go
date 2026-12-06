@@ -316,7 +316,7 @@ func TestDownStopsAStackWhoseComposeFilesAreAmbiguous(t *testing.T) {
 	}
 }
 
-// A source checkout is a home `cyfr init` never wrote: README's "Prefer a
+// A source checkout is a CYFR the first run never wrote: README's "Prefer a
 // source checkout?" starts it with `cyfr up`, from the checkout's own
 // docker-compose.yml and a .env copied from .env.example, which is all the
 // scenario's directory holds. `cyfr down` stops what that `cyfr up`
@@ -393,8 +393,8 @@ func TestComposeKeysInEnvAreRefusedBeforeAnyDockerCall(t *testing.T) {
 			return runAccess(context.Background(), access.BrowserNone, accessOptions{}, true, &bytes.Buffer{})
 		},
 		"access resume": func(*restoreScenario) error { return runAccessResume(context.Background(), &bytes.Buffer{}) },
-		"init": func(*restoreScenario) error {
-			return runInit(context.Background(), initOptions{noPull: true}, &bytes.Buffer{}, &bytes.Buffer{})
+		"up where CYFR is set up": func(*restoreScenario) error {
+			return upSetUp(context.Background(), initOptions{}, &bytes.Buffer{}, &bytes.Buffer{})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -970,18 +970,5 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 	_, stderr, status := runAsCyfr(t, "real-mismatch", dir, "up")
 	if want := "Error: " + refusal.Message() + "\n"; status != exitStartedLocally || stderr != want {
 		t.Errorf("cyfr up exited %d, printing %q; want exit 3 and %q", status, stderr, want)
-	}
-}
-
-// Where CYFR's folder holds no compose file `cyfr up` says no CYFR is set
-// up on this computer, before the docker group step and any access
-// setting: a missing .env would otherwise read as one with no browser
-// address kind.
-func TestUpRefusesAFolderWithoutACompose(t *testing.T) {
-	folder := t.TempDir()
-	stdout, stderr, status := runAsCyfr(t, "plain", folder, "up")
-	want := "Error: " + noCYFR(folder).Error() + "\n"
-	if status != exitFailure || stdout != "" || stderr != want {
-		t.Fatalf("cyfr up exited %d, printing %q and %q; want exit 1 and %q", status, stdout, stderr, want)
 	}
 }

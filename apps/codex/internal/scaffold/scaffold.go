@@ -343,7 +343,7 @@ var SeccompProfiles = []string{KeeperProfile, ContainerProfile}
 
 // Guides are the guides the scaffold tarball ships at a project's root
 // (scripts/scaffold-tarball.sh's items), each managed, so `cyfr update`
-// refreshes it. `cyfr init` and `cyfr update` name them from here, and
+// refreshes it. `cyfr up` and `cyfr update` name them from here, and
 // TestShippedGuidesAreManaged binds the tarball's list and the repository's
 // root guides to this one.
 var Guides = []string{

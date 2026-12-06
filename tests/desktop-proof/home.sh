@@ -185,7 +185,7 @@ case "$SHAPE" in separate | pair | link) ;; *) fail "$(dirname "$SCRIPT")/home n
 # network of the run's own, which serves tailcat.dev's relay map and the
 # relay it names under an authority it makes at its start; and the link
 # service, the image's cyfr-link, beside the cell on this host's network as
-# this user, with the tunnel key and control secret cyfr init minted for
+# this user, with the tunnel key and control secret the first run minted for
 # the cell and the cell's socket, the
 # stand-in's authority alone trusted and its two names answered by the
 # stand-in. The cell's tunnel listener is the socket in its own folder of
@@ -197,7 +197,7 @@ link_cell() {
   local cell="$1" name
   mkdir -m 0700 "$cell/link" "$cell/link-state"
   for name in CYFR_LINK_KEY CYFR_LINK_SECRET; do
-    [ -n "$(cell_value "$cell" "$name")" ] || fail "cyfr init minted no $name for $cell"
+    [ -n "$(cell_value "$cell" "$name")" ] || fail "the first run minted no $name for $cell"
     LOG_SECRETS+=("$(cell_value "$cell" "$name")")
   done
   identity_env "$cell" CYFR_LINK on

@@ -4,7 +4,7 @@
 defmodule PrismWeb.SetupLive do
   @moduledoc """
   `/setup`: the page the setup link opens (`<CYFR address>/setup#<token>`,
-  which `cyfr init` prints and the CYFR app opens on macOS and Windows). Its
+  which `cyfr up` prints and the CYFR app opens on macOS and Windows). Its
   holder, with a new account or an existing one, becomes the CYFR's
   administrator, once: the first such opening sets the CYFR up.
 

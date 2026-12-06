@@ -1260,7 +1260,7 @@
   ],
   "boot": [
     {
-      "name": "none, as cyfr init writes it",
+      "name": "none, as cyfr up writes it",
       "input": {
         "file": {
           "CYFR_BROWSER": "none",
@@ -1381,7 +1381,7 @@
         "class": "setup_required",
         "code": "access_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr init` for a new CYFR, or `cyfr access browser none|tailnet|domain|proxy` for this one."
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
       }
     },
     {
@@ -1399,7 +1399,7 @@
         "class": "setup_required",
         "code": "access_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr init` for a new CYFR, or `cyfr access browser none|tailnet|domain|proxy` for this one."
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
       }
     },
     {
@@ -5164,7 +5164,7 @@
   ],
   "heads": [
     {
-      "name": "an ordinary machine's .env, as cyfr init writes it",
+      "name": "an ordinary machine's .env, as cyfr up writes it",
       "env": {
         "CYFR_BROWSER": "none",
         "CYFR_HOST": "localhost",
@@ -5193,7 +5193,7 @@
         "code": "access_link_missing",
         "class": "setup_required",
         "payload": {},
-        "sentence": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr init` writes it with the tunnel key it mints for a new CYFR; a CYFR installed by an earlier build is not carried across."
+        "sentence": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR up; a CYFR installed by an earlier build is not carried across."
       }
     },
     {
@@ -5236,7 +5236,7 @@
       }
     },
     {
-      "name": "a hosting machine's .env, as cyfr init writes it, without the link key",
+      "name": "a hosting machine's .env, as cyfr up writes it, without the link key",
       "env": {
         "CYFR_ENTERPRISE": "on",
         "CYFR_BROWSER": "proxy",
@@ -5416,10 +5416,10 @@
         {
           "fixed": {},
           "slots": [],
-          "template": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr init` writes it with the tunnel key it mints for a new CYFR; a CYFR installed by an earlier build is not carried across.",
+          "template": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR up; a CYFR installed by an earlier build is not carried across.",
           "example": {
             "payload": {},
-            "sentence": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr init` writes it with the tunnel key it mints for a new CYFR; a CYFR installed by an earlier build is not carried across."
+            "sentence": "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing started. `cyfr up` writes it with the tunnel key it mints when it sets a new CYFR up; a CYFR installed by an earlier build is not carried across."
           }
         }
       ]
@@ -5431,10 +5431,10 @@
         {
           "fixed": {},
           "slots": [],
-          "template": "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal digits, as `cyfr init` writes it. Nothing started.",
+          "template": "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal digits, as `cyfr up` writes it. Nothing started.",
           "example": {
             "payload": {},
-            "sentence": "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal digits, as `cyfr init` writes it. Nothing started."
+            "sentence": "CYFR_LINK_PUBLIC in .env is not a tunnel public key: it is 64 lowercase hexadecimal digits, as `cyfr up` writes it. Nothing started."
           }
         }
       ]

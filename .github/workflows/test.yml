@@ -1321,7 +1321,7 @@ jobs:
     steps: &desktop-proof-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
+      # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -1424,7 +1424,7 @@ jobs:
         with:
           fetch-depth: 2
       # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
+      # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
       # The service bounds every build with a cgroup of its own, which needs
@@ -1543,7 +1543,7 @@ jobs:
         with:
           fetch-depth: 2
       # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
+      # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
       # The service bounds every runner with a cgroup of its own, which needs
@@ -1657,7 +1657,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
+      # which a host loads at install (cyfr up) and this runner here.
       - &backends-apparmor
         name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
@@ -1927,7 +1927,7 @@ jobs:
     steps: &app-image-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
+      # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
       # The Compose proof drives the stack through the `cyfr` command line
@@ -2039,7 +2039,7 @@ jobs:
       # locus service's runtime role, on the Locus image above, runs a seed
       # reagent for a signed-in person, cyfr dispatching to the worker URL
       # and the runtime calling the host API the shipped file names under
-      # the keys `cyfr init` wrote, the devices `cyfr init` found on the
+      # the keys the first run (`cyfr up`) wrote, the devices it found on the
       # runner given to Locus and the keeper's start line saying what they
       # give, and the app image carries the pinned cosign. Each run fails when its teardown leaves the project behind,
       # which the teardown's stand-in cases hold.
@@ -2234,7 +2234,7 @@ jobs:
     needs: app-image
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # cyfr init offers the Locus containers' AppArmor profile before it
+      # cyfr up offers the Locus containers' AppArmor profile before it
       # writes anything, on a host whose kernel enforces AppArmor.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
@@ -2264,7 +2264,7 @@ jobs:
   # (MIX_ENV=prod) from a tree without apps/enterprise, as the public
   # image's build context is, holds nothing of the hosting application
   # (tests/release-boot/release.sh `release_zone_free`). Started on a
-  # fresh database file, from the deployment file the `cyfr init` built
+  # fresh database file, from the deployment file the `cyfr up` built
   # from apps/codex writes, it migrates the
   # schema itself and answers the readiness check the image's
   # HEALTHCHECK runs, a server at a domain answers at the address its name implies,
@@ -2292,13 +2292,13 @@ jobs:
         uses: ./.github/actions/setup-elixir
         with:
           cache-key-prefix: mix-release-boot
-      # Every cell's deployment file is the one `cyfr init`, built from
+      # Every cell's deployment file is the one the first run (`cyfr up`), built from
       # apps/codex, writes.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/codex/go.mod
           cache-dependency-path: apps/codex/go.sum
-      # cyfr init offers the Locus profile where the kernel has not loaded
+      # cyfr up offers the Locus profile where the kernel has not loaded
       # it, and refuses with no terminal to ask at.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
@@ -2402,14 +2402,14 @@ jobs:
     steps: &browser-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
+      # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
       - name: Cache deps and the prod build
         uses: ./.github/actions/setup-elixir
         with:
           cache-key-prefix: mix-browser
-      # Every cell's deployment file is the one `cyfr init`, built from
+      # Every cell's deployment file is the one the first run (`cyfr up`), built from
       # apps/codex, writes, and the grant proof builds the command line too.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

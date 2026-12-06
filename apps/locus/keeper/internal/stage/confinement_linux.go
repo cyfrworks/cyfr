@@ -66,7 +66,7 @@ func Confinement() (enforced bool, err error) {
 		return true, fmt.Errorf("the image names no AppArmor profile at %s", ProfileNameFile)
 	}
 	if label != name+" (enforce)" {
-		return true, fmt.Errorf("the container runs under the AppArmor label %q, not this release's profile %s (enforce). Run `%s` on the host, and start the stack under it as docker-compose.yml names it from .env's CYFR_LOCUS_APPARMOR, which cyfr init and cyfr update write",
+		return true, fmt.Errorf("the container runs under the AppArmor label %q, not this release's profile %s (enforce). Run `%s` on the host, and start the stack under it as docker-compose.yml names it from .env's CYFR_LOCUS_APPARMOR, which cyfr up and cyfr update write",
 			label, name, fmt.Sprintf(LoadProfile, name))
 	}
 	return true, nil

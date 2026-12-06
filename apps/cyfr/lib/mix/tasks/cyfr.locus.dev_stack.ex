@@ -56,18 +56,18 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStack do
   once on the machine, that settles it. It then writes into `.env`, made
   mode 0600 before it is written, each setting a mix boot needs that
   neither `.env` nor the environment sets: `CYFR_SETUP_TOKEN`, `CYFR_LOCUS_RUNTIME_ROOT` and `CYFR_LOCUS_BACKENDS_KEY` minted as
-  `cyfr init` mints them, 32 random bytes as 64 lowercase hexadecimal
+  `cyfr up` mints them, 32 random bytes as 64 lowercase hexadecimal
   digits. `CYFR_LOCUS_BUILDS_KEY`, which a boot refuses without
   `CYFR_LOCUS_BACKENDS_URL`, is never written: unset, it is minted for the
   run. A value already set is
   kept; one the environment sets empty over the file, or one its reader
   at boot refuses, is refused. Nothing is written when anything is
   refused. It mints the tunnel key, `CYFR_LINK_KEY` and `CYFR_LINK_PUBLIC`,
-  as `cyfr init` does when neither is set, and refuses one set alone. It
+  as `cyfr up` does when neither is set, and refuses one set alone. It
   then prints `wrote NAME...` when it wrote, `address <url>`, the private
   address the server boots at (`Cyfr.RuntimeConfig.resolve_link/3`), and
   `setup <link>`, the setup link at that address (`/setup#<token>`), when
-  it wrote the setup token, as `cyfr init` prints it; a `server NAME=VALUE` line for
+  it wrote the setup token, as `cyfr up` prints it; a `server NAME=VALUE` line for
   each of CYFR's settings above and the builds key; and `compose
   NAME=VALUE` lines for the three keys compose hands the services:
   `LOCUS_RUNTIME_KEY`, the runtime's id's key derived from the root
@@ -593,7 +593,7 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStack do
   defp minted(_key),
     do: {:write, Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)}
 
-  # The tunnel key, minted as `cyfr init` mints it when neither half is
+  # The tunnel key, minted as `cyfr up` mints it when neither half is
   # set (tests/fixtures/link.json): an X25519 private key clamped as
   # WireGuard's are and a pre-shared key, never zero, as `CYFR_LINK_KEY`,
   # and the public half as `CYFR_LINK_PUBLIC`. One half set without the

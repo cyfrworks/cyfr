@@ -232,8 +232,9 @@ func TestTheLoadCommandIsTheKeepers(t *testing.T) {
 	}
 }
 
-// cyfr init asks before it writes anything: a person who declines keeps
-// the folder as it was, and one who loads it gets .env naming the profile.
+// The first run asks before it writes anything: a person who declines
+// keeps the folder as it was, and one who loads it gets .env naming the
+// profile.
 func TestInitAsksBeforeItWritesAnything(t *testing.T) {
 	dir := newInitProject(t)
 	useFakeEngine(t)
@@ -243,7 +244,7 @@ func TestInitAsksBeforeItWritesAnything(t *testing.T) {
 	before, _ := os.ReadDir(dir)
 	var out bytes.Buffer
 	err := initProject(context.Background(), initOptions{}, nil, &out, &out)
-	if want := declined("cyfr init"); err == nil || err.Error() != want {
+	if want := declined("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("init answered %v, want %q\n%s", err, want, out.String())
 	}
 	if after, _ := os.ReadDir(dir); len(after) != len(before) {
@@ -251,18 +252,23 @@ func TestInitAsksBeforeItWritesAnything(t *testing.T) {
 	}
 }
 
-// A .env init writes names the profile built into this cyfr, whatever it
-// named before.
-func TestInitNamesTheProfileInEnv(t *testing.T) {
+// A .env that names no profile gains the one built into this cyfr, as a
+// key it lacks; one that names another release's keeps it, since only
+// cyfr update changes it, with the images it names (a start by cyfr up
+// under this cyfr's profile would leave the older keeper refusing its
+// boot).
+func TestTheKeysAddedNameTheProfileOnlyWhereEnvNamesNone(t *testing.T) {
 	newInitProject(t)
-	if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\nCYFR_PORT=4000\n"+appArmorEnv+"="+olderName+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ensureEnvFileKeys(".env"); err != nil {
-		t.Fatal(err)
-	}
-	if values, _ := access.ReadEnvValues(".env"); values[appArmorEnv] != name {
-		t.Fatalf(".env names %q, want %q", values[appArmorEnv], name)
+	for _, c := range []struct{ held, want string }{{"", name}, {appArmorEnv + "=\n", name}, {appArmorEnv + "=" + olderName + "\n", olderName}} {
+		if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\nCYFR_PORT=4000\n"+c.held), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ensureEnvFileKeys(".env"); err != nil {
+			t.Fatal(err)
+		}
+		if values, _ := access.ReadEnvValues(".env"); values[appArmorEnv] != c.want {
+			t.Errorf("over %q, .env names %q, want %q", c.held, values[appArmorEnv], c.want)
+		}
 	}
 }
 

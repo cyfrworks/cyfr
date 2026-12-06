@@ -7,7 +7,7 @@ defmodule Cyfr.EnvExampleSecretsTest do
   (`.env.example` and each service's `.env.*.example`) contain no values
   matching the credential patterns below. A key the stack needs — the
   worker root, the backends key, the builds key, a service key — is left
-  empty for `cyfr init` or the operator to generate, never shipped.
+  empty for `cyfr up` or the operator to generate, never shipped.
   """
   use ExUnit.Case, async: true
 
@@ -48,7 +48,7 @@ defmodule Cyfr.EnvExampleSecretsTest do
 
   # The keys are generated per deployment: shipped with a value, every
   # deployment that copied the example would share it. Each is assigned
-  # empty, the line `cyfr init` writes its minted key on.
+  # empty, the line `cyfr up` writes its minted key on.
   test "every key the stack needs is shipped assigned and empty" do
     text = File.read!(Path.join(@root, ".env.example"))
 

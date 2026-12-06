@@ -848,7 +848,7 @@ CYFR_LINK_PUBLIC=$public" ] || echo ".env holds $(printf '%q' "$(cat "$case_dir/
   [ "$(printf '%s\n' "$setup" "$root" "$backends" "$builds" "$public" | sort -u | wc -l)" = 5 ] || echo "the minted keys are not five"
   address="$(private "$public" "$port")"
   # The one secret printed: the setup link, at the private address, as
-  # `cyfr init` prints it.
+  # `cyfr up` prints it.
   grep -qxF "dev-stack: set up its first person, who administers it, at $address/setup#$setup" "$case_dir/out" ||
     echo "the run did not print the setup link: $(cat "$case_dir/out")"
   grep -qxF "dev-stack: .env is mode 0600 and now sets CYFR_SETUP_TOKEN, CYFR_LOCUS_RUNTIME_ROOT, CYFR_LOCUS_BACKENDS_KEY, CYFR_LINK_KEY, CYFR_LINK_PUBLIC." "$case_dir/out" ||

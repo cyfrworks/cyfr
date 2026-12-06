@@ -1522,7 +1522,7 @@ func TestUpdateRefusesTheThreeContainerReleasesEnvBeforeAnythingChanges(t *testi
 		"CYFR_LOCUS_BUILDS_KEY=" + threeContainerBuildsKey + "\n"
 	s.edit(".env", old)
 	out, err := s.run(context.Background())
-	want := "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr init` for a new CYFR, or `cyfr access browser none|tailnet|domain|proxy` for this one."
+	want := "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("the update of a .env naming CYFR_ACCESS answered %v, not %q\n%s", err, want, out)
 	}
@@ -1777,7 +1777,7 @@ func TestUpdateRefusesARetiredNetworkAnotherProjectUses(t *testing.T) {
 
 // The bundled stack is a service named cyfr and a service running the
 // Locus image, under any name: a compose file without either is refused
-// before any docker call, naming `cyfr init --force`, and one with both
+// before any docker call, naming `cyfr up --force`, and one with both
 // and no other of the stack's names is updated to the release's file.
 func TestUpdateRefusesAComposeWithoutTheStack(t *testing.T) {
 	shipped := string(shippedCompose(t))
@@ -1788,7 +1788,7 @@ func TestUpdateRefusesAComposeWithoutTheStack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, []byte(strings.ReplaceAll(shipped, c.from, c.to)), nil)
 			out, err := s.run(context.Background())
-			if err == nil || !strings.Contains(err.Error(), c.lacks) || !strings.Contains(err.Error(), "Run 'cyfr init --force' to regenerate docker-compose.yml (.env is kept), then 'cyfr update' again.") {
+			if err == nil || !strings.Contains(err.Error(), c.lacks) || !strings.Contains(err.Error(), "Run 'cyfr up --force' to lay docker-compose.yml down again (.env is kept) and start CYFR, then 'cyfr update' again.") {
 				t.Fatalf("update answered %v\n%s", err, out)
 			}
 			if log := s.dockerLog(); log != nil {

@@ -20,7 +20,7 @@ import (
 // env: path, the device's own, where this machine has both devices as such
 // a computer needs them, and empty where it does not, which the container
 // is given /dev/null for and the keeper reads as no device. The value is no
-// preference: cyfr init writes it for a project it makes, cyfr update and
+// preference: the first run (cyfr up) writes it for the CYFR it sets up, cyfr update and
 // cyfr restore write it from what the machine has, and the commands that
 // start the stack as .env stands refuse any other (refuseDevices).
 type vmDevice struct{ env, path string }

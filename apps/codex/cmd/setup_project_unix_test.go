@@ -561,6 +561,27 @@ func TestSetupsWorkStartsAgainAfterAFailedStart(t *testing.T) {
 	}
 }
 
+// A .env that a first run at a terminal left before its reach question
+// was answered is this computer only in the app's Set up and start, which
+// asks nothing: it says so in .env and starts.
+func TestSetupsWorkStartsAFirstRunLeftBeforeItsReachAnswer(t *testing.T) {
+	p := newWorkProject(t)
+	if _, err := p.run(t.Context(), p.project); err != nil {
+		t.Fatal(err)
+	}
+	env := filepath.Join(p.project, ".env")
+	if err := access.EditEnvFile(env, nil, []string{"CYFR_BROWSER"}); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := p.run(t.Context(), p.project)
+	if err != nil || !slices.Equal(steps, []string{"start"}) || p.starts() != 2 {
+		t.Fatalf("the app's setup answered %v after %v, %d starts", err, steps, p.starts())
+	}
+	if browser, _ := parseEnvFile(readEnv(t, p.project)).value("CYFR_BROWSER"); browser != access.BrowserNone {
+		t.Errorf("the app's setup left CYFR_BROWSER=%q, want none", browser)
+	}
+}
+
 // A cancel ends what hangs before the start and starts nothing. A start
 // once begun runs to its end, and what asked waits for it.
 func TestSetupsWorkCancelled(t *testing.T) {
@@ -962,7 +983,7 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 	}
 }
 
-// An interrupted pull is the last cyfr init makes, and is told as no
+// An interrupted pull is the last the first run makes, and is told as no
 // image's failure.
 func TestInitsPullsEndAtAnInterrupt(t *testing.T) {
 	p := newWorkProject(t)

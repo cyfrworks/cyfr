@@ -85,13 +85,13 @@ func volumesAsked(dir string) string {
 	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(dir)
 }
 
-// runInitHere runs cyfr init in the working directory and answers its
+// runInitHere runs the first run in the working directory and answers its
 // output.
 func runInitHere(t *testing.T) string {
 	t.Helper()
 	var out bytes.Buffer
-	if err := runInit(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
-		t.Fatalf("init: %v\n%s", err, out.String())
+	if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+		t.Fatalf("the first run: %v\n%s", err, out.String())
 	}
 	return out.String()
 }
@@ -214,10 +214,10 @@ func TestADeviceThisMachineLacksIsNotPassedToDocker(t *testing.T) {
 	}
 }
 
-// cyfr init run again in a project that exists, which its help calls safe,
-// writes no device: the update that first gives them says what that
-// removes, and init says it is cyfr update that does.
-func TestInitInAProjectThatExistsLeavesTheDevicesToTheUpdate(t *testing.T) {
+// The first run over a .env that exists (a run stopped before its compose
+// file was laid down) writes no device: the update that first gives them
+// says what that removes, and the run says it is cyfr update that does.
+func TestTheFirstRunOverAnEnvThatExistsLeavesTheDevicesToTheUpdate(t *testing.T) {
 	devicesHere(t, true)
 	newInitProject(t)
 	useFakeEngine(t)
@@ -227,13 +227,13 @@ func TestInitInAProjectThatExistsLeavesTheDevicesToTheUpdate(t *testing.T) {
 	out := runInitHere(t)
 	devicesAre(t, "<unset>", "<unset>")
 	if !strings.Contains(out, devicesUpdateGives+"\n") || strings.Contains(out, devicesSignInAgain) {
-		t.Fatalf("init in a project that exists does not say cyfr update gives the devices, or says what the update says:\n%s", out)
+		t.Fatalf("the first run over a .env that exists does not say cyfr update gives the devices, or says what the update says:\n%s", out)
 	}
 }
 
-// cyfr init run in the folder before the update that first gives the
+// cyfr up adding the keys .env lacks before the update that first gives the
 // devices leaves that update its sentence.
-func TestInitBeforeTheUpdateLeavesTheSentenceToIt(t *testing.T) {
+func TestUpBeforeTheUpdateLeavesTheSentenceToIt(t *testing.T) {
 	devicesHere(t, true)
 	newUpdateScenario(t, shippedCompose(t), nil)
 	said := func() bool {
@@ -245,14 +245,14 @@ func TestInitBeforeTheUpdateLeavesTheSentenceToIt(t *testing.T) {
 		return strings.Contains(out.String(), devicesSignInAgain+"\n")
 	}
 	if !said() {
-		t.Fatal("before cyfr init, the offer does not say programs sign in again")
+		t.Fatal("before cyfr up, the offer does not say programs sign in again")
 	}
 	if _, err := ensureEnvFileKeys(".env"); err != nil {
 		t.Fatal(err)
 	}
 	devicesAre(t, "<unset>", "<unset>")
 	if !said() {
-		t.Error("after cyfr init, the update that first gives the devices says nothing of signing in again")
+		t.Error("after cyfr up, the update that first gives the devices says nothing of signing in again")
 	}
 }
 

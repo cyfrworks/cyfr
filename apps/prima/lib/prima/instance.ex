@@ -6,7 +6,7 @@ defmodule Prima.Instance do
   One opening of one CYFR: which CYFR, and which of its openings.
 
   `id` names the CYFR through every close, opening and restore. It is
-  minted once, when the CYFR is made (`cyfr init` in the ordinary release),
+  minted once, when the CYFR is made (`cyfr up` in the ordinary release),
   and its file records it: an opening under another id is refused.
 
   `activation` names one opening of it. The owner mints it at each

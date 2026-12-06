@@ -11,7 +11,7 @@
 #       four spaces, are exactly two, each once: the removal of the stack's
 #       volumes, every name quoted alone, and the removal of the AppArmor
 #       profile PROFILE, whose name is the product's shape (cyfr-locus- and
-#       twelve hex digits), which cyfr init installed as root under
+#       twelve hex digits), which the first run installed as root under
 #       /etc/apparmor.d; and the transcript's lines holding the word rm are
 #       those two alone, so no removal is said in a sentence or at another
 #       indent either. No printed command removes a file or a folder of the

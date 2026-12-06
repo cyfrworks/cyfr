@@ -206,7 +206,7 @@ if config_env() != :test do
     end
   end
 
-  # This CYFR's id, minted once by `cyfr init`, handed to its description
+  # This CYFR's id, minted once by `cyfr up`, handed to its description
   # as written: the description refuses it missing or of another form when
   # the CYFR opens (`Cyfr.RuntimeConfig.instance_description/0`), so a cold
   # `bin/cyfr eval` needs none. Unset, development keeps its config file's.
@@ -219,7 +219,7 @@ if config_env() != :test do
   # (`Opus.Programs`): CYFR_LOCUS_BACKENDS_URL, the base URL
   # of its listener (compose: http://locus:4101), and
   # CYFR_LOCUS_BACKENDS_KEY, the service key as 64 hexadecimal digits, the
-  # value the service holds as LOCUS_BACKENDS_KEY (`cyfr init` generates
+  # value the service holds as LOCUS_BACKENDS_KEY (`cyfr up` generates
   # it). With either unset, no program can be created or started; a
   # malformed value refuses the boot naming the variable and never the key.
   locus_backends_setting = fn read ->

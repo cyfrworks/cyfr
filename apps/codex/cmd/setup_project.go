@@ -169,7 +169,7 @@ func dockerReady(ctx context.Context) (ready bool, why string, fixable bool) {
 }
 
 // dockerRemedy is what makes Docker answer this account here, for a person
-// to do: on Ubuntu 26.04 the commands to run as root, as cyfr init runs
+// to do: on Ubuntu 26.04 the commands to run as root, as cyfr up runs
 // them (requirementCommands); on macOS and Windows Docker Desktop's page;
 // on any other Linux Docker's own page on installing it. The app shows
 // them and runs none.
@@ -340,6 +340,11 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	}
 	if ctx.Err() != nil {
 		return errSetupCancelled
+	}
+	// The app asks nothing: a .env a first run at a terminal left before
+	// its reach question was answered is this computer only.
+	if err := recordLocal(); err != nil {
+		return err
 	}
 	step(setupStepStart)
 	// Compose names the project after the folder as it was chosen, through

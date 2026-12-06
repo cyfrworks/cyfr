@@ -775,9 +775,17 @@ var accessStatusCmd = &cobra.Command{
 
 // runAccess is `cyfr access browser <kind>`: the preview, the
 // confirmation, then the switch under the lock, for tailnet with the join
-// first.
+// first, ending on CYFR's addresses (browserClose).
 // The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
+	return changeBrowser(ctx, browser, o, yes, browserClose(ctx, out, true), out)
+}
+
+// changeBrowser is the change of CYFR's browser address cyfr access
+// browser makes, and the first run with the answer to its question (yes:
+// the answer is the confirmation), finish ending it: on a CYFR that never
+// started, the switch writes .env and starts nothing.
+func changeBrowser(ctx context.Context, browser string, o accessOptions, yes bool, finish func(stackEngine, accessChange, bool), out io.Writer) error {
 	// As setup's run and the app's change: this computer's own Docker,
 	// before anything is joined, recovered or written.
 	if err := dockerAnswersHere(ctx); err != nil {
@@ -829,7 +837,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			return accessChange{}, errDeclined
 		}
 		return c, nil
-	}, browserClose(out, true))
+	}, finish)
 	if errors.Is(err, errDeclined) {
 		return nil
 	}
@@ -878,7 +886,7 @@ func setUpAt(ctx context.Context, e stackEngine, p access.Preview) (fresh bool, 
 // error, errDeclined among them, makes none); the switch to its target,
 // request id id, which runs to its end once it begins: an interrupt then
 // is the journal's to recover, never a half-made change walked away from;
-// the sentence it ends on; and finish, under the lock, told whether the
+// and finish, under the lock, the change's closing, told whether the
 // switch was done (rather than started on this machine only). The CYFR
 // app's change (app) heeds ctx only until it holds the lock: a quit before
 // then changes nothing, and from recovery on, the first step that may
@@ -910,25 +918,30 @@ func confirmedChange(ctx context.Context, command, id string, out io.Writer, app
 	if local := (startedLocally{}); err != nil && !errors.As(err, &local) {
 		return err
 	}
-	if err == nil {
-		fmt.Fprintln(out, switchedSentence(ctx, p.New, p.NewWords))
-		if p.Reopen {
-			printTailscale(ctx, e, out)
-		}
-	}
 	finish(e, c, err == nil)
 	return err
 }
 
+// sayDone is what a change done says first, the closing a command's
+// finish gives it: how CYFR is reached now (switchedSentence) and, for a
+// tailnet served again, Tailscale's own health.
+func sayDone(ctx context.Context, e stackEngine, c accessChange, out io.Writer) {
+	fmt.Fprintln(out, switchedSentence(ctx, c.p.New, c.p.NewWords))
+	if c.p.Reopen {
+		printTailscale(ctx, e, out)
+	}
+}
+
 // browserClose is how a change of the browser address finishes: once it
-// is done, CYFR's addresses with the browser address's QR code where
+// is done, its closing sentence (sayDone), CYFR's addresses with the browser address's QR code where
 // addresses (the command's; the CYFR app's change ends on its sentences)
 // and a proxy's stated limit; then, done or started on this machine only,
 // the setup link of a CYFR no one is set up on, where addresses.
-func browserClose(out io.Writer, addresses bool) func(stackEngine, accessChange, bool) {
-	return func(_ stackEngine, c accessChange, done bool) {
+func browserClose(ctx context.Context, out io.Writer, addresses bool) func(stackEngine, accessChange, bool) {
+	return func(e stackEngine, c accessChange, done bool) {
 		p := c.p
 		if done {
+			sayDone(ctx, e, c, out)
 			if addresses {
 				printAddress(out, p.NewWords)
 			}
@@ -1247,7 +1260,7 @@ func changeInFolder(ctx context.Context, target access.Target, way desktop.WaysA
 			return accessChange{}, refusalError{access.Stale(c.p.OldWords)}
 		}
 		return c, nil
-	}, browserClose(out, false))
+	}, browserClose(ctx, out, false))
 }
 
 // reachedNow fills a with how the CYFR e opens is reached now, as .env

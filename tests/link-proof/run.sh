@@ -307,17 +307,20 @@ tags="$(cat "$(cd "$HERE" && go list -m -f '{{.Dir}}' github.com/tailscale/tailc
 chmod 755 "$WORK/bin/link-proof"
 ok "built $CYFR and $WORK/bin/link-proof"
 
-step "the project's directory: the shipped file, the overlay, and the .env cyfr init writes, the link on"
-cp "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml"
-cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
+step "the project's directory: the .env cyfr up's first run writes, the shipped file and the overlay, the link on"
 # The person's, as the scaffold's: a folder the compose file binds that is
 # not there is made by Docker as root at the first start.
 cp -R "$ROOT/seed/aqua" "$WORK/aqua"
 cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$WORK/keeper.seccomp.json"
 cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"
 cp "$ROOT/.env.example" "$WORK/.env.example"
-cyfr_cli init --no-interactive --no-pull </dev/null >"$WORK/init.log" 2>&1 || fail "cyfr init failed: $(tail -n 30 "$WORK/init.log")"
-[ -f "$WORK/.env" ] || fail "cyfr init wrote no .env"
+# The first run before the compose file is there: this development build
+# then writes the files and keys and starts nothing, so the proof's
+# settings are in .env before the first start.
+cyfr_cli up --no-interactive --no-pull </dev/null >"$WORK/init.log" 2>&1 || fail "cyfr up's first run failed: $(tail -n 30 "$WORK/init.log")"
+[ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
+cp "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml"
+cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
 # The link on, and a registry, its OCI host and a directory at an address
 # this deployment's egress refuses, so nothing of the run reaches cyfr.run.
 env_set CYFR_LINK on
@@ -328,7 +331,7 @@ env_set CYFR_LOCUS_BUILDS_KEY ""
 env_set PROOF_APP_IMAGE "$IMAGE"
 PORT="$(env_value CYFR_PORT)"
 PORT="${PORT:-4000}"
-[ -n "$(env_value CYFR_LINK_KEY)" ] && [ -n "$(env_value CYFR_LINK_SECRET)" ] || fail "cyfr init minted no tunnel key or control secret"
+[ -n "$(env_value CYFR_LINK_KEY)" ] && [ -n "$(env_value CYFR_LINK_SECRET)" ] || fail "cyfr up's first run minted no tunnel key or control secret"
 ok "wrote $WORK/.env: CYFR_BROWSER=$(env_value CYFR_BROWSER), CYFR_LINK=on, the tunnel key and control secret minted"
 
 step "the stand-in for tailcat.dev, then cyfr and the link, started by cyfr up"

@@ -130,7 +130,7 @@ var appArmorProfileCmd = &cobra.Command{
 
   ` + loadAppArmor + `
 
-cyfr init, update, up, restore and access run those two steps through one sudo at a terminal on Ubuntu 26.04 where the machine has not loaded this name; the keeper names this command when its boot finds it does not run under its release's profile.`,
+cyfr up, update, restore and access run those two steps through one sudo at a terminal on Ubuntu 26.04 where the machine has not loaded this name; the keeper names this command when its boot finds it does not run under its release's profile.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		_, err := cmd.OutOrStdout().Write(apparmor.Profile)

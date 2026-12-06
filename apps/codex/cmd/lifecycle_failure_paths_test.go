@@ -123,10 +123,10 @@ func TestUpdateRefusesRestartUnderAnUnreadComposeFile(t *testing.T) {
 	}
 }
 
-// init --force that cannot remove one of the files it re-fetches names
+// up --force that cannot remove one of the files it re-fetches names
 // what is on disk after the download: the files it removed and the download
 // laid down again, or the ones it removed and the download did not.
-func TestInitForceDescribesFilesMissingAfterDownloadFailure(t *testing.T) {
+func TestUpForceDescribesFilesMissingAfterDownloadFailure(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		download func(string) error
@@ -159,14 +159,14 @@ func TestInitForceDescribesFilesMissingAfterDownloadFailure(t *testing.T) {
 			if c.download != nil {
 				downloadScaffold = c.download
 			}
-			savedForce, _ := initCmd.Flags().GetBool("force")
-			t.Cleanup(func() { _ = initCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
-			if err := initCmd.Flags().Set("force", "true"); err != nil {
+			savedForce, _ := upCmd.Flags().GetBool("force")
+			t.Cleanup(func() { _ = upCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
+			if err := upCmd.Flags().Set("force", "true"); err != nil {
 				t.Fatal(err)
 			}
-			err := initCmd.RunE(initCmd, nil)
+			err := upCmd.RunE(upCmd, nil)
 			if err == nil || !strings.Contains(err.Error(), "could not remove Caddyfile") || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("init answered %v, want it to say %q", err, c.want)
+				t.Fatalf("up --force answered %v, want it to say %q", err, c.want)
 			}
 			for _, name := range []string{"docker-compose.yml", "keeper.seccomp.json"} {
 				if _, statErr := os.Stat(filepath.Join(s.project, name)); errors.Is(statErr, fs.ErrNotExist) != c.missing {
@@ -231,10 +231,10 @@ func TestPreStopExitsReportTheComposeFileAsItIs(t *testing.T) {
 	}
 }
 
-// init --force whose download fails verification still names what its
+// up --force whose download fails verification still names what its
 // removals left: the file it could not remove and the ones it removed,
 // missing since the refusal extracts nothing.
-func TestInitForceReportsItsRemovalsWhenVerificationFails(t *testing.T) {
+func TestUpForceReportsItsRemovalsWhenVerificationFails(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		obstructed bool
@@ -259,16 +259,16 @@ func TestInitForceReportsItsRemovalsWhenVerificationFails(t *testing.T) {
 			savedDownload := downloadScaffold
 			t.Cleanup(func() { downloadScaffold = savedDownload })
 			downloadScaffold = func(string) error { return fmt.Errorf("signature refused: %w", release.ErrUnverified) }
-			savedForce, _ := initCmd.Flags().GetBool("force")
-			t.Cleanup(func() { _ = initCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
-			if err := initCmd.Flags().Set("force", "true"); err != nil {
+			savedForce, _ := upCmd.Flags().GetBool("force")
+			t.Cleanup(func() { _ = upCmd.Flags().Set("force", fmt.Sprint(savedForce)) })
+			if err := upCmd.Flags().Set("force", "true"); err != nil {
 				t.Fatal(err)
 			}
-			err := initCmd.RunE(initCmd, nil)
+			err := upCmd.RunE(upCmd, nil)
 			if err == nil || !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "failed verification") {
-				t.Fatalf("init answered %v, want the verification refusal", err)
+				t.Fatalf("up --force answered %v, want the verification refusal", err)
 			}
-			for _, want := range append(c.want, "run 'cyfr init --force' again") {
+			for _, want := range append(c.want, "run 'cyfr up --force' again") {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal does not say %q: %v", want, err)
 				}

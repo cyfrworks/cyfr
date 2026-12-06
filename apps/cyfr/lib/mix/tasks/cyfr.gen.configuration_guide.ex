@@ -78,7 +78,7 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     #{Prima.Glossary.sentence(:entry)}
     #{Prima.Glossary.sentence(:reference)}
 
-    `.env.example` is the starting `.env`: the keys and addresses `cyfr init`
+    `.env.example` is the starting `.env`: the keys and addresses `cyfr up`
     writes, and the deployment choices commented out. The Locus services'
     own settings, the runtime's among them, are in `.env.locus.example`, one
     file for every role. A `CYFR_*` name in the server's `.env` that no table
@@ -137,7 +137,7 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     ## Compose-only variables
 
     No release reads these: `docker-compose.yml` reads the containers'
-    limits and devices from `.env`, `cyfr init` writes the tunnel key's
+    limits and devices from `.env`, `cyfr up` writes the tunnel key's
     private half there beside its public half, and the `cyfr` command reads
     the machine's kind there to choose its image.
 

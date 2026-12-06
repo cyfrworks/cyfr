@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/cyfr/codex/internal/access"
@@ -11,11 +12,12 @@ import (
 )
 
 func init() {
-	internalCmd.AddCommand(dockerRunCmd, setupProjectCmd)
+	internalCmd.AddCommand(dockerRunCmd, setupProjectCmd, folderHoldsCYFRCmd)
 	rootCmd.AddCommand(internalCmd)
 }
 
-// internalCmd holds the commands cyfr runs of itself and no person runs.
+// internalCmd holds the commands cyfr and its install script run of it,
+// and no person runs.
 var internalCmd = &cobra.Command{
 	Use:    "internal",
 	Short:  "Commands cyfr runs of itself",
@@ -34,5 +36,32 @@ var dockerRunCmd = &cobra.Command{
 	DisableFlagParsing: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		os.Exit(access.WatchdogMain(args, os.Stdin, os.Stdout, os.Stderr))
+	},
+}
+
+// folderHoldsCYFRCmd answers the install script whether CYFR's folder
+// holds a CYFR, so the script runs the first run only where none is: it
+// prints yes or no (folderHolds), and refuses as every command does a
+// folder setting it refuses and a folder it cannot look at.
+var folderHoldsCYFRCmd = &cobra.Command{
+	Use:    "folder-holds-cyfr",
+	Short:  "Print whether CYFR's folder holds a CYFR: yes or no",
+	Hidden: true,
+	Args:   cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dir, err := cyfrFolder()
+		if err != nil {
+			return err
+		}
+		held, err := folderHolds(dir)
+		if err != nil {
+			return err
+		}
+		answer := "no"
+		if held {
+			answer = "yes"
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), answer)
+		return err
 	},
 }

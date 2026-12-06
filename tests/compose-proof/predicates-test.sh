@@ -22,7 +22,7 @@
 #   published_ports_hold every binding a kind publishes, including loopback SOCKS5
 #   proxy_publication_holds the proxy listener published, and answering,
 #                       with proxy alone, at the head's address
-#   keeper_wall_holds   the devices cyfr init writes from the machine's, and
+#   keeper_wall_holds   the devices the first run writes from the machine's, and
 #                       the keeper's start line under them
 #   candidate release   the manifest tests/lib/candidate-release.sh writes
 #                       for the update cases, called as run.sh calls it,

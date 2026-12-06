@@ -330,7 +330,7 @@ carries the policy the frame's rules derive
 directive). The probe (`tinctures/frame-probe/probe.js`) makes nine attempts
 from inside it. Every browser reaches the server through the harness's proxy
 (`lib.mjs`) at `https://cyfr.test`, the home the server is started as
-(`CYFR_HOST` and `CYFR_PUBLIC_URL` as `cyfr init` writes them,
+(`CYFR_HOST` and `CYFR_PUBLIC_URL` as `cyfr access browser domain` writes them,
 `harness.sh`); the proxy answers only the 302s of the redirect attempt (no
 tincture route redirects) and forwards the rest as the stack's proxy
 forwards it. The document's origin is `null` in all three browsers.

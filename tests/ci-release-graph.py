@@ -1576,7 +1576,7 @@ def check_goreleaser(config):
             return f".goreleaser.yml writes a Homebrew {key}, which the release workflow writes from the DMG alone"
     # checksums.txt is signed into the protobuf bundle sigstore-go reads:
     # cosign 2 writes its legacy bundle without --new-bundle-format, which
-    # `cyfr init` and `cyfr update` refuse.
+    # `cyfr up` and `cyfr update` refuse.
     signs = config.get("signs") or []
     if [(s.get("cmd"), s.get("artifacts"), s.get("signature"), s.get("args")) for s in signs] != [
         (CHECKSUM_SIGN_CMD, "checksum", "${artifact}.sigstore.json", CHECKSUM_SIGN_ARGS)

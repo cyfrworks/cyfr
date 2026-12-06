@@ -56,7 +56,7 @@ defmodule Cyfr.DocsDriftTest do
 
   # The names the roster spells that no release reads: those other
   # programs own (`Roster.foreign/0`), which their owners document, and
-  # those a deployment's `.env` carries for compose or `cyfr init` alone
+  # those a deployment's `.env` carries for compose or `cyfr up` alone
   # (`Roster.compose_only/0`).
   defp spelled_not_read do
     MapSet.new(Enum.map(Roster.foreign(), &elem(&1, 0)) ++ Roster.compose_only())
@@ -1079,7 +1079,7 @@ defmodule Cyfr.DocsDriftTest do
   # The builds role is one variable of the control plane's, its key, read by
   # one resolver beside the backends URL
   # (`Cyfr.RuntimeConfig.resolve_locus_builds/1`), which `.env.example`
-  # assigns for `cyfr init` to mint. The configuration guide documents it.
+  # assigns for `cyfr up` to mint. The configuration guide documents it.
   test "the builds role's key is assigned in .env.example and documented in the guide" do
     read =
       @repo_root
@@ -1106,7 +1106,7 @@ defmodule Cyfr.DocsDriftTest do
   # The backends service is four variables of the control plane's, read by
   # `config/runtime.exs` (its two periods through the platform settings
   # roster), documented in the configuration guide; `.env.example` assigns
-  # the key for `cyfr init` to mint, and compose sets the URL.
+  # the key for `cyfr up` to mint, and compose sets the URL.
   test "the backends service's variables are documented in the guide, its key in .env.example" do
     read =
       ~w(config/runtime.exs apps/cyfr/lib/cyfr/platform/settings/roster.ex)
@@ -1381,7 +1381,7 @@ defmodule Cyfr.DocsDriftTest do
   # docker-compose.yml and the tunnel key's minting owner and holds it
   # there; this reads them from their owner.
   test "every name a shipped example documents is read by a release or by compose, or minted " <>
-         "by cyfr init for the link service" do
+         "by cyfr up for the link service" do
     read =
       MapSet.union(
         spelled_by_readers(),
@@ -1400,21 +1400,21 @@ defmodule Cyfr.DocsDriftTest do
 
     assert unread == [],
            "these examples document names no release reads, compose does not interpolate " <>
-             "and cyfr init does not mint: #{inspect(unread)}"
+             "and cyfr up does not mint: #{inspect(unread)}"
   end
 
   # ==========================================================================
   # The deployment file and the configuration guide
   #
-  # `.env.example` is the starting `.env`: the lines `cyfr init` rewrites
+  # `.env.example` is the starting `.env`: the lines `cyfr up` rewrites
   # or completes, assigned, and the deployment's choices commented out.
   # `configuration-guide.md` is the roster's render, every name and setting
   # with its sentence.
   # ==========================================================================
 
-  # The names `.env.example` assigns: the keys and addresses `cyfr init`
+  # The names `.env.example` assigns: the keys and addresses `cyfr up`
   # mints, writes or completes, and the browser address every deployment
-  # decides, `none` until `cyfr init` or `cyfr access browser` writes another.
+  # decides, `none` until `cyfr up` or `cyfr access browser` writes another.
   @deployment_file_assignments ~w(
     CYFR_SECRET_KEY_BASE CYFR_CRYPTO_KEYRING CYFR_INSTANCE_ID CYFR_BROWSER CYFR_HOST CYFR_PORT CYFR_LINK_KEY
     CYFR_LINK_PUBLIC CYFR_LINK CYFR_LINK_SECRET CYFR_CORS_ALLOWED_ORIGINS CYFR_PRIVATE_EGRESS_TARGETS CYFR_LOCUS_RUNTIME_ROOT
@@ -2465,7 +2465,7 @@ defmodule Cyfr.DocsDriftTest do
   # guides a project ships, and every guide at the repository's root is
   # one of them; codex's managed list holds the same set (`scaffold.Guides`,
   # under its own test). Every other copy of the list names the same
-  # guides: README's `cyfr init` paragraph, its project tree and its
+  # guides: README's included-guides sentence, its project tree and its
   # documentation table; the workflow's path filters, so a change to a guide
   # runs the suite that reads it; and the vocabulary gate's paths.
   # ==========================================================================
@@ -2512,10 +2512,10 @@ defmodule Cyfr.DocsDriftTest do
 
     [_, included] =
       Regex.run(~r/the included guides \((.*?)\)\./, SourceTree.read(@readme)) ||
-        flunk("README.md's `cyfr init` paragraph names no included guides")
+        flunk("README.md names no included guides")
 
     copies = [
-      {"README.md's `cyfr init` paragraph", included, ~r/\[([a-z-]+-guide\.md)\]/},
+      {"README.md's included-guides sentence", included, ~r/\[([a-z-]+-guide\.md)\]/},
       {"README.md's project tree", readme_section("## Project Layout"),
        ~r/^├── ([a-z-]+-guide\.md) /m},
       {"README.md's documentation table", readme_section("## Documentation"),

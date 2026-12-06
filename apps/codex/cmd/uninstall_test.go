@@ -554,7 +554,7 @@ func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 		if err != nil {
 			t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 		}
-		want := plan + "This machine will now ask for your password: the one you log in to it with. Nothing shows while you type.\n" + removed
+		want := plan + "This machine will now ask for your password: the one you log in to it with.\n" + removed
 		if out != want || s.authenticated != 1 {
 			t.Errorf("sudo asked %d times; printed:\n%s\nwant:\n%s", s.authenticated, out, want)
 		}
@@ -594,7 +594,7 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	return b.String(), removed
 }
 
-// Only a CYFR cyfr init made is uninstalled: a folder with an unrelated
+// Only a CYFR the first run made is uninstalled: a folder with an unrelated
 // compose project is refused as one that holds no CYFR, with nothing
 // stopped or removed.
 func TestUninstallRefusesWhatIsNotACYFR(t *testing.T) {

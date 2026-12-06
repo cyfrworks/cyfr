@@ -395,7 +395,7 @@ PY
 # The devices of a person's computer of their own, end to end: `$1` and
 # `$2` this machine's /dev/kvm and /dev/net/tun as `stat -L -c '%F %t %T %g
 # %a'` reads them (empty where it has none), `$3` and `$4` the
-# CYFR_LOCUS_KVM and CYFR_LOCUS_TUN `cyfr init` wrote, and `$5` the locus
+# CYFR_LOCUS_KVM and CYFR_LOCUS_TUN the first run wrote, and `$5` the locus
 # service's log. The machine has both as a VM needs them where KVM's is the
 # misc character device 10:232, read and written by its group, which is
 # not root's, and tun's 10:200, read and written by everyone, read here
@@ -419,7 +419,7 @@ has = device(kvm, 232, True) and device(tun, 200, False)
 want_env = ("/dev/kvm", "/dev/net/tun") if has else ("", "")
 problems = []
 if (env_kvm, env_tun) != want_env:
-    problems.append(f"cyfr init wrote CYFR_LOCUS_KVM={env_kvm!r} and CYFR_LOCUS_TUN={env_tun!r} on a machine whose devices read {kvm!r} and {tun!r}, not {want_env!r}")
+    problems.append(f"the first run wrote CYFR_LOCUS_KVM={env_kvm!r} and CYFR_LOCUS_TUN={env_tun!r} on a machine whose devices read {kvm!r} and {tun!r}, not {want_env!r}")
 said = [line[line.index("each person's work runs in"):] for line in log.splitlines() if "each person's work runs in" in line]
 want_line = ("each person's work runs in a separate small computer on this machine: a VM of their own, booted at their first session" if has
              else "each person's work runs in its own space on this machine: the container was given no /dev/kvm")
