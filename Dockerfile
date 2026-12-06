@@ -130,12 +130,17 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 # a published fix among them. The script, mounted for this layer alone,
 # holds apt's lists to that key, so no layer is cached under a key its
 # lists were not. A local build may leave it at 0, unchecked.
+#
+# libsctp1: the runtime's socket library opens libsctp.so.1 whenever it
+# loads, in every node, `bin/cyfr rpc`'s among them, and prints a warning
+# when the library is absent; no setting of the runtime stops it asking.
 ARG APT_REFRESH=0
 RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
     bash /tmp/apt-key.sh --update "${APT_REFRESH}" && apt-get upgrade -y && apt-get install -y \
     libstdc++6 \
     openssl \
     libncurses6 \
+    libsctp1 \
     ca-certificates \
     curl \
     locales \
