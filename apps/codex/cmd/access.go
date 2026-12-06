@@ -313,6 +313,10 @@ type accessOptions struct {
 	domain, acmeEmail, publish, keyFile, hostname string
 	proxyHops, proxyCIDRs                         string
 	newNode, noOpen                               bool
+	// pull is whether the change pulls the images its new head starts
+	// that this machine lacks: cyfr access browser's change, and the first
+	// run's unless --no-pull.
+	pull bool
 }
 
 // addAccessFlags adds the flags of the browser address a command applies.
@@ -755,7 +759,9 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 			ctx = context.Background()
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
-		return runAccess(ctx, args[0], accessFlags(cmd), yes, cmd.OutOrStdout())
+		o := accessFlags(cmd)
+		o.pull = true
+		return runAccess(ctx, args[0], o, yes, cmd.OutOrStdout())
 	},
 }
 
@@ -816,8 +822,19 @@ func changeBrowser(ctx context.Context, browser string, o accessOptions, yes boo
 		c := accessChange{target: target, p: p, join: join}
 		c.fresh, c.read = setUpAt(ctx, e, p)
 		printPreview(out, p, c.consequences())
-		if yes {
+		// The images the new head starts and this machine lacks are
+		// pulled, each said, once the change is confirmed and before it
+		// starts them, as every start pulls them (warmPull).
+		pulled := func() (accessChange, error) {
+			if o.pull {
+				if err := warmPull(ctx, imagesFromCompose("docker-compose.yml", p.New.Profiles), true, out, out); err != nil {
+					return accessChange{}, err
+				}
+			}
 			return c, nil
+		}
+		if yes {
+			return pulled()
 		}
 		a, err := ask(ctx, in, out, "Make this change? (yes/no)", "no")
 		if err != nil {
@@ -836,7 +853,7 @@ func changeBrowser(ctx context.Context, browser string, o accessOptions, yes boo
 			}
 			return accessChange{}, errDeclined
 		}
-		return c, nil
+		return pulled()
 	}, finish)
 	if errors.Is(err, errDeclined) {
 		return nil

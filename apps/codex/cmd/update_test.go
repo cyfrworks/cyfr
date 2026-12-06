@@ -135,6 +135,9 @@ case "$1" in
       *) answer cyfrps ;;
     esac ;;
   rm) answer rm ;;
+  image)
+    # An image named in image.absent is not on this machine.
+    if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi ;;
   exec) answer schema ;;
   pull)
     if [ -f "$d/pull.fail" ] && [[ "$2" == *"$(cat "$d/pull.fail")"* ]]; then exit 1; fi

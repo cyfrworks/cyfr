@@ -1244,3 +1244,43 @@ func TestAReceiptReadsAsItsOperationEnded(t *testing.T) {
 		}
 	}
 }
+
+// The change of how CYFR is reached pulls the images its new head starts
+// that this machine lacks, that one alone, once confirmed and before the
+// switch starts it: Caddy's for a domain, said as the first run says it.
+func TestAccessPullsTheImagesItsNewHeadStartsThatThisMachineLacks(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.edit(".env", "CYFR_BROWSER=none\nCYFR_PORT=4000\n"+testLinkLine)
+	caddy := ""
+	for _, image := range imagesFromCompose("docker-compose.yml", access.Profiles(access.BrowserDomain, true)) {
+		if strings.HasPrefix(image, "caddy:") {
+			caddy = image
+		}
+	}
+	if caddy == "" {
+		t.Fatal("the shipped compose file starts no Caddy for a domain")
+	}
+	s.answer("image.absent", caddy+"\n")
+	var out bytes.Buffer
+	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", pull: true}, true, &out); err != nil {
+		t.Fatalf("cyfr access browser domain: %v\n%s", err, out.String())
+	}
+	log := s.log()
+	var pulls []string
+	for _, line := range log {
+		if line, _, _ = strings.Cut(line, " {"); strings.HasPrefix(line, "pull ") {
+			pulls = append(pulls, line)
+		}
+	}
+	if want := []string{"pull --quiet " + caddy}; !slices.Equal(pulls, want) {
+		t.Errorf("docker pulled %q, want %q", pulls, want)
+	}
+	pulled := slices.IndexFunc(log, func(l string) bool { return strings.HasPrefix(l, "pull ") })
+	switched := slices.IndexFunc(log, func(l string) bool { return strings.HasPrefix(l, "ENGINE switch") })
+	if switched < 0 || pulled > switched {
+		t.Errorf("the pull did not come before the switch:\n%s", strings.Join(log, "\n"))
+	}
+	if !strings.Contains(out.String(), "Pulling "+shortDigest(caddy)+"\n") {
+		t.Errorf("the change did not say its pull:\n%s", out.String())
+	}
+}

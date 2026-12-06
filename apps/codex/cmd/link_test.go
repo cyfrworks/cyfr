@@ -113,7 +113,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	s.answer("rpc.out", "booting\n"+linkText(l))
 	s.answer("logs.out", notSetUp)
 	var out bytes.Buffer
-	if err := runUp(context.Background(), &out); err != nil {
+	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
 	}
 	setupText := l.String() + "/setup#" + linkSetupToken
@@ -140,7 +140,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	// A later start: the link's own QR code is drawn.
 	s.answer("logs.out", "booting\n")
 	out.Reset()
-	if err := runUp(context.Background(), &out); err != nil {
+	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
 	}
 	want = "CYFR server started.\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" +
@@ -165,7 +165,7 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 			s.answer("rpc.out", c.rpc)
 			s.answer("rpc.exit", cmp.Or(c.rpcExit, "0"))
 			var out bytes.Buffer
-			if err := runUp(context.Background(), &out); err != nil {
+			if err := runUp(context.Background(), &out, false); err != nil {
 				t.Fatalf("cyfr up failed on a link that is not ready: %v", err)
 			}
 			want := "CYFR server started.\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" + waitLine +
@@ -197,7 +197,7 @@ func TestUpsWaitForTheLinkEndsAtCtrlC(t *testing.T) {
 	defer cancel()
 	out := &cancelAt{at: waitLine, cancel: cancel}
 	began := time.Now()
-	if err := runUp(ctx, out); err != nil {
+	if err := runUp(ctx, out, false); err != nil {
 		t.Fatalf("cyfr up stopped in its wait answered %v", err)
 	}
 	if took := time.Since(began); took > 10*time.Second {

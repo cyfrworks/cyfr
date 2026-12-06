@@ -29,6 +29,9 @@ func TestUpInterruptHoldsTheLockUntilComposeEnds(t *testing.T) {
 		case <-time.After(5 * time.Second):
 		}
 	})
+	// A context an earlier test's run left cancelled would read as an
+	// interrupt before the start: the start's own pull honours it.
+	upCmd.SetContext(context.Background())
 	go func() { result <- upCmd.RunE(upCmd, nil) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for !s.hasCall(profiles + "up -d") {

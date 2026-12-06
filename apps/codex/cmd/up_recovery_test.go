@@ -261,7 +261,7 @@ func TestUpRecoversAnInterruptedSwitchThroughTheRealEngine(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		var out bytes.Buffer
-		if err := runUp(ctx, &out); err != nil {
+		if err := runUp(ctx, &out, false); err != nil {
 			t.Fatalf("cyfr up: %v\n%s", err, out.String())
 		}
 		recoveredUp(t, docker, id, out.String())
