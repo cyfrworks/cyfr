@@ -1008,11 +1008,6 @@ defmodule Compendium.Providers.Entry do
 
   # Why the registry's half of a search is missing: the registry's refusal,
   # or a stored push token that does not open (no request was sent).
-  # A refusal's message ends with one full stop: a hint already brings its own.
-  defp sentence(message) do
-    if String.ends_with?(message, "."), do: message, else: message <> "."
-  end
-
   defp remote_search_refusal(%Errors{} = err) do
     Logger.error(
       "[Compendium.Providers.Entry] REGISTRY SEARCH FAILED — #{Errors.to_log_string(err)}. " <>
@@ -1024,6 +1019,11 @@ defmodule Compendium.Providers.Entry do
 
   defp remote_search_refusal({:corrupt, :registry_credential} = corrupt),
     do: Prima.Refusal.classify(corrupt)
+
+  # A refusal's message ends with one full stop: a hint already brings its own.
+  defp sentence(message) do
+    if String.ends_with?(message, "."), do: message, else: message <> "."
+  end
 
   defp finish_register(ctx, register_id, result) do
     # Broadcast per-entry status
