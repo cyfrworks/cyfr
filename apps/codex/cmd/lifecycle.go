@@ -660,11 +660,17 @@ const hostingCreate = `docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterpr
 
 // hostingEnding is init's last word on a new hosting machine: where the
 // operator's proxy forwards to, and the next steps, which give no setup
-// link: the machine has none, and each CYFR's is its create's answer.
+// link: the machine has none, and each CYFR's is its create's answer. The
+// create command is bare docker, which cyfr does not carry through the
+// docker group: where init ran through it (groupRunning), the terminal is
+// told to log in again first.
 func hostingEnding(out io.Writer) {
 	values, _ := access.ReadEnvValues(".env")
 	fmt.Fprintln(out, "")
 	fmt.Fprintf(out, "A hosting machine is set up in this directory: your proxy serves each CYFR's address and forwards it to http://%s.\n", values["CYFR_PROXY_PUBLISH"])
+	if groupRunning {
+		fmt.Fprintln(out, "Log in again first: the docker group applies from your next login.")
+	}
 	fmt.Fprintln(out, "Next: cyfr up. Then make each CYFR at the address your proxy serves it; the answer is its setup link:")
 	fmt.Fprintln(out, "  "+hostingCreate)
 }

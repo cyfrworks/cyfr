@@ -75,6 +75,38 @@ func TestInitEnterpriseWritesAHostingMachine(t *testing.T) {
 	}
 }
 
+// The create command init --enterprise ends on is bare docker, which a
+// terminal older than the account's docker group cannot run: where init
+// itself ran through the group (groupRunning), it says to log in again
+// before that command, and in a terminal that holds the group it says
+// nothing of it.
+func TestInitEnterpriseSaysToLogInAgainWhereItRanThroughTheDockerGroup(t *testing.T) {
+	const relogin = "Log in again first: the docker group applies from your next login.\n"
+	for _, through := range []bool{true, false} {
+		t.Run(fmt.Sprintf("through the group %v", through), func(t *testing.T) {
+			newInitProject(t)
+			useFakeEngine(t)
+			stubLauncher(t, true, nil)
+			askInput = noInput{t}
+			saved := groupRunning
+			t.Cleanup(func() { groupRunning = saved })
+			groupRunning = through
+			var out bytes.Buffer
+			if err := runInit(context.Background(), initOptions{noPull: true, enterprise: true}, &out, &out); err != nil {
+				t.Fatalf("init --enterprise: %v\n%s", err, out.String())
+			}
+			text := out.String()
+			said := strings.Index(text, relogin)
+			if through && (said < 0 || said > strings.Index(text, hostingCreate)) {
+				t.Errorf("init --enterprise through the docker group does not say to log in again before the create command:\n%s", text)
+			}
+			if !through && said >= 0 {
+				t.Errorf("init --enterprise in a terminal that holds the group says to log in again:\n%s", text)
+			}
+		})
+	}
+}
+
 // A CYFR that exists does not become a hosting machine in place: init
 // --enterprise over an ordinary CYFR's .env is refused, the .env as it was.
 func TestInitEnterpriseRefusesAnOrdinaryCYFR(t *testing.T) {

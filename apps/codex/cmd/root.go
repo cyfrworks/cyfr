@@ -168,6 +168,7 @@ func Main() int {
 	if continued {
 		rootCmd.SetArgs(args)
 	}
+	groupRunning = continued
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return Run(ctx)

@@ -812,6 +812,12 @@ func takeGroupRun(args []string) ([]string, bool, error) {
 	return argv, true, nil
 }
 
+// groupRunning is whether this process is a second run through the
+// docker group (groupRun): the terminal that started it lacks the group
+// until its next login, so a bare docker command it is told to run there
+// is refused.
+var groupRunning bool
+
 // commandSaid is the command a person runs again: cyfr and argv, each
 // word quoted for a shell where it needs it.
 func commandSaid(argv []string) string {
