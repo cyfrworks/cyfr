@@ -89,7 +89,9 @@ defmodule Sanctum.ApiKey do
 
   ## Options
 
-  - `:name` - Required. Human-readable name for the key.
+  - `:name` - Required. Human-readable name for the key, text the
+    confirmation shows (`Prima.Confirmation.Preview.max_text/0`, no
+    control character); any other is `{:error, :invalid_name}`.
   - `:scope` - Its permissions (`permissions/0`); absent or empty, the
     first preset's. A name outside them is `{:error, {:unknown_permission, name}}`.
   - `:tools` - The tools it may run, each a reagent's reference without
@@ -111,6 +113,7 @@ defmodule Sanctum.ApiKey do
     # What the key may do is checked before a confirmation is asked: a
     # request that could make no key asks for none.
     with :ok <- tenant(ctx),
+         :ok <- named(name),
          {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
          :ok <-
@@ -136,7 +139,8 @@ defmodule Sanctum.ApiKey do
   """
   @spec creation(map()) :: {:ok, map()} | {:error, term()}
   def creation(%{name: name} = opts) when is_binary(name) do
-    with {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
+    with :ok <- named(name),
+         {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
          do: {:ok, creation(opts, scope_list, tools)}
   end
@@ -148,6 +152,14 @@ defmodule Sanctum.ApiKey do
       resource: opts.name,
       details: Map.reject(%{"scope" => scope_list, "tools" => tools}, &match?({_, []}, &1))
     }
+  end
+
+  # The key's confirmation shows its name, so a name is text the
+  # confirmation holds.
+  defp named(name) do
+    if Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text()),
+      do: :ok,
+      else: {:error, :invalid_name}
   end
 
   defp tenant(ctx) do
@@ -874,7 +886,9 @@ defmodule Sanctum.ApiKey do
   end
 
   defp outside_tool(name) do
-    if name =~ ~r/\A[^\s:]+:\S+\z/, do: {:ok, name}, else: :error
+    if String.valid?(name) and name =~ ~r/\A[^\s:[:cntrl:]]+:[^\s[:cntrl:]]+\z/u,
+      do: {:ok, name},
+      else: :error
   end
 
   # The stored list split into its permissions and its tools. Every entry

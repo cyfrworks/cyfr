@@ -459,7 +459,7 @@ defmodule Sanctum.ProviderTest do
     end
 
     test "a key's tools are named without a version, and kept as named", %{ctx: ctx} do
-      for tool <- ["r:local.ship:1.0.0", "ship", "agent:local.aqua"] do
+      for tool <- ["r:local.ship:1.0.0", "ship", "agent:local.aqua", "srv:to\x7Fol"] do
         assert {:error,
                 %Prima.Refusal{
                   class: :invalid_argument,
@@ -481,6 +481,25 @@ defmodule Sanctum.ProviderTest do
 
       assert {:ok, %{scope: ["admin"], tools: ["r:local.ship", "r:local.flow"]}} =
                key_tool(ctx, %{"action" => "get", "name" => "narrow"})
+    end
+
+    test "a key's name its confirmation cannot show is refused as the person's own, asking nothing",
+         %{ctx: ctx} do
+      for name <- ["", String.duplicate("k", 1025), "two\nlines"] do
+        assert {:error,
+                %Prima.Refusal{
+                  class: :invalid_argument,
+                  reason: :invalid_name,
+                  message:
+                    "A key's name is text of at most 1024 bytes with no line break, tab or " <>
+                      "other control character, so its confirmation shows it"
+                }} = Sanctum.Providers.Key.handle(ctx, %{"action" => "create", "name" => name})
+      end
+
+      assert {:ok, %{name: name}} =
+               key_tool(ctx, %{"action" => "create", "name" => String.duplicate("k", 1024)})
+
+      assert byte_size(name) == 1024
     end
 
     test "a key naming more tools than its confirmation shows is refused as the person's own, asking nothing",

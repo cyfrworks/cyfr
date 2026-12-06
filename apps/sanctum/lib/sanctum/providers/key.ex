@@ -183,6 +183,16 @@ defmodule Sanctum.Providers.Key do
                "such as r:local.my-tool, or an outside server's tool as server:tool"
          }}
 
+      {:error, :invalid_name} ->
+        {:error,
+         %Prima.Refusal{
+           class: :invalid_argument,
+           reason: :invalid_name,
+           message:
+             "A key's name is text of at most #{Prima.Confirmation.Preview.max_text()} bytes " <>
+               "with no line break, tab or other control character, so its confirmation shows it"
+         }}
+
       {:error, :unshowable_tools} ->
         {:error,
          %Prima.Refusal{
