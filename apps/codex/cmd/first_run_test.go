@@ -948,6 +948,33 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 	}
 }
 
+// A first run whose change of how CYFR is reached meets another command
+// holding the lock ends on the lock's refusal, said once: nothing was
+// changed, nothing is started, and the question is still unanswered, so
+// cyfr up asks it again once the lock is free.
+func TestAFirstRunThatMeetsTheLockSaysSoOnce(t *testing.T) {
+	s := newFirstRunScenario(t)
+	if out, err := firstUp(t, false, ""); err != nil {
+		t.Fatalf("the first run: %v\n%s", err, out)
+	}
+	if err := access.EditEnvFile(".env", nil, []string{"CYFR_BROWSER"}); err != nil {
+		t.Fatal(err)
+	}
+	starts := s.engine.starts
+	s.engine.holder = "cyfr up on lilaqua"
+	saved := lookupDomain
+	t.Cleanup(func() { lookupDomain = saved })
+	lookupDomain = func(context.Context, string) error { return nil }
+	out, err := firstUp(t, true, "3\ncyfr.example.com\n")
+	busy := refusalError{(&access.ErrBusy{Holder: "cyfr up on lilaqua"}).Refusal()}.Error()
+	if err == nil || err.Error() != busy {
+		t.Errorf("the first run answered:\n%v\nwant the lock's refusal alone:\n%s\n%s", err, busy, out)
+	}
+	if s.engine.starts != starts || accessOf(t) != "" {
+		t.Errorf("the first run started %d times and left CYFR reached as %q", s.engine.starts-starts, accessOf(t))
+	}
+}
+
 // An interrupt during the first run's Tailscale join says what the join
 // left first, in its own words, then ends the first run as an interrupt
 // does: the machine joined, or the join's cancel that failed.

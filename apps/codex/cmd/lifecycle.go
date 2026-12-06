@@ -693,6 +693,13 @@ func reachAndStart(ctx context.Context, out io.Writer) error {
 			}
 			return firstRunInterrupted()
 		}
+		// Another command holds the lock: the change made nothing, and
+		// the start would meet the same lock, so the run ends on the
+		// lock's refusal alone, the question still unanswered.
+		var r *access.Refusal
+		if errors.As(reachErr, &r) && r.Code == "access_busy" {
+			return reachErr
+		}
 		if reachErr != nil {
 			reachErr = fmt.Errorf("%w\nCYFR starts reached from this computer only. Run %s %s", reachErr, way.command(), way.purpose())
 		}
