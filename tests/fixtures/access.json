@@ -1381,7 +1381,7 @@
         "class": "setup_required",
         "code": "access_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr access browser none|tailnet|domain|proxy` to set it."
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
       }
     },
     {
@@ -1399,7 +1399,7 @@
         "class": "setup_required",
         "code": "access_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr access browser none|tailnet|domain|proxy` to set it."
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
       }
     },
     {

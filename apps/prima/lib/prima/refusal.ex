@@ -229,9 +229,8 @@ defmodule Prima.Refusal do
   @access %{
     access_missing:
       {:setup_required,
-       "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it " <>
-         "has. Nothing started. Run `cyfr access browser none|tailnet|domain|proxy` to set " <>
-         "it."},
+       "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing " <>
+         "started. Run `cyfr up` to finish it."},
     access_link_missing:
       {:setup_required,
        "CYFR_LINK_PUBLIC is not set in .env, so this CYFR has no private address. Nothing " <>

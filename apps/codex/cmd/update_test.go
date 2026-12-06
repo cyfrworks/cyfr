@@ -1522,7 +1522,7 @@ func TestUpdateRefusesTheThreeContainerReleasesEnvBeforeAnythingChanges(t *testi
 		"CYFR_LOCUS_BUILDS_KEY=" + threeContainerBuildsKey + "\n"
 	s.edit(".env", old)
 	out, err := s.run(context.Background())
-	want := "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr access browser none|tailnet|domain|proxy` to set it."
+	want := "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("the update of a .env naming CYFR_ACCESS answered %v, not %q\n%s", err, want, out)
 	}
