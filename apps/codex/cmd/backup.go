@@ -34,7 +34,7 @@ var backupCmd = &cobra.Command{
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
 	Short:       "Take a snapshot of CYFR into backups/ in its folder, which cyfr restore puts back",
 	GroupID:     "server",
-	Long: `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, the one cyfr update takes before it changes anything, which 'cyfr restore backups/<timestamp>' puts back.
+	Long: `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, the one cyfr update takes before it changes anything, which 'cyfr restore ~/cyfr/backups/<timestamp>' puts back, the snapshot named by its full path.
 
 The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
 

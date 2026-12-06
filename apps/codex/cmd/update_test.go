@@ -3220,7 +3220,7 @@ func TestUpdateLeavesAHomeOnItsReleaseAndRefusesANewerOne(t *testing.T) {
 	newer := strings.ReplaceAll(string(switched(shippedCompose(t))), "ghcr.io/cyfrworks/cyfr:"+testVersion+"@", "ghcr.io/cyfrworks/cyfr:1.0.0-rc.1@")
 	s = newUpdateScenario(t, []byte(newer), nil)
 	out, err = s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "This CYFR is on release 1.0.0-rc.1, newer than this cyfr's 0.9.0, and cyfr update never moves a CYFR to an older release") || !strings.Contains(err.Error(), "restore a snapshot taken on it with 'cyfr restore backups/<timestamp>'") {
+	if err == nil || !strings.Contains(err.Error(), "This CYFR is on release 1.0.0-rc.1, newer than this cyfr's 0.9.0, and cyfr update never moves a CYFR to an older release") || !strings.Contains(err.Error(), "restore a snapshot taken on it with 'cyfr restore "+filepath.Join(s.project, "backups", "<timestamp>")+"'") {
 		t.Fatalf("a home on a newer release answered %v:\n%s", err, out)
 	}
 	s.nothingRan()

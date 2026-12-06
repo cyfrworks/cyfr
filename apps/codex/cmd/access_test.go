@@ -359,8 +359,6 @@ func TestAccessRefusalsAreTheirSentences(t *testing.T) {
 				return access.Receipt{Op: "join", State: "completed", Outcome: "failed", Code: "tailnet_https_off", Payload: map[string]string{"name": "cyfr.tail1234.ts.net"}}, nil
 			}
 		}, access.BrowserTailnet, accessOptions{}, access.Refuse("tailnet_https_off", map[string]string{"name": "cyfr.tail1234.ts.net"}).Message()},
-		{"a tailnet option for domain", nil, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", newNode: true}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
-		{"a kind that is none of them", nil, "tls", accessOptions{}, `cyfr access browser takes none, tailnet, domain or proxy; "tls" is none of them`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -901,7 +899,7 @@ func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 	if internal == nil || !internal.Hidden || subcommand(internal, "docker-run") == nil || !subcommand(internal, "docker-run").DisableFlagParsing {
 		t.Errorf("cyfr internal docker-run is not the hidden, unparsed watchdog command")
 	}
-	if err := accessCmd.RunE(accessCmd, nil); err == nil || !strings.Contains(err.Error(), "cyfr access browser none, tailnet, domain or proxy") || !strings.Contains(err.Error(), "cyfr access status") {
+	if err := accessCmd.Args(accessCmd, nil); err == nil || !strings.Contains(err.Error(), "cyfr access browser none, tailnet, domain or proxy") || !strings.Contains(err.Error(), "cyfr access status") {
 		t.Errorf("cyfr access with no subcommand answered %v", err)
 	}
 }

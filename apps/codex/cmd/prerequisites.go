@@ -860,8 +860,9 @@ const credentialFlag = "cyfr.credential"
 const credentialPlaceholder = "YOUR-KEY"
 
 // continued is c run again with args: its words, each flag the person
-// gave, as --name=value or --name for a switch given on, then args, after
-// -- where one begins with a dash.
+// gave, as --name=value or --name for a switch given on, then args, none
+// of which begins with a dash: a word its command line checked, or a path
+// made absolute (enterFolder).
 func continued(c *cobra.Command, args []string) continuation {
 	words := strings.Fields(strings.TrimPrefix(c.CommandPath(), c.Root().Name()+" "))
 	again := continuation{run: slices.Clone(words), said: slices.Clone(words)}
@@ -882,9 +883,6 @@ func continued(c *cobra.Command, args []string) continuation {
 			again.said = append(again.said, word)
 		}
 	})
-	if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") }) {
-		again.run, again.said = append(again.run, "--"), append(again.said, "--")
-	}
 	again.run, again.said = append(again.run, args...), append(again.said, args...)
 	return again
 }

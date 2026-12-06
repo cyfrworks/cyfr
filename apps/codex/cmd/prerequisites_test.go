@@ -603,24 +603,6 @@ var dockerCommands = []struct{ args, again []string }{
 	{[]string{"access", "status"}, []string{"access", "status"}},
 }
 
-// runCommandLine runs the cyfr command line with args as a process of
-// its own would, under t's context, and answers its error.
-func runCommandLine(t *testing.T, args ...string) error {
-	t.Helper()
-	var forget func(c *cobra.Command)
-	forget = func(c *cobra.Command) {
-		c.SetContext(nil)
-		c.Flags().Visit(func(f *pflag.Flag) { _ = f.Value.Set(f.DefValue); f.Changed = false })
-		for _, sub := range c.Commands() {
-			forget(sub)
-		}
-	}
-	forget(rootCmd)
-	t.Cleanup(func() { forget(rootCmd); rootCmd.SetArgs(nil) })
-	rootCmd.SetArgs(args)
-	return Execute(t.Context())
-}
-
 // Every command that reaches Docker, in a terminal older than the
 // account's docker group, runs itself again through sg, as it was given,
 // before anything else; that run's status is its.
@@ -1023,10 +1005,10 @@ func TestADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 		s := standInMachine(t)
 		s.member, s.process = []string{"docker"}, []string{"docker"}
 		machine.reachable = never
-		t.Chdir(t.TempDir())
+		cyfrHere(t)
 		start := time.Now()
 		err := runCommandLine(t, "down")
-		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.HasPrefix(err.Error(), "No CYFR is set up on this computer") {
+		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "docker ps failed") {
 			t.Fatalf("down answered %v after %s", err, took)
 		}
 	})

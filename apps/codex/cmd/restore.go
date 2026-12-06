@@ -40,7 +40,7 @@ var restoreCmd = &cobra.Command{
 	Use:         "restore <snapshot>",
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded, pathArgsAnnotation: "yes"},
 	Short:       "Put a snapshot from backups/ back with the stack stopped, and declare the restore",
-	Long: `Put back a snapshot 'cyfr update' took (backups/<timestamp>/) and declare the restore, so the next start suspends every credential the backup carried until its owner re-enables it, but for each program's own sign-in, which comes back live with the folders programs keep.
+	Long: `Put back a snapshot 'cyfr update' took (backups/<timestamp>/ in CYFR's folder) and declare the restore, so the next start suspends every credential the backup carried until its owner re-enables it, but for each program's own sign-in, which comes back live with the folders programs keep.
 
 1. Read the snapshot: snapshot.json must be there and say complete, its parts must be exactly what the directory holds, a relay region it holds must be one the link runs on, and its .env must be one cyfr can start CYFR from (no COMPOSE_* setting, and access settings that agree); an incomplete snapshot, a layout cyfr restore cannot invert or a .env cyfr refuses refuses before anything stops. So does a folder of CYFR's or of its scaffold this account cannot write, and a scaffold file whose path leads outside CYFR's folder.
 2. Take the stack's lock, finishing a change an interrupted command left; cancel a tailnet join that waits for approval; then stop this host's stack, timing each service.
@@ -57,7 +57,7 @@ A restored .env names the AppArmor profile of the snapshot's release, which an u
 
 Exit status 3: the restore is declared and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it (not the one the snapshot's .env names, not joined, or HTTPS off); the message says what to do. A failure leaves the stack stopped and says what to do; from step 3 until the declaration, a crash leaves it barred, and 'cyfr restore <snapshot>' run again puts every part back from the start. An object store (S3) is outside the snapshot: objects written since it was taken stay, and objects deleted since come back only from the bucket's own versioning.`,
 	GroupID: "server",
-	Example: "  cyfr restore backups/20261016T120000Z",
+	Example: "  cyfr restore ~/cyfr/backups/20261016T120000Z",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runRestore(cmd.Context(), args[0], !restoreNoStart, cmd.OutOrStdout(), cmd.ErrOrStderr())
@@ -418,7 +418,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("%s is no snapshot directory (%v).\nUsage: cyfr restore <snapshot>, a directory under backups/ that 'cyfr update' took", snapshot, err)
+		return fmt.Errorf("%s is no snapshot directory (%v).\nUsage: cyfr restore <snapshot>, a directory under backups/ in CYFR's folder that 'cyfr update' took, named by its full path", snapshot, err)
 	}
 	snap, err := readSnapshot(dir)
 	if err != nil {
@@ -1071,7 +1071,7 @@ func (r *restorer) checkLayout() error {
 		project, err = filepath.EvalSymlinks(project)
 	}
 	if err != nil {
-		return fmt.Errorf("the project directory does not read (%v)", err)
+		return fmt.Errorf("CYFR's folder does not read (%v)", err)
 	}
 	snapshot, err := filepath.EvalSymlinks(r.snap.dir)
 	if err != nil {

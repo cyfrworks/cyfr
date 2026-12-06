@@ -332,9 +332,6 @@ func TestAccessLinkChangesNothingUnasked(t *testing.T) {
 	if len(s.engine.switches) != 0 || read(t, ".env") != before {
 		t.Errorf("an unmade change switched %+v", s.engine.switches)
 	}
-	if err := runLink(context.Background(), "sideways", true, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `"sideways" is none of them`) {
-		t.Errorf("an unknown verb answered %v", err)
-	}
 }
 
 // `cyfr access link show` prints the link the endpoint holds with its QR

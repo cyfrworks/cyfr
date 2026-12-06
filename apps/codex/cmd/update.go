@@ -414,7 +414,7 @@ func (u *updater) upOnRelease(offered bool) error {
 	}
 	u.engine, u.head = e, head
 	if err := u.up(); err != nil {
-		return fmt.Errorf("Release %s did not come up (%v); the stack is left as it started. 'cyfr restore backups/<timestamp>' puts back a snapshot an earlier update took", u.version, err)
+		return fmt.Errorf("Release %s did not come up (%v); the stack is left as it started. 'cyfr restore %s' puts back a snapshot an earlier update took", u.version, err, aSnapshot())
 	}
 	fmt.Fprintf(u.out, "Release %s is up.\n", u.version)
 	return u.servedLocally
@@ -1030,6 +1030,13 @@ func volumesDiffer(shipped, mine []byte) []string {
 	return differ
 }
 
+// aSnapshot is a snapshot of CYFR's folder, the working directory, as a
+// person names it from any directory: by its full path.
+func aSnapshot() string {
+	where, _ := filepath.Abs(filepath.Join("backups", "<timestamp>"))
+	return where
+}
+
 // refuseNewer refuses a home on release home, newer than this cyfr's:
 // cyfr update never moves a home to an older release, since the older code
 // would start over a database the newer one may have migrated. The compose
@@ -1040,7 +1047,7 @@ func (u *updater) refuseNewer(home, how string) error {
 	if !release.IsNewer(home, u.version) {
 		return nil
 	}
-	return fmt.Errorf("This CYFR %s release %s, newer than this cyfr's %s, and cyfr update never moves a CYFR to an older release: the older code would start over a database %s may have migrated. To keep %s, run 'cyfr update' with a cyfr of %s or later; to go back to %s, restore a snapshot taken on it with 'cyfr restore backups/<timestamp>'", how, home, u.version, home, home, home, u.version)
+	return fmt.Errorf("This CYFR %s release %s, newer than this cyfr's %s, and cyfr update never moves a CYFR to an older release: the older code would start over a database %s may have migrated. To keep %s, run 'cyfr update' with a cyfr of %s or later; to go back to %s, restore a snapshot taken on it with 'cyfr restore %s'", how, home, u.version, home, home, home, u.version, aSnapshot())
 }
 
 // shortDigest shortens an image reference's sha256 digest to its first 12

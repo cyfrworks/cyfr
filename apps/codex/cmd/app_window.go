@@ -74,8 +74,8 @@ func writesTheRecord(out io.Writer) bool {
 // elevation, asking nothing): refused, the sentence and the line to run
 // in a terminal instead. Where none is, this computer's own CYFR's change,
 // if its stack is behind the app. The app's run is the app's alone
-// (writesTheRecord), started in device; this computer's own CYFR's runs
-// in its folder.
+// (writesTheRecord), for device named as CYFR's folder; this computer's
+// own CYFR's for its folder (beginWindowUpdate).
 func windowOffer(ctx context.Context, device, project string) desktop.UpdatePlan {
 	current := version.Version
 	p := desktop.UpdatePlan{UpdateOffer: desktop.UpdateOffer{App: current, Says: []string{}}}

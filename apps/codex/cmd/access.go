@@ -698,16 +698,23 @@ var accessCmd = &cobra.Command{
   cyfr access link show
   cyfr access status
   cyfr access --resume`,
-	Args: cobra.NoArgs,
+	// The command line is refused before CYFR's folder is looked for
+	// (enterFolder): cobra checks Args first.
+	Args: func(cmd *cobra.Command, args []string) error {
+		if err := cobra.NoArgs(cmd, args); err != nil {
+			return err
+		}
+		if resume, _ := cmd.Flags().GetBool("resume"); !resume {
+			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show or rotate sets or prints the link, and cyfr access status shows how CYFR is reached")
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		if resume, _ := cmd.Flags().GetBool("resume"); resume {
-			return runAccessResume(ctx, cmd.OutOrStdout())
-		}
-		return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show or rotate sets or prints the link, and cyfr access status shows how CYFR is reached")
+		return runAccessResume(ctx, cmd.OutOrStdout())
 	},
 }
 
@@ -731,7 +738,17 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
   cyfr access browser domain --domain cyfr.example.com --acme-email ops@example.com
   cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1 --publish 127.0.0.1:4001
   cyfr access browser none --yes`,
-	Args: cobra.ExactArgs(1),
+	// The word and the tailnet options are refused before CYFR's folder is
+	// looked for (enterFolder): cobra checks Args first.
+	Args: func(cmd *cobra.Command, args []string) error {
+		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+			return err
+		}
+		if !slices.Contains(access.Browsers, args[0]) {
+			return fmt.Errorf("cyfr access browser takes none, tailnet, domain or proxy; %q is none of them", args[0])
+		}
+		return checkTailnetOptions(args[0], accessFlags(cmd))
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -759,13 +776,8 @@ var accessStatusCmd = &cobra.Command{
 // runAccess is `cyfr access browser <kind>`: the preview, the
 // confirmation, then the switch under the lock, for tailnet with the join
 // first.
+// The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
-	if !slices.Contains(access.Browsers, browser) {
-		return fmt.Errorf("cyfr access browser takes none, tailnet, domain or proxy; %q is none of them", browser)
-	}
-	if err := checkTailnetOptions(browser, o); err != nil {
-		return err
-	}
 	// As setup's run and the app's change: this computer's own Docker,
 	// before anything is joined, recovered or written.
 	if err := dockerAnswersHere(ctx); err != nil {

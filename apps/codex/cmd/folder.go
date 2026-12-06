@@ -23,7 +23,7 @@ const folderVar = "CYFR_FOLDER"
 func cyfrFolder() (string, error) {
 	if dir := os.Getenv(folderVar); dir != "" {
 		if !filepath.IsAbs(dir) {
-			return "", fmt.Errorf("%s is %q, which is not a full path, so nothing was changed: name CYFR's folder from the root of the disk, or unset %s for the folder cyfr in your own", folderVar, dir, folderVar)
+			return "", fmt.Errorf("%s is %q, which is not a full path, so nothing was changed: name CYFR's folder from the root of the disk, or unset %s for the folder cyfr in your account's own folder", folderVar, dir, folderVar)
 		}
 		return filepath.Clean(dir), nil
 	}
@@ -92,6 +92,12 @@ func enterFolder(c *cobra.Command, args []string) error {
 	mode := folderMode(c)
 	if mode == "" {
 		return nil
+	}
+	// Cobra checks the flag groups after the root's first step; a command
+	// line refused is refused before the folder is looked for, as its
+	// arguments are (Args).
+	if err := c.ValidateFlagGroups(); err != nil {
+		return err
 	}
 	dir, err := cyfrFolder()
 	if err != nil {

@@ -38,7 +38,17 @@ on, off and rotate show the change first and make it once confirmed, or with --y
 	Example: `  cyfr access link show
   cyfr access link off
   cyfr access link rotate --yes`,
-	Args: cobra.ExactArgs(1),
+	// The word is refused before CYFR's folder is looked for (enterFolder):
+	// cobra checks Args first.
+	Args: func(cmd *cobra.Command, args []string) error {
+		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+			return err
+		}
+		if !slices.Contains([]string{access.LinkOn, access.LinkOff, "show", "rotate"}, args[0]) {
+			return fmt.Errorf("cyfr access link takes on, off, show or rotate; %q is none of them", args[0])
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
@@ -49,17 +59,17 @@ on, off and rotate show the change first and make it once confirmed, or with --y
 	},
 }
 
-// runLink is `cyfr access link <verb>`.
+// runLink is `cyfr access link <verb>`, verb one its command line
+// (Args) lets through.
 func runLink(ctx context.Context, verb string, yes bool, out io.Writer) error {
 	switch verb {
 	case access.LinkOn, access.LinkOff:
 		return runLinkSwitch(ctx, verb, yes, out)
 	case "show":
 		return runLinkShow(ctx, out)
-	case "rotate":
+	default:
 		return runLinkRotate(ctx, yes, out)
 	}
-	return fmt.Errorf("cyfr access link takes on, off, show or rotate; %q is none of them", verb)
 }
 
 // errNoTerminal is a change with no terminal to confirm it on and no

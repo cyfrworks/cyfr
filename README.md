@@ -463,7 +463,11 @@ What a tailnet address needs of you is under **A tailnet address** below. On a f
 <details><summary>Prefer a source checkout?</summary>
 
 ```bash
-git clone https://github.com/cyfrworks/cyfr && cd cyfr
+git clone https://github.com/cyfrworks/cyfr ~/cyfr-checkout
+# the checkout is CYFR's folder: every cyfr command acts on it, from any directory,
+# while CYFR_FOLDER names it (set it in your shell's profile to keep it)
+export CYFR_FOLDER=~/cyfr-checkout
+cd "$CYFR_FOLDER"
 cp .env.example .env
 cp apps/locus/keeper/seccomp/keeper.json keeper.seccomp.json
 cp apps/locus/keeper/seccomp/container.json container.seccomp.json
@@ -1063,7 +1067,7 @@ space of their own, and a program whose folder was made in a computer of
 its own does not start until the machine has both and `cyfr update` has
 run.
 
-**Restore is declared.** `cyfr restore backups/<timestamp>` puts a snapshot
+**Restore is declared.** `cyfr restore ~/cyfr/backups/<timestamp>` puts a snapshot
 `cyfr backup` or `cyfr update` took back: it refuses an incomplete snapshot or one whose
 layout it cannot put back, stops the stack and bars the server from starting
 before anything lands: it sets `CYFR_RESTORE_INCOMPLETE` in `.env`, which

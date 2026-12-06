@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // CYFR's folder is the absolute path CYFR_FOLDER names, else cyfr under
@@ -109,6 +111,38 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	}
 }
 
+// A command line refused on main before the directory was read is refused
+// before CYFR's folder is looked for: a wrong word, an option of another
+// kind, two flags that exclude each other, a missing subcommand.
+func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
+	dirs := openedDirs(t)
+	absent := filepath.Join(t.TempDir(), "absent")
+	t.Setenv(folderVar, absent)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"access"}, "name what to do: cyfr access browser none, tailnet, domain or proxy"},
+		{[]string{"access", "browser", "tls"}, `cyfr access browser takes none, tailnet, domain or proxy; "tls" is none of them`},
+		{[]string{"access", "browser", "domain", "--domain", "cyfr.example.com", "--new-node"}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
+		{[]string{"access", "browser", "domain", "--tailscale-auth-key-file", "key"}, "`--tailscale-auth-key-file` is for joining a tailnet, and this command chooses `domain`"},
+		{[]string{"access", "browser", "proxy", "--domain", "cyfr.example.com", "--proxy-hops", "1", "--proxy-cidrs", "10.0.0.0/8"}, "are set none of the others can be"},
+		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show or rotate; "sideways" is none of them`},
+		{[]string{"restore"}, "accepts 1 arg(s), received 0"},
+	} {
+		err := runCommandLine(t, c.args...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s answered %v, want %q", strings.Join(c.args, " "), err, c.want)
+		}
+	}
+	if len(*dirs) != 0 {
+		t.Errorf("the engine was opened in %q", *dirs)
+	}
+	if _, err := os.Lstat(absent); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder CYFR_FOLDER names was made (%v)", err)
+	}
+}
+
 // folderFiles is every file under dir with its bytes, in order.
 func folderFiles(t *testing.T, dir string) []string {
 	t.Helper()
@@ -191,4 +225,22 @@ func inFolder(dir string, words []string) []string {
 		}
 	}
 	return out
+}
+
+// runCommandLine runs the cyfr command line with args as a process of
+// its own would, under t's context, and answers its error.
+func runCommandLine(t *testing.T, args ...string) error {
+	t.Helper()
+	var forget func(c *cobra.Command)
+	forget = func(c *cobra.Command) {
+		c.SetContext(nil)
+		c.Flags().Visit(func(f *pflag.Flag) { _ = f.Value.Set(f.DefValue); f.Changed = false })
+		for _, sub := range c.Commands() {
+			forget(sub)
+		}
+	}
+	forget(rootCmd)
+	t.Cleanup(func() { forget(rootCmd); rootCmd.SetArgs(nil) })
+	rootCmd.SetArgs(args)
+	return Execute(t.Context())
 }
