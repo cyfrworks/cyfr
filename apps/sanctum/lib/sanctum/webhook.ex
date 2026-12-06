@@ -89,10 +89,11 @@ defmodule Sanctum.Webhook do
   arguments by parameter name, never naming `webhook`; default `%{}`),
   `signature_header` (default `x-cyfr-signature`), `description`,
   `rate_limit`. The arguments are checked before anything is read, then
-  that the name is free (`{:error, :already_exists}` while a webhook of
-  that name stands, `{:error, :name_revoked}` when one was revoked, whose name
-  is never taken again), then the target's existence, then the profile
-  binding, all before the confirmation is asked.
+  the target's existence, then the profile binding, then that the name is
+  free (`{:error, :already_exists}` while a webhook of that name stands,
+  `{:error, :name_revoked}` when one was revoked, whose name is never taken
+  again), all before the confirmation is asked: a caller who may not bind
+  the profile learns nothing of names.
 
   Replay protection must be explicit: set `timestamp_header` or
   `idempotency_key_header`, or use `replay_protection: "none"` to accept
@@ -110,9 +111,9 @@ defmodule Sanctum.Webhook do
          {:ok, ref} <- target(target_ref),
          :ok <- validate_function(function),
          {:ok, args_template_json} <- encode_args_template(Map.get(opts, :args_template, %{})),
-         :ok <- WebhookStorage.name_free(actor!(ctx), name),
          :ok <- target_exists(ctx, ref, target_ref),
          :ok <- authorize_profile_binding(ctx, target_ref, Map.get(opts, :profile_id)),
+         :ok <- WebhookStorage.name_free(actor!(ctx), name),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
          :ok <-
            Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
