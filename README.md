@@ -305,13 +305,12 @@ A version's **Push** on the Compendium page pushes a local entry to the registry
 Tinctures are CYFR's frontend kind of entry — sandboxed HTML/JS/CSS pages managed by the runtime. They run inside Prism (private, authenticated — over your canvases in **Canvas**).
 
 ```bash
-# Scaffold a static HTML/JS/CSS tincture
+# Scaffold a static HTML/JS/CSS tincture; it needs no build, so register it
 cyfr new tincture stock-dashboard
+cyfr register
 
-# Or scaffold a React + TypeScript + Vite tincture
+# Or scaffold a React + TypeScript + Vite tincture, and build it, which registers it
 cyfr new tincture stock-dashboard --template react
-
-# Build it
 cyfr build compile t:local.stock-dashboard:0.1.0
 
 # Open it from your canvas in Prism (the athanor in focus is in the URL)
