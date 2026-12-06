@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.9.4 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.9.5 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.9.4"
+    assert canvas.version == "0.9.5"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.

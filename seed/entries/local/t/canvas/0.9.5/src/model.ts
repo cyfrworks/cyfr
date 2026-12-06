@@ -1208,8 +1208,10 @@ export interface ScheduleRow {
   tally: string;
   // The outcome of its last run the canvas heard of, or null.
   lastOutcome: Status | null;
-  // What its last run the canvas heard of failed for, in the few words a
-  // failure's cause has (`shortReason`), or null when it did not fail.
+  // "Last run failed" when its last run the canvas heard of failed, or
+  // null. No cause follows: an occurrence read back when the canvas opens
+  // carries none, so a cause only a live event names would make one
+  // failure read two ways.
   lastFailure: string | null;
 }
 
@@ -1226,7 +1228,7 @@ export function scheduleRows(state: State, now: Date): ScheduleRow[] {
       last: relative(schedule.last_run_at, now, "never", state.zone),
       tally: `${counted(schedule.run_count, "run")}, ${counted(schedule.error_count, "error")}`,
       lastOutcome: lastRun ? (lastRun.kind === "failed" ? "bad" : "ok") : null,
-      lastFailure: lastRun?.kind === "failed" ? failure(lastRun.reason) : null,
+      lastFailure: lastRun?.kind === "failed" ? "Last run failed" : null,
     };
   });
 }
@@ -1235,13 +1237,6 @@ export function scheduleRows(state: State, now: Date): ScheduleRow[] {
 function counted(value: unknown, noun: string): string {
   const count = text(value) || "0";
   return `${count} ${count === "1" ? noun : `${noun}s`}`;
-}
-
-// A schedule's failed run in words: its cause's few words when the
-// failure carries one (a run heard live; one read back carries none).
-function failure(reason: unknown): string {
-  const short = shortReason(text(isItem(reason) ? reason.cause : ""));
-  return short === "Failed" ? "Last run failed" : `Last run failed · ${short.toLowerCase()}`;
 }
 
 export interface Day {
