@@ -140,15 +140,17 @@ func (srv *Server) read(page Page) (answered bool, lasting string) {
 // termsWithin bounds one reading of the account service's terms.
 const termsWithin = 3 * time.Second
 
-// The three scripts the pages run, each allowed by its hash alone:
+// The four scripts the pages run, each allowed by its hash alone:
 // printing the recovery code, closing a confirmation's window once
-// answered, and keeping the proof: kept from the answer that hands it
-// over, put in every form, then on to the ticket that answer carries, or
-// the recovery page's code fetched by a POST with it.
+// answered, keeping the proof: kept from the answer that hands it over,
+// put in every form, then on to the ticket that answer carries, or the
+// recovery page's code fetched by a POST with it; and showing an unlock
+// under way, its press taking no other and the last refusal gone.
 const (
-	printScript = `document.getElementById("print").addEventListener("click",()=>print())`
-	closeScript = `setTimeout(()=>window.close(),4000)`
-	keepScript  = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
+	printScript  = `document.getElementById("print").addEventListener("click",()=>print())`
+	closeScript  = `setTimeout(()=>window.close(),4000)`
+	unlockScript = `const u=document.getElementById("unlock");u.addEventListener("submit",()=>{for(const n of document.querySelectorAll(".notice"))n.remove();const b=u.querySelector("button");b.disabled=true;b.textContent="Unlocking\u2026"})`
+	keepScript   = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
 )
 
 func hash(s string) string {
@@ -157,7 +159,7 @@ func hash(s string) string {
 }
 
 func (srv *Server) policy() string {
-	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(closeScript) + " " + hash(keepScript) +
+	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(closeScript) + " " + hash(keepScript) + " " + hash(unlockScript) +
 		"; style-src " + hash(style) + "; img-src data:; form-action 'self' " + srv.homeOrigin() +
 		"; frame-ancestors 'none'; base-uri 'none'"
 }
@@ -538,6 +540,7 @@ type pageData struct {
 	Print        template.JS
 	Close        template.JS
 	Keep         template.JS
+	Unlocking    template.JS
 	Fields       [][2]string
 	// Proof is the proof this answer hands its page, To the ticket's
 	// address it goes on to, and Reveal whether a recovery page without its
@@ -549,7 +552,7 @@ type pageData struct {
 
 func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	v := d.View
-	d.Print, d.Close, d.Keep = template.JS(printScript), template.JS(closeScript), template.JS(keepScript)
+	d.Print, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
 	d.Digits = v.Kind == holder.KindChip || (v.Kind == "" && v.Chip && !v.Drawn)
 	d.Unwatched = srv.Shell.cfg.Unwatched()
 	if v.Page == PageSetup {

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -104,6 +105,31 @@ type Config struct {
 type Policy struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
+}
+
+// Terms are the text of a policy as its URL serves it, a title and its
+// markdown, which a page shows as text.
+type Terms struct {
+	Title    string
+	Markdown string
+}
+
+// ReadTerms reads the terms p's URL serves, as the registry answers them:
+// {name, title, content_markdown}, the account pages' own reading
+// (apps/cyfr/assets/account/network.js).
+func ReadTerms(ctx context.Context, client *http.Client, p Policy) (Terms, error) {
+	status, body, err := call(ctx, client, http.MethodGet, p.URL, nil)
+	if err != nil {
+		return Terms{}, err
+	}
+	var t struct {
+		Title    *string `json:"title"`
+		Markdown *string `json:"content_markdown"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &t) != nil || t.Title == nil || strings.TrimSpace(*t.Title) == "" || t.Markdown == nil {
+		return Terms{}, fmt.Errorf("%s answered no terms", p.URL)
+	}
+	return Terms{Title: strings.TrimSpace(*t.Title), Markdown: *t.Markdown}, nil
 }
 
 // Directory is a directory's HTTP: its configuration, its log reads and

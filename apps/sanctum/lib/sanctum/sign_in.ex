@@ -138,9 +138,11 @@ defmodule Sanctum.SignIn do
   a passkey's are.
 
   Every refusal of steps 1, 2 and 4, and of a terminal's request that is
-  not the one held, is `:answer_refused`, with no detail: the precise
-  reason is logged by its shape. A request held on another member, or
-  after this one restarted, is unknown here.
+  not the one held, is `:answer_refused`, with no detail, but a sign-in
+  signed by a passkey that waits to be added (below), which is
+  `:passkey_waiting`: the precise reason is logged by its shape. A
+  request held on another member, or after this one restarted, is
+  unknown here.
 
   ## A passkey for an account a browser holds none of
 
@@ -164,6 +166,11 @@ defmodule Sanctum.SignIn do
   not, so nothing an outsider can see of the bound says whether anyone
   signed in here: the owner's own list leaves out one the account's log
   already lists, read for the owner now. One never added adds nothing.
+  A sign-in signed by one still waiting, which the account's log read now
+  does not list, is refused `:passkey_waiting` once its key, as the
+  browser offered it, verifies the answer: only the holder of that
+  passkey can make such an answer, to a request bound to its own browser,
+  and it learns only what its own offer told it.
 
   ## Registry answers
 
@@ -601,7 +608,8 @@ defmodule Sanctum.SignIn do
   a `:registry` request is the `Prima.RegistryRequest` it signed (the
   module doc).
 
-  Refusals: `:answer_refused`, `:too_many_waiting` (a new passkey past
+  Refusals: `:answer_refused`, `:passkey_waiting` (a sign-in signed by a
+  passkey still waiting to be added), `:too_many_waiting` (a new passkey past
   `max_waiting/0`), `:identity_stale`, `:identity_gone`,
   `:stale_head`, `{:door, reason}`, `:invitation_invalid`,
   `:setup_closed`, `:not_set_up`, `:not_standing`, the newcomer's own
@@ -867,11 +875,39 @@ defmodule Sanctum.SignIn do
         {:error, :unknown_key} when read == :cached ->
           signed_now(instance, answer, request, head, home, now)
 
+        {:error, :unknown_key} ->
+          unlisted(instance, answer, request, state, home, now)
+
         {:error, reason} ->
           refused(reason)
       end
     end
   end
+
+  # A sign-in signed by a passkey a browser offered for this account and
+  # no device of it added yet (`:passkey_waiting`): the waiting passkey's
+  # own key verifies the answer, so only its holder is told.
+  defp unlisted(
+         instance,
+         %PasskeyAnswer{} = answer,
+         %Prima.SignIn{purpose: :sign_in} = request,
+         state,
+         home,
+         now
+       ) do
+    signed_by_waiting? =
+      instance
+      |> Sanctum.CyfrCache.match(waiting_key(answer.identifier, :_))
+      |> Enum.any?(fn {_key, %{key: key}} ->
+        match?({:ok, _key}, verify(answer, request, %{state | keys: [key]}, home, now))
+      end)
+
+    if signed_by_waiting?,
+      do: refused(:passkey_waiting, :passkey_waiting),
+      else: refused(:unknown_key)
+  end
+
+  defp unlisted(_instance, _answer, _request, _state, _home, _now), do: refused(:unknown_key)
 
   defp signed_now(instance, answer, request, cached, home, now) do
     case Sanctum.IdentityFreshness.fresh!(instance, cached.identifier) do
@@ -940,10 +976,12 @@ defmodule Sanctum.SignIn do
   defp verify(answer, request, state, home, now),
     do: Prima.SignIn.verify(answer, request, state, home: home, now: now)
 
-  defp refused(reason) do
+  # Logged by its shape and counted as a refused answer, and answered as
+  # `said`, `:answer_refused` unless the answer may be told more.
+  defp refused(reason, said \\ :answer_refused) do
     Logger.info("[Sanctum.SignIn] an answer was refused: " <> Prima.LoggerContext.shape(reason))
     Sanctum.Telemetry.auth_event(:unknown, :failure, %{reason: :answer_refused})
-    {:error, :answer_refused}
+    {:error, said}
   end
 
   # ---- what each purpose does --------------------------------------------------
