@@ -1196,9 +1196,8 @@ curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install
 `CYFR_ENTERPRISE=on` into `.env`, asks nothing about the screen or how
 CYFR is reached, and starts the machine; where the folder holds an
 ordinary CYFR it is refused and nothing is written, and the refusal says
-the way that works: take that CYFR off with `cyfr uninstall`, install
-`cyfr` again, then run `cyfr up --enterprise` with `CYFR_FOLDER` naming a
-new folder. It and `cyfr update` pin the `cyfr` and `link` services of
+the way that works: take that CYFR off with `cyfr uninstall`, move or
+remove its folder, then install again with the line above. It and `cyfr update` pin the `cyfr` and `link` services of
 `docker-compose.yml` to the enterprise image by its digest in the verified
 `release.json`. `.env` holds the machine's keys (`CYFR_SECRET_KEY_BASE`
 and the Locus keys) and none of one CYFR's: no keyring, instance id, setup

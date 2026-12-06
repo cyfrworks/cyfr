@@ -1120,12 +1120,15 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 	return fmt.Errorf("%s%s, so nothing was written in %s", strings.ToUpper(held[:1]), held[1:], dir)
 }
 
-// enterpriseInPlace is --enterprise's refusal where CYFR's folder holds an
-// ordinary CYFR, and the way that works: uninstall takes the stack and its
-// networks off, which one computer's one CYFR is told by (oneCYFR), and
-// this program with it, and leaves the folder's files, which a new folder
-// leaves alone.
-const enterpriseInPlace = "CYFR's folder holds an ordinary CYFR, and a CYFR does not become a hosting machine in place, so nothing was changed. To make a hosting machine of this computer, take this CYFR off with cyfr uninstall, install cyfr again, then run cyfr up --enterprise with CYFR_FOLDER naming a new folder"
+// enterpriseInPlace is --enterprise's refusal where CYFR's folder dir
+// holds an ordinary CYFR, and the way that works: uninstall takes the
+// stack, its networks (which one computer's one CYFR is told by, oneCYFR)
+// and this program off; with the folder moved or removed, the install line
+// with --enterprise sets a hosting machine up in a new folder at the same
+// place, whose commands need no CYFR_FOLDER.
+func enterpriseInPlace(dir string) string {
+	return "CYFR's folder " + dir + " holds an ordinary CYFR, and a CYFR does not become a hosting machine in place, so nothing was changed. To make a hosting machine of this computer, take this CYFR off with cyfr uninstall, move or remove its folder " + dir + ", then install again with --enterprise: " + installScript + " | sh -s -- --enterprise"
+}
 
 // hostingInit is whether cyfr up sets up a hosting machine: asked, in a new
 // folder; or a folder whose .env says it is one (CYFR_ENTERPRISE=on). A
@@ -1144,7 +1147,8 @@ func hostingInit(asked, envExisted bool) (bool, error) {
 		return false, err
 	}
 	if asked && !hosting {
-		return false, errors.New(enterpriseInPlace)
+		dir, _ := os.Getwd()
+		return false, errors.New(enterpriseInPlace(dir))
 	}
 	return hosting, nil
 }
@@ -1465,7 +1469,7 @@ Then, at a terminal, for a new CYFR, it asks where you will open CYFR: 1, the de
 
 The first run then starts CYFR as below, ending on how its first person is set up: the setup link (on a machine with no display and no browser address, with the ssh command that brings the address to another computer), or, with the screen, the reboot that shows setup there; then the link the CYFR app reaches it at, with its QR code.
 
-With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works, cyfr uninstall, cyfr installed again, then cyfr up --enterprise with CYFR_FOLDER naming a new folder.
+With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall, the folder moved or removed, then the install line with --enterprise ('| sh -s -- --enterprise').
 
 WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack; an ordinary CYFR that has never started is first asked, at a terminal, how it is reached, as the first run asks.
 
