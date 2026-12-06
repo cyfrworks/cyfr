@@ -298,6 +298,25 @@ defmodule Opus.Programs.DiskRemovalTest do
       refute_received {:control, "remove_disk", _message, _fields}
     end
 
+    test "a repeat of a removal cancelled where it waited says it was cancelled, in its own words",
+         %{admin: admin, ops: ops, mira: mira} do
+      deny!(mira)
+      assert {:error, {:confirmation_required, %{id: id}}} = remove(admin, mira.id)
+
+      {:ok, _} =
+        Arca.PendingConfirmations.cancel(
+          Sanctum.Context.actor(admin),
+          Prima.Confirmation.ref(id)
+        )
+
+      assert {:error, Sanctum.Consent.Authz.cancelled()} ==
+               remove(%{admin | confirmation_id: id}, mira.id)
+
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(Sanctum.Context.actor(admin), ops.id)
+      settled()
+      refute_received {:control, "remove_disk", _message, _fields}
+    end
+
     test "for an open athanor, before any confirmation is asked",
          %{admin: admin, ops: ops, mira: mira, who: who} do
       assert {:error, {:conflict, sentence}} = remove(admin, mira.id)

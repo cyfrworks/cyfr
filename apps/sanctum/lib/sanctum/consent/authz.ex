@@ -75,6 +75,12 @@ defmodule Sanctum.Consent.Authz do
       and still pending, the repeat came before the proof: it waits on
       that record, answered the consent signal again with the same `id`
       and the record's expiry, and nothing is opened;
+    * when the record named is this change's, opened by this credential,
+      and was cancelled, wherever the person cancelled it, the answer is
+      the refusal `{:conflict, sentence}` saying so (`cancelled/0`), and
+      nothing is opened: a cancel is never turned into a fresh ask by the
+      asking client's next repeat. A record of another change or another
+      opener is no match, whatever its state, and is answered as below;
     * otherwise, or when the record named does not answer, a new record
       is opened, whatever stands for the same change, and the answer is
       the consent signal `{:error, {:confirmation_required, %{id,
@@ -184,6 +190,16 @@ defmodule Sanctum.Consent.Authz do
           | :missing_tenant
           | :platform_admin_required
           | {:conflict, String.t()}
+
+  @doc """
+  The refusal a repeat meets when the record it names was cancelled while
+  it waited: the change is not made, and no record is opened for it.
+  """
+  @spec cancelled() :: {:conflict, String.t()}
+  def cancelled,
+    do:
+      {:conflict,
+       "The change was cancelled while it waited for confirmation, so nothing was changed"}
 
   @doc """
   Decide whether this caller may commit this consent.
@@ -734,6 +750,11 @@ defmodule Sanctum.Consent.Authz do
         ask(ctx, asked, :check)
     end
   end
+
+  # The store answers `:cancelled` only for this exact change's record,
+  # opened by this credential (the change and opener are compared before
+  # the state), so the refusal tells a repeat nothing about another's.
+  defp reask(_ctx, _asked, _id, :cancelled), do: {:error, cancelled()}
 
   defp reask(ctx, asked, id, :expired) do
     case PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(id)) do
