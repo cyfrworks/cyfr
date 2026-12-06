@@ -57,9 +57,8 @@ defmodule Sanctum.Providers.Session do
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
     alias Prima.{Arg, Operation}
-    # Anonymous-allowed: `whoami` and the device-flow login actions need
-    # to work before a credential exists, and `logout` only ever
-    # destroys the caller's own session.
+    # Anonymous-allowed: `logout` only ever destroys the caller's own
+    # session, and `read_resource` tells a caller only its own context.
     Operation.tool(
       [
         Operation.new("session", "logout", "Logout session", [],
@@ -69,7 +68,6 @@ defmodule Sanctum.Providers.Session do
           planes: [:external]
         ),
         Operation.new("session", "whoami", "Whoami session", [],
-          auth: :anonymous,
           kind: :read,
           planes: [:external]
         ),
@@ -163,11 +161,6 @@ defmodule Sanctum.Providers.Session do
     )
   end
 
-  def handle(%Context{authenticated: false}, %{"action" => "whoami"}) do
-    {:error,
-     {:invalid_argument, "Not authenticated. Sign in on CYFR's screen, or call with an API key."}}
-  end
-
   def handle(%Context{} = ctx, %{"action" => "whoami"}) do
     # Local identity only. Registry identity (push tokens, personal namespace,
     # memberships) lives on the `registry.whoami` action under Compendium MCP
@@ -188,7 +181,7 @@ defmodule Sanctum.Providers.Session do
          }}
 
       {:error, :not_found} ->
-        {:error, {:invalid_argument, "Not authenticated."}}
+        {:error, :unauthenticated}
 
       {:error, _unread} ->
         {:error, {:unavailable, "Storage"}}

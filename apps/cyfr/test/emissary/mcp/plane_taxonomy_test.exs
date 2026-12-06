@@ -212,7 +212,6 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
                anonymous,
                MapSet.new([
                  {"session", "logout"},
-                 {"session", "whoami"},
                  # The caller's own self-description, from its context alone.
                  {"session", "read_resource"},
                  {"system", "status"},

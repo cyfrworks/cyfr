@@ -599,8 +599,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       expected =
         MapSet.new(~w(
-          session.logout session.whoami
-          session.read_resource
+          session.logout session.read_resource
           system.status tincture.invoke_public
         ))
 

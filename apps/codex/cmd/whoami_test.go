@@ -140,11 +140,14 @@ func TestRenderWhoami_RegistryUnauthenticated(t *testing.T) {
 
 	out := captureStdout(t, func() { renderWhoami(composed, nil) })
 
-	if !strings.Contains(out, "cyfr.run name: (no push tokens)") {
-		t.Errorf("expected registry-unauthenticated status, got:\n%s", out)
+	// A CYFR that holds none of the person's push tokens prints no registry
+	// name line and points at no page: the Registry page that makes them is
+	// in dev mode's menu alone.
+	if strings.Contains(out, "cyfr.run") || strings.Contains(out, "push tokens") || strings.Contains(out, "Registry page") {
+		t.Errorf("expected no registry name line and no hint, got:\n%s", out)
 	}
-	if !strings.Contains(out, "Sync push tokens on CYFR's Registry page.") || strings.Contains(out, "Finish your name") {
-		t.Errorf("expected the sync hint alone on stderr, got:\n%s", out)
+	if !strings.Contains(out, "User ID: github|https://github.com|999\n") {
+		t.Errorf("expected the identity still printed, got:\n%s", out)
 	}
 }
 
@@ -183,18 +186,6 @@ func TestRenderWhoami_RegistryUnreachable(t *testing.T) {
 
 	if !strings.Contains(out, "Registry name: (not read)") || strings.Contains(out, "cyfr.run") {
 		t.Errorf("expected the registry name unread, naming no registry, got:\n%s", out)
-	}
-}
-
-func TestRenderWhoami_SignedOut(t *testing.T) {
-	composed := map[string]any{
-		"session": map[string]any{},
-	}
-
-	out := captureStdout(t, func() { renderWhoami(composed, nil) })
-
-	if !strings.Contains(out, "No API key.") {
-		t.Errorf("expected signed-out render, got:\n%s", out)
 	}
 }
 

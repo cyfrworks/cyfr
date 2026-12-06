@@ -27,6 +27,14 @@ func runCLI(t *testing.T, srv *cliServer, args ...string) (string, error) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
+	return runCLIAt(t, srv.URL, args...)
+}
+
+// runCLIAt runs the command line with args at address, under the
+// credential the test's environment holds, and answers its output and
+// what Execute returned.
+func runCLIAt(t *testing.T, address string, args ...string) (string, error) {
+	t.Helper()
 	t.Cleanup(func() {
 		flagJSON, flagURL, flagContext, flagNoInteractive, flagToken = false, "", "", false, ""
 		rootCmd.SetArgs(nil)
@@ -44,7 +52,7 @@ func runCLI(t *testing.T, srv *cliServer, args ...string) (string, error) {
 	}
 	forget(rootCmd)
 
-	rootCmd.SetArgs(append(args, "--url", srv.URL))
+	rootCmd.SetArgs(append(args, "--url", address))
 	var err error
 	out := captureStdout(t, func() { err = Execute(t.Context()) })
 	return out, err
