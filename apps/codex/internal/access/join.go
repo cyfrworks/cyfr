@@ -403,6 +403,10 @@ func (e *Engine) startJoinContainer(ctx context.Context, a *joinAttempt) (string
 		"-v", e.stateVolume()+":/var/lib/tailscale",
 		"-e", "TS_USERSPACE=true", "-e", "TS_STATE_DIR=/var/lib/tailscale", "-e", "TS_AUTH_ONCE=true",
 		"-e", "TS_ACCEPT_DNS=false", "-e", "TS_SOCKET=/var/run/tailscale/tailscaled.sock", "-e", "TS_HOSTNAME="+a.Hostname,
+		// containerboot runs its login under a boot deadline of its own,
+		// 60 seconds unless TS_BOOT_TIMEOUT says otherwise, and exits when
+		// it passes: the join's deadline is its own.
+		"-e", "TS_BOOT_TIMEOUT="+strconv.Itoa(seconds)+"s",
 		a.Image)
 	// The container's own deadline bounds all of it, the read of a key
 	// included, so a container whose owner died before it sent the key
