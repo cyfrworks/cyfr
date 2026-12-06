@@ -483,6 +483,39 @@ defmodule Sanctum.ProviderTest do
                key_tool(ctx, %{"action" => "get", "name" => "narrow"})
     end
 
+    test "a key naming more tools than its confirmation shows is refused as the person's own, asking nothing",
+         %{ctx: ctx} do
+      many = for n <- 1..65, do: "r:local.tool-#{n}"
+      long = ["mcp:" <> String.duplicate("t", 1021)]
+
+      for tools <- [many, long] do
+        assert {:error,
+                %Prima.Refusal{
+                  class: :invalid_argument,
+                  reason: :unshowable_tools,
+                  message:
+                    "A key names at most 64 tools, each name at most 1024 bytes, so its " <>
+                      "confirmation shows them all: name fewer tools on this key"
+                }} =
+                 Sanctum.Providers.Key.handle(ctx, %{
+                   "action" => "create",
+                   "name" => "wide",
+                   "tools" => tools
+                 })
+      end
+
+      assert {:error, :not_found} = Sanctum.ApiKey.get(ctx, "wide")
+
+      assert {:ok, %{tools: tools}} =
+               key_tool(ctx, %{
+                 "action" => "create",
+                 "name" => "wide",
+                 "tools" => Enum.take(many, 64)
+               })
+
+      assert length(tools) == 64
+    end
+
     test "a key create refused for ownership answers the ownership refusal and mints nothing",
          %{ctx: ctx} do
       Cyfr.Test.Lease.keep!()

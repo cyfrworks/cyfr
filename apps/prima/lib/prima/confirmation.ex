@@ -93,6 +93,10 @@ defmodule Prima.Confirmation.Preview do
   @spec max_details() :: pos_integer()
   def max_details, do: @max_details
 
+  @doc "The most items a list detail holds, each text of at most `max_text/0` bytes."
+  @spec max_list() :: pos_integer()
+  def max_list, do: @max_list
+
   @doc "The JSON map of a preview; `resource` and empty `details` are absent."
   @spec encode(t()) :: map()
   def encode(%__MODULE__{} = preview) do

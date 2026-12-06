@@ -95,7 +95,9 @@ defmodule Sanctum.ApiKey do
   - `:tools` - The tools it may run, each a reagent's reference without
     its version (`r:local.ship`); absent or empty, any tool its person
     granted. One that is not such a reference is
-    `{:error, {:invalid_tool, name}}`.
+    `{:error, {:invalid_tool, name}}`; more tools, or a longer name, than
+    the confirmation can show (`Prima.Confirmation.Preview.max_list/0`,
+    `max_text/0`) is `{:error, :unshowable_tools}`.
   - `:ip_allowlist` - List of allowed IPs/CIDRs (e.g., ["192.168.1.0/24", "10.0.0.1"])
   - `:consent_capability` - `%{commit_digest, expires_at}`, the one commit
     the key may consent to until a future expiry (`consent_capability/2`),
@@ -821,12 +823,24 @@ defmodule Sanctum.ApiKey do
       end
     end)
     |> case do
-      {:ok, names} -> {:ok, names |> Enum.reverse() |> Enum.uniq()}
+      {:ok, names} -> shown(names |> Enum.reverse() |> Enum.uniq())
       refused -> refused
     end
   end
 
   defp tools_of(other), do: {:error, {:invalid_tool, other}}
+
+  # The key's confirmation shows every tool it may run, so a key names no
+  # more tools, nor longer names, than the confirmation's list holds.
+  defp shown(names) do
+    if length(names) <= Prima.Confirmation.Preview.max_list() and
+         Enum.all?(
+           names,
+           &Prima.Identity.Encoding.text?(&1, Prima.Confirmation.Preview.max_text())
+         ),
+       do: {:ok, names},
+       else: {:error, :unshowable_tools}
+  end
 
   # A listed tool is one of two kinds, told apart by what precedes its
   # first `:`. A reference's kind there (`r`, `t`, or a source kind)
