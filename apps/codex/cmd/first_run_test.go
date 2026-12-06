@@ -805,7 +805,7 @@ func TestTheReachQuestionIsAskedOnlyUntilItIsAnswered(t *testing.T) {
 // answered leaves it, is a setup not finished: the install script's
 // question says no, every command that needs a CYFR refuses with the one
 // sentence that names it, cyfr down stops what runs or says nothing does,
-// and cyfr up goes on with the first run.
+// cyfr uninstall shows its plan, and cyfr up goes on with the first run.
 func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -847,6 +847,9 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 				t.Errorf("cyfr down with cyfr running answered %v:\n%s", err, out)
 			}
 			s.engine.status = access.Status{}
+			if _, err := runCommand(t, t.Context(), "uninstall"); err == nil || !strings.HasPrefix(err.Error(), "Nothing was removed: there is no terminal to confirm the uninstall on.") {
+				t.Errorf("cyfr uninstall with no terminal answered %v, want its plan shown and nothing removed", err)
+			}
 			starts := s.engine.starts
 			out, err := firstUp(t, true, "2\n")
 			if err != nil || !strings.Contains(out, reachQuestion) || s.engine.starts != starts+1 || accessOf(t) != access.BrowserNone {
