@@ -14,24 +14,35 @@
 # .github/workflows/release.yml, which runs before an image is published.
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
-# Nineteen live in npm's bundled tar, pinned by npm's lockfile. The
+# Twenty live in npm's bundled tar, pinned by npm's lockfile. The
 # image's npm is the one Node 26.14.0, the newest Node LTS, bundles:
 # 11.21.3, measured (2026-12-02) carrying tar 7.5.22. npm 12.2.3, the
-# newest release, was measured the same day carrying tar 7.5.22, and no
-# npm release bundles tar 7.5.24 or tar 8.
+# newest release, was measured (2026-12-06) depending on tar ^7.5.22,
+# and no npm release bundles tar 7.5.24 or tar 8.
 # Patching a dependency inside npm's own tree is not something an image
 # should do to itself, and npm cannot be removed —
 # the backends service launches its backends through `npx` and the builds
 # service installs a tincture's dependencies with `npm install`, so npm is
 # runtime code in both rather than build tooling.
 #
-# What reaches it is a package a stdio server's backend command names, or
-# a tincture's own package.json, and running that package's code is
-# arbitrary execution by design, under a pooled uid of its own: a build's
-# `npm ci` runs the package's install scripts. A denial of service, or an
-# archive that writes outside the directory it is extracted into, sits
-# below what that caller already commands, since the write is made as the
-# same pooled uid the package's own scripts run as.
+# What reaches it is an archive npm fetches for a build or a backend: a
+# package a stdio server's backend command names, or a dependency of a
+# tincture's package.json, from the registry npm is pointed at or from an
+# address the package file or its lockfile names, among the hosts
+# Locus's egress rules let that spawn reach. npm extracts an archive as
+# it arrives and checks its digest at the end, and it extracts a package
+# whose install scripts the caller's policy denies, so an archive reaches
+# the extraction whether or not its code ever runs.
+#
+# What an extraction can do is bounded by the spawn it runs in: it runs
+# under the uid Locus gives that build or backend (a pooled one, or the
+# person's kept one) and writes as that uid, and its memory is charged to
+# that spawn, which its own bound or the machine's ends, another spawn's
+# end under the machine's bound included. Where the package's code does
+# run (a build's `npm ci` runs install scripts the policy allows, `npx`
+# runs the package itself) that is the reach the code has too. The
+# entries below accept that reach for an archive whose code does not
+# run, until the image's npm bundles a tar that carries the fixes.
 #
 # One lives in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
@@ -171,12 +182,20 @@ vulnerabilities:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
     statement: npm's bundled tar; no npm release bundles tar 8.
 
-  # tar 7.5.22: denial of service by memory, path reservations growing
-  # with the depth of a symlink's link path until the process is killed
-  # (CVE-2026-140230), and decompressed data and zero-size entries queued
-  # without bound (CVE-2026-140231). Both fixed at 8.0.0, which no npm
-  # release bundles (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm
-  # the image's Node bundles carries 8.0.0 or later.
+  # tar 7.5.22: denial of service by memory, the decompression ratio's
+  # bound read only after a chunk's whole inflated output is in memory
+  # (CVE-2026-140229), path reservations growing with the depth of a
+  # symlink's link path until the process is killed (CVE-2026-140230), and
+  # decompressed data and zero-size entries queued without bound
+  # (CVE-2026-140231). All fixed at 8.0.0, which no npm release bundles
+  # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
+  # bundles carries 8.0.0 or later.
+  - id: CVE-2026-140229
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
   - id: CVE-2026-140230
     # owner: @moonmoon69
     expired_at: 2027-01-15
