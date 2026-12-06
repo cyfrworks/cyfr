@@ -72,6 +72,10 @@ type fakeContainer struct {
 	Volume           string
 	WantsKey         bool
 	Hostname, Key    string
+	// BootEnd is when containerboot gives up a login that has not
+	// happened: TS_BOOT_TIMEOUT after the run, 60 seconds without it;
+	// zero for a container a test placed, which has none.
+	BootEnd time.Time
 }
 
 // fakeNode is the machine a tailscale state volume holds.
@@ -270,13 +274,17 @@ func (f *fakeDocker) handle(c *fakeCall) fakeAnswer {
 const refusedKey = "tskey-auth-refused"
 
 // expireJoins ends the join containers whose own deadline passed, as
-// `timeout` and `--rm` end them.
+// `timeout` and `--rm` end them, and those whose machine has not logged
+// in by containerboot's boot deadline, as containerboot exits then.
 func (f *fakeDocker) expireJoins() {
 	for name, ct := range f.st.Containers {
 		if !ct.Join {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339, ct.Deadline); err == nil && !f.now().Before(t) {
+			delete(f.st.Containers, name)
+		}
+		if node := f.st.Volumes[ct.Volume]; (node == nil || !node.LoggedIn) && !ct.BootEnd.IsZero() && !f.now().Before(ct.BootEnd) {
 			delete(f.st.Containers, name)
 		}
 	}
@@ -422,6 +430,11 @@ func (f *fakeDocker) run(args []string) fakeAnswer {
 	}
 	ct.Image = args[i]
 	ct.Hostname = ct.Env["TS_HOSTNAME"]
+	boot := 60 * time.Second
+	if d, err := time.ParseDuration(ct.Env["TS_BOOT_TIMEOUT"]); err == nil {
+		boot = d
+	}
+	ct.BootEnd = f.now().Add(boot)
 	ct.JoinID, ct.Deadline = labels[labelJoinID], labels[labelJoinDeadline]
 	if _, ok := f.st.Containers[ct.Name]; ok {
 		return fail(125, "Conflict. The container name %s is already in use", ct.Name)

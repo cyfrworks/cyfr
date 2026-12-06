@@ -268,6 +268,26 @@ func TestJoinWaitsForItsApproval(t *testing.T) {
 	}
 }
 
+// A person who takes minutes to sign in to Tailscale and approve the
+// machine still joins it: the join container waits for the approval
+// until the join's own deadline, past containerboot's default boot
+// deadline of 60 seconds.
+func TestAJoinWaitsMinutesForItsApproval(t *testing.T) {
+	h := newHome(t)
+	start := h.clock.Now()
+	approved := false
+	h.clock.onSleep = func(now time.Time) {
+		if !approved && now.Sub(start) >= JoinDeadline-time.Minute {
+			approved = true
+			h.fake.approve(stateVolume, "cyfr")
+		}
+	}
+	rc, err := h.e.Join(bg, JoinRequest{ID: id(1)})
+	if err != nil || rc.Payload["name"] != "cyfr.tail1234.ts.net" {
+		t.Fatalf("a join approved %v after it began answered %+v, %v", JoinDeadline-time.Minute, rc, err)
+	}
+}
+
 // HTTPS certificates off: the machine is enrolled and the receipt says
 // so, naming its join; a switch to it starts nothing it cannot serve,
 // since the start checks HTTPS before Serve opens, and rolls back. Once
