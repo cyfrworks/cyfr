@@ -160,7 +160,7 @@ func TestHoursAndMinutes(t *testing.T) {
 func TestWebhookHelpSaysWhenTheOldSecretEnds(t *testing.T) {
 	for _, c := range []struct{ got, want string }{
 		{webhookRotateCmd.Long, "Generate a new HMAC secret. The old secret keeps working for a while after a rotation, so the sender's configuration can move to the new one; the answer says until when. 'cyfr webhook revoke' ends the webhook now. Run without arguments for interactive selection."},
-		{webhookRevokeCmd.Long, "Disable a webhook: its URL stops accepting POSTs now, whichever secret signs them, so revoking ends an old secret before the time a rotation leaves it is up. The audit trail is preserved. Run without arguments for interactive selection."},
+		{webhookRevokeCmd.Long, "Revoke a webhook for good: its URL stops accepting POSTs now, whichever secret signs them, so revoking ends an old secret before the time a rotation leaves it is up. It is no longer listed, and a revoked webhook is never turned on again: create a new one, under another name, since the revoked one keeps its name and its audit trail. Run without arguments for interactive selection."},
 		{webhookCmd.Long, "Manage inbound webhook receivers.\n\nEach webhook is a stable URL at /hooks/<slug> that verifies an HMAC-SHA256\nsignature against a stored secret, answers as soon as it accepts the\ndelivery, and then calls one function of a reagent: the answer does not say\nhow the run ends. The webhook can carry arguments every delivery passes\n(args_template, a JSON object by parameter name); a function with a\nparameter named webhook receives the delivery there: its headers, body and\nmetadata."},
 	} {
 		if c.got != c.want {
