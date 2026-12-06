@@ -327,7 +327,9 @@ func TestStartImagesAreTheConfigurationsOverrideIncluded(t *testing.T) {
 	if slices.ContainsFunc(images, func(i StartImage) bool { return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr:") }) {
 		t.Errorf("the start's images %+v hold the base file's cyfr image, which no service runs", images)
 	}
-	if !slices.ContainsFunc(images, func(i StartImage) bool { return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr-locus:") && i.Buildable }) {
+	if !slices.ContainsFunc(images, func(i StartImage) bool {
+		return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr-locus:") && i.Buildable
+	}) {
 		t.Errorf("the start's images %+v do not hold Locus's, which the base file builds", images)
 	}
 }
