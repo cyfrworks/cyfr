@@ -232,13 +232,18 @@ type Shell struct {
 	here ClientRecord
 	// key is the open key: unlocked while ch stands, or held from a setup
 	// until its first connection.
-	key        *holder.Key
-	ch         *Channel
-	locks      []map[string]any
-	renewal    *time.Timer
-	notice     string
-	passphrase string
-	making     *making
+	key     *holder.Key
+	ch      *Channel
+	locks   []map[string]any
+	renewal *time.Timer
+	notice  string
+	// unreached marks a lock CYFR's going away made, while its sentence is
+	// the notice: a reading that finds CYFR answering again clears both,
+	// only for the lock it was begun after (reached). Each such lock takes
+	// the next mark, from losses.
+	unreached, losses uint64
+	passphrase        string
+	making            *making
 	// unfinished is an account being made that a run before this one
 	// saved.
 	unfinished *account.Attempt
@@ -265,6 +270,7 @@ type shownState struct {
 	terms      *account.Policy
 	configured bool
 	text       *termsText
+	unreached  uint64
 }
 
 // termsText is the text of the terms policy's URL served.
@@ -677,6 +683,9 @@ type View struct {
 	Code   string
 	AddURL string
 	Key    string
+	// Unreached is a lock page whose lock CYFR's going away made, until
+	// CYFR answers again.
+	Unreached bool
 	// Service is the account service's origin: the add page is at it,
 	// which the device that approves must show beside the code, and so
 	// are the pages that remove a key whose PIN or passphrase is lost.
@@ -727,7 +736,7 @@ func (s *Shell) shownView() View {
 func (s *Shell) publish() {
 	v := s.known()
 	v.RecoveryCode, v.Passphrase, v.Confirm, v.Passkey = "", "", nil, nil
-	s.shown.Store(&shownState{view: v, terms: s.terms, configured: s.configured, text: s.text})
+	s.shown.Store(&shownState{view: v, terms: s.terms, configured: s.configured, text: s.text, unreached: s.unreached})
 }
 
 // confirmView is pageView for the request that names ref: a drawn
@@ -845,7 +854,7 @@ func (s *Shell) known() View {
 		v.AddURL = v.Service + "/account/add#key=" + v.Key +
 			"&alg=ed25519&kind=device&code=" + v.Code
 	case s.ch == nil:
-		v.Page, v.Service = PageLocked, account.Directory{URL: s.cfg.Directory}.Origin()
+		v.Page, v.Service, v.Unreached = PageLocked, account.Directory{URL: s.cfg.Directory}.Origin(), s.unreached != 0
 	case s.confirm != nil:
 		v.Page, v.Confirm = PageConfirm, s.confirm
 	case s.passkey != nil:
@@ -877,7 +886,7 @@ func (s *Shell) Begin(ctx context.Context) bool {
 		return false
 	}
 	defer give()
-	s.notice = ""
+	s.notice, s.unreached = "", 0
 	underwayOf(ctx).took = false // its work has not begun
 	return true
 }
@@ -1200,6 +1209,42 @@ func (s *Shell) config(ctx context.Context) (account.Config, error) {
 
 func (s *Shell) directoryConfig(ctx context.Context) (account.Config, error) {
 	return account.Directory{URL: s.cfg.Directory, Client: s.cfg.Client}.Config(ctx)
+}
+
+// answers is nil when CYFR answers an HTTP request at its address now
+// with anything but a server's failure, which a proxy in front of a CYFR
+// that is starting answers, and otherwise why not.
+func (s *Shell) answers(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.Address+"/", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.cfg.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("CYFR answered HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// reached clears the lock page's sentence that CYFR could not be reached,
+// once a reading begun after that lock (mark) found CYFR answering.
+func (s *Shell) reached(parent context.Context, mark uint64) {
+	ctx, done := s.act(parent)
+	defer done()
+	_, give, ok := s.take(ctx)
+	if !ok {
+		return
+	}
+	defer give()
+	if s.unreached == mark {
+		s.notice, s.unreached = "", 0
+	}
 }
 
 // readTerms reads the directory's configuration once, and the text of
@@ -1898,7 +1943,7 @@ func (s *Shell) watch(ch *Channel, g *generation) {
 		return
 	}
 	err := ch.Err()
-	s.lock(s.sentence(err))
+	s.lock(s.sentence(err), errors.Is(err, ErrUnavailable))
 	// The changed record is written once the screen is hidden (lock).
 	if errors.Is(err, ErrRevoked) {
 		s.forget()
@@ -1997,7 +2042,7 @@ func (s *Shell) Lock(why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer locked()
-	s.lock(why)
+	s.lock(why, false)
 }
 
 // errLocked is an action's end by a lock, and why a lock's own close ended
@@ -2093,12 +2138,16 @@ func (s *Shell) current() bool { return s.mu.by != nil && s.mu.by.live() }
 // and is ended a moment later anyway. Restart returns at once, waiting on
 // no peer, so the hide waits for nothing and nothing waits on it; the
 // CYFR is told within 5 s.
-func (s *Shell) lock(why string) {
+func (s *Shell) lock(why string, unreached bool) {
 	ch := s.ch
 	s.ch, s.confirm, s.passkey = nil, nil, nil
 	s.open.Store(false)
 	if ch != nil && why != "" {
-		s.notice = why
+		s.notice, s.unreached = why, 0
+		if unreached {
+			s.losses++
+			s.unreached = s.losses
+		}
 	}
 	s.publish()
 	s.cfg.Restart()

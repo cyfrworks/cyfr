@@ -106,7 +106,10 @@ type Server struct {
 
 // read starts the next reading, unless one is in flight, and answers what
 // the last one said. A page that makes an account has the account
-// service's terms read in it first, so that a first form shows them.
+// service's terms read in it first, so that a first form shows them. A
+// reading of a shell with no Reachable asks CYFR itself (answers), and one
+// that finds CYFR answering clears the sentence of the lock its going
+// away made before the reading began (reached).
 func (srv *Server) read(page Page) (answered bool, lasting string) {
 	srv.lastMu.Lock()
 	defer srv.lastMu.Unlock()
@@ -114,13 +117,22 @@ func (srv *Server) read(page Page) (answered bool, lasting string) {
 		return srv.answered, srv.lasting
 	}
 	work := srv.Work.Context()
+	mark := srv.Shell.shown.Load().unreached
 	reading := func() {
 		if page == PageSetup || page == PageEnroll {
 			ctx, cancel := context.WithTimeout(work, termsWithin)
 			srv.Shell.readTerms(ctx)
 			cancel()
 		}
-		err := srv.Reachable(work)
+		var err error
+		if srv.Reachable != nil {
+			err = srv.Reachable(work)
+		} else {
+			err = srv.Shell.answers(work)
+		}
+		if err == nil && mark != 0 {
+			srv.Shell.reached(work, mark)
+		}
 		var unbound *Unbound
 		why := ""
 		if errors.As(err, &unbound) && unbound.Lasting {
@@ -530,6 +542,8 @@ type pageData struct {
 	Lasting string
 	// Unwatched is why the device may not be unlocked now.
 	Unwatched string
+	// Unreached is a lock page waiting for CYFR to answer again.
+	Unreached bool
 	// KeyElsewhere is Config.KeyElsewhere on the setup page of a shell
 	// that may not make the key: it offers no way to make one.
 	KeyElsewhere string
@@ -564,6 +578,13 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 		if d.Waiting {
 			d.Lasting = lasting
 		}
+	}
+	// A lock CYFR's going away made shows no form until CYFR answers
+	// again: the page asks again (refresh), and its sentence goes once a
+	// reading finds CYFR answering.
+	if v.Page == PageLocked && v.Unreached {
+		srv.read(v.Page)
+		d.Unreached, d.Notice = true, ""
 	}
 	d.Warn = warnings(v.Storage)
 	if srv.Shell.cfg.Warning != nil {

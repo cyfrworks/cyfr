@@ -444,6 +444,32 @@ func TestLocked_SaysWhereALostKeyIsRemoved(t *testing.T) {
 var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
 <details><summary>Terms of Service</summary><p class="terms">` + accounttest.Terms + `</p></details>`
 
+// A lock CYFR's going away made shows no form while CYFR does not answer,
+// and asks again; once CYFR answers, the lock page shows its form, with
+// no sentence that CYFR could not be reached.
+func TestLocked_TheUnreachedSentenceGoesOnceCYFRAnswers(t *testing.T) {
+	home := newFakeHome(t)
+	b := newBox(t, home, t.TempDir())
+	setUpAndOpen(t, home, b)
+	home.down.Store(true)
+	home.closeChannels(1011)
+	b.hides("CYFR gone away")
+	if page := b.page(); !strings.Contains(page, "<h1>CYFR could not be reached</h1>") || strings.Contains(page, `action="/unlock"`) ||
+		!strings.Contains(page, `http-equiv="refresh"`) {
+		t.Fatalf("the lock page CYFR's going away made:\n%s", page)
+	}
+	// Two readings asked while CYFR is down: the first one finished.
+	becomesTrue(t, "a reading while CYFR is down", func() bool { b.page(); return home.downAsked.Load() >= 2 })
+	if page := b.page(); !strings.Contains(page, "<h1>CYFR could not be reached</h1>") {
+		t.Fatalf("a reading of CYFR down took the page away:\n%s", page)
+	}
+	home.down.Store(false)
+	becomesTrue(t, "the lock form once CYFR answers", func() bool {
+		page := b.page()
+		return strings.Contains(page, `action="/unlock"`) && !strings.Contains(page, "could not be reached")
+	})
+}
+
 // termsBlip refuses the first request for the terms' text, as a moment's
 // loss of the network would, and passes every other.
 type termsBlip struct {

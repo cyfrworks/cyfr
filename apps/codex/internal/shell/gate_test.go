@@ -869,6 +869,7 @@ func entries() map[string]func(b *box, ctx context.Context, p string) {
 		"makeKey":        func(b *box, ctx context.Context, p string) { b.shell.makeKey(ctx, secret(p), secret(p)) },
 		"pageView":       func(b *box, ctx context.Context, _ string) { b.shell.pageView(ctx, nil) },
 		"passkeyView":    func(b *box, ctx context.Context, _ string) { b.shell.passkeyView(ctx, "pkw_1") },
+		"reached":        func(b *box, ctx context.Context, _ string) { b.shell.reached(ctx, 1) },
 		"readTerms":      func(b *box, ctx context.Context, _ string) { b.shell.readTerms(ctx) },
 		"resumeByPage":   func(b *box, ctx context.Context, _ string) { b.shell.resumeByPage(ctx, "CYFR-0000") },
 		"setup":          func(b *box, ctx context.Context, p string) { b.shell.setup(ctx, "bob", "", secret(p), secret(p)) },

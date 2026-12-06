@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1103,6 +1104,45 @@ func TestACYFRElsewhereNamingPlainHTTPIsRefused(t *testing.T) {
 		if len(reached) != 1 || reached[0] != "https://cyfr.example.com/login" {
 			t.Errorf("%s: the app reached %v", directory, reached)
 		}
+	}
+}
+
+// A Connect that reads no CYFR's sign-in page says which case the app
+// can tell it is, and what to check, in a sentence of its own: no
+// computer by that name, nothing answering at that port, a certificate
+// this computer does not trust, or something answering that is not a CYFR.
+func TestAConnectThatReadsNoCYFRSaysWhichCase(t *testing.T) {
+	notCYFR := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "<p>A shop.</p>")
+	}))
+	t.Cleanup(notCYFR.Close)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "https://" + l.Addr().String()
+	l.Close()
+	// A dial that finds no such name, as the system's resolver says it.
+	unnamed := &http.Transport{DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(address)
+		return nil, &net.OpError{Op: "dial", Net: network, Err: &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}}
+	}}
+	for _, c := range []struct {
+		name, address string
+		transport     http.RoundTripper
+		want          string
+	}{
+		{"no such name", "cyfr.example.com", unnamed, "No computer is named cyfr.example.com. Check the address for a typing mistake."},
+		{"nothing there", closed, &http.Transport{}, "Nothing answers at " + closed + ". Check that CYFR is running there, and the address's port."},
+		{"untrusted", notCYFR.URL, &http.Transport{}, notCYFR.URL + " answered with a certificate this computer does not trust. Check the address."},
+		{"not a CYFR", notCYFR.URL, notCYFR.Client().Transport, "Something answers at " + notCYFR.URL + ", but not as a CYFR. Check the address, its port included."},
+	} {
+		a := newApp(t, t.TempDir(), &http.Client{Transport: c.transport})
+		a.Discover = account.Discover
+		if got := a.post(t, "/bootstrap/connect", map[string]string{"address": c.address}); got.Error != c.want {
+			t.Errorf("%s: answered %q, want %q", c.name, got.Error, c.want)
+		}
+		a.quiet(t)
 	}
 }
 

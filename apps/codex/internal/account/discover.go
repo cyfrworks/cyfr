@@ -93,7 +93,8 @@ func directoryOf(values []string) (Discovered, error) {
 // Discover reads the directory home names on its sign-in page (/login)
 // with one GET that carries no credential and follows no redirect,
 // bounded in time and size. Anything but a 200 page naming one valid
-// directory is refused.
+// directory is refused; a request that got no answer is ErrUnreachable
+// and its transport's error, both in the chain.
 func Discover(ctx context.Context, client *http.Client, home string) (Discovered, error) {
 	if !IsHome(home) {
 		return Discovered{}, fmt.Errorf("%q is not a CYFR's address", home)
@@ -112,7 +113,7 @@ func Discover(ctx context.Context, client *http.Client, home string) (Discovered
 	req.Header.Set("Accept", "text/html")
 	resp, err := c.Do(req)
 	if err != nil {
-		return Discovered{}, fmt.Errorf("%w (%v)", ErrUnreachable, err)
+		return Discovered{}, fmt.Errorf("%w (%w)", ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

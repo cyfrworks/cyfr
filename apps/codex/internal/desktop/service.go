@@ -8,11 +8,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -734,7 +736,7 @@ func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from
 		if !s.live(epoch) {
 			return answer{Error: lockedSentence}
 		}
-		return answer{Error: fmt.Sprintf("%s did not answer as a CYFR (%v).", home, err)}
+		return answer{Error: unanswered(home, err)}
 	}
 	// An approval stands only while the CYFR names the address approved:
 	// naming anything else, cyfr.run included, ends it now, whatever the
@@ -760,6 +762,27 @@ func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from
 	}
 	s.pending = &selection{home: home, found: found, epoch: epoch, from: from, via: via}
 	return answer{Home: home, Confirm: found.Directory}
+}
+
+// unanswered is the sentence for a CYFR at home whose sign-in page a
+// Connect did not read (account.Discover): of the cases the app tells
+// apart, which one it is and what to check, never the transport's words.
+func unanswered(home string, err error) string {
+	var name *net.DNSError
+	var dial *net.OpError
+	var cert *tls.CertificateVerificationError
+	switch {
+	case !errors.Is(err, account.ErrUnreachable):
+		return fmt.Sprintf("Something answers at %s, but not as a CYFR. Check the address, its port included.", home)
+	case errors.As(err, &name) && name.IsNotFound:
+		return fmt.Sprintf("No computer is named %s. Check the address for a typing mistake.", name.Name)
+	case errors.As(err, &cert):
+		return fmt.Sprintf("%s answered with a certificate this computer does not trust. Check the address.", home)
+	case errors.As(err, &dial) && dial.Op == "dial" && !dial.Timeout():
+		return fmt.Sprintf("Nothing answers at %s. Check that CYFR is running there, and the address's port.", home)
+	default:
+		return fmt.Sprintf("%s did not answer. Check the address and this computer's connection.", home)
+	}
 }
 
 func (s *Service) approve(ctx context.Context, epoch uint64, req request) answer {
