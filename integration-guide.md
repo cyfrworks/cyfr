@@ -764,7 +764,7 @@ data: {"kind":"text_delta","content":"Here's my approach...","turn":1}
 
 id: 2
 event: execution.completed
-data: {"status":"completed","duration_ms":15234}
+data: {"duration_ms":15234,"outcome":"ok","status":"completed"}
 ```
 
 The endpoint supports `Last-Event-ID` for reconnection — either form of id — and sends keep-alive comments every 15 seconds. Durable events are delivered in the order they were numbered, whatever order they were published in. The connection closes on the terminal lifecycle event.

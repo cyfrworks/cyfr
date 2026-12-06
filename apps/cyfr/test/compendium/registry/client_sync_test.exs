@@ -312,6 +312,39 @@ defmodule Compendium.Registry.ClientSyncTest do
       assert result.note =~ "Only local entries are shown."
     end
 
+    test "a search the registry answers 404 says so in one sentence, with no entry advice",
+         %{ctx: ctx, stub: stub} do
+      HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        json_resp(conn, 404, %{"error" => "not found"})
+      end)
+
+      {{:ok, result}, _log} =
+        with_log(fn ->
+          Provider.handle("entry", ctx, %{"action" => "search", "query" => "pdf"})
+        end)
+
+      host = Compendium.RegistryHost.canonical_rest_host()
+
+      assert result.note ==
+               "INCOMPLETE RESULTS — #{host} search failed: Resource not found on #{host} " <>
+                 "(HTTP 404, not_found). Only local entries are shown."
+    end
+
+    test "a refusal whose advice ends a sentence adds no second full stop",
+         %{ctx: ctx, stub: stub} do
+      HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        json_resp(conn, 403, %{"error" => "denied"})
+      end)
+
+      {{:ok, result}, _log} =
+        with_log(fn ->
+          Provider.handle("entry", ctx, %{"action" => "search", "query" => "pdf"})
+        end)
+
+      assert result.note =~ "on the Registry page. Only local entries are shown."
+      refute result.note =~ ".."
+    end
+
     test "a local-only search sends cyfr.run nothing", %{ctx: ctx, stub: stub} do
       # No expectation is set: the stub fails the test on any request that
       # reaches it.

@@ -51,6 +51,28 @@ defmodule Compendium.Providers.RegistryTest do
             }} == RegistryProvider.handle(ctx, %{"action" => "legal_page", "name" => "terms"})
   end
 
+  # The registry's 404 for a page names no entry, so the refusal carries no
+  # advice to verify an entry's reference.
+  test "a legal page the registry does not serve refuses as not found, with no entry advice",
+       %{ctx: ctx} do
+    RegistryStub.start!(fn %{method: "GET", path: "/v1/legal/terms"} ->
+      {404, RegistryStub.answer(%{"error" => "not found"})}
+    end)
+
+    host = Compendium.RegistryHost.canonical_rest_host()
+
+    {{:error, refusal}, _log} =
+      with_log(fn ->
+        RegistryProvider.handle(ctx, %{"action" => "legal_page", "name" => "terms"})
+      end)
+
+    assert %{
+             class: :not_found,
+             reason: {:registry, :not_found},
+             message: "Resource not found on #{host} (HTTP 404, not_found)"
+           } == Map.take(refusal, [:class, :reason, :message])
+  end
+
   # A client reads the tool's description from the catalog: it speaks of
   # the configured registry, never of cyfr.run.
   test "the registry tool describes registry operations, never cyfr.run's" do

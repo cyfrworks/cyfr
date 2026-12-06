@@ -39,7 +39,8 @@
 #               /api/health/ready 200 `{"status": "ready", "checks": {}}` with
 #               no CYFR open; then `/app/bin/cyfr rpc` into it answers
 #               `Enterprise.Hosting.Index.ready?()` true, from the
-#               cyfr_enterprise release.
+#               cyfr_enterprise release, and prints no warning of the
+#               runtime's own (`=ESOCK`).
 #
 # Usage:  tests/release-boot/enterprise-image.sh ENTERPRISE_IMAGE ORDINARY_IMAGE
 #
@@ -209,9 +210,15 @@ echo "healthy; GET /api/health/ready -> 200 $ready"
 
 step "/app/bin/cyfr rpc into it answers from the cyfr_enterprise release, its index ready"
 rpc_probe='IO.puts("PROBE=" <> Jason.encode!(%{release: System.get_env("RELEASE_NAME"), ready: Enterprise.Hosting.Index.ready?()}))'
-answer="$(timeout -k 5 60 docker exec "$NAME" /app/bin/cyfr rpc "$rpc_probe" | sed -n 's/^PROBE=//p' | tail -1)" || answer=""
+said="$(timeout -k 5 60 docker exec "$NAME" /app/bin/cyfr rpc "$rpc_probe" 2>&1)" || said=""
+answer="$(printf '%s\n' "$said" | sed -n 's/^PROBE=//p' | tail -1)"
 [ -n "$answer" ] && [ "$(field "$answer" release)" = cyfr_enterprise ] && [ "$(field "$answer" ready)" = true ] ||
   fail "/app/bin/cyfr rpc answered '$answer', not the cyfr_enterprise release with its index ready"
+# The operator reads every line rpc prints: the runtime's own warnings are
+# none of them (a library the image lacks, libsctp1's, printed one).
+if grep -q '^=ESOCK' <<<"$said"; then
+  fail "/app/bin/cyfr rpc printed the runtime's warning: $(grep -A1 '^=ESOCK' <<<"$said")"
+fi
 echo "rpc: $answer"
 
 step "the enterprise image runs cyfr_enterprise through /app/bin/cyfr, and the ordinary image holds nothing of it"

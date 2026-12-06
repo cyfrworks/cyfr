@@ -318,8 +318,13 @@ defmodule Compendium.OCI.Errors do
   def actionable_hint(%__MODULE__{reason: :rate_limited}),
     do: "Wait and retry — the registry is rate-limiting requests."
 
-  def actionable_hint(%__MODULE__{reason: :not_found}),
-    do: "Verify the entry's reference is correct."
+  # A not-found names an entry only where the request named one: an OCI
+  # fetch, or a registry API operation on an entry. A page, namespace or
+  # search the registry does not serve has no entry reference to verify.
+  def actionable_hint(%__MODULE__{reason: :not_found, detail: %{operation: operation}}),
+    do: if(String.ends_with?(operation, "_entry"), do: entry_not_found_hint(), else: "")
+
+  def actionable_hint(%__MODULE__{reason: :not_found}), do: entry_not_found_hint()
 
   def actionable_hint(%__MODULE__{reason: :digest_mismatch}),
     do: "Pull the entry again — the cached content may be corrupted."
@@ -339,6 +344,8 @@ defmodule Compendium.OCI.Errors do
       "The entry was removed by #{registry || "the registry"}'s moderators. If you believe this was in error, appeal the takedown on the Registry page."
 
   def actionable_hint(%__MODULE__{}), do: ""
+
+  defp entry_not_found_hint, do: "Verify the entry's reference is correct."
 
   defp parse_errors(body) when is_binary(body) do
     case Jason.decode(body) do

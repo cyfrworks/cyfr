@@ -985,7 +985,7 @@ defmodule Compendium.Providers.Entry do
                |> Map.put(:registry_error, error_msg)
                |> Map.put(
                  :note,
-                 "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed: #{error_msg}. " <>
+                 "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed: #{sentence(error_msg)} " <>
                    "Only local entries are shown."
                )}
 
@@ -997,7 +997,7 @@ defmodule Compendium.Providers.Entry do
                  incomplete: true,
                  registry_error: error_msg,
                  note:
-                   "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed: #{error_msg}."
+                   "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed: #{sentence(error_msg)}"
                }}
           end
       end
@@ -1019,6 +1019,11 @@ defmodule Compendium.Providers.Entry do
 
   defp remote_search_refusal({:corrupt, :registry_credential} = corrupt),
     do: Prima.Refusal.classify(corrupt)
+
+  # A refusal's message ends with one full stop: a hint already brings its own.
+  defp sentence(message) do
+    if String.ends_with?(message, "."), do: message, else: message <> "."
+  end
 
   defp finish_register(ctx, register_id, result) do
     # Broadcast per-entry status
