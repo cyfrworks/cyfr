@@ -2582,21 +2582,34 @@ defmodule Opus.Schedules.Scheduler do
 
   # A schedule's run stands on the grant its row pins by id. A grant that
   # no longer stands is no candidate of the selection, which refuses it as
-  # `{:not_found, id}`, a term no refusal table reads; it is said as a
-  # direct run says a missing grant, the reagent's consent signal, revoked
-  # when its person revoked that very grant (`Opus.ungranted/2`). An
-  # answer the store could not give leaves the refusal as it came.
+  # `{:not_found, id}`, a term no refusal table reads; it is refused as the
+  # reagent's consent signal, revoked when its person revoked that very
+  # grant (`Opus.ungranted/2`), in the schedule's own words. A direct run's
+  # words would tell the person to grant it again, which makes a new grant
+  # the schedule never moves onto by itself: only its Edit binds another.
+  # An answer the store could not give leaves the refusal as it came.
   defp pinned_grant({:error, {:not_found, id}} = refused, ctx, %{profile_id: id}, reference)
        when is_binary(id) do
     with {:ok, name_ref} <- Prima.EntryRef.to_name_ref(reference),
          {:ok, cause} <- Opus.ungranted(ctx, {:profile, id}) do
-      {:error, {:consent_required, %{cause: cause, ref: name_ref}}}
+      signal = {:consent_required, %{cause: cause, ref: name_ref}}
+      {:error, %{Prima.Refusal.classify(signal) | message: pinned_said(cause, name_ref)}}
     else
       _unread -> refused
     end
   end
 
   defp pinned_grant(answer, _ctx, _schedule, _reference), do: answer
+
+  defp pinned_said(:revoked, ref),
+    do:
+      "the grant this schedule runs on, for #{ref}, was revoked — grant it again, then " <>
+        "choose that grant in this schedule's Edit on the Schedules page"
+
+  defp pinned_said(:no_grant, ref),
+    do:
+      "the grant this schedule runs on, for #{ref}, no longer stands — choose a grant in " <>
+        "this schedule's Edit on the Schedules page"
 
   # A fire acts as the person the row names (the schedule's maker, or the
   # person who bound the feed) in the athanor the row is in, so its run is
