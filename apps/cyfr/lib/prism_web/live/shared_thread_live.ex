@@ -600,6 +600,16 @@ defmodule PrismWeb.SharedThreadLive do
             {if @adding?, do: "Adding…", else: "Add"}
           </button>
         </form>
+
+        <%!-- The pane is nested in the chat, whose page draws no flash of
+             the pane's own: its messages are drawn here. --%>
+        <.flash
+          :for={kind <- [:info, :error]}
+          :if={Phoenix.Flash.get(@flash, kind)}
+          id={"shared-flash-#{kind}"}
+          kind={kind}
+          message={Phoenix.Flash.get(@flash, kind)}
+        />
       </header>
 
       <p :if={@gone} id="shared-gone" class="px-4 py-3 text-sm text-gray-400">{@gone}</p>
