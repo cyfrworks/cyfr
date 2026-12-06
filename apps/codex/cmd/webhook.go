@@ -154,8 +154,8 @@ grant a webhook runs under is changed on CYFR's Webhooks page.`,
 
 var webhookRevokeCmd = &cobra.Command{
 	Use:     "revoke [name]",
-	Short:   "Revoke (disable) a webhook",
-	Long:    "Disable a webhook: its URL stops accepting POSTs now, whichever secret signs them, so revoking ends an old secret before the time a rotation leaves it is up. The audit trail is preserved. Run without arguments for interactive selection.",
+	Short:   "Revoke a webhook for good",
+	Long:    "Revoke a webhook for good: its URL stops accepting POSTs now, whichever secret signs them, so revoking ends an old secret before the time a rotation leaves it is up. It is no longer listed, and a revoked webhook is never turned on again: create a new one, under another name, since the revoked one keeps its name and its audit trail. Run without arguments for interactive selection.",
 	Example: "  cyfr webhook revoke github-push",
 	Args:    cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {

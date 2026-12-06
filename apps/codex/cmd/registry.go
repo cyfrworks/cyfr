@@ -35,10 +35,11 @@ func init() {
 
 var registryWhoamiCmd = &cobra.Command{
 	Use:   "whoami",
-	Short: "Show cyfr.run identity (personal + memberships)",
-	Long: `Queries the registry.whoami MCP action and prints cyfr.run identity
-state: whether this session holds a push token for this user, which personal
-namespace is claimed, and which publisher namespaces the user is a member of.
+	Short: "Show your identity at the registry this CYFR is configured with (personal + memberships)",
+	Long: `Queries the registry.whoami MCP action and prints your identity at the
+registry this CYFR is configured with, which the answer names: whether this
+session holds a push token for this user, which personal namespace is
+claimed, and which publisher namespaces the user is a member of.
 
 Alias for the registry half of ` + "`cyfr whoami`" + ` — use this form when
 you only want the registry state.`,
@@ -63,7 +64,7 @@ you only want the registry state.`,
 
 var registryGetNamespaceCmd = &cobra.Command{
 	Use:   "get-namespace <slug>",
-	Short: "Inspect a cyfr.run namespace",
+	Short: "Inspect a namespace at the registry this CYFR is configured with",
 	Long: `Public endpoint — returns the namespace's kind (personal / publisher /
 reserved) and its DNS verification status. Works without a push token.`,
 	Args:    cobra.ExactArgs(1),

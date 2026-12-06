@@ -972,7 +972,7 @@ func (r *restorer) readRestoredConfig() error {
 	}
 	mounts, err := cyfr.mounts()
 	if err != nil {
-		return refuse("%v", err)
+		return refuse("%v; nothing was changed", err)
 	}
 	env := func(name string) string { return serviceSetting(cyfr.Environment, name) }
 	if env(restoreBarrier) != r.snap.dir {

@@ -1271,6 +1271,70 @@ func TestUpdatePinsTheCyfrLinesToTheMachinesImage(t *testing.T) {
 	}
 }
 
+// A declined update says what it changed: where its program step replaced
+// this cyfr (--continue-as), that cyfr itself is now this release, never
+// that nothing changed; and on a hosting machine its question names the
+// machine and that every CYFR it serves stops, not one CYFR.
+func TestADeclinedUpdateSaysWhatItChangedAndWhatStops(t *testing.T) {
+	cases := []struct{ name, env, continueAs, question, closing string }{
+		{"an ordinary machine", "", "", "Update this CYFR? (yes/no) [no]: ", "Nothing changed"},
+		{"after the program step", "", testVersion, "Update this CYFR? (yes/no) [no]: ", "Nothing else changed (cyfr itself is now release " + testVersion + ")"},
+		{"a hosting machine", "CYFR_ENTERPRISE=on\n", "", "Update this machine? Every CYFR it serves stops until the update ends. (yes/no) [no]: ", "Nothing changed"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.edit(".env", scenarioEnv+c.env)
+			askWith(t, true, strings.NewReader("no\n"))
+			var out bytes.Buffer
+			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{continueAs: c.continueAs})
+			if want := c.question + c.closing + ". Run cyfr update again when you want this release.\n"; err != nil || !strings.HasSuffix(out.String(), want) {
+				t.Fatalf("the declined update answered %v, want it to end %q:\n%s", err, want, out.String())
+			}
+			s.nothingStopped()
+		})
+	}
+}
+
+// An update the program step handed over to (--continue-as) has replaced
+// cyfr already, so every refusal that can follow the handover says so in
+// its own words, keeping what it says of stopping: one case per kind of
+// path, a refusal in the offer (another schema, a newer release), in a free
+// function its caller hands the clause to (a compose file that predates the
+// stack), and in a step before the stop (a configuration that does not
+// read).
+func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
+	const replaced = " (cyfr itself is now release " + testVersion + ")"
+	newer := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
+	for name, c := range map[string]struct {
+		compose string
+		answers map[string]string
+		yes     bool
+		says    string
+	}{
+		"another schema": {string(shippedCompose(t)), map[string]string{"schema.out": "booting\nCYFR_SCHEMA=" + schemaOther + "\n"}, false,
+			"there is no upgrade path between them, so nothing was stopped, and nothing else was changed" + replaced + ".\n"},
+		"a newer release":  {newer, nil, false, "never moves a CYFR to an older release"},
+		"no bundled stack": {"services:\n  web:\n    image: nginx\n", nil, false, "so this project predates the stack; nothing else was changed" + replaced + ".\n"},
+		"a step before the stop": {string(shippedCompose(t)), map[string]string{"config.out": "not json"}, true,
+			"docker compose's configuration did not read as JSON; nothing else was changed" + replaced},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, []byte(c.compose), nil)
+			for file, answer := range c.answers {
+				s.answer(file, answer)
+			}
+			var out bytes.Buffer
+			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{continueAs: testVersion, yes: c.yes})
+			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(strings.ToLower(err.Error()), "nothing else was changed"+replaced) ||
+				strings.Contains(strings.ToLower(err.Error()), "nothing was changed") || strings.Contains(err.Error(), "stopped or changed") {
+				t.Fatalf("the refused update answered %v, want it to say %q, nothing else was changed and cyfr's release, never that nothing was changed:\n%s", err, c.says, out.String())
+			}
+			s.nothingStopped()
+		})
+	}
+}
+
 // lastReleaseCompose is the compose file of the last release's shape,
 // three Locus containers (testdata/three-container, as main shipped it at
 // bfb14c188), its images on release 0.8.0.

@@ -44,9 +44,11 @@ var profileListCmd = &cobra.Command{
 			return nil
 		}
 
+		// The list holds no revoked grant, so an empty one says none
+		// stands, never that none was ever made.
 		profiles, _ := result["profiles"].([]any)
 		if len(profiles) == 0 {
-			fmt.Println("No profiles — this entry has never been granted.")
+			fmt.Println("No grant stands for this entry.")
 			return nil
 		}
 

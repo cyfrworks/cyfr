@@ -367,10 +367,15 @@ defmodule Compendium.Providers.Registry do
     handle_gated(ctx, args)
   end
 
+  # The identity names the registry it is held at, this deployment's
+  # configured one, so a client says which registry the name is at.
   def handle(%Context{} = ctx, %{"action" => "whoami"}) do
     case Compendium.Registry.Identity.identity(ctx) do
-      {:error, _unavailable} = refusal -> refusal
-      identity -> {:ok, identity}
+      {:error, _unavailable} = refusal ->
+        refusal
+
+      identity ->
+        {:ok, Map.put(identity, :registry, Compendium.RegistryHost.canonical_rest_host())}
     end
   end
 

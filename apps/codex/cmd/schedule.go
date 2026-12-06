@@ -13,10 +13,6 @@ import (
 )
 
 func init() {
-
-	scheduleGetCmd.Flags().Bool("json", false, "") // inherits from root but explicit for clarity
-	scheduleGetCmd.Flags().MarkHidden("json")
-
 	scheduleUpdateCmd.Flags().String("name", "", "New schedule name")
 	scheduleUpdateCmd.Flags().String("cron", "", "New cron expression")
 	scheduleUpdateCmd.Flags().String("input", "", "The call each fire runs: {\"function\": name, \"args\": {…}}")

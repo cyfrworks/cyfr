@@ -4,11 +4,17 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
+	"net"
+	"net/url"
 	"os"
+	"strings"
 
+	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/output"
+	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -31,9 +37,12 @@ var statusCmd = &cobra.Command{
 		scope, _ := cmd.Flags().GetString("scope")
 
 		client := newClient()
+		if err := noCYFRHere(client.BaseURL); err != nil {
+			return err
+		}
 		result, err := client.CallTool(cmd.Context(), ops.System, ops.SystemStatusArgs{Scope: ops.Value(scope)})
 		if err != nil {
-			return handleToolError(err, "Failed to connect")
+			return handleToolError(err)
 		}
 		if flagJSON {
 			result["cli_version"] = version.Version
@@ -57,6 +66,30 @@ var statusCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// noCYFRHere refuses a call to this computer's own loopback from a hosting
+// machine's directory, the one whose .env sets CYFR_ENTERPRISE=on
+// (release.Enterprise, as cyfr update and cyfr access read it): the machine
+// serves each CYFR at its own address, through the proxy, and none of its
+// own at the loopback, which answers every request not found.
+func noCYFRHere(address string) error {
+	u, err := url.Parse(address)
+	if err != nil {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return nil
+	}
+	values, err := access.ReadEnvValues(".env")
+	if err != nil {
+		return nil
+	}
+	if hosting, _ := release.Enterprise(values); !hosting {
+		return nil
+	}
+	return errors.New("A hosting machine has no CYFR of its own: name one with --url https://<its address>.")
 }
 
 var notifyCmd = &cobra.Command{
