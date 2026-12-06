@@ -1,9 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-# Unit tests for scripts/install.sh verification behavior (fail-closed
+# Unit tests for scripts/install.sh: its verification (fail-closed
 # checksum, the release workflow's cosign signature required unless
-# CYFR_ALLOW_UNVERIFIED=1, explicit skip escape hatch).
+# CYFR_ALLOW_UNVERIFIED=1, explicit skip escape hatch), the release it
+# takes, and its ending, under dash with no terminal and on a terminal.
+# Needs dash, setsid and script (util-linux).
 #
 # Usage: sh tests/install-verify-test.sh
 set -u
@@ -23,27 +25,37 @@ fi
 sed '$d' "$INSTALL_SH" >"$FUNCTIONS"
 
 failures=0
+for tool in dash setsid script; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "FAIL: install-verify-test needs $tool"; exit 1; }
+done
 
-# Run a snippet in a subshell that sources the installer's functions.
-# $1 = description, $2 = expected exit (0 or nonzero via "fail"), $3 = snippet,
-# $4 = optional text the output must contain, which pins the refusal reached
+# Run a snippet in a shell that sources the installer's functions: sh, or
+# with runner=notty dash in a session of its own, which has no terminal,
+# or with runner=tty dash on a terminal of its own (script's).
+# $1 = description, $2 = expected exit (0, nonzero via "fail", or a
+# number), $3 = snippet, $4 = optional text the output must contain, which
+# pins the refusal reached
+runner=sh
 run_case() {
     desc="$1"
     expect="$2"
     snippet="$3"
     message="${4:-}"
 
-    output="$(
-        sh -c "
-            . '$FUNCTIONS'
-            $snippet
-        " 2>&1
-    )"
+    printf '. %s\n%s\n' "$FUNCTIONS" "$snippet" >"$fixture/case.sh"
+    case "$runner" in
+        sh) output="$(sh "$fixture/case.sh" 2>&1)" ;;
+        notty) output="$(setsid -w dash "$fixture/case.sh" 2>&1 </dev/null)" ;;
+        tty) output="$(script -qec "dash $fixture/case.sh" /dev/null 2>&1 </dev/null)" ;;
+    esac
     code=$?
+    output="$(printf '%s' "$output" | tr -d '\r')"
 
     if [ "$expect" = "ok" ] && [ "$code" -eq 0 ]; then
         reason=""
     elif [ "$expect" = "fail" ] && [ "$code" -ne 0 ]; then
+        reason=""
+    elif [ "$expect" = "$code" ]; then
         reason=""
     else
         reason="exit=$code, expected $expect"
@@ -371,10 +383,11 @@ run_case "a directory on PATH needs no word" ok \
 
 run_case "off PATH with no link, it names the path to run" ok \
     "CYFR_INSTALL_DIR=/opt/cyfr-test
-     out=\$(check_path /opt/cyfr-test)
+     out=\$(check_path /opt/cyfr-test) && exit 1
      printf '%s\n' \"\$out\"
      case \"\$out\" in *'export PATH'*) exit 1 ;; esac" \
-    "cyfr is not on your PATH. Run it as /opt/cyfr-test/cyfr."
+    "cyfr is not on your PATH.
+Run it as /opt/cyfr-test/cyfr."
 
 # A destination that is, or links into, a cyfr an installer of its own
 # owns is refused before anything is downloaded: the app's bundle, the
@@ -438,6 +451,144 @@ run_case "a Mac that does not answer is refused as an Intel Mac" fail \
     "sysctl() { return 1; }
      detect_mac_arch" \
     "CYFR runs on Apple silicon Macs"
+
+# CYFR_VERSION may carry a leading v, and a version GitHub has no release
+# page for is refused in one sentence before anything is downloaded.
+status_curl="$fixture/status-bin"
+mkdir "$status_curl"
+printf '#!/bin/sh\nfor a in "$@"; do :; done\nprintf "%%s\\n" "$a" >> "%s/status.asked"\ncat "%s/status.code"\n' "$fixture" "$fixture" >"$status_curl/curl"
+chmod +x "$status_curl/curl"
+printf 200 >"$fixture/status.code"
+run_case "CYFR_VERSION's leading v is dropped" ok \
+    "PATH='$status_curl:$PATH'
+     CYFR_VERSION=v0.6.0-alpha.16
+     version=\$(resolve_version) || exit 1
+     printf 'resolved %s\n' \"\$version\"
+     [ \"\$version\" = 0.6.0-alpha.16 ]" \
+    "resolved 0.6.0-alpha.16"
+if [ "$(cat "$fixture/status.asked")" != "https://github.com/cyfrworks/cyfr/releases/tag/0.6.0-alpha.16" ]; then
+    printf 'FAIL: the release page asked for is %s\n' "$(cat "$fixture/status.asked")"
+    failures=$((failures + 1))
+fi
+printf 404 >"$fixture/status.code"
+run_case "a version with no release is refused, naming where releases are listed" fail \
+    "PATH='$status_curl:$PATH'
+     CYFR_VERSION=9.9.9
+     resolve_version" \
+    "Error: there is no release 9.9.9 of CYFR, so nothing was installed; https://github.com/cyfrworks/cyfr/releases lists them."
+
+# The whole install, its downloads and checks stood in for: the cyfr it
+# installs is a stand-in that notes each run, whether a terminal was its
+# input, and answers folder-holds-cyfr from holds. HOME is a new folder,
+# whose .local/bin is the install's; sudo is a stand-in that notes its
+# runs and answers sudo.exit.
+fake_cyfr="$fixture/fake-cyfr"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/cyfr.runs"\n[ -t 0 ] && echo "(a terminal)" >> "%s/cyfr.runs"\n[ "$*" = "internal folder-holds-cyfr" ] && cat "%s/holds"\nexit 0\n' "$fixture" "$fixture" "$fixture" >"$fake_cyfr"
+chmod +x "$fake_cyfr"
+sudo_bin="$fixture/sudo-bin"
+mkdir "$sudo_bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/sudo.runs"\n[ -f "%s/sudo.int" ] && kill -INT "$PPID"\nexit "$(cat "%s/sudo.exit" 2>/dev/null || echo 0)"\n' "$fixture" "$fixture" "$fixture" >"$sudo_bin/sudo"
+chmod +x "$sudo_bin/sudo"
+install_case() {
+    rm -rf "$fixture/home" "$fixture/cyfr.runs" "$fixture/sudo.runs" "$fixture/sudo.exit" "$fixture/sudo.int"
+    mkdir "$fixture/home"
+    printf '%s\n' "${holds:-no}" >"$fixture/holds"
+    run_case "$1" "$2" "HOME='$fixture/home'
+         PATH='$sudo_bin:/usr/local/bin:/usr/bin:/bin'
+         unset CYFR_INSTALL_DIR
+         $3
+         [ -n \"\${CYFR_VERSION:-}\" ] || resolve_version() { echo 1.2.3; }
+         download() { :; }
+         verify_signature() { :; }
+         verify_checksum() { :; }
+         extract() { :; }
+         resolve_install_dir() { mkdir -p \"\$HOME/.local/bin\"; echo \"\$HOME/.local/bin\"; }
+         install_binary() { cp '$fake_cyfr' \"\$2\"; }
+         main" "$4"
+}
+bin="$fixture/home/.local/bin"
+runs() { cat "$fixture/$1.runs" 2>/dev/null; }
+
+# With no terminal, under dash, the install ends on its last line, names
+# cyfr up by the path it is installed at, says cyfr is off PATH, runs
+# nothing of cyfr's but the question, links nothing, and exits 0.
+runner=notty
+install_case "with no terminal it ends naming cyfr up, and exits 0" ok "" \
+    "cyfr is not on your PATH.
+Run it as $bin/cyfr.
+
+Next: at a terminal, run $bin/cyfr up to set CYFR up and start it."
+if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || [ -n "$(runs sudo)" ]; then
+    printf 'FAIL: with no terminal cyfr ran as\n%s\nand sudo as\n%s\n' "$(runs cyfr)" "$(runs sudo)"
+    failures=$((failures + 1))
+fi
+run_case "has_tty answers no terminal under dash and ends nothing" ok \
+    "has_tty && exit 1
+     echo after" \
+    "after"
+run_case "with no terminal, on Ubuntu 26.04, a missing cosign is refused, naming it" fail \
+    "PATH='/nonexistent'
+     ubuntu_2604() { return 0; }
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "cosign is required"
+printf 404 >"$fixture/status.code"
+install_case "a version with no release installs nothing" fail \
+    "CYFR_VERSION=9.9.9
+     PATH='$status_curl:'\"\$PATH\"" \
+    "Error: there is no release 9.9.9 of CYFR, so nothing was installed"
+if [ -e "$bin/cyfr" ]; then
+    printf 'FAIL: a version with no release installed cyfr\n'
+    failures=$((failures + 1))
+fi
+
+# On a terminal, where the folder holds no CYFR, the install's last step
+# is cyfr up on that terminal, asked nothing of the script's own first.
+runner=tty
+install_case "on a terminal it runs cyfr up" ok "" \
+    "cyfr v1.2.3 installed successfully to $bin/cyfr
+
+Linking cyfr into /usr/local/bin, which is on your PATH, with sudo:
+  sudo ln -sf $bin/cyfr /usr/local/bin/cyfr
+Linked /usr/local/bin/cyfr to $bin/cyfr, so cyfr is on your PATH.
+
+Setting CYFR up: cyfr up"
+if [ "$(runs cyfr)" != "internal folder-holds-cyfr
+up
+(a terminal)" ]; then
+    printf 'FAIL: on a terminal cyfr ran as\n%s\n' "$(runs cyfr)"
+    failures=$((failures + 1))
+fi
+holds=yes install_case "where a CYFR is set up it names cyfr up and runs nothing" ok "" \
+    "CYFR is set up on this computer: cyfr up starts it."
+if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ]; then
+    printf 'FAIL: over a CYFR, cyfr ran as\n%s\n' "$(runs cyfr)"
+    failures=$((failures + 1))
+fi
+
+# A refused password for the link leaves cyfr off PATH, said so, with its
+# full path, and where a login puts ~/.local/bin on PATH, that a new login
+# finds it; Ctrl-C at the password ends the install, saying cyfr is
+# installed and where.
+link_refused='printf 1 >"'"$fixture"'/sudo.exit"'
+install_case "a refused link names cyfr by its full path" ok "$link_refused" \
+    "cyfr is not on your PATH.
+Run it as $bin/cyfr.
+
+Setting CYFR up: $bin/cyfr up"
+install_case "a refused link where a login reads ~/.local/bin says a new login finds it" ok \
+    "$link_refused
+     printf 'PATH=\"\$HOME/.local/bin:\$PATH\"\\n' >\"\$HOME/.profile\"" \
+    "cyfr is not on your PATH.
+Run it as $bin/cyfr; after you log in again, cyfr is found by its name."
+install_case "Ctrl-C at the link's password says cyfr is installed and where" 130 \
+    ": >'$fixture/sudo.int'
+     $link_refused" \
+    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH."
+if [ "$(runs cyfr)" != "" ]; then
+    printf 'FAIL: after Ctrl-C at the password cyfr ran as\n%s\n' "$(runs cyfr)"
+    failures=$((failures + 1))
+fi
+runner=sh
 
 if [ "$failures" -gt 0 ]; then
     printf '\n%s test(s) failed\n' "$failures" >&2

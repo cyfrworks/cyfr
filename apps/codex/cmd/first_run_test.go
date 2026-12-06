@@ -657,3 +657,18 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 		t.Errorf("cyfr up after the interrupt printed (%d starts):\n%s\nwant the question, then:\n%s", s.engine.starts, out, started)
 	}
 }
+
+// The install script asks cyfr whether its folder holds a CYFR, and runs
+// the first run only where the answer is no.
+func TestCyfrAnswersWhetherItsFolderHoldsACYFR(t *testing.T) {
+	newFirstRunScenario(t)
+	for _, want := range []string{"no\n", "yes\n"} {
+		out, err := runCommand(t, t.Context(), "internal", "folder-holds-cyfr")
+		if err != nil || out != want {
+			t.Fatalf("cyfr internal folder-holds-cyfr printed %q (%v), want %q", out, err, want)
+		}
+		if _, err := firstUp(t, false, ""); err != nil {
+			t.Fatalf("cyfr up: %v", err)
+		}
+	}
+}
