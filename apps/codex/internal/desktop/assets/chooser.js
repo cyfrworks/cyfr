@@ -10,11 +10,11 @@ function say(t){$("notice").textContent=t||""}
 function folder(a){if(a.folder){$("folder").textContent=a.folder;found=!!a.found;offer()}}
 function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
 function checked(a){const d=a.docker||{},fix=d.commands||[];$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
-$("commands").textContent=fix.map(c=>"sudo "+c).join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("check").hidden=!!d.ready;$("start").hidden=!d.ready}
-function check(){$("docker").textContent="Checking whether Docker answers\u2026";$("run").hidden=$("commands").hidden=$("install").hidden=$("check").hidden=$("start").hidden=true;post("/bootstrap/docker",{}).then(checked)}
+$("commands").textContent=fix.map(c=>"sudo "+c).join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("recheck").hidden=!!d.ready;$("start").hidden=!d.ready}
+function check(){$("docker").textContent="Checking whether Docker answers\u2026";$("run").hidden=$("commands").hidden=$("install").hidden=$("recheck").hidden=$("start").hidden=true;post("/bootstrap/docker",{}).then(checked)}
 function progress(p){run=p.run||0;const running=!p.done&&!p.error;busy=running;if(p.done)found=true;$("choose").hidden=true;$("setup").hidden=false;$("progress").hidden=false;
 $("progress").textContent=["Setting up CYFR in "+p.folder].concat(p.steps.map(i=>steps[i]||i)).join("\n")+(running?"\u2026":"");
-$("back").hidden=running||!!p.done;$("check").hidden=$("start").hidden=true;$("retry").hidden=!p.error;offer();
+$("back").hidden=running||!!p.done;$("recheck").hidden=$("start").hidden=true;$("retry").hidden=!p.error;offer();
 if(p.error||p.done)say(p.error?p.error+".":"CYFR is set up in "+p.folder+" and started.");
 if(running)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error));else if(p.done&&started){started=false;opening()}}
 function begin(){started=true;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error)})}
@@ -52,21 +52,25 @@ if(asked){$("named").textContent=a.cyfr;$("service").textContent=a.confirm}
 if(stay){$("open").textContent=a.cyfr;$("passkey").hidden=$("either").hidden=!passkey;$("again").hidden=!passkey||!main.told.includes("unanswered");$("passkey").onclick=()=>onward(a.cyfr,"/bootstrap/signin");$("again").onclick=()=>onward(a.cyfr,"/bootstrap/again");$("words").onclick=()=>location.assign(a.next)}
 else if(a.next)location.replace(a.next)}
 function connected(a){if(!(passkey&&a.next))show(a)}
+// While a Connect the chooser made is in flight, its Connect form takes
+// no press: the answer it waits for says what comes next.
+function held(p){$("connecting").disabled=true;return p.finally(()=>{$("connecting").disabled=false})}
 function onward(at,to){say("Connecting\u2026");post("/bootstrap/connect",{address:at}).then(a=>a.next?location.assign(to):say(a.error))}
-function reopen(at){$("address").value=at;$("reopen").hidden=true;say("Connecting\u2026");joinAt={address:at,kept:true};post("/bootstrap/connect",joinAt).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
-function box(){$("reopen").hidden=true;say("Opening This box\u2026");post("/bootstrap/box",{}).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
-function connect(address,kept){$("reopen").hidden=true;say("Connecting\u2026");joinAt=kept?{address,kept}:{address};post("/bootstrap/connect",joinAt).then(connected)}
+function reopen(at){$("address").value=at;$("reopen").hidden=true;say("Connecting\u2026");joinAt={address:at,kept:true};held(post("/bootstrap/connect",joinAt)).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
+function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("/bootstrap/box",{})).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
+function connect(address,kept){$("reopen").hidden=true;say("Connecting\u2026");joinAt=kept?{address,kept}:{address};held(post("/bootstrap/connect",joinAt)).then(connected)}
 state(125).then(a=>{epoch=a.epoch||0;if(a.cyfr)$("address").value=a.cyfr;folder(a);const told=main.told.map(n=>notices[n]).filter(Boolean).join(" ").replace("{CYFR}",a.cyfr||"");show(a,told);if(a.setup)progress(a.setup);else if(main.connect){$("address").value=main.connect;connect(main.connect,true)}else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
 function here(){say("");$("choose").hidden=true;$("setup").hidden=false;check()}
 $("here").addEventListener("click",here);
-$("check").addEventListener("click",check);
+$("recheck").addEventListener("click",check);
 $("start").addEventListener("click",begin);
 $("retry").addEventListener("click",begin);
 $("go").addEventListener("click",opening);
 $("back").addEventListener("click",()=>{$("setup").hidden=true;$("choose").hidden=false});
 $("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootstrap/approve",{cyfr:asked.cyfr,directory:asked.confirm}).then(connected)});
 $("decline").addEventListener("click",()=>{const at=asked;show({});if(at)post("/bootstrap/cancel",{cyfr:at.cyfr});say("Nothing was sent to that account service.")});
+$("copy").addEventListener("click",()=>navigator.clipboard.writeText($("request").textContent).then(()=>say("Copied."),()=>say("The request could not be copied: select it and copy it.")));
 $("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options

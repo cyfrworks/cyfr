@@ -292,7 +292,7 @@ func TestRender_OneReadingAtATime(t *testing.T) {
 // for it, and its first form names the terms.
 func TestRender_TheTermsAreReadBesideThePage(t *testing.T) {
 	home := newFakeHome(t)
-	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: "https://cyfr.example/terms"}
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
 	g := newGate(t)
 	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), gated(g, func(r *http.Request) bool { return !theDial(r) }))
 	b.srv.Reachable = func(context.Context) error { return nil }
@@ -311,7 +311,7 @@ func TestRender_TheTermsAreReadBesideThePage(t *testing.T) {
 	if !b.shell.shown.Load().configured {
 		t.Fatal("the first form came before the terms were read")
 	}
-	if drawn := body(b.post("/passphrase", nil)); !strings.Contains(drawn, "I accept the terms at https://cyfr.example/terms") {
+	if drawn := body(b.post("/passphrase", nil)); !strings.Contains(drawn, termsShown) {
 		t.Fatalf("the form names no terms:\n%s", drawn)
 	}
 }

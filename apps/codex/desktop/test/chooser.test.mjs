@@ -37,9 +37,11 @@ const ROAD = "#road=passkey"
 // its requests, so what the page stores, sends and names is recorded
 // (stored, bodies, headers) to show none of it is one.
 async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (notice ? `&notice=${notice}` : ""),
-  {type = "navigate", saved = null, docker = [], setup = {}, refused = {}} = {}) {
+  {type = "navigate", saved = null, docker = [], setup = {}, refused = {}, copy = true} = {}) {
   const elements = new Map()
   for (const [tag, id] of page.matchAll(/<[a-z0-9]+\b[^>]*\bid="([a-z]+)"[^>]*>/g)) {
+    // getElementById answers the first element with an id, as here.
+    if (elements.has(id)) continue
     const listeners = {}
     elements.set(id, {hidden: /\shidden[\s>]/.test(tag), textContent: "", value: "", onclick: null,
       addEventListener: (type, f) => { listeners[type] = f },
@@ -57,7 +59,13 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   went.headers = []
   // The page's timers, run only as a test says (wait).
   went.timers = []
+  // What the page writes to the clipboard; `copy` refuses it when false.
+  went.copied = []
   vm.runInNewContext(script, {
+    navigator: {clipboard: {writeText: async (text) => {
+      if (copy === false) throw new Error("refused")
+      went.copied.push(text)
+    }}},
     setTimeout: (f, ms) => { went.timers.push({f, ms}) },
     URLSearchParams,
     document: {getElementById: (id) => elements.get(id), createElement: made, createElementNS: (_ns, tag) => made(tag)},
@@ -459,14 +467,14 @@ test("Set up CYFR on this computer shows its screen and asks whether Docker answ
   await settled()
   assert.deepEqual(went.asked, [["/bootstrap/docker", {}]])
   assert.equal($("docker").textContent, "Docker does not answer this account.")
-  assert.deepEqual([$("run").hidden, $("commands").hidden, $("install").hidden, $("check").hidden], [false, false, true, false])
+  assert.deepEqual([$("run").hidden, $("commands").hidden, $("install").hidden, $("recheck").hidden], [false, false, true, false])
   assert.equal($("start").hidden, true, "no Set up and start while Docker does not answer")
   assert.equal($("commands").textContent, "sudo apt-get update\nsudo usermod -aG docker ada", "text to copy")
-  $("check").fire("click")
+  $("recheck").fire("click")
   await settled()
   assert.equal(went.asked.length, 2, "Check again asks again")
   assert.equal($("docker").textContent, "Docker answers on this computer.")
-  assert.deepEqual([$("run").hidden, $("commands").hidden, $("install").hidden, $("check").hidden], [true, true, true, true])
+  assert.deepEqual([$("run").hidden, $("commands").hidden, $("install").hidden, $("recheck").hidden], [true, true, true, true])
   assert.equal($("start").hidden, false, "Set up and start once it does")
   assert.deepEqual(went.pressed, [], "the app goes nowhere and runs nothing")
   $("back").fire("click")
@@ -483,11 +491,11 @@ test("where Docker is to be installed from its page, the chooser links to it; a 
   await settled()
   assert.equal($("page").href, page)
   assert.deepEqual([$("install").hidden, $("commands").hidden], [false, true])
-  $("check").fire("click")
+  $("recheck").fire("click")
   await settled()
   assert.equal($("docker").textContent, "Docker does not answer this account until you log out and in again.")
-  assert.deepEqual([$("install").hidden, $("commands").hidden, $("check").hidden], [true, true, false])
-  $("check").fire("click")
+  assert.deepEqual([$("install").hidden, $("commands").hidden, $("recheck").hidden], [true, true, false])
+  $("recheck").fire("click")
   await settled()
   assert.equal($("docker").textContent, "CYFR locked. Connect again.")
 })
@@ -923,6 +931,10 @@ test("a link's CYFR not letting this computer in shows its request and asks agai
   assert.equal($("code").textContent, "0123 4567 89ab cdef")
   assert.equal($("check").textContent, "fedcba98")
   assert.equal($("relay").hidden, true, "the relay reached")
+  $("copy").fire("click")
+  await settled()
+  assert.deepEqual(went.copied, [join.join.request], "Copy copies the request")
+  assert.equal($("notice").textContent, "Copied.")
   const [svg] = $("qr").children
   assert.equal(svg.attributes.viewBox, "0 0 29 29")
   assert.deepEqual(svg.children.map((c) => [c.tag, c.attributes.d ?? c.attributes.width]), [["rect", "29"], ["path", "M4 4h1v1h-1z"]])
@@ -949,6 +961,42 @@ test("Cancel of the account service a CYFR names tells cyfr, which closes a link
   assert.deepEqual(went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}])
   assert.equal($("notice").textContent, "Nothing was sent to that account service.")
   assert.equal($("confirm").hidden, true)
+})
+
+test("a request the clipboard refuses says so, to copy it by hand", async () => {
+  const join = {cyfr: "http://h-xeypbemm44chehc5.localhost:4000", join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef",
+    check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  const {$, went} = await chooser("", {}, join, undefined, {copy: false})
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  $("copy").fire("click")
+  await settled()
+  assert.deepEqual(went.copied, [])
+  assert.equal($("notice").textContent, "The request could not be copied: select it and copy it.")
+})
+
+// The page's elements are found by id, the first of an id alone: an id
+// two elements share leaves the second unwritten (the join's check was).
+test("every id in the chooser's page names one element", () => {
+  const ids = [...page.matchAll(/\bid="([^"]*)"/g)].map(([, id]) => id)
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [])
+})
+
+// While a Connect is in flight, Connect takes no press: the CYFR kept
+// pressed by itself, Try again, and the person's own Connect alike.
+test("while a Connect is in flight the Connect form takes no press", async () => {
+  const {$, went} = await chooser("", {cyfr: HOME, resume: HOME}, {error: "It did not answer."})
+  assert.equal($("connecting").disabled, false, "free once the CYFR kept answered")
+  $("reopen").onclick()
+  assert.equal($("connecting").disabled, true, "held while Try again asks")
+  await settled()
+  assert.equal($("connecting").disabled, false)
+  $("connect").fire("submit")
+  assert.equal($("connecting").disabled, true, "held while the person's Connect asks")
+  await settled()
+  assert.equal($("connecting").disabled, false)
+  assert.equal(went.asked.length, 3)
 })
 
 test("a link's request whose relay this computer cannot reach says so beside it", async () => {

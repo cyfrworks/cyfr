@@ -112,17 +112,40 @@ func TestServer_RefusesWhatIsNotAForm(t *testing.T) {
 	}
 }
 
-// The pages run only the three scripts their policy hashes: every page
+// Each id in the pages names one element: a script finds the first of an
+// id alone, so a second would never be written or found.
+func TestPages_EveryIdNamesOneElement(t *testing.T) {
+	seen := map[string]bool{}
+	for _, tmpl := range pages.Templates() {
+		for _, id := range regexp.MustCompile(`\bid="([^"]*)"`).FindAllStringSubmatch(tmpl.Tree.Root.String(), -1) {
+			if seen[id[1]] {
+				t.Errorf("the id %q names two elements", id[1])
+			}
+			seen[id[1]] = true
+		}
+	}
+	if !seen["unlock"] {
+		t.Fatal("no id was read from the pages")
+	}
+}
+
+// The pages run only the four scripts their policy hashes: every page
 // the one that keeps the proof, the recovery page shown its code the one
-// that prints it too, and the policy admits those three and no other.
+// that prints it too, the lock page the one that shows an unlock under
+// way, and the policy admits those four and no other.
 func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
+	elsewhere := newFakeHome(t)
+	locked := newBox(t, elsewhere, t.TempDir())
+	setUpAndOpen(t, elsewhere, locked)
+	locked.shell.Lock("")
 	b.setUp("alice")
 	for name, c := range map[string]struct {
 		page    *httptest.ResponseRecorder
 		scripts []string
 	}{
+		"the lock page":      {locked.do(http.MethodGet, "/", "", nil), []string{unlockScript, keepScript}},
 		"the plain read":     {b.do(http.MethodGet, "/", "", nil), []string{keepScript}},
 		"the code's request": {b.post("/recovery", nil), []string{printScript, keepScript}},
 	} {
@@ -139,7 +162,7 @@ func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 			t.Errorf("%s: the style is not the hashed one", name)
 		}
 		csp := c.page.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(closeScript)+" "+hash(keepScript)+";") {
+		if !strings.Contains(csp, "script-src "+hash(printScript)+" "+hash(closeScript)+" "+hash(keepScript)+" "+hash(unlockScript)+";") {
 			t.Errorf("%s: the policy %s", name, csp)
 		}
 	}

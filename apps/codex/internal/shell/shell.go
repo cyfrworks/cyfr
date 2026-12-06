@@ -243,9 +243,11 @@ type Shell struct {
 	// saved.
 	unfinished *account.Attempt
 	// terms is the policy a new account accepts, once the directory named
-	// one; configured is whether the directory's configuration was read.
+	// one; configured is whether the directory's configuration was read;
+	// text is the terms read at a policy's URL, empty where it served none.
 	terms      *account.Policy
 	configured bool
+	text       *termsText
 	confirm    *PendingConfirm
 	passkey    *PendingPasskey
 	// proof is what the page that typed the PIN holds: 32 random bytes,
@@ -262,6 +264,14 @@ type shownState struct {
 	view       View
 	terms      *account.Policy
 	configured bool
+	text       *termsText
+}
+
+// termsText is the text of the terms policy's URL served, empty where it
+// served none.
+type termsText struct {
+	policy account.Policy
+	terms  account.Terms
 }
 
 // A generation is the time between two locks. An action belongs to the one
@@ -653,20 +663,24 @@ type View struct {
 	RecoveryCode string
 	Name         string
 	// Terms is the address of the policy a new account accepts, once the
-	// directory named one, and Accept whether the account being made
-	// waits for them to be accepted (again).
-	Terms   string
-	Accept  bool
-	Confirm *PendingConfirm
-	Passkey *PendingPasskey
+	// directory named one, TermsTitle and TermsText its text once read
+	// there, and Accept whether the account being made waits for them to
+	// be accepted (again).
+	Terms      string
+	TermsTitle string
+	TermsText  string
+	Accept     bool
+	Confirm    *PendingConfirm
+	Passkey    *PendingPasskey
 	// Code is the key's short code while no account lists it, AddURL the
 	// account page that adds it (a QR code's text), and Key its public
 	// half, which that page's address carries.
 	Code   string
 	AddURL string
 	Key    string
-	// Service is the account service's origin the add page is at, which
-	// the device that approves must show beside the code.
+	// Service is the account service's origin: the add page is at it,
+	// which the device that approves must show beside the code, and so
+	// are the pages that remove a key whose PIN or passphrase is lost.
 	Service string
 }
 
@@ -714,7 +728,7 @@ func (s *Shell) shownView() View {
 func (s *Shell) publish() {
 	v := s.known()
 	v.RecoveryCode, v.Passphrase, v.Confirm, v.Passkey = "", "", nil, nil
-	s.shown.Store(&shownState{view: v, terms: s.terms, configured: s.configured})
+	s.shown.Store(&shownState{view: v, terms: s.terms, configured: s.configured, text: s.text})
 }
 
 // confirmView is pageView for the request that names ref: a drawn
@@ -805,6 +819,9 @@ func (s *Shell) known() View {
 	v := View{Notice: s.notice}
 	if s.terms != nil {
 		v.Terms = s.terms.URL
+		if s.text != nil && s.text.policy == *s.terms {
+			v.TermsTitle, v.TermsText = s.text.terms.Title, s.text.terms.Markdown
+		}
 	}
 	if s.rec != nil {
 		v.Kind = s.rec.Kind
@@ -829,7 +846,7 @@ func (s *Shell) known() View {
 		v.AddURL = v.Service + "/account/add#key=" + v.Key +
 			"&alg=ed25519&kind=device&code=" + v.Code
 	case s.ch == nil:
-		v.Page = PageLocked
+		v.Page, v.Service = PageLocked, account.Directory{URL: s.cfg.Directory}.Origin()
 	case s.confirm != nil:
 		v.Page, v.Confirm = PageConfirm, s.confirm
 	case s.passkey != nil:
@@ -1186,19 +1203,29 @@ func (s *Shell) directoryConfig(ctx context.Context) (account.Config, error) {
 	return account.Directory{URL: s.cfg.Directory, Client: s.cfg.Client}.Config(ctx)
 }
 
-// readTerms reads the directory's configuration once, so a page that
-// makes an account shows the terms it accepts before it is submitted. It
-// holds the shell only to keep what it read, in the generation it began
-// reading in.
+// readTerms reads the directory's configuration once, and the text of
+// the terms it names once for each policy, so a page that makes an
+// account shows the terms it accepts before it is submitted. It holds the
+// shell only to keep what it read, in the generation it began reading in.
 func (s *Shell) readTerms(parent context.Context) {
-	if s.shown.Load().configured {
+	shown := s.shown.Load()
+	if shown.configured && (shown.terms == nil || shown.text != nil && shown.text.policy == *shown.terms) {
 		return
 	}
 	ctx, done := s.act(parent)
 	defer done()
-	c, err := s.directoryConfig(ctx)
-	if err != nil {
-		return
+	policy := shown.terms
+	if !shown.configured {
+		c, err := s.directoryConfig(ctx)
+		if err != nil {
+			return
+		}
+		policy = c.Policy
+	}
+	var text *termsText
+	if policy != nil {
+		t, _ := account.ReadTerms(ctx, s.cfg.Client, *policy)
+		text = &termsText{policy: *policy, terms: t}
 	}
 	_, give, ok := s.take(ctx)
 	if !ok {
@@ -1206,7 +1233,10 @@ func (s *Shell) readTerms(parent context.Context) {
 	}
 	defer give()
 	if !s.configured {
-		s.terms, s.configured = c.Policy, true
+		s.terms, s.configured = policy, true
+	}
+	if text != nil && s.terms != nil && *s.terms == text.policy {
+		s.text = text
 	}
 }
 
@@ -1219,7 +1249,7 @@ func (s *Shell) checkNew(ctx context.Context, name, accepted string) (account.Co
 		return c, false
 	}
 	if c.Policy != nil && accepted != c.Policy.Version {
-		s.say("To make your account, accept the terms at %s.", c.Policy.URL)
+		s.say("To make your account, accept the terms.")
 		return c, false
 	}
 	switch err := account.CheckName(ctx, account.Registry{Origin: c.Registry, Client: s.cfg.Client}, name); {
@@ -1453,12 +1483,13 @@ func (s *Shell) submit(ctx context.Context) {
 		return
 	case errors.Is(err, account.ErrPolicyChanged):
 		m.attempt.Accepted = ""
-		c, _ := s.config(ctx)
-		url := "the account service"
-		if c.Policy != nil {
-			url = c.Policy.URL
+		// The account page that asks for them shows their text: a page
+		// read reads it for the setup's pages alone (readTerms).
+		if c, err := s.config(ctx); err == nil && c.Policy != nil && s.current() {
+			t, _ := account.ReadTerms(ctx, s.cfg.Client, *c.Policy)
+			s.text = &termsText{policy: *c.Policy, terms: t}
 		}
-		s.say("The account service's terms changed: accept the terms at %s to finish.", url)
+		s.say("The account service's terms changed: accept them to finish.")
 		return
 	case err != nil:
 		s.say("Your account is not finished: %s", s.sentence(err))
