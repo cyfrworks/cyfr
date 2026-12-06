@@ -1051,12 +1051,17 @@ you keep the data. `cyfr backup`'s last line names the restore command.
 in the folder `cyfr init` made: copy it off the machine and keep it as
 you keep the data. On the new machine, install `cyfr`, run `cyfr init`
 in a new folder (`cyfr init --enterprise` for a hosting machine's
-snapshot), copy the snapshot into it, and run `cyfr restore
-backups/<timestamp>` there. `cyfr restore` refuses a folder with no
-`docker-compose.yml`, and it gives people's programs a computer of
-their own only where the `.env` it replaces named both devices, as one
-`cyfr init` writes on a machine that has them; otherwise `cyfr update`
-gives them, and says first what it removes.
+snapshot), copy the snapshot to `backups/<timestamp>/` under that
+folder, and run `cyfr restore backups/<timestamp>` there. `cyfr restore`
+refuses a folder with no `docker-compose.yml`. It gives people's programs
+a computer of their own only where the `.env` it replaces named both
+devices, `/dev/kvm` and `/dev/net/tun`, as `cyfr init` writes them on a
+machine that has both. On a machine that has both, a `.env` that did not
+name them takes them from `cyfr update`, which says first what it
+removes. On a machine without them, each person's programs run in a
+space of their own, and a program whose folder was made in a computer of
+its own does not start until the machine has both and `cyfr update` has
+run.
 
 **Restore is declared.** `cyfr restore backups/<timestamp>` puts a snapshot
 `cyfr backup` or `cyfr update` took back: it refuses an incomplete snapshot or one whose
