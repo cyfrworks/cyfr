@@ -746,6 +746,11 @@ defmodule Sanctum.Consent.Authz do
       {:ok, %{state: state} = row} when state in ["pending", "confirmed"] ->
         {:error, {:confirmation_required, signal(id, row)}}
 
+      # Cancelled since the first read, which already matched this id to
+      # this change and opener: refused as the `:cancelled` answer is.
+      {:ok, %{state: "cancelled"}} ->
+        {:error, cancelled()}
+
       {:error, :database_error} ->
         {:error, :unavailable}
 

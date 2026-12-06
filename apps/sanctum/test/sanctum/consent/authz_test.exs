@@ -908,6 +908,43 @@ defmodule Sanctum.Consent.AuthzTest do
       assert record(session_ctx, id).state == "cancelled"
     end
 
+    test "a cancel that lands between a repeat's two reads of its record is refused as cancelled, " <>
+           "and nothing is opened",
+         %{session_ctx: session_ctx, user: user} do
+      capture([[:cyfr, :sanctum, :confirmation, :opened]], user.id)
+      id = opened!(session_ctx)
+      assert_receive {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      actor = Context.actor(session_ctx)
+      test = self()
+      handler = {__MODULE__, make_ref()}
+
+      # The person's cancel commits right after the repeat's first read of
+      # the record, which finds it still pending, and before the next.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, _config ->
+            if self() == test and metadata[:source] == "pending_confirmations" and
+                 Process.get(:cancel_after_first_read) == :armed do
+              Process.put(:cancel_after_first_read, :done)
+              {:ok, _} = Arca.PendingConfirmations.cancel(actor, ref(id))
+            end
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      Process.put(:cancel_after_first_read, :armed)
+
+      assert {:error, Authz.cancelled()} ==
+               Authz.check(%{session_ctx | confirmation_id: id}, :credential_entry, change())
+
+      assert Process.get(:cancel_after_first_read) == :done
+      refute_received {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor, session_ctx.user_id)
+    end
+
     test "a cancelled record named for another change, or by another opener, is no match: " <>
            "a record is opened, and nothing says it was cancelled",
          %{session_ctx: asking, user: user, athanor: athanor} do
