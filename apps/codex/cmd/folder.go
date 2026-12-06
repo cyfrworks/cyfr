@@ -51,10 +51,10 @@ const (
 // folderHolds is what CYFR's folder dir holds, the one answer every
 // command reads. A CYFR is set up where the folder holds its compose file
 // and a .env that says how CYFR is reached (CYFR_BROWSER), which the first
-// run writes once that is answered, or at once where nothing is asked. A
-// folder that is not, and holds the files a first run lays down first,
-// the compose file and the keeper's profile beside it, which only CYFR's
-// release lays down (scaffold.KeeperProfile), is a first run not finished:
+// run writes before it starts CYFR. A folder that is not, and holds the
+// files a first run lays down first, the compose file and the keeper's
+// profile beside it, which only CYFR's release lays down
+// (scaffold.KeeperProfile), is a first run not finished:
 // cyfr up finishes it, cyfr down and cyfr uninstall act on it, and every
 // other command refuses it (folderRefusal). Any other folder holds none,
 // one that does not exist among them; one that cannot be looked at is

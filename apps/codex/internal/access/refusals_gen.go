@@ -52,13 +52,6 @@ var refusalRows = map[string]refusalRow{
 			{Fixed: map[string]string{"kind": "proxy_cidrs"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid list of proxy addresses: {rule}. Nothing was changed. Correct it and run the command again."},
 		},
 	},
-	"access_invalid_asked": {
-		Class: "invalid_argument",
-		Variants: []refusalVariant{
-			{Fixed: map[string]string{"kind": "domain"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid domain: {rule}."},
-			{Fixed: map[string]string{"kind": "proxy_hops"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid number of proxies: {rule}."},
-		},
-	},
 	"access_option_outside_browser": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{

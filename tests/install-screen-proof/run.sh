@@ -6,11 +6,13 @@
 # inside a container built from this directory's Dockerfile, so the
 # verification host installs nothing and joins no group. A person's terminal
 # on the guest's own screen runs the install script as `curl ... | sh` pipes
-# it, with production trust, then `cyfr up`, the first run, whose screen
-# question's first answer shows CYFR on the screen, interrupted at its
-# question of how CYFR is reached, and `cyfr up` again, which goes on from
-# there, asks that question again, answered this computer only, and starts
-# CYFR, which answers on its port. Before the first run, two of its
+# it, with production trust, then `cyfr up`, the first run, which asks
+# nothing but whether to install the requirements, loads the AppArmor
+# profile at sudo's own prompt, writes CYFR's folder and is refused at its
+# start, before anything starts, for images no registry holds; then `cyfr
+# up` again starts CYFR on this computer, which answers on its port, and
+# ends on the ways in and on `cyfr screen on`, which shows CYFR on the
+# screen at the next boot. Before the first run, two of its
 # refusals change nothing and make no folder: a wrong password at sudo's
 # own prompt, and an account outside the sudo group. Before the second
 # `cyfr up`, the same terminal, older than the docker group the first run
@@ -79,7 +81,8 @@
 # and pulling the images it names. The person's plain cyfr up is typed: its
 # pulls of the :latest images this tree's docker-compose.yml names find
 # none on ghcr.io, where no release that is not a pre-release has moved
-# :latest, and each only warns. Then, in the terminal that predates the
+# :latest; each only warns, and the start's own pull of them ends that
+# start before anything starts. Then, in the terminal that predates the
 # docker group, cyfr down, cyfr up again, cyfr backup and cyfr access
 # status each reach Docker as cyfr up does. Nothing reaches cyfr.run: each guest drops every packet to its
 # addresses, and the box reads its accounts at the cyfr.run stand-in the
@@ -355,6 +358,10 @@ setup_in_the_app_before_the_group() {
     grep -vE "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC|CYFR_GITHUB_CLIENT_ID|CYFR_GOOGLE_CLIENT_ID)=" ~/cyfr/.env.example >.env.example &&
     grep -E "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=" ~/cyfr/.env >>.env.example' \
     >"$GUEST_DIR/setup-here-project.txt" 2>&1 || fail "the setup's project was not made ($GUEST_DIR/setup-here-project.txt)"
+  # labwc stands in for a person's desktop here: the first run installs no
+  # screen, and cyfr screen on, later, installs it for the screen.
+  guest_root 'apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends labwc' ||
+    fail "labwc was not installed for the setup ($GUEST_DIR/root.txt)"
   # The guest's virtio display has no 3D, as for the screen's service.
   pane_type 'HOME=/home/proof/setup-home CYFR_FOLDER=/home/proof/setup-here WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
     fail "setup: the line was not typed"
@@ -445,6 +452,7 @@ docker_from_that_terminal() {
   pane_step_end down
   pane_step up-again 'cyfr up' 900
   check "cyfr up again exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
+  check "it says the reboot is next" transcript_has up-again '^Now run sudo reboot\. This screen opens setup at power-on\.$'
   pane_step_end up-again
   pane_step backup 'cyfr backup' 600
   check "cyfr backup exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
@@ -461,11 +469,11 @@ docker_from_that_terminal() {
 }
 
 # box_install: on the guest under way, the account service in the guest,
-# the install script typed into tty1's terminal, cyfr up's first run with
-# its screen, interrupted at the question of how CYFR is reached, this
-# tree's server in the release's place and the account service named in
-# .env, cyfr up again, answered this computer only, then a reboot: the
-# screen starts, locked to its own pages, and the account service answers.
+# the install script typed into tty1's terminal, cyfr up's first run,
+# refused at its start for images no registry holds, this tree's server in
+# the release's place and the account service named in .env, cyfr up
+# again, which starts CYFR, cyfr screen on, then a reboot: the screen
+# starts, locked to its own pages, and the account service answers.
 box_install() {
   local code running
   REBOOTS=0
@@ -495,33 +503,29 @@ box_install() {
     fail "the candidate app was not installed ($GUEST_DIR/root.txt)"
   requirements_refused
 
-  step "cyfr up's first run on a machine without Docker, its screen question answered 1, interrupted at the question of how CYFR is reached"
+  step "cyfr up's first run on a machine without Docker: it asks only whether to install the requirements, and its start is refused for the scaffold's images, which no registry holds"
   # The guest's virtio display has no 3D; the product sets no renderer.
   guest_root 'mkdir -p /etc/systemd/system/cyfr-screen.service.d && printf "[Service]\nEnvironment=WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1\n" >/etc/systemd/system/cyfr-screen.service.d/proof.conf' ||
     fail "the guest's renderer was not set ($GUEST_DIR/root.txt)"
   # A release whose cyfr carries the Locus services' AppArmor profile has
-  # the first run offer it before it writes anything: one question and one
-  # more sudo. Ctrl-C at the question of how CYFR is reached ends the
-  # first run with nothing started, so this tree's images and the run's
-  # settings are in place before the first start.
+  # the first run load it before it writes anything, through one more sudo
+  # and no question. The :latest images this tree's docker-compose.yml
+  # names are on no registry, so the start ends before anything starts,
+  # and this tree's images and the run's settings are in place before the
+  # first start.
   pane_step init 'cyfr up' 1500 \
-    'Install these requirements\? \(yes/no\)' yes "$SUDO_PROMPT" @password 'Choose 1 or 2 \[1\]' 1 'Load it\? \(yes/no\)' yes \
-    'Choose 1, 2, 3 or 4 \[1\]' @interrupt
-  check "the interrupted first run exits 130 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 130
+    'Install these requirements\? \(yes/no\)' yes "$SUDO_PROMPT" @password
+  check "the first run exits 1, its start refused (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
   check "it asks \"Install these requirements?\" once" test "${PANE_ANSWERED[0]}" = 1
-  check "it asks to load the AppArmor profile at most once (asked ${PANE_ANSWERED[3]})" test "${PANE_ANSWERED[3]}" -le 1
-  check "sudo asks at most two passwords, the requirements' and the screen's, and the profile's when asked (asked ${PANE_ANSWERED[1]})" \
-    test "${PANE_ANSWERED[1]}" -le $((2 + PANE_ANSWERED[3]))
+  check "it asks no other question" sh -c '[ "$(grep -c "(yes/no)" "$1")" = 1 ] && ! grep -q "^Choose " "$1"' sh "$GUEST_DIR/transcript-init.txt"
+  check "sudo asks at most two passwords, the requirements' and the AppArmor profile's (asked ${PANE_ANSWERED[1]})" \
+    test "${PANE_ANSWERED[1]}" -le 2
   check "cyfr says whose password on the line before sudo's first prompt" sh -c 'grep -A1 -xF -- "$1" "$2" | sed -n 2p | grep -qE -- "$3"' sh \
     "$PASSWORD_SENTENCE" "$GUEST_DIR/transcript-init.txt" "$SUDO_PROMPT"
-  check "the first run goes on through the docker group and asks the screen question once (asked ${PANE_ANSWERED[2]})" sh -c '[ "$1" = 1 ] && grep -qx "This machine has no desktop. Show CYFR on its screen?" "$2"' sh "${PANE_ANSWERED[2]}" "$GUEST_DIR/transcript-init.txt"
-  check "it asks where you will open CYFR once (asked ${PANE_ANSWERED[4]})" sh -c '[ "$1" = 1 ] && grep -qx "Where will you open CYFR?" "$2"' sh "${PANE_ANSWERED[4]}" "$GUEST_DIR/transcript-init.txt"
-  check "it shows the screen's commands" transcript_has init '^  systemctl enable cyfr-screen$'
-  check "it downloads no CYFR app: this release's is installed already" sh -c '! grep -q "^Downloading" "$1"' sh "$GUEST_DIR/transcript-init.txt"
-  check "the interrupt says CYFR's setup in its folder is not finished and cyfr up finishes it" transcript_has init "^Interrupted\\. CYFR's setup in /home/proof/cyfr is not finished: run 'cyfr up' to finish it\\.\$"
+  check "the first run goes on through the docker group and writes .env, reached from this computer only" guest_ssh 'grep -qx CYFR_BROWSER=none ~/cyfr/.env'
+  check "its start is refused before anything starts, saying so" transcript_has init '^Error: CYFR did not start: '
   check "nothing started: no container runs" guest_root '[ -z "$(docker ps -q)" ]'
   check "nothing took the terminal: tty1's getty runs and the screen does not" guest_ssh 'systemctl is-active --quiet getty@tty1 && ! systemctl is-active --quiet cyfr-screen'
-  check "no package is left behind, in the account's home or anywhere under /tmp, where root stages ($GUEST_DIR/left-packages.txt)" packages_left_none
   pane_step_end init
 
   step "this tree's server and Locus images in the scaffold's place, the guest's account service in .env, and the link off"
@@ -531,16 +535,31 @@ box_install() {
 
   setup_in_the_app_before_the_group
 
-  step "cyfr up in the terminal that started before the group, going on from the interrupt, answered this computer only"
-  pane_step up 'cyfr up' 900 'Choose 1, 2, 3 or 4 \[1\]' 2
+  step "cyfr up in the terminal that started before the group: CYFR starts on this computer, ending on the ways in and cyfr screen on"
+  pane_step up 'cyfr up' 900
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
-  check "it asks where you will open CYFR once more (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
+  check "it asks nothing" sh -c '! grep -qE "\(yes/no\)|^Choose " "$1"' sh "$GUEST_DIR/transcript-up.txt"
   check "it starts CYFR at its private address" transcript_has up '^  Prism on this computer: http://h-[a-z2-7]{16}\.localhost:4000/$'
-  check "it says the reboot is next" transcript_has up '^Now run sudo reboot\. This screen opens setup at power-on\.$'
+  check "it gives the setup link on this computer" transcript_has up '^Open http://h-[a-z2-7]{16}\.localhost:4000/setup#[0-9a-f]{64} to set up its first person\.$'
+  for kind in 'tailnet' 'domain --domain <domain>' 'proxy --domain <domain> --proxy-hops <count>'; do
+    check "it names cyfr access browser $kind, which adds a browser address" grep -qF -- "  cyfr access browser $kind: " "$GUEST_DIR/transcript-up.txt"
+  done
+  check "it ends on cyfr screen on" sh -c 'grep -B1 "^up exit status" "$1" | head -n 1 | grep -qxF "To show CYFR on this machine'"'"'s own screen, run cyfr screen on."' sh "$GUEST_DIR/transcript-up.txt"
   check "it names no optional next steps" sh -c '! grep -q "Optional next steps" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up
   running=$(guest_root_out "docker inspect -f '{{.Image}}' cyfr")
   check "the cyfr container runs this tree's image ($running)" test "$running" = "$APP_IMAGE_ID"
+
+  step "cyfr screen on: CYFR on this machine's screen from the next boot"
+  pane_step screen-on 'cyfr screen on' 900 'Show CYFR on this screen\? \(yes/no\)' yes "$SUDO_PROMPT" @password
+  check "cyfr screen on exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
+  check "it asks once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
+  check "it shows the screen's commands" transcript_has screen-on '^  systemctl enable cyfr-screen$'
+  check "it downloads no CYFR app: this release's is installed already" sh -c '! grep -q "^Downloading" "$1"' sh "$GUEST_DIR/transcript-screen-on.txt"
+  check "it says the screen starts at the next boot" transcript_has screen-on '^The screen starts at the next boot\. Run `cyfr up`, then `sudo reboot`\.$'
+  check "nothing took the terminal: tty1's getty runs and the screen does not" guest_ssh 'systemctl is-active --quiet getty@tty1 && ! systemctl is-active --quiet cyfr-screen'
+  check "no package is left behind, in the account's home or anywhere under /tmp, where root stages ($GUEST_DIR/left-packages.txt)" packages_left_none
+  pane_step_end screen-on
   docker_from_that_terminal
   code=$(guest_ssh "curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/" 2>&1)
   check "CYFR answers on its port (HTTP $code)" sh -c '[ "$1" -ge 200 ] && [ "$1" -lt 400 ]' sh "$code"

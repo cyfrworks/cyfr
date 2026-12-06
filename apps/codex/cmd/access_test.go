@@ -521,8 +521,8 @@ func answers(lines ...string) io.Reader { return strings.NewReader(strings.Join(
 
 // A tailnet change that needs this machine joined asks about the join
 // before it starts, since the join changes the tailnet whether or not the
-// change follows: declined, nothing runs and nothing changed is said, as
-// no failure; confirmed, the machine joins, and a switch then declined says
+// change follows, saying first that the name it joins as becomes public:
+// declined, nothing runs and nothing changed is said, as no failure; confirmed, the machine joins, and a switch then declined says
 // the machine stays on the tailnet and how to go on, as no failure either.
 // With --new-node it names the identity the join removes before anything
 // runs, and a switch declined after it says to remove that identity.
@@ -533,7 +533,7 @@ func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 		askInput = answers("no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{hostname: "home"}, false, &out)
-		if err != nil || !strings.HasSuffix(out.String(), "Join it? (yes/no) [no]: Nothing changed.\n") || len(s.joins) != 0 {
+		if err != nil || !strings.HasSuffix(out.String(), tailnetNamePublic+"\nJoin it? (yes/no) [no]: Nothing changed.\n") || len(s.joins) != 0 {
 			t.Fatalf("a declined join answered %v and joined %v:\n%s", err, s.joins, out.String())
 		}
 		if !strings.Contains(out.String(), "This joins this machine to your tailnet as `home`") {
@@ -595,7 +595,7 @@ func TestAccessSaysAnIdentityWasRemovedOnlyForTheMachineTheJoinReplaced(t *testi
 			t.Fatal(err)
 		}
 	}
-	unknown := "This joins this machine to your tailnet as `cyfr`, after removing its current tailnet identity, if it has one; certificate names are public.\n"
+	unknown := "This joins this machine to your tailnet as `cyfr`, after removing its current tailnet identity, if it has one.\n" + tailnetNamePublic + "\n"
 	joinedOnly := "Make this change? (yes/no) [no]: Nothing changed. This machine stays on your tailnet as cyfr.tail1234.ts.net; run cyfr access browser tailnet again when you want CYFR reached there.\n"
 	for name, c := range map[string]struct {
 		prepare        func(t *testing.T, s *fakeStack)
@@ -610,7 +610,7 @@ func TestAccessSaysAnIdentityWasRemovedOnlyForTheMachineTheJoinReplaced(t *testi
 				envHead(t, "old.tail1234.ts.net", "nOLDNODECNTRL")
 				s.joined[""] = access.Join{Name: "old.tail1234.ts.net", NodeID: "nOLDNODECNTRL"}
 			},
-			question: "This joins this machine to your tailnet as `cyfr`, after removing its current tailnet identity, `old.tail1234.ts.net`, which the Tailscale admin console still lists until you remove it there; certificate names are public.\n",
+			question: "This joins this machine to your tailnet as `cyfr`, after removing its current tailnet identity, `old.tail1234.ts.net`, which the Tailscale admin console still lists until you remove it there.\n" + tailnetNamePublic + "\n",
 			want:     removedOld,
 		},
 		// A restore leaves the machine's state and its last join as they
@@ -634,7 +634,7 @@ func TestAccessSaysAnIdentityWasRemovedOnlyForTheMachineTheJoinReplaced(t *testi
 			prepare: func(t *testing.T, s *fakeStack) {
 				s.joined[""] = access.Join{Name: "cyfr.tail1234.ts.net", NodeID: "nTESTNODE1CNTRL"}
 			},
-			question: "This joins this machine to your tailnet as `cyfr`, after removing its current tailnet identity, `cyfr.tail1234.ts.net`, which the Tailscale admin console still lists until you remove it there; certificate names are public.\n",
+			question: "This joins this machine to your tailnet as `cyfr`, after removing its current tailnet identity, `cyfr.tail1234.ts.net`, which the Tailscale admin console still lists until you remove it there.\n" + tailnetNamePublic + "\n",
 			want:     joinedOnly,
 		},
 	} {

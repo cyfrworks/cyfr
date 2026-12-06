@@ -29,9 +29,8 @@ const hostingEnv = "CYFR_ENTERPRISE=on\nCYFR_BROWSER=proxy\nCYFR_HOST=localhost\
 // behind one trusted hop at the default publication, the link off (no
 // CYFR_LINK line, which both sides read as off), the
 // machine's keys and no line of one CYFR's (keyring, id, setup token,
-// tunnel key), which the release boots; it asks nothing, about the screen
-// or how CYFR is reached, starts the machine and ends on the create command
-// with no setup link, and run again, as ensureEnvFileKeys, adds none of one
+// tunnel key), which the release boots; it asks nothing, starts the
+// machine and ends on the create command with no setup link, and run again, as ensureEnvFileKeys, adds none of one
 // CYFR's keys.
 func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
 	newFirstRunScenario(t)
@@ -68,7 +67,7 @@ func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
 	if boot.Head.Browser != access.BrowserProxy || boot.BrowserAddress != "" || boot.Published == nil || boot.Head.Link() {
 		t.Errorf("the hosting machine boots as %+v at %q, want proxy with no browser address, its listener published, the link off", boot.Head, boot.BrowserAddress)
 	}
-	if strings.Contains(text, "/setup#") || strings.Contains(text, reachQuestion) || !strings.HasSuffix(text, "  "+hostingCreate+"\n") || !strings.Contains(text, "The hosting machine started: your proxy forwards each CYFR's address to http://"+access.DefaultPublish+".") {
+	if strings.Contains(text, "/setup#") || !strings.HasSuffix(text, "  "+hostingCreate+"\n") || !strings.Contains(text, "The hosting machine started: your proxy forwards each CYFR's address to http://"+access.DefaultPublish+".") {
 		t.Errorf("up --enterprise printed:\n%s", text)
 	}
 	if changes, err := ensureEnvFileKeys(".env"); err != nil || len(changes) != 0 {
@@ -161,7 +160,7 @@ func TestStatusAndWhoamiOnAHostingMachineNameNoCYFROfItsOwn(t *testing.T) {
 // was and nothing started.
 func TestUpEnterpriseRefusesAnOrdinaryCYFR(t *testing.T) {
 	s := newFirstRunScenario(t)
-	if out, err := firstUp(t, false, ""); err != nil {
+	if out, err := firstUp(t, false); err != nil {
 		t.Fatalf("the first run: %v\n%s", err, out)
 	}
 	before, err := os.ReadFile(".env")
