@@ -26,17 +26,20 @@
 # runtime code in both rather than build tooling.
 #
 # What reaches it is a package a stdio server's backend command names, or
-# a tincture's own package.json, and running that package's code is
-# arbitrary execution by design: a build's `npm ci` runs the package's
-# install scripts and `npx` runs the package itself, under the uid Locus
-# gives that build or backend (a pooled one, or the person's kept one),
-# inside its own memory bound and the machine's. An archive that exhausts
-# memory, or writes outside the directory it is extracted into, does
-# nothing that package's own code could not: the write is made as the uid
-# that code runs as, and the memory is charged to the spawn that code runs
-# in, which its own bound or the machine's ends as it would for any
-# allocation of that code's, another spawn's end under the machine's
-# bound included.
+# a tincture's own package.json, fetched from the registry that caller's
+# npm is pointed at. npm extracts an archive as it arrives and checks its
+# digest at the end, so until then the archive is the registry's word: a
+# registry that serves another archive for a pinned package reaches the
+# extraction though that archive's code never runs. What an extraction
+# can do is bounded as the package's own code is: it runs under the uid
+# Locus gives that build or backend (a pooled one, or the person's kept
+# one), writes as that uid, and its memory is charged to that spawn,
+# which its own bound or the machine's ends, another spawn's end under
+# the machine's bound included. A build's `npm ci` runs the package's
+# install scripts and `npx` runs the package itself in that same spawn,
+# so a package the caller names reaches no further through its archive
+# than through its code; a registry serving a false archive reaches that
+# far too, where the pinned digest would have refused its code.
 #
 # One lives in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
