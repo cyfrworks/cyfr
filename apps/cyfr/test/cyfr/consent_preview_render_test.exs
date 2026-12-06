@@ -55,18 +55,18 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   # The vectors' six credentials, each as its row's sentence.
   @sentences [
     "r:local.weather uses weather-api, an entry of this athanor, for its own calls: " <>
-      "a weather.example account, sent only to https://api.weather.example. " <>
+      "an account at weather.example, sent only to https://api.weather.example. " <>
       "CYFR attaches the value and the reagent never holds it.",
     "r:local.maps will use maps, an entry of this athanor, through its 'shared-maps' " <>
       "profile, from r:local.weather for its tiles need: sent only to " <>
       "https://tiles.maps.example, methods GET, paths /v1/tiles. " <>
       "The reagent reads the value itself.",
     "r:local.geo uses weather-api, an entry of this athanor, from " <>
-      "r:local.weather, as the account 'Geo account': a weather.example account, " <>
+      "r:local.weather, as the account 'Geo account': an account at weather.example, " <>
       "sent only to https://*.weather.example port 8443, methods GET, POST, paths /v2. " <>
       "CYFR attaches the value and the reagent never holds it.",
     "r:local.quotes uses Shared by Terry, a key shared with you, from " <>
-      "r:local.weather: a market.example account, sent only to " <>
+      "r:local.weather: an account at market.example, sent only to " <>
       "https://api.market.example, methods GET, paths /v1/. " <>
       "CYFR attaches the value and the reagent never holds it.",
     "r:local.maps uses maps public key, provided by local as public " <>
@@ -250,7 +250,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   end
 
   defp expected(_row, "label", label), do: ["through its '#{label}' profile"]
-  defp expected(_row, "provider", provider), do: ["a #{provider} account"]
+  defp expected(_row, "provider", provider), do: ["an account at #{provider}"]
   defp expected(_row, "disclosed", true), do: ["The reagent reads the value itself."]
 
   defp expected(_row, "disclosed", false),

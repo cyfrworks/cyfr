@@ -141,7 +141,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     # never holds it; then that it stands until revoked.
     assert sentences(html) == [
              "t:local.sheet-probe uses Service key, an entry of this athanor, for its " <>
-               "own calls: a service.example account, sent only to " <>
+               "own calls: an account at service.example, sent only to " <>
                "https://api.service.example. CYFR attaches the value and the reagent " <>
                "never holds it."
            ]
@@ -2876,8 +2876,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       assert LazyHTML.attribute(pick, "phx-value-share_id") == [share.id]
       assert LazyHTML.attribute(pick, "aria-pressed") == ["true"]
 
-      assert ("#{node} uses Shared by Terry, a key shared with you, for its own calls: a " <>
-                "openai.com account, sent only to https://api.openai.com, methods POST, paths " <>
+      assert ("#{node} uses Shared by Terry, a key shared with you, for its own calls: an " <>
+                "account at openai.com, sent only to https://api.openai.com, methods POST, paths " <>
                 "/v1/. CYFR attaches the value and the reagent never holds it.") in sentences(
                html
              )
