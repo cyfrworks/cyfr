@@ -43,6 +43,10 @@ type profile struct {
 	// signedOut is the one error code the program answers a session with
 	// when it has no sign-in.
 	signedOut int
+	// lastModel says a new session starts on the model the program last
+	// ran, not on one it takes by default (OpenCode): a listing names no
+	// default.
+	lastModel bool
 	// resumeNotFound and loadNotFound are the program's own answers for a
 	// session its folder lacks, each naming the session asked about, whole:
 	// a resume that says so is followed by a load, and only the load's
@@ -379,6 +383,9 @@ var opencode = &profile{
 	// a session itself never answers it, since OpenCode's own free models
 	// need no sign-in.
 	signedOut: -32000,
+	// A new session's current model is the one OpenCode last ran, not a
+	// default of its own.
+	lastModel: true,
 	// Seen in OpenCode 2.4.1: "Invalid params: session not found: <id>"
 	// (-32602) for a resume and a load alike; -32602 is any invalid
 	// parameter's, so its words are read too.

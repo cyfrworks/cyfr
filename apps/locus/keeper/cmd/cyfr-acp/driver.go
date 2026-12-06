@@ -450,7 +450,8 @@ func (d *driver) models(id string) error {
 	// listing must not change.
 	listed := listing{answer: d.answer}
 	// The program's default is the model a session of the driver's own
-	// starts with, which a running session's choice is not.
+	// starts with, which a running session's choice is not, and which a
+	// program that starts on its last model has none of (lastModel).
 	var byDefault string
 	if d.h == nil || d.p.efforts != nil {
 		var account string
@@ -462,7 +463,9 @@ func (d *driver) models(id string) error {
 		if account == brainwire.SignedOut {
 			return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
 		}
-		byDefault = currentModel(listed.answer)
+		if !d.p.lastModel {
+			byDefault = currentModel(listed.answer)
+		}
 	} else if d.signedOut {
 		return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
 	}
