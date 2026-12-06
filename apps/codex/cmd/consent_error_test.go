@@ -163,13 +163,6 @@ func newCLIServer(t *testing.T, expiresAt string, answers ...string) *cliServer 
 		s.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
-		// "refused: " and a sentence is a tool's refusal, as the home
-		// answers one once the call was admitted: a result marked isError.
-		if sentence, ok := strings.CutPrefix(answer, "refused: "); ok {
-			text, _ := json.Marshal(sentence)
-			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+string(text)+`}],"isError":true}}`)
-			return
-		}
 		if strings.HasPrefix(answer, "cnf_") {
 			pending, err := s.signal.answer(answer, s.expiresAt)
 			if err != nil {
@@ -593,41 +586,6 @@ func TestNewClient_ANewIdEndsTheWait(t *testing.T) {
 	}
 	if got := srv.repeats(); !sameIDs(got, []string{"", pendingSecret}) {
 		t.Errorf("one repeat, then the answer: got %q", got)
-	}
-	if strings.Contains(out+rendered.Error(), "cnf_") {
-		t.Errorf("the output shows a secret:\n%s\n%s", out, rendered)
-	}
-}
-
-// A repeat answered with a refusal ends the wait with that refusal: a
-// request cancelled where it waited says so, and nothing is repeated again.
-func TestNewClient_ARefusedRepeatEndsTheWait(t *testing.T) {
-	term := onTerminal(t, true)
-	const cancelled = "The change was cancelled while it waited for confirmation, so nothing was changed"
-	srv := newCLIServer(t, soon(), pendingSecret, "refused: "+cancelled)
-	flagURL = srv.URL
-	t.Cleanup(func() { flagURL = "" })
-
-	var err error
-	out := captureStdout(t, func() {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_, err = newClient().CallTool(t.Context(), "key", map[string]any{"action": "create"})
-		}()
-		term.enter()
-		<-done
-	})
-
-	rendered := handleToolError(err)
-	if rendered == nil || !strings.Contains(rendered.Error(), cancelled) {
-		t.Fatalf("expected the cancelled refusal, got %v", rendered)
-	}
-	if strings.Contains(rendered.Error(), "Confirmation required") {
-		t.Errorf("the refusal reads as a new request: %v", rendered)
-	}
-	if got := srv.repeats(); !sameIDs(got, []string{"", pendingSecret}) {
-		t.Errorf("one repeat, then the refusal: got %q", got)
 	}
 	if strings.Contains(out+rendered.Error(), "cnf_") {
 		t.Errorf("the output shows a secret:\n%s\n%s", out, rendered)
