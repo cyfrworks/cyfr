@@ -2324,7 +2324,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <%!-- Aqua runs on a crew member, whose brain, model and options
            it takes: the member's own card sets those. While the member
            does not stand, the sentence Aqua's turn is refused with says
-           why. --%>
+           why, and a name the crew does not hold is still the one
+           chosen. --%>
       <form
         :if={@is_soul}
         id={"aqua-card-#{@agent["name"]}-member"}
@@ -2339,6 +2340,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
         >
           <option value="" selected={is_nil(@agent["member"])}>No crew member</option>
+          <option
+            :if={@agent["member"] && not Enum.any?(@crew, &(&1["name"] == @agent["member"]))}
+            value={@agent["member"]}
+            selected
+          >
+            {@agent["member"]} (not in the crew)
+          </option>
           <option
             :for={member <- @crew}
             :if={not member["disabled"] or member["name"] == @agent["member"]}

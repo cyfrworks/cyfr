@@ -669,7 +669,15 @@ defmodule PrismWeb.AquaLiveTest do
         if reason,
           do: assert(said.(view) == Prima.Refusal.message(reason)),
           else: refute(has_element?(view, ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"])))
+
+        # Runs on shows the name the file holds, one the crew lacks as such.
+        chosen = ~s(#aqua-card-aqua-member option[value="#{edit["member"]}"][selected])
+        assert has_element?(view, chosen)
+        refute has_element?(view, ~s(#aqua-card-aqua-member option[value=""][selected]))
+        assert has_element?(view, chosen, "ghost (not in the crew)") == (reason != nil)
       end
+
+      refute has_element?(view, ~s(#aqua-card-aqua-member option[value="ghost"]))
 
       {:ok, _} =
         Cyfr.Test.AquaTool.call(ctx, %{
