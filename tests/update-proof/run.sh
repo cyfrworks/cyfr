@@ -155,6 +155,15 @@ missing() {
 for tool in git go gh cosign curl python3 openssl; do
   command -v "$tool" >/dev/null 2>&1 || missing "$tool is not on PATH"
 done
+# The install step runs the release's install script with HOME replaced, and
+# a cosign on PATH may be a shim that reads its version from HOME, so cosign
+# is run once with HOME replaced the same way.
+cosign_home="$(mktemp -d "$(run_names_root)/cosign-home.XXXXXX")" || missing "no folder to run cosign in"
+cosign_said="$(env HOME="$cosign_home" cosign version 2>&1)" || {
+  rm -rf "$cosign_home"
+  missing "cosign, at $(command -v cosign), does not run with HOME replaced as the install step replaces it: $(printf '%s' "$cosign_said" | tr '\n' ' ' | cut -c1-300)"
+}
+rm -rf "$cosign_home"
 "$ROOT/scripts/ci/containerd-image-store.sh" --check >/dev/null 2>&1 ||
   missing "the Docker daemon is not on the containerd image store (scripts/ci/containerd-image-store.sh)"
 
