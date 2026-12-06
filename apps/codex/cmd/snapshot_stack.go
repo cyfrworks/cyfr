@@ -485,9 +485,9 @@ func (u *updater) placeDatabase() error {
 	real, there, entry, err := u.placeThroughStack(u.ctx, c.dbPath)
 	switch {
 	case err != nil || !there:
-		return fmt.Errorf("The SQLite database %s is not there as the cyfr service sees it, so cyfr %s cannot snapshot it; nothing was changed", c.dbPath, u.command)
+		return fmt.Errorf("The SQLite database %s is not there as the cyfr service sees it, so cyfr %s cannot snapshot it; %s", c.dbPath, u.command, u.nothingChanged())
 	case entry == nil || entry.kind != 'f':
-		return fmt.Errorf("The SQLite database %s (%s as the cyfr service sees it) is not a regular file, so cyfr %s cannot snapshot it; nothing was changed", c.dbPath, real, u.command)
+		return fmt.Errorf("The SQLite database %s (%s as the cyfr service sees it) is not a regular file, so cyfr %s cannot snapshot it; %s", c.dbPath, real, u.command, u.nothingChanged())
 	}
 	c.dbReal = real
 	return nil

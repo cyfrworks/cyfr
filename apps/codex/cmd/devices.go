@@ -169,7 +169,8 @@ func strayDevices(values, have map[string]string) []string {
 // CYFR app's offer or its confirmed change, which hold to what it showed.
 // have are this machine's devices as the update read them (machineDevices).
 // It answers whether it emptied any.
-func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string) (bool, error) {
+// A failed write refuses ending on closing (nothingChanged).
+func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string, closing string) (bool, error) {
 	if o.offer || o.confirmed != "" || !(o.yes || askTerminal()) || !access.HasComposeFile(".") {
 		return false, nil
 	}
@@ -201,7 +202,7 @@ func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string) (
 		return false, nil
 	}
 	if err := access.EditEnvFile(".env", deviceEdits(values, noDevices()), nil); err != nil {
-		return false, fmt.Errorf("Emptying the devices .env names that this machine does not have failed (%v); nothing was changed", err)
+		return false, fmt.Errorf("Emptying the devices .env names that this machine does not have failed (%v); %s", err, closing)
 	}
 	if passes(values) {
 		fmt.Fprintln(out, devicesGone("update"))

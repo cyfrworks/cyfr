@@ -200,7 +200,7 @@ func (u *updater) checkKept() error {
 	case errors.As(err, new(linesKept)):
 		return fmt.Errorf("%v; nothing was stopped", err)
 	}
-	return fmt.Errorf("%v; nothing was stopped or changed", err)
+	return fmt.Errorf("%v; %s", err, u.nothingChanged())
 }
 
 // keptRefused is a refusal of the snapshot's read of the folders programs
@@ -392,7 +392,7 @@ func (u *updater) checkRoom() error {
 	}
 	free, err := freeBytes(where)
 	if err != nil {
-		return fmt.Errorf("cyfr %s could not read how much room the disk that holds backups/ has (%v); nothing was changed", u.command, err)
+		return fmt.Errorf("cyfr %s could not read how much room the disk that holds backups/ has (%v); %s", u.command, err, u.nothingChanged())
 	}
 	if total <= free {
 		return nil
@@ -401,8 +401,8 @@ func (u *updater) checkRoom() error {
 	for _, n := range needs {
 		parts = append(parts, n.what+" "+sizeWords(n.bytes))
 	}
-	return fmt.Errorf("The snapshot needs about %s in backups/ (%s), and the disk that holds backups/ has %s free; nothing was stopped or changed. Free at least %s there and run 'cyfr %s' again",
-		sizeWords(total), strings.Join(parts, ", "), sizeWords(free), sizeWords(total-free), u.command)
+	return fmt.Errorf("The snapshot needs about %s in backups/ (%s), and the disk that holds backups/ has %s free; %s. Free at least %s there and run 'cyfr %s' again",
+		sizeWords(total), strings.Join(parts, ", "), sizeWords(free), u.nothingChanged(), sizeWords(total-free), u.command)
 }
 
 // duThroughStack answers how many bytes the container paths take on

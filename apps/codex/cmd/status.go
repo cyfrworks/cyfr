@@ -80,7 +80,7 @@ func noCYFRHere(address string) error {
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return nil
 	}
-	if hosting, _ := enterpriseMachine(".env"); !hosting {
+	if hosting, _ := enterpriseMachine(".env", ""); !hosting {
 		return nil
 	}
 	return errors.New("A hosting machine has no CYFR of its own: name one with --url https://<its address>.")
