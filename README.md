@@ -309,9 +309,9 @@ Tinctures are CYFR's frontend kind of entry — sandboxed HTML/JS/CSS pages mana
 cyfr new tincture stock-dashboard
 cyfr register
 
-# Or scaffold a React + TypeScript + Vite tincture, and build it, which registers it
-cyfr new tincture stock-dashboard --template react
-cyfr build compile t:local.stock-dashboard:0.1.0
+# Scaffold a React + TypeScript + Vite tincture under a name of its own, and build it, which registers it
+cyfr new tincture stock-chart --template react
+cyfr build compile t:local.stock-chart:0.1.0
 
 # Open it from your canvas in Prism (the athanor in focus is in the URL)
 open http://h-xxxxxxxxxxxxxxxx.localhost:4000/a/@alice   # your CYFR's private address, as cyfr up prints it
