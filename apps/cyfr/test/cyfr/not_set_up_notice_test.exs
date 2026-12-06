@@ -30,7 +30,7 @@ defmodule Cyfr.NotSetUpNoticeTest do
 
     assert Cyfr.Application.not_set_up_notice(instance) ==
              "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens " <>
-               "the setup link `cyfr init` printed (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
+               "its setup link (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
                "in the CYFR app that set it up."
   end
 
