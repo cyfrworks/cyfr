@@ -26,9 +26,11 @@ defmodule PrismWeb.LoginLive do
   which sets the session's cookie (`PrismWeb.PasskeyController`). A new
   passkey, which the account pages answer for a browser holding none of
   the account's, is held for a device of the account to add, and the page
-  shows its short code with the way on: approve it in Your devices on the
-  box, then sign in with it. The page says the same for any account, so
-  it tells nobody who has one here. A confirmation or a registry
+  shows its short code with the way on: approve it in Your devices, in
+  the CYFR app or on the box, then sign in with it. The page says the same
+  for any account, so it tells nobody who has one here. Signed with
+  before a device adds it, that passkey is refused with the reason and
+  both ways on, approval or the recovery code. A confirmation or a registry
   signature, answered in the tab the system layer opened, sends the
   browser back where its request named; one that named nowhere says it is
   done and closes its tab (`account:close`), since the page that asked
@@ -471,6 +473,13 @@ defmodule PrismWeb.LoginLive do
   # that this browser holds no sign-in to finish.
   defp sentence(:answer_refused), do: @lost
 
+  # Said only to the browser holding that passkey (`Sanctum.SignIn`).
+  defp sentence(:passkey_waiting),
+    do:
+      "This browser's passkey is not on your account yet: it waits for approval. Approve " <>
+        "its code in Your devices, in the CYFR app or on your CYFR box's screen. With " <>
+        "neither, press Sign in with your account and add a passkey with your recovery code."
+
   defp sentence(:too_many_waiting),
     do:
       "Too many browsers already ask to add a passkey to this account. Each is forgotten " <>
@@ -657,9 +666,10 @@ defmodule PrismWeb.LoginLive do
               data-test="passkey-waiting"
               class="rounded-lg border border-indigo-700 px-4 py-3 text-sm text-gray-300 space-y-2"
             >
-              <p class="font-medium text-white">Approve this browser's passkey on your box</p>
+              <p class="font-medium text-white">Approve this browser's passkey</p>
               <p>
-                On your CYFR box's screen, open Your devices, check that it shows the code
+                In the CYFR app or on your CYFR box's screen, open Your devices, check that it
+                shows the code
                 <span class="font-mono text-white" data-test="passkey-code">{@waiting}</span>
                 and approve it. Then sign in below with your passkey. If nobody approves it
                 within five minutes it is forgotten, and nothing is added.

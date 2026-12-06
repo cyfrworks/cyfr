@@ -260,6 +260,67 @@ defmodule PrismWeb.LoginLiveTest do
     refute_vocabulary(html)
   end
 
+  # A person with no box and no CYFR app, who made a passkey in this
+  # browser and signs in with it before anyone approved it, is told why
+  # and both ways on, and is told where it is approved before that.
+  test "a passkey made here and not yet approved is refused saying it waits, and the ways on",
+       %{conn: conn, dir: dir} do
+    %{account: account} = first!(dir)
+    {pub, priv} = :crypto.generate_key(:ecdh, :secp256r1)
+    credential_id = :crypto.strong_rand_bytes(16)
+
+    {:ok, key} =
+      Prima.Identity.Key.new(alg: :es256, kind: :passkey, pub: pub, credential_id: credential_id)
+
+    {:ok, view, _html} = live(conn, ~p"/login")
+
+    request = fn ->
+      view |> element(~s([data-test="sign-in"])) |> render_click()
+      assert_push_event(view, "account:hop", %{url: url})
+      [_page, fragment] = String.split(url, "#", parts: 2)
+      {:ok, map} = Prima.SignIn.parse_fragment(fragment)
+      {:ok, request} = Prima.SignIn.decode(map)
+      request
+    end
+
+    offered = %Prima.SignIn.NewPasskey{
+      challenge: request.().challenge,
+      identifier: account.identifier,
+      key: key
+    }
+
+    render_hook(view, "account_answer", %{"answer" => Prima.SignIn.fragment(offered)})
+    html = render_async(view, @answered_ms)
+
+    assert view |> element(~s([data-test="passkey-waiting"])) |> render() |> squeezed() =~
+             "In the CYFR app or on your CYFR box's screen, open Your devices"
+
+    refute_vocabulary(html)
+
+    signed =
+      request.()
+      |> DirectoryServer.passkey_answer(account, %{
+        pub: pub,
+        priv: priv,
+        credential_id: credential_id
+      })
+      |> Prima.SignIn.fragment()
+
+    render_hook(view, "account_answer", %{"answer" => signed})
+    html = render_async(view, @answered_ms)
+
+    assert view |> element(~s([data-test="sign-in-error"])) |> render() |> squeezed() =~
+             "This browser's passkey is not on your account yet: it waits for approval. " <>
+               "Approve its code in Your devices, in the CYFR app or on your CYFR box's screen. " <>
+               "With neither, press Sign in with your account and add a passkey with your " <>
+               "recovery code."
+
+    assert has_element?(view, ~s([data-test="sign-in"]))
+    refute_vocabulary(html)
+  end
+
+  defp squeezed(html), do: String.replace(html, ~r/\s+/, " ")
+
   # The account's directory, read for an account this CYFR has not read
   # yet, holds the read here until the test releases it, past the
   # browser's 30 s wait on the event (stood in for by `@push_timeout_ms`).
