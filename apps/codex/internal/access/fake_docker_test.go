@@ -247,6 +247,11 @@ func (f *fakeDocker) handle(c *fakeCall) fakeAnswer {
 			}
 		case "create":
 			f.st.Networks[name] = true
+		case "rm":
+			if !f.st.Networks[name] {
+				return fail(1, "Error response from daemon: network %s not found", name)
+			}
+			delete(f.st.Networks, name)
 		}
 		return fakeAnswer{Stdout: name + "\n"}
 	case "run":

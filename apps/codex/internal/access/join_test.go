@@ -512,7 +512,23 @@ func TestCancelJoin(t *testing.T) {
 	if slices.Contains(h.fake.runningServices(), "join") {
 		t.Error("the cancelled join's container runs")
 	}
+	h.assertJoinMachineryGone()
 	h.assertConverged()
+}
+
+// assertJoinMachineryGone checks that a join that ended left none of its
+// own machinery, its network included, and kept the state volume a retry
+// and the tailscale service take the machine's state from.
+func (h *testHome) assertJoinMachineryGone() {
+	h.t.Helper()
+	h.fake.mu.Lock()
+	defer h.fake.mu.Unlock()
+	if h.fake.st.Networks[h.e.joinNetwork()] {
+		h.t.Errorf("the ended join left its network %s", h.e.joinNetwork())
+	}
+	if h.fake.st.Volumes[h.e.stateVolume()] == nil {
+		h.t.Errorf("the ended join removed the state volume %s", h.e.stateVolume())
+	}
 }
 
 // update and restore cancel a waiting join under the lock before they
@@ -689,6 +705,7 @@ func TestJoinEndsOrExpires(t *testing.T) {
 			if _, err := h.e.Preview(bg, Target{Browser: BrowserTailnet}, rec.JoinID); refusalCode(err) != c.code {
 				t.Errorf("a switch to it previews as %v", err)
 			}
+			h.assertJoinMachineryGone()
 			h.assertConverged()
 		})
 	}
