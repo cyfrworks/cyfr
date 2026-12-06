@@ -27,7 +27,7 @@ var accessLinkCmd = &cobra.Command{
 	Use:         "link <on|off|show|rotate>",
 	Annotations: map[string]string{startsAnnotation: "yes"},
 	Short:       "Turn on or off the link the CYFR app reaches CYFR through, print it, or give it a new one",
-	Long: `The link is how the CYFR app reaches the CYFR in the current directory from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. Only the installations on its device list get through; while no one is set up on it, an installation reaches its setup page alone.
+	Long: `The link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. Only the installations on its device list get through; while no one is set up on it, an installation reaches its setup page alone.
 
   on      turns the link on (CYFR_LINK=on in .env, as cyfr init writes it): the link service starts beside cyfr, and once it serves, the link and its QR code are printed
   off     turns it off (CYFR_LINK leaves .env) and stops the link service: the CYFR app no longer reaches this server

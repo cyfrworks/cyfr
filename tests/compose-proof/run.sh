@@ -466,11 +466,11 @@ env_set() {
   rm -f "$WORK/.env.part"
 }
 
-# The command line in the project directory, as a person runs it there:
-# HOME the run's own, nothing of the caller's environment but PATH
-# (CLI_PATH) and how Docker is reached, then `$@`'s leading NAME=value
-# words. Its process writes its pid to CLI_PIDFILE, when set, and execs
-# the command line, so that pid is the command line's own.
+# The command line as a person runs it, CYFR's folder the project's
+# (CYFR_FOLDER): HOME the run's own, nothing of the caller's environment
+# but PATH (CLI_PATH) and how Docker is reached, then `$@`'s leading
+# NAME=value words. Its process writes its pid to CLI_PIDFILE, when set,
+# and execs the command line, so that pid is the command line's own.
 CLI_PIDFILE=""
 cyfr_cli() {
   local -a words=()
@@ -479,13 +479,12 @@ cyfr_cli() {
     shift
   done
   (
-    cd "$WORK" || exit 1
     [ -z "$CLI_PIDFILE" ] || echo "$BASHPID" >"$CLI_PIDFILE"
     # A person's usual umask, where the host runner's is 077: what the
     # command line makes, data/ among it, has the modes a person's
     # install has, and the entrypoint gives data/ to the image's user.
     umask 022
-    exec env -i HOME="$WORK/home" PATH="$CLI_PATH" LANG=C.UTF-8 TERM=dumb \
+    exec env -i CYFR_FOLDER="$WORK" HOME="$WORK/home" PATH="$CLI_PATH" LANG=C.UTF-8 TERM=dumb \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
       ${words[@]+"${words[@]}"} "$CYFR" "$@"

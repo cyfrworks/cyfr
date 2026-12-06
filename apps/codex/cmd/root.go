@@ -56,6 +56,7 @@ joined, or HTTPS off; the message says what to do);
 	// cobra so a prompt abort (prompt.ErrAborted) can exit 130 silently.
 	SilenceUsage:  true,
 	SilenceErrors: true,
+	// A command that acts on CYFR's folder enters it first (enterFolder).
 	// A command that starts the stack as .env stands refuses a .env naming
 	// a device this machine does not have (refuseDevices), before Docker is
 	// asked anything; a command that reaches Docker, in a terminal older
@@ -63,6 +64,9 @@ joined, or HTTPS off; the message says what to do);
 	// (withDockerGroup); that run printed its own outcome, and its status
 	// is this one's.
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if err := enterFolder(cmd, args); err != nil {
+			return err
+		}
 		if !needsDocker(cmd) {
 			return nil
 		}

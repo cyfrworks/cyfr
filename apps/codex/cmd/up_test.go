@@ -267,24 +267,24 @@ func TestUpStartsThroughTheEngine(t *testing.T) {
 	}
 }
 
-// `cyfr down` in a directory that holds no compose file refuses, with the
-// engine's own reading of the directory, that nothing was stopped and
-// where to run it, and takes no lock and runs no stop: the engine names
-// the stack after the directory, so a home's stack started elsewhere is
-// not the one it would stop, and a stop of nothing reported as "stopped"
-// is what an operator who ran it in the wrong directory would believe.
-func TestDownRefusesADirectoryWithNoComposeFile(t *testing.T) {
+// `cyfr down` where CYFR's folder holds no compose file refuses as no CYFR
+// set up on this computer, and takes no lock and runs no stop: the engine
+// names the stack after the folder, so a stack started elsewhere is not
+// the one it would stop, and a stop of nothing reported as "stopped" is
+// what an operator would believe.
+func TestDownRefusesAFolderWithNoComposeFile(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	if err := os.Remove("docker-compose.yml"); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	err := runDown(context.Background(), &out)
-	if err == nil || !strings.Contains(err.Error(), "There is no stack in this directory, so nothing was stopped: ") || !strings.Contains(err.Error(), "holds no compose file") || !strings.Contains(err.Error(), "Run 'cyfr down' in CYFR's directory") {
-		t.Fatalf("cyfr down in a directory with no compose file answered %v:\n%s", err, out.String())
+	folder, _ := os.Getwd()
+	t.Setenv(folderVar, folder)
+	out, err := runCommand(t, t.Context(), "down")
+	if want := noCYFR(folder); err == nil || err.Error() != want.Error() {
+		t.Fatalf("cyfr down with no compose file in the folder answered %v, want %q:\n%s", err, want, out)
 	}
-	if strings.Contains(out.String(), "stopped") || len(s.log()) != 0 {
-		t.Errorf("cyfr down in a directory with no compose file reported a stop or ran the engine:\n%s\n%s", out.String(), strings.Join(s.log(), "\n"))
+	if strings.Contains(out, "stopped") || len(s.log()) != 0 {
+		t.Errorf("cyfr down with no compose file in the folder reported a stop or ran the engine:\n%s\n%s", out, strings.Join(s.log(), "\n"))
 	}
 }
 
@@ -527,7 +527,8 @@ func TestEveryDockerCallRunsThroughTheEngine(t *testing.T) {
 	}
 }
 
-// runAsCyfr runs this test binary as the cyfr process (TestMain) in dir,
+// runAsCyfr runs this test binary as the cyfr process (TestMain) for the
+// CYFR in dir, its folder (CYFR_FOLDER), started in another directory,
 // args its command line and scenario how the fake engine answers each
 // start and switch, and answers the process's stdout, its stderr and the
 // status it exited with: Run's, the status main exits with.
@@ -536,8 +537,8 @@ func runAsCyfr(t *testing.T, scenario, dir string, args ...string) (string, stri
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	process := exec.CommandContext(ctx, os.Args[0], args...)
-	process.Dir = dir
-	process.Env = append(os.Environ(), asCyfr+"="+scenario)
+	process.Dir = t.TempDir()
+	process.Env = append(os.Environ(), asCyfr+"="+scenario, folderVar+"="+dir)
 	var stdout, stderr bytes.Buffer
 	process.Stdout, process.Stderr = &stdout, &stderr
 	err := process.Run()
@@ -972,12 +973,14 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 	}
 }
 
-// Outside CYFR's directory `cyfr up` says so, before the docker group
-// step and any access setting: a missing .env would otherwise read as one
-// with no browser address kind.
-func TestUpRefusesADirectoryWithoutACompose(t *testing.T) {
-	stdout, stderr, status := runAsCyfr(t, "plain", t.TempDir(), "up")
-	want := "Error: There is no CYFR in this directory, so nothing was started: it holds no compose file (" + strings.Join(access.ComposeMainFiles, ", ") + "). Run 'cyfr up' in CYFR's directory, the one that holds its docker-compose.yml, or 'cyfr init' here to make one\n"
+// Where CYFR's folder holds no compose file `cyfr up` says no CYFR is set
+// up on this computer, before the docker group step and any access
+// setting: a missing .env would otherwise read as one with no browser
+// address kind.
+func TestUpRefusesAFolderWithoutACompose(t *testing.T) {
+	folder := t.TempDir()
+	stdout, stderr, status := runAsCyfr(t, "plain", folder, "up")
+	want := "Error: " + noCYFR(folder).Error() + "\n"
 	if status != exitFailure || stdout != "" || stderr != want {
 		t.Fatalf("cyfr up exited %d, printing %q and %q; want exit 1 and %q", status, stdout, stderr, want)
 	}

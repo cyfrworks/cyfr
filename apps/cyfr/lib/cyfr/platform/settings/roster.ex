@@ -288,6 +288,8 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_NO_UPDATE_CHECK",
      "the Codex CLI and the server: any value turns off both release checks, the terminal's and the server's, for its update notice"},
     {"CYFR_NO_INTERACTIVE", "the Codex CLI: turns off its prompts, as `--no-interactive` does"},
+    {"CYFR_FOLDER",
+     "the Codex CLI: CYFR's folder, an absolute path, which every command that acts on CYFR acts on from any directory; `cyfr` in the account's own folder when unset"},
     {"CYFR_INSECURE_SKIP_VERIFY",
      "the installer (scripts/install.sh): skips verifying the download's checksum and signature"},
     {"CYFR_INSTALL_DIR", "the installer (scripts/install.sh): where it puts the CLI"},

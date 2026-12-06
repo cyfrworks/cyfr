@@ -332,7 +332,8 @@ device_setup_shown() {
 }
 
 # setup_in_the_app_before_the_group: from tty1's terminal, which predates
-# the account's docker group, cyfr setup in ~/setup-here opens the
+# the account's docker group, cyfr setup with CYFR_FOLDER naming
+# ~/setup-here opens the
 # installed CYFR app, in a labwc that terminal starts on tty1 with a
 # session bus of its own, and the app's setup screen, pressed on the
 # guest's display as a person presses it, sets up and starts a second
@@ -352,13 +353,13 @@ setup_in_the_app_before_the_group() {
     grep -E "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=" ~/cyfr/.env >>.env.example' \
     >"$GUEST_DIR/setup-here-project.txt" 2>&1 || fail "the setup's project was not made ($GUEST_DIR/setup-here-project.txt)"
   # The guest's virtio display has no 3D, as for the screen's service.
-  pane_type 'cd ~/setup-here && HOME=/home/proof/setup-home WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
+  pane_type 'HOME=/home/proof/setup-home CYFR_FOLDER=/home/proof/setup-here WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
     fail "setup: the line was not typed"
   screen_shows "Connect to a CYFR" 180 || { guest_screenshot setup-app-stuck.png || true; fail "the CYFR app did not show its first screen on tty1 within 180 s (setup-app-stuck.png)"; }
   check "cyfr setup says it is opening the CYFR app for ~/setup-here" pane_wait '^Opening the CYFR app for /home/proof/setup-here\.$' 10
   check "the app's process lacks the docker group the account has" guest_root "$STALE_GROUP"
   screen_press "Or set up CYFR on this computer" || fail "Or set up CYFR on this computer was not on the display ($GUEST_DIR/screen-press.txt)"
-  check "the setup screen suggests the folder cyfr setup was run in" screen_shows "/home/proof/setup-here" 30
+  check "the setup screen suggests the folder CYFR_FOLDER names" screen_shows "/home/proof/setup-here" 30
   screen_shows "Set up and start" 120 || { guest_screenshot setup-app-stuck.png || true; fail "Set up and start was not offered within 120 s: Docker did not answer the app's setup (setup-app-stuck.png)"; }
   guest_screenshot setup-app-ready.png || fail "the setup screen was not captured"
   screen_press "Set up and start" || fail "Set up and start was not on the display ($GUEST_DIR/screen-press.txt)"
@@ -378,8 +379,8 @@ setup_in_the_app_before_the_group() {
   guest_ssh 'rm -rf ~/setup-home' || fail "the app's home for the setup was not removed"
   # The harness's SSH connection, kept open since before init, predates
   # the group too.
-  guest_ssh "sg docker -c 'cd ~/setup-here && ~/.local/bin/cyfr down'" >"$GUEST_DIR/setup-here-down.txt" 2>&1 ||
-    fail "cyfr down in ~/setup-here failed ($GUEST_DIR/setup-here-down.txt)"
+  guest_ssh "sg docker -c 'CYFR_FOLDER=/home/proof/setup-here ~/.local/bin/cyfr down'" >"$GUEST_DIR/setup-here-down.txt" 2>&1 ||
+    fail "cyfr down of ~/setup-here failed ($GUEST_DIR/setup-here-down.txt)"
   guest_root 'docker network prune -f' || fail "the setup's networks were not removed ($GUEST_DIR/root.txt)"
 }
 
@@ -398,7 +399,7 @@ PASSWORD_SENTENCE='Ubuntu will now ask for your password: the one you log in to 
 requirements_refused() {
   local status
   step "cyfr init with a refused password: nothing changes"
-  pane_step refused 'sudo -k; mkdir -p ~/refused && cd ~/refused && cyfr init' 300 \
+  pane_step refused 'sudo -k; mkdir -p ~/refused && CYFR_FOLDER=/home/proof/refused cyfr init' 300 \
     'Install these requirements\? \(yes/no\)' yes "$SUDO_PROMPT" not-the-password
   check "cyfr init exits 1 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
   check "sudo's own prompt asked three times (asked ${PANE_ANSWERED[1]})" test "${PANE_ANSWERED[1]}" = 3
@@ -412,7 +413,7 @@ requirements_refused() {
   guest_root 'useradd -m -s /bin/bash visitor && install -m 0755 /home/proof/.local/bin/cyfr /tmp/cyfr-visitor' ||
     fail "the second account was not made ($GUEST_DIR/root.txt)"
   status=0
-  guest_root_out "runuser -l visitor -c 'mkdir try && cd try && printf \"yes\\n\" | script -qec \"/tmp/cyfr-visitor init\" /dev/null'" \
+  guest_root_out "runuser -l visitor -c 'mkdir try && printf \"yes\\n\" | CYFR_FOLDER=/home/visitor/try script -qec \"/tmp/cyfr-visitor init\" /dev/null'" \
     >"$GUEST_DIR/visitor.txt" || status=$?
   tr -d '\r' <"$GUEST_DIR/visitor.txt" >"$GUEST_DIR/transcript-visitor.txt"
   check "cyfr init exits 1 (it exited $status)" test "$status" = 1
@@ -496,7 +497,7 @@ box_install() {
     fail "the guest's renderer was not set ($GUEST_DIR/root.txt)"
   # A release whose cyfr carries the Locus services' AppArmor profile has
   # init offer it before it writes anything: one question and one more sudo.
-  pane_step init 'mkdir -p ~/cyfr && cd ~/cyfr && cyfr init' 1500 \
+  pane_step init 'cyfr init' 1500 \
     'Install these requirements\? \(yes/no\)' yes "$SUDO_PROMPT" @password 'Choose 1 or 2 \[1\]' 1 'Load it\? \(yes/no\)' yes
   check "cyfr init exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it asks \"Install these requirements?\" once" test "${PANE_ANSWERED[0]}" = 1
@@ -509,7 +510,7 @@ box_install() {
   check "it never asks how CYFR is reached" sh -c '! grep -q "How will you reach CYFR" "$1"' sh "$GUEST_DIR/transcript-init.txt"
   check "it shows the screen's commands" transcript_has init '^  systemctl enable cyfr-screen$'
   check "it downloads no CYFR app: this release's is installed already" sh -c '! grep -q "^Downloading" "$1"' sh "$GUEST_DIR/transcript-init.txt"
-  check "it ends on the CYFR reached from this computer, at its private address" transcript_has init '^CYFR is set up in this directory, reached from this computer at http://h-[a-z2-7]{16}\.localhost:4000\.$'
+  check "it ends on the CYFR reached from this computer, at its private address" transcript_has init '^CYFR is set up in its folder, reached from this computer at http://h-[a-z2-7]{16}\.localhost:4000\.$'
   check "it gives the next step" transcript_has init '^Next: cyfr up, then sudo reboot\.$'
   check "nothing took the terminal: tty1's getty runs and the screen does not" guest_ssh 'systemctl is-active --quiet getty@tty1 && ! systemctl is-active --quiet cyfr-screen'
   check "no package is left behind, in the account's home or anywhere under /tmp, where root stages ($GUEST_DIR/left-packages.txt)" packages_left_none
@@ -523,7 +524,7 @@ box_install() {
   setup_in_the_app_before_the_group
 
   step "cyfr up in the terminal that started before the group"
-  pane_step up 'cd ~/cyfr && cyfr up' 900
+  pane_step up 'cyfr up' 900
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it says the reboot is next" transcript_has up '^Now run sudo reboot\. This screen opens setup at power-on\.$'
   check "it names no optional next steps" sh -c '! grep -q "Optional next steps" "$1"' sh "$GUEST_DIR/transcript-up.txt"
@@ -1136,7 +1137,7 @@ clean_install() {
 
   step "cyfr down, then a reboot: CYFR stays down and the screen says why"
   volumes_seen stack-up
-  guest_ssh 'cd ~/cyfr && ~/.local/bin/cyfr down' >"$GUEST_DIR/down.txt" 2>&1 || fail "cyfr down failed ($GUEST_DIR/down.txt)"
+  guest_ssh '~/.local/bin/cyfr down' >"$GUEST_DIR/down.txt" 2>&1 || fail "cyfr down failed ($GUEST_DIR/down.txt)"
   volumes_seen after-cyfr-down
   guest_reboot
   screen_runs || fail "labwc and the CYFR app did not come back on tty1 ($GUEST_DIR/screen.txt)"
@@ -1208,7 +1209,7 @@ active" ]' sh "$GUEST_DIR/vt-after.txt"
   printed_removals_are_the_volumes_and_the_profile() {
     printed_removals "$GUEST_DIR/transcript-uninstall.txt" "$(guest_ssh "sed -n 's/^CYFR_LOCUS_APPARMOR=//p' ~/cyfr/.env | tail -n 1")"
   }
-  check "cyfr down stops the stack first" guest_ssh 'cd ~/cyfr && cyfr down'
+  check "cyfr down stops the stack first" guest_ssh 'cyfr down'
   # The screen's browser writes its profile in the folder until the screen
   # stops, which cyfr down leaves running: it is stopped before the first
   # listing, so the two listings compare cyfr down's stop with the
@@ -1228,7 +1229,7 @@ active" ]' sh "$GUEST_DIR/vt-after.txt"
   guest_ssh 'tmux has-session -t proof 2>/dev/null || tmux new-session -d -s proof -x 200 -y 50' ||
     fail "no tmux session for the uninstall"
   pane_wait '\$ *$' 30 || fail "the uninstall's shell drew no prompt within $PANE_BUDGET s"
-  pane_step uninstall 'cd ~/cyfr && cyfr uninstall --yes' 600 "$SUDO_PROMPT" @password
+  pane_step uninstall 'cyfr uninstall --yes' 600 "$SUDO_PROMPT" @password
   check "cyfr uninstall exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "sudo asks once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "cyfr says whose password on the line before sudo's prompt" sh -c 'grep -A1 -xF -- "$1" "$2" | sed -n 2p | grep -qE -- "$3"' sh \

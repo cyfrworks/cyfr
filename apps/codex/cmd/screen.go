@@ -71,9 +71,10 @@ var screenCmd = &cobra.Command{
 }
 
 var screenOnCmd = &cobra.Command{
-	Use:   "on",
-	Short: "Show CYFR on this machine's own screen; again, rewrite what shows it",
-	Args:  cobra.NoArgs,
+	Use:         "on",
+	Annotations: map[string]string{folderAnnotation: folderNeeded},
+	Short:       "Show CYFR on this machine's own screen; again, rewrite what shows it",
+	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runScreenOn(cmd.Context(), cmd.OutOrStdout())
 	},
@@ -175,7 +176,8 @@ func screenOn(ctx context.Context, confirm bool, out io.Writer) error {
 	case machine.displayManager():
 		return errors.New("This machine's display manager has the screen. Stop it, then run `cyfr screen on` again")
 	case !access.HasComposeFile(".") || !fileExists(".env"):
-		return errors.New("There is no CYFR in this directory. Run `cyfr screen on` in the directory `cyfr init` set up")
+		dir, _ := os.Getwd()
+		return noCYFR(dir)
 	}
 	dir, account, err := screenSite()
 	if err != nil {
@@ -256,7 +258,7 @@ func screenSite() (string, string, error) {
 		return "", "", err
 	}
 	if !screenPath.MatchString(dir) {
-		return "", "", fmt.Errorf("`cyfr screen` needs a project path of letters, digits and / . _ - alone, and this one is %q", dir)
+		return "", "", fmt.Errorf("`cyfr screen` needs CYFR's folder at a path of letters, digits and / . _ - alone, and it is %q", dir)
 	}
 	account, err := user.Current()
 	if err != nil {

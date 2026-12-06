@@ -29,20 +29,20 @@ func init() {
 
 var uninstallCmd = &cobra.Command{
 	Use:         "uninstall",
-	Annotations: map[string]string{dockerAnnotation: "yes"},
+	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded},
 	Short:       "Take CYFR's stack and this program off this machine: it stops CYFR as cyfr down does and removes nothing else from your folder",
 	GroupID:     "server",
-	Long: `Take the CYFR in this directory off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
+	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
 
 cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
 - the stack's networks and the images its compose file names (one another container still uses stays, and is said);
 - this machine's screen service, when 'cyfr screen on' installed it, giving the screen back to its login prompt, the CYFR app (the package cyfr-desktop), wherever the system's package records hold it and this program is not the app's own, and the link to this program in /usr/local/bin, each as root through sudo;
 - this program, by the path it runs from. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
-The program or its link stays when this directory holds it, or holds what it resolves to.
+The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
 
 CYFR never asks for, reads or keeps a password. When the screen service, the app or the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with those commands as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
 
-It leaves every file in this directory as cyfr down leaves it (the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/), the stack's volumes, this program's settings files in ~/.cyfr, this machine's device key and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, and the commands that remove the volumes and the profile.
+It leaves every file in CYFR's folder as cyfr down leaves it (the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/), the stack's volumes, this program's settings files in ~/.cyfr, this machine's device key and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, and the commands that remove the volumes and the profile.
 
 Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
@@ -286,11 +286,12 @@ func (p *uninstallPlan) show(out io.Writer) {
 // shown, one question, then each removal in turn, and what is left named.
 func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	if !isCYFRProject() {
-		return errors.New("This directory is not a CYFR that cyfr init made, so nothing was removed: it lacks a compose file, .cyfr/ or a .env that names CYFR_BROWSER. Run 'cyfr uninstall' in CYFR's directory")
+		dir, _ := os.Getwd()
+		return noCYFR(dir)
 	}
 	p, err := readUninstallPlan()
 	if err != nil {
-		return fmt.Errorf("cyfr uninstall could not read this directory (%v); nothing was removed", err)
+		return fmt.Errorf("cyfr uninstall could not read CYFR's folder (%v); nothing was removed", err)
 	}
 	root := p.rootCommands()
 	if len(root) > 0 {

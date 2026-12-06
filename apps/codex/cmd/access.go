@@ -324,6 +324,7 @@ func addAccessFlags(c *cobra.Command) {
 	c.Flags().String("proxy-cidrs", "", "With proxy, the IP addresses and CIDRs your proxy connects to CYFR from, comma-separated, whose forwarded headers it trusts; written to .env as CYFR_TRUSTED_PROXY_CIDRS")
 	c.MarkFlagsMutuallyExclusive("proxy-hops", "proxy-cidrs")
 	c.Flags().String("tailscale-auth-key-file", "", "A file holding a Tailscale auth key, which joins this machine to the tailnet without the approval link")
+	_ = c.Flags().SetAnnotation("tailscale-auth-key-file", pathFlag, []string{"true"})
 	c.Flags().String("hostname", "", "This machine's name on the tailnet (cyfr when not given); certificate names are public")
 	c.Flags().Bool("no-open", false, "Do not open a tailnet join's approval link in the default browser")
 }
@@ -687,10 +688,10 @@ func init() {
 
 var accessCmd = &cobra.Command{
 	Use:         "access",
-	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes"},
+	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
 	Short:       "Choose CYFR's browser address and link, see how it is reached, or finish an interrupted change",
 	GroupID:     "server",
-	Long: `See and change how the CYFR in the current directory is reached.
+	Long: `See and change how CYFR is reached.
 
 'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
 	Example: `  cyfr access browser tailnet
@@ -714,7 +715,7 @@ var accessBrowserCmd = &cobra.Command{
 	Use:         "browser <none|tailnet|domain|proxy>",
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes"},
 	Short:       "Choose CYFR's browser address: none, your tailnet, a domain, or a domain your own proxy serves",
-	Long: `Choose the browser address of the CYFR in the current directory, and every setting that follows from it in .env (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL, CYFR_TAILNET_NODE_ID, CADDY_ACME_EMAIL, CYFR_PROXY_PUBLISH).
+	Long: `Choose CYFR's browser address, and every setting that follows from it in .env (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL, CYFR_TAILNET_NODE_ID, CADDY_ACME_EMAIL, CYFR_PROXY_PUBLISH).
 
   none     no browser address: this computer only, at its private address, http://h-<16 letters and digits>.localhost:<CYFR_PORT>, which every CYFR keeps whatever its browser address
   tailnet  your devices on Tailscale, at https://<machine>.<tailnet>.ts.net; the machine joins your tailnet first (the link it prints approves it, and on a machine with a display it opens in the default browser unless --no-open is given; --tailscale-auth-key-file joins it without one)
@@ -744,7 +745,7 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 var accessStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show how CYFR is reached and what runs, changing nothing",
-	Long:  "Show how the CYFR in the current directory is reached, as .env says, the stack's containers, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
+	Long:  "Show how CYFR is reached, as .env says, the stack's containers, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -764,11 +765,6 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	}
 	if err := checkTailnetOptions(browser, o); err != nil {
 		return err
-	}
-	// Before .env is read: a folder whose .env has no stack beside it
-	// would take a change no start can make.
-	if !access.HasComposeFile(".") {
-		return fmt.Errorf("There is no CYFR in this directory, so nothing was changed: it holds no compose file (%s). Run 'cyfr access browser' in CYFR's directory, the one that holds its docker-compose.yml, or 'cyfr init' here to make one", strings.Join(access.ComposeMainFiles, ", "))
 	}
 	// As setup's run and the app's change: this computer's own Docker,
 	// before anything is joined, recovered or written.

@@ -30,6 +30,7 @@ func newInitProject(t *testing.T) string {
 	template := readShippedTemplate(t)
 	dir := t.TempDir()
 	t.Chdir(dir)
+	t.Setenv(folderVar, dir)
 	if err := os.WriteFile(".env.example", []byte(template), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestInitFollowsTheTemplatesPort(t *testing.T) {
 	if got := cfg.Contexts["local"].URL; got != "http://127.0.0.1:4123" {
 		t.Errorf("the local context is %s, want the home's loopback port", got)
 	}
-	if !strings.Contains(out.String(), "CYFR is set up in this directory, reached from this computer at "+projectPrivate(t)+".\n") || !strings.HasSuffix(projectPrivate(t), ":4123") || !strings.Contains(out.String(), setupLinkLine(t, projectPrivate(t))) {
+	if !strings.Contains(out.String(), "CYFR is set up in its folder, reached from this computer at "+projectPrivate(t)+".\n") || !strings.HasSuffix(projectPrivate(t), ":4123") || !strings.Contains(out.String(), setupLinkLine(t, projectPrivate(t))) {
 		t.Errorf("init does not print the home's address and setup link at its port:\n%s", out.String())
 	}
 	if strings.Contains(out.String(), "CYFR is reached as:") {
@@ -316,7 +317,7 @@ func TestInitWritesTheSetupTokenAndPrintsTheSetupLink(t *testing.T) {
 // localEnding is the head of init's ending for a CYFR reached from this
 // machine at address, up to its next step.
 func localEnding(address string) string {
-	return "CYFR is set up in this directory, reached from this computer at " + address + ".\n" +
+	return "CYFR is set up in its folder, reached from this computer at " + address + ".\n" +
 		"Want it on your phone and laptop too? Run cyfr access browser tailnet first.\n"
 }
 

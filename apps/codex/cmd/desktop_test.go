@@ -240,20 +240,20 @@ func TestDesktopServeHelpShowsNoRoad(t *testing.T) {
 }
 
 // desktop-serve's setup suggests the folder cyfr setup opened the app in,
-// and ~/cyfr when the app was opened without one; a folder that is not an
-// absolute path is refused before anything is served.
+// and CYFR's folder (cyfrFolder) when the app was opened without one; a
+// folder that is not an absolute path is refused before anything is
+// served, and so is a CYFR_FOLDER that is not.
 func TestDesktopServeSuggestsTheFolderItIsGiven(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	given := filepath.Join(t.TempDir(), "setup-here")
-	for folder, want := range map[string]string{given: given, "": filepath.Join(home, "cyfr")} {
-		if got := newDesktopService(t.Context(), t.TempDir(), folder, func(desktop.Message) {}).Folder; got != want {
-			t.Errorf("given %q, the setup suggests %q, want %q", folder, got, want)
-		}
+	if got := newDesktopService(t.Context(), t.TempDir(), given, func(desktop.Message) {}).Folder; got != given {
+		t.Errorf("given %q, the setup suggests %q", given, got)
 	}
 	err := desktopServeCmd.RunE(desktopServeCmd, []string{"setup-here"})
 	if err == nil || err.Error() != `the folder to suggest is "setup-here", not an absolute path` {
 		t.Errorf("desktop-serve with a relative folder answered %v", err)
+	}
+	t.Setenv(folderVar, "setup-here")
+	if err := desktopServeCmd.RunE(desktopServeCmd, nil); err == nil || !strings.HasPrefix(err.Error(), `CYFR_FOLDER is "setup-here", which is not a full path`) {
+		t.Errorf("desktop-serve with a relative CYFR_FOLDER answered %v", err)
 	}
 }

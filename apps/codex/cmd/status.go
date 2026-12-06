@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
@@ -68,8 +69,8 @@ var statusCmd = &cobra.Command{
 	},
 }
 
-// noCYFRHere refuses a call to this computer's own loopback from a hosting
-// machine's directory, the one whose .env sets CYFR_ENTERPRISE=on
+// noCYFRHere refuses a call to this computer's own loopback where CYFR's
+// folder is a hosting machine's, the one whose .env sets CYFR_ENTERPRISE=on
 // (release.Enterprise, as cyfr update and cyfr access read it): the machine
 // serves each CYFR at its own address, through the proxy, and none of its
 // own at the loopback, which answers every request not found.
@@ -82,7 +83,11 @@ func noCYFRHere(address string) error {
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return nil
 	}
-	values, err := access.ReadEnvValues(".env")
+	dir, err := cyfrFolder()
+	if err != nil {
+		return nil
+	}
+	values, err := access.ReadEnvValues(filepath.Join(dir, ".env"))
 	if err != nil {
 		return nil
 	}

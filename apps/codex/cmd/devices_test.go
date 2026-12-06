@@ -208,7 +208,7 @@ func TestADeviceThisMachineLacksIsNotPassedToDocker(t *testing.T) {
 	if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"+deviceLines("/dev/kvm", "/dev/net/tun")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want := kvmEnv + " in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update` here, which writes what this machine has, then run `cyfr up` again"
+	want := kvmEnv + " in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update`, which writes what this machine has, then run `cyfr up` again"
 	if err := refuseDevices("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("a .env naming devices this machine lacks answered %v, want %q", err, want)
 	}

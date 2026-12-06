@@ -212,7 +212,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	}
 	unlock()
 	if ctx.Err() != nil {
-		return false, fmt.Errorf("cyfr update was interrupted once cyfr %s was installed, before CYFR in this directory was updated; run 'cyfr update' again to update it", target)
+		return false, fmt.Errorf("cyfr update was interrupted once cyfr %s was installed, before CYFR was updated; run 'cyfr update' again to update it", target)
 	}
 
 	args := []string{path, "update", "--continue-as", target}

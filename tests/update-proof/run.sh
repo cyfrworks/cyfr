@@ -225,10 +225,12 @@ fallback_image() {
 # The install
 # ---------------------------------------------------------------------------
 
-# The command line `$1` in the install's folder, as a person runs it: HOME
-# the run's own, nothing of the caller's environment but PATH (with the
-# run's docker first) and how Docker is reached; output in
-# $PROOF/logs/$2.log, the status the command's.
+# The command line `$1` as a person runs it, CYFR's folder the install's
+# (CYFR_FOLDER): HOME the run's own, nothing of
+# the caller's environment but PATH (with the run's docker first) and how
+# Docker is reached; output in $PROOF/logs/$2.log, the status the
+# command's. It starts in the install's folder too, since the old
+# release's command line acts on the directory it starts in.
 cli() {
   local cyfr="$1" log="$PROOF/logs/$2.log"
   shift 2
@@ -236,7 +238,7 @@ cli() {
   (
     cd "$WORK" || exit 1
     umask 022
-    exec env -i HOME="$PROOF/home" PATH="$PROOF/shim:$PATH" LANG=C.UTF-8 TERM=dumb \
+    exec env -i CYFR_FOLDER="$WORK" HOME="$PROOF/home" PATH="$PROOF/shim:$PATH" LANG=C.UTF-8 TERM=dumb \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
       "$cyfr" "$@"

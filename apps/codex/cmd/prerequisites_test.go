@@ -586,14 +586,16 @@ func TestInitAnswersTheContinuationsStatus(t *testing.T) {
 }
 
 // dockerCommands are the command lines of every command that reaches
-// Docker, each as a person may give it, and the second run's.
+// Docker, each as a person may give it, and the second run's, a word that
+// begins ./ a path made absolute in the folder the command started in
+// (inFolder).
 var dockerCommands = []struct{ args, again []string }{
 	{[]string{"up"}, []string{"up"}},
 	{[]string{"down"}, []string{"down"}},
 	{[]string{"backup"}, []string{"backup"}},
-	{[]string{"restore", "snapshot.tar.gz"}, []string{"restore", "snapshot.tar.gz"}},
-	{[]string{"restore", "--no-start", "backups/my snap"}, []string{"restore", "--no-start", "backups/my snap"}},
-	{[]string{"restore", "--", "-weird"}, []string{"restore", "--", "-weird"}},
+	{[]string{"restore", "snapshot.tar.gz"}, []string{"restore", "./snapshot.tar.gz"}},
+	{[]string{"restore", "--no-start", "backups/my snap"}, []string{"restore", "--no-start", "./backups/my snap"}},
+	{[]string{"restore", "--", "-weird"}, []string{"restore", "./-weird"}},
 	{[]string{"update", "--yes", "--version", "0.6.0-alpha.12"}, []string{"update", "--version=0.6.0-alpha.12", "--yes"}},
 	{[]string{"uninstall"}, []string{"uninstall"}},
 	{[]string{"access", "browser", "none", "--yes"}, []string{"access", "browser", "--yes", "none"}},
@@ -629,15 +631,16 @@ func TestContinuesInATerminalOlderThanTheGroup(t *testing.T) {
 				s := standInMachine(t)
 				s.member = []string{"docker"}
 				record := sgStandIn(t, status)
-				t.Chdir(t.TempDir())
+				dir := cyfrHere(t)
+				again := inFolder(dir, c.again)
 				err := runCommandLine(t, c.args...)
 				if got := strconv.Itoa(ExitStatus(err)); err != nil && got != status || err == nil && status != "0" {
 					t.Fatalf("err %v, want the status %s", err, status)
 				}
-				if got := sgRan(t, record); !slices.Equal(got, c.again) {
-					t.Errorf("sg ran %q, want %q", got, c.again)
+				if got := sgRan(t, record); !slices.Equal(got, again) {
+					t.Errorf("sg ran %q, want %q", got, again)
 				}
-				nothingWritten(t)
+				nothingWritten(t, "docker-compose.yml")
 			})
 		}
 	}
@@ -653,12 +656,13 @@ func TestSaysLogInAgainForEachCommandWhereThereIsNoSg(t *testing.T) {
 			s := standInMachine(t)
 			s.member, s.refused = []string{"docker"}, socketDenied
 			sgProgram = filepath.Join(t.TempDir(), "sg")
-			t.Chdir(t.TempDir())
-			want := "Docker does not answer this account until you log out and in again. Then run `" + commandSaid(c.again) + "` again"
+			dir := cyfrHere(t)
+			again := inFolder(dir, c.again)
+			want := "Docker does not answer this account until you log out and in again. Then run `" + commandSaid(again) + "` again"
 			if err := runCommandLine(t, c.args...); err == nil || err.Error() != want {
 				t.Fatalf("err %v, want %q", err, want)
 			}
-			nothingWritten(t)
+			nothingWritten(t, "docker-compose.yml")
 		})
 	}
 }
@@ -690,7 +694,8 @@ func TestEveryCommandThatStartsTheStackRefusesADeviceThisMachineLacks(t *testing
 							asked++
 							return reachable(ctx)
 						}
-						t.Chdir(t.TempDir())
+						dir := cyfrHere(t)
+						again := inFolder(dir, c.again)
 						env := "CYFR_BROWSER=none\n" + d.env + "=" + value + "\n"
 						if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
 							t.Fatal(err)
@@ -700,12 +705,12 @@ func TestEveryCommandThatStartsTheStackRefusesADeviceThisMachineLacks(t *testing
 							if !errors.As(err, new(handedOver)) || ExitStatus(err) != 0 {
 								t.Fatalf("err %v, want the second run's status 0", err)
 							}
-							if got := sgRan(t, record); !slices.Equal(got, c.again) {
-								t.Errorf("sg ran %q, want %q", got, c.again)
+							if got := sgRan(t, record); !slices.Equal(got, again) {
+								t.Errorf("sg ran %q, want %q", got, again)
 							}
 							return
 						}
-						want := d.env + " in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update` here, which writes what this machine has, then run `" + commandSaid(c.again) + "` again"
+						want := d.env + " in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update`, which writes what this machine has, then run `" + commandSaid(again) + "` again"
 						if err == nil || err.Error() != want {
 							t.Fatalf("err %v, want %q", err, want)
 						}
@@ -718,7 +723,7 @@ func TestEveryCommandThatStartsTheStackRefusesADeviceThisMachineLacks(t *testing
 						if got := read(t, ".env"); got != env {
 							t.Errorf(".env is %q, want %q", got, env)
 						}
-						nothingWritten(t, ".env")
+						nothingWritten(t, ".env", "docker-compose.yml")
 					})
 				}
 			}
@@ -747,7 +752,8 @@ func TestTheCommandsThatStartNothingOrWriteTheDevicesAreNeverRefusedForOne(t *te
 			s.member = []string{"docker"}
 			machine.devices = func() bool { return false }
 			record := sgStandIn(t, "0")
-			t.Chdir(t.TempDir())
+			dir := cyfrHere(t)
+			again := inFolder(dir, c.again)
 			if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"+deviceLines("/dev/kvm", "/dev/net/tun")), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -755,8 +761,8 @@ func TestTheCommandsThatStartNothingOrWriteTheDevicesAreNeverRefusedForOne(t *te
 			if !errors.As(err, new(handedOver)) || ExitStatus(err) != 0 {
 				t.Fatalf("err %v, want the second run's status 0", err)
 			}
-			if got := sgRan(t, record); !slices.Equal(got, c.again) {
-				t.Errorf("sg ran %q, want %q", got, c.again)
+			if got := sgRan(t, record); !slices.Equal(got, again) {
+				t.Errorf("sg ran %q, want %q", got, again)
 			}
 		})
 	}
@@ -770,18 +776,18 @@ func TestLogInSentenceNamesTheFlagsThatMatter(t *testing.T) {
 		want string
 	}{
 		{[]string{"update", "--version", "0.6.0-alpha.12"}, "`cyfr update --version=0.6.0-alpha.12`"},
-		{[]string{"restore", "--no-start", "backups/2026"}, "`cyfr restore --no-start backups/2026`"},
+		{[]string{"restore", "--no-start", "backups/2026"}, "`cyfr restore --no-start DIR/backups/2026`"},
 		{[]string{"access", "--resume"}, "`cyfr access --resume`"},
-		{[]string{"access", "browser", "tailnet", "--tailscale-auth-key-file", "key"}, "`cyfr access browser --tailscale-auth-key-file=key tailnet`"},
-		{[]string{"restore", "backups/my snap"}, "`cyfr restore 'backups/my snap'`"},
+		{[]string{"access", "browser", "tailnet", "--tailscale-auth-key-file", "key"}, "`cyfr access browser --tailscale-auth-key-file=DIR/key tailnet`"},
+		{[]string{"restore", "backups/my snap"}, "`cyfr restore 'DIR/backups/my snap'`"},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			s := standInMachine(t)
 			s.member, s.refused = []string{"docker"}, socketDenied
 			sgProgram = filepath.Join(t.TempDir(), "sg")
-			t.Chdir(t.TempDir())
-			if err := runCommandLine(t, c.args...); err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("says %v, want it to name %s", err, c.want)
+			want := strings.ReplaceAll(c.want, "DIR", cyfrHere(t))
+			if err := runCommandLine(t, c.args...); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("says %v, want it to name %s", err, want)
 			}
 		})
 	}
@@ -877,7 +883,7 @@ func TestSecondRunIsTheSameCommandInEachLoginShell(t *testing.T) {
 			s := standInMachine(t)
 			s.member = []string{"docker"}
 			record := sgStandIn(t, "0")
-			t.Chdir(t.TempDir())
+			cyfrHere(t)
 			if err := runCommandLine(t, line...); err != nil && ExitStatus(err) != 0 {
 				t.Fatalf("err %v", err)
 			}
@@ -920,8 +926,10 @@ func TestSecondRunIsTheSameCommandInEachLoginShell(t *testing.T) {
 	}
 }
 
-// parsedLine is a command line as cobra reads it: the command, every flag
-// given and its value, and the arguments.
+// parsedLine is a command line as cobra reads it, each relative path made
+// absolute in the working directory as the root's step makes it
+// (absolutePaths): the command, every flag given and its value, and the
+// arguments.
 func parsedLine(t *testing.T, args []string) [3]any {
 	t.Helper()
 	c, rest, err := rootCmd.Find(args)
@@ -930,6 +938,9 @@ func parsedLine(t *testing.T, args []string) [3]any {
 	}
 	c.Flags().VisitAll(func(f *pflag.Flag) { _ = f.Value.Set(f.DefValue); f.Changed = false })
 	if err := c.ParseFlags(rest); err != nil {
+		t.Fatal(err)
+	}
+	if err := absolutePaths(c, c.Flags().Args()); err != nil {
 		t.Fatal(err)
 	}
 	flags := map[string]string{}
@@ -1015,7 +1026,7 @@ func TestADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 		t.Chdir(t.TempDir())
 		start := time.Now()
 		err := runCommandLine(t, "down")
-		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "no compose file") {
+		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.HasPrefix(err.Error(), "No CYFR is set up on this computer") {
 			t.Fatalf("down answered %v after %s", err, took)
 		}
 	})
@@ -1027,7 +1038,7 @@ func TestADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 		saved := groupProbe
 		t.Cleanup(func() { groupProbe = saved })
 		groupProbe = 50 * time.Millisecond
-		t.Chdir(t.TempDir())
+		cyfrHere(t)
 		start := time.Now()
 		if err := runCommandLine(t, "down"); ExitStatus(err) != 0 || time.Since(start) > 5*time.Second {
 			t.Fatalf("down answered %v after %s", err, time.Since(start))
@@ -1050,7 +1061,7 @@ func TestTheStepInterruptedEndsTheCommand(t *testing.T) {
 		<-probe.Done()
 		return false
 	}
-	t.Chdir(t.TempDir())
+	cyfrHere(t)
 	rootCmd.SetArgs([]string{"access", "status"})
 	t.Cleanup(func() { rootCmd.SetArgs(nil) })
 	err := Execute(ctx)
@@ -1115,7 +1126,7 @@ func TestNoSgAndADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 	saved := groupProbe
 	t.Cleanup(func() { groupProbe = saved })
 	groupProbe = 50 * time.Millisecond
-	t.Chdir(t.TempDir())
+	cyfrHere(t)
 	start := time.Now()
 	err := runCommandLine(t, "down")
 	if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "Then run `cyfr down` again") {
@@ -1133,7 +1144,7 @@ func TestTheSentenceNeverPrintsACredential(t *testing.T) {
 		s := standInMachine(t)
 		s.member, s.refused = []string{"docker"}, socketDenied
 		sgProgram = filepath.Join(t.TempDir(), "sg")
-		t.Chdir(t.TempDir())
+		cyfrHere(t)
 		err := runCommandLine(t, line...)
 		if err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "`cyfr down --token="+credentialPlaceholder+"`") {
 			t.Errorf("says %v", err)
@@ -1143,7 +1154,7 @@ func TestTheSentenceNeverPrintsACredential(t *testing.T) {
 		s := standInMachine(t)
 		s.member = []string{"docker"}
 		record := sgStandIn(t, "0")
-		t.Chdir(t.TempDir())
+		cyfrHere(t)
 		if err := runCommandLine(t, line...); ExitStatus(err) != 0 {
 			t.Fatal(err)
 		}
@@ -1161,7 +1172,7 @@ func TestTheSentenceShowsNoFlagOnlyTheAppPasses(t *testing.T) {
 		s := standInMachine(t)
 		s.member, s.refused = []string{"docker"}, socketDenied
 		sgProgram = filepath.Join(t.TempDir(), "sg")
-		t.Chdir(t.TempDir())
+		cyfrHere(t)
 		err := runCommandLine(t, line...)
 		if err == nil || !strings.Contains(err.Error(), "Then run `cyfr update --yes` again") || strings.Contains(err.Error(), "ref-0123") {
 			t.Errorf("says %v", err)
@@ -1171,7 +1182,7 @@ func TestTheSentenceShowsNoFlagOnlyTheAppPasses(t *testing.T) {
 		s := standInMachine(t)
 		s.member = []string{"docker"}
 		record := sgStandIn(t, "0")
-		t.Chdir(t.TempDir())
+		cyfrHere(t)
 		if err := runCommandLine(t, line...); ExitStatus(err) != 0 {
 			t.Fatal(err)
 		}

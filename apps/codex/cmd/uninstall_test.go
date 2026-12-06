@@ -594,15 +594,15 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	return b.String(), removed
 }
 
-// Only a CYFR cyfr init made is uninstalled: a directory with an unrelated
-// compose project is refused with nothing stopped or removed.
+// Only a CYFR cyfr init made is uninstalled: a folder with an unrelated
+// compose project is refused as one that holds no CYFR, with nothing
+// stopped or removed.
 func TestUninstallRefusesWhatIsNotACYFR(t *testing.T) {
 	s := newUninstallScenario(t)
 	s.write(filepath.Join(s.dir, ".env"), "OTHER=1\n")
 	before := listing(t, s.dir)
 	_, err := s.run(true)
-	want := "This directory is not a CYFR that cyfr init made, so nothing was removed: it lacks a compose file, .cyfr/ or a .env that names CYFR_BROWSER. Run 'cyfr uninstall' in CYFR's directory"
-	if err == nil || err.Error() != want {
+	if want := noCYFR(s.dir); err == nil || err.Error() != want.Error() {
 		t.Fatalf("cyfr uninstall answered %v, want %q", err, want)
 	}
 	s.nothingRemoved(before)

@@ -416,8 +416,8 @@ func TestScreenOnRefuses(t *testing.T) {
 		"another system":  {func(s *standIn) { s.supported = false }, "`cyfr screen` runs at a terminal"},
 		"riscv64":         {func(s *standIn) { s.arch = "riscv64" }, "`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
 		"a desktop":       {func(s *standIn) { s.displayManager = true }, "This machine's display manager has the screen."},
-		"no project here": {func(*standIn) { _ = os.Remove("docker-compose.yml") }, "There is no CYFR in this directory."},
-		"no .env":         {func(*standIn) { _ = os.Remove(".env") }, "There is no CYFR in this directory."},
+		"no project here": {func(*standIn) { _ = os.Remove("docker-compose.yml") }, "No CYFR is set up on this computer (its folder "},
+		"no .env":         {func(*standIn) { _ = os.Remove(".env") }, "No CYFR is set up on this computer (its folder "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := screenProject(t)
@@ -457,7 +457,7 @@ func TestScreenOnRefusesAPathTheUnitCouldNotHold(t *testing.T) {
 			askInput = strings.NewReader("yes\n")
 			var out bytes.Buffer
 			err := screenOn(context.Background(), true, &out)
-			if err == nil || !strings.HasPrefix(err.Error(), "`cyfr screen` needs a project path of letters, digits and / . _ - alone") {
+			if err == nil || !strings.HasPrefix(err.Error(), "`cyfr screen` needs CYFR's folder at a path of letters, digits and / . _ - alone") {
 				t.Fatalf("err = %v", err)
 			}
 			if s.applied != nil || fileExists(screenDir) || out.Len() != 0 {
@@ -581,7 +581,7 @@ func TestInitScreenRefusals(t *testing.T) {
 		askInput = strings.NewReader("1\n")
 		var out bytes.Buffer
 		err := runInit(context.Background(), initOptions{}, &out, &out)
-		if err == nil || err.Error() != "The password was not accepted, so the screen was not set up; CYFR is set up in this directory. Run `cyfr screen on` here to set it up" {
+		if err == nil || err.Error() != "The password was not accepted, so the screen was not set up; CYFR is set up in its folder. Run `cyfr screen on` to set it up" {
 			t.Fatalf("err = %v\n%s", err, out.String())
 		}
 		if fileExists(screenDir) || !fileExists(".env") || s.applied != nil || s.authenticated != 1 {
@@ -602,7 +602,7 @@ func TestInitScreenRefusals(t *testing.T) {
 		askInput = strings.NewReader("1\n")
 		var out bytes.Buffer
 		err := runInit(context.Background(), initOptions{}, &out, &out)
-		want := "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so the screen was not set up; CYFR is set up in this directory. Whoever administers this machine can add your account to the sudo group; then run `cyfr screen on` here"
+		want := "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so the screen was not set up; CYFR is set up in its folder. Whoever administers this machine can add your account to the sudo group; then run `cyfr screen on`"
 		if err == nil || err.Error() != want {
 			t.Fatalf("err = %v, want %q\n%s", err, want, out.String())
 		}
