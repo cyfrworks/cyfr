@@ -9,15 +9,15 @@
 # workflow builds it from a tree without apps/enterprise, as the public
 # image's build context is. Six cases, in order:
 #
-#   boots    the deployment file `cyfr init` writes, no browser address — the
+#   boots    the deployment file `cyfr up`'s first run writes, no browser address — the
 #            stack's keys, the empty CORS allowlist, authentication
 #            configured. The release migrates its fresh file itself as it
 #            opens it (nothing else can: the file carries no schema before
 #            the release starts) and answers /api/health/ready, the
 #            readiness check the image's HEALTHCHECK runs. A boot that
 #            raises, exits or never answers fails here, with its whole log.
-#            `cyfr init` printed the setup link with its token, and the boot
-#            says no one is set up and names the setup link, never the token.
+#            The first run wrote the setup token, and the boot says no one
+#            is set up and names the setup link, never the token.
 #            `Cyfr.Release.holders/0`, the offline read `cyfr update`
 #            makes before it snapshots a CYFR, run as the update runs it
 #            (`bin/cyfr eval`, which starts no application), answers the
@@ -43,7 +43,7 @@
 #            Then the domain address `cyfr access browser domain
 #            --domain cyfr.example.com` writes gives out https://cyfr.example.com
 #            (`Sanctum.shared_address/1`), and its loopback listener keeps
-#            the private address the tunnel key `cyfr init` minted names
+#            the private address the tunnel key the first run minted names
 #            (`Sanctum.address/2` of `:loopback`), with nothing written for either
 #            but the test's ports, and its proxy listener answers readiness.
 #
@@ -316,10 +316,9 @@ step "booting the release against a fresh database file, which it migrates as it
 server_start "$CELL"
 echo "GET /api/health/ready -> 200 $(cat "$CELL/ready.json")"
 
-step "the boot names the setup link cyfr init printed, never its token"
+step "the boot names the setup link of the token the first run wrote, never the token"
 token="$(cell_value "$CELL" CYFR_SETUP_TOKEN)"
-[[ "$token" =~ ^[0-9a-f]{64}$ ]] || fail "cyfr init wrote no setup token of 64 lowercase hexadecimal characters"
-grep -q '/setup#'"$token" "$CELL/cli.log" || fail "cyfr init printed no setup link"
+[[ "$token" =~ ^[0-9a-f]{64}$ ]] || fail "the first run wrote no setup token of 64 lowercase hexadecimal characters"
 grep -q '\[Cyfr\] Not set up:.*/setup#…' "$CELL/boot.log" ||
   fail "the boot did not name the setup link"
 ! grep -qF "$token" "$CELL/boot.log" || fail "the boot log records the setup token"
@@ -348,7 +347,7 @@ curl -fsS -m 10 "http://127.0.0.1:$PORT/api/health" >"$CELL/health.json"
 echo "GET /api/health -> 200 $(cat "$CELL/health.json")"
 
 step "the fresh CYFR serves its sign-in page at its private address, which says no one is set up yet"
-private="$(private_of "$CELL")" || fail "the CYFR's .env holds no tunnel key cyfr init minted, or no port"
+private="$(private_of "$CELL")" || fail "the CYFR's .env holds no tunnel key the first run minted, or no port"
 private_host="${private#http://}"
 private_host="${private_host%%:*}"
 # Asked for under the loopback's own name, the page is sent to the
@@ -487,7 +486,7 @@ home="$(cell_cyfr "$ADDRESS" rpc '[instance] = Cyfr.Instances.open_instances(); 
   fail "the CYFR given cyfr.example.com gives out '$home', not https://cyfr.example.com"
 echo "Sanctum.shared_address(instance) -> $home"
 # The private address its tunnel key names, whatever its browser address.
-private="$(private_of "$ADDRESS")" || fail "the CYFR's .env holds no tunnel key cyfr init minted, or no port"
+private="$(private_of "$ADDRESS")" || fail "the CYFR's .env holds no tunnel key the first run minted, or no port"
 loopback="$(cell_cyfr "$ADDRESS" rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("CYFR_PRIVATE=" <> Sanctum.address(instance, :loopback))' | sed -n 's/^CYFR_PRIVATE=//p' | tail -1)"
 [ "$loopback" = "$private" ] ||
   fail "the CYFR's loopback listener is at '$loopback', not its private address $private"
