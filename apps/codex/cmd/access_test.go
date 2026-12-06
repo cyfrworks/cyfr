@@ -1229,3 +1229,18 @@ func TestAccessBrowserNeedsAComposeFile(t *testing.T) {
 		t.Fatalf("with no compose file cyfr access browser answered %v after %d locks and %d switches", err, s.locks, len(s.switches))
 	}
 }
+
+// A completed operation reads as it ended: a failed one failed, and an
+// outcome without words of its own ended so.
+func TestAReceiptReadsAsItsOperationEnded(t *testing.T) {
+	for outcome, want := range map[string]string{
+		"failed":      "Joining the tailnet (request r1) failed.",
+		"ok":          "Joining the tailnet (request r1) is done.",
+		"rolled_back": "Joining the tailnet (request r1) is rolled back.",
+		"unheard":     "Joining the tailnet (request r1) ended unheard.",
+	} {
+		if got := describeReceipt(access.Receipt{RequestID: "r1", Op: "join", State: "completed", Outcome: outcome}); got != want {
+			t.Errorf("a %s join reads %q, want %q", outcome, got, want)
+		}
+	}
+}

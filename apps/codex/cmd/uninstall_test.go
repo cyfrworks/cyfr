@@ -26,7 +26,8 @@ import (
 
 // uninstallDocker stands in for docker inside the test process: it records
 // each call, with the project folder written <dir>, and answers the
-// project's networks and volumes; an image in inUse is another container's,
+// project's networks, its tailnet join's network j1 among them, and its
+// volumes; an image in inUse is another container's,
 // one in absent is not on the machine, and every other call (the engine's
 // recovery and stop) is answered with nothing, a daemon with no container
 // of the project.
@@ -46,6 +47,9 @@ func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result
 	switch strings.Join(c.Args[:min(2, len(c.Args))], " ") {
 	case "network ls":
 		res.Stdout = []byte("n1\nn2\n")
+		if strings.Contains(c.Args[len(c.Args)-1], "com.cyfr.access.project=") {
+			res.Stdout = []byte("j1\n")
+		}
 	case "volume ls":
 		res.Stdout = []byte("cyfr_homes\ncyfr_tailscale\n")
 	case "image rm":
@@ -317,10 +321,11 @@ func (s *uninstallScenario) images() []string {
 }
 
 // ownCalls are the docker calls the uninstall makes after the stop: its
-// networks and images removed, its volumes listed and kept.
+// networks, the tailnet join's among them, and images removed, its volumes
+// listed and kept.
 func (s *uninstallScenario) ownCalls() []string {
 	label := "label=com.docker.compose.project=" + access.ProjectName(s.dir)
-	calls := []string{"network ls -q --filter " + label, "network rm n1 n2"}
+	calls := []string{"network ls -q --filter " + label, "network ls -q --filter label=com.cyfr.access.project=" + access.ProjectName(s.dir), "network rm n1 n2 j1"}
 	for _, image := range s.images() {
 		calls = append(calls, "image rm "+image)
 	}
@@ -334,8 +339,9 @@ func (s *uninstallScenario) ownCalls() []string {
 // from the user folder, at it, at it through a link, with ~/.cyfr a link
 // into the folder's data, with the program inside the folder, and with the
 // program a link in the folder to one outside it. The program or its link
-// stays when the folder holds it or its target, and is named; the settings
-// files always stay, and are named.
+// stays when the folder holds it or its target, and is named. ~/.cyfr
+// outside the folder loses the record of the newest release alone, and is
+// named with its removal; one the folder holds is the folder's.
 func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T) {
 	for _, place := range []string{"away from the user folder", "at the user folder", "at the user folder through a link", "with ~/.cyfr a link into the folder's data", "with the program inside the folder", "with the program a link in the folder to one outside it"} {
 		t.Run(place, func(t *testing.T) {
@@ -386,6 +392,9 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			}
 			t.Setenv("HOME", home)
 			homeBefore := listing(t, s.home)
+			if home == s.home {
+				delete(homeBefore, ".cyfr/version-check.json")
+			}
 			s.runDown()
 			out, err := s.run(true)
 			if err != nil {
@@ -413,21 +422,18 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 					t.Errorf("%s is gone, though the folder holds it or its target", path)
 				}
 			}
-			want := "CYFR is uninstalled. Left as they were:\n  every file in " + s.dir + ", CYFR's data among them\n"
+			want := "CYFR is uninstalled. Left as they were:\n  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    " + folderRemoval(s.dir) + "\n"
 			if place == "with the program inside the folder" {
 				want += "  " + s.self + ", " + s.link + ", which resolve into that folder\n"
 			} else if place == "with the program a link in the folder to one outside it" {
 				want += "  " + stays[0] + ", which resolve into that folder\n"
 			}
-			var settings []string
-			for _, name := range []string{"config.json", "version-check.json"} {
-				path := filepath.Join(home, ".cyfr", name)
-				if !exists(path) {
-					t.Errorf("the settings file %s is gone", path)
-				}
-				settings = append(settings, path)
+			if !exists(filepath.Join(home, ".cyfr", "config.json")) {
+				t.Errorf("the settings file in %s is gone", home)
 			}
-			want += "  this program's settings, " + strings.Join(settings, ", ") + "\n"
+			if home == s.home {
+				want += "  this program's settings, in " + s.home + "/.cyfr, which this command removes:\n    rm -rf -- '" + s.home + "/.cyfr'\n"
+			}
 			want += "  the stack's volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"
 			if !strings.HasSuffix(out, want) {
 				t.Errorf("cyfr uninstall ended\n%s\nwant it to end\n%s", out, want)
@@ -589,7 +595,7 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	}
 	var b strings.Builder
 	p.show(&b)
-	removed = "Removed the stack's containers.\nRemoved the link " + s.link + ".\nRemoved the stack's networks.\nRemoved the stack's images.\nRemoved this program.\n" +
+	removed = "Stopping the CYFR server...\nRemoved the stack's containers.\nRemoved the link " + s.link + ".\nRemoved the stack's networks.\nRemoved the stack's images.\nRemoved this program.\nRemoved this program's record of the newest release.\n" +
 		p.left([]string{"cyfr_homes", "cyfr_tailscale"})
 	return b.String(), removed
 }
@@ -729,18 +735,23 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 }
 
 // The account's device folder, its key and the CYFR it connects to, is
-// outside the project folder: the uninstall leaves it and names it, as it
-// names every other thing it leaves.
+// outside the project folder: the uninstall leaves it and names it, with
+// the settings beside it in ~/.cyfr and the one command that removes them.
 func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
 	s := newUninstallScenario(t)
 	device := filepath.Join(s.home, ".cyfr", "device")
 	s.write(filepath.Join(device, "holder.json"), "{}")
+	plan, _ := s.plan()
 	out, err := s.run(true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "  this account's device key, "+device+"\n") {
-		t.Errorf("the uninstall did not name the device key:\n%s", out)
+	own := filepath.Join(s.home, ".cyfr")
+	if line := "  this program's settings and this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
+		t.Errorf("the plan does not leave %q:\n%s", line, plan)
+	}
+	if line := "  this program's settings and this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
+		t.Errorf("the uninstall did not name the device key with its removal:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(device, "holder.json")); err != nil {
 		t.Errorf("the device key is gone: %v", err)
@@ -837,5 +848,51 @@ func TestUninstallRemovesOrNamesTheInstalledApp(t *testing.T) {
 	}
 	if want := "  the CYFR app, which Windows Installer installed, and the cyfr inside it: remove CYFR in Windows' Settings, Apps, Installed apps\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("the plan does not say %q:\n%s", want, out.String())
+	}
+}
+
+// What CYFR made outside its folder is removed or named with the command
+// that removes it: the plan removes the tailnet join's network with the
+// stack's and the record of the newest release in ~/.cyfr, and ~/.cyfr
+// goes with it where the record was all it held; it names CYFR's folder,
+// whose data is the containers' user's, with its removal as root on Linux
+// and as this account elsewhere.
+func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.T) {
+	s := newUninstallScenario(t)
+	machine.system = func() string { return "linux" }
+	own := filepath.Join(s.home, ".cyfr")
+	for _, name := range []string{"config.json", "other.json"} {
+		if err := os.Remove(filepath.Join(own, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := filepath.Join(own, "version-check.json")
+	plan, _ := s.plan()
+	if line := "  this program's record of the newest release, " + cache + "\n"; !strings.Contains(plan, line) || strings.Index(plan, line) > strings.Index(plan, "It leaves") {
+		t.Errorf("the plan does not remove %q:\n%s", line, plan)
+	}
+	if strings.Contains(plan, own+"\n") {
+		t.Errorf("the plan leaves ~/.cyfr, which held the record alone:\n%s", plan)
+	}
+	out, err := s.run(true)
+	if err != nil {
+		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+	}
+	if exists(own) {
+		t.Errorf("%s stays, though it held the record of the newest release alone", own)
+	}
+	if !slices.Contains(s.docker.calls, "network rm n1 n2 j1") {
+		t.Errorf("the tailnet join's network j1 was not removed:\n%s", strings.Join(s.docker.calls, "\n"))
+	}
+	if line := "  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    sudo rm -rf -- '" + s.dir + "'\n"; !strings.Contains(out, line) {
+		t.Errorf("the uninstall did not name CYFR's folder with its removal:\n%s", out)
+	}
+	machine.system = func() string { return "darwin" }
+	if got, want := folderRemoval(s.dir), "rm -rf -- '"+s.dir+"'"; got != want {
+		t.Errorf("a Mac removes the folder with %q, want %q", got, want)
+	}
+	machine.system = func() string { return "windows" }
+	if got, want := folderRemoval(s.dir), "Remove-Item -LiteralPath '"+s.dir+"' -Recurse -Force"; got != want {
+		t.Errorf("Windows removes the folder with %q, want %q", got, want)
 	}
 }

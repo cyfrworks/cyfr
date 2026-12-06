@@ -209,12 +209,13 @@ var operationNames = map[string]string{
 	"cancel": "Cancelling a tailnet join",
 }
 
-// outcomeWords are how a completed operation ended.
+// outcomeWords are how a completed operation ended, as its sentence
+// says it.
 var outcomeWords = map[string]string{
-	"ok":                "done",
-	outcomeStartedLocal: "started on this machine only",
-	"rolled_back":       "rolled back",
-	"not_applied":       "not applied",
+	"ok":                "is done",
+	outcomeStartedLocal: "is started on this machine only",
+	"rolled_back":       "is rolled back",
+	"not_applied":       "is not applied",
 	"failed":            "failed",
 }
 
@@ -237,9 +238,8 @@ func describeReceipt(r access.Receipt) string {
 	case "completed":
 		how = outcomeWords[r.Outcome]
 		if how == "" {
-			how = r.Outcome
+			how = "ended " + r.Outcome
 		}
-		how = "is " + how
 	default:
 		how = "is " + r.State
 	}
@@ -646,7 +646,7 @@ func changedRows(p access.Preview) []string {
 		lines = append(lines, "Link for the CYFR app: "+p.OldWords.Link+" → "+p.NewWords.Link)
 	}
 	if p.OldWords.CertificateEmail != p.NewWords.CertificateEmail {
-		lines = append(lines, "Certificate email: "+p.OldWords.CertificateEmail+" → "+p.NewWords.CertificateEmail)
+		lines = append(lines, "Certificate email: "+cmp.Or(p.OldWords.CertificateEmail, "none")+" → "+cmp.Or(p.NewWords.CertificateEmail, "none"))
 	}
 	if p.OldWords.Ports != p.NewWords.Ports && next.Browser != access.BrowserDomain {
 		lines = append(lines, "Ports opened on this machine: "+p.OldWords.Ports+" → "+p.NewWords.Ports)

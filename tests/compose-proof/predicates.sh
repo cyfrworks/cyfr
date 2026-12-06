@@ -149,7 +149,7 @@ def described(head):
     if not shaped:
         sys.exit(print(f"the access vectors hold no words for a {head['browser']} head like {head}") or 1)
     said = dict(s.partition(": ")[::2] for s in shaped[0]["sentences"])
-    who, email, ports = said["Who can reach CYFR"], said["Certificate email"], said["Ports opened on this machine"]
+    who, email, ports = said["Who can reach CYFR"], said.get("Certificate email", "none"), said["Ports opened on this machine"]
     if head["browser"] != "none":
         address = head["public_url"]
     elif private:

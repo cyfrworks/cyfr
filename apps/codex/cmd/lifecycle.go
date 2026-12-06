@@ -1005,34 +1005,14 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 		return err
 	}
 
-	// Warm-pull the images docker-compose.yml starts with the head's
-	// profiles (cyfr, and cyfr-locus for locus and locus-guard). A release's
-	// compose names each as <repository>:<version>@<digest>, and `docker
-	// pull` of such a reference pulls by the digest, so the warm pull
-	// fetches exactly the images the verified scaffold names. Falls back to the published cyfr
-	// image on a dev build (no compose). The pulls run outside the lock
-	// and change nothing of the stack, so they are no call of the engine.
-	// Each is one line: docker's quiet pull prints only the reference it
-	// pulled, which the line names already, and its failures.
 	if !o.noPull {
 		begin(initStepImages)
 		images := imagesFromCompose("docker-compose.yml", sel.profiles)
 		if len(images) == 0 {
 			images = []string{cyfrRepository(hosting) + ":latest"}
 		}
-		for _, img := range images {
-			fmt.Fprintf(out, "Pulling %s ...\n", img)
-			pull := exec.CommandContext(ctx, "docker", "pull", "--quiet", img)
-			pull.WaitDelay = dockerWaitDelay
-			pull.Stdout = io.Discard
-			pull.Stderr = errOut
-			err := pull.Run()
-			if ctx.Err() != nil {
-				return errFirstRunInterrupted
-			}
-			if err != nil {
-				fmt.Fprintf(errOut, "Warning: failed to pull %s: %v (continuing anyway)\n", img, err)
-			}
+		if err := warmPull(ctx, images, out, errOut); err != nil {
+			return err
 		}
 	}
 
@@ -1271,6 +1251,39 @@ func layFolder(port int, errOut io.Writer) error {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// warmPull pulls images, the ones docker-compose.yml starts with the
+// head's profiles (cyfr, and cyfr-locus for locus and locus-guard), or the
+// published cyfr image on a dev build (no compose). A release's compose
+// names each as <repository>:<version>@<digest>, and `docker pull` of such
+// a reference pulls by the digest, so the warm pull fetches exactly the
+// images the verified scaffold names. The pulls run outside the lock and
+// change nothing of the stack, so they are no call of the engine. Each is
+// said in one line; at a terminal docker draws its progress on it below
+// that line, and elsewhere its quiet pull prints only the reference, which
+// the line names already, and its failures. A failed pull is warned of,
+// and an interrupt ends the pulls (errFirstRunInterrupted).
+func warmPull(ctx context.Context, images []string, out, errOut io.Writer) error {
+	for _, img := range images {
+		fmt.Fprintf(out, "Pulling %s ...\n", shortDigest(img))
+		args, stdout := []string{"pull", "--quiet", img}, io.Writer(io.Discard)
+		if terminal := terminalOf(out); terminal != nil {
+			args, stdout = []string{"pull", img}, terminal
+		}
+		pull := exec.CommandContext(ctx, "docker", args...)
+		pull.Stdout = stdout
+		pull.WaitDelay = dockerWaitDelay
+		pull.Stderr = errOut
+		err := pull.Run()
+		if ctx.Err() != nil {
+			return errFirstRunInterrupted
+		}
+		if err != nil {
+			fmt.Fprintf(errOut, "Warning: failed to pull %s: %v (continuing anyway)\n", img, err)
+		}
+	}
+	return nil
 }
 
 // imagesFromCompose returns every `image:` value referenced by the services
@@ -1832,12 +1845,14 @@ func runDown(ctx context.Context, out io.Writer) error {
 
 // stopStack is cyfr down's stop, for command: the stack's lock, its
 // recovery, then every service stopped, removed and checked stopped, Serve
-// closed first. It answers the engine and the lock's release, still held.
+// closed first, said before it begins, since a service may take its whole
+// grace to stop. It answers the engine and the lock's release, still held.
 func stopStack(ctx context.Context, command string, out io.Writer) (stackEngine, func(), error) {
 	e, unlock, _, err := openLocked(ctx, command, out)
 	if err != nil {
 		return nil, nil, err
 	}
+	fmt.Fprintln(out, "Stopping the CYFR server...")
 	if err := answerFailure(e.Stop(context.WithoutCancel(ctx), command, true)); err != nil {
 		unlock()
 		return nil, nil, err

@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,14 +37,14 @@ var uninstallCmd = &cobra.Command{
 	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
 
 cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
-- the stack's networks and the images its compose file names (one another container still uses stays, and is said);
+- the stack's networks, the tailnet join's among them, and the images its compose file names (one another container still uses stays, and is said);
 - this machine's screen service, when 'cyfr screen on' installed it, giving the screen back to its login prompt, the CYFR app (the package cyfr-desktop), wherever the system's package records hold it and this program is not the app's own, and the link to this program in /usr/local/bin, each as root through sudo;
-- this program, by the path it runs from. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
+- this program, by the path it runs from, and its record of the newest release in ~/.cyfr. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
 The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
 
 CYFR never asks for, reads or keeps a password. When the screen service, the app or the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with those commands as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
 
-It leaves every file in CYFR's folder as cyfr down leaves it (the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/), the stack's volumes, this program's settings files in ~/.cyfr, this machine's device key and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, and the commands that remove the volumes and the profile.
+It leaves every file in CYFR's folder as cyfr down leaves it (the compose file, the Caddyfile, .env, .gitignore, the guides, .cyfr/, data/, backups/), the stack's volumes, ~/.cyfr with this program's settings and this account's device key, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
 
 Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
@@ -95,11 +97,17 @@ type uninstallPlan struct {
 	self     string
 	link     bool
 	inFolder []string
-	// settings are this program's settings files, which stay.
-	settings []string
-	// device is this account's device folder, its key and the CYFR it
-	// connects to, which stays; "" when there is none.
-	device string
+	// cache is this program's record of the newest release, which goes;
+	// "" when there is none or the folder holds it.
+	cache string
+	// own is this program's folder for this account, ~/.cyfr, where it
+	// holds anything besides the cache: it stays, and is named with its
+	// removal. owns says what of this program's it holds, its settings and
+	// this account's device key, the key and the CYFR it connects to. ""
+	// when there is none or the folder holds it, as one that resolves into
+	// the folder is the folder's.
+	own  string
+	owns []string
 	// appArmor is the AppArmor profile this CYFR runs under, as .env names
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
 	// the machine may share it, so it stays. "" when there is none.
@@ -173,12 +181,8 @@ func readUninstallPlan() (*uninstallPlan, error) {
 			}
 		}
 	}
-	for _, path := range []func() (string, error){config.DefaultConfigPath, versionCheckPath} {
-		if path, err := path(); err == nil {
-			if _, err := os.Lstat(path); err == nil {
-				p.settings = append(p.settings, path)
-			}
-		}
+	if own, err := config.DefaultConfigDir(); err == nil && !resolvesInto(realDir, own) {
+		p.readOwn(own)
 	}
 	name := apparmor.ProfileName
 	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && values[appArmorEnv] != "" {
@@ -187,13 +191,62 @@ func readUninstallPlan() (*uninstallPlan, error) {
 	if loaded, _ := machine.appArmorLoaded(name); loaded && machine.system() == "linux" {
 		p.appArmor = name
 	}
-	if device, err := shell.DeviceFolder(); err == nil {
-		if _, err := os.Lstat(device); err == nil {
-			p.device = device
-		}
-	}
 	return p, nil
 }
+
+// readOwn reads this program's folder for this account, own, which the
+// project folder does not hold: the cache in it goes, and the folder, where
+// it holds anything else, stays and is named.
+func (p *uninstallPlan) readOwn(own string) {
+	cache, err := versionCheckPath()
+	if err != nil {
+		return
+	}
+	if _, err := os.Lstat(cache); err == nil {
+		p.cache = cache
+	}
+	entries, _ := os.ReadDir(own)
+	if !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return filepath.Join(own, e.Name()) != cache }) {
+		return
+	}
+	p.own = own
+	if settings, err := config.DefaultConfigPath(); err == nil {
+		if _, err := os.Lstat(settings); err == nil {
+			p.owns = append(p.owns, "this program's settings")
+		}
+	}
+	if device, err := shell.DeviceFolder(); err == nil {
+		if _, err := os.Lstat(device); err == nil {
+			p.owns = append(p.owns, "this account's device key")
+		}
+	}
+}
+
+// ownWords say what this program's folder for this account holds.
+func (p *uninstallPlan) ownWords() string {
+	if len(p.owns) == 0 {
+		return "this program's files, in " + p.own
+	}
+	return strings.Join(p.owns, " and ") + ", in " + p.own
+}
+
+// removal is the command, in this system's own shell, that removes path
+// and everything under it, as root through sudo where root says.
+func removal(path string, root bool) string {
+	if machine.system() == "windows" {
+		return "Remove-Item -LiteralPath " + shellQuote([]string{path}) + " -Recurse -Force"
+	}
+	command := "rm -rf -- " + shellQuote([]string{path})
+	if root {
+		command = "sudo " + command
+	}
+	return command
+}
+
+// folderRemoval is the command that removes CYFR's folder dir: on Linux
+// as root, since its data is the containers' user's, which this account
+// cannot remove.
+func folderRemoval(dir string) string { return removal(dir, machine.system() == "linux") }
 
 // resolvesInto reports whether realDir, itself resolved, holds path (its
 // parent resolved, then its name) or what path resolves to through every
@@ -240,17 +293,17 @@ func (p *uninstallPlan) show(out io.Writer) {
 	} else if p.bundle != "" && p.link {
 		fmt.Fprintln(out, "  the CYFR app's link "+usrLocalLink)
 	}
+	if p.cache != "" {
+		fmt.Fprintln(out, "  this program's record of the newest release, "+p.cache)
+	}
 	fmt.Fprintln(out, "It leaves, as they are:")
 	fmt.Fprintf(out, "  every file in %s, CYFR's data among them, as cyfr down leaves it\n", p.dir)
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(out, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
 	}
 	fmt.Fprintln(out, "  the stack's volumes")
-	if len(p.settings) > 0 {
-		fmt.Fprintf(out, "  this program's settings, %s\n", strings.Join(p.settings, ", "))
-	}
-	if p.device != "" {
-		fmt.Fprintf(out, "  this account's device key, %s\n", p.device)
+	if p.own != "" {
+		fmt.Fprintln(out, "  "+p.ownWords())
 	}
 	if p.appArmor != "" {
 		fmt.Fprintf(out, "  this machine's AppArmor profile %s, which every CYFR on it may share\n", p.appArmor)
@@ -343,21 +396,20 @@ const appRemoval = "apt-get remove -y " + appPackage
 // linkRemoval is the root command that removes the link onto PATH.
 func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLocalLink}) }
 
-// left names what the uninstall left, each by its path, and the commands
-// it gives, the volumes' removal and the AppArmor profile's: it never
-// prints a command that removes a file or a folder of the person's.
+// left names what the uninstall left, each by its path, with the one
+// command that removes it where no package tool or installer does: CYFR's
+// folder, the stack's volumes, this program's folder for this account and
+// the AppArmor profile, each of which holds the person's data or may serve
+// another CYFR, so this command removes none of them itself.
 func (p *uninstallPlan) left(volumes []string) string {
 	var b strings.Builder
 	b.WriteString("CYFR is uninstalled. Left as they were:\n")
-	fmt.Fprintf(&b, "  every file in %s, CYFR's data among them\n", p.dir)
+	fmt.Fprintf(&b, "  every file in %s, CYFR's data among them, which this command removes:\n    %s\n", p.dir, folderRemoval(p.dir))
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(&b, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
 	}
-	if len(p.settings) > 0 {
-		fmt.Fprintf(&b, "  this program's settings, %s\n", strings.Join(p.settings, ", "))
-	}
-	if p.device != "" {
-		fmt.Fprintf(&b, "  this account's device key, %s\n", p.device)
+	if p.own != "" {
+		fmt.Fprintf(&b, "  %s, which this command removes:\n    %s\n", p.ownWords(), removal(p.own, false))
 	}
 	if p.msi {
 		b.WriteString("  the CYFR app and the cyfr inside it, which Windows Installer removes: CYFR in Windows' Settings, Apps, Installed apps\n")
@@ -467,6 +519,13 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		return strings.Fields(string(res.Stdout)), err
 	}
 	networks, err := listed("network")
+	if err == nil {
+		// The tailnet join's network is no compose network: it carries the
+		// join's label alone.
+		var joins access.Result
+		joins, err = docker("network", "ls", "-q", "--filter", access.JoinFilter(p.project))
+		networks = append(networks, strings.Fields(string(joins.Stdout))...)
+	}
 	if err == nil && len(networks) > 0 {
 		_, err = docker(append([]string{"network", "rm"}, networks...)...)
 	}
@@ -495,6 +554,17 @@ func (r *uninstallRun) run(ctx context.Context) error {
 			return r.failed("removing this program "+p.self, err)
 		}
 		r.done("this program")
+	}
+	if p.cache != "" {
+		if err := os.Remove(p.cache); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return r.failed("removing "+p.cache, err)
+		}
+		// This program's folder for this account goes with it where the
+		// cache was all it held.
+		if p.own == "" {
+			os.Remove(filepath.Dir(p.cache))
+		}
+		r.done("this program's record of the newest release")
 	}
 	return nil
 }

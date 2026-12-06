@@ -338,12 +338,12 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 }
 
 // `cyfr down` stops every service of the project through the engine, under
-// the lock; a stop it cannot verify is access_uncertain's sentence and a
+// the lock, saying so before the stop's wait; a stop it cannot verify is access_uncertain's sentence and a
 // failure, never "stopped".
 func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	var out bytes.Buffer
-	if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
+	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nCYFR server stopped.\n" {
 		t.Fatalf("cyfr down answered %v:\n%s", err, out.String())
 	}
 	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE stop down all=true"}) {
@@ -473,7 +473,7 @@ func TestEveryDockerCallRunsThroughTheEngine(t *testing.T) {
 		// The warm pull of a new project's images, in the sequence both
 		// of init's faces run: outside the lock, and a pull changes
 		// nothing of the stack.
-		"initProject": "init's warm pull",
+		"warmPull": "init's warm pull",
 		// Whether this account reaches Docker and where that Docker runs
 		// containers, before any project exists; it changes nothing.
 		"askDocker": "the look at the machine before a project",

@@ -23,6 +23,11 @@ const (
 	labelJoinDeadline = "com.cyfr.access.join-deadline"
 )
 
+// JoinFilter is the docker filter that lists what project's tailnet joins
+// made: their containers and the network they run on, which compose does
+// not make and cyfr down leaves for the next join.
+func JoinFilter(project string) string { return "label=" + labelJoinProject + "=" + project }
+
 // probeDeadline bounds one read of docker's state: a ps, an inspect or a
 // status.
 const probeDeadline = 30 * time.Second
@@ -76,7 +81,7 @@ func (e *Engine) observe(ctx context.Context) ([]Container, error) {
 // observeJoins reads the project's join containers by the engine's
 // label.
 func (e *Engine) observeJoins(ctx context.Context) ([]joinContainer, error) {
-	res, err := e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", "label=" + labelJoinProject + "=" + e.project, "--format", psJoinFormat}, Deadline: probeDeadline})
+	res, err := e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", JoinFilter(e.project), "--format", psJoinFormat}, Deadline: probeDeadline})
 	if err != nil {
 		return nil, errors.New(e.callFailed("docker ps", err, res.Stderr))
 	}

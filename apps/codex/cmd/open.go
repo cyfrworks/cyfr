@@ -65,8 +65,16 @@ func openOnDisplay(address string, noOpen bool, out io.Writer) bool {
 // terminal that reads the sequence (hyperlinkFor); the address as it is
 // otherwise.
 func hyperlink(out io.Writer, address string) string {
-	f, ok := out.(*os.File)
-	return hyperlinkFor(address, ok && term.IsTerminal(int(f.Fd())), runtime.GOOS, os.Getenv)
+	return hyperlinkFor(address, terminalOf(out) != nil, runtime.GOOS, os.Getenv)
+}
+
+// terminalOf is out where it is a terminal, which a child handed it draws
+// on as a terminal (a pull's progress), and nil otherwise.
+func terminalOf(out io.Writer) io.Writer {
+	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		return f
+	}
+	return nil
 }
 
 // hyperlinkFor is hyperlink on a terminal or not, on the system goos with

@@ -407,8 +407,20 @@ offer_cosign() {
     printf 'cosign verifies this release, and this machine lacks it. These commands install it:\n  sudo apt-get update\n  sudo apt-get install -y cosign\nInstall cosign? [y/N] ' >/dev/tty
     read -r answer </dev/tty || return 0
     case "$answer" in
-        y | Y | yes | YES) sudo apt-get update </dev/tty && sudo apt-get install -y cosign </dev/tty ;;
+        y | Y | yes | YES) say_password && sudo apt-get update </dev/tty && sudo apt-get install -y cosign </dev/tty ;;
     esac
+}
+
+# Before sudo asks for a password, says whose, in cyfr's own words
+# (apps/codex/cmd/prerequisites.go, unlockSudo); nothing where sudo asks
+# none.
+say_password() {
+    sudo -n true 2>/dev/null && return 0
+    if ubuntu_2604; then
+        printf 'Ubuntu will now ask for your password: the one you log in to this machine with.\n'
+    else
+        printf 'This machine will now ask for your password: the one you log in to it with.\n'
+    fi
 }
 
 ubuntu_2604() {
@@ -455,7 +467,10 @@ verify_signature() {
         exit 1
     fi
 
-    if cosign verify-blob \
+    # cosign keeps its trust root's cache under TUF_ROOT, by default
+    # ~/.sigstore, which would outlive the install: it lives in the
+    # install's temporary folder.
+    if TUF_ROOT="$dir/sigstore" cosign verify-blob \
         --bundle "$dir/checksums.txt.sigstore.json" \
         --certificate-identity "https://github.com/${GITHUB_REPO}/.github/workflows/release.yml@refs/tags/${version}" \
         --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
@@ -554,6 +569,7 @@ install_binary() {
         chmod +x "$dest"
     elif command -v sudo >/dev/null 2>&1; then
         printf "Elevated permissions required to install to %s\n" "$dest_dir"
+        say_password
         sudo cp "$src" "$dest"
         sudo chmod +x "$dest"
     else
@@ -598,6 +614,7 @@ link_onto_path() {
     linking="$1/cyfr"
     trap 'printf "\n\nInterrupted. cyfr is installed as %s, and is not on your PATH.\n" "$linking"; exit 130' INT
     linked=0
+    say_password
     sudo ln -sf "$1/cyfr" /usr/local/bin/cyfr </dev/tty || linked=1
     trap - INT
     [ "$linked" = 0 ] || return 1
