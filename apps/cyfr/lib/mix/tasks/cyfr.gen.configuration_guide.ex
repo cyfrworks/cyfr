@@ -182,8 +182,8 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
         bin/cyfr rpc '{:ok, i} = Cyfr.Instances.fetch("<id>"); IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(i), "session_ttl_hours", "24"))'
         bin/cyfr rpc '{:ok, i} = Cyfr.Instances.fetch("<id>"); IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(i), "session_ttl_hours"))'
 
-    A CYFR nobody has used for 15 minutes is closed: `fetch` then answers
-    `:error`, which the second line does not match, and `open` opens it again.
+    Once the CYFR has closed, `fetch` answers `:error`, which these lines do
+    not match: open it first.
 
     A stored value that keeps an administrator out, or keeps the server
     from serving, is overruled by the environment: set the setting's
