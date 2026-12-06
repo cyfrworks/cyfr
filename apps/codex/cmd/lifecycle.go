@@ -575,8 +575,8 @@ const (
 // the run continued in a process of its own. The requirements come before
 // anything is written, so a run declined, refused or interrupted there
 // leaves the folder as it was, and makes none where there was none. Then
-// the start: an ordinary CYFR is first asked, at a terminal, how it is
-// reached (reachAndStart); a hosting machine ends on the command that
+// the start: an ordinary CYFR's, reached from this computer with the link
+// on, ends on its ways in (runUp); a hosting machine's on the command that
 // makes a CYFR (startHosting). An interrupt after the first write ends the
 // run there (firstRunInterrupted). A folder with no compose file, which
 // a development build downloads none of, is set up and not started.
@@ -1233,37 +1233,22 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 	return false
 }
 
-// ask prompts on out and reads a line from r, answering def for an empty
-// line and "" for the end of the input (askLine), or ctx's error once ctx
-// ends before a line arrives.
+// ask prompts on out and reads a line from r: def answers an empty line,
+// and the end of the input with nothing on its line is no answer, "";
+// ctx's error once ctx ends before a line arrives. Main's handler catches
+// Ctrl-C, so a read of the terminal never ends on it, nor can it be
+// cancelled: the read runs in a goroutine of its own, which the process's
+// exit ends, and the question ends with ctx.
 func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, error) {
-	answer, _, err := askLine(ctx, r, out, question, def)
-	return answer, err
-}
-
-// askLine is ask, and whether the input may hold another line: false at
-// its end, where asking again reads nothing. The default answers an empty
-// line; the end of the input with nothing on its line is no answer, "".
-// Main's handler catches Ctrl-C, so a read of the terminal never ends on
-// it, nor can it be cancelled: the read runs in a goroutine of its own,
-// which the process's exit ends, and the question ends with ctx.
-func askLine(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, bool, error) {
 	askQuestion(out, question, def)
-	type line struct {
-		answer string
-		more   bool
-	}
-	answered := make(chan line, 1)
-	go func() {
-		answer, more := readAnswer(r, def)
-		answered <- line{answer, more}
-	}()
+	answered := make(chan string, 1)
+	go func() { answered <- readAnswer(r, def) }()
 	select {
-	case l := <-answered:
-		return l.answer, l.more, nil
+	case answer := <-answered:
+		return answer, nil
 	case <-ctx.Done():
 		fmt.Fprintln(out)
-		return "", false, ctx.Err()
+		return "", ctx.Err()
 	}
 }
 
@@ -1275,17 +1260,16 @@ func askQuestion(out io.Writer, question, def string) {
 	}
 }
 
-// readAnswer reads askLine's answer from r.
-func readAnswer(r *bufio.Reader, def string) (string, bool) {
+// readAnswer reads ask's answer from r.
+func readAnswer(r *bufio.Reader, def string) string {
 	line, err := r.ReadString('\n')
-	line = strings.TrimSpace(line)
-	switch {
+	switch line = strings.TrimSpace(line); {
 	case line == "" && err != nil:
-		return "", false
+		return ""
 	case line == "":
-		return def, true
+		return def
 	}
-	return line, err == nil
+	return line
 }
 
 var upCmd = &cobra.Command{
@@ -1309,9 +1293,9 @@ The first run asks nothing of how CYFR is reached: CYFR is reached from this com
 
 The first run then starts CYFR as below, ending on its ways in.
 
-With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (to keep the CYFR's data, cyfr backup first, its snapshot moved out of the folder, which is removed), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
+With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (to keep the CYFR's data, cyfr backup first, its snapshot moved out of the folder, which is removed), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
 
-WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack; an ordinary CYFR that has never started is first asked, at a terminal, how it is reached, as the first run asks.
+WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack.
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 

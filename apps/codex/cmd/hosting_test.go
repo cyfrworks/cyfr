@@ -29,9 +29,8 @@ const hostingEnv = "CYFR_ENTERPRISE=on\nCYFR_BROWSER=proxy\nCYFR_HOST=localhost\
 // behind one trusted hop at the default publication, the link off (no
 // CYFR_LINK line, which both sides read as off), the
 // machine's keys and no line of one CYFR's (keyring, id, setup token,
-// tunnel key), which the release boots; it asks nothing, about the screen
-// or how CYFR is reached, starts the machine and ends on the create command
-// with no setup link, and run again, as ensureEnvFileKeys, adds none of one
+// tunnel key), which the release boots; it asks nothing, starts the
+// machine and ends on the create command with no setup link, and run again, as ensureEnvFileKeys, adds none of one
 // CYFR's keys.
 func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
 	newFirstRunScenario(t)

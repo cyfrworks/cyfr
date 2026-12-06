@@ -40,8 +40,7 @@ func appArmorRemoval(name string) string {
 
 // appArmorCommands are the root commands that install and load the profile
 // named name, which they read on their input: the bytes built into this
-// cyfr, never a file a project's writer could change between the question
-// and the write.
+// cyfr, never a file a project's writer could change before root reads it.
 func appArmorCommands(name string) []string {
 	return []string{"cat > " + apparmor.Target(name), "apparmor_parser -r -W " + apparmor.Target(name)}
 }

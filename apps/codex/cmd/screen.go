@@ -163,16 +163,34 @@ func screenMachine() error {
 	return nil
 }
 
-// screenOffered is a machine whose screen could show CYFR and does not:
-// one `cyfr screen on` runs on (screenPossible), whose screen no display
-// manager has, and whose cyfr-screen service is neither enabled nor
-// running. cyfr up's ending names `cyfr screen on` there.
+// screenOffered is a screen `cyfr screen on` would ask to show CYFR on
+// (screenAllowed) and that does not: its cyfr-screen service neither
+// enabled nor running. cyfr up's ending names `cyfr screen on` there.
 func screenOffered() bool {
-	if !screenPossible() || machine.displayManager() {
+	if _, _, err := screenAllowed(); err != nil {
 		return false
 	}
 	enabled, active, _ := machine.screenService()
 	return !enabled && !active
+}
+
+// screenAllowed is what `cyfr screen on` refuses before it asks: a machine
+// whose screen cannot show CYFR (screenMachine), a folder path the
+// service's unit cannot hold (screenSite) and an account outside the sudo
+// and admin groups (screenAdministrator). Otherwise it is the project
+// directory and the account the screen's files name.
+func screenAllowed() (string, string, error) {
+	if err := screenMachine(); err != nil {
+		return "", "", err
+	}
+	dir, account, err := screenSite()
+	if err != nil {
+		return "", "", err
+	}
+	if err := screenAdministrator("cyfr screen on"); err != nil {
+		return "", "", err
+	}
+	return dir, account, nil
 }
 
 // screenOn writes what shows CYFR into the project, then installs it through
@@ -181,14 +199,8 @@ func screenOffered() bool {
 // It runs in CYFR's folder: cyfr screen on's entry refused one that holds
 // no CYFR (enterFolder).
 func screenOn(ctx context.Context, out io.Writer) error {
-	if err := screenMachine(); err != nil {
-		return err
-	}
-	dir, account, err := screenSite()
+	dir, account, err := screenAllowed()
 	if err != nil {
-		return err
-	}
-	if err := screenAdministrator("cyfr screen on"); err != nil {
 		return err
 	}
 	sum, err := screenAppSum(ctx)
@@ -242,14 +254,7 @@ func screenAdministrator(again string) error {
 	if err != nil || administers {
 		return err
 	}
-	return outsideTheGroups{account, again}
-}
-
-// outsideTheGroups is screenAdministrator's refusal: nothing has run.
-type outsideTheGroups struct{ account, again string }
-
-func (o outsideTheGroups) Error() string {
-	return fmt.Sprintf("Your account, %s, is not in the sudo or admin group, so CYFR does not run commands as root for it. Nothing was changed. Whoever administers this machine can add your account to the sudo group; then run `%s` again", o.account, o.again)
+	return fmt.Errorf("Your account, %s, is not in the sudo or admin group, so CYFR does not run commands as root for it. Nothing was changed. Whoever administers this machine can add your account to the sudo group; then run `%s` again", account, again)
 }
 
 // screenSite is the project directory and the account the screen's files

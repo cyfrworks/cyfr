@@ -560,19 +560,21 @@ func openJoinLink(noOpen bool, out io.Writer) func(url string) {
 }
 
 // askJoin asks on the terminal whether to make the join a change needs,
-// naming what it does: with --new-node, the tailnet identity it removes
-// first. The question ends with ctx, before anything joined.
+// naming what it does (with --new-node, the tailnet identity it removes
+// first) and that the name it joins as becomes public (tailnetNamePublic).
+// The question ends with ctx, before anything joined.
 func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptions) func(current string) error {
 	return func(current string) error {
-		what := fmt.Sprintf("This joins this machine to your tailnet as `%s`; certificate names are public", joinName(o))
+		what := fmt.Sprintf("This joins this machine to your tailnet as `%s`", joinName(o))
 		if o.newNode {
 			removed := "if it has one"
 			if current != "" {
 				removed = fmt.Sprintf("`%s`, which the Tailscale admin console still lists until you remove it there", current)
 			}
-			what = fmt.Sprintf("This joins this machine to your tailnet as `%s`, after removing its current tailnet identity, %s; certificate names are public", joinName(o), removed)
+			what = fmt.Sprintf("This joins this machine to your tailnet as `%s`, after removing its current tailnet identity, %s", joinName(o), removed)
 		}
 		fmt.Fprintln(out, what+".")
+		fmt.Fprintln(out, tailnetNamePublic)
 		a, err := ask(ctx, in, out, "Join it? (yes/no)", "no")
 		if err != nil {
 			return interruption{errQuestionInterrupted}
@@ -584,6 +586,11 @@ func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptio
 		return nil
 	}
 }
+
+// tailnetNamePublic is what a join makes public: the HTTPS certificate
+// Tailscale issues for the name is published in Certificate Transparency
+// logs.
+const tailnetNamePublic = "This computer's name on Tailscale becomes public: its HTTPS certificate is listed in logs anyone can search."
 
 // errDeclined is a question answered no: what stands is said already, and
 // the command ends there, as no failure (exit 0).
@@ -797,17 +804,10 @@ var accessStatusCmd = &cobra.Command{
 
 // runAccess is `cyfr access browser <kind>`: the preview, the
 // confirmation, then the switch under the lock, for tailnet with the join
-// first, ending on CYFR's addresses (browserClose).
+// first, ending on CYFR's addresses (browserClose); on a CYFR that never
+// started, the switch writes .env and starts nothing.
 // The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
-	return changeBrowser(ctx, browser, o, yes, browserClose(ctx, out, true), out)
-}
-
-// changeBrowser is the change of CYFR's browser address cyfr access
-// browser makes, and the first run with the answer to its question (yes:
-// the answer is the confirmation), finish ending it: on a CYFR that never
-// started, the switch writes .env and starts nothing.
-func changeBrowser(ctx context.Context, browser string, o accessOptions, yes bool, finish func(stackEngine, accessChange, bool), out io.Writer) error {
 	// As setup's run and the app's change: this computer's own Docker,
 	// before anything is joined, recovered or written.
 	if err := dockerAnswersHere(ctx); err != nil {
@@ -874,7 +874,7 @@ func changeBrowser(ctx context.Context, browser string, o accessOptions, yes boo
 			return accessChange{}, errDeclined
 		}
 		return pulled()
-	}, finish)
+	}, browserClose(ctx, out, true))
 	if errors.Is(err, errDeclined) {
 		return nil
 	}

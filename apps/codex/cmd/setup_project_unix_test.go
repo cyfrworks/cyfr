@@ -561,10 +561,10 @@ func TestSetupsWorkStartsAgainAfterAFailedStart(t *testing.T) {
 	}
 }
 
-// A .env that a first run at a terminal left before its reach question
-// was answered is this computer only in the app's Set up and start, which
-// asks nothing: it says so in .env and starts.
-func TestSetupsWorkStartsAFirstRunLeftBeforeItsReachAnswer(t *testing.T) {
+// A .env that says nothing of how CYFR is reached (no CYFR_BROWSER), a
+// first run not finished, is this computer only in the app's Set up and
+// start, which asks nothing: it says so in .env and starts.
+func TestSetupsWorkStartsAFirstRunNotFinished(t *testing.T) {
 	p := newWorkProject(t)
 	if _, err := p.run(t.Context(), p.project); err != nil {
 		t.Fatal(err)

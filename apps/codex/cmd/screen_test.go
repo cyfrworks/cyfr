@@ -636,8 +636,9 @@ const screenOnLine = "To show CYFR on this machine's own screen, run cyfr screen
 // that can show CYFR, at a terminal, whose screen no display manager has
 // and does not show CYFR, its ending names cyfr screen on after the ways
 // CYFR is opened, last, as a later cyfr up's does; it runs nothing as root. A
-// desktop, a screen that shows CYFR or is set to at the next boot, and a
-// run without a terminal get no such line.
+// desktop, a screen that shows CYFR or is set to at the next boot, a run
+// without a terminal, and an account cyfr screen on refuses, outside the
+// sudo and admin groups, get no such line.
 func TestTheFirstRunNamesScreenOnAndAsksNothingOfTheScreen(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -653,12 +654,13 @@ func TestTheFirstRunNamesScreenOnAndAsksNothingOfTheScreen(t *testing.T) {
 			machine.screenService = func() (bool, bool, error) { return true, true, nil }
 		}, false},
 		{"no terminal", func(*standIn) { askTerminal = func() bool { return false } }, false},
+		{"an account outside the sudo and admin groups", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, _ := initProjectOnScreen(t)
 			stubLauncher(t, true, nil)
 			c.set(s)
-			askInput = strings.NewReader("2\n")
+			askInput = noInput{t}
 			var out bytes.Buffer
 			if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
 				t.Fatalf("the first run: %v\n%s", err, out.String())

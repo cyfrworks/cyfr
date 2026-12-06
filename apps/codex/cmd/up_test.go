@@ -474,7 +474,7 @@ func TestEveryDockerCallRunsThroughTheEngine(t *testing.T) {
 		// change of how CYFR is reached needs and this machine lacks, said
 		// as it goes, at a terminal with docker's own progress: a pull
 		// changes nothing of the stack. initProject, upWith and
-		// changeBrowser call it.
+		// runAccess call it.
 		"warmPull": "the pull of the images a run needs, through warmPull",
 		// Whether this account reaches Docker and where that Docker runs
 		// containers, before any project exists; it changes nothing.
