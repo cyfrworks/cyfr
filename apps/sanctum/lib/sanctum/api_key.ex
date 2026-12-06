@@ -845,13 +845,9 @@ defmodule Sanctum.ApiKey do
   # The key's confirmation shows every tool it may run, so a key names no
   # more tools, nor longer names, than the confirmation's list holds.
   defp shown(names) do
-    if length(names) <= Prima.Confirmation.Preview.max_list() and
-         Enum.all?(
-           names,
-           &Prima.Identity.Encoding.text?(&1, Prima.Confirmation.Preview.max_text())
-         ),
-       do: {:ok, names},
-       else: {:error, :unshowable_tools}
+    if Prima.Confirmation.Preview.list?(names),
+      do: {:ok, names},
+      else: {:error, :unshowable_tools}
   end
 
   # A listed tool is one of two kinds, told apart by what precedes its
@@ -886,7 +882,7 @@ defmodule Sanctum.ApiKey do
   end
 
   defp outside_tool(name) do
-    if String.valid?(name) and name =~ ~r/\A[^\s:[:cntrl:]]+:[^\s[:cntrl:]]+\z/u,
+    if String.valid?(name) and name =~ ~r/\A[^\s:[:cntrl:]]+:[^\s[:cntrl:]]+\z/,
       do: {:ok, name},
       else: :error
   end

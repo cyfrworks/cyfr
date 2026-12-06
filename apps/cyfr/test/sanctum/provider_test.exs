@@ -471,15 +471,18 @@ defmodule Sanctum.ProviderTest do
                  key_tool(ctx, %{"action" => "create", "name" => "narrow", "tools" => [tool]})
       end
 
-      assert {:ok, %{scope: ["admin"], tools: ["r:local.ship", "r:local.flow"]}} =
+      # A no-break space is text the confirmation shows, so a tool may hold one.
+      kept = ["r:local.ship", "r:local.flow", "srv:to\u00A0ol"]
+
+      assert {:ok, %{scope: ["admin"], tools: ^kept}} =
                key_tool(ctx, %{
                  "action" => "create",
                  "name" => "narrow",
                  "scope" => ["admin"],
-                 "tools" => ["r:local.ship", "r:local.flow", "r:local.ship"]
+                 "tools" => ["r:local.ship", "r:local.flow", "r:local.ship", "srv:to\u00A0ol"]
                })
 
-      assert {:ok, %{scope: ["admin"], tools: ["r:local.ship", "r:local.flow"]}} =
+      assert {:ok, %{scope: ["admin"], tools: ^kept}} =
                key_tool(ctx, %{"action" => "get", "name" => "narrow"})
     end
 

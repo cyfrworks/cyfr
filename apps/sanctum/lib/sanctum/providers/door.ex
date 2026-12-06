@@ -35,7 +35,8 @@ defmodule Sanctum.Providers.Door do
   since it names nobody; `list` shows the door; `requests` what is
   waiting on the operator — an identifier someone invited into a thread, or one whose
   sign-in the door refused; `resolve` approves or drops one. `list` also
-  answers the people carrying the administrator's mark, as `admins`.
+  answers the people carrying the administrator's mark, as `admins`, each
+  `shown` as the confirmation of a change to them shows them.
 
   `mark_admin` makes another person of this CYFR a platform administrator
   and writes their identifier's allow; `clear_admin` takes the mark away,
@@ -173,12 +174,14 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{instance: instance}, %{"action" => "list"}) do
     entries = Store.list(instance)
 
-    {:ok,
-     %{
-       entries: Enum.map(entries, &render(instance, &1)),
-       count: length(entries),
-       admins: Enum.map(Users.platform_admins(instance), &admin/1)
-     }}
+    with {:ok, admins} <- admins(instance) do
+      {:ok,
+       %{
+         entries: Enum.map(entries, &render(instance, &1)),
+         count: length(entries),
+         admins: admins
+       }}
+    end
   end
 
   def handle(%Context{instance: instance}, %{"action" => "requests"}) do
@@ -336,7 +339,7 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{} = ctx, %{"action" => action, "person" => value})
       when action in ["mark_admin", "clear_admin"] and is_binary(value) do
     with {:ok, user} <- person_for(ctx.instance, value),
-         {:ok, shown} <- shown_name(ctx.instance, user, action, value),
+         {:ok, shown} <- shown(ctx.instance, user, action, value),
          :ok <-
            Authz.confirm(ctx, :platform_admin_marking, %{
              operation: "door." <> action,
@@ -618,9 +621,22 @@ defmodule Sanctum.Providers.Door do
   defp denied_person(%{effect: "deny"}, {:ok, %{id: id}}), do: id
   defp denied_person(_entry, _holder), do: nil
 
-  # An administrator as `list` answers them: their id, and their name here
-  # when they hold one.
-  defp admin(user), do: known(%{user_id: user.id}, :name, namespace({:ok, user}))
+  # The administrators as `list` answers them: each one's id and how they
+  # are shown (`shown_name/2`). One whose identity cannot be read fails the
+  # list rather than being shown by their id.
+  defp admins(instance) do
+    Users.platform_admins(instance)
+    |> Enum.reduce_while({:ok, []}, fn user, {:ok, admins} ->
+      case shown_name(instance, user) do
+        {:ok, shown} -> {:cont, {:ok, [%{user_id: user.id, shown: shown} | admins]}}
+        {:error, reason} -> {:halt, refusal("list", user.id, reason)}
+      end
+    end)
+    |> then(fn
+      {:ok, admins} -> {:ok, Enum.reverse(admins)}
+      refused -> refused
+    end)
+  end
 
   defp known(rendered, _key, nil), do: rendered
   defp known(rendered, key, name), do: Map.put(rendered, key, name)
@@ -641,20 +657,23 @@ defmodule Sanctum.Providers.Door do
   defp namespace({:ok, %{namespace: name}}) when is_binary(name) and name != "", do: name
   defp namespace(_unnamed), do: nil
 
-  # A person as the administrator confirming a change to them reads them
-  # as the allowlist shows them: by their name here, else by their
-  # account's identifier, which no other person shares; never by their id.
-  defp shown_name(instance, user, action, value) do
+  # A person as the administrator reads them, in the administrators' list
+  # and in the confirmation of a change to them, as the allowlist shows
+  # them: by their name here, else by their account's identifier, which no
+  # other person shares; never by their id.
+  defp shown_name(instance, user) do
     case namespace({:ok, user}) do
-      nil ->
-        case Users.identifier(instance, user.id) do
-          {:ok, identifier} -> {:ok, identifier}
-          {:error, :not_found} -> refusal(action, value, :no_account)
-          {:error, reason} -> refusal(action, value, reason)
-        end
+      nil -> Users.identifier(instance, user.id)
+      name -> {:ok, "@" <> name}
+    end
+  end
 
-      name ->
-        {:ok, "@" <> name}
+  # The person a marking names, as its confirmation shows them.
+  defp shown(instance, user, action, value) do
+    case shown_name(instance, user) do
+      {:ok, shown} -> {:ok, shown}
+      {:error, :not_found} -> refusal(action, value, :no_account)
+      {:error, reason} -> refusal(action, value, reason)
     end
   end
 end

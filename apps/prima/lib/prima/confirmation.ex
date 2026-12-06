@@ -97,6 +97,13 @@ defmodule Prima.Confirmation.Preview do
   @spec max_list() :: pos_integer()
   def max_list, do: @max_list
 
+  @doc "Whether `value` is a list a detail holds: at most `max_list/0` items, each its text."
+  @spec list?(term()) :: boolean()
+  def list?(value),
+    do:
+      is_list(value) and length(value) <= @max_list and
+        Enum.all?(value, &Encoding.text?(&1, @max_text))
+
   @doc "The JSON map of a preview; `resource` and empty `details` are absent."
   @spec encode(t()) :: map()
   def encode(%__MODULE__{} = preview) do
@@ -129,9 +136,7 @@ defmodule Prima.Confirmation.Preview do
 
   defp detail?({name, value}) when is_binary(name) do
     Regex.match?(@detail_name, name) and
-      (Encoding.text?(value, @max_text) or
-         (is_list(value) and length(value) <= @max_list and
-            Enum.all?(value, &Encoding.text?(&1, @max_text))))
+      (Encoding.text?(value, @max_text) or list?(value))
   end
 
   defp detail?(_detail), do: false

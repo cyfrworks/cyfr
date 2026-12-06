@@ -708,10 +708,6 @@ defmodule PrismWeb.SettingsLive do
 
   defp more_days_words, do: "Show #{@memory_days} more days"
 
-  # How a person is named in the administrators' list.
-  defp admin_name(%{name: name}), do: "@" <> name
-  defp admin_name(%{user_id: id}), do: id
-
   # The door is the platform admin's; everyone else sees no section.
   defp load_door(%{assigns: %{context: %{platform_admin: true}}} = socket) do
     {entries, admins} =
@@ -1243,7 +1239,7 @@ defmodule PrismWeb.SettingsLive do
                   data-test="admin"
                   data-id={admin.user_id}
                 >
-                  <span>{admin_name(admin)}</span>
+                  <span>{admin.shown}</span>
                   <.button
                     :if={length(@admins) > 1}
                     variant="ghost"

@@ -85,8 +85,8 @@ defmodule Sanctum.Providers.DoorAdminTest do
     end
   end
 
-  test "the confirmation names a person with no name here by their account's identifier, never as someone",
-       %{admin: admin, n: n} do
+  test "the confirmation and the administrators' list name a person with no name here by their account's identifier, never as someone",
+       %{admin: admin, ops: ops, n: n} do
     {:ok, unnamed} =
       Sanctum.Test.People.linked(%{
         id: "github|https://github.com|unnamed-#{n}",
@@ -108,6 +108,18 @@ defmodule Sanctum.Providers.DoorAdminTest do
       refute record.preview =~ "someone"
       refute record.preview =~ unnamed.id
     end
+
+    {:ok, ops_identifier} = Users.identifier(instance(), ops.id)
+
+    assert {:ok, %{platform_admin: true}} =
+             Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", unnamed.id))
+
+    assert {:ok, %{admins: admins}} = Door.handle(admin, %{"action" => "list"})
+
+    assert admins == [
+             %{user_id: ops.id, shown: ops_identifier},
+             %{user_id: unnamed.id, shown: identifier}
+           ]
   end
 
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",
