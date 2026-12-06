@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The scaffold `cyfr init` extracts: scripts/scaffold-tarball.sh OUTPUT [VERSION CYFR_DIGEST LOCUS_DIGEST]
+# The scaffold the first run (`cyfr up`) extracts: scripts/scaffold-tarball.sh OUTPUT [VERSION CYFR_DIGEST LOCUS_DIGEST]
 #
 # With OUTPUT alone the tarball carries the repository's docker-compose.yml
 # as it is. A release passes the version
@@ -51,7 +51,7 @@ ITEMS=(
   identity-guide.md devices-guide.md
   LICENSE LICENSES/ FAIR_SOURCE.md
   wit/
-  # Package deployment files for cyfr init: the app, the one Locus behind
+  # Package deployment files for the first run (cyfr up): the app, the one Locus behind
   # its guard, and the TLS proxy. Every image is pulled as published.
   docker-compose.yml Caddyfile .env.example
   # One example per env file docker-compose.yml names beside .env.

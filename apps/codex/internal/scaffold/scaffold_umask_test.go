@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// An extracted file keeps the tarball's mode whatever umask cyfr init
+// An extracted file keeps the tarball's mode whatever umask cyfr up
 // runs under, so a container whose root holds no capability, caddy
 // reading its Caddyfile, can still read it.
 func TestExtractedFilesKeepTheirModeUnderAnyUmask(t *testing.T) {

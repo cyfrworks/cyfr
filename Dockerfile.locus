@@ -76,7 +76,7 @@
 # `security_opt: seccomp=./keeper.seccomp.json`,
 # apps/locus/keeper/seccomp/keeper.json shipped beside it); and on a host
 # with AppArmor, under this release's profile by its name
-# (apps/codex/internal/apparmor, which `cyfr init` and `cyfr update` load
+# (apps/codex/internal/apparmor, which `cyfr up` and `cyfr update` load
 # and .env's CYFR_LOCUS_APPARMOR names), with its system paths unmasked
 # (`systempaths=unconfined`). Without any of them, cyfr-locus refuses to
 # start, naming what to check. The read-only root the runtime's runners

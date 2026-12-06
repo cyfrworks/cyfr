@@ -472,7 +472,7 @@ func evilTarball(t *testing.T) []byte {
 
 // A verified checksums.txt beside a tarball it does not name is an
 // integrity failure like an unsigned checksums.txt: it wraps
-// release.ErrUnverified, which stops `cyfr init` and `cyfr update`, and
+// release.ErrUnverified, which stops `cyfr up` and `cyfr update`, and
 // extracts nothing.
 func TestScaffoldMismatchIsUnverified(t *testing.T) {
 	sc := readSignedChecksums(t)

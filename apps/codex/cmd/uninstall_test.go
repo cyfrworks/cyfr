@@ -594,7 +594,7 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	return b.String(), removed
 }
 
-// Only a CYFR cyfr init made is uninstalled: a folder with an unrelated
+// Only a CYFR the first run made is uninstalled: a folder with an unrelated
 // compose project is refused as one that holds no CYFR, with nothing
 // stopped or removed.
 func TestUninstallRefusesWhatIsNotACYFR(t *testing.T) {

@@ -351,22 +351,39 @@ func TestTheFirstRunMakesTheFolderItSetsCYFRUpIn(t *testing.T) {
 	}
 }
 
-// A first run whose download fails verification has made the folder to
-// write in and writes nothing, so it removes the folder again.
-func TestAFirstRunRefusedAtItsDownloadLeavesNoFolder(t *testing.T) {
-	useFakeEngine(t)
-	absent := filepath.Join(t.TempDir(), "cyfr")
-	t.Setenv(folderVar, absent)
-	t.Chdir(t.TempDir())
-	saved := downloadScaffold
-	t.Cleanup(func() { downloadScaffold = saved })
-	downloadScaffold = func(string) error { return fmt.Errorf("signature refused: %w", release.ErrUnverified) }
-	err := firstRun(t.Context(), absent, initOptions{noPull: true}, io.Discard, io.Discard)
-	if !errors.Is(err, release.ErrUnverified) {
-		t.Fatalf("the first run answered %v", err)
-	}
-	if _, err := os.Lstat(absent); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the refused first run left CYFR's folder %s (%v)", absent, err)
+// A first run whose release files cannot be had, refused at their
+// verification or not downloaded at all, ends there: it says what could
+// not be fetched and what to do, exits non-zero, starts nothing, and
+// leaves no folder a later cyfr up would take for a CYFR.
+func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		says string
+	}{
+		{"refused", fmt.Errorf("signature refused: %w", release.ErrUnverified), "failed verification, so nothing was extracted"},
+		{"not downloaded", errors.New("checksums.txt: download https://example.invalid/checksums.txt: HTTP 503"), "could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `cyfr up` again"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			engine := useFakeEngine(t)
+			absent := filepath.Join(t.TempDir(), "cyfr")
+			t.Setenv(folderVar, absent)
+			t.Chdir(t.TempDir())
+			saved := downloadScaffold
+			t.Cleanup(func() { downloadScaffold = saved })
+			downloadScaffold = func(string) error { return c.err }
+			askTerminal = func() bool { return false }
+			out, err := runCommand(t, t.Context(), "up", "--no-pull")
+			if err == nil || ExitStatus(err) != exitFailure || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("the first run answered %v (exit %d), want it to say %q", err, ExitStatus(err), c.says)
+			}
+			if engine.starts != 0 || strings.Contains(out, "Next:") {
+				t.Errorf("the first run started %d times and printed:\n%s", engine.starts, out)
+			}
+			if _, err := os.Lstat(absent); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the first run left CYFR's folder %s (%v)", absent, err)
+			}
+		})
 	}
 }
 
@@ -670,5 +687,56 @@ func TestCyfrAnswersWhetherItsFolderHoldsACYFR(t *testing.T) {
 		if _, err := firstUp(t, false, ""); err != nil {
 			t.Fatalf("cyfr up: %v", err)
 		}
+	}
+}
+
+// After the reach question the first run prints one ending, once, every
+// line of it true for the answer: on a machine with no display, answered
+// this computer only, the private address, the setup link there and the
+// ssh lines that bring it to another computer, naming no tailnet address;
+// answered Tailscale, the tailnet address and its setup link, opened with
+// Tailscale on, and no ssh lines.
+func TestTheFirstRunEndsOnceWithWhatIsTrueForItsAnswer(t *testing.T) {
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const linkLater = "The link for the CYFR app is not ready yet (the server's answer does not read: 0 lines starting CYFR_LINK_TEXT=, want one); `cyfr access link show` prints it once it is.\n"
+	for _, c := range []struct {
+		name, answers string
+		ending        func() string
+	}{
+		{"this computer only", "2\n", func() string {
+			return "CYFR server started.\n  Prism on this computer: " + projectPrivate(t) + "/\n" +
+				firstSetupLine(t, projectPrivate(t)) +
+				"The first person is set up in a browser, not from this terminal alone.\n" +
+				"From another computer: ssh -L 4000:127.0.0.1:4000 " + account.Username + "@" + host + ", then open the link there.\n" +
+				"With no other computer: run cyfr access browser tailnet (needs a Tailscale account); your phone opens its link.\n" +
+				linkLater
+		}},
+		{"Tailscale", "\n", func() string {
+			return "CYFR server started.\n  Prism on this computer: " + projectPrivate(t) + "/\n" +
+				"  Prism in a browser:     https://cyfr.tail1234.ts.net/\n" +
+				"\nOpen https://cyfr.tail1234.ts.net/setup#" + setupTokenOf(t) + " on your phone or laptop, with Tailscale on, to set up its first person.\n" +
+				linkLater
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			newFirstRunScenario(t)
+			stubLauncher(t, false, nil)
+			out, err := firstUp(t, true, c.answers)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			after := out[strings.Index(out, reachQuestion):]
+			ending := after[strings.Index(after, "CYFR server started.\n"):]
+			if want := c.ending(); ending != want {
+				t.Errorf("after the question the first run ended:\n%q\nwant:\n%q", ending, want)
+			}
+		})
 	}
 }

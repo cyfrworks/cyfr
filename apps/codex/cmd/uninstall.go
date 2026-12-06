@@ -64,12 +64,12 @@ var (
 	screenInstalled = func() bool { return fileExists(screenUnit) }
 )
 
-// stateMarker is the stack's state, which cyfr init makes beside the .env
+// stateMarker is the stack's state, which the first run (cyfr up) makes beside the .env
 // naming how CYFR is reached: together, CYFR's own mark of a project.
 const stateMarker = ".cyfr"
 
-// isCYFRProject reports whether the working directory is a CYFR cyfr init
-// made: a compose file, .cyfr/, and a .env that names CYFR_BROWSER.
+// isCYFRProject reports whether the working directory is a CYFR the first run
+// (cyfr up) made: a compose file, .cyfr/, and a .env that names CYFR_BROWSER.
 func isCYFRProject() bool {
 	values, err := access.ReadEnvValues(".env")
 	return err == nil && values["CYFR_BROWSER"] != "" && access.HasComposeFile(".") && fileExists(stateMarker)

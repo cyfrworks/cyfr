@@ -68,7 +68,7 @@ type Images struct {
 // its Scaffold digest is not compared when the scaffold downloads, because
 // the scaffold is verified against the release's checksums.txt, signed on
 // its own by the same workflow identity and verified before a byte of the
-// tarball is read (internal/scaffold), which `cyfr init` relies on too
+// tarball is read (internal/scaffold), which `cyfr up` relies on too
 // without a manifest.
 type Manifest struct {
 	Version  string `json:"version"`

@@ -316,7 +316,7 @@ func TestDownStopsAStackWhoseComposeFilesAreAmbiguous(t *testing.T) {
 	}
 }
 
-// A source checkout is a home `cyfr init` never wrote: README's "Prefer a
+// A source checkout is a CYFR the first run never wrote: README's "Prefer a
 // source checkout?" starts it with `cyfr up`, from the checkout's own
 // docker-compose.yml and a .env copied from .env.example, which is all the
 // scenario's directory holds. `cyfr down` stops what that `cyfr up`

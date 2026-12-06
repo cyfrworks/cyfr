@@ -350,8 +350,8 @@ func TestUpdateHandsOverToTheInstalledProgram(t *testing.T) {
 	}
 }
 
-// A folder that holds a compose file is a CYFR, whether `cyfr init`
-// wrote it or a source checkout holds it, and the update goes on to the
+// A folder that holds a compose file is a CYFR, whether the first
+// run wrote it or a source checkout holds it, and the update goes on to the
 // CYFR's step there, which begins with the manifest fetch. Without one
 // the update ends with the program, saying no CYFR is set up.
 func TestUpdateGoesOnWhereTheFolderHoldsAComposeFile(t *testing.T) {

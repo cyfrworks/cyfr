@@ -281,13 +281,13 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 }
 
 // `cyfr access link on` over a .env with no control channel key, or one
-// not as cyfr init mints it, is refused before anything stops, with or
+// not as the first run mints it, is refused before anything stops, with or
 // without a terminal, naming the setting and how to set it: nothing is
 // switched and .env is left as it was.
 func TestAccessLinkOnRefusesAMissingControlKey(t *testing.T) {
 	s := linkScenario(t, "")
 	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
-	const refused = "The link for the CYFR app cannot be turned on: CYFR_LINK_SECRET in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr init` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again."
+	const refused = "The link for the CYFR app cannot be turned on: CYFR_LINK_SECRET in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again."
 	for _, env := range []string{scenarioEnv, scenarioEnv + "CYFR_LINK_SECRET=" + strings.ToUpper(linkSecret) + "\n"} {
 		s.edit(".env", env)
 		for _, yes := range []bool{true, false} {

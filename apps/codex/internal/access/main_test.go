@@ -138,7 +138,7 @@ const (
 )
 
 // withLink is the shipped template with the tunnel key's public half
-// set, as cyfr init writes it.
+// set, as the first run writes it.
 func withLink(template []byte) []byte {
 	out := bytes.Replace(template, []byte("\nCYFR_LINK_PUBLIC=\n"), []byte("\nCYFR_LINK_PUBLIC="+testLink+"\n"), 1)
 	if bytes.Equal(out, template) {

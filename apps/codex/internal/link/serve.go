@@ -98,7 +98,7 @@ type Config struct {
 
 var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// ValidSecret reports whether text is a control channel key as cyfr init
+// ValidSecret reports whether text is a control channel key as the first run
 // mints one, 64 lowercase hexadecimal digits, the one form the service and
 // the endpoint take.
 func ValidSecret(text string) bool { return secretText.MatchString(text) }

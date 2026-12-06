@@ -374,7 +374,7 @@ func (e *Engine) containerProfile() (string, error) {
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("access: the tailnet join's container runs under the seccomp profile %s, which is not a file this account can read (%v); nothing was changed. 'cyfr update' or 'cyfr init --force' lays it down beside docker-compose.yml; then run the command again", path, err)
+		return "", fmt.Errorf("access: the tailnet join's container runs under the seccomp profile %s, which is not a file this account can read (%v); nothing was changed. 'cyfr update' lays it down beside docker-compose.yml, and so does 'cyfr up --force', which then starts CYFR; then run the command again", path, err)
 	}
 	return path, nil
 }

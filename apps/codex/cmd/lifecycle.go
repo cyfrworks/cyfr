@@ -42,23 +42,24 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// scaffoldDownloadFailure decides what a failed scaffold download means
-// for a first run (or cyfr up --force) of release rel. A release file that fails verification
-// (release.ErrUnverified) stops it, since the scaffold carries the
-// compose file naming the images `cyfr up` runs, and the scaffold refuses
-// before extracting a byte. A folder the scaffold writes in that is a link
-// it does not follow (scaffold.ErrLinkNotFollowed) stops it too, before a
-// file is written. Any other failure is a transport failure: it
-// warns on warn, and the run continues with the files already present.
-func scaffoldDownloadFailure(rel string, err error, warn io.Writer) error {
+// scaffoldDownloadFailure is the refusal a failed scaffold download of
+// release rel ends a first run (or cyfr up --force) with, before anything
+// starts: the scaffold carries the compose file naming the images cyfr up
+// runs, so no run goes on without it. A release file that fails
+// verification (release.ErrUnverified) is refused before a byte is
+// extracted, and a folder the scaffold writes in that is a link it does
+// not follow (scaffold.ErrLinkNotFollowed) before a file is written; any
+// other failure is the fetch's, most often the network's, and the person
+// runs again, the command again names. A development build fetches no
+// scaffold, so none of this is a source checkout's.
+func scaffoldDownloadFailure(rel string, err error, again string) error {
 	if errors.Is(err, release.ErrUnverified) {
 		return fmt.Errorf("the scaffold of release %s failed verification, so nothing was extracted: %w", rel, err)
 	}
 	if errors.Is(err, scaffold.ErrLinkNotFollowed) {
 		return fmt.Errorf("%w; no scaffold file was written", err)
 	}
-	fmt.Fprintf(warn, "Warning: failed to download scaffold files: %v (continuing anyway)\n", err)
-	return nil
+	return fmt.Errorf("CYFR's files for release %s could not be downloaded (%v), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `%s` again", rel, err, again)
 }
 
 // generateSecretKey returns a 64-byte cryptographically random key, base64url-encoded.
@@ -458,14 +459,13 @@ func refetchDeployFiles(ctx context.Context, hosting bool, errOut io.Writer) err
 		}
 	}
 	if err := downloadScaffold(version.Version); err != nil {
-		if stop := scaffoldDownloadFailure(version.Version, err, errOut); stop != nil {
-			// What --force removed is named here too: the refusal
-			// extracts nothing, so it is missing until it runs again.
-			if state := forceRemovalState(unremoved, removed); state != "" {
-				return fmt.Errorf("%w.\n%s Fix the cause and run 'cyfr up --force' again", stop, state)
-			}
-			return stop
+		stop := scaffoldDownloadFailure(version.Version, err, "cyfr up --force")
+		// What --force removed is named here too: the refusal extracts
+		// nothing, so it is missing until it runs again.
+		if state := forceRemovalState(unremoved, removed); state != "" {
+			return fmt.Errorf("%w.\n%s Fix the cause and run 'cyfr up --force' again", stop, state)
 		}
+		return stop
 	}
 	if len(unremoved) > 0 {
 		return forceRemovalRefusal(unremoved, removed)
@@ -575,13 +575,12 @@ const (
 // shows CYFR, then its files, keys and images (initProject), unless the
 // run continued in a process of its own. Those questions come before
 // anything is written, so a run declined, refused or interrupted at one
-// leaves the folder as it was, and makes none where there was none. Then,
-// for a new ordinary CYFR at a terminal, how it is reached (askReach),
-// applied as cyfr access browser applies it to a CYFR that never started
-// (changeBrowser), and the start (upWith). A change that is not made, a
-// tailnet join that is declined, fails, expires or is cancelled among
-// them, leaves CYFR started on this computer only, and the run ends on
-// the change's failure and the command that makes it.
+// leaves the folder as it was, and makes none where there was none. Then
+// the start: an ordinary CYFR is first asked, at a terminal, how it is
+// reached (reachAndStart); a hosting machine ends on the command that
+// makes a CYFR (startHosting). An interrupt after the first write ends the
+// run there (errFirstRunInterrupted). A folder with no compose file, which
+// a development build downloads none of, is set up and not started.
 func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Writer) error {
 	switch continued, err := prepareMachine(ctx, o.continuation, out, errOut); {
 	case err != nil:
@@ -866,14 +865,11 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	// files (docker-compose.yml, Caddyfile, .env.example and the
 	// services' env examples). Idempotent — existing files kept. No-op
 	// for dev builds (version.Version=="dev"/""). A download that fails
-	// warns and the first run goes on; a release that fails verification,
-	// or a folder link the scaffold does not follow, stops it
-	// (scaffoldDownloadFailure).
+	// stops the first run (scaffoldDownloadFailure), the folder it made
+	// removed while still empty.
 	begin(initStepFiles)
 	if err := downloadScaffold(version.Version); err != nil {
-		if stop := scaffoldDownloadFailure(version.Version, err, errOut); stop != nil {
-			return stop
-		}
+		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
 	}
 
 	// A hosting machine's cyfr and link services run the enterprise image,

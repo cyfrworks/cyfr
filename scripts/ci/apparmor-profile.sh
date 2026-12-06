@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Load the AppArmor profile every Locus container runs under on a CI
-# runner, as `cyfr init` and `cyfr update` load it on a host:
+# runner, as `cyfr up` and `cyfr update` load it on a host:
 #   scripts/ci/apparmor-profile.sh
 #
 # The profile is apps/codex/internal/apparmor/cyfr-locus under the name the

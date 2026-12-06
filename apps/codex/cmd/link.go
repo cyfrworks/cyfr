@@ -29,7 +29,7 @@ var accessLinkCmd = &cobra.Command{
 	Short:       "Turn on or off the link the CYFR app reaches CYFR through, print it, or give it a new one",
 	Long: `The link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. Only the installations on its device list get through; while no one is set up on it, an installation reaches its setup page alone.
 
-  on      turns the link on (CYFR_LINK=on in .env, as cyfr init writes it): the link service starts beside cyfr, and once it serves, the link and its QR code are printed
+  on      turns the link on (CYFR_LINK=on in .env, as the first run writes it): the link service starts beside cyfr, and once it serves, the link and its QR code are printed
   off     turns it off (CYFR_LINK leaves .env) and stops the link service: the CYFR app no longer reaches this server
   show    prints the link and its QR code, or while no one is set up on CYFR its setup link, the link with /setup#<token>, which sets up its first person from the CYFR app
   rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its private address and its link change, so every installation of the CYFR app must be given the new link, and everyone signed in at the old address signs in again, as the change lists first; a running CYFR starts again with it
@@ -169,7 +169,7 @@ func linkChange(ctx context.Context, e stackEngine, value string) (accessChange,
 		return accessChange{}, fmt.Errorf("The link for the CYFR app is %s already. Nothing was changed.", value)
 	}
 	if values, _ := access.ReadEnvValues(".env"); value == access.LinkOn && !link.ValidSecret(values[link.SecretVar]) {
-		return accessChange{}, fmt.Errorf("The link for the CYFR app cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr init` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again.", link.SecretVar)
+		return accessChange{}, fmt.Errorf("The link for the CYFR app cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again.", link.SecretVar)
 	}
 	target := access.Kept(head, value)
 	p, err := e.Preview(ctx, target, "")
@@ -208,7 +208,7 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 const rotateCause = "access link rotate"
 
 // runLinkRotate is `cyfr access link rotate`: a new tunnel key, minted as
-// cyfr init mints one (link.Mint), shown with what it changes and, once
+// the first run (cyfr up) mints one (link.Mint), shown with what it changes and, once
 // confirmed, written to .env under the lock through the engine's editor
 // (CYFR_LINK_KEY and CYFR_LINK_PUBLIC in one write). A stack that runs is
 // held before the write (Hold) and started again after it, which recreates

@@ -134,7 +134,7 @@ func TestWorkerKeyReproducesTheVectorFile(t *testing.T) {
 // directory a test has moved into.
 var packageDir, _ = os.Getwd()
 
-// readShippedTemplate reads the .env.example `cyfr init` downloads.
+// readShippedTemplate reads the .env.example the first run downloads.
 func readShippedTemplate(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "..", ".env.example"))
@@ -346,7 +346,7 @@ func TestANewCYFRWritesThePublicURLItsAddressImplies(t *testing.T) {
 	useRealEngine(t, &stoppedDocker{})
 	var out bytes.Buffer
 	if err := initThenPublic(context.Background(), "", &out); err != nil {
-		t.Fatalf("cyfr init, then cyfr access browser domain: %v\n%s", err, out.String())
+		t.Fatalf("the first run's files, then cyfr access browser domain: %v\n%s", err, out.String())
 	}
 	got, err := os.ReadFile(".env")
 	if err != nil {
@@ -732,7 +732,7 @@ func TestShippedComposePullsTheLocusImageOnce(t *testing.T) {
 	}
 }
 
-// `cyfr init --force` lays the tarball's deploy files down again, the
+// `cyfr up --force` lays the tarball's deploy files down again, the
 // seccomp profiles among them as `cyfr update` refreshes them, so a forced
 // init never keeps a profile older than the images it pulls; a dev
 // build, whose tarball is a no-op, removes none.
@@ -753,29 +753,20 @@ func TestForceRefetchesTheSeccompProfiles(t *testing.T) {
 	}
 }
 
-// `cyfr init` stops when the scaffold of its release fails verification,
-// naming the release and that nothing was extracted, and goes on with a
-// warning when the download itself fails.
+// A first run stops when the scaffold of its release fails verification,
+// naming the release and that nothing was extracted, and when the download
+// itself fails, saying the network is the likely cause and what to run.
 func TestScaffoldDownloadFailure(t *testing.T) {
-	var warn bytes.Buffer
 	unverified := fmt.Errorf("checksums.txt for 1.2.3: %w: not signed by the release workflow", release.ErrUnverified)
-	err := scaffoldDownloadFailure("1.2.3", unverified, &warn)
-	if err == nil {
-		t.Fatal("an unverified scaffold lets init continue")
-	}
+	err := scaffoldDownloadFailure("1.2.3", unverified, "cyfr up")
 	if !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "1.2.3") || !strings.Contains(err.Error(), "nothing was extracted") {
-		t.Errorf("the refusal is %q", err)
-	}
-	if warn.Len() != 0 {
-		t.Errorf("a refusal also warned %q", warn.String())
+		t.Errorf("the refusal is %v", err)
 	}
 
 	transport := errors.New("checksums.txt: download https://example.invalid/checksums.txt: HTTP 503")
-	if err := scaffoldDownloadFailure("1.2.3", transport, &warn); err != nil {
-		t.Errorf("a transport failure stops init: %v", err)
-	}
-	if !strings.Contains(warn.String(), "HTTP 503") || !strings.Contains(warn.String(), "continuing anyway") {
-		t.Errorf("a transport failure warns %q", warn.String())
+	want := "CYFR's files for release 1.2.3 could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is most often the network: check that this computer reaches github.com, then run `cyfr up` again"
+	if err := scaffoldDownloadFailure("1.2.3", transport, "cyfr up"); err == nil || err.Error() != want {
+		t.Errorf("a failed download ends with %v, want %q", err, want)
 	}
 }
 
@@ -793,7 +784,7 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// `cyfr init` stops on a scaffold its release's signed checksums.txt does
+// The first run stops on a scaffold its release's signed checksums.txt does
 // not name, rather than warn and go on to an unpinned warm pull: the real
 // download path, under the vector file's test trust root, answers a
 // verification failure, and init reads it as one.
@@ -843,12 +834,8 @@ func TestInitRefusesAlteredScaffold(t *testing.T) {
 	if downloadErr == nil || !strings.Contains(downloadErr.Error(), "checksum mismatch") {
 		t.Fatalf("expected the checksum mismatch, got %v", downloadErr)
 	}
-	var warning bytes.Buffer
-	if stop := scaffoldDownloadFailure(checksums.Version, downloadErr, &warning); stop == nil {
-		t.Fatalf("init continued after the signed checksums.txt refused the tarball: %v; warning=%q", downloadErr, warning.String())
-	}
-	if warning.Len() != 0 {
-		t.Errorf("init warned %q and stopped; a verification failure is no warning", warning.String())
+	if stop := scaffoldDownloadFailure(checksums.Version, downloadErr, "cyfr up"); !errors.Is(stop, release.ErrUnverified) {
+		t.Fatalf("the refusal of a tarball the signed checksums.txt refused is %v", stop)
 	}
 }
 

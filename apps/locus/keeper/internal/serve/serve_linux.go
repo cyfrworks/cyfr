@@ -397,7 +397,7 @@ func probeSpace(self string, spec pool.Spec, acct Account) error {
 			"and the container must run under the seccomp profile apps/locus/keeper/seccomp/keeper.json (/etc/cyfr/keeper.json in the image), which lets "+
 			"clone make them and a space mount its files, with its system paths unmasked (security_opt systempaths=unconfined), since a masked /proc "+
 			"lets no space mount its own, and, on a host with AppArmor, under this release's profile, which .env's CYFR_LOCUS_APPARMOR names "+
-			"(security_opt apparmor=${CYFR_LOCUS_APPARMOR}) and cyfr init and cyfr update load", spec.Name, spec.Reach, err)
+			"(security_opt apparmor=${CYFR_LOCUS_APPARMOR}) and cyfr up and cyfr update load", spec.Name, spec.Reach, err)
 	}
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {

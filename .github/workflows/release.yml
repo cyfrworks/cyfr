@@ -110,7 +110,7 @@ jobs:
 
   # The app image and the Locus image, which serves the runtime, the builds
   # and the backends roles: every deploy pulls both, and a project
-  # `cyfr init` writes carries no sources to build them from. Beside them
+  # the first run (`cyfr up`) writes carries no sources to build them from. Beside them
   # the enterprise image, which a hosting machine pulls in the app image's
   # place: the same Dockerfile given the hosting application
   # (apps/enterprise, Fair Source) as its build context `enterprise`, which
@@ -151,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
-      # which a host loads at install (cyfr init) and this runner here.
+      # which a host loads at install (cyfr up) and this runner here.
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
