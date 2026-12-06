@@ -1195,6 +1195,28 @@ defmodule Emissary.External.ProviderTest do
                Provider.handle("mcp_servers", ctx, %{"action" => "refresh"})
     end
 
+    test "a driven program is skipped by a refresh of all, and refused by name as having no tools",
+         %{ctx: ctx} do
+      {:ok, _} =
+        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "scratchy",
+          transport: "program",
+          mark: "driven",
+          url: nil,
+          config_json: Jason.encode!(@program_config)
+        })
+
+      assert {:ok, %{refreshed: [], failed: []}} =
+               Provider.handle("mcp_servers", ctx, %{"action" => "refresh"})
+
+      assert {:error,
+              {:invalid_argument,
+               "'scratchy' is a driven program: a person or a crew member runs it, " <>
+                 "so it has no tools to refresh"}} =
+               Provider.handle("mcp_servers", ctx, %{"action" => "refresh", "name" => "scratchy"})
+    end
+
     test "refreshes all servers with empty name", %{ctx: ctx} do
       assert {:ok, %{refreshed: _, failed: _}} =
                Provider.handle("mcp_servers", ctx, %{

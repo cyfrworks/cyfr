@@ -1609,6 +1609,11 @@ defmodule Emissary.External.Provider do
       {:ok, %{enabled: false}} ->
         {:error, disabled(name)}
 
+      {:ok, %{mark: "driven"}} ->
+        {:error,
+         {:invalid_argument,
+          "'#{name}' is a driven program: a person or a crew member runs it, so it has no tools to refresh"}}
+
       {:ok, server} ->
         server_config = Servers.server_config(server, ctx)
 
@@ -1636,13 +1641,14 @@ defmodule Emissary.External.Provider do
     end
   end
 
-  # Every enabled server, in parallel with a concurrency limit.
+  # Every enabled server CYFR speaks MCP to, in parallel with a concurrency
+  # limit: a driven program has no tools to refresh.
   defp refresh_all(ctx) do
     case Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
       {:ok, servers} ->
         results =
           servers
-          |> Enum.filter(& &1.enabled)
+          |> Enum.filter(&(&1.enabled and &1.mark != "driven"))
           |> Task.async_stream(
             fn server ->
               server_config = Servers.server_config(server, ctx)
