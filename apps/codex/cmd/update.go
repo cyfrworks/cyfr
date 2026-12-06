@@ -2028,10 +2028,12 @@ func sortByDepth(mounts []storageMount) {
 }
 
 // pull fetches every managed image by the manifest's digest before
-// anything stops: a failure leaves the deployment as it was.
+// anything stops: a failure leaves the deployment as it was. Docker's
+// output reaches the person through the redactor, never the terminal
+// itself (terminalOf).
 func (u *updater) pull() error {
 	for _, ref := range u.compose.pulls {
-		fmt.Fprintf(u.out, "Pulling %s...\n", ref)
+		fmt.Fprintf(u.out, "Pulling %s\n", shortDigest(ref))
 		ctx, cancel := context.WithTimeout(u.ctx, pullTimeout)
 		err := u.docker(ctx, nil, nil, "pull", ref)
 		cancel()

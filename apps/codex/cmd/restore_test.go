@@ -64,6 +64,7 @@ done
 pgrp="$(ps -o pgid= -p $$ 2>/dev/null)"
 pgrp="${pgrp//[[:space:]]/}"
 [ "$pgrp" = "$$" ] || note+=" {shared process group}"
+[ -t 1 ] && note+=" {terminal}"
 printf '%s%s\n' "$*" "$note" >> "$d/log"
 # md5sum where it exists, BSD md5 otherwise: the bare hex digest either way.
 digest() { if command -v md5sum >/dev/null; then md5sum | cut -c1-32; else md5 -q; fi; }

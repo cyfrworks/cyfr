@@ -124,7 +124,7 @@ func (r *restorer) haveImage() error {
 	if err == nil {
 		return nil
 	}
-	fmt.Fprintf(r.out, "The snapshot's image %s is not on this machine; pulling it...\n", r.config.image)
+	fmt.Fprintf(r.out, "The snapshot's image %s is not on this machine; pulling it...\n", shortDigest(r.config.image))
 	ctx, cancel = r.detached(pullTimeout)
 	defer cancel()
 	if err := r.docker(ctx, nil, nil, "pull", r.config.image); err != nil {

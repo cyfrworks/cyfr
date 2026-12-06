@@ -278,7 +278,7 @@ func TestUpLoadsTheProfileBeforeAnythingStarts(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	appArmorOn(t, olderName)
 	askTerminal = func() bool { return false }
-	err := runUp(context.Background(), &bytes.Buffer{})
+	err := runUp(context.Background(), &bytes.Buffer{}, false)
 	if want := notLoaded("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("cyfr up answered %v, want %q", err, want)
 	}

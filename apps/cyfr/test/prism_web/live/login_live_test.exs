@@ -87,6 +87,10 @@ defmodule PrismWeb.LoginLiveTest do
     {:ok, view, html} = live(conn, ~p"/login")
 
     assert has_element?(view, ~s([data-test="not-set-up"]))
+    # A person at the address alone learns where the setup link is printed.
+    assert view |> element(~s([data-test="setup-link-where"])) |> render() =~
+             ~r/<code[^>]*>cyfr up<\/code>\s+prints its setup link there/
+
     refute has_element?(view, ~s([data-test="sign-in"]))
     refute_vocabulary(html)
 

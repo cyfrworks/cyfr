@@ -10,7 +10,9 @@ import "strings"
 // address the server's own machine reaches it at, which every server has;
 // Browser is its browser address, "" with none, and said only when it has
 // one, as Forward is said with proxy alone; Link is "on" or "off", the
-// link the CYFR app reaches the server through. Hosted is where a hosting
+// link the CYFR app reaches the server through. CertificateEmail is the
+// email a domain's certificates are asked for under, "" with none, and
+// said only when there is one. Hosted is where a hosting
 // machine's CYFRs are reached, with proxy and no browser address of the
 // machine's own: each at its own address, "" otherwise.
 type Words struct {
@@ -20,7 +22,7 @@ type Words struct {
 // Describe is the words a head reads as, on a server whose private
 // address is private.
 func Describe(h Head, private string) Words {
-	w := Words{Private: private, Browser: h.PublicURL, Link: LinkOff, CertificateEmail: "none", Ports: "none"}
+	w := Words{Private: private, Browser: h.PublicURL, Link: LinkOff, Ports: "none"}
 	if h.Link() {
 		w.Link = LinkOn
 	}
@@ -60,8 +62,9 @@ func (w Words) Shared() string {
 // Sentences are the lines the words are printed as, in the order shown:
 // who reaches CYFR, its address on this computer when it has one (a
 // hosting machine has none of its own), its browser address when it has
-// one (on a hosting machine each CYFR's own), whether its link is on, the certificate email, the ports, and with
-// proxy where the person's proxy sends CYFR's requests.
+// one (on a hosting machine each CYFR's own), whether its link is on, the
+// certificate email when there is one, the ports, and with proxy where the
+// person's proxy sends CYFR's requests.
 func (w Words) Sentences() []string {
 	lines := []string{"Who can reach CYFR: " + w.Who}
 	if w.Private != "" {
@@ -73,7 +76,11 @@ func (w Words) Sentences() []string {
 	if w.Hosted != "" {
 		lines = append(lines, "Browser address: "+w.Hosted)
 	}
-	lines = append(lines, "Link for the CYFR app: "+w.Link, "Certificate email: "+w.CertificateEmail, "Ports opened on this machine: "+w.Ports)
+	lines = append(lines, "Link for the CYFR app: "+w.Link)
+	if w.CertificateEmail != "" {
+		lines = append(lines, "Certificate email: "+w.CertificateEmail)
+	}
+	lines = append(lines, "Ports opened on this machine: "+w.Ports)
 	if w.Forward != "" {
 		lines = append(lines, "Your proxy sends CYFR's requests to: "+w.Forward)
 	}

@@ -353,7 +353,7 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	if err != nil {
 		return engineFailure(err)
 	}
-	return upWith(context.WithoutCancel(ctx), e, io.Discard, false)
+	return upWith(context.WithoutCancel(ctx), e, io.Discard, false, true)
 }
 
 // enteredPath is the working directory as the system names it now, with

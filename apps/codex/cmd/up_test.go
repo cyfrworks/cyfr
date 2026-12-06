@@ -58,7 +58,7 @@ func TestUpRefusesAnIncoherentEnvBeforeAnythingStarts(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.edit(".env", env)
 			want := bootSentence(t, env)
-			err := runUp(context.Background(), &bytes.Buffer{})
+			err := runUp(context.Background(), &bytes.Buffer{}, false)
 			if err == nil || err.Error() != want {
 				t.Fatalf("cyfr up answered %v, want the boot's %q", err, want)
 			}
@@ -80,7 +80,7 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 	s.edit(".env", scenarioEnv+unknownSetting+"=true\n")
 	s.answer("up.exit", "1")
 	s.answer("logs.out", "ERROR! Config provider Config.Reader failed with:\n** (RuntimeError) "+fatal+"\n    (elixir 1.19.0) lib/config/provider.ex:137\n")
-	err := runUp(context.Background(), &bytes.Buffer{})
+	err := runUp(context.Background(), &bytes.Buffer{}, false)
 	if err == nil || !strings.Contains(err.Error(), "A service refused to boot, and its log says why:\n  "+fatal) {
 		t.Fatalf("cyfr up answered %v, want the boot's FATAL line", err)
 	}
@@ -93,7 +93,7 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 	// schema built among them.
 	const arcaFatal = "[Arca] FATAL: /app/data/cyfr.db was built from a different schema (dabfbe9e); this release's schema is 208aba2f. There is no upgrade path."
 	s.answer("logs.out", "12:00:00.000 [error] "+arcaFatal+"\n")
-	err = runUp(context.Background(), &bytes.Buffer{})
+	err = runUp(context.Background(), &bytes.Buffer{}, false)
 	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+arcaFatal) {
 		t.Fatalf("cyfr up answered %v, want Arca's FATAL line", err)
 	}
@@ -101,14 +101,14 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 	// A Locus service's refusal, in its own container's log, is read too.
 	const locusFatal = "[Locus] FATAL: a server holding LOCUS_RUNTIME_KEY serves the runtime alone."
 	s.answer("logs.out", "locus starting\n"+locusFatal+"\n")
-	err = runUp(context.Background(), &bytes.Buffer{})
+	err = runUp(context.Background(), &bytes.Buffer{}, false)
 	if err == nil || !strings.HasSuffix(err.Error(), "\nA service refused to boot, and its log says why:\n  "+locusFatal) {
 		t.Fatalf("cyfr up answered %v, want Locus's FATAL line", err)
 	}
 
 	// A log that holds no refusal leaves the start's own failure.
 	s.answer("logs.out", "cyfr is starting\n")
-	err = runUp(context.Background(), &bytes.Buffer{})
+	err = runUp(context.Background(), &bytes.Buffer{}, false)
 	if err == nil || strings.Contains(err.Error(), "FATAL") || !strings.Contains(err.Error(), "cyfr did not become healthy") {
 		t.Errorf("cyfr up answered %v", err)
 	}
@@ -195,7 +195,7 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			if err := runUp(context.Background(), &out); err != nil {
+			if err := runUp(context.Background(), &out, false); err != nil {
 				t.Fatalf("cyfr up: %v", err)
 			}
 			want := "CYFR server started.\n  Prism on this computer: " + testPrivateAt + strconv.Itoa(head.Port) + "/\n"
@@ -230,7 +230,7 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 func TestUpStartsThroughTheEngine(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	var out bytes.Buffer
-	if err := runUp(context.Background(), &out); err != nil {
+	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v", err)
 	}
 	want := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", profiles + "up -d", profiles + "ps -q cyfr"}
@@ -247,7 +247,7 @@ func TestUpStartsThroughTheEngine(t *testing.T) {
 	s.engine.startReceipt = startedLocalReceipt("start")
 	out.Reset()
 	before := len(s.log())
-	err := runUp(context.Background(), &out)
+	err := runUp(context.Background(), &out, false)
 	if err == nil || err.Error() != access.Refuse("tailnet_node_mismatch", mismatch()).Message() || ExitStatus(err) != exitStartedLocally {
 		t.Errorf("a start on this machine only made cyfr up answer %v (exit %d)", err, ExitStatus(err))
 	}
@@ -259,7 +259,7 @@ func TestUpStartsThroughTheEngine(t *testing.T) {
 	refused := access.Refuse("compose_env_refused", map[string]string{"key": "COMPOSE_FILE"})
 	s.engine.checkErr = refused
 	before = len(s.log())
-	if err := runUp(context.Background(), &bytes.Buffer{}); err == nil || err.Error() != refused.Message() {
+	if err := runUp(context.Background(), &bytes.Buffer{}, false); err == nil || err.Error() != refused.Message() {
 		t.Errorf("a stack the check refuses made cyfr up answer %v", err)
 	}
 	if log := s.log()[before:]; slices.Contains(log, "ENGINE start up") {
@@ -325,7 +325,7 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.engine.startReceipt = okReceipt("start")
 	var out bytes.Buffer
-	if err := runUp(context.Background(), &out); err != nil {
+	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up in a source checkout answered %v:\n%s", err, out.String())
 	}
 	out.Reset()
@@ -338,12 +338,12 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 }
 
 // `cyfr down` stops every service of the project through the engine, under
-// the lock; a stop it cannot verify is access_uncertain's sentence and a
+// the lock, saying so before the stop's wait; a stop it cannot verify is access_uncertain's sentence and a
 // failure, never "stopped".
 func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	var out bytes.Buffer
-	if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
+	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nCYFR server stopped.\n" {
 		t.Fatalf("cyfr down answered %v:\n%s", err, out.String())
 	}
 	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE stop down all=true"}) {
@@ -377,7 +377,7 @@ func TestComposeKeysInEnvAreRefusedBeforeAnyDockerCall(t *testing.T) {
 		}
 	}
 	for name, command := range map[string]func(r *restoreScenario) error{
-		"up":   func(*restoreScenario) error { return runUp(context.Background(), &bytes.Buffer{}) },
+		"up":   func(*restoreScenario) error { return runUp(context.Background(), &bytes.Buffer{}, false) },
 		"down": func(*restoreScenario) error { return runDown(context.Background(), &bytes.Buffer{}) },
 		// The scenario's home is on the release its update installed: its
 		// compose file goes back to the one before, so this update has a
@@ -453,7 +453,7 @@ func TestUpRefusesThroughTheRealEngine(t *testing.T) {
 			}
 			docker := &stoppedDocker{}
 			useRealEngine(t, docker)
-			err := runUp(context.Background(), &bytes.Buffer{})
+			err := runUp(context.Background(), &bytes.Buffer{}, false)
 			if err == nil || err.Error() != want {
 				t.Fatalf("cyfr up answered %v, want %q", err, want)
 			}
@@ -470,10 +470,12 @@ func TestUpRefusesThroughTheRealEngine(t *testing.T) {
 // reasons. A new exec of docker anywhere else in the commands fails here.
 func TestEveryDockerCallRunsThroughTheEngine(t *testing.T) {
 	allowed := map[string]string{
-		// The warm pull of a new project's images, in the sequence both
-		// of init's faces run: outside the lock, and a pull changes
-		// nothing of the stack.
-		"initProject": "init's warm pull",
+		// The pull of the images a first run, a start of cyfr up or a
+		// change of how CYFR is reached needs and this machine lacks, said
+		// as it goes, at a terminal with docker's own progress: a pull
+		// changes nothing of the stack. initProject, upWith and
+		// changeBrowser call it.
+		"warmPull": "the pull of the images a run needs, through warmPull",
 		// Whether this account reaches Docker and where that Docker runs
 		// containers, before any project exists; it changes nothing.
 		"askDocker": "the look at the machine before a project",
@@ -952,7 +954,7 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	var out bytes.Buffer
-	err := runUp(ctx, &out)
+	err := runUp(ctx, &out, false)
 	var refusal *access.Refusal
 	if !errors.As(err, &refusal) || refusal.Code != "tailnet_node_mismatch" || err.Error() != refusal.Message() || ExitStatus(err) != exitStartedLocally {
 		t.Fatalf("cyfr up answered %v (exit %d), want tailnet_node_mismatch's sentence and exit 3\n%s", err, ExitStatus(err), out.String())
@@ -970,5 +972,65 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 	_, stderr, status := runAsCyfr(t, "real-mismatch", dir, "up")
 	if want := "Error: " + refusal.Message() + "\n"; status != exitStartedLocally || stderr != want {
 		t.Errorf("cyfr up exited %d, printing %q; want exit 3 and %q", status, stderr, want)
+	}
+}
+
+// A start of a CYFR that is set up pulls the images its compose file
+// starts that this machine lacks, that one alone, before the start, as the
+// first run says it; with every image there it pulls nothing, and with
+// --no-pull it does not look.
+func TestUpPullsOnlyTheImagesThisMachineLacks(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		absent bool
+		noPull bool
+	}{{"one absent", true, false}, {"all present", false, false}, {"one absent, --no-pull", true, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.engine.startReceipt = okReceipt("start")
+			images := imagesFromCompose("docker-compose.yml", existingSelection(".env").profiles)
+			if len(images) < 2 {
+				t.Fatalf("the scenario's start names %d images", len(images))
+			}
+			if c.absent {
+				s.answer("image.absent", images[1]+"\n")
+			}
+			var out bytes.Buffer
+			if err := upSetUp(context.Background(), initOptions{noPull: c.noPull}, &out, &out); err != nil {
+				t.Fatalf("cyfr up answered %v:\n%s", err, out.String())
+			}
+			log := s.log()
+			var pulls, looks []string
+			for _, line := range log {
+				// The pull runs in this process's group, as the first
+				// run's does, so Ctrl-C reaches it: the stand-in notes that.
+				line, _, _ = strings.Cut(line, " {")
+				switch {
+				case strings.HasPrefix(line, "pull "):
+					pulls = append(pulls, line)
+				case strings.HasPrefix(line, "image inspect "):
+					looks = append(looks, line)
+				}
+			}
+			var want []string
+			if c.absent && !c.noPull {
+				want = []string{"pull --quiet " + images[1]}
+				if !strings.Contains(out.String(), "Pulling "+shortDigest(images[1])+"\n") {
+					t.Errorf("the start did not say its pull:\n%s", out.String())
+				}
+				if slices.IndexFunc(log, func(l string) bool { return strings.HasPrefix(l, want[0]) }) > slices.Index(log, "ENGINE start up") {
+					t.Errorf("the pull came after the start:\n%s", strings.Join(log, "\n"))
+				}
+			}
+			if !slices.Equal(pulls, want) {
+				t.Errorf("docker pulled %q, want %q", pulls, want)
+			}
+			if wantLooks := len(images); c.noPull && len(looks) != 0 || !c.noPull && len(looks) != wantLooks {
+				t.Errorf("docker looked at %d images (--no-pull %v), want one look each unless --no-pull:\n%s", len(looks), c.noPull, strings.Join(looks, "\n"))
+			}
+			if !slices.Contains(log, "ENGINE start up") {
+				t.Errorf("cyfr up did not start:\n%s", strings.Join(log, "\n"))
+			}
+		})
 	}
 }

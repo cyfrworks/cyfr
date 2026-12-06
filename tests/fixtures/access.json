@@ -5002,7 +5002,6 @@
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Link for the CYFR app: off",
-        "Certificate email: none",
         "Ports opened on this machine: none"
       ]
     },
@@ -5018,7 +5017,6 @@
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:8080",
         "Link for the CYFR app: off",
-        "Certificate email: none",
         "Ports opened on this machine: none"
       ]
     },
@@ -5039,7 +5037,6 @@
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.tail1a2b3c.ts.net",
         "Link for the CYFR app: off",
-        "Certificate email: none",
         "Ports opened on this machine: none"
       ]
     },
@@ -5080,7 +5077,6 @@
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
         "Link for the CYFR app: off",
-        "Certificate email: none",
         "Ports opened on this machine: 80 and 443"
       ]
     },
@@ -5099,7 +5095,6 @@
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
         "Link for the CYFR app: off",
-        "Certificate email: none",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
       ]
@@ -5118,7 +5113,6 @@
         "Who can reach CYFR: this computer, and the CYFR app on the devices you approve",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Link for the CYFR app: on",
-        "Certificate email: none",
         "Ports opened on this machine: none"
       ]
     },
@@ -5139,7 +5133,6 @@
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
         "Link for the CYFR app: on",
-        "Certificate email: none",
         "Ports opened on this machine: 80 and 443"
       ]
     },
@@ -5156,7 +5149,6 @@
         "Who can reach CYFR: whoever your own proxy lets through, who still has to sign in",
         "Browser address: each CYFR's own address",
         "Link for the CYFR app: off",
-        "Certificate email: none",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
       ]

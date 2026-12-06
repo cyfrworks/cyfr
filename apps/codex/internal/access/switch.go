@@ -197,7 +197,7 @@ func wordsText(w Words) string {
 	if address := cmp.Or(w.Shared(), w.Hosted); address != "" {
 		text += ", at " + address
 	}
-	if w.CertificateEmail != "none" {
+	if w.CertificateEmail != "" {
 		text += ", certificate email " + w.CertificateEmail
 	}
 	return text

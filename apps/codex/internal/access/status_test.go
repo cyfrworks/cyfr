@@ -140,7 +140,7 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	email := h.preview(Target{Browser: BrowserDomain, Domain: "home.example.com", ACMEEmail: "ops@example.com"}, "")
-	if len(email.AddressChanges) != 0 || email.OldWords.CertificateEmail != "none" || email.NewWords.CertificateEmail != "ops@example.com" {
+	if len(email.AddressChanges) != 0 || email.OldWords.CertificateEmail != "" || email.NewWords.CertificateEmail != "ops@example.com" {
 		t.Errorf("an email-only change previews %+v", email)
 	}
 }
