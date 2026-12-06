@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -404,6 +405,72 @@ func (e *fakeEngine) Status(ctx context.Context) (access.Status, error) {
 		st.HeadErr = err
 	}
 	return st, nil
+}
+
+// Runs answers whether the test's status lists a container running; a
+// Docker the status says did not answer is its error.
+func (e *fakeEngine) Runs(ctx context.Context) (bool, error) {
+	e.s.logLine("runs")
+	if err := e.s.status.Unobserved; err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(e.s.status.Containers, access.Container.Running), nil
+}
+
+// StartImages answers the images of the services h selects, read as
+// compose merges docker-compose.yml and docker-compose.override.yml: a
+// service's image and build as the last file gives them. It is a read the
+// log does not record.
+func (e *fakeEngine) StartImages(ctx context.Context, h access.Head) ([]access.StartImage, error) {
+	type service struct {
+		Image    string   `yaml:"image"`
+		Build    any      `yaml:"build"`
+		Profiles []string `yaml:"profiles"`
+	}
+	merged := map[string]*service{}
+	for _, name := range []string{"docker-compose.yml", "docker-compose.override.yml"} {
+		data, err := os.ReadFile(filepath.Join(e.dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var c struct {
+			Services map[string]service `yaml:"services"`
+		}
+		if err := yaml.Unmarshal(data, &c); err != nil {
+			return nil, err
+		}
+		for svcName, svc := range c.Services {
+			m := merged[svcName]
+			if m == nil {
+				m = &service{}
+				merged[svcName] = m
+			}
+			if svc.Image != "" {
+				m.Image = svc.Image
+			}
+			if svc.Build != nil {
+				m.Build = svc.Build
+			}
+			if svc.Profiles != nil {
+				m.Profiles = svc.Profiles
+			}
+		}
+	}
+	buildable := map[string]bool{}
+	for _, svc := range merged {
+		selected := len(svc.Profiles) == 0 || slices.ContainsFunc(svc.Profiles, func(p string) bool { return slices.Contains(h.Profiles, p) })
+		if selected && svc.Image != "" {
+			buildable[svc.Image] = buildable[svc.Image] || svc.Build != nil
+		}
+	}
+	var images []access.StartImage
+	for _, ref := range slices.Sorted(maps.Keys(buildable)) {
+		images = append(images, access.StartImage{Ref: ref, Buildable: buildable[ref]})
+	}
+	return images, nil
 }
 
 // Preview derives the target's head with access.Derive from .env's port,

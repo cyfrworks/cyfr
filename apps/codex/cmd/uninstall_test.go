@@ -38,8 +38,10 @@ type uninstallDocker struct {
 	calls  []string
 	inUse  map[string]bool
 	absent map[string]bool
-	// noVolumes is a stack that never started, which made none.
-	noVolumes bool
+	// noVolumes is a stack that never started, which made none; with
+	// volumesLater it makes them after the uninstall's first look.
+	noVolumes, volumesLater bool
+	volumeLooks             int
 }
 
 func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result, error) {
@@ -54,7 +56,8 @@ func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result
 			res.Stdout = []byte("j1\n")
 		}
 	case "volume ls":
-		if !d.noVolumes {
+		d.volumeLooks++
+		if !d.noVolumes || d.volumesLater && d.volumeLooks > 1 {
 			res.Stdout = []byte("cyfr_homes\ncyfr_tailscale\n")
 		}
 	case "image rm":
@@ -332,14 +335,15 @@ func (s *uninstallScenario) volumeCall() string {
 }
 
 // ownCalls are the docker calls the uninstall makes after the stop: its
-// networks, the tailnet join's among them, and images removed.
+// networks, the tailnet join's among them, and images removed, its volumes
+// listed and kept.
 func (s *uninstallScenario) ownCalls() []string {
 	label := "label=com.docker.compose.project=" + access.ProjectName(s.dir)
 	calls := []string{"network ls -q --filter " + label, "network ls -q --filter label=com.cyfr.access.project=" + access.ProjectName(s.dir), "network rm n1 n2 j1"}
 	for _, image := range s.images() {
 		calls = append(calls, "image rm "+image)
 	}
-	return calls
+	return append(calls, "volume ls -q --filter "+label)
 }
 
 // The uninstall stops the stack as cyfr down does and removes nothing else
@@ -616,7 +620,7 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	var b strings.Builder
 	p.show(&b)
 	removed = "Stopping the CYFR server...\nRemoved the stack's containers.\nRemoved the link " + s.link + ".\nRemoved the stack's networks.\nRemoved the stack's images.\nRemoved this program.\nRemoved this program's record of the newest release.\n" +
-		p.left()
+		p.left(p.volumes)
 	return b.String(), removed
 }
 
@@ -667,6 +671,21 @@ func TestUninstallTakesOffAFirstRunNotFinished(t *testing.T) {
 				t.Errorf("this program, %s, is still there", s.self)
 			}
 		})
+	}
+}
+
+// The volumes a stack made by the end, after the plan looked, are named
+// at the end: the ending looks again.
+func TestUninstallEndingNamesTheVolumesThereAtTheEnd(t *testing.T) {
+	s := newUninstallScenario(t)
+	s.docker.noVolumes, s.docker.volumesLater = true, true
+	out, err := s.run(true)
+	if err != nil {
+		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+	}
+	plan, ending, _ := strings.Cut(out, "CYFR is uninstalled.")
+	if strings.Contains(plan, "volumes") || !strings.Contains(ending, "  the stack's volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n") {
+		t.Errorf("cyfr uninstall did not name, at its end alone, the volumes there then:\n%s", out)
 	}
 }
 

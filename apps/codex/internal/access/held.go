@@ -115,8 +115,9 @@ func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 	}
 	slices.Sort(other)
 	// A container left names the folder; with none, the project's name is
-	// its folder's (ProjectName).
-	where, folder := "in a folder named "+other[0], "that folder's full path"
+	// Docker's for the folder, its name lowercased and stripped
+	// (ProjectName), which is not the folder's own.
+	where, folder := "stopped, which Docker names "+other[0]+" after its folder", "that folder's full path"
 	res, err = e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", "label=" + labelProject + "=" + other[0],
 		"--format", `{{.Label "` + labelWorkingDir + `"}}`}, Deadline: probeDeadline})
 	if dir, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), "\n"); err == nil && dir != "" {

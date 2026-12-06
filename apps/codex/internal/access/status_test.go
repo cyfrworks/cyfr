@@ -305,3 +305,29 @@ func TestStatusNamesNodeIDsOnlyForTheSameName(t *testing.T) {
 		}
 	}
 }
+
+// The images a start runs are the configuration's, the default file set's
+// override included: an image the override names replaces the base
+// file's, and one a service builds is said to be built.
+func TestStartImagesAreTheConfigurationsOverrideIncluded(t *testing.T) {
+	h := newHome(t)
+	const local = "proof/cyfr:local"
+	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("services:\n  cyfr:\n    image: "+local+"\n    build: .\n  link:\n    image: "+local+"\n"))
+	head, err := h.e.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, err := h.e.StartImages(bg, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(images, StartImage{Ref: local, Buildable: true}) {
+		t.Errorf("the start's images %+v do not hold the override's %s, built", images, local)
+	}
+	if slices.ContainsFunc(images, func(i StartImage) bool { return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr:") }) {
+		t.Errorf("the start's images %+v hold the base file's cyfr image, which no service runs", images)
+	}
+	if !slices.ContainsFunc(images, func(i StartImage) bool { return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr-locus:") && i.Buildable }) {
+		t.Errorf("the start's images %+v do not hold Locus's, which the base file builds", images)
+	}
+}

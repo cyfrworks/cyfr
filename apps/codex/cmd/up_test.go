@@ -350,7 +350,7 @@ func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nCYFR server stopped.\n" {
 		t.Fatalf("cyfr down answered %v:\n%s", err, out.String())
 	}
-	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE status", "ENGINE stop down all=true"}) {
+	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE runs", "ENGINE stop down all=true"}) {
 		t.Errorf("cyfr down ran\n%s", strings.Join(log, "\n"))
 	}
 	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "exited"}}}
@@ -985,23 +985,31 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 }
 
 // A start whose pull of an image this machine lacks fails cannot start:
-// it ends there, nothing started, naming the image in Docker's words, said
-// once, and the next step, cyfr up's or the CYFR app's Set up and start's,
-// where it went on to a start that failed with nothing to do next.
+// it ends there, before the start, naming the image in Docker's words,
+// said once, and the next step, cyfr up's or the CYFR app's Try again,
+// where it went on to a start that failed with nothing to do next. An
+// image a service builds is warned of instead, and the start goes on to
+// build it.
 func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 	for _, c := range []struct {
-		name     string
-		withLink bool
-		again    string
-	}{{"cyfr up", true, "run cyfr up again"}, {"the CYFR app's Set up and start", false, "press Set up and start again"}} {
+		name      string
+		withLink  bool
+		buildable bool
+		again     string
+	}{
+		{"cyfr up", true, false, "run cyfr up again"},
+		{"the CYFR app's Set up and start", false, false, "press Try again"},
+		{"an image a service builds", true, true, ""},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.engine.startReceipt = okReceipt("start")
-			images := imagesFromCompose("docker-compose.yml", existingSelection(".env").profiles)
-			if len(images) < 2 {
-				t.Fatalf("the scenario's start names %d images", len(images))
+			// cyfr's image no service builds; locus's, the shipped file builds.
+			image := pulledImage(t, "ghcr.io/cyfrworks/cyfr:")
+			if c.buildable {
+				image = pulledImage(t, "ghcr.io/cyfrworks/cyfr-locus:")
 			}
-			s.answer("image.absent", images[1]+"\n")
+			s.answer("image.absent", image+"\n")
 			s.answer("pull.err", "Error response from daemon:\n  manifest unknown\n")
 			s.answer("pull.exit", "1")
 			e, err := openEngine(".")
@@ -1010,17 +1018,77 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 			}
 			var out bytes.Buffer
 			err = upWith(context.Background(), e, &out, c.withLink, true)
-			want := "Nothing was started: the image " + shortDigest(images[1]) + " could not be pulled (Error response from daemon: manifest unknown), and this computer does not have it. Check that this computer reaches the network, then " + c.again
+			log := s.log()
+			if c.buildable {
+				warned := "Warning: the image " + shortDigest(image) + " could not be pulled (Error response from daemon: manifest unknown), and this computer does not have it; the start builds it\n"
+				if err != nil || !strings.Contains(out.String(), warned) || !slices.Contains(log, "ENGINE start up") {
+					t.Fatalf("a failed pull of a built image answered %v, want a warning and the start:\n%s", err, out.String())
+				}
+				return
+			}
+			want := "CYFR did not start: the image " + shortDigest(image) + " could not be pulled (Error response from daemon: manifest unknown), and this computer does not have it. Check that this computer reaches the network, then " + c.again
 			if err == nil || err.Error() != want {
 				t.Fatalf("the start answered %v, want %q:\n%s", err, want, out.String())
 			}
 			if strings.Contains(out.String(), "manifest unknown") || strings.Contains(out.String(), "continuing anyway") {
 				t.Errorf("the start said Docker's words beside its refusal, or went on:\n%s", out.String())
 			}
-			if log := s.log(); slices.Contains(log, "ENGINE start up") {
+			if slices.Contains(log, "ENGINE start up") {
 				t.Errorf("the start went on past the failed pull:\n%s", strings.Join(log, "\n"))
 			}
 		})
+	}
+}
+
+// pulledImage is the image of the scenario's compose file whose reference
+// begins with prefix.
+func pulledImage(t *testing.T, prefix string) string {
+	t.Helper()
+	for _, image := range imagesFromCompose("docker-compose.yml", existingSelection(".env").profiles) {
+		if strings.HasPrefix(image, prefix) {
+			return image
+		}
+	}
+	t.Fatalf("the scenario's start runs no image %s…", prefix)
+	return ""
+}
+
+// A start looks for and pulls the images the stack's configuration runs,
+// docker-compose.override.yml's included: an override naming another
+// image for cyfr is the one looked for and pulled, never the base file's,
+// which compose would not run.
+func TestAStartPullsTheImageAnOverrideNames(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.engine.startReceipt = okReceipt("start")
+	base := pulledImage(t, "ghcr.io/cyfrworks/cyfr:")
+	const local = "proof/cyfr:local"
+	if err := os.WriteFile("docker-compose.override.yml", []byte("services:\n  cyfr:\n    image: "+local+"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	s.answer("image.absent", local+"\n"+base+"\n")
+	e, err := openEngine(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := upWith(context.Background(), e, &out, true, true); err != nil {
+		t.Fatalf("the start answered %v:\n%s", err, out.String())
+	}
+	var pulls, looks []string
+	for _, line := range s.log() {
+		line, _, _ = strings.Cut(line, " {")
+		switch {
+		case strings.HasPrefix(line, "pull "):
+			pulls = append(pulls, line)
+		case strings.HasPrefix(line, "image inspect "):
+			looks = append(looks, line)
+		}
+	}
+	if !slices.Equal(pulls, []string{"pull --quiet " + local}) {
+		t.Errorf("the start pulled %q, want the override's image alone", pulls)
+	}
+	if slices.ContainsFunc(looks, func(l string) bool { return strings.HasSuffix(l, " "+base) }) {
+		t.Errorf("the start looked for the base file's image %s, which compose does not run:\n%s", base, strings.Join(looks, "\n"))
 	}
 }
 

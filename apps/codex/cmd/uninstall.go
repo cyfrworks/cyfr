@@ -424,13 +424,13 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	for _, image := range r.keptImages {
 		fmt.Fprintf(out, "The image %s stays: another container uses it.\n", image)
 	}
-	fmt.Fprint(out, p.left())
+	fmt.Fprint(out, p.left(r.volumes))
 	return nil
 }
 
 // stackVolumes are the volumes Docker holds of the stack named project,
-// read before the plan is shown, without the lock: the uninstall removes
-// none, so the plan and the ending name the same.
+// read for the plan before it is shown, without the lock; the ending
+// looks again, under it.
 func stackVolumes(ctx context.Context, project string) ([]string, error) {
 	e, err := openEngine(".")
 	if err != nil {
@@ -472,7 +472,7 @@ func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLoca
 // folder, the stack's volumes, this program's folder for this account and
 // the AppArmor profile, each of which holds the person's data or may serve
 // another CYFR, so this command removes none of them itself.
-func (p *uninstallPlan) left() string {
+func (p *uninstallPlan) left(volumes []string) string {
 	var b strings.Builder
 	b.WriteString("CYFR is uninstalled. Left as they were:\n")
 	fmt.Fprintf(&b, "  every file in %s, CYFR's data among them, which this command removes:\n    %s\n", p.dir, folderRemoval(p.dir))
@@ -492,8 +492,8 @@ func (p *uninstallPlan) left() string {
 	} else if p.packaged != "" {
 		fmt.Fprintf(&b, "  this program, %s\n", p.packaged)
 	}
-	if len(p.volumes) > 0 {
-		fmt.Fprintf(&b, "  the stack's volumes, which this command removes:\n    docker volume rm %s\n", shellQuote(p.volumes))
+	if len(volumes) > 0 {
+		fmt.Fprintf(&b, "  the stack's volumes, which this command removes:\n    docker volume rm %s\n", shellQuote(volumes))
 	}
 	if p.appArmor != "" {
 		fmt.Fprintf(&b, "  this machine's AppArmor profile %s, which every CYFR on it may share and this command removes:\n    %s\n", p.appArmor, appArmorRemoval(p.appArmor))
@@ -511,6 +511,7 @@ type uninstallRun struct {
 	out        io.Writer
 	gone       []string
 	keptImages []string
+	volumes    []string
 }
 
 func (r *uninstallRun) done(what string) {
@@ -583,8 +584,12 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		}
 		return res, err
 	}
-	res, err := docker("network", "ls", "-q", "--filter", "label=com.docker.compose.project="+p.project)
-	networks := strings.Fields(string(res.Stdout))
+	label := "label=com.docker.compose.project=" + p.project
+	listed := func(kind string) ([]string, error) {
+		res, err := docker(kind, "ls", "-q", "--filter", label)
+		return strings.Fields(string(res.Stdout)), err
+	}
+	networks, err := listed("network")
 	if err == nil {
 		// The tailnet join's network is no compose network: it carries the
 		// join's label alone.
@@ -611,6 +616,10 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		}
 	}
 	r.done("the stack's images")
+	// The volumes stay; they are listed to be named at the end.
+	if r.volumes, err = listed("volume"); err != nil {
+		return r.failed("listing the stack's volumes", err)
+	}
 	if p.self != "" {
 		if err := os.Remove(p.self); err != nil {
 			return r.failed("removing this program "+p.self, err)

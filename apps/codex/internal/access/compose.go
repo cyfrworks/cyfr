@@ -255,6 +255,7 @@ func (e *Engine) dropFiles(extra []string, finishing bool) error {
 type config struct {
 	Services map[string]struct {
 		Image       string             `yaml:"image"`
+		Build       any                `yaml:"build"`
 		Profiles    []string           `yaml:"profiles"`
 		Environment map[string]*string `yaml:"environment"`
 		Ports       []publication      `yaml:"ports"`

@@ -613,6 +613,7 @@ type fakeConfig struct {
 type fakeService struct {
 	ContainerName string            `yaml:"container_name,omitempty"`
 	Image         string            `yaml:"image,omitempty"`
+	Build         any               `yaml:"build,omitempty"`
 	Profiles      []string          `yaml:"profiles,omitempty"`
 	Environment   map[string]string `yaml:"environment,omitempty"`
 	Ports         []fakePort        `yaml:"ports,omitempty"`
@@ -768,6 +769,9 @@ func (f *fakeDocker) load(files, profiles []string, env []string, stdin string) 
 			}
 			if v, ok := raw["image"].(string); ok {
 				svc.Image = interpolate(v, lookup)
+			}
+			if v, ok := raw["build"]; ok {
+				svc.Build = v
 			}
 			svc.Ports = mergePorts(svc.Ports, fakePorts(raw["ports"], lookup))
 			if v, ok := raw["profiles"].([]any); ok {
