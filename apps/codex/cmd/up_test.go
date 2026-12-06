@@ -15,7 +15,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -120,25 +119,18 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 // one is set up yet, it says how the first person is set up: on this
 // machine's screen when the cyfr-screen service runs, after a reboot when
 // it is enabled and not running, otherwise through the setup link, from a
-// phone or laptop with Tailscale on for a tailnet address, and with no
-// browser address on a machine with no display beside the ssh line. With
-// no setup token in .env there is no link to open: off the screen it says
-// nothing of setup. Any later start, and a log that cannot be read, says
-// the start and Prism's address alone.
+// phone or laptop with Tailscale on for a tailnet address. With no setup
+// token in .env there is no link to open: off the screen it says nothing
+// of setup. With no browser address, every start then says how a browser
+// on other devices is added, with a display or none and no ssh line. Any
+// later start, and a log that cannot be read, says the start and Prism's
+// address alone besides.
 func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	const startedAt = "2026-10-28T00:01:02.123456789Z"
 	const line = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
 	const token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testLinkLine
 	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine
-	account, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	host, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, c := range []struct {
 		name, env, log, exit string
 		enabled, active      bool
@@ -154,10 +146,7 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		{name: "local with a display", env: local, log: line, exit: "0", container: true, display: true,
 			after: "\nOpen " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
 		{name: "local with no display", env: local, log: line, exit: "0", container: true,
-			after: "\nOpen " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n" +
-				"The first person is set up in a browser, not from this terminal alone.\n" +
-				"From another computer: ssh -L 4123:127.0.0.1:4123 " + account.Username + "@" + host + ", then open the link there.\n" +
-				"With no other computer: run cyfr access browser tailnet (needs a Tailscale account); your phone opens its link.\n"},
+			after: "\nOpen " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
 		{name: "a screen to reboot into", env: local, log: line, exit: "0", container: true, enabled: true,
 			after: "\nNow run sudo reboot. This screen opens setup at power-on.\n"},
 		{name: "a screen that runs", env: local, log: line, exit: "0", container: true, enabled: true, active: true,
@@ -200,9 +189,11 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			}
 			want := "CYFR server started.\n  Prism on this computer: " + testPrivateAt + strconv.Itoa(head.Port) + "/\n"
 			if head.PublicURL != "" {
-				want += "  Prism in a browser:     " + head.PublicURL + "/\n"
+				want += "  Prism in a browser:     " + head.PublicURL + "/\n" + c.after
+			} else {
+				// With no browser address nothing stands apart.
+				want += strings.TrimPrefix(c.after, "\n") + addBrowser + "\n"
 			}
-			want += c.after
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 			}
@@ -483,7 +474,7 @@ func TestEveryDockerCallRunsThroughTheEngine(t *testing.T) {
 		// change of how CYFR is reached needs and this machine lacks, said
 		// as it goes, at a terminal with docker's own progress: a pull
 		// changes nothing of the stack. initProject, upWith and
-		// changeBrowser call it.
+		// runAccess call it.
 		"warmPull": "the pull of the images a run needs, through warmPull",
 		// Whether this account reaches Docker and where that Docker runs
 		// containers, before any project exists; it changes nothing.

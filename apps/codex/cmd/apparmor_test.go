@@ -42,11 +42,6 @@ func notLoaded(again string) string {
 		"Run `" + loadCommand + "`, then run `" + again + "` again"
 }
 
-// declined is the refusal of a person who answered no.
-func declined(again string) string {
-	return "The AppArmor profile was not loaded, so nothing was changed. Run `" + again + "` again when you want to go on"
-}
-
 // appArmorOn makes the machine the tests stand on, its own seams kept, an
 // Ubuntu 26.04 whose kernel enforces AppArmor and holds the profiles named
 // loaded, until t ends.
@@ -92,7 +87,7 @@ func TestAppArmorLeavesAMachineAlone(t *testing.T) {
 }
 
 // At a terminal on Ubuntu 26.04, a kernel that holds no profile of this
-// name, an older one's included, is shown the two commands, asked once,
+// name, an older one's included, is shown the two commands, asked nothing,
 // and they run through one sudo after its own prompt with the profile
 // built into cyfr as their input, under its name, whatever a project
 // folder holds; the login is forgotten after.
@@ -105,6 +100,7 @@ func TestAppArmorLoadsThroughOneSudo(t *testing.T) {
 			}
 			s := standInMachine(t)
 			s.appArmor, s.loaded = true, loaded
+			askInput = strings.NewReader("")
 			out, err := ensure(t)
 			if err != nil {
 				t.Fatalf("ensure: %v\n%s", err, out)
@@ -116,9 +112,9 @@ func TestAppArmorLoadsThroughOneSudo(t *testing.T) {
 			if s.authenticated != 1 || s.forgotten != 1 {
 				t.Errorf("sudo asked %d times and forgot %d times, want once each", s.authenticated, s.forgotten)
 			}
-			shown := notHeld + "These commands load it, as root, the profile built into this cyfr as their input:\n  " + want[0] + "\n  " + want[1] + "\nLoad it? (yes/no) "
-			if !strings.HasPrefix(out, shown) || !strings.HasSuffix(out, passwordSentence) {
-				t.Errorf("printed:\n%s\nwant it to begin\n%s\nand end with the password sentence", out, shown)
+			shown := notHeld + "These commands load it, as root, the profile built into this cyfr as their input:\n  " + want[0] + "\n  " + want[1] + "\n" + passwordSentence
+			if out != shown {
+				t.Errorf("printed:\n%s\nwant\n%s", out, shown)
 			}
 		})
 	}
@@ -135,19 +131,19 @@ func TestAppArmorSaysALoadThatFailed(t *testing.T) {
 	}
 }
 
-// Answered no, and for an account outside the sudo and admin groups, the
-// profile is not loaded and sudo is never asked.
-func TestAppArmorDeclinedLoadsNothing(t *testing.T) {
-	t.Run("answered no", func(t *testing.T) {
+// An interrupt at sudo's own prompt, and an account outside the sudo and
+// admin groups, leave the profile not loaded; the account outside is
+// never asked for a password.
+func TestAppArmorStoppedLoadsNothing(t *testing.T) {
+	t.Run("an interrupt at sudo's prompt", func(t *testing.T) {
 		s := standInMachine(t)
 		s.appArmor = true
-		askInput = strings.NewReader("no\n")
-		out, err := ensure(t)
-		if want := declined("cyfr up"); err == nil || err.Error() != want {
-			t.Fatalf("answered %v, want %q\n%s", err, want, out)
-		}
-		if s.applied != nil || s.authenticated != 0 {
-			t.Errorf("applied %q, sudo asked %d times", s.applied, s.authenticated)
+		ctx := interruptAtSudo(t, &machine.authenticate)
+		var out bytes.Buffer
+		err := ensureAppArmor(ctx, &out, "cyfr up")
+		wantInterrupted(t, err, stoppedAtSudo)
+		if s.applied != nil || s.forgotten != 1 {
+			t.Errorf("applied %q, forgot sudo's login %d times, want nothing applied and once\n%s", s.applied, s.forgotten, out.String())
 		}
 	})
 	t.Run("outside the groups", func(t *testing.T) {
@@ -160,7 +156,7 @@ func TestAppArmorDeclinedLoadsNothing(t *testing.T) {
 		if !strings.Contains(out, "\n  "+loadCommand+"\n") {
 			t.Errorf("the account was not shown the one command for whoever administers the machine:\n%s", out)
 		}
-		if s.applied != nil || s.authenticated != 0 || strings.Contains(out, "Load it?") {
+		if s.applied != nil || s.authenticated != 0 || strings.Contains(out, "(yes/no)") {
 			t.Errorf("applied %q, sudo asked %d times, or the question was asked:\n%s", s.applied, s.authenticated, out)
 		}
 	})
@@ -232,23 +228,20 @@ func TestTheLoadCommandIsTheKeepers(t *testing.T) {
 	}
 }
 
-// The first run asks before it writes anything: a person who declines
-// keeps the folder as it was, and one who loads it gets .env naming the
-// profile.
-func TestInitAsksBeforeItWritesAnything(t *testing.T) {
+// The first run loads the profile before it writes anything: one stopped
+// at sudo's prompt keeps the folder as it was.
+func TestInitLoadsBeforeItWritesAnything(t *testing.T) {
 	dir := newInitProject(t)
 	useFakeEngine(t)
 	s := standInMachine(t)
 	s.appArmor = true
-	askInput = strings.NewReader("no\n")
+	ctx := interruptAtSudo(t, &machine.authenticate)
 	before, _ := os.ReadDir(dir)
 	var out bytes.Buffer
-	err := initProject(context.Background(), initOptions{}, nil, &out, &out)
-	if want := declined("cyfr up"); err == nil || err.Error() != want {
-		t.Fatalf("init answered %v, want %q\n%s", err, want, out.String())
-	}
+	err := initProject(ctx, initOptions{}, nil, &out, &out)
+	wantInterrupted(t, err, stoppedAtSudo)
 	if after, _ := os.ReadDir(dir); len(after) != len(before) {
-		t.Errorf("init declined wrote %v, where the folder held %v", after, before)
+		t.Errorf("init stopped at sudo wrote %v, where the folder held %v", after, before)
 	}
 }
 
@@ -287,19 +280,19 @@ func TestUpLoadsTheProfileBeforeAnythingStarts(t *testing.T) {
 	}
 }
 
-// cyfr update asks for the release's profile before it changes anything:
-// a person who declines keeps the running stack, its release and its .env.
-func TestUpdateAsksBeforeItStops(t *testing.T) {
+// cyfr update loads the release's profile before it changes anything:
+// one stopped at sudo's prompt keeps the running stack, its release and
+// its .env.
+func TestUpdateLoadsBeforeItStops(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	appArmorOn(t, olderName)
 	machine.groups = func(context.Context, string) []string { return []string{"sudo"} }
+	machine.terminal = func() bool { return true }
 	askTerminal = func() bool { return true }
-	askInput = strings.NewReader("no\n")
+	ctx := interruptAtSudo(t, &machine.authenticate)
 	env, _ := os.ReadFile(".env")
-	out, err := s.run(context.Background())
-	if want := declined("cyfr update"); err == nil || err.Error() != want {
-		t.Fatalf("update answered %v, want %q\n%s", err, want, out)
-	}
+	_, err := s.run(ctx)
+	wantInterrupted(t, err, stoppedAtSudo)
 	if s.hasCall("ENGINE hold") || s.hasCall(profiles+"stop") || s.hasCall("SCAFFOLD WRITE") {
 		t.Errorf("update changed the stack before the offer:\n%s", strings.Join(s.log(), "\n"))
 	}

@@ -78,9 +78,8 @@
 #          environment starts neither proxy with no browser address and
 #          builds off; the same key in .env and an incoherent .env are each
 #          refused by `cyfr up` with the sentence the vectors hold, nothing
-#          started; and a .env with no kind, a first run left before its
-#          reach answer, is finished by `cyfr up` with no terminal as none
-#          and starts. The predicates are
+#          started; and a .env with no kind, a first run not finished, is
+#          finished by `cyfr up` with no terminal as none and starts. The predicates are
 #          predicates.sh's, held to canned objects by predicates-test.sh.
 #
 #   interrupt
@@ -1893,7 +1892,7 @@ modes_case() {
   grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the boot's own"
   env_set CYFR_HOST localhost
 
-  step "modes: a .env with no kind is a first run left before its reach answer: cyfr up with no terminal records none and starts"
+  step "modes: a .env with no kind is a first run not finished: cyfr up records none and starts"
   env_set CYFR_BROWSER
   cli_ok up-no-kind up
   expect_head none localhost

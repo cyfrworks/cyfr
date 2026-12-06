@@ -46,11 +46,6 @@ defmodule Mix.Tasks.Cyfr.Gen.AccessRefusals do
        kind <- ~w(domain tailnet_name email proxy_hops proxy_cidrs),
        do: {%{kind: kind}, ~w(input rule)}
      )},
-    {:access_invalid_asked,
-     for(
-       kind <- ~w(domain proxy_hops),
-       do: {%{kind: kind}, ~w(input rule)}
-     )},
     {:access_option_outside_browser,
      for(
        {option, browsers} <- [

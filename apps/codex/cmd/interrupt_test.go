@@ -118,10 +118,12 @@ func TestAccessQuestionsEndOnAnInterrupt(t *testing.T) {
 }
 
 // The process prints an interrupted question's sentence alone, on stderr,
-// and exits 130. The question is the first run's screen question, on a
-// stand-in machine that asks it whatever the host is.
+// and exits 130. The question is the first run's question whether to
+// install the requirements, on a stand-in machine that asks it whatever
+// the host is.
 func TestAnInterruptedQuestionPrintsItsSentence(t *testing.T) {
-	initProjectOnScreen(t)
+	s, _ := initProjectOnScreen(t)
+	s.reachable = false
 	t.Cleanup(func() { _ = upCmd.Flags().Set("no-pull", "false") })
 	in, asked := blockAfter(t)
 	askTerminal = func() bool { return true }
