@@ -44,7 +44,7 @@ wrote; every later build is locked to it, so a dependency the lock does not
 cover is refused. After changing dependencies, compile with --resolve to
 resolve afresh and keep the new lock.`,
 	Example: `  cyfr build compile r:local.my-api:0.1.0
-  cyfr build compile t:local.my-dashboard:0.1.0
+  cyfr build compile t:local.my-chart:0.1.0
   cyfr build compile --resolve r:local.my-api:0.1.0`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

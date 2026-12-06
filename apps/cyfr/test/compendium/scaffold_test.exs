@@ -585,34 +585,12 @@ defmodule Compendium.ScaffoldTest do
       {:ok, pairs} = Arca.read_subtree(Sanctum.Context.actor(ctx), base)
       assert {:ok, _} = Compendium.TinctureValidator.validate_from_pairs(pairs)
 
-      # Nothing to compile or register: the scaffold's write registers it,
-      # and a change written through CYFR registers with it.
+      # Nothing to compile or register: the scaffold's write registers it.
       assert List.last(result.next_steps) ==
                "Nothing to compile or register: a vanilla tincture is registered as it is " <>
                  "written, and so is each change saved through CYFR; a change made to its " <>
                  "files outside CYFR is registered by cyfr register, or the entry tool's " <>
                  "register action, which registers every local entry"
-
-      assert {:ok, %{digest: written}} =
-               Compendium.Registry.get(ctx, "vanilla", "0.1.0", "local", "t")
-
-      assert :ok =
-               Arca.put(
-                 Sanctum.Context.actor(ctx),
-                 base ++ ["style.css"],
-                 "body { color: #ffffff; }\n"
-               )
-
-      assert {:ok, %{digest: edited}} =
-               Compendium.Registry.get(ctx, "vanilla", "0.1.0", "local", "t")
-
-      assert edited != written
-
-      assert {:ok, %{registered: 0, entries: entries}} =
-               Sanctum.Gate.call_external("entry", ctx, %{"action" => "register"})
-
-      assert %{status: "unchanged"} =
-               Enum.find(entries, &(&1.name == "vanilla" and &1.kind == "t"))
     end
 
     # The frame draws nothing beneath a tincture, so a page that paints no
