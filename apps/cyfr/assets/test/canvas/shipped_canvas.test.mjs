@@ -91,9 +91,9 @@ import {
   text,
   today,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.9.4/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.9.5/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.4/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.5/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -770,15 +770,39 @@ describe("schedule_runs.changes", () => {
     assert.equal(state.scheduleRuns.length, MAX_SCHEDULE_RUNS)
     assert.deepEqual(state.scheduleRuns.slice(0, 2).map((r) => [r.occurrence_id, r.kind]), [["o12", "failed"], ["o11", "fired"]])
     assert.equal(state.scheduleRuns.at(-1).occurrence_id, "o3")
-    // A schedule's row carries the outcome of its last run heard of, and a
-    // failure's cause in its few words; one read back carries no cause.
+    // A schedule's row carries the outcome of its last run heard of.
     const [row] = scheduleRows(state, new Date("2026-10-27T09:00:00Z"))
     assert.equal(row.lastOutcome, "bad")
-    assert.equal(row.lastFailure, "Last run failed · timed out")
-    const unexplained = fold(state, "schedule_runs.changes", fired("o13", {kind: "failed", reason: null}), 2)
-    assert.equal(scheduleRows(unexplained, new Date("2026-10-27T09:00:00Z"))[0].lastFailure, "Last run failed")
-    const good = fold(unexplained, "schedule_runs.changes", fired("o14"), 3)
+    assert.equal(row.lastFailure, "Last run failed")
+    const good = fold(state, "schedule_runs.changes", fired("o14"), 3)
     assert.equal(scheduleRows(good, new Date("2026-10-27T09:00:00Z"))[0].lastFailure, null)
+  })
+
+  test("a schedule's last failed fire reads the same on a canvas that heard it live and on one opened after it", () => {
+    const now = new Date("2026-10-27T09:00:00Z")
+    const schedules = fold(EMPTY, "schedules.changes", {kind: "changed", schedule_id: "s1", name: "Morning report"}, 1)
+    const failed = (extra) => ({kind: "failed", schedule_id: "s1", occurrence_id: "o1", scheduled_for: "2026-10-27T08:00:00Z", ...extra})
+    // Heard live: the item as the scheduler's failure event carries it.
+    const live = (item) => scheduleRows(fold(schedules, "schedule_runs.changes", item, 1), now)[0].lastFailure
+    // Opened after it: the item as the stream's refresh reads it from the
+    // occurrence, which keeps no reason.
+    const opened = (item) => {
+      let state = resynced(schedules, "schedule_runs.changes")
+      state = fold(state, "schedule_runs.changes", item, null)
+      return scheduleRows(snapshotted(state, "schedule_runs.changes"), now)[0].lastFailure
+    }
+    // A fire refused before its run started: the live event names the run
+    // it would have been and a needs-setup cause; the occurrence read back
+    // names neither.
+    const refusedLive = live(failed({execution_id: "exec_1", reason: {class: "consent_required", cause: "needs_setup"}}))
+    const refusedOpened = opened(failed({execution_id: null, reason: null}))
+    // A fire whose run started and failed.
+    const ranLive = live(failed({execution_id: "exec_2", reason: {class: "timeout", cause: "timed_out"}}))
+    const ranOpened = opened(failed({execution_id: "exec_2", reason: null}))
+    assert.deepEqual(
+      [refusedLive, refusedOpened, ranLive, ranOpened],
+      ["Last run failed", "Last run failed", "Last run failed", "Last run failed"]
+    )
   })
 })
 
@@ -1935,10 +1959,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.9.4, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.9.5, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.9.4")
+    assert.equal(declared.version, "0.9.5")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
