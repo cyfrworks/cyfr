@@ -8,7 +8,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -41,24 +40,6 @@ var (
 func notLoaded(again string) string {
 	return "Locus runs under the AppArmor profile " + name + ", which this machine has not loaded, so nothing was changed. " +
 		"Run `" + loadCommand + "`, then run `" + again + "` again"
-}
-
-// stoppedAtSudo is how a load ends that an interrupt stopped at sudo's
-// own prompt.
-const stoppedAtSudo = "Interrupted; the AppArmor profile was not loaded, so nothing was changed."
-
-// interruptAtSudo makes sudo's own prompt on the machine authenticate
-// stands for the place a person presses Ctrl-C: the interrupt ends the
-// context it returns, and sudo, which the same Ctrl-C ends, refuses.
-func interruptAtSudo(t *testing.T, authenticate *func() error) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	*authenticate = func() error {
-		cancel()
-		return errors.New("sudo ended by the interrupt")
-	}
-	return ctx
 }
 
 // appArmorOn makes the machine the tests stand on, its own seams kept, an

@@ -1893,7 +1893,7 @@ modes_case() {
   grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the boot's own"
   env_set CYFR_HOST localhost
 
-  step "modes: a .env with no kind is a first run left before its reach answer: cyfr up with no terminal records none and starts"
+  step "modes: a .env with no kind is a first run not finished: cyfr up records none and starts"
   env_set CYFR_BROWSER
   cli_ok up-no-kind up
   expect_head none localhost

@@ -341,8 +341,7 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	if ctx.Err() != nil {
 		return errSetupCancelled
 	}
-	// The app asks nothing: a .env a first run at a terminal left before
-	// its reach question was answered is this computer only.
+	// A .env that does not say how CYFR is reached is this computer only.
 	if err := recordLocal(); err != nil {
 		return err
 	}

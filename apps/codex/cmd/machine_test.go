@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -135,6 +136,24 @@ func standInMachine(t *testing.T) *standIn {
 	}
 	machine.forget = func() { s.forgotten++ }
 	return s
+}
+
+// stoppedAtSudo is how a load ends that an interrupt stopped at sudo's
+// own prompt.
+const stoppedAtSudo = "Interrupted; the AppArmor profile was not loaded, so nothing was changed."
+
+// interruptAtSudo makes sudo's own prompt on the machine authenticate
+// stands for the place a person presses Ctrl-C: the interrupt ends the
+// context it returns, and sudo, which the same Ctrl-C ends, refuses.
+func interruptAtSudo(t *testing.T, authenticate *func() error) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	*authenticate = func() error {
+		cancel()
+		return errors.New("sudo ended by the interrupt")
+	}
+	return ctx
 }
 
 // initProjectOnScreen makes the working directory CYFR's folder for a

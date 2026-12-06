@@ -68,7 +68,7 @@ func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
 	if boot.Head.Browser != access.BrowserProxy || boot.BrowserAddress != "" || boot.Published == nil || boot.Head.Link() {
 		t.Errorf("the hosting machine boots as %+v at %q, want proxy with no browser address, its listener published, the link off", boot.Head, boot.BrowserAddress)
 	}
-	if strings.Contains(text, "/setup#") || strings.Contains(text, reachQuestion) || !strings.HasSuffix(text, "  "+hostingCreate+"\n") || !strings.Contains(text, "The hosting machine started: your proxy forwards each CYFR's address to http://"+access.DefaultPublish+".") {
+	if strings.Contains(text, "/setup#") || !strings.HasSuffix(text, "  "+hostingCreate+"\n") || !strings.Contains(text, "The hosting machine started: your proxy forwards each CYFR's address to http://"+access.DefaultPublish+".") {
 		t.Errorf("up --enterprise printed:\n%s", text)
 	}
 	if changes, err := ensureEnvFileKeys(".env"); err != nil || len(changes) != 0 {
@@ -161,7 +161,7 @@ func TestStatusAndWhoamiOnAHostingMachineNameNoCYFROfItsOwn(t *testing.T) {
 // was and nothing started.
 func TestUpEnterpriseRefusesAnOrdinaryCYFR(t *testing.T) {
 	s := newFirstRunScenario(t)
-	if out, err := firstUp(t, false, ""); err != nil {
+	if out, err := firstUp(t, false); err != nil {
 		t.Fatalf("the first run: %v\n%s", err, out)
 	}
 	before, err := os.ReadFile(".env")

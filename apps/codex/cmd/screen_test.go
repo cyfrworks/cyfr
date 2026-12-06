@@ -628,14 +628,14 @@ func TestScreenOffRunsTheCommandsThroughOneSudo(t *testing.T) {
 	}
 }
 
-// screenOnLine is the line of cyfr up's ending that says how this
+// screenOnLine is the last line of cyfr up's ending, which says how this
 // machine's screen shows CYFR.
-const screenOnLine = "  Prism on this screen:   run cyfr screen on\n"
+const screenOnLine = "To show CYFR on this machine's own screen, run cyfr screen on.\n"
 
 // The first run asks nothing about this machine's screen: on a machine
 // that can show CYFR, at a terminal, whose screen no display manager has
-// and does not show CYFR, its ending names cyfr screen on among the ways
-// CYFR is opened, as a later cyfr up's does; it runs nothing as root. A
+// and does not show CYFR, its ending names cyfr screen on after the ways
+// CYFR is opened, last, as a later cyfr up's does; it runs nothing as root. A
 // desktop, a screen that shows CYFR or is set to at the next boot, and a
 // run without a terminal get no such line.
 func TestTheFirstRunNamesScreenOnAndAsksNothingOfTheScreen(t *testing.T) {
@@ -667,14 +667,14 @@ func TestTheFirstRunNamesScreenOnAndAsksNothingOfTheScreen(t *testing.T) {
 				t.Errorf("the first run asked about the screen, applied %q or asked sudo %d times:\n%s", s.applied, s.authenticated, out.String())
 			}
 			named := strings.Count(out.String(), "cyfr screen on")
-			if got := strings.Contains(out.String(), startedHere(t)+screenOnLine); got != c.line || named > 1 || named == 1 != c.line {
+			if got := strings.Contains(out.String(), "  Prism on this computer: "+projectPrivate(t)+"/\n") && strings.HasSuffix(out.String(), addBrowser+"\n"+screenOnLine); got != c.line || named > 1 || named == 1 != c.line {
 				t.Errorf("the ending names cyfr screen on: %v, want %v:\n%s", got, c.line, out.String())
 			}
 			out.Reset()
 			if err := runUp(context.Background(), &out, false); err != nil {
 				t.Fatalf("a later cyfr up: %v\n%s", err, out.String())
 			}
-			if got := strings.Contains(out.String(), startedHere(t)+screenOnLine); got != c.line {
+			if got := strings.HasSuffix(out.String(), addBrowser+"\n"+screenOnLine); got != c.line {
 				t.Errorf("a later cyfr up's ending names cyfr screen on: %v, want %v:\n%s", got, c.line, out.String())
 			}
 		})
@@ -808,11 +808,4 @@ func TestTheScreensAppCommandIsHidden(t *testing.T) {
 	if strings.Contains(out, "\n  app ") {
 		t.Fatalf("the screen's help lists cyfr screen app:\n%s", out)
 	}
-}
-
-// startedHere is what a start of the CYFR in the working directory prints
-// first: that it started, and its private address.
-func startedHere(t *testing.T) string {
-	t.Helper()
-	return "CYFR server started.\n  Prism on this computer: " + projectPrivate(t) + "/\n"
 }

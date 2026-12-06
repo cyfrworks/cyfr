@@ -1982,12 +1982,6 @@ defmodule Prima.Refusal do
           invalid_input(input, kind, rule) <>
             " Nothing was changed. Correct it and run the command again."}
 
-  # The same input refused where `cyfr up` asked for it, and asks again on
-  # the next line: the reason alone, with no command to run again.
-  defp row({:access_invalid_asked, %{input: input, kind: kind, rule: rule}})
-       when is_binary(input) and is_map_key(@access_input_kinds, kind) and is_binary(rule),
-       do: {:invalid_argument, invalid_input(input, kind, rule)}
-
   defp row({:tailnet_https_off, %{name: name}}) when is_binary(name),
     do:
       {:setup_required,
