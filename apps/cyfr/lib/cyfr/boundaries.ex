@@ -2092,12 +2092,14 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 3],
     # The device list's roster: the tunnel listener decides each peer's
     # reach and tracks its sockets, its control channel answers the link
-    # service, the console shows the link and reads a pasted request, and
-    # a declared restore's commit ends what the link held open.
+    # service, the console shows the link and reads a pasted request with
+    # the code and check its CYFR app shows beside it, and a declared
+    # restore's commit ends what the link held open.
     "Sanctum.Link" => [
       admit: 2,
       changed_all: 1,
       channel_open: 2,
+      code: 1,
       link: 1,
       reach: 2,
       reconcile: 2,
