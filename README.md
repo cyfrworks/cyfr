@@ -545,7 +545,7 @@ A start that leaves CYFR answering on this machine only, because its tailnet mac
 
 **A domain address.** `cyfr access browser domain --domain <your domain>` serves CYFR at `https://<your domain>/` through the `caddy` service, which obtains its certificate over ACME. The domain must point at this machine, and ports 80 and 443 must be open (see [Prerequisites](#prerequisites)). Once the change is made, `cyfr access browser domain` resolves the domain from this machine and says `Done.` only when it resolves; otherwise it says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine.
 
-**Your own proxy.** `cyfr access browser proxy --domain <your domain>` is for a proxy you already run on this machine (nginx, a tunnel's client, a NAS's proxy), which serves `https://<your domain>/` and its certificate itself. The address you give is the one the browser shows, port included: a proxy on port 8443 is `--domain cyfr.example.com:8443`. A page at any other address cannot open CYFR's live connection, so its buttons do nothing, and CYFR's log says which address the page was at. CYFR starts no Caddy and publishes its proxy listener on this machine's loopback, at `127.0.0.1:4001` unless `--publish` names another IPv4 loopback address and port; point your proxy there, passing the `Host` it serves, the `X-Forwarded-For` and `X-Forwarded-Proto` headers, and the WebSocket upgrade (`Upgrade` and `Connection`), as this nginx site on port 8443 does:
+**Your own proxy.** `cyfr access browser proxy --domain <your domain>` is for a proxy you already run on this machine (nginx, a tunnel's client, a NAS's proxy), which serves `https://<your domain>/` and its certificate itself. The address you give is the one the browser shows, port included: a proxy on port 8443 is `--domain cyfr.example.com:8443`. A page at any other address cannot open CYFR's live connection, so its buttons do nothing, and CYFR's log says which address the page was at. CYFR starts no Caddy and publishes its proxy listener on this machine's loopback, at `127.0.0.1:4001` unless `--publish` names another IPv4 loopback address and port; point your proxy there, passing the `Host` it serves, the `X-Forwarded-For` and `X-Forwarded-Proto` headers, and the WebSocket upgrade (`Upgrade` and `Connection`), with buffers that hold CYFR's response headers, which outgrow nginx's default 4 KB (without them every canvas answers 502 Bad Gateway), as this nginx site on port 8443 does:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -567,6 +567,9 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
+        proxy_buffer_size 32k;
+        proxy_buffers 8 32k;
+        proxy_busy_buffers_size 64k;
     }
 }
 ```
