@@ -203,6 +203,7 @@ func Execute(ctx context.Context) error {
 		fmt.Fprintln(os.Stderr, i)
 	}
 	if err != nil && !errors.Is(err, prompt.ErrAborted) && !errors.As(err, new(handedOver)) {
+		err = forAPerson(err)
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		// The one line SilenceErrors swallows beyond the error itself:
 		// cobra's help pointer after an unrecognized command.
@@ -278,24 +279,16 @@ func serverURL(cfg *config.Config) string {
 	return cfg.CurrentURL()
 }
 
-// handleToolError maps well-known error sentinels to a helpful message,
-// otherwise falls back to a contextual or generic error. Commands return the
-// result so Execute prints it and main exits non-zero.
+// handleToolError maps a consent refusal to its explanation, otherwise
+// falls back to a contextual or generic error that keeps the chain, so
+// Execute still words an unreachable CYFR or a missing key (forAPerson).
+// Commands return the result so Execute prints it and main exits non-zero.
 // Pass an optional prefix string (e.g. "Register failed") for the fallback.
 func handleToolError(err error, prefix ...string) error {
 	// Leaving a wait for a fresh confirmation is the person's own Ctrl-C:
 	// Execute prints nothing for it and main exits 130.
 	if errors.Is(err, prompt.ErrAborted) {
 		return prompt.ErrAborted
-	}
-	// Capitalized, punctuated messages are deliberate here (staticcheck
-	// ST1005 would object): these errors ARE the CLI's user-facing output —
-	// Execute prints them verbatim as the command's final line.
-	if unreachable := (*mcp.UnreachableError)(nil); errors.As(err, &unreachable) {
-		return fmt.Errorf("CYFR could not be reached at %s. Check that it is running there, or name the CYFR this command line uses: cyfr context add <name> <address> (or --url for one command).", unreachable.Address)
-	}
-	if errors.Is(err, mcp.ErrAuthRequired) {
-		return errors.New("This command needs an API key: make one on CYFR's API Keys page and pass it with --token or CYFR_TOKEN.")
 	}
 	if msg, ok := explainConsentError(err); ok {
 		return errors.New(msg)
@@ -304,6 +297,25 @@ func handleToolError(err error, prefix ...string) error {
 		return fmt.Errorf("%s: %w", prefix[0], err)
 	}
 	return fmt.Errorf("Failed: %w", err)
+}
+
+// forAPerson words the two problems every command meets alike, whatever
+// wrapped them on the way out: no CYFR answered at the address, and CYFR
+// asked for a credential the call did not carry. It is the one place
+// those sentences are chosen, so a command, a version lookup and whoami
+// say the same thing. Every other error is returned as it is.
+//
+// Capitalized, punctuated messages are deliberate here (staticcheck
+// ST1005 would object): these errors ARE the CLI's user-facing output —
+// Execute prints them verbatim as the command's final line.
+func forAPerson(err error) error {
+	if unreachable := (*mcp.UnreachableError)(nil); errors.As(err, &unreachable) {
+		return fmt.Errorf("CYFR could not be reached at %s (%s). Check that it is running there, or name the CYFR this command line uses: cyfr context add <name> <address> (or --url for one command).", unreachable.Address, unreachable.Cause())
+	}
+	if errors.Is(err, mcp.ErrAuthRequired) {
+		return errors.New("This command needs an API key: make one on CYFR's API Keys page and pass it with --token or CYFR_TOKEN.")
+	}
+	return err
 }
 
 // renderResult prints a tool result in the format the invocation selected:

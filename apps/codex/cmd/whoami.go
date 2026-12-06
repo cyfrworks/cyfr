@@ -88,13 +88,14 @@ func composeWhoami(address string, session, registry map[string]any, registryErr
 // slug when claimed, or a parenthetical status when not. Provider / Email /
 // Athanor follow, memberships render as a single line when present.
 //
-// Five states drive the `<registry> name:` line:
+// The `<registry> name:` line has three states, and is left out when
+// this CYFR holds none of the person's push tokens, which only the
+// Registry page of a CYFR in dev mode makes: the registry name is read
+// through them, and the person's name here is the Name line.
 //
 //   - claimed:       `alice`
 //   - unclaimed:     `(no personal namespace claimed)`
-//   - no tokens:     `(no push tokens)`
 //   - not read:      `Registry name: (not read)`, registry.whoami failed
-//   - signed out:    skipped; output is just `No API key.`
 //
 // The pipe-delimited User ID follows the identity and membership fields
 // for support and command-line filtering.
@@ -105,13 +106,6 @@ func renderWhoami(composed map[string]any, registryErr error) {
 	userID, _ := session["user_id"].(string)
 	email, _ := session["email"].(string)
 	provider, _ := session["provider"].(string)
-
-	// Signed out (no local identity at all).
-	if userID == "" {
-		fmt.Println("No API key.")
-		fmt.Fprintln(os.Stderr, "Make one on CYFR's API Keys page and pass it with --token or CYFR_TOKEN.")
-		return
-	}
 
 	address, _ := composed["address"].(string)
 	if keyName, _ := session["key_name"].(string); keyName != "" {
@@ -140,10 +134,7 @@ func renderWhoami(composed map[string]any, registryErr error) {
 	case hasRegistry && authenticated:
 		cyfrUser = "(no personal namespace claimed)"
 		hint = "Your name is not finished yet: finish it in Settings."
-	case hasRegistry:
-		cyfrUser = "(no push tokens)"
-		hint = "Sync push tokens on CYFR's Registry page."
-	default:
+	case !hasRegistry:
 		cyfrUser = "(not read)"
 	}
 	label, _ := registry["registry"].(string)
@@ -151,7 +142,9 @@ func renderWhoami(composed map[string]any, registryErr error) {
 		label = "Registry"
 	}
 
-	fmt.Printf("%s name: %s\n", label, cyfrUser)
+	if cyfrUser != "" {
+		fmt.Printf("%s name: %s\n", label, cyfrUser)
+	}
 	if provider != "" {
 		fmt.Printf("Provider: %s\n", prettyProvider(provider))
 	}

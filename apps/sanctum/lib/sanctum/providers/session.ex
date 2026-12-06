@@ -163,10 +163,11 @@ defmodule Sanctum.Providers.Session do
     )
   end
 
-  def handle(%Context{authenticated: false}, %{"action" => "whoami"}) do
-    {:error,
-     {:invalid_argument, "Not authenticated. Sign in on CYFR's screen, or call with an API key."}}
-  end
+  # An anonymous whoami is the authentication refusal every gated tool
+  # answers (`auth_required`), so a client words "no credential" once, for
+  # every call, at the one place it reads that code.
+  def handle(%Context{authenticated: false}, %{"action" => "whoami"}),
+    do: {:error, :unauthenticated}
 
   def handle(%Context{} = ctx, %{"action" => "whoami"}) do
     # Local identity only. Registry identity (push tokens, personal namespace,
@@ -188,7 +189,7 @@ defmodule Sanctum.Providers.Session do
          }}
 
       {:error, :not_found} ->
-        {:error, {:invalid_argument, "Not authenticated."}}
+        {:error, :unauthenticated}
 
       {:error, _unread} ->
         {:error, {:unavailable, "Storage"}}

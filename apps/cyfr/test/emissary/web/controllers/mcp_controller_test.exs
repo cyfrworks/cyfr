@@ -1207,6 +1207,28 @@ defmodule Emissary.Web.MCPControllerTest do
     end
   end
 
+  describe "session.whoami with no credential" do
+    @describetag auth: :none
+
+    # The refusal a client words as "no key" for every tool, so the command
+    # line says one sentence for it, whoami included.
+    test "answers auth_required at 401", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> mcp_post(%{
+          "jsonrpc" => "2.0",
+          "id" => 1,
+          "method" => "tools/call",
+          "params" => %{"name" => "session", "arguments" => %{"action" => "whoami"}}
+        })
+
+      response = json_response(conn, 401)
+      assert response["error"]["code"] == Prima.MCP.Message.error_code(:auth_required)
+      refute response["error"]["message"] =~ "screen"
+    end
+  end
+
   describe "subscriptions/listen gating" do
     # This caller presents no credential.
     @describetag auth: :none

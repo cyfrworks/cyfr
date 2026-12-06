@@ -1312,7 +1312,7 @@ Commands marked with `[i]` support interactive selection when run without argume
 
 | Command | Description |
 |---------|-------------|
-| `cyfr whoami` | Show who this command line calls CYFR as: the API key's name, its person's name and role (administrator or person), the address it called, their name at the registry this CYFR is configured with, or that it is not finished yet (Settings' **Finish your name**), their athanor, their publisher memberships and their id here (`usr_…`) |
+| `cyfr whoami` | Show who this command line calls CYFR as: the API key's name, its person's name and role (administrator or person), the address it called, their name at the registry this CYFR is configured with, or that it is not finished yet (Settings' **Finish your name**), when this CYFR holds their push tokens (dev mode's **Registry** page makes them), their athanor, their publisher memberships and their id here (`usr_…`) |
 | `cyfr status` | Check system health (includes CLI version) |
 | `cyfr athanor get` | Your athanor: show it (whether it is provisioned, its settings, which you change on the **Settings** page, and the step a failed provisioning stopped at, which the Aqua panel's **Retry** retries) |
 
