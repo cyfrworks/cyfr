@@ -28,8 +28,10 @@
 # A display, a QMP or a tesseract that fails exits 2, so that no failed
 # read passes for words not shown.
 # Words are read on the display's grey, on its inverse and on its bright
-# pixels alone, twice its size: light text on dark, dark on light and
-# white on colour alike; dark words on a light box on a dark page, the
+# pixels alone, at twice its size and at three times: light text on dark,
+# dark on light and white on colour alike, and a small bold word, Prism's
+# name on its top bar, which twice its size reads as cvFR beside the
+# drawn mark; dark words on a light box on a dark page, the
 # CYFR app's main button, in that box alone. A key is a uniform
 # grey box in the display's bottom third, its label cropped to its own
 # bright pixels and read alone. Digits, words and Enter read reliably;
@@ -76,24 +78,27 @@ def tesseract(img, psm):
     return rows
 
 
-def words(img, scale=2):
+def words(img, scales=(2, 3)):
     """Each word the display shows, in reading order per line: (text, x0, y0,
-    x1, y1, line) in display pixels."""
-    grey = img.convert("L").resize((img.width * scale, img.height * scale), Image.LANCZOS)
+    x1, y1, line) in display pixels, as read at each of `scales`."""
     found = []
-    # The grey, its inverse, and its bright pixels alone, black on white
-    # (white on a coloured button).
-    for n, variant in enumerate((grey, ImageOps.invert(grey), grey.point(lambda v: 0 if v > 200 else 255))):
-        for text, x, y, w, h, line in tesseract(variant, 11):
-            found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (n,) + line))
+    for scale in scales:
+        grey = img.convert("L").resize((img.width * scale, img.height * scale), Image.LANCZOS)
+        # The grey, its inverse, and its bright pixels alone, black on white
+        # (white on a coloured button).
+        for n, variant in enumerate((grey, ImageOps.invert(grey), grey.point(lambda v: 0 if v > 200 else 255))):
+            for text, x, y, w, h, line in tesseract(variant, 11):
+                found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (scale, n) + line))
     # Dark words on a light box drawn on a dark page, a button the app
     # draws so, tesseract passes over in every variant above: each such
     # box is read alone, as one line.
+    scale = scales[0]
+    grey = img.convert("L").resize((img.width * scale, img.height * scale), Image.LANCZOS)
     for b, (x0, y0, x1, y1) in enumerate(light_boxes(img)):
         inner = grey.crop((x0 * scale, y0 * scale, x1 * scale, y1 * scale))
         for text, x, y, w, h, line in tesseract(ImageOps.expand(inner, border=20, fill=255), 7):
             x, y = x - 20 + x0 * scale, y - 20 + y0 * scale
-            found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (3, f"box{b}") + line[1:]))
+            found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, ("box", b) + line[1:]))
     return found
 
 
