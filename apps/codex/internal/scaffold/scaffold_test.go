@@ -372,8 +372,12 @@ func extracted(t *testing.T) []string {
 func TestSignedChecksumsExtract(t *testing.T) {
 	sc := readSignedChecksums(t)
 	serveScaffold(t, sc, sc.version, signedAssets(sc))
-	if err := Download(sc.version); err != nil {
-		t.Fatalf("Download: %v", err)
+	r, err := Fetch(sc.version)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if err := r.Write(false); err != nil {
+		t.Fatalf("Write: %v", err)
 	}
 	if got := extracted(t); !slices.Equal(got, []string{"configuration-guide.md", "docker-compose.yml"}) {
 		t.Errorf("extracted %v", got)
@@ -417,9 +421,9 @@ func TestUnverifiedChecksumsRefuse(t *testing.T) {
 			assets := signedAssets(sc)
 			c.edit(assets)
 			tarballGets := serveScaffold(t, sc, c.version, assets)
-			err := Download(c.version)
+			_, err := Fetch(c.version)
 			if !errors.Is(err, release.ErrUnverified) {
-				t.Errorf("Download = %v, want release.ErrUnverified", err)
+				t.Errorf("Fetch = %v, want release.ErrUnverified", err)
 			}
 			if n := tarballGets.Load(); n != 0 {
 				t.Errorf("the tarball was downloaded %d times", n)
@@ -436,9 +440,9 @@ func TestUnverifiedChecksumsRefuse(t *testing.T) {
 		assets := signedAssets(sc)
 		delete(assets, "checksums.txt"+release.BundleSuffix)
 		tarballGets := serveScaffold(t, sc, sc.version, assets)
-		err := Download(sc.version)
+		_, err := Fetch(sc.version)
 		if err == nil || errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "404") {
-			t.Errorf("Download = %v, want a 404 transport error", err)
+			t.Errorf("Fetch = %v, want a 404 transport error", err)
 		}
 		if n := tarballGets.Load(); n != 0 {
 			t.Errorf("the tarball was downloaded %d times", n)
@@ -480,7 +484,7 @@ func TestScaffoldMismatchIsUnverified(t *testing.T) {
 	assets["cyfr-scaffold.tar.gz"] = evilTarball(t)
 	serveScaffold(t, sc, sc.version, assets)
 
-	err := Download(sc.version)
+	_, err := Fetch(sc.version)
 	if !errors.Is(err, release.ErrUnverified) {
 		t.Fatalf("a signed checksums.txt beside an altered tarball answered %v, not ErrUnverified", err)
 	}

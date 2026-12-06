@@ -19,8 +19,12 @@ func TestExtractedFilesKeepTheirModeUnderAnyUmask(t *testing.T) {
 	t.Cleanup(func() { syscall.Umask(old) })
 	sc := readSignedChecksums(t)
 	serveScaffold(t, sc, sc.version, signedAssets(sc))
-	if err := Download(sc.version); err != nil {
-		t.Fatalf("Download: %v", err)
+	r, err := Fetch(sc.version)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if err := r.Write(false); err != nil {
+		t.Fatalf("Write: %v", err)
 	}
 	for _, name := range []string{"configuration-guide.md", "docker-compose.yml"} {
 		info, err := os.Stat(name)

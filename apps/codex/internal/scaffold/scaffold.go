@@ -39,17 +39,6 @@ const (
 	requestTimeout = 60 * time.Second
 )
 
-// Download fetches the scaffold tarball for the given version and extracts it
-// into the current working directory. Files that already exist on disk are
-// skipped (idempotent). Version "dev" or "" is a no-op.
-func Download(version string) error {
-	r, err := Fetch(version)
-	if err != nil {
-		return err
-	}
-	return r.Write(false)
-}
-
 // Release is a release's scaffold tarball, verified and read whole, with
 // nothing of it written yet: `cyfr update` fetches it before the stack
 // stops, snapshots the bytes of every file it manages (Managed), and
