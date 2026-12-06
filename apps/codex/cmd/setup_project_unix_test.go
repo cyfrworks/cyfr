@@ -983,7 +983,7 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 	}
 }
 
-// An interrupted pull is the last cyfr init makes, and is told as no
+// An interrupted pull is the last the first run makes, and is told as no
 // image's failure.
 func TestInitsPullsEndAtAnInterrupt(t *testing.T) {
 	p := newWorkProject(t)

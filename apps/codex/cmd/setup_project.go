@@ -169,7 +169,7 @@ func dockerReady(ctx context.Context) (ready bool, why string, fixable bool) {
 }
 
 // dockerRemedy is what makes Docker answer this account here, for a person
-// to do: on Ubuntu 26.04 the commands to run as root, as cyfr init runs
+// to do: on Ubuntu 26.04 the commands to run as root, as cyfr up runs
 // them (requirementCommands); on macOS and Windows Docker Desktop's page;
 // on any other Linux Docker's own page on installing it. The app shows
 // them and runs none.

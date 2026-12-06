@@ -14,7 +14,8 @@
 # there is no upgrade path between schemas and every install on this
 # schema was made at or after that commit. The log's first line names the
 # old side and why. A published release is installed by its own install
-# script (cosign-verified) and `cyfr init`, which pull its published
+# script (cosign-verified) and its own first command (`cyfr init`, or
+# `cyfr up` for a release that carries the first run), which pull its published
 # images; the base by its own command line (a development build, as the
 # Compose proof's old side is) from its own scaffold, its images built by
 # its own scripts/image.sh and tagged as a release under the next patch's
@@ -26,7 +27,7 @@
 # from the image store (the containerd store), every other pull reaching
 # its registry.
 #
-# The install is the shipped stack as `cyfr init` lays it down, nothing
+# The install is the shipped stack as that first command lays it down, nothing
 # overlaid, with no browser address, with what a person sets in .env: a port of the
 # run's own (CYFR_PORT, never 4000), builds on, a host of their own added
 # to the private egress list, the account directory and both registries

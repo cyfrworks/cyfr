@@ -389,7 +389,7 @@ func TestSetupsWorkGetsNoSettingOfACYFR(t *testing.T) {
 	}
 }
 
-// A folder Docker can name no project after is refused by cyfr init before
+// A folder Docker can name no project after is refused by the first run before
 // anything is written, as every start would refuse it after.
 func TestInitRefusesAFolderDockerCannotName(t *testing.T) {
 	template := readShippedTemplate(t)
