@@ -93,3 +93,17 @@ func TestScheduleUpdate_NoRepointFlags(t *testing.T) {
 		}
 	}
 }
+
+// cyfr schedule get --json prints the schedule as JSON, as every command
+// does under the global flag.
+func TestScheduleGet_JSONPrintsJSON(t *testing.T) {
+	srv := newCLIServer(t, "", `{"id":"sched_x","name":"nightly","cron_expression":"* * * * *"}`)
+	out, err := runCLI(t, srv, "schedule", "get", "nightly", "--json")
+	if err != nil {
+		t.Fatalf("schedule get --json: %v\n%s", err, out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got["name"] != "nightly" {
+		t.Fatalf("schedule get --json printed %q, not the schedule as JSON (%v)", out, err)
+	}
+}
