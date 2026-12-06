@@ -1243,6 +1243,12 @@ func TestAReceiptReadsAsItsOperationEnded(t *testing.T) {
 			t.Errorf("a %s join reads %q, want %q", outcome, got, want)
 		}
 	}
+	// A join a person cancelled is recorded failed, and read as cancelled
+	// alone.
+	cancelled := access.Receipt{RequestID: "r1", Op: "join", State: "completed", Outcome: "failed", Code: "tailnet_join_cancelled"}
+	if got, want := describeReceipt(cancelled), "Joining the tailnet (request r1) ended. Joining your tailnet was cancelled. How CYFR is reached was not changed."; got != want {
+		t.Errorf("a cancelled join reads %q, want %q", got, want)
+	}
 }
 
 // The change of how CYFR is reached pulls the images its new head starts

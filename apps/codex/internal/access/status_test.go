@@ -81,7 +81,8 @@ func TestStatusTakesNoLockAndChangesNothing(t *testing.T) {
 }
 
 // A domain's health is its proxy's alone, its certificate said once: the
-// link, which the head also selects, is no proxy and holds none.
+// link, which the head also selects, is no proxy and holds none. The
+// proxy's state is the list of containers', said there once.
 func TestStatusOfADomainSaysItsProxyCertificateOnce(t *testing.T) {
 	h := newHome(t)
 	h.fake.startStack(t, h.head())
@@ -106,8 +107,11 @@ func TestStatusOfADomainSaysItsProxyCertificateOnce(t *testing.T) {
 			t.Errorf("health names the link as the domain's proxy: %v", s.Health)
 		}
 	}
-	if certificates != 1 || !slices.Contains(s.Health, "caddy: running") {
-		t.Errorf("health is %v, want caddy running and one certificate line", s.Health)
+	if certificates != 1 || len(s.Health) != 1 {
+		t.Errorf("health is %v, want one certificate line alone", s.Health)
+	}
+	if !slices.ContainsFunc(s.Containers, func(c Container) bool { return c.Service == "caddy" && running(c.State) }) {
+		t.Errorf("the containers %v do not list caddy running", s.Containers)
 	}
 }
 

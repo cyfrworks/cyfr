@@ -305,6 +305,7 @@ func TestDownStopsAStackWhoseComposeFilesAreAmbiguous(t *testing.T) {
 			if err := os.WriteFile(extra, []byte("services: {}\n"), 0640); err != nil {
 				t.Fatal(err)
 			}
+			s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
 			var out bytes.Buffer
 			if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
 				t.Fatalf("cyfr down beside %s answered %v:\n%s", extra, err, out.String())
@@ -329,6 +330,7 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 		t.Fatalf("cyfr up in a source checkout answered %v:\n%s", err, out.String())
 	}
 	out.Reset()
+	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
 	if err := runDown(context.Background(), &out); err != nil || !strings.Contains(out.String(), "CYFR server stopped.") {
 		t.Fatalf("cyfr down in the source checkout cyfr up started answered %v:\n%s", err, out.String())
 	}
@@ -339,15 +341,22 @@ func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 
 // `cyfr down` stops every service of the project through the engine, under
 // the lock, saying so before the stop's wait; a stop it cannot verify is access_uncertain's sentence and a
-// failure, never "stopped".
+// failure, never "stopped". A CYFR already stopped is stopped all the
+// same, and said as nothing of CYFR running, read before the stop.
 func TestDownStopsEverythingUnderTheLock(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
 	var out bytes.Buffer
 	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nCYFR server stopped.\n" {
 		t.Fatalf("cyfr down answered %v:\n%s", err, out.String())
 	}
-	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE stop down all=true"}) {
+	if log := s.log(); !slices.Equal(log, []string{"ENGINE lock down", "ENGINE resume", "ENGINE status", "ENGINE stop down all=true"}) {
 		t.Errorf("cyfr down ran\n%s", strings.Join(log, "\n"))
+	}
+	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "exited"}}}
+	out.Reset()
+	if err := runDown(context.Background(), &out); err != nil || out.String() != "Stopping the CYFR server...\nNothing of CYFR runs.\n" {
+		t.Fatalf("cyfr down of a CYFR already stopped answered %v:\n%s", err, out.String())
 	}
 	payload := map[string]string{"observed": "caddy"}
 	s.engine.stopReceipt = access.Receipt{Op: "stop", State: "accepted", Phase: "uncertain", Code: "access_uncertain", Payload: payload}
@@ -969,9 +978,49 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 	}
 
 	// The cyfr process itself, over the same engine and docker, exits 3.
-	_, stderr, status := runAsCyfr(t, "real-mismatch", dir, "up")
+	_, stderr, status := runAsCyfr(t, "real-mismatch", dir, "up", "--no-pull")
 	if want := "Error: " + refusal.Message() + "\n"; status != exitStartedLocally || stderr != want {
 		t.Errorf("cyfr up exited %d, printing %q; want exit 3 and %q", status, stderr, want)
+	}
+}
+
+// A start whose pull of an image this machine lacks fails cannot start:
+// it ends there, nothing started, naming the image in Docker's words, said
+// once, and the next step, cyfr up's or the CYFR app's Set up and start's,
+// where it went on to a start that failed with nothing to do next.
+func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		withLink bool
+		again    string
+	}{{"cyfr up", true, "run cyfr up again"}, {"the CYFR app's Set up and start", false, "press Set up and start again"}} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.engine.startReceipt = okReceipt("start")
+			images := imagesFromCompose("docker-compose.yml", existingSelection(".env").profiles)
+			if len(images) < 2 {
+				t.Fatalf("the scenario's start names %d images", len(images))
+			}
+			s.answer("image.absent", images[1]+"\n")
+			s.answer("pull.err", "Error response from daemon:\n  manifest unknown\n")
+			s.answer("pull.exit", "1")
+			e, err := openEngine(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			err = upWith(context.Background(), e, &out, c.withLink, true)
+			want := "Nothing was started: the image " + shortDigest(images[1]) + " could not be pulled (Error response from daemon: manifest unknown), and this computer does not have it. Check that this computer reaches the network, then " + c.again
+			if err == nil || err.Error() != want {
+				t.Fatalf("the start answered %v, want %q:\n%s", err, want, out.String())
+			}
+			if strings.Contains(out.String(), "manifest unknown") || strings.Contains(out.String(), "continuing anyway") {
+				t.Errorf("the start said Docker's words beside its refusal, or went on:\n%s", out.String())
+			}
+			if log := s.log(); slices.Contains(log, "ENGINE start up") {
+				t.Errorf("the start went on past the failed pull:\n%s", strings.Join(log, "\n"))
+			}
+		})
 	}
 }
 

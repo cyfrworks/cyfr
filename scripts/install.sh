@@ -455,7 +455,9 @@ verify_signature() {
         if cosign_said="$(cosign version 2>&1)"; then
             cosign_lacks=""
         else
-            cosign_lacks=", at $(command -v cosign), does not run ($(printf '%s' "$cosign_said" | tr '\n' ' ' | cut -c1-300))"
+            cosign_lacks=", at $(command -v cosign), does not run"
+            cosign_said="$(printf '%s' "$cosign_said" | tr '\n' ' ' | sed 's/ *$//' | cut -c1-300)"
+            [ -z "$cosign_said" ] || cosign_lacks="$cosign_lacks ($cosign_said)"
         fi
     fi
     if [ -n "$cosign_lacks" ]; then
@@ -466,10 +468,11 @@ verify_signature() {
         fi
         if [ "$cosign_lacks" = " is not installed" ]; then
             printf "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.\n" >&2
+            printf "Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
         else
             printf "Error: cosign%s, so it cannot verify that checksums.txt is the release workflow's — refusing to install.\n" "$cosign_lacks" >&2
+            printf "Repair or reinstall that cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
         fi
-        printf "Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
         printf "CYFR_ALLOW_UNVERIFIED=1 to install on the checksum alone.\n" >&2
         exit 1
     fi

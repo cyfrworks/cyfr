@@ -416,8 +416,8 @@ func TestScreenOnRefuses(t *testing.T) {
 		"another system":  {func(s *standIn) { s.supported = false }, "`cyfr screen` runs at a terminal"},
 		"riscv64":         {func(s *standIn) { s.arch = "riscv64" }, "`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
 		"a desktop":       {func(s *standIn) { s.displayManager = true }, "This machine's display manager has the screen."},
-		"no project here": {func(*standIn) { _ = os.Remove("docker-compose.yml") }, "No CYFR is set up on this computer (its folder "},
-		"no .env":         {func(*standIn) { _ = os.Remove(".env") }, "No CYFR is set up on this computer (its folder "},
+		"no project here": {func(*standIn) { _ = os.Remove("docker-compose.yml") }, "No CYFR is set up in the folder "},
+		"no .env":         {func(*standIn) { _ = os.Remove(".env") }, "No CYFR is set up in the folder "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := screenProject(t)

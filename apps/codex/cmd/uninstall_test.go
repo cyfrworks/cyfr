@@ -38,6 +38,8 @@ type uninstallDocker struct {
 	calls  []string
 	inUse  map[string]bool
 	absent map[string]bool
+	// noVolumes is a stack that never started, which made none.
+	noVolumes bool
 }
 
 func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result, error) {
@@ -52,7 +54,9 @@ func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result
 			res.Stdout = []byte("j1\n")
 		}
 	case "volume ls":
-		res.Stdout = []byte("cyfr_homes\ncyfr_tailscale\n")
+		if !d.noVolumes {
+			res.Stdout = []byte("cyfr_homes\ncyfr_tailscale\n")
+		}
 	case "image rm":
 		switch image := c.Args[2]; {
 		case d.inUse[image]:
@@ -321,16 +325,21 @@ func (s *uninstallScenario) images() []string {
 	return imagesFromCompose(path, access.HeadProfiles())
 }
 
+// volumeCall is the uninstall's one look at the stack's volumes, before
+// its plan is shown: the volumes are kept.
+func (s *uninstallScenario) volumeCall() string {
+	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(s.dir)
+}
+
 // ownCalls are the docker calls the uninstall makes after the stop: its
-// networks, the tailnet join's among them, and images removed, its volumes
-// listed and kept.
+// networks, the tailnet join's among them, and images removed.
 func (s *uninstallScenario) ownCalls() []string {
 	label := "label=com.docker.compose.project=" + access.ProjectName(s.dir)
 	calls := []string{"network ls -q --filter " + label, "network ls -q --filter label=com.cyfr.access.project=" + access.ProjectName(s.dir), "network rm n1 n2 j1"}
 	for _, image := range s.images() {
 		calls = append(calls, "image rm "+image)
 	}
-	return append(calls, "volume ls -q --filter "+label)
+	return calls
 }
 
 // The uninstall stops the stack as cyfr down does and removes nothing else
@@ -415,8 +424,8 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			if got := homeListing(); !maps.Equal(got, homeBefore) {
 				t.Errorf("the scenario's home changed:\nbefore %v\nafter  %v", homeBefore, got)
 			}
-			if want := append(slices.Clone(s.downDocker.calls), s.ownCalls()...); !slices.Equal(s.docker.calls, want) {
-				t.Errorf("docker ran\n%s\nwant cyfr down's calls, then the uninstall's own\n%s", strings.Join(s.docker.calls, "\n"), strings.Join(want, "\n"))
+			if want := append(append([]string{s.volumeCall()}, s.downDocker.calls...), s.ownCalls()...); !slices.Equal(s.docker.calls, want) {
+				t.Errorf("docker ran\n%s\nwant its look at the volumes, cyfr down's calls, then the uninstall's own\n%s", strings.Join(s.docker.calls, "\n"), strings.Join(want, "\n"))
 			}
 			if !slices.Equal(s.root, root) {
 				t.Errorf("sudo ran %q, want %q", s.root, root)
@@ -472,8 +481,9 @@ func TestUninstallRemovesNothingUnconfirmed(t *testing.T) {
 
 func (s *uninstallScenario) nothingRemoved(before map[string]string) {
 	s.t.Helper()
-	if len(s.docker.calls) != 0 {
-		s.t.Errorf("cyfr uninstall ran docker:\n%s", strings.Join(s.docker.calls, "\n"))
+	// Its one look at the volumes, before the plan, changes nothing.
+	if calls := slices.DeleteFunc(slices.Clone(s.docker.calls), func(c string) bool { return c == s.volumeCall() }); len(calls) != 0 {
+		s.t.Errorf("cyfr uninstall ran docker:\n%s", strings.Join(calls, "\n"))
 	}
 	if len(s.root) != 0 {
 		s.t.Errorf("sudo ran %q", s.root)
@@ -602,10 +612,11 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	p.volumes = []string{"cyfr_homes", "cyfr_tailscale"}
 	var b strings.Builder
 	p.show(&b)
 	removed = "Stopping the CYFR server...\nRemoved the stack's containers.\nRemoved the link " + s.link + ".\nRemoved the stack's networks.\nRemoved the stack's images.\nRemoved this program.\nRemoved this program's record of the newest release.\n" +
-		p.left([]string{"cyfr_homes", "cyfr_tailscale"})
+		p.left()
 	return b.String(), removed
 }
 
@@ -656,6 +667,20 @@ func TestUninstallTakesOffAFirstRunNotFinished(t *testing.T) {
 				t.Errorf("this program, %s, is still there", s.self)
 			}
 		})
+	}
+}
+
+// A stack that never started made no volumes, and neither the plan nor
+// the ending names any: they say what Docker holds of the stack.
+func TestUninstallNamesNoVolumesWhereTheStackHasNone(t *testing.T) {
+	s := newUninstallScenario(t)
+	s.docker.noVolumes = true
+	out, err := s.run(true)
+	if err != nil || !strings.Contains(out, "CYFR is uninstalled.") {
+		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+	}
+	if strings.Contains(out, "volumes") {
+		t.Errorf("cyfr uninstall named the stack's volumes, which it has none of:\n%s", out)
 	}
 }
 

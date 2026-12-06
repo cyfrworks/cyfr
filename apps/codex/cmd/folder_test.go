@@ -85,8 +85,9 @@ func TestAccessStatusReportsTheFoldersCYFRFromAnyDirectory(t *testing.T) {
 }
 
 // Started in one CYFR's folder, with CYFR_FOLDER naming a folder that is
-// not there, a command refuses with the one sentence of no CYFR set up on
-// this computer, and touches neither folder.
+// not there, a command refuses with the one sentence of no CYFR set up in
+// that folder, which says no more than it looked at: a CYFR in another
+// folder may run. It touches neither folder.
 func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	newAccessProject(t)
 	here, _ := os.Getwd()
@@ -96,7 +97,7 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	t.Setenv(folderVar, absent)
 	for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}, {"uninstall", "--yes"}, {"access", "browser", "none", "--yes"}} {
 		_, err := runCommand(t, t.Context(), args...)
-		if want := noCYFR(absent); err == nil || err.Error() != want.Error() {
+		if want := "No CYFR is set up in the folder " + absent + ": run 'cyfr up' to set one up"; err == nil || err.Error() != want {
 			t.Errorf("%s answered %v, want %q", strings.Join(args, " "), err, want)
 		}
 	}

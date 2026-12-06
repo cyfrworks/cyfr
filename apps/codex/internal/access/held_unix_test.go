@@ -36,7 +36,7 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	compose := repoFile(t, "docker-compose.yml")
 	t.Chdir(t.TempDir())
-	if got, err := HeldBy(bg, "cyfr", compose); err != nil || got != "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR" {
+	if got, err := HeldBy(bg, "cyfr", compose); err != nil || got != "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/cyfr" {
 		t.Errorf("HeldBy answered %q, %v", got, err)
 	}
 	if got, err := HeldBy(bg, "cyfr-old", compose); err != nil || got != "" {

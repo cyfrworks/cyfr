@@ -98,6 +98,8 @@ func (e *Engine) health(ctx context.Context, h Head, cs []Container) []string {
 		if err != nil {
 			return []string{"The proxy: its service could not be read (" + err.Error() + ")"}
 		}
+		// A proxy container's state is the status's list of containers;
+		// one with no container is said here, which that list cannot.
 		var lines []string
 		for _, service := range proxies {
 			name, ok := containerOf(cs, service)
@@ -105,7 +107,6 @@ func (e *Engine) health(ctx context.Context, h Head, cs []Container) []string {
 				lines = append(lines, service+": not running")
 				continue
 			}
-			lines = append(lines, service+": "+stateOf(cs, name))
 			if running(stateOf(cs, name)) {
 				lines = append(lines, e.certificate(ctx, name, "cat /data/caddy/certificates/*/"+h.Host+"/"+h.Host+".crt"))
 			}

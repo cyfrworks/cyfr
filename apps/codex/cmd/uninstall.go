@@ -116,6 +116,9 @@ type uninstallPlan struct {
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
 	// the machine may share it, so it stays. "" when there is none.
 	appArmor string
+	// volumes are the stack's volumes, which stay: none where the stack
+	// never started (stackVolumes).
+	volumes []string
 }
 
 // readUninstallPlan reads what an uninstall of the CYFR in the working
@@ -347,7 +350,9 @@ func (p *uninstallPlan) show(out io.Writer) {
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(out, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
 	}
-	fmt.Fprintln(out, "  the stack's volumes")
+	if len(p.volumes) > 0 {
+		fmt.Fprintln(out, "  the stack's volumes")
+	}
 	if p.own != "" {
 		fmt.Fprintln(out, "  "+p.ownWords())
 	}
@@ -384,6 +389,9 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	if err != nil {
 		return fmt.Errorf("cyfr uninstall could not read CYFR's folder (%v); nothing was removed", err)
 	}
+	if p.volumes, err = stackVolumes(ctx, p.project); err != nil {
+		return fmt.Errorf("cyfr uninstall could not list the stack's volumes (%v); nothing was removed", err)
+	}
 	root := p.rootCommands()
 	if len(root) > 0 {
 		if err := mayAdminister(root, out, "cyfr uninstall"); err != nil {
@@ -416,8 +424,25 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	for _, image := range r.keptImages {
 		fmt.Fprintf(out, "The image %s stays: another container uses it.\n", image)
 	}
-	fmt.Fprint(out, p.left(r.volumes))
+	fmt.Fprint(out, p.left())
 	return nil
+}
+
+// stackVolumes are the volumes Docker holds of the stack named project,
+// read before the plan is shown, without the lock: the uninstall removes
+// none, so the plan and the ending name the same.
+func stackVolumes(ctx context.Context, project string) ([]string, error) {
+	e, err := openEngine(".")
+	if err != nil {
+		return nil, engineFailure(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, uninstallTimeout)
+	defer cancel()
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project}, Deadline: uninstallTimeout})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("docker volume ls exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+	}
+	return strings.Fields(string(res.Stdout)), err
 }
 
 // rootCommands are the uninstall's commands as root, in the order it runs
@@ -447,7 +472,7 @@ func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLoca
 // folder, the stack's volumes, this program's folder for this account and
 // the AppArmor profile, each of which holds the person's data or may serve
 // another CYFR, so this command removes none of them itself.
-func (p *uninstallPlan) left(volumes []string) string {
+func (p *uninstallPlan) left() string {
 	var b strings.Builder
 	b.WriteString("CYFR is uninstalled. Left as they were:\n")
 	fmt.Fprintf(&b, "  every file in %s, CYFR's data among them, which this command removes:\n    %s\n", p.dir, folderRemoval(p.dir))
@@ -467,8 +492,8 @@ func (p *uninstallPlan) left(volumes []string) string {
 	} else if p.packaged != "" {
 		fmt.Fprintf(&b, "  this program, %s\n", p.packaged)
 	}
-	if len(volumes) > 0 {
-		fmt.Fprintf(&b, "  the stack's volumes, which this command removes:\n    docker volume rm %s\n", shellQuote(volumes))
+	if len(p.volumes) > 0 {
+		fmt.Fprintf(&b, "  the stack's volumes, which this command removes:\n    docker volume rm %s\n", shellQuote(p.volumes))
 	}
 	if p.appArmor != "" {
 		fmt.Fprintf(&b, "  this machine's AppArmor profile %s, which every CYFR on it may share and this command removes:\n    %s\n", p.appArmor, appArmorRemoval(p.appArmor))
@@ -486,7 +511,6 @@ type uninstallRun struct {
 	out        io.Writer
 	gone       []string
 	keptImages []string
-	volumes    []string
 }
 
 func (r *uninstallRun) done(what string) {
@@ -515,7 +539,7 @@ func (r *uninstallRun) failed(step string, err error) error {
 // holds nothing the project folder holds or holds the target of.
 func (r *uninstallRun) run(ctx context.Context) error {
 	p := r.p
-	e, unlock, err := stopStack(ctx, "uninstall", r.out)
+	e, unlock, _, err := stopStack(ctx, "uninstall", r.out)
 	if err != nil {
 		return r.failed("stopping the stack as cyfr down does", err)
 	}
@@ -559,12 +583,8 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		}
 		return res, err
 	}
-	label := "label=com.docker.compose.project=" + p.project
-	listed := func(kind string) ([]string, error) {
-		res, err := docker(kind, "ls", "-q", "--filter", label)
-		return strings.Fields(string(res.Stdout)), err
-	}
-	networks, err := listed("network")
+	res, err := docker("network", "ls", "-q", "--filter", "label=com.docker.compose.project="+p.project)
+	networks := strings.Fields(string(res.Stdout))
 	if err == nil {
 		// The tailnet join's network is no compose network: it carries the
 		// join's label alone.
@@ -591,10 +611,6 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		}
 	}
 	r.done("the stack's images")
-	// The volumes stay; they are listed to be named at the end.
-	if r.volumes, err = listed("volume"); err != nil {
-		return r.failed("listing the stack's volumes", err)
-	}
 	if p.self != "" {
 		if err := os.Remove(p.self); err != nil {
 			return r.failed("removing this program "+p.self, err)
