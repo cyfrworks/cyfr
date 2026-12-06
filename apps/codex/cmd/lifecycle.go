@@ -1198,7 +1198,7 @@ var upCmd = &cobra.Command{
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
 	Short:       "Start the CYFR stack (cyfr, locus, locus-guard; the proxy of a tailnet or domain address)",
 	GroupID:     "server",
-	Long: `Start the CYFR stack with Docker Compose in detached mode, as .env says CYFR is reached. Requires CYFR set up in its folder, CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names (run 'cyfr init' first).
+	Long: `Start the CYFR stack with Docker Compose in detached mode, as .env says CYFR is reached. Requires CYFR set up in its folder, ~/cyfr or the absolute path CYFR_FOLDER names (run 'cyfr init' first).
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
