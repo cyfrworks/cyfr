@@ -477,7 +477,7 @@ defmodule PrismWeb.SettingsLiveTest do
     refute html =~ "attach-only"
   end
 
-  test "the allowlist allows and denies by name, shows each entry's name, and says why a name is refused",
+  test "the allowlist allows and denies by name, asks before a deny of a name it found, shows each entry's name, and says why a name is refused",
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -514,7 +514,28 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@alice")
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), alice)
 
+    # A deny is asked to be confirmed once its name is found, and done on
+    # the yes; a name no account holds is refused before anything is asked.
+    door_entry(view, "door_deny", "@nobody")
+
+    assert render(view) =~
+             "No account with that name yet: check the spelling, or ask them to make one."
+
+    refute has_element?(view, ~s([data-test="door-deny-ask"]))
+
     door_entry(view, "door_deny", "@bob")
+
+    assert has_element?(
+             view,
+             ~s([data-test="door-deny-ask"]),
+             "Deny @bob? Their sessions and API keys here are revoked"
+           )
+
+    assert {:error, :not_allowed} =
+             Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)
+
+    view |> element(~s([data-test="door-deny-confirm"])) |> render_click()
+    refute has_element?(view, ~s([data-test="door-deny-ask"]))
     assert has_element?(view, "td", bob)
     assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@bob")
     assert {:error, :denied} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)

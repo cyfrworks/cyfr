@@ -86,7 +86,11 @@ defmodule Sanctum.Invitations do
   @lifetime_ms 7 * 24 * 60 * 60 * 1000
   @code_bytes 32
 
-  @typedoc "An invitation as its issuer or the administrator sees it."
+  @typedoc """
+  An invitation as its issuer or the administrator sees it. A private
+  invitation carries `app_code`, the code the installation it is bound to
+  shows beside its request (`Sanctum.Link.code/1`).
+  """
   @type view :: %{
           required(:id) => String.t(),
           required(:state) => String.t(),
@@ -94,7 +98,8 @@ defmodule Sanctum.Invitations do
           required(:expires_at) => DateTime.t(),
           optional(:thread_id) => String.t(),
           optional(:thread_title) => String.t(),
-          optional(:name) => String.t()
+          optional(:name) => String.t(),
+          optional(:app_code) => String.t()
         }
 
   @typedoc """
@@ -567,7 +572,13 @@ defmodule Sanctum.Invitations do
     }
     |> offered(row.name)
     |> titled(row.thread_id, seats)
+    |> bound_to(row.tunnel_key)
   end
+
+  defp bound_to(view, <<_::256>> = key),
+    do: Map.put(view, :app_code, Sanctum.Link.code(Base.encode16(key, case: :lower)).code)
+
+  defp bound_to(view, _none), do: view
 
   defp offered(view, name) when is_binary(name), do: Map.put(view, :name, name)
   defp offered(view, _none), do: view

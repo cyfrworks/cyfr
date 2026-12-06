@@ -18,8 +18,10 @@ defmodule PrismWeb.SharedThreadLive do
   name and saying when the link opens only on this computer
   (`local_only`), or a private one for someone using the CYFR app: the
   pane shows this CYFR's link to send them first (`Sanctum.Link.link/1`)
-  and takes back the request their app shows, and the invitation link
-  admits that app alone. It archives it or leaves it. A pair is a thread of two that gains and loses no one, so
+  and takes back the request their app shows, whose code and check the
+  pane shows as it is typed (`PrismWeb.CoreComponents.request_check/1`)
+  for the person inviting to compare with the app's screen, and the
+  invitation link admits that app alone. It archives it or leaves it. A pair is a thread of two that gains and loses no one, so
   its only control is leave.
 
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
@@ -72,6 +74,9 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:invite_link, nil)
       |> assign(:invite_local, false)
       |> assign(:inviting?, false)
+      # The request typed into the invite form, whose code and check the
+      # pane shows.
+      |> assign(:invite_request, nil)
       |> assign(:may_invite?, false)
       |> assign(:server_link, nil)
       |> stream_configure(:messages, dom_id: &("shared-m-" <> &1.id))
@@ -179,12 +184,17 @@ defmodule PrismWeb.SharedThreadLive do
          socket
          |> assign(:invite_link, link)
          |> assign(:invite_local, Map.get(answer, :local_only, false))
+         |> assign(:invite_request, nil)
          |> assign(:inviting?, false)}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "No link was made: #{error_message(reason)}")}
     end
   end
+
+  # The request typed into the invite form, read as it is typed.
+  def handle_event("invite_form_changed", params, socket),
+    do: {:noreply, assign(socket, :invite_request, params["request"])}
 
   def handle_event("toggle_rename", _params, socket),
     do: {:noreply, update(socket, :renaming?, &(not &1))}
@@ -493,6 +503,7 @@ defmodule PrismWeb.SharedThreadLive do
         <form
           :if={@inviting? and @thread != nil and is_nil(@gone)}
           id="shared-invite-form"
+          phx-change="invite_form_changed"
           phx-submit="invite_link"
           class="flex gap-2"
         >
@@ -517,6 +528,12 @@ defmodule PrismWeb.SharedThreadLive do
             Make the link
           </button>
         </form>
+        <.request_check
+          :if={@inviting? and @thread != nil and is_nil(@gone)}
+          id="shared-invite-check"
+          request={@invite_request}
+          class="text-xs text-gray-300"
+        />
         <p
           :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone)}
           id="shared-invite-private"

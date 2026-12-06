@@ -60,6 +60,7 @@ defmodule Sanctum do
       ExecutionStanding,
       Gate,
       Gate.Supervisor,
+      Handle,
       IdentityFreshness,
       Invitations,
       Link,

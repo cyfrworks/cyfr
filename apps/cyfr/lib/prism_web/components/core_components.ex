@@ -784,6 +784,42 @@ defmodule PrismWeb.CoreComponents do
   end
 
   # ============================================================================
+  # Invitations
+  # ============================================================================
+
+  @doc """
+  The code and check of a CYFR app's request (`cyfr-join/1/<key>`), as
+  the app shows them beside it (`Sanctum.Link.code/1`); `nil` for text
+  that is no request.
+  """
+  @spec request_code(term()) :: %{code: String.t(), check: String.t()} | nil
+  def request_code(request) do
+    case Sanctum.Link.request_key(request) do
+      {:ok, peer} -> Sanctum.Link.code(peer)
+      :error -> nil
+    end
+  end
+
+  # What an invitation form shows of the request typed into it, before a
+  # link is made for it: the code and check its CYFR app shows, for the
+  # person inviting to compare with the newcomer's screen. Text that is no
+  # request shows nothing.
+  attr :request, :any, default: nil
+  attr :rest, :global
+
+  def request_check(assigns) do
+    assigns = assign(assigns, :shown, request_code(assigns.request))
+
+    ~H"""
+    <p :if={@shown} data-test="invitation-check" {@rest}>
+      That request is CYFR app <span class="font-mono">{@shown.code}</span>. Its
+      check is <span class="font-mono" data-test="invitation-check-value">{@shown.check}</span>.
+      Make the link only if their CYFR app shows this same check.
+    </p>
+    """
+  end
+
+  # ============================================================================
   # Uploads
   # ============================================================================
 

@@ -32,19 +32,22 @@ defmodule PrismWeb.SettingsLive do
     * **Invitation links** — the invitations `invitation.list` answers
       the person (every one to the platform administrator, a person's own
       to anyone else), a thread's among them, each by the name it offers,
-      the thread it names, its state and expiry, and, while pending,
+      the CYFR app a private one admits (`app_code`), the thread it
+      names, its state and expiry, and, while pending,
       revoked (`invitation.revoke`). The administrator also makes one
       naming no thread (`invitation.create` with no `thread_id`),
       offering an optional name and, for someone who uses the CYFR app,
       the request their app shows, whose code and check the form shows as
-      it is typed (`Sanctum.Link.code/1`) for the administrator to compare
+      it is typed (`PrismWeb.CoreComponents.request_check/1`, as a shared
+      thread's invite form does) for the administrator to compare
       with the app's screen: the link is shown once with a copy control,
       naming whom it is for and the installation it admits, and with a
       sentence when it opens only on this computer (`local_only`), until
       that invitation is revoked.
     * **Server allowlist** — for the platform administrator: each entry,
       with **Remove** on all but an administrator's own allow, which the
-      door never removes.
+      door never removes; an allow or a deny by name, a deny asked to be
+      confirmed only once its name names an account.
     * **Installations of the CYFR app** — for the platform administrator,
       every installation on this CYFR's device list, whoever's
       (`pairing.installs`), each by its person, its code and the path its
@@ -113,8 +116,9 @@ defmodule PrismWeb.SettingsLive do
   page's `keys`, `keys-scope`, `keys-account`, `key` (with `data-kid`),
   `session` (with `data-id`), `session-end`; `invite-cyfr`, `invitation-create`, `invitation-new`,
   `invitation-local`, `invitation-link`, `invitation-copy`, `invitation-for`, `invitation-app`,
-  `invitation-check`, `invitation-check-value`, `invitation-name` and `invitation-revoke`;
-  `door-remove`;
+  `invitation-check`, `invitation-check-value`, `invitation-name`, `invitation-bound` and
+  `invitation-revoke`;
+  `door-remove`, `door-deny-ask`, `door-deny-confirm` and `door-deny-cancel`;
   `installs`, `installs-none`, `installs-unread`, `install-person`, `install-code` and
   `install-path` (with `data-path`);
   `setup`, `setup-open`, `setup-close`, `setup-key`, `setup-key-share`, `setup-no-key`,
@@ -158,6 +162,9 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:door_requests, [])
       |> assign(:admins, [])
       |> assign(:admin_identifiers, MapSet.new())
+      # The deny the administrator asked for, once its name was found:
+      # what the page asks them to confirm.
+      |> assign(:deny_asked, nil)
       |> assign(:door_value, "")
       |> assign(:door_note, "")
       |> assign(:removing_disk, nil)
@@ -170,8 +177,9 @@ defmodule PrismWeb.SettingsLive do
       # opens only on this computer, the name it offers and the
       # installation it is bound to.
       |> assign(:new_invitation, nil)
-      # The code and check of the request typed into the invitation form.
-      |> assign(:invitation_check, nil)
+      # The request typed into the invitation form, whose code and check
+      # the form shows (`request_check/1`).
+      |> assign(:invitation_request, nil)
       |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
@@ -283,9 +291,32 @@ defmodule PrismWeb.SettingsLive do
     door_call(socket, "door/allow", %{"value" => value, "note" => params["note"]}, "Allowed.")
   end
 
+  # A deny is asked to be confirmed only once its name names an account,
+  # as the deny itself resolves it (`Sanctum.Handle.identifier/2`); a name
+  # that names none is refused before anything is asked.
   def handle_event("door_deny", %{"door" => value} = params, socket) do
-    door_call(socket, "door/deny", %{"value" => value, "note" => params["note"]}, "Denied.")
+    asked = %{value: value, note: params["note"]}
+
+    case named(socket, value) do
+      :ok ->
+        {:noreply, assign(socket, :deny_asked, asked)}
+
+      {:error, reason} ->
+        {:noreply,
+         put_flash(socket, :error, "Could not change the allowlist: #{error_message(reason)}")}
+    end
   end
+
+  def handle_event("door_deny_confirm", _params, %{assigns: %{deny_asked: %{} = asked}} = socket) do
+    socket
+    |> assign(:deny_asked, nil)
+    |> door_call("door/deny", %{"value" => asked.value, "note" => asked.note}, "Denied.")
+  end
+
+  def handle_event("door_deny_confirm", _params, socket), do: {:noreply, socket}
+
+  def handle_event("door_deny_cancel", _params, socket),
+    do: {:noreply, assign(socket, :deny_asked, nil)}
 
   def handle_event("door_remove", %{"id" => id}, socket) do
     door_call(socket, "door/remove", %{"id" => id}, "Entry removed.")
@@ -347,9 +378,9 @@ defmodule PrismWeb.SettingsLive do
            link: link,
            local: Map.get(answer, :local_only, false),
            name: invitation[:name],
-           app: request_check(args["request"])
+           app: request_code(args["request"])
          })
-         |> assign(:invitation_check, nil)
+         |> assign(:invitation_request, nil)
          |> update(:invitation_form, &(&1 + 1))
          |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
          |> load_invitations()}
@@ -360,10 +391,9 @@ defmodule PrismWeb.SettingsLive do
     end
   end
 
-  # The request typed into the invitation form, read as it is typed: its
-  # code and check, which the newcomer's CYFR app shows beside it.
+  # The request typed into the invitation form, read as it is typed.
   def handle_event("invitation_form_changed", params, socket),
-    do: {:noreply, assign(socket, :invitation_check, request_check(params["request"]))}
+    do: {:noreply, assign(socket, :invitation_request, params["request"])}
 
   # A revoked invitation's link, shown since it was made, goes with it.
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
@@ -789,15 +819,16 @@ defmodule PrismWeb.SettingsLive do
 
   defp removable?(_entry, _administrators), do: true
 
-  # The code and check of an installation's request, as its CYFR app shows
-  # them beside it (`Sanctum.Link.code/1`); `nil` for text that is no
-  # request.
-  defp request_check(request) do
-    case Sanctum.Link.request_key(request) do
-      {:ok, peer} -> Sanctum.Link.code(peer)
-      :error -> nil
+  # Whether a deny's value names an account: a name (@name) is resolved as
+  # the deny resolves it; any other value is the door's to read.
+  defp named(socket, "@" <> handle) do
+    case Sanctum.Handle.identifier(socket.assigns.context.instance, handle) do
+      {:ok, _identifier} -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
+
+  defp named(_socket, _value), do: :ok
 
   # The invitations the person may see, newest first: every one to the
   # administrator, their own to anyone else, a thread's among them.
@@ -1346,12 +1377,36 @@ defmodule PrismWeb.SettingsLive do
                   phx-click="door_deny"
                   phx-value-door={@door_value}
                   phx-value-note={@door_note}
-                  data-confirm="Deny this person? Their sessions and API keys here are revoked, and their athanor archived."
                 >
                   Deny
                 </.button>
               </div>
             </form>
+            <div
+              :if={@deny_asked}
+              role="alertdialog"
+              aria-labelledby="door-deny-question"
+              class="mt-2 space-y-2 rounded-md border border-gray-700 p-3 text-sm"
+              data-test="door-deny-ask"
+            >
+              <p id="door-deny-question">
+                Deny {@deny_asked.value}? Their sessions and API keys here are revoked, and their
+                athanor archived.
+              </p>
+              <div class="flex gap-2">
+                <.button type="button" phx-click="door_deny_confirm" data-test="door-deny-confirm">
+                  Deny
+                </.button>
+                <.button
+                  type="button"
+                  variant="ghost"
+                  phx-click="door_deny_cancel"
+                  data-test="door-deny-cancel"
+                >
+                  Cancel
+                </.button>
+              </div>
+            </div>
           </section>
         </.card>
 
@@ -1417,6 +1472,13 @@ defmodule PrismWeb.SettingsLive do
             <.table :if={@invitations != []} id="invitation-rows" rows={@invitations}>
               <:col :let={i} label="Their name">
                 <span data-test="invitation-name">{i[:name] || "-"}</span>
+                <span
+                  :if={i[:app_code]}
+                  class="block text-xs text-gray-400"
+                  data-test="invitation-bound"
+                >
+                  For CYFR app {i[:app_code]} alone
+                </span>
               </:col>
               <:col :let={i} label="Into">{invitation_place(i)}</:col>
               <:col :let={i} label="State">
@@ -1468,15 +1530,11 @@ defmodule PrismWeb.SettingsLive do
                 Create an invitation link
               </.button>
             </form>
-            <p
-              :if={@context.platform_admin and @invitation_check}
+            <.request_check
+              :if={@context.platform_admin}
+              request={@invitation_request}
               class="mt-2 text-xs text-gray-300"
-              data-test="invitation-check"
-            >
-              That request is CYFR app <span class="font-mono">{@invitation_check.code}</span>. Its
-              check is <span class="font-mono" data-test="invitation-check-value">{@invitation_check.check}</span>.
-              Make the link only if their CYFR app shows this same check.
-            </p>
+            />
             <div
               :if={@context.platform_admin}
               class="mt-2 space-y-1 text-xs text-gray-500"

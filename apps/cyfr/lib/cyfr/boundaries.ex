@@ -656,7 +656,8 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Annotations Sanctum.ApiKey Sanctum.BearerToken Sanctum.Caller
         Sanctum.Catalog Sanctum.ClientIp Sanctum.Consent
         Sanctum.Context Sanctum.Decisions
-        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations Sanctum.Link
+        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Handle Sanctum.Invitations
+        Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
         Sanctum.Refusals Sanctum.RequestLog Sanctum.Session
         Sanctum.SharedThreads Sanctum.SignIn
@@ -672,6 +673,8 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Link` is the tunnel listener's decision of each peer's reach, its " <>
           "control channel (`CyfrWeb.Ingress.LinkControl`), and the link and a pasted " <>
           "request the console shows and reads. " <>
+          "`Sanctum.Handle` is the allowlist's read of the account a name names before it " <>
+          "asks to confirm a deny (`identifier/2`), which writes no entry; the deny does. " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
           "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
@@ -2085,6 +2088,9 @@ defmodule Cyfr.Boundaries do
       open_stream: 2,
       open_stream: 3
     ],
+    # The allowlist's deny reads the account a name names, as the deny
+    # itself resolves it, before it asks to be confirmed.
+    "Sanctum.Handle" => [identifier: 2],
     "Sanctum.IdentityFreshness" => [sweep: 2],
     # The invitation page reads an invitation through the peer it came by;
     # a shared thread's pane shows the link only where its person may
