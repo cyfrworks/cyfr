@@ -78,6 +78,48 @@ defmodule PrismWeb.TopbarLiveTest do
     assert Enum.all?(tags, fn [tag] -> tag =~ ~s(aria-label=") end)
   end
 
+  test "Upcoming schedules lists what will run, and no paused schedule", %{conn: conn} do
+    # The platform administrator starts in dev, where the indicators show.
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    conn = log_in_user(conn, ops)
+
+    actor =
+      Sanctum.Context.actor(%{
+        Sanctum.TestContext.local()
+        | athanor_id: seated_athanor().id,
+          user_id: ops.user_id
+      })
+
+    for {name, ahead} <- [{"runs-soon", 3_600}, {"paused-sooner", 600}] do
+      {:ok, _} =
+        Arca.CronSchedule.create(actor, %{
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          name: name,
+          cron_expression: "0 * * * *",
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
+          input: "{}",
+          next_run_at: DateTime.add(DateTime.utc_now(), ahead, :second),
+          profile_id: "prof-cron",
+          cap: 0
+        })
+    end
+
+    {:ok, paused} = Arca.CronSchedule.get_by_id_or_name(actor, "paused-sooner")
+    {:ok, _} = Arca.CronSchedule.update(actor, paused.id, %{status: "paused"})
+
+    {view, _html} = mount_athanor(conn, "")
+    bar = topbar(view)
+    bar |> element(~s(button[phx-value-name="schedules"])) |> render_click()
+
+    assert has_element?(bar, "h4", "Upcoming schedules")
+    html = render(bar)
+    assert html =~ "runs-soon"
+    refute html =~ "paused-sooner"
+  end
+
   test "a list the bar keeps at its limit is counted as that many or more", %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)

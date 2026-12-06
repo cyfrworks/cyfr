@@ -954,8 +954,9 @@ defmodule Cyfr.Application do
   end
 
   # A CYFR with no person yet is set up by its first person, its
-  # administrator: through the setup link `cyfr init` prints, or Open CYFR
-  # in the CYFR app that set it up. Said at boot, under `mix phx.server` and in releases alike,
+  # administrator: through its setup link (`cyfr init` prints it, a hosting
+  # machine's create answers it), or Open CYFR in the CYFR app that set it
+  # up. Said at boot, under `mix phx.server` and in releases alike,
   # after `not_set_up_marker/0`, which `cyfr up` reads from the log; never
   # with the token. The sandboxed test boot, which holds no database
   # connection here, skips it, and a store that cannot answer says
@@ -1002,7 +1003,7 @@ defmodule Cyfr.Application do
       _open_or_unanswered ->
         not_set_up_marker() <>
           " no one is set up on this CYFR yet. Its first person, who administers it, opens " <>
-          "the setup link `cyfr init` printed (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
+          "its setup link (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
           "in the CYFR app that set it up."
     end
   end

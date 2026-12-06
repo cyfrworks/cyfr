@@ -406,10 +406,8 @@ defmodule PrismWeb.TopbarLive do
   defp services_map(s) when is_map(s), do: s
   defp services_map(_), do: %{}
 
-  defp schedule_active?(s) do
-    enabled = s[:enabled]
-    is_nil(enabled) or enabled == true
-  end
+  # Upcoming is what will run: a paused schedule runs at no time.
+  defp schedule_active?(s), do: f(s, :status) == "active"
 
   defp next_run_sort_key(s) do
     next = s[:next_run_at]

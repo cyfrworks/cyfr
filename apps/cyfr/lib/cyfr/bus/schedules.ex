@@ -75,13 +75,27 @@ defmodule Cyfr.Bus.Schedules do
 
   @doc """
   The fields of a stored schedule row (`Arca.CronSchedule`): its id and
-  the columns above, never its input, metadata, profile, pinned reference,
-  maker or feed columns.
+  the columns above, `next_run_at` as `next_run_at/1` shows it, never its
+  input, metadata, profile, pinned reference, maker or feed columns.
   """
   @spec row_fields(map()) :: keyword()
   def row_fields(%{id: id} = row) do
-    [schedule_id: id] ++ Enum.map(@fields -- [:schedule_id], &{&1, Map.fetch!(row, &1)})
+    [schedule_id: id] ++
+      Enum.map(@fields -- [:schedule_id], fn
+        :next_run_at -> {:next_run_at, next_run_at(row)}
+        field -> {field, Map.fetch!(row, field)}
+      end)
   end
+
+  @doc """
+  A stored schedule row's next run, as this payload and the `schedule`
+  tool's answer both show it: none while the schedule is paused, since it
+  runs at no time then. The stored cursor is where a resume starts from,
+  never a run that will happen.
+  """
+  @spec next_run_at(map()) :: DateTime.t() | nil
+  def next_run_at(%{status: "paused"}), do: nil
+  def next_run_at(%{next_run_at: at}), do: at
 
   @doc """
   `fun` run under the lock every publisher of `instance`'s schedule
