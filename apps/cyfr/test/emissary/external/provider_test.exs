@@ -1213,8 +1213,52 @@ defmodule Emissary.External.ProviderTest do
       assert {:error,
               {:invalid_argument,
                "'scratchy' is a driven program: a person or a crew member runs it, " <>
-                 "so it has no tools to refresh"}} =
+                 "so it has no tools to test or refresh"}} =
                Provider.handle("mcp_servers", ctx, %{"action" => "refresh", "name" => "scratchy"})
+    end
+
+    test "a driven program is refused by name as having no tools when tested", %{ctx: ctx} do
+      {:ok, _} =
+        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "scratchy",
+          transport: "program",
+          mark: "driven",
+          url: nil,
+          config_json: Jason.encode!(@program_config)
+        })
+
+      assert {:error,
+              {:invalid_argument,
+               "'scratchy' is a driven program: a person or a crew member runs it, " <>
+                 "so it has no tools to test or refresh"}} =
+               Provider.handle("mcp_servers", ctx, %{"action" => "test", "name" => "scratchy"})
+    end
+
+    test "a disabled driven program tested or refreshed by name is refused as driven, not disabled",
+         %{ctx: ctx} do
+      {:ok, _} =
+        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "scratchy",
+          transport: "program",
+          mark: "driven",
+          enabled: false,
+          url: nil,
+          config_json: Jason.encode!(@program_config)
+        })
+
+      driven =
+        {:error,
+         {:invalid_argument,
+          "'scratchy' is a driven program: a person or a crew member runs it, " <>
+            "so it has no tools to test or refresh"}}
+
+      for action <- ["test", "refresh"] do
+        assert {action, driven} ==
+                 {action,
+                  Provider.handle("mcp_servers", ctx, %{"action" => action, "name" => "scratchy"})}
+      end
     end
 
     test "refreshes all servers with empty name", %{ctx: ctx} do

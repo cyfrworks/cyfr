@@ -1558,6 +1558,9 @@ defmodule Emissary.External.Provider do
   defp handle_test(ctx, args) do
     with {:ok, name} <- name_arg(args) do
       case Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), name) do
+        {:ok, %{mark: "driven"}} ->
+          {:error, driven(name)}
+
         {:ok, %{enabled: false}} ->
           {:error, disabled(name)}
 
@@ -1606,13 +1609,11 @@ defmodule Emissary.External.Provider do
 
   defp refresh_one(ctx, name) do
     case Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), name) do
+      {:ok, %{mark: "driven"}} ->
+        {:error, driven(name)}
+
       {:ok, %{enabled: false}} ->
         {:error, disabled(name)}
-
-      {:ok, %{mark: "driven"}} ->
-        {:error,
-         {:invalid_argument,
-          "'#{name}' is a driven program: a person or a crew member runs it, so it has no tools to refresh"}}
 
       {:ok, server} ->
         server_config = Servers.server_config(server, ctx)
@@ -1701,6 +1702,14 @@ defmodule Emissary.External.Provider do
         {:error, {:unavailable, "The server store"}}
     end
   end
+
+  # A driven program is run by a person or a crew member and has no MCP
+  # server, enabled or not: a test or a refresh of it by name is refused
+  # with this, before any word on its being disabled.
+  defp driven(name),
+    do:
+      {:invalid_argument,
+       "'#{name}' is a driven program: a person or a crew member runs it, so it has no tools to test or refresh"}
 
   # A disabled server is started by nothing: enabling it is the one way back.
   defp disabled(name),
