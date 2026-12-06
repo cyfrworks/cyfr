@@ -358,6 +358,10 @@ setup_in_the_app_before_the_group() {
     grep -vE "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC|CYFR_GITHUB_CLIENT_ID|CYFR_GOOGLE_CLIENT_ID)=" ~/cyfr/.env.example >.env.example &&
     grep -E "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=" ~/cyfr/.env >>.env.example' \
     >"$GUEST_DIR/setup-here-project.txt" 2>&1 || fail "the setup's project was not made ($GUEST_DIR/setup-here-project.txt)"
+  # labwc stands in for a person's desktop here: the first run installs no
+  # screen, and cyfr screen on, later, installs it for the screen.
+  guest_root 'apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends labwc' ||
+    fail "labwc was not installed for the setup ($GUEST_DIR/root.txt)"
   # The guest's virtio display has no 3D, as for the screen's service.
   pane_type 'HOME=/home/proof/setup-home CYFR_FOLDER=/home/proof/setup-here WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
     fail "setup: the line was not typed"
