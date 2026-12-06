@@ -365,7 +365,12 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 			return link.Link{}, err
 		}
 		if !said {
-			fmt.Fprintln(out, "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.")
+			// Ctrl-C is a terminal's key: with no terminal it is not named.
+			stop := ""
+			if askTerminal() {
+				stop = " Ctrl-C stops the wait, and"
+			}
+			fmt.Fprintln(out, "Waiting up to a minute for the link for the CYFR app;"+stop+" `cyfr access link show` prints the link later.")
 			said = true
 		}
 		select {
@@ -441,30 +446,41 @@ func setupToken() string {
 }
 
 // sayLink prints the link l, as readyLink answered it with err, for the
-// CYFR app, with its QR code: with token, the setup token of a
-// CYFR no one is set up on, its setup link, the link with /setup#<token>,
-// which is what a person scans to set it up; otherwise the link. With err
-// it says the link is not ready yet, why, and where it is printed later.
+// CYFR app, at a terminal with its QR code (askTerminal), which no one
+// scans from anywhere else: with token, the setup token of a CYFR no one
+// is set up on, its setup link, the link with /setup#<token>, which is
+// what a person scans or pastes to set it up; otherwise the link. With
+// err it says the link is not ready yet, why, and where it is printed
+// later.
 func sayLink(out io.Writer, l link.Link, err error, token string) {
 	if err != nil {
 		fmt.Fprintf(out, "The link for the CYFR app is not ready yet (%v); `cyfr access link show` prints it once it is.\n", err)
 		return
 	}
-	line, text := linkShown(l, token)
+	terminal := askTerminal()
+	line, text := linkShown(l, token, terminal)
 	fmt.Fprintln(out, line+text)
+	if !terminal {
+		return
+	}
 	if code, err := setup.QRText(text); err == nil {
 		fmt.Fprint(out, code)
 	}
 }
 
 // linkShown is the link l as it is shown to a person, and the line that
-// says what to do with it: with token, the setup token of a CYFR no one
-// is set up on, its setup link; otherwise the link.
-func linkShown(l link.Link, token string) (line, text string) {
-	line = "To reach this server from the CYFR app, scan this code there or paste this link: "
+// says what to do with it, scanning its code too where one is shown
+// (code): with token, the setup token of a CYFR no one is set up on, its
+// setup link; otherwise the link.
+func linkShown(l link.Link, token string, code bool) (line, text string) {
+	scan := ""
+	if code {
+		scan = "scan this code there or "
+	}
+	line = "To reach this server from the CYFR app, " + scan + "paste this link: "
 	if token != "" {
 		l.Role, l.Secret = link.Setup, token
-		line = "To set up its first person from the CYFR app, scan this code there or paste this setup link: "
+		line = "To set up its first person from the CYFR app, " + scan + "paste this setup link: "
 	}
 	return line, l.String()
 }
@@ -618,7 +634,7 @@ func waysLink(ctx context.Context) *desktop.WaysLink {
 		w.Why = "The link is on, but not connected yet (" + err.Error() + "). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."
 		return w
 	}
-	w.Line, w.Text = linkShown(l, setupTokenFor(ctx, e, head))
+	w.Line, w.Text = linkShown(l, setupTokenFor(ctx, e, head), true)
 	if w.Size, w.Path, err = setup.QRPath(w.Text); err != nil {
 		w.Size, w.Path = 0, ""
 	}
