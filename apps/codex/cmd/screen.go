@@ -90,7 +90,7 @@ var screenOnCmd = &cobra.Command{
 // runScreenOn is `cyfr screen on`: screenOn, asking first, then the next
 // step; answered no, it says so and ends as no failure.
 func runScreenOn(ctx context.Context, out io.Writer) error {
-	switch err := screenOn(ctx, true, out); {
+	switch err := screenOn(ctx, out); {
 	case errors.Is(err, errDeclined):
 		return nil
 	case err != nil:
@@ -163,33 +163,24 @@ func screenMachine() error {
 	return nil
 }
 
-// askScreen is init's question, for a new project on a machine that can
-// show CYFR and has no desktop: true for the first answer, which init
-// installs (screenOn) once .env is written.
-func askScreen(ctx context.Context, out io.Writer) (bool, error) {
+// screenOffered is a machine whose screen could show CYFR and does not:
+// one `cyfr screen on` runs on (screenPossible), whose screen no display
+// manager has, and whose cyfr-screen service is neither enabled nor
+// running. cyfr up's ending names `cyfr screen on` there.
+func screenOffered() bool {
 	if !screenPossible() || machine.displayManager() {
-		return false, nil
+		return false
 	}
-	fmt.Fprintln(out, "This machine has no desktop. Show CYFR on its screen?")
-	fmt.Fprintln(out, "  1. Yes. At power-on this screen shows CYFR full screen, with an on-screen keyboard.")
-	fmt.Fprintln(out, "  2. No. This screen keeps its login prompt, and you open CYFR from another machine.")
-	answer, _, err := askLine(ctx, bufio.NewReader(askInput), out, "Choose 1 or 2", "1")
-	if err != nil {
-		return false, interruption{errQuestionInterrupted}
-	}
-	if answer != "1" {
-		return false, nil
-	}
-	return true, screenAdministrator("cyfr up")
+	enabled, active, _ := machine.screenService()
+	return !enabled && !active
 }
 
 // screenOn writes what shows CYFR into the project, then installs it through
-// one sudo, asking first when confirm says to. It starts nothing, so the
-// terminal it runs in is never taken away, on tty1 included: the screen
-// starts at the next boot. It runs in CYFR's folder: cyfr screen on's
-// entry refused one that holds no CYFR (enterFolder), and the first run
-// calls it once its files are written.
-func screenOn(ctx context.Context, confirm bool, out io.Writer) error {
+// one sudo, asking first. It starts nothing, so the terminal it runs in is
+// never taken away, on tty1 included: the screen starts at the next boot.
+// It runs in CYFR's folder: cyfr screen on's entry refused one that holds
+// no CYFR (enterFolder).
+func screenOn(ctx context.Context, out io.Writer) error {
 	if err := screenMachine(); err != nil {
 		return err
 	}
@@ -209,15 +200,13 @@ func screenOn(ctx context.Context, confirm bool, out io.Writer) error {
 	for _, c := range commands {
 		fmt.Fprintf(out, "  %s\n", c)
 	}
-	if confirm {
-		answer, err := ask(ctx, bufio.NewReader(askInput), out, "Show CYFR on this screen? (yes/no)", "no")
-		if err != nil {
-			return interruption{errQuestionInterrupted}
-		}
-		if !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
-			fmt.Fprintln(out, "Nothing was installed. Run cyfr screen on again when you want to continue.")
-			return errDeclined
-		}
+	answer, err := ask(ctx, bufio.NewReader(askInput), out, "Show CYFR on this screen? (yes/no)", "no")
+	if err != nil {
+		return interruption{errQuestionInterrupted}
+	}
+	if !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
+		fmt.Fprintln(out, "Nothing was installed. Run cyfr screen on again when you want to continue.")
+		return errDeclined
 	}
 	// Nothing is downloaded or written before the yes. The package is
 	// fetched before sudo asks, so a slow download outlasts no login, and

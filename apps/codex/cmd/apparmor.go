@@ -4,12 +4,10 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/spf13/cobra"
@@ -61,9 +59,11 @@ func ensureAppArmor(ctx context.Context, out io.Writer, again string) error {
 // offerAppArmor offers this machine the profile built into this cyfr where
 // the kernel does not hold it, by its name, which carries its content: an
 // older profile is another name. On Ubuntu 26.04 with AppArmor on, at a
-// terminal, it shows the two commands, asks, and runs them through one
-// sudo (unlockSudo) with the profile as their input, answering whether it
-// holds sudo's login, which the caller forgets. Without a terminal it
+// terminal, it shows the two commands and runs them through one sudo
+// (unlockSudo) with the profile as their input, answering whether it holds
+// sudo's login, which the caller forgets. It asks nothing: CYFR does not
+// start without the profile, and sudo's own prompt is where a person
+// stops it, an interrupt there changing nothing. Without a terminal it
 // refuses, naming the one command. Anywhere else, another system, a
 // container that sees no host's policy, AppArmor off, it does nothing.
 // Which profile a container runs under is the keeper's to prove at its
@@ -91,14 +91,10 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 	for _, c := range appArmorCommands(apparmor.ProfileName) {
 		fmt.Fprintf(out, "  %s\n", c)
 	}
-	answer, err := ask(ctx, bufio.NewReader(askInput), out, "Load it? (yes/no)", "no")
-	if err != nil {
-		return false, interruption{errors.New("Interrupted; the AppArmor profile was not loaded, so nothing was changed.")}
-	}
-	if !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
-		return false, fmt.Errorf("The AppArmor profile was not loaded, so nothing was changed. Run `%s` again when you want to go on", again)
-	}
 	if err := unlockSudo(out, again); err != nil {
+		if ctx.Err() != nil {
+			return true, interruption{errors.New("Interrupted; the AppArmor profile was not loaded, so nothing was changed.")}
+		}
 		return true, err
 	}
 	if machine.applyInput(appArmorCommands(apparmor.ProfileName), apparmor.Profile) != nil {

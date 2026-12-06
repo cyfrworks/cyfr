@@ -153,7 +153,7 @@ func TestScreenOnRunsTheCommandsThroughOneSudo(t *testing.T) {
 	s.applied = nil
 	s.installed, s.app = []string{"labwc", "wvkbd", "swayidle", appPackage}, "0.6.0"
 	askInput = strings.NewReader("yes\n")
-	if err := screenOn(context.Background(), true, &out); err != nil {
+	if err := screenOn(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(s.applied[0], screenCommandsIn(dir)) || *fetched != 1 {
@@ -169,7 +169,7 @@ func TestScreenOnTakesTheAppThatAnswersThisRelease(t *testing.T) {
 	fetched := fetchesTheApp(t, "0.6.0-alpha-test.15", []byte("the app"), nil)
 	askInput = strings.NewReader("yes\n")
 	var out bytes.Buffer
-	if err := screenOn(context.Background(), true, &out); err != nil {
+	if err := screenOn(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
 	if *fetched != 0 || strings.Contains(out.String(), "Downloading") {
@@ -198,7 +198,7 @@ func TestScreenOnRunsOnArm64(t *testing.T) {
 	}
 	askInput = strings.NewReader("yes\n")
 	var out bytes.Buffer
-	if err := screenOn(context.Background(), true, &out); err != nil {
+	if err := screenOn(context.Background(), &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if !slices.Equal(asked, []string{"sum 0.6.0 arm64", "fetch 0.6.0 arm64"}) || len(s.applied) != 1 {
@@ -234,7 +234,7 @@ func TestScreenOnInstallsOnlyAVerifiedApp(t *testing.T) {
 			askInput = strings.NewReader("yes\n")
 			before := listing(t, ".")
 			var out bytes.Buffer
-			err := screenOn(context.Background(), true, &out)
+			err := screenOn(context.Background(), &out)
 			if err == nil || !strings.Contains(err.Error(), c.want) || s.applied != nil {
 				t.Fatalf("screen on answered %v, applied %q:\n%s", err, s.applied, out.String())
 			}
@@ -263,7 +263,7 @@ func TestScreenOnDownloadsNothingBeforeTheYes(t *testing.T) {
 	dir, _ := os.Getwd()
 	before := listing(t, ".")
 	var out bytes.Buffer
-	if err := screenOn(context.Background(), true, &out); !errors.Is(err, errDeclined) {
+	if err := screenOn(context.Background(), &out); !errors.Is(err, errDeclined) {
 		t.Fatalf("screen on answered %v:\n%s", err, out.String())
 	}
 	if *fetched != 0 || strings.Contains(out.String(), "Downloading") || s.applied != nil {
@@ -309,7 +309,7 @@ func TestScreenOnReadsTheChecksumWritingNothing(t *testing.T) {
 	}
 	askInput = strings.NewReader("no\n")
 	var out bytes.Buffer
-	err := screenOn(context.Background(), true, &out)
+	err := screenOn(context.Background(), &out)
 	if err == nil || !strings.Contains(err.Error(), "The signed checksums of release 0.6.0 could not be read") || strings.Contains(out.String(), "(yes/no)") {
 		t.Fatalf("screen on answered %v:\n%s", err, out.String())
 	}
@@ -431,7 +431,7 @@ func TestScreenOnRefuses(t *testing.T) {
 				t.Setenv(folderVar, dir)
 				err = runCommandLine(t, "screen", "on")
 			} else {
-				err = screenOn(context.Background(), true, &out)
+				err = screenOn(context.Background(), &out)
 			}
 			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 				t.Fatalf("err = %v, want %q", err, c.want)
@@ -465,7 +465,7 @@ func TestScreenOnRefusesAPathTheUnitCouldNotHold(t *testing.T) {
 			t.Chdir(filepath.Join(top, dir))
 			askInput = strings.NewReader("yes\n")
 			var out bytes.Buffer
-			err := screenOn(context.Background(), true, &out)
+			err := screenOn(context.Background(), &out)
 			if err == nil || !strings.HasPrefix(err.Error(), "`cyfr screen` needs CYFR's folder at a path of letters, digits and / . _ - alone") {
 				t.Fatalf("err = %v", err)
 			}
@@ -480,7 +480,7 @@ func TestScreenOnRefusesAPathTheUnitCouldNotHold(t *testing.T) {
 // right before sudo's own prompt.
 func TestScreenSaysWhosePasswordBeforeSudoAsks(t *testing.T) {
 	for name, run := range map[string]func(out io.Writer) error{
-		"on":  func(out io.Writer) error { return screenOn(context.Background(), true, out) },
+		"on":  func(out io.Writer) error { return screenOn(context.Background(), out) },
 		"off": screenOff,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -510,9 +510,9 @@ func TestScreenRefusalsChangeNothing(t *testing.T) {
 		run           func(out io.Writer) error
 		outside       bool
 	}{
-		{"on outside the groups", "on", func(out io.Writer) error { return screenOn(context.Background(), true, out) }, true},
+		{"on outside the groups", "on", func(out io.Writer) error { return screenOn(context.Background(), out) }, true},
 		{"off outside the groups", "off", screenOff, true},
-		{"on the password refused", "on", func(out io.Writer) error { return screenOn(context.Background(), true, out) }, false},
+		{"on the password refused", "on", func(out io.Writer) error { return screenOn(context.Background(), out) }, false},
 		{"off the password refused", "off", screenOff, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -557,76 +557,6 @@ func TestScreenRefusalsChangeNothing(t *testing.T) {
 	}
 }
 
-// The first run's screen answered 1 by an account outside the sudo and
-// admin groups is refused before anything is written, in words alone. A
-// password refused at the screen step, once the files are written, says
-// what is true: CYFR is set up, the screen is not, and cyfr screen on sets
-// it up; no screen file is written, and CYFR still starts. So does an
-// account in the sudo group at the question and out of it by the screen
-// step: no password is asked and nothing runs as root.
-func TestTheFirstRunsScreenRefusals(t *testing.T) {
-	t.Run("outside the groups", func(t *testing.T) {
-		s, _ := initProjectOnScreen(t)
-		s.administrator = nil
-		askInput = strings.NewReader("1\n")
-		dir, _ := os.Getwd()
-		before := folderState(t, dir)
-		var out bytes.Buffer
-		err := firstRunHere(context.Background(), initOptions{}, &out, &out)
-		if err == nil || err.Error() != "Your account, "+currentAccount(t)+", is not in the sudo or admin group, so CYFR does not run commands as root for it. Nothing was changed. Whoever administers this machine can add your account to the sudo group; then run `cyfr up` again" {
-			t.Fatalf("err = %v\n%s", err, out.String())
-		}
-		if after := folderState(t, dir); !maps.Equal(after, before) {
-			t.Errorf("the first run changed the folder:\nbefore %v\nafter  %v", before, after)
-		}
-		if out.String() != screenQuestion || s.authenticated != 0 || s.applied != nil {
-			t.Errorf("authenticated %d, applied %q:\n%s", s.authenticated, s.applied, out.String())
-		}
-	})
-	t.Run("the password refused", func(t *testing.T) {
-		s, _ := initProjectOnScreen(t)
-		stubLauncher(t, true, nil)
-		s.authErr = os.ErrPermission
-		askInput = strings.NewReader("1\n")
-		var out bytes.Buffer
-		err := firstRunHere(context.Background(), initOptions{}, &out, &out)
-		if err == nil || err.Error() != "The password was not accepted, so the screen was not set up; CYFR is set up in its folder. Run `cyfr screen on` to set it up" {
-			t.Fatalf("err = %v\n%s", err, out.String())
-		}
-		if fileExists(screenDir) || !fileExists(".env") || s.applied != nil || s.authenticated != 1 {
-			t.Errorf("screen files %v, .env %v, applied %q, authenticated %d", fileExists(screenDir), fileExists(".env"), s.applied, s.authenticated)
-		}
-		if !strings.Contains(out.String(), startedHere(t)) {
-			t.Errorf("the first run did not start CYFR:\n%s", out.String())
-		}
-	})
-	t.Run("out of the groups once the project is written", func(t *testing.T) {
-		s, _ := initProjectOnScreen(t)
-		stubLauncher(t, true, nil)
-		// In the sudo group at the question, out of it by the screen step.
-		groups := machine.groups
-		machine.groups = func(ctx context.Context, account string) []string {
-			if account != "" && fileExists(".env") {
-				return s.member
-			}
-			return groups(ctx, account)
-		}
-		askInput = strings.NewReader("1\n")
-		var out bytes.Buffer
-		err := firstRunHere(context.Background(), initOptions{}, &out, &out)
-		want := "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so the screen was not set up; CYFR is set up in its folder. Whoever administers this machine can add your account to the sudo group; then run `cyfr screen on`"
-		if err == nil || err.Error() != want {
-			t.Fatalf("err = %v, want %q\n%s", err, want, out.String())
-		}
-		if !strings.Contains(out.String(), startedHere(t)) {
-			t.Errorf("the first run did not start CYFR:\n%s", out.String())
-		}
-		if fileExists(screenDir) || !fileExists(".env") || s.applied != nil || s.authenticated != 0 {
-			t.Errorf("screen files %v, .env %v, applied %q, authenticated %d", fileExists(screenDir), fileExists(".env"), s.applied, s.authenticated)
-		}
-	})
-}
-
 // A no changes nothing as root, says so with the next step and is no
 // failure; a failed sudo says to run it again.
 func TestScreenOnDeclinedOrFailed(t *testing.T) {
@@ -638,7 +568,7 @@ func TestScreenOnDeclinedOrFailed(t *testing.T) {
 	}
 	askInput = strings.NewReader("yes\n")
 	s.applyErr = os.ErrPermission
-	err := screenOn(context.Background(), true, &out)
+	err := screenOn(context.Background(), &out)
 	if err == nil || !strings.Contains(err.Error(), "run `cyfr screen on` again") || s.forgotten != 1 {
 		t.Fatalf("err = %v, forgotten %d", err, s.forgotten)
 	}
@@ -698,135 +628,56 @@ func TestScreenOffRunsTheCommandsThroughOneSudo(t *testing.T) {
 	}
 }
 
-// screenQuestion is the first run's screen question, as the terminal
-// shows it.
-const screenQuestion = "This machine has no desktop. Show CYFR on its screen?\n" +
-	"  1. Yes. At power-on this screen shows CYFR full screen, with an on-screen keyboard.\n" +
-	"  2. No. This screen keeps its login prompt, and you open CYFR from another machine.\n" +
-	"Choose 1 or 2 [1]: "
+// screenOnLine is the line of cyfr up's ending that says how this
+// machine's screen shows CYFR.
+const screenOnLine = "  Prism on this screen:   run cyfr screen on\n"
 
-// envWatch is a terminal's input that records whether .env existed when a
-// question read it, the reach question apart, which is asked once .env is
-// written: a read made while out does not show it yet.
-type envWatch struct {
-	in      io.Reader
-	out     *bytes.Buffer
-	written bool
-}
-
-func (w *envWatch) Read(p []byte) (int, error) {
-	w.written = w.written || fileExists(".env") && !strings.Contains(w.out.String(), reachQuestion)
-	return w.in.Read(p)
-}
-
-// On a machine with no desktop the first run asks first whether its screen
-// shows CYFR, before anything is written, the first answer the default;
-// once .env is written it runs what `screen on` runs, its question already
-// answered, and starts CYFR. The second answer, and the end of the input,
-// leave the screen alone.
-func TestTheFirstRunAsksForTheScreenBeforeWriting(t *testing.T) {
+// The first run asks nothing about this machine's screen: on a machine
+// that can show CYFR, at a terminal, whose screen no display manager has
+// and does not show CYFR, its ending names cyfr screen on among the ways
+// CYFR is opened, as a later cyfr up's does; it runs nothing as root. A
+// desktop, a screen that shows CYFR or is set to at the next boot, and a
+// run without a terminal get no such line.
+func TestTheFirstRunNamesScreenOnAndAsksNothingOfTheScreen(t *testing.T) {
 	for _, c := range []struct {
-		name, input string
-		screen      bool
+		name string
+		set  func(s *standIn)
+		line bool
 	}{
-		{"the default", "\n", true},
-		{"one", "1\n", true},
-		{"two", "2\n", false},
-		{"the end of the input", "", false},
+		{"a machine that can show CYFR", func(*standIn) {}, true},
+		{"a desktop", func(s *standIn) { s.displayManager = true }, false},
+		{"the screen set to show CYFR", func(*standIn) {
+			machine.screenService = func() (bool, bool, error) { return true, false, nil }
+		}, false},
+		{"the screen showing CYFR", func(*standIn) {
+			machine.screenService = func() (bool, bool, error) { return true, true, nil }
+		}, false},
+		{"no terminal", func(*standIn) { askTerminal = func() bool { return false } }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, _ := initProjectOnScreen(t)
 			stubLauncher(t, true, nil)
-			var out bytes.Buffer
-			in := &envWatch{in: strings.NewReader(c.input), out: &out}
-			askInput = in
-			if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
-				t.Fatalf("the first run: %v\n%s", err, out.String())
-			}
-			if !strings.HasPrefix(out.String(), screenQuestion) || in.written {
-				t.Errorf("the first run did not ask first, before .env was written (written: %v):\n%s", in.written, out.String())
-			}
-			if strings.Contains(out.String(), "(yes/no)") {
-				t.Errorf("the first run asked twice:\n%s", out.String())
-			}
-			if !strings.Contains(out.String(), startedHere(t)) {
-				t.Errorf("the first run did not start CYFR:\n%s", out.String())
-			}
-			if installed := len(s.applied) == 1 && slices.Contains(s.applied[0], "systemctl enable cyfr-screen"); installed != c.screen || len(s.applied) > 1 {
-				t.Errorf("applied %q, want the screen installed: %v", s.applied, c.screen)
-			}
-			if c.screen && !fileExists(filepath.Join(screenDir, "launcher.sh")) {
-				t.Errorf("the first run did not write the screen's files")
-			}
-		})
-	}
-}
-
-// A machine with a desktop, and --no-interactive, are not asked about the
-// screen and keep it (the desktop is asked how CYFR is reached, answered
-// this computer only).
-func TestTheFirstRunLeavesTheScreenAloneOnADesktopOrWithoutATerminal(t *testing.T) {
-	for name, set := range map[string]func(s *standIn){
-		"a desktop":        func(s *standIn) { s.displayManager = true },
-		"--no-interactive": func(*standIn) { askTerminal = func() bool { return false } },
-	} {
-		t.Run(name, func(t *testing.T) {
-			s, _ := initProjectOnScreen(t)
-			set(s)
+			c.set(s)
 			askInput = strings.NewReader("2\n")
 			var out bytes.Buffer
 			if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
 				t.Fatalf("the first run: %v\n%s", err, out.String())
 			}
-			if strings.Contains(out.String(), "Show CYFR on its screen?") || s.applied != nil {
-				t.Errorf("the first run asked for the screen, or applied %q:\n%s", s.applied, out.String())
+			if strings.Contains(out.String(), "Show CYFR on") || s.applied != nil || s.authenticated != 0 {
+				t.Errorf("the first run asked about the screen, applied %q or asked sudo %d times:\n%s", s.applied, s.authenticated, out.String())
+			}
+			named := strings.Count(out.String(), "cyfr screen on")
+			if got := strings.Contains(out.String(), startedHere(t)+screenOnLine); got != c.line || named > 1 || named == 1 != c.line {
+				t.Errorf("the ending names cyfr screen on: %v, want %v:\n%s", got, c.line, out.String())
+			}
+			out.Reset()
+			if err := runUp(context.Background(), &out, false); err != nil {
+				t.Fatalf("a later cyfr up: %v\n%s", err, out.String())
+			}
+			if got := strings.Contains(out.String(), startedHere(t)+screenOnLine); got != c.line {
+				t.Errorf("a later cyfr up's ending names cyfr screen on: %v, want %v:\n%s", got, c.line, out.String())
 			}
 		})
-	}
-}
-
-// An interrupt at the screen question ends the first run there, before it
-// writes a file, takes the lock or runs anything: on a release build the
-// question comes before the scaffold's download.
-func TestTheFirstRunsScreenQuestionEndsOnAnInterrupt(t *testing.T) {
-	for _, release := range []bool{false, true} {
-		s, engine := initProjectOnScreen(t)
-		o := initOptions{noPull: true}
-		if release {
-			savedVersion, savedFetch := version.Version, fetchScaffold
-			t.Cleanup(func() { version.Version, fetchScaffold = savedVersion, savedFetch })
-			version.Version = "0.6.0-alpha.1"
-			fetchScaffold = func(string) (scaffoldRelease, error) {
-				t.Error("the first run fetched the scaffold before its question was answered")
-				return releaseFiles{}, nil
-			}
-		}
-		in, asked := blockAfter(t)
-		askInput = in
-		var out bytes.Buffer
-		err := interruptAt(t, asked, func(ctx context.Context) error { return firstRunHere(ctx, o, &out, &out) })
-		wantInterrupted(t, err, "Interrupted; nothing was written.")
-		nothingWritten(t, ".env.example", "docker-compose.yml")
-		if engine.locks != 0 || s.applied != nil {
-			t.Errorf("the interrupted first run took the lock %d times and applied %q", engine.locks, s.applied)
-		}
-	}
-}
-
-// A screen whose install fails leaves the first run without it: CYFR
-// starts, and the run ends saying to run `cyfr screen on` again.
-func TestTheFirstRunEndsWithoutTheScreenWhenItsInstallFails(t *testing.T) {
-	s, _ := initProjectOnScreen(t)
-	stubLauncher(t, true, nil)
-	s.applyErr = os.ErrPermission
-	askInput = strings.NewReader("1\n")
-	var out bytes.Buffer
-	err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out)
-	if err == nil || err.Error() != "Showing CYFR on this screen failed. Fix what is shown above, then run `cyfr screen on` again" {
-		t.Fatalf("the first run answered %v\n%s", err, out.String())
-	}
-	if !strings.Contains(out.String(), startedHere(t)) {
-		t.Errorf("the first run did not start CYFR:\n%s", out.String())
 	}
 }
 
