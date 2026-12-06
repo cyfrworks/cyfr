@@ -798,11 +798,15 @@ need the registry: the athanor's registry pulls run in the background (see
 push tokens are needed only to publish. A deny of a person in Settings'
 allowlist revokes their sessions and keys, archives their own athanor, removes them from every shared
 thread (archiving their pairs and every thread they leave empty) and withdraws the
-invitations that identifier was still holding. Allowing the identifier
-lets them back in and reopens their own athanor. Removing the deny
-reopens their own athanor, but the deny took the place of their allow,
-so they sign in again only where `*` or a new allow admits them; until
-then their sign-in is refused and waits in the allowlist as a request.
+invitations that identifier was still holding. Removing a deny removes
+that entry alone: the person signs in again wherever an allow that
+remains, of their identifier or `*`, admits them, and where none does,
+their next sign-in is refused and waits in the allowlist as a request. A
+deny of an identifier is written over that identifier's allow, so its
+removal leaves none of it; an allow of the identifier written over the
+deny lets them in. Removing the deny or allowing them reopens their own
+athanor where the cap on athanors (**Opening sign-in to everyone**,
+below) leaves room for it; where it does not, they stay denied (below).
 Thread seats are not restored either way: someone in the thread adds them again. Work running in an athanor when it is
 archived stops for good, whether or not the server heard:
 a reopen admits only runs started after it.
