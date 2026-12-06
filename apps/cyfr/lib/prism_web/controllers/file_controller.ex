@@ -36,14 +36,7 @@ defmodule PrismWeb.FileController do
          {:ok, athanor} <- Athanors.by_route_slug(person.instance, route),
          {:ok, ctx} <- authenticate(conn, athanor.id),
          {:ok, physical} <- located(ctx, Enum.join(segments, "/")) do
-      name = List.last(segments)
-
-      conn
-      |> put_resp_header("content-type", serve_type(name))
-      |> put_resp_header("content-disposition", disposition(name))
-      |> put_resp_header("x-content-type-options", "nosniff")
-      |> put_resp_header("cache-control", "private, no-store")
-      |> serve(ctx, physical)
+      serve(conn, ctx, physical, List.last(segments))
     else
       :sign_in -> redirect(conn, to: PrismWeb.AuthHelpers.sign_in_path())
       :unavailable -> send_resp(conn, 503, "Try again shortly")
@@ -108,8 +101,18 @@ defmodule PrismWeb.FileController do
     end
   end
 
-  defp serve(conn, ctx, physical) do
-    case Arca.serve_to_conn(conn, Sanctum.Context.actor(ctx), physical) do
+  # A file that is not there answers a plain 404, without the download's
+  # headers: a browser reads an error that names an attachment as a broken
+  # response, and shows the server as unreachable.
+  defp serve(conn, ctx, physical, name) do
+    download =
+      conn
+      |> put_resp_header("content-type", serve_type(name))
+      |> put_resp_header("content-disposition", disposition(name))
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> put_resp_header("cache-control", "private, no-store")
+
+    case Arca.serve_to_conn(download, Sanctum.Context.actor(ctx), physical) do
       {:ok, %Plug.Conn{} = served} -> served
       _ -> send_resp(conn, 404, "Not found")
     end
