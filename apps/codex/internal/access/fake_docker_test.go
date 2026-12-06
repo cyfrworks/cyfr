@@ -431,11 +431,7 @@ func (f *fakeDocker) run(args []string) fakeAnswer {
 	ct.Image = args[i]
 	ct.Hostname = ct.Env["TS_HOSTNAME"]
 	boot := 60 * time.Second
-	if v, ok := ct.Env["TS_BOOT_TIMEOUT"]; ok {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return fail(1, "containerboot: TS_BOOT_TIMEOUT %q: %v", v, err)
-		}
+	if d, err := time.ParseDuration(ct.Env["TS_BOOT_TIMEOUT"]); err == nil {
 		boot = d
 	}
 	ct.BootEnd = f.now().Add(boot)
