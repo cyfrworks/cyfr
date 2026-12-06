@@ -75,8 +75,8 @@ defmodule Cyfr.Bus.Schedules do
 
   @doc """
   The fields of a stored schedule row (`Arca.CronSchedule`): its id and
-  the columns above, never its input, metadata, profile, pinned reference,
-  maker or feed columns.
+  the columns above, `next_run_at` as `next_run_at/1` shows it, never its
+  input, metadata, profile, pinned reference, maker or feed columns.
   """
   @spec row_fields(map()) :: keyword()
   def row_fields(%{id: id} = row) do
