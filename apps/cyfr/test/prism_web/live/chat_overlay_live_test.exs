@@ -212,6 +212,24 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A list never read is no empty list: the panel says it could not be
+  # read, and never that the person shares no thread. The failed reads log.
+  @tag :capture_log
+  test "a list of threads that cannot be read is said, and not as no thread shared",
+       %{conn: conn} do
+    Arca.Repo.query!("ALTER TABLE shared_thread_members RENAME TO shared_thread_members_gone")
+
+    try do
+      {view, _feed} = mount_chat(conn)
+      open!(view)
+
+      assert has_element?(view, "#chat-error", "Your shared threads could not be read")
+      refute render(view) =~ "You share no thread with anyone yet."
+    after
+      Arca.Repo.query!("ALTER TABLE shared_thread_members_gone RENAME TO shared_thread_members")
+    end
+  end
+
   test "a pair opens in place with someone you share a thread with", %{conn: conn, alice: alice} do
     bob = test_user()
 

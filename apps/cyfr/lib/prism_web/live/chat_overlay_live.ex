@@ -54,7 +54,8 @@ defmodule PrismWeb.ChatOverlayLive do
       socket
       |> assign(:room_feed, session["room_feed"])
       |> assign(:open, false)
-      |> assign(:threads, [])
+      # The shared threads, nil until a reading of the list succeeds.
+      |> assign(:threads, nil)
       |> assign(:people, [])
       |> assign(:unread, %{})
       |> assign(:shared, nil)
@@ -130,7 +131,7 @@ defmodule PrismWeb.ChatOverlayLive do
 
   # How many of the person's threads hold a message they have not had open.
   defp unread_threads(%{threads: threads, unread: unread}),
-    do: Enum.count(threads, &(Map.get(unread, &1.id, 0) > 0))
+    do: Enum.count(threads || [], &(Map.get(unread, &1.id, 0) > 0))
 
   # ============================================================================
   # Opening a thread, and the read mark
@@ -518,7 +519,7 @@ defmodule PrismWeb.ChatOverlayLive do
               <p :if={@threads == []} class="px-3 py-2 text-xs text-text-muted">
                 You share no thread with anyone yet.
               </p>
-              <ul :if={@threads != []}>
+              <ul :if={@threads not in [nil, []]}>
                 <li :for={row <- @threads} id={"shared-thread-" <> row.id}>
                   <% open? = @shared && @shared.id == row.id %>
                   <% count = Map.get(@unread, row.id, 0) %>
