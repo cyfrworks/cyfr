@@ -84,10 +84,11 @@ defmodule Opus.Schedules.SchedulerTest do
     entry
   end
 
-  # The profile's head consent, written again over whatever head it had.
-  defp granted!(ctx, entry) do
+  # The profile's head consent, written again over whatever head it had:
+  # the schedules' own profile, or another grant of the reagent by its id.
+  defp granted!(ctx, entry, profile_id \\ @profile_id) do
     profile = %{
-      id: @profile_id,
+      id: profile_id,
       kind: :owner,
       source_ref: @reference,
       label: "default",
@@ -96,13 +97,13 @@ defmodule Opus.Schedules.SchedulerTest do
 
     :ok =
       ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-#{@profile_id}",
+        id: "consent-#{profile_id}",
         revision: 1,
         scope: :versionless,
         pinned_version: "",
         invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-#{@profile_id}",
-        commit_digest: "sha256:commit-#{@profile_id}",
+        shape_digest: "sha256:shape-#{profile_id}",
+        commit_digest: "sha256:commit-#{profile_id}",
         resolved_policy:
           Jason.encode!(%{
             "canonical" => "jcs-1",
@@ -978,6 +979,53 @@ defmodule Opus.Schedules.SchedulerTest do
       said = "Last run did not start: " <> Sanctum.Refusals.render(reason)
 
       assert {:ok, %{last_error: ^said, last_execution_id: nil}} =
+               CronSchedule.get_for_daemon(instance(), schedule.id)
+    end
+
+    test "whose grant its person revoked says so, naming the reagent, and the step a new grant still needs",
+         %{ctx: ctx, entry: entry} do
+      script!([%{"ran" => true}])
+      failures = watch_failures()
+      :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), @profile_id)
+      schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
+      pid = scheduler!()
+
+      said =
+        "Last run did not start: the grant this schedule runs on, for r:local.test, was " <>
+          "revoked — grant it again, then choose that grant in this schedule's Edit on the " <>
+          "Schedules page"
+
+      wait_until(fn ->
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
+      end)
+
+      assert [%{state: "failed", execution_id: nil}] = occurrences(ctx, schedule)
+      assert {:ok, %{last_error: ^said}} = CronSchedule.get_for_daemon(instance(), schedule.id)
+
+      assert_receive {^failures,
+                      %{
+                        reason: %Prima.Refusal{
+                          class: :consent_required,
+                          reason: {:consent_required, %{cause: :revoked, ref: "r:local.test"}}
+                        }
+                      }},
+                     10_000
+
+      # Granted again, the reagent has a new grant the schedule does not
+      # stand on: its next fire is refused the same, and its line still
+      # names the step left.
+      granted!(ctx, entry, "prof_again")
+      due!(schedule)
+      send(pid, {:fire, instance(), schedule.id})
+
+      wait_until(fn ->
+        match?({:ok, %{error_count: 2}}, CronSchedule.get_for_daemon(instance(), schedule.id))
+      end)
+
+      assert [%{state: "failed", execution_id: nil}, %{state: "failed", execution_id: nil}] =
+               occurrences(ctx, schedule)
+
+      assert {:ok, %{last_error: ^said, run_count: 0}} =
                CronSchedule.get_for_daemon(instance(), schedule.id)
     end
   end

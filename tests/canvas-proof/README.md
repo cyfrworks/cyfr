@@ -114,7 +114,7 @@ chord where no app is active and by a swipe on the shelf where one is
 (the chord would tile it), reading after each move which thread the
 shown canvas frame draws, as the frame's own `cyfr.thread` names it.
 
-- **The shipped canvas** `t:local.canvas` (0.9.3, `SHIPPED_CANVAS` in
+- **The shipped canvas** `t:local.canvas` (0.9.4, `SHIPPED_CANVAS` in
   `proof.mjs`), the daily thread's: its React page draws the day in one sentence, the thread's cards and on the daily thread each workspace thread, what needs attention
   grouped by cause, the recent runs, a launcher for each installed
   tincture under the heading Tinctures (`LAUNCHERS`; `button.app` with the
@@ -176,7 +176,7 @@ received is read once it has handled the verbs the click sent.
 
 | step | what holds, and how it is seen |
 |---|---|
-| `two_canvases` | the daily thread's frame draws the daily thread and runs the shipped canvas, whose working version (0.9.3) is shown live drawing its launchers; moved by the chord to `markets`, that thread's frame draws `markets` and runs the written canvas, which is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
+| `two_canvases` | the daily thread's frame draws the daily thread and runs the shipped canvas, whose working version (0.9.4) is shown live drawing its launchers; moved by the chord to `markets`, that thread's frame draws `markets` and runs the written canvas, which is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
 | `attention_moves` | the shipped canvas, its runs stream answered with three failures a grant fixes and one unrelated failure, moves Needs attention to the other column when a window is reported over it, and Recent runs, Tinctures and Schedules stand exactly where they stood; in the hand every section stands in one column |
 | `switch` | a swipe rightward along the shelf (from markets, whose window on the desk is the active tincture, which the chord would tile), `Ctrl+Alt+ArrowLeft` and `Ctrl+Alt+ArrowRight` (at the daily thread, which has no active tincture), and a swipe each way along the shelf (a touch swipe in the hand, a pointer drag on the desk) each move to the thread before or after, resuming the frame a thread held; the canvas left is frozen and inert; leftward at the daily thread, the first, does nothing, so nothing wraps |
 | `written_canvas` | a canvas written with `canvas.write` at 0.1.0 and named for a new workspace thread is validated in its own frame (ending on `ready`), activated (working 0.1.0, nothing failed) and opened live at that version on that thread, drawing its version |

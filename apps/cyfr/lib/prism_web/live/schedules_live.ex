@@ -561,16 +561,17 @@ defmodule PrismWeb.SchedulesLive do
         ProfileSelect.offered(socket, socket.assigns.form.params["reference"])
       )
 
-  # The grants the select offers: the reagent's own, and an edited
-  # schedule's stored grant though it is no longer listed, while the form
+  # The grants the select offers: the reagent's active ones, and an edited
+  # schedule's stored grant though it is not among them, while the form
   # still names that schedule's reagent, so its other changes save without
-  # binding it again.
+  # binding it again. That grant is said as no longer active (revoked, or
+  # waiting on a consent), so a person sees why its runs do not start.
   defp profile_options(profiles, %{} = editing, form) do
     stored = f(editing, :profile_id)
 
     if is_binary(stored) and form.params["reference"] == f(editing, :reference) and
          not Enum.any?(profiles, &(&1.id == stored)),
-       do: [%{id: stored} | profiles],
+       do: [%{id: stored, label: "This schedule's grant, no longer active"} | profiles],
        else: profiles
   end
 

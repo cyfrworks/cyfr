@@ -91,9 +91,9 @@ import {
   text,
   today,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.9.3/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.9.4/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.3/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.4/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -770,8 +770,15 @@ describe("schedule_runs.changes", () => {
     assert.equal(state.scheduleRuns.length, MAX_SCHEDULE_RUNS)
     assert.deepEqual(state.scheduleRuns.slice(0, 2).map((r) => [r.occurrence_id, r.kind]), [["o12", "failed"], ["o11", "fired"]])
     assert.equal(state.scheduleRuns.at(-1).occurrence_id, "o3")
-    // A schedule's row carries the outcome of its last run heard of.
-    assert.equal(scheduleRows(state, new Date("2026-10-27T09:00:00Z"))[0].lastOutcome, "bad")
+    // A schedule's row carries the outcome of its last run heard of, and a
+    // failure's cause in its few words; one read back carries no cause.
+    const [row] = scheduleRows(state, new Date("2026-10-27T09:00:00Z"))
+    assert.equal(row.lastOutcome, "bad")
+    assert.equal(row.lastFailure, "Last run failed · timed out")
+    const unexplained = fold(state, "schedule_runs.changes", fired("o13", {kind: "failed", reason: null}), 2)
+    assert.equal(scheduleRows(unexplained, new Date("2026-10-27T09:00:00Z"))[0].lastFailure, "Last run failed")
+    const good = fold(unexplained, "schedule_runs.changes", fired("o14"), 3)
+    assert.equal(scheduleRows(good, new Date("2026-10-27T09:00:00Z"))[0].lastFailure, null)
   })
 })
 
@@ -1166,11 +1173,14 @@ describe("schedules", () => {
     assert.equal(first.next, relative("2026-10-30T09:30:00Z", now, ""))
     assert.match(first.next, /30 minutes/)
     assert.match(first.last, /yesterday|1 day|24 hours/)
-    assert.equal(first.runs, "12")
-    assert.equal(first.errors, "1")
+    assert.equal(first.tally, "12 runs, 1 error")
     assert.equal(first.lastOutcome, null)
+    assert.equal(first.lastFailure, null)
     assert.equal(second.next, "paused")
     assert.equal(second.last, "never")
+    assert.equal(second.tally, "0 runs, 0 errors")
+    const once = scheduleRows(held(schedule("s4", {status: "active", run_count: 1, error_count: 2})), now)[0]
+    assert.equal(once.tally, "1 run, 2 errors")
   })
 
   test("the week ahead shows each live schedule's next run on its day, by name, and reads no cron", () => {
@@ -1925,10 +1935,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.9.3, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.9.4, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.9.3")
+    assert.equal(declared.version, "0.9.4")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
