@@ -2079,6 +2079,92 @@ defmodule Aqua.ProgramTest do
     end
   end
 
+  describe "a shared thread the person ticked" do
+    test "reaches the program after the text of the post that opened the turn, as the " <>
+           "API request carries it, and no later post",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+      {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-LINE")
+      room = %{"shared_thread_id" => beside.id, "title" => "Beside"}
+
+      turn = ticked!(ctx, thread, row, "what did they say?", room)
+      loop = run(ctx, turn)
+      started!(fake, row)
+
+      post = sent()
+      [input] = inputs(ctx, turn)
+
+      # The one excerpt, read under the person's own seat, in the one
+      # block the API path places last in its request.
+      {:ok, excerpt} =
+        Aqua.RoomExcerpt.read(ctx, %{shared_thread_id: beside.id, title: "Beside"})
+
+      assert excerpt =~ "ROOM-LINE"
+
+      assert post ==
+               with_facts(
+                 posted(input, turn, "what did they say?", [
+                   %{"type" => "text", "text" => "## Read from a shared thread\n\n" <> excerpt}
+                 ])
+               )
+
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+      steer!(ctx, thread, turn, "and then?")
+      later = sent()
+      [_first, second] = inputs(ctx, turn)
+      assert later == posted(second, turn, "and then?")
+
+      say(fake, row, accepted(second))
+      say(fake, row, idle(turn, [input.id, second.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "reaches nothing when the person did not tick it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+      {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-LINE")
+
+      turn = accept!(ctx, thread, row, "what did they say?")
+      loop = run(ctx, turn)
+      started!(fake, row)
+
+      post = sent()
+      [input] = inputs(ctx, turn)
+      assert post == with_facts(posted(input, turn, "what did they say?"))
+      refute Jason.encode!(post) =~ "ROOM-LINE"
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "that the person holds no seat in reaches nothing",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      other = Arca.Test.Shares.person!()
+      {:ok, foreign} = Sanctum.SharedThreads.create(Instances.a(), other.id, "Not theirs")
+      {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.id, foreign.id, "FOREIGN-LINE")
+
+      turn =
+        ticked!(ctx, thread, row, "what did they say?", %{
+          "shared_thread_id" => foreign.id,
+          "title" => "Not theirs"
+        })
+
+      loop = run(ctx, turn)
+      started!(fake, row)
+
+      post = sent()
+      [input] = inputs(ctx, turn)
+      assert post == with_facts(posted(input, turn, "what did they say?"))
+      refute Jason.encode!(post) =~ "FOREIGN-LINE"
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+  end
+
   describe "what the program writes as it works" do
     test "its text of the open work streams to the thread's viewers as it is written, under " <>
            "the turn's fence: its said row settles it, and a message no row lands is withdrawn " <>
@@ -9670,6 +9756,21 @@ defmodule Aqua.ProgramTest do
       Tape.accept(ctx, thread.id, %{message: message, steer_turn_id: turn.id})
 
     steer
+  end
+
+  # A turn on the program whose sender ticked the shared thread `room`
+  # (`Aqua.Runner.send_message/4`'s `:room`).
+  defp ticked!(ctx, thread, row, text, room) do
+    {:ok, %{turn: turn}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: text},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, options: %{"room" => room}}
+      })
+
+    {:ok, turn} =
+      TurnStorage.pin_program(Sanctum.Context.actor(ctx), turn.id, row.id, %{fence: turn.fence})
+
+    turn
   end
 
   # The startup options the turn names, as a crew request sets them.
