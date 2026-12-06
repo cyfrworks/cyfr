@@ -171,9 +171,21 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     A write names the revision it was made against or reads the current
     one, and a key the environment pins is refused (`{:error, :pinned}`).
 
+    On a hosting machine `hd(Cyfr.Instances.open_instances())` is whichever
+    open CYFR's id sorts first, a customer's. Open the CYFR you mean by its
+    id, then name it by that id in place of `hd(…)`, through
+    `docker compose exec cyfr`:
+
+        bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.open("<id>"))'
+        bin/cyfr rpc '{:ok, i} = Cyfr.Instances.fetch("<id>"); IO.inspect(Cyfr.Platform.Settings.list(i))'
+
+    A CYFR nobody has used for 15 minutes is closed: `fetch` then answers
+    `:error`, which the second line does not match, and `open` opens it again.
+
     A stored value that keeps an administrator out, or keeps the server
     from serving, is overruled by the environment: set the setting's
-    variable in `.env` and restart the server. The pin is read over the
+    variable in `.env` and restart the server. On a hosting machine the
+    pin holds for every CYFR it serves. The pin is read over the
     stored value, which the Settings page then shows as set in this
     server's environment, for as long as the variable stays in `.env`:
     keeping it is a complete recovery. Removing it brings the stored value
