@@ -116,7 +116,13 @@ func (srv *Server) read(page Page) (answered bool, lasting string) {
 	if srv.reading {
 		return srv.answered, srv.lasting
 	}
-	work := srv.Work.Context()
+	// A Server with no Work (the app's for a CYFR elsewhere) has nothing
+	// that ends its pages: its reading, bounded by its own deadlines,
+	// begins at once.
+	work := context.Background()
+	if srv.Work != nil {
+		work = srv.Work.Context()
+	}
 	mark := srv.Shell.shown.Load().unreached
 	reading := func() {
 		if page == PageSetup || page == PageEnroll {
@@ -143,7 +149,10 @@ func (srv *Server) read(page Page) (answered bool, lasting string) {
 		srv.lastMu.Unlock()
 	}
 	// After the Work ended no reading begins, and the pages show the last.
-	if srv.Work.Start(work, func() error { go reading(); return nil }) == nil {
+	begin := func() error { go reading(); return nil }
+	if srv.Work == nil {
+		srv.reading = begin() == nil
+	} else if srv.Work.Start(work, begin) == nil {
 		srv.reading = true
 	}
 	return srv.answered, srv.lasting

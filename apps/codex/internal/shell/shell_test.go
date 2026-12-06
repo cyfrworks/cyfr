@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -446,10 +447,21 @@ var termsShown = `<label class="box"><input type="checkbox" name="accept" value=
 
 // A lock CYFR's going away made shows no form while CYFR does not answer,
 // and asks again; once CYFR answers, the lock page shows its form, with
-// no sentence that CYFR could not be reached.
+// no sentence that CYFR could not be reached. So it does for the app's
+// pages of a CYFR elsewhere, by its address or its link, which have no
+// Work (desktop's selectRemote).
 func TestLocked_TheUnreachedSentenceGoesOnceCYFRAnswers(t *testing.T) {
+	for _, work := range []bool{true, false} {
+		t.Run(fmt.Sprintf("work %v", work), func(t *testing.T) { theUnreachedSentenceGoes(t, work) })
+	}
+}
+
+func theUnreachedSentenceGoes(t *testing.T, work bool) {
 	home := newFakeHome(t)
 	b := newBox(t, home, t.TempDir())
+	if !work {
+		b.srv = &Server{Shell: b.shell}
+	}
 	setUpAndOpen(t, home, b)
 	home.down.Store(true)
 	home.closeChannels(1011)

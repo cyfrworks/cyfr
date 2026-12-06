@@ -1122,6 +1122,16 @@ func TestAConnectThatReadsNoCYFRSaysWhichCase(t *testing.T) {
 	}
 	closed := "https://" + l.Addr().String()
 	l.Close()
+	// A computer whose resolver it cannot reach, as one offline: Go's own
+	// resolver and dialer make the error.
+	offline := &net.Dialer{Resolver: &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("network is unreachable")
+	}}}
+	// A proxy in front of a CYFR that is not answering yet.
+	starting := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(starting.Close)
 	// A dial that finds no such name, as the system's resolver says it.
 	unnamed := &http.Transport{DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
 		host, _, _ := net.SplitHostPort(address)
@@ -1136,6 +1146,9 @@ func TestAConnectThatReadsNoCYFRSaysWhichCase(t *testing.T) {
 		{"nothing there", closed, &http.Transport{}, "Nothing answers at " + closed + ". Check that CYFR is running there, and the address's port."},
 		{"untrusted", notCYFR.URL, &http.Transport{}, notCYFR.URL + " answered with a certificate this computer does not trust. Check the address."},
 		{"not a CYFR", notCYFR.URL, notCYFR.Client().Transport, "Something answers at " + notCYFR.URL + ", but not as a CYFR. Check the address, its port included."},
+		{"no resolver", "cyfr.example.com", &http.Transport{DialContext: offline.DialContext},
+			"https://cyfr.example.com did not answer. Check the address and this computer's connection."},
+		{"starting", starting.URL, starting.Client().Transport, starting.URL + " did not answer. Check the address and this computer's connection."},
 	} {
 		a := newApp(t, t.TempDir(), &http.Client{Transport: c.transport})
 		a.Discover = account.Discover

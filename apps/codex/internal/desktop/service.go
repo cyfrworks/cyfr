@@ -774,15 +774,18 @@ func unanswered(home string, err error) string {
 	switch {
 	case !errors.Is(err, account.ErrUnreachable):
 		return fmt.Sprintf("Something answers at %s, but not as a CYFR. Check the address, its port included.", home)
+	// A name looked up and not found is the address's; one whose lookup
+	// failed otherwise (no resolver this computer reaches) is this
+	// computer's connection, the default's.
 	case errors.As(err, &name) && name.IsNotFound:
 		return fmt.Sprintf("No computer is named %s. Check the address for a typing mistake.", name.Name)
+	case errors.As(err, &name):
 	case errors.As(err, &cert):
 		return fmt.Sprintf("%s answered with a certificate this computer does not trust. Check the address.", home)
 	case errors.As(err, &dial) && dial.Op == "dial" && !dial.Timeout():
 		return fmt.Sprintf("Nothing answers at %s. Check that CYFR is running there, and the address's port.", home)
-	default:
-		return fmt.Sprintf("%s did not answer. Check the address and this computer's connection.", home)
 	}
+	return fmt.Sprintf("%s did not answer. Check the address and this computer's connection.", home)
 }
 
 func (s *Service) approve(ctx context.Context, epoch uint64, req request) answer {

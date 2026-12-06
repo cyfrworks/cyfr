@@ -116,6 +116,11 @@ func Discover(ctx context.Context, client *http.Client, home string) (Discovered
 		return Discovered{}, fmt.Errorf("%w (%w)", ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
+	// A server's failure is a proxy's in front of a CYFR that is not
+	// answering yet, as the shell's reading of it counts one.
+	if resp.StatusCode >= 500 {
+		return Discovered{}, fmt.Errorf("%w (the sign-in page at %s answered HTTP %d)", ErrUnreachable, home, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return Discovered{}, fmt.Errorf("the sign-in page at %s answered HTTP %d", home, resp.StatusCode)
 	}
