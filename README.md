@@ -1035,11 +1035,22 @@ the managed scaffold files the directory holds, the keyring, `.env` and
 stack's lock first, and before anything stops it refuses a snapshot the
 disk that holds `backups/` has not the room for, saying what it needs and
 what is free. A running
-CYFR is stopped for it as an update stops it and started again afterwards,
+CYFR is stopped for it as an update stops it, on a hosting machine every CYFR it serves, and started again afterwards,
 also when the snapshot fails; a stopped one stays stopped. It refuses while
 a server outside this stack still holds a slot of its database. A snapshot
 holds the keyring, the database and every program's sign-in: keep it as
 you keep the data. `cyfr backup`'s last line names the restore command.
+
+**Onto a new machine.** A snapshot is its folder, `backups/<timestamp>/`
+in the folder `cyfr init` made: copy it off the machine and keep it as
+you keep the data. On the new machine, install `cyfr`, run `cyfr init`
+in a new folder (`cyfr init --enterprise` for a hosting machine's
+snapshot), copy the snapshot into it, and run `cyfr restore
+backups/<timestamp>` there. `cyfr restore` refuses a folder with no
+`docker-compose.yml`, and it gives people's programs a computer of
+their own only where the `.env` it replaces named both devices, as one
+`cyfr init` writes on a machine that has them; otherwise `cyfr update`
+gives them, and says first what it removes.
 
 **Restore is declared.** `cyfr restore backups/<timestamp>` puts a snapshot
 `cyfr backup` or `cyfr update` took back: it refuses an incomplete snapshot or one whose
