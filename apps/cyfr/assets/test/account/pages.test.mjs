@@ -1254,6 +1254,7 @@ describe("ways on", () => {
     run_sign(doc, {location: {hash: `#${text}`}, now: () => now, passkeys: passkey, navigate: () => assert.fail("navigated")})
     assert.equal(doc.getElementById("ways").hidden, true)
     assert.equal(doc.getElementById("recover-link").href, `recover#request=${text}`)
+    assert.equal(doc.getElementById("offer-recover-link").href, `recover#request=${text}`)
     await doc.getElementById("use-passkey").click()
     assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again when you are ready.")
     assert.equal(doc.getElementById("ways").hidden, false)
@@ -1411,6 +1412,17 @@ describe("ways on", () => {
     const html = (page) => readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8")
     assert.match(html("new").match(/<section id="done"[\s\S]*?<\/section>/)[0], /<a href="devices">/)
     for (const page of ["new", "recover"]) assert.doesNotMatch(html(page), /nobody can make you another/i)
-    for (const page of ["sign", "devices", "add"]) assert.match(html(page), /<div id="ways" hidden>[\s\S]*?href="recover"[\s\S]*?Add a passkey with your recovery code/)
+    for (const page of ["devices", "add"]) assert.match(html(page), /<div id="ways" hidden>[\s\S]*?href="recover"[\s\S]*?Add a passkey with your recovery code/)
+  })
+
+  test("the sign page shows the way in by recovery code before any refusal, and says where a passkey made here is approved", () => {
+    const sign = readFileSync(new URL("../../account/sign.html", import.meta.url), "utf8")
+    const ask = sign.match(/<section id="ask" hidden>[\s\S]*?<\/section>/)[0]
+    const shown = ask.slice(0, ask.indexOf('<div id="ways" hidden>'))
+    assert.match(shown, /<a href="recover" id="recover-link">Add a passkey with your recovery code<\/a>/)
+    assert.match(ask.slice(ask.indexOf('<div id="ways" hidden>')), /approve it in the CYFR app or on your CYFR box's screen/)
+    const offer = sign.match(/<section id="offer" hidden>[\s\S]*?<\/section>/)[0]
+    assert.match(offer, /approve that code in Your devices, in the CYFR app or on your CYFR box's screen/)
+    assert.match(offer, /Neither the CYFR app nor a CYFR box signed in to your account\? <a href="recover" id="offer-recover-link">Add a passkey with your recovery code<\/a>/)
   })
 })

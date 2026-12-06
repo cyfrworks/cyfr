@@ -696,12 +696,22 @@ defmodule Sanctum.SignInTest do
       assert {:error, {:invalid_argument, _}} =
                Sanctum.Providers.Pairing.handle(ctx, %{"action" => "waiting", "ref" => 7})
 
-      # Never approved, the passkey signs no one in, and the log lists only
-      # the device.
+      # Never approved, the passkey signs no one in, and its holder is told
+      # it waits; an answer naming it that its key did not sign is told
+      # nothing. The log lists only the device.
       {unapproved, _url} = minted(:sign_in, other)
 
-      assert {:error, :answer_refused} =
+      assert {:error, :passkey_waiting} =
                answered(answer(unapproved, %{account | passkeys: [passkey]}), other)
+
+      {forged, _url} = minted(:sign_in, other)
+      {_pub, not_its_key} = :crypto.generate_key(:ecdh, :secp256r1)
+
+      assert {:error, :answer_refused} =
+               answered(
+                 answer(forged, %{account | passkeys: [%{passkey | priv: not_its_key}]}),
+                 other
+               )
 
       assert length(DirectoryServer.log(dir.dir, account.identifier)) == length(account.log)
 
@@ -736,7 +746,7 @@ defmodule Sanctum.SignInTest do
 
       {again, _url} = minted(:sign_in, other)
 
-      assert {:error, :answer_refused} =
+      assert {:error, :passkey_waiting} =
                answered(answer(again, %{account | passkeys: [shown_passkey]}), other)
 
       {theirs, _url} = minted(:sign_in, stranger_browser)

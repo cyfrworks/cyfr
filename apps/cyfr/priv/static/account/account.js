@@ -1412,7 +1412,7 @@
       return;
     }
     $(doc, "what").textContent = describe(request);
-    $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
+    for (const id of ["recover-link", "offer-recover-link"]) $(doc, id).setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
     $(doc, "offer-way").hidden = request.purpose !== "sign_in";
     $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
     const make = $(doc, "offer-make");
