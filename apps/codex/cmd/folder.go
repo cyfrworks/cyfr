@@ -44,18 +44,20 @@ func folderHoldsCYFR() bool {
 // noCYFR is the one refusal of every command that needs a CYFR where the
 // folder holds none.
 func noCYFR(dir string) error {
-	return fmt.Errorf("No CYFR is set up on this computer (its folder %s holds none): run 'cyfr init' to set one up", dir)
+	return fmt.Errorf("No CYFR is set up on this computer (its folder %s holds none): run 'cyfr up' to set one up", dir)
 }
 
 // folderAnnotation marks a command that acts on CYFR's folder, and each
 // command under it, with how: folderNeeded refuses where the folder holds
-// no CYFR (noCYFR); folderMade is the one command that makes the folder;
-// folderMay goes on where it holds none, without entering it (cyfr update,
-// which then updates the program alone, folderHoldsCYFR).
+// no CYFR (noCYFR); folderFirst is cyfr up, whose first run sets CYFR up
+// where it holds none, entering the folder where it exists and leaving its
+// making to the first run's first write (initProject); folderMay goes on
+// where it holds none, without entering it (cyfr update, which then
+// updates the program alone, folderHoldsCYFR).
 const (
 	folderAnnotation = "cyfr.folder"
 	folderNeeded     = "needs"
-	folderMade       = "makes"
+	folderFirst      = "first"
 	folderMay        = "may"
 )
 
@@ -106,17 +108,23 @@ func enterFolder(c *cobra.Command, args []string) error {
 	if err := absolutePaths(c, args); err != nil {
 		return err
 	}
-	switch {
-	case mode == folderMade:
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("cyfr cannot make CYFR's folder %s (%v), so nothing was changed", dir, err)
-		}
+	switch _, statErr := os.Stat(dir); {
 	case access.HasComposeFile(dir):
+	case mode == folderFirst && statErr != nil:
+		return nil
+	case mode == folderFirst:
 	case mode == folderMay:
 		return nil
 	default:
 		return noCYFR(dir)
 	}
+	return enter(dir)
+}
+
+// enter makes CYFR's folder dir the working directory, every relative
+// name a command reads in it, and PWD names it as the folder is named, so
+// the compose project keeps the folder's name through a link.
+func enter(dir string) error {
 	if err := os.Chdir(dir); err != nil {
 		return fmt.Errorf("cyfr cannot use CYFR's folder %s (%v), so nothing was changed", dir, err)
 	}

@@ -118,25 +118,25 @@ func TestAccessQuestionsEndOnAnInterrupt(t *testing.T) {
 }
 
 // The process prints an interrupted question's sentence alone, on stderr,
-// and exits 130. The question is init's screen question, on a stand-in
-// machine that asks it whatever the host is.
+// and exits 130. The question is the first run's screen question, on a
+// stand-in machine that asks it whatever the host is.
 func TestAnInterruptedQuestionPrintsItsSentence(t *testing.T) {
 	initProjectOnScreen(t)
-	t.Cleanup(func() { _ = initCmd.Flags().Set("no-pull", "false") })
+	t.Cleanup(func() { _ = upCmd.Flags().Set("no-pull", "false") })
 	in, asked := blockAfter(t)
 	askTerminal = func() bool { return true }
 	askInput = in
 	var out string
 	err := interruptAt(t, asked, func(ctx context.Context) error {
 		var err error
-		out, err = runCommand(t, ctx, "init", "--no-pull")
+		out, err = runCommand(t, ctx, "up", "--no-pull")
 		return err
 	})
 	if ExitStatus(err) != exitInterrupted {
-		t.Errorf("the interrupted init exits %d, want %d", ExitStatus(err), exitInterrupted)
+		t.Errorf("the interrupted first run exits %d, want %d", ExitStatus(err), exitInterrupted)
 	}
 	if !strings.HasSuffix(out, "\nInterrupted; nothing was written.\n") || strings.Contains(out, "Error:") {
-		t.Errorf("the interrupted init printed:\n%s", out)
+		t.Errorf("the interrupted first run printed:\n%s", out)
 	}
 }
 

@@ -385,7 +385,7 @@ setup_in_the_app_before_the_group() {
 }
 
 # The one line cyfr says just before sudo's own prompt.
-PASSWORD_SENTENCE='Ubuntu will now ask for your password: the one you log in to this machine with. Nothing shows while you type.'
+PASSWORD_SENTENCE='Ubuntu will now ask for your password: the one you log in to this machine with.'
 
 # requirements_refused: on the machine without Docker, before the init that
 # installs it, cyfr init's two refusals. In tty1's terminal sudo's own

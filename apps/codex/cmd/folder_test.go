@@ -94,7 +94,7 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	dirs := openedDirs(t)
 	absent := filepath.Join(t.TempDir(), "absent")
 	t.Setenv(folderVar, absent)
-	for _, args := range [][]string{{"access", "status"}, {"up"}, {"down"}, {"backup"}, {"uninstall", "--yes"}, {"access", "browser", "none", "--yes"}} {
+	for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}, {"uninstall", "--yes"}, {"access", "browser", "none", "--yes"}} {
 		_, err := runCommand(t, t.Context(), args...)
 		if want := noCYFR(absent); err == nil || err.Error() != want.Error() {
 			t.Errorf("%s answered %v, want %q", strings.Join(args, " "), err, want)

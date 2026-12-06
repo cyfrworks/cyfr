@@ -17,28 +17,29 @@ import (
 	"github.com/cyfr/codex/internal/release"
 )
 
-// hostingEnv is a hosting machine's .env as cyfr init --enterprise writes
+// hostingEnv is a hosting machine's .env as cyfr up --enterprise writes
 // its access settings: proxy with no browser address of its own, one
 // trusted hop, the link off by its line's absence, none of one CYFR's
 // keys.
 const hostingEnv = "CYFR_ENTERPRISE=on\nCYFR_BROWSER=proxy\nCYFR_HOST=localhost\nCYFR_PORT=4000\nCYFR_PROXY_PUBLISH=127.0.0.1:4001\nCYFR_TRUSTED_PROXY_HOPS=1\n"
 
-// `cyfr init --enterprise` in a new folder writes a hosting machine's .env:
+// `cyfr up --enterprise` where no CYFR is set up writes a hosting
+// machine's .env:
 // CYFR_ENTERPRISE=on, the proxy head with no browser address of its own
 // behind one trusted hop at the default publication, the link off (no
 // CYFR_LINK line, which both sides read as off), the
 // machine's keys and no line of one CYFR's (keyring, id, setup token,
-// tunnel key), which the release boots; it asks nothing about the screen,
-// ends on the create command with no setup link, and run again, as
-// ensureEnvFileKeys, adds none of one CYFR's keys.
-func TestInitEnterpriseWritesAHostingMachine(t *testing.T) {
-	newInitProject(t)
-	useFakeEngine(t)
-	stubLauncher(t, true, nil)
+// tunnel key), which the release boots; it asks nothing, about the screen
+// or how CYFR is reached, starts the machine and ends on the create command
+// with no setup link, and run again, as ensureEnvFileKeys, adds none of one
+// CYFR's keys.
+func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
+	newFirstRunScenario(t)
+	askTerminal = func() bool { return true }
 	askInput = noInput{t}
-	var out bytes.Buffer
-	if err := runInit(context.Background(), initOptions{noPull: true, enterprise: true}, &out, &out); err != nil {
-		t.Fatalf("init --enterprise: %v\n%s", err, out.String())
+	text, err := runCommand(t, t.Context(), "up", "--no-pull", "--enterprise")
+	if err != nil {
+		t.Fatalf("up --enterprise: %v\n%s", err, text)
 	}
 	env := projectEnv(t)
 	for key, want := range map[string]string{
@@ -67,42 +68,39 @@ func TestInitEnterpriseWritesAHostingMachine(t *testing.T) {
 	if boot.Head.Browser != access.BrowserProxy || boot.BrowserAddress != "" || boot.Published == nil || boot.Head.Link() {
 		t.Errorf("the hosting machine boots as %+v at %q, want proxy with no browser address, its listener published, the link off", boot.Head, boot.BrowserAddress)
 	}
-	text := out.String()
-	if strings.Contains(text, "/setup#") || !strings.HasSuffix(text, "  "+hostingCreate+"\n") || !strings.Contains(text, "forwards it to http://"+access.DefaultPublish+".") {
-		t.Errorf("init --enterprise printed:\n%s", text)
+	if strings.Contains(text, "/setup#") || strings.Contains(text, reachQuestion) || !strings.HasSuffix(text, "  "+hostingCreate+"\n") || !strings.Contains(text, "The hosting machine started: your proxy forwards each CYFR's address to http://"+access.DefaultPublish+".") {
+		t.Errorf("up --enterprise printed:\n%s", text)
 	}
 	if changes, err := ensureEnvFileKeys(".env"); err != nil || len(changes) != 0 {
-		t.Errorf("init run again over the hosting machine's .env adds %v (%v)", changes, err)
+		t.Errorf("cyfr up over the hosting machine's .env adds %v (%v)", changes, err)
 	}
 }
 
-// The create command init --enterprise ends on is bare docker, which a
-// terminal older than the account's docker group cannot run: where init
-// itself ran through the group (groupRunning), it says to log in again
-// before that command, and in a terminal that holds the group it says
-// nothing of it.
-func TestInitEnterpriseSaysToLogInAgainWhereItRanThroughTheDockerGroup(t *testing.T) {
+// The create command up --enterprise ends on is bare docker, which a
+// terminal older than the account's docker group cannot run: where the
+// first run itself ran through the group (groupRunning), it says to log in
+// again before that command, and in a terminal that holds the group it
+// says nothing of it.
+func TestUpEnterpriseSaysToLogInAgainWhereItRanThroughTheDockerGroup(t *testing.T) {
 	const relogin = "Log in again first: the docker group applies from your next login.\n"
 	for _, through := range []bool{true, false} {
 		t.Run(fmt.Sprintf("through the group %v", through), func(t *testing.T) {
-			newInitProject(t)
-			useFakeEngine(t)
-			stubLauncher(t, true, nil)
+			newFirstRunScenario(t)
 			askInput = noInput{t}
 			saved := groupRunning
 			t.Cleanup(func() { groupRunning = saved })
 			groupRunning = through
 			var out bytes.Buffer
-			if err := runInit(context.Background(), initOptions{noPull: true, enterprise: true}, &out, &out); err != nil {
-				t.Fatalf("init --enterprise: %v\n%s", err, out.String())
+			if err := firstRunHere(context.Background(), initOptions{noPull: true, enterprise: true}, &out, &out); err != nil {
+				t.Fatalf("up --enterprise: %v\n%s", err, out.String())
 			}
 			text := out.String()
 			said := strings.Index(text, relogin)
 			if through && (said < 0 || said > strings.Index(text, hostingCreate)) {
-				t.Errorf("init --enterprise through the docker group does not say to log in again before the create command:\n%s", text)
+				t.Errorf("up --enterprise through the docker group does not say to log in again before the create command:\n%s", text)
 			}
 			if !through && said >= 0 {
-				t.Errorf("init --enterprise in a terminal that holds the group says to log in again:\n%s", text)
+				t.Errorf("up --enterprise in a terminal that holds the group says to log in again:\n%s", text)
 			}
 		})
 	}
@@ -140,26 +138,25 @@ func TestStatusAndWhoamiOnAHostingMachineNameNoCYFROfItsOwn(t *testing.T) {
 	}
 }
 
-// A CYFR that exists does not become a hosting machine in place: init
-// --enterprise over an ordinary CYFR's .env is refused, the .env as it was.
-func TestInitEnterpriseRefusesAnOrdinaryCYFR(t *testing.T) {
-	newInitProject(t)
-	useFakeEngine(t)
-	stubLauncher(t, true, nil)
-	if err := runInit(context.Background(), initOptions{noPull: true}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
-		t.Fatalf("init: %v", err)
+// A CYFR that exists does not become a hosting machine in place: cyfr up
+// --enterprise where an ordinary CYFR is set up is refused, the .env as it
+// was and nothing started.
+func TestUpEnterpriseRefusesAnOrdinaryCYFR(t *testing.T) {
+	s := newFirstRunScenario(t)
+	if out, err := firstUp(t, false, ""); err != nil {
+		t.Fatalf("the first run: %v\n%s", err, out)
 	}
 	before, err := os.ReadFile(".env")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	err = runInit(context.Background(), initOptions{noPull: true, enterprise: true}, &out, &out)
-	if err == nil || !strings.Contains(err.Error(), "does not become a hosting machine in place") {
-		t.Fatalf("init --enterprise over an ordinary CYFR answered %v\n%s", err, out.String())
+	starts := s.engine.starts
+	out, err := runCommand(t, t.Context(), "up", "--enterprise")
+	if err == nil || !strings.Contains(err.Error(), "does not become a hosting machine in place: run cyfr up --enterprise with CYFR_FOLDER naming a new folder") {
+		t.Fatalf("up --enterprise over an ordinary CYFR answered %v\n%s", err, out)
 	}
-	if after, _ := os.ReadFile(".env"); !bytes.Equal(after, before) {
-		t.Errorf("the refused init changed .env")
+	if after, _ := os.ReadFile(".env"); !bytes.Equal(after, before) || s.engine.starts != starts {
+		t.Errorf("the refused up --enterprise changed .env or started the stack")
 	}
 }
 

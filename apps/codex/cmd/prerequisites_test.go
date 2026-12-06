@@ -29,7 +29,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// sgStandIn records the sg cyfr init continues through and answers status:
+// sgStandIn records the sg the first run continues through and answers status:
 // this test binary, run as sg (runStandIn).
 func sgStandIn(t *testing.T, status string) string {
 	t.Helper()
@@ -44,7 +44,7 @@ func sgStandIn(t *testing.T, status string) string {
 func prepare(t *testing.T) (bool, string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	continued, err := prepareMachine(context.Background(), continuation{run: []string{"init", "--no-pull"}, said: []string{"init", "--no-pull"}}, &out, &out)
+	continued, err := prepareMachine(context.Background(), continuation{run: []string{"up", "--no-pull"}, said: []string{"up", "--no-pull"}}, &out, &out)
 	return continued, out.String(), err
 }
 
@@ -100,7 +100,7 @@ func TestInitInstallsThroughOneSudoAndContinues(t *testing.T) {
 	if !strings.Contains(out, "Install these requirements? (yes/no)") {
 		t.Errorf("output:\n%s", out)
 	}
-	if got := sgRan(t, record); !slices.Equal(got, []string{"init", "--no-pull"}) {
+	if got := sgRan(t, record); !slices.Equal(got, []string{"up", "--no-pull"}) {
 		t.Errorf("sg ran init again as %q", got)
 	}
 }
@@ -225,8 +225,8 @@ func TestInitRunsTheRealSudo(t *testing.T) {
 		verdict, err string
 		ran          bool
 	}{
-		"accepted, the install failing": {"0", "Installing the requirements failed. Fix what is shown above, then run `cyfr init` again", true},
-		"refused":                       {"1", "The password was not accepted, so nothing was changed. Run `cyfr init` again to try again", false},
+		"accepted, the install failing": {"0", "Installing the requirements failed. Fix what is shown above, then run `cyfr up` again", true},
+		"refused":                       {"1", "The password was not accepted, so nothing was changed. Run `cyfr up` again to try again", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			standInMachine(t)
@@ -266,7 +266,7 @@ func TestInitSaysWhosePasswordBeforeSudoAsks(t *testing.T) {
 			sgStandIn(t, "0")
 			var out bytes.Buffer
 			s.prompt = func() { out.WriteString("[sudo's prompt]\n") }
-			if _, err := prepareMachine(context.Background(), continuation{run: []string{"init"}, said: []string{"init"}}, &out, &out); err != nil {
+			if _, err := prepareMachine(context.Background(), continuation{run: []string{"up"}, said: []string{"up"}}, &out, &out); err != nil {
 				t.Fatalf("%v\n%s", err, out.String())
 			}
 			if !strings.Contains(out.String(), "Install these requirements? (yes/no) [no]: "+passwordSentence+"[sudo's prompt]\n") {
@@ -307,8 +307,8 @@ func TestInitRefusedPasswordChangesNothing(t *testing.T) {
 	s.authErr = errors.New("exit status 1")
 	t.Chdir(t.TempDir())
 	var out bytes.Buffer
-	err := runInit(context.Background(), initOptions{}, &out, &out)
-	if err == nil || err.Error() != "The password was not accepted, so nothing was changed. Run `cyfr init` again to try again" {
+	err := firstRunHere(context.Background(), initOptions{}, &out, &out)
+	if err == nil || err.Error() != "The password was not accepted, so nothing was changed. Run `cyfr up` again to try again" {
 		t.Fatalf("err = %v\n%s", err, out.String())
 	}
 	if !strings.HasSuffix(out.String(), passwordSentence) || s.authenticated != 1 || s.applied != nil || s.forgotten != 1 {
@@ -327,8 +327,8 @@ func TestInitTellsAnAccountOutsideTheSudoGroups(t *testing.T) {
 	account := currentAccount(t)
 	t.Chdir(t.TempDir())
 	var out bytes.Buffer
-	err := runInit(context.Background(), initOptions{}, &out, &out)
-	if err == nil || err.Error() != "Nothing was changed. Run `cyfr init` again once they have" {
+	err := firstRunHere(context.Background(), initOptions{}, &out, &out)
+	if err == nil || err.Error() != "Nothing was changed. Run `cyfr up` again once they have" {
 		t.Fatalf("err = %v\n%s", err, out.String())
 	}
 	want := "CYFR needs Docker on this machine.\n" +
@@ -426,10 +426,10 @@ func TestInitDockerDesktopDeclined(t *testing.T) {
 	_, opened := desktopStandIn(t, "darwin", false, 1<<30)
 	askInput = strings.NewReader("no\n")
 	var out bytes.Buffer
-	if err := runInit(context.Background(), initOptions{}, &out, &out); err != nil {
+	if err := firstRunHere(context.Background(), initOptions{}, &out, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if want := "CYFR needs Docker Desktop on this machine.\nOpen Docker's installer page? (yes/no) [yes]: Nothing was opened or written. Install Docker Desktop, then run cyfr init again.\n"; out.String() != want {
+	if want := "CYFR needs Docker Desktop on this machine.\nOpen Docker's installer page? (yes/no) [yes]: Nothing was opened or written. Install Docker Desktop, then run cyfr up again.\n"; out.String() != want {
 		t.Errorf("init printed:\n%s\nwant:\n%s", out.String(), want)
 	}
 	if *opened != nil {
@@ -468,7 +468,7 @@ func TestInitDockerDesktopWaitEnds(t *testing.T) {
 			return false
 		}
 		var out bytes.Buffer
-		err := runInit(ctx, initOptions{}, &out, &out)
+		err := firstRunHere(ctx, initOptions{}, &out, &out)
 		if !errors.Is(err, errQuestionInterrupted) {
 			t.Fatalf("err = %v\n%s", err, out.String())
 		}
@@ -488,7 +488,7 @@ func TestInitDeclined(t *testing.T) {
 	s := standInMachine(t)
 	askInput = strings.NewReader("no\n")
 	ended, out, err := prepare(t)
-	if !ended || err != nil || !strings.HasSuffix(out, "[no]: Nothing was installed. Run cyfr init again when you want to continue.\n") {
+	if !ended || err != nil || !strings.HasSuffix(out, "[no]: Nothing was installed. Run cyfr up again when you want to continue.\n") {
 		t.Fatalf("ended %t, err = %v:\n%s", ended, err, out)
 	}
 	if s.applied != nil || s.forgotten != 0 {
@@ -502,7 +502,7 @@ func TestInitInstallFails(t *testing.T) {
 	s := standInMachine(t)
 	s.applyErr = errors.New("exit status 100")
 	continued, _, err := prepare(t)
-	if continued || err == nil || err.Error() != "Installing the requirements failed. Fix what is shown above, then run `cyfr init` again" {
+	if continued || err == nil || err.Error() != "Installing the requirements failed. Fix what is shown above, then run `cyfr up` again" {
 		t.Fatalf("continued %t, err %v", continued, err)
 	}
 	if s.forgotten != 1 {
@@ -544,7 +544,7 @@ func TestInitSaysLogInAgainWhereThereIsNoNewgrp(t *testing.T) {
 				sgProgram = filepath.Join(t.TempDir(), "sg")
 				t.Chdir(t.TempDir())
 				continued, _, err := prepare(t)
-				const want = "Docker does not answer this account until you log out and in again. Then run `cyfr init --no-pull` again"
+				const want = "Docker does not answer this account until you log out and in again. Then run `cyfr up --no-pull` again"
 				if !r.login && err != nil && strings.Contains(err.Error(), loginAgain) {
 					t.Fatalf("with no daemon, init said %v", err)
 				}
@@ -936,7 +936,7 @@ func parsedLine(t *testing.T, args []string) [3]any {
 
 // A command that does not reach Docker is not run again through sg.
 func TestCommandsWithoutDockerAreNotContinued(t *testing.T) {
-	for _, words := range [][]string{{"init"}, {"log"}, {"status"}, {"internal", "docker-run"}} {
+	for _, words := range [][]string{{"log"}, {"status"}, {"internal", "docker-run"}} {
 		c, _, err := rootCmd.Find(words)
 		if err != nil {
 			t.Fatal(err)
@@ -1210,7 +1210,7 @@ func TestNoCommandTakesTheRootsStepAway(t *testing.T) {
 // TestShellQuoteReadsBackWordForWord runs shellQuote's line through sh, as
 // sg does: every word comes back as it was, nothing expanded or run.
 func TestShellQuoteReadsBackWordForWord(t *testing.T) {
-	words := []string{"/usr/local/bin/cyfr", "init", "--hostname=it's", "--domain=$HOME", "a b", ";touch x"}
+	words := []string{"/usr/local/bin/cyfr", "up", "--hostname=it's", "--domain=$HOME", "a b", ";touch x"}
 	out, err := exec.Command("/bin/sh", "-c", shellQuote(append([]string{"printf", "%s\\n"}, words...))).Output()
 	if err != nil {
 		t.Fatal(err)

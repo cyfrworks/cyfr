@@ -775,9 +775,17 @@ var accessStatusCmd = &cobra.Command{
 
 // runAccess is `cyfr access browser <kind>`: the preview, the
 // confirmation, then the switch under the lock, for tailnet with the join
-// first.
+// first, ending on CYFR's addresses (browserClose).
 // The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
+	return changeBrowser(ctx, browser, o, yes, browserClose(out, true), out)
+}
+
+// changeBrowser is the change of CYFR's browser address cyfr access
+// browser makes, and the first run with the answer to its question (yes:
+// the answer is the confirmation), finish ending it: on a CYFR that never
+// started, the switch writes .env and starts nothing.
+func changeBrowser(ctx context.Context, browser string, o accessOptions, yes bool, finish func(stackEngine, accessChange, bool), out io.Writer) error {
 	// As setup's run and the app's change: this computer's own Docker,
 	// before anything is joined, recovered or written.
 	if err := dockerAnswersHere(ctx); err != nil {
@@ -829,7 +837,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			return accessChange{}, errDeclined
 		}
 		return c, nil
-	}, browserClose(out, true))
+	}, finish)
 	if errors.Is(err, errDeclined) {
 		return nil
 	}

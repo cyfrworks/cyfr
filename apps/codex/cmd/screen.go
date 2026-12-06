@@ -180,7 +180,7 @@ func askScreen(ctx context.Context, out io.Writer) (bool, error) {
 	if answer != "1" {
 		return false, nil
 	}
-	return true, screenAdministrator("cyfr init")
+	return true, screenAdministrator("cyfr up")
 }
 
 // screenOn writes what shows CYFR into the project, then installs it through

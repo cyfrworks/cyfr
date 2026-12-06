@@ -852,10 +852,11 @@ func TestInitRefusesAlteredScaffold(t *testing.T) {
 	}
 }
 
-// `cyfr init` ignores the snapshots `cyfr update` takes under backups/,
-// each of which holds the keyring and the database, and the access engine's
-// state under .cyfr/, beside the runtime state and the environment files.
-func TestInitIgnoresTheSnapshots(t *testing.T) {
+// The first run's .gitignore ignores the snapshots `cyfr update` takes
+// under backups/, each of which holds the keyring and the database, and
+// the access engine's state under .cyfr/, beside the runtime state and the
+// environment files.
+func TestTheFirstRunIgnoresTheSnapshots(t *testing.T) {
 	// The stand-in machine, at no terminal, its docker this test binary,
 	// answering every call with success.
 	standInMachine(t).reachable = true
@@ -864,8 +865,8 @@ func TestInitIgnoresTheSnapshots(t *testing.T) {
 	fake := os.Getenv("PATH")
 	t.Setenv("FAKE_DOCKER_DIR", fake)
 	dockerStandIn(t, fake)
-	if err := initCmd.RunE(initCmd, nil); err != nil {
-		t.Fatalf("cyfr init: %v", err)
+	if err := firstRunHere(context.Background(), initOptions{}, io.Discard, io.Discard); err != nil {
+		t.Fatalf("the first run: %v", err)
 	}
 	got, err := os.ReadFile(".gitignore")
 	if err != nil {

@@ -98,7 +98,7 @@ func newAccessProject(t *testing.T) *fakeStack {
 	newInitProject(t)
 	holdShippedCompose(t)
 	s := useFakeEngine(t)
-	if err := runInit(context.Background(), initOptions{noPull: true}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := initProject(context.Background(), initOptions{noPull: true}, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	s.locks, s.switches = 0, nil
@@ -884,9 +884,9 @@ func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 	if err := browser.Args(browser, nil); err == nil {
 		t.Errorf("cyfr access browser with no kind is accepted")
 	}
-	for _, name := range []string{"no-pull", "force"} {
-		if initCmd.Flags().Lookup(name) == nil {
-			t.Errorf("cyfr init has no --%s", name)
+	for _, name := range []string{"no-pull", "force", "enterprise"} {
+		if upCmd.Flags().Lookup(name) == nil {
+			t.Errorf("cyfr up has no --%s", name)
 		}
 	}
 	if subcommand(accessCmd, "status") == nil {

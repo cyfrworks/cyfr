@@ -554,7 +554,7 @@ func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 		if err != nil {
 			t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 		}
-		want := plan + "This machine will now ask for your password: the one you log in to it with. Nothing shows while you type.\n" + removed
+		want := plan + "This machine will now ask for your password: the one you log in to it with.\n" + removed
 		if out != want || s.authenticated != 1 {
 			t.Errorf("sudo asked %d times; printed:\n%s\nwant:\n%s", s.authenticated, out, want)
 		}

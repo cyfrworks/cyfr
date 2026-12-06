@@ -439,7 +439,7 @@ func fakeSudo(t *testing.T, verdict string) string {
 }
 
 // passwordSentence is the one line before sudo's own prompt.
-const passwordSentence = "Ubuntu will now ask for your password: the one you log in to this machine with. Nothing shows while you type.\n"
+const passwordSentence = "Ubuntu will now ask for your password: the one you log in to this machine with.\n"
 
 func currentAccount(t *testing.T) string {
 	t.Helper()
