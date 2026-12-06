@@ -162,7 +162,8 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     The settings functions are public, so an operator without the console
     reaches them on the **running server** through the release: the value is
     written, announced, and reaches the server as a change on the Settings
-    page does.
+    page does. On a machine that runs one CYFR, these name it as the one
+    open CYFR:
 
         bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list(hd(Cyfr.Instances.open_instances())))'
         bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(hd(Cyfr.Instances.open_instances())), "session_ttl_hours", "24"))'
@@ -171,15 +172,30 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     A write names the revision it was made against or reads the current
     one, and a key the environment pins is refused (`{:error, :pinned}`).
 
+    On a hosting machine `hd(Cyfr.Instances.open_instances())` is whichever
+    open CYFR's id sorts first, a customer's, so the lines above are not for
+    it. Open the CYFR you mean by its id, then name it by that id in each
+    command, through `docker compose exec cyfr`:
+
+        bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.open("<id>"))'
+        bin/cyfr rpc '{:ok, i} = Cyfr.Instances.fetch("<id>"); IO.inspect(Cyfr.Platform.Settings.list(i))'
+        bin/cyfr rpc '{:ok, i} = Cyfr.Instances.fetch("<id>"); IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(i), "session_ttl_hours", "24"))'
+        bin/cyfr rpc '{:ok, i} = Cyfr.Instances.fetch("<id>"); IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(i), "session_ttl_hours"))'
+
+    Once the CYFR has closed, `fetch` answers `:error`, which these lines do
+    not match: open it first.
+
     A stored value that keeps an administrator out, or keeps the server
     from serving, is overruled by the environment: set the setting's
-    variable in `.env` and restart the server. The pin is read over the
+    variable in `.env` and restart the server. On a hosting machine the
+    pin holds for every CYFR it serves. The pin is read over the
     stored value, which the Settings page then shows as set in this
     server's environment, for as long as the variable stays in `.env`:
     keeping it is a complete recovery. Removing it brings the stored value
     back. To be rid of the stored value, remove the variable, restart, and
-    at once run the reset above through `bin/cyfr rpc`, which needs no
-    sign-in. If the server cannot serve with the stored value, keep the
+    at once run the reset above for your kind of machine through `bin/cyfr
+    rpc`, which needs no sign-in: on a hosting machine, the one that opens
+    the CYFR and names it by its id. If the server cannot serve with the stored value, keep the
     variable.
     """
   end
