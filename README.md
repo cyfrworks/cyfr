@@ -1217,6 +1217,7 @@ CYFR and leaving the others serving:
 
 ```bash
 docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}))'
+# or, in place of the line above, to make it without opening it:
 docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}, open: false))'
 docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.setup_link("<id>"))'
 docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.open("<id>"))'
@@ -1226,7 +1227,7 @@ docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.re
 
 - `create` answers the new CYFR's id and its setup link
   (`https://<address>/setup#<token>`), opening it unless given
-  `open: false` as a second argument, a keyword list, as the second line does. Two CYFRs cannot share a host name:
+  `open: false` as a second argument, a keyword list, as the line marked "or" does in place of the one above it. Two CYFRs cannot share a host name:
   a `create` asked again is refused `{:address_taken, host}`, and the
   operator finds the id in the index's rows (below) and asks
   `setup_link(id)` for a link.
