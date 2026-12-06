@@ -288,6 +288,8 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_NO_UPDATE_CHECK",
      "the Codex CLI and the server: any value turns off both release checks, the terminal's and the server's, for its update notice"},
     {"CYFR_NO_INTERACTIVE", "the Codex CLI: turns off its prompts, as `--no-interactive` does"},
+    {"CYFR_FOLDER",
+     "the Codex CLI: CYFR's folder, an absolute path, which every command that acts on CYFR acts on from any directory; `cyfr` in the account's own folder when unset"},
     {"CYFR_INSECURE_SKIP_VERIFY",
      "the installer (scripts/install.sh): skips verifying the download's checksum and signature"},
     {"CYFR_INSTALL_DIR", "the installer (scripts/install.sh): where it puts the CLI"},
@@ -297,7 +299,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_IMAGE", "the test harness: the app image the backends image suite runs"},
     {"CYFR_PROOF_CACHE", "the test harness: where the install proof keeps its base image"},
     {"CYFR_RESTORE_INCOMPLETE",
-     "the Codex CLI and the image's entrypoint: the restore's bar, which `cyfr restore` sets in the project's `.env` (the cyfr service's `env_file`) until the restore is declared and sets empty for its own offline evals; the entrypoint refuses to start anything while it is non-empty"},
+     "the Codex CLI and the image's entrypoint: the restore's bar, which `cyfr restore` sets in the `.env` of CYFR's folder (the cyfr service's `env_file`) until the restore is declared and sets empty for its own offline evals; the entrypoint refuses to start anything while it is non-empty"},
     {"CYFR_TEST_*", "the test harness: its partition, run root and object-store fixtures"},
     {"CYFR_GOLDEN_RECORD", "the test harness: rewrites the consent bootstrap's golden file"}
   ]

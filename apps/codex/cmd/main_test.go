@@ -192,6 +192,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	// Nor does a test reach a CYFR of the machine's: CYFR's folder is the
+	// one in that account's folder unless a test names one of its own.
+	os.Unsetenv(folderVar)
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

@@ -227,7 +227,7 @@ func refuseDevices(command string) error {
 		return nil
 	}
 	if stray := strayDevices(values, machineDevices()); len(stray) > 0 {
-		return fmt.Errorf("%s in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update` here, which writes what this machine has, then run `%s` again", stray[0], command)
+		return fmt.Errorf("%s in .env is not a device this machine has for CYFR, so nothing was started. Run `cyfr update`, which writes what this machine has, then run `%s` again", stray[0], command)
 	}
 	return nil
 }

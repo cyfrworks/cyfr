@@ -67,7 +67,7 @@ type UpdateOffer struct {
 }
 
 // UpdatePlan is an offer and what its yes starts: the app's own cyfr with
-// Args in Dir.
+// Args, for the folder Dir, which the run names as CYFR's.
 type UpdatePlan struct {
 	UpdateOffer
 	Dir  string

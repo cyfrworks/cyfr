@@ -30,7 +30,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p>{{.Lasting}}</p>
 {{else if .Waiting}}
 <h1>CYFR is starting</h1>
-<p>This device opens CYFR once it answers. If it does not, run <code>cyfr up</code> in CYFR's directory; Ctrl+Alt+F2 opens a terminal.</p>
+<p>This device opens CYFR once it answers. If it does not, run <code>cyfr up</code>; Ctrl+Alt+F2 opens a terminal.</p>
 {{else if eq .Answer "answered"}}
 <h1>Done</h1><p>This window closes by itself.</p><script>{{.Close}}</script>
 {{else if eq .Answer "ended"}}

@@ -496,17 +496,18 @@ func refuseUndeclaredRestore() error {
 func init() {
 	initCmd.Flags().Bool("force", false, "Re-fetch docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json even if they already exist (never replaces .env or .env.example)")
 	initCmd.Flags().Bool("no-pull", false, "Do not pull the stack's images")
-	initCmd.Flags().Bool("enterprise", false, "Set up a hosting machine in this new folder: many CYFRs, each at an address of its own behind your proxy, run by the enterprise image")
+	initCmd.Flags().Bool("enterprise", false, "Set up a hosting machine in CYFR's folder, which holds none yet: many CYFRs, each at an address of its own behind your proxy, run by the enterprise image")
 	rootCmd.AddCommand(initCmd)
 	rootCmd.AddCommand(upCmd)
 	rootCmd.AddCommand(downCmd)
 }
 
 var initCmd = &cobra.Command{
-	Use:     "init",
-	Short:   "Set up a new CYFR in this directory, at a terminal: its files, keys and images, ready for cyfr up",
-	GroupID: "server",
-	Long: `Set up a CYFR project in the current directory so you can start the self-hosted stack with "cyfr up": cyfr (the one endpoint), locus (the one Locus, whose roles run reagents, compile them and run stdio MCP servers) behind its egress guard locus-guard, and the proxy of its browser address, tailscale for a tailnet address and caddy for a domain.
+	Use:         "init",
+	Annotations: map[string]string{folderAnnotation: folderMade},
+	Short:       "Set up CYFR in its folder, at a terminal: its files, keys and images, ready for cyfr up",
+	GroupID:     "server",
+	Long: `Set up CYFR in its folder, ~/cyfr or the absolute path CYFR_FOLDER names, which init makes, so you can start the self-hosted stack with "cyfr up": cyfr (the one endpoint), locus (the one Locus, whose roles run reagents, compile them and run stdio MCP servers) behind its egress guard locus-guard, and the proxy of its browser address, tailscale for a tailnet address and caddy for a domain.
 
 Downloads docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json (the seccomp profiles Locus and every other service run under), .env.example, the services' own env examples and the bundled scaffold (` + strings.Join(scaffold.Guides, ", ") + `, wit/ definitions, the aqua/ soul, roles and scrolls) for this CLI's version; generates .gitignore and the data/aqua directories; writes .env from .env.example; and pulls the images the stack starts (--no-pull skips the pulls).
 
@@ -522,7 +523,7 @@ The CYFR init makes has no browser address: it is reached from this machine, at 
 
 .env gets the stack's keys: CYFR_SECRET_KEY_BASE, CYFR_LOCUS_BACKENDS_KEY, CYFR_SETUP_TOKEN, the runtime root CYFR_LOCUS_RUNTIME_ROOT with the LOCUS_RUNTIME_KEY derived from it for LOCUS_RUNTIME_SERVICE_ID (wrk_locus unless .env names another), and CYFR_LOCUS_BUILDS_KEY, so builds are on. A new .env also gets CYFR_CRYPTO_KEYRING, the keyring CYFR seals its data at rest with, which cyfr does not start without and nothing derives, CYFR_INSTANCE_ID, the id that names this CYFR and that its database records, and the tunnel key, each minted once: CYFR_LINK_KEY, its private half and pre-shared key, and CYFR_LINK_PUBLIC, its public half, which names the private address; a .env from an earlier build is not given one. CYFR_SETUP_TOKEN is the key of the setup link init prints last when it writes a new .env, <CYFR address>/setup#<token>: opened once CYFR is up, it sets up CYFR's first person, who administers it, with their account, and once someone is set up it opens nothing. Without the screen, on a machine with no display, init also prints the ssh command that brings the address to another computer. It also assigns CYFR_CORS_ALLOWED_ORIGINS the empty allowlist, since cyfr serves Prism, the API, /mcp and the tinctures from its own origin and no browser client of this stack is cross-origin; an allowlist .env assigns is the one that stands.
 
-With --enterprise, in a new folder, init sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. The screen is not asked about. Init ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: in a folder whose .env is an ordinary CYFR's, --enterprise is refused and nothing is written.
+With --enterprise, where CYFR's folder holds no CYFR yet, init sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. The screen is not asked about. Init ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: in a folder whose .env is an ordinary CYFR's, --enterprise is refused and nothing is written.
 
 Re-running in an existing project is safe: docker-compose.yml, Caddyfile and .env.example are kept if they already exist, and .env gains only the keys it lacks, the devices aside (above). A key already in .env is never rewritten, but CYFR_LOCUS_APPARMOR, which names the profile built into this cyfr, and neither is how CYFR is reached, which 'cyfr access' changes; a .env that does not say CYFR's browser address (no CYFR_BROWSER) is refused, and nothing is written. A service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written. An empty or absent CYFR_LOCUS_BUILDS_KEY in an existing .env is builds turned off, and stays off. Use --force to re-fetch docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json.`,
 	Example: `  cyfr init
@@ -609,14 +610,14 @@ func runInit(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 		// refusal here, of the password or of an account that has left the
 		// sudo group since the question, comes after the project is
 		// written, and says so.
-		const notSetUp = "so the screen was not set up; CYFR is set up in this directory."
+		const notSetUp = "so the screen was not set up; CYFR is set up in its folder."
 		var refused passwordRefused
 		var outside outsideTheGroups
 		switch screenErr = screenOn(ctx, false, out); {
 		case errors.As(screenErr, &refused):
-			screenErr = errors.New("The password was not accepted, " + notSetUp + " Run `cyfr screen on` here to set it up")
+			screenErr = errors.New("The password was not accepted, " + notSetUp + " Run `cyfr screen on` to set it up")
 		case errors.As(screenErr, &outside):
-			screenErr = fmt.Errorf("Your account, %s, is not in the sudo or admin group, %s Whoever administers this machine can add your account to the sudo group; then run `cyfr screen on` here", outside.account, notSetUp)
+			screenErr = fmt.Errorf("Your account, %s, is not in the sudo or admin group, %s Whoever administers this machine can add your account to the sudo group; then run `cyfr screen on`", outside.account, notSetUp)
 		}
 	}
 	initEnding(out, screen && screenErr == nil)
@@ -635,7 +636,7 @@ func initEnding(out io.Writer, screen bool) {
 	port := existingSelection(".env").port
 	address, _ := access.ResolveLink(values[link.PublicVar], port)
 	fmt.Fprintln(out, "")
-	fmt.Fprintf(out, "CYFR is set up in this directory, reached from this computer at %s.\n", address)
+	fmt.Fprintf(out, "CYFR is set up in its folder, reached from this computer at %s.\n", address)
 	fmt.Fprintln(out, "Want it on your phone and laptop too? Run cyfr access browser tailnet first.")
 	if screen {
 		fmt.Fprintln(out, "Next: cyfr up, then sudo reboot.")
@@ -667,7 +668,7 @@ const hostingCreate = `docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterpr
 func hostingEnding(out io.Writer) {
 	values, _ := access.ReadEnvValues(".env")
 	fmt.Fprintln(out, "")
-	fmt.Fprintf(out, "A hosting machine is set up in this directory: your proxy serves each CYFR's address and forwards it to http://%s.\n", values["CYFR_PROXY_PUBLISH"])
+	fmt.Fprintf(out, "A hosting machine is set up in CYFR's folder: your proxy serves each CYFR's address and forwards it to http://%s.\n", values["CYFR_PROXY_PUBLISH"])
 	if groupRunning {
 		fmt.Fprintln(out, "Log in again first: the docker group applies from your next login.")
 	}
@@ -922,7 +923,7 @@ func hostingInit(asked, envExisted bool) (bool, error) {
 		return false, err
 	}
 	if asked && !hosting {
-		return false, errors.New("This folder holds a CYFR, and a CYFR does not become a hosting machine in place: run cyfr init --enterprise in a new folder. Nothing was changed")
+		return false, errors.New("This folder holds a CYFR, and a CYFR does not become a hosting machine in place: run cyfr init --enterprise with CYFR_FOLDER naming a new folder. Nothing was changed")
 	}
 	return hosting, nil
 }
@@ -1194,10 +1195,10 @@ func readAnswer(r *bufio.Reader, def string) (string, bool) {
 
 var upCmd = &cobra.Command{
 	Use:         "up",
-	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes"},
+	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
 	Short:       "Start the CYFR stack (cyfr, locus, locus-guard; the proxy of a tailnet or domain address)",
 	GroupID:     "server",
-	Long: `Start the CYFR stack with Docker Compose in detached mode, as .env says CYFR is reached. Requires a docker-compose.yml in the current directory (run 'cyfr init' first).
+	Long: `Start the CYFR stack with Docker Compose in detached mode, as .env says CYFR is reached. Requires CYFR set up in its folder, ~/cyfr or the absolute path CYFR_FOLDER names (run 'cyfr init' first).
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
@@ -1211,11 +1212,6 @@ Exit status 3: cyfr started, but on this machine only, because the tailnet machi
 		ctx := cmd.Context()
 		if ctx == nil {
 			ctx = context.Background()
-		}
-		// Before the access settings: a missing .env reads as empty, so the
-		// first refusal would blame them rather than the directory.
-		if !access.HasComposeFile(".") {
-			return fmt.Errorf("There is no CYFR in this directory, so nothing was started: it holds no compose file (%s). Run 'cyfr up' in CYFR's directory, the one that holds its docker-compose.yml, or 'cyfr init' here to make one", strings.Join(access.ComposeMainFiles, ", "))
 		}
 		return runUp(ctx, cmd.OutOrStdout())
 	},
@@ -1529,10 +1525,10 @@ func stackLog(ctx context.Context, e stackEngine, head access.Head) (access.Resu
 
 var downCmd = &cobra.Command{
 	Use:         "down",
-	Annotations: map[string]string{dockerAnnotation: "yes"},
+	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded},
 	Short:       "Stop the CYFR stack",
 	GroupID:     "server",
-	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is the working directory's, started from its compose file and named after the directory, so a directory that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from here.",
+	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and named after the folder, so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it.",
 	Example:     "  cyfr down",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -1554,9 +1550,6 @@ var downCmd = &cobra.Command{
 // holds two, which a start refuses to choose between, is stopped, since
 // the stop reaches the project's containers by their label.
 func runDown(ctx context.Context, out io.Writer) error {
-	if !access.HasComposeFile(".") {
-		return fmt.Errorf("There is no stack in this directory, so nothing was stopped: it holds no compose file (%s). Run 'cyfr down' in CYFR's directory, the one that holds its docker-compose.yml", strings.Join(access.ComposeMainFiles, ", "))
-	}
 	_, unlock, err := stopStack(ctx, "down", out)
 	if err != nil {
 		return err

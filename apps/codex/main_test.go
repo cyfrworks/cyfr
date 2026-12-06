@@ -16,6 +16,8 @@ import (
 const asCyfr = "CYFR_MAIN_TEST_AS_CYFR"
 
 func TestMain(m *testing.M) {
+	// No run of cyfr here reaches a CYFR of the machine's (cmd's TestMain).
+	os.Unsetenv("CYFR_FOLDER")
 	if os.Getenv(asCyfr) != "" {
 		main()
 	}

@@ -99,7 +99,7 @@ func TestTheCaskInstallsPageOffersTheUpdateByBrew(t *testing.T) {
 }
 
 // standInSelf makes the app's own cyfr a script that records each run's
-// folder and arguments in log and answers as script says.
+// folder, the CYFR_FOLDER it was given, and arguments in log and answers as script says.
 func standInSelf(t *testing.T, script string) (log string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -108,7 +108,7 @@ func standInSelf(t *testing.T, script string) (log string) {
 	dir := t.TempDir()
 	log = filepath.Join(dir, "log")
 	self := filepath.Join(dir, "cyfr")
-	if err := os.WriteFile(self, []byte("#!/bin/sh\necho \"$PWD|$*\" >> '"+log+"'\n"+script), 0o755); err != nil {
+	if err := os.WriteFile(self, []byte("#!/bin/sh\necho \"$CYFR_FOLDER|$*\" >> '"+log+"'\n"+script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	selfExecutable = func() (string, error) { return self, nil }

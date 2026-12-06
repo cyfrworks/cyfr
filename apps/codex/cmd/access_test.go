@@ -359,8 +359,6 @@ func TestAccessRefusalsAreTheirSentences(t *testing.T) {
 				return access.Receipt{Op: "join", State: "completed", Outcome: "failed", Code: "tailnet_https_off", Payload: map[string]string{"name": "cyfr.tail1234.ts.net"}}, nil
 			}
 		}, access.BrowserTailnet, accessOptions{}, access.Refuse("tailnet_https_off", map[string]string{"name": "cyfr.tail1234.ts.net"}).Message()},
-		{"a tailnet option for domain", nil, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", newNode: true}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
-		{"a kind that is none of them", nil, "tls", accessOptions{}, `cyfr access browser takes none, tailnet, domain or proxy; "tls" is none of them`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -901,7 +899,7 @@ func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 	if internal == nil || !internal.Hidden || subcommand(internal, "docker-run") == nil || !subcommand(internal, "docker-run").DisableFlagParsing {
 		t.Errorf("cyfr internal docker-run is not the hidden, unparsed watchdog command")
 	}
-	if err := accessCmd.RunE(accessCmd, nil); err == nil || !strings.Contains(err.Error(), "cyfr access browser none, tailnet, domain or proxy") || !strings.Contains(err.Error(), "cyfr access status") {
+	if err := accessCmd.Args(accessCmd, nil); err == nil || !strings.Contains(err.Error(), "cyfr access browser none, tailnet, domain or proxy") || !strings.Contains(err.Error(), "cyfr access status") {
 		t.Errorf("cyfr access with no subcommand answered %v", err)
 	}
 }
@@ -1211,9 +1209,10 @@ func TestAccessBrowserNeedsDockerHere(t *testing.T) {
 }
 
 // A folder whose .env has no compose file beside it is refused before
-// anything is read or changed, naming what is missing and what to run.
+// anything is read or changed, as one that holds no CYFR.
 func TestAccessBrowserNeedsAComposeFile(t *testing.T) {
 	s := newAccessProject(t)
+	folder, _ := os.Getwd()
 	for _, name := range access.ComposeMainFiles {
 		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
@@ -1223,8 +1222,8 @@ func TestAccessBrowserNeedsAComposeFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, true, &bytes.Buffer{})
-	want := "There is no CYFR in this directory, so nothing was changed: it holds no compose file (compose.yaml, compose.yml, docker-compose.yml, docker-compose.yaml). Run 'cyfr access browser' in CYFR's directory, the one that holds its docker-compose.yml, or 'cyfr init' here to make one"
+	_, err = runCommand(t, t.Context(), "access", "browser", "domain", "--domain", "cyfr.example.com", "--yes")
+	want := noCYFR(folder).Error()
 	after, _ := os.ReadFile(".env")
 	if err == nil || err.Error() != want || s.locks != 0 || len(s.switches) != 0 || !bytes.Equal(before, after) {
 		t.Fatalf("with no compose file cyfr access browser answered %v after %d locks and %d switches", err, s.locks, len(s.switches))

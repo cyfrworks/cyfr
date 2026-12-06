@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 )
@@ -20,9 +19,9 @@ func init() {
 
 var setupCmd = &cobra.Command{
 	Use:     "setup",
-	Short:   "Set up CYFR in the current directory from the CYFR app",
+	Short:   "Set up CYFR in its folder from the CYFR app",
 	GroupID: "server",
-	Long: `Open the CYFR app with the current directory suggested on its setup screen, under Or set up CYFR on this computer, whose Set up and start does what 'cyfr init' then 'cyfr up' do there, asking nothing; 'cyfr init' sets CYFR up at a terminal. A CYFR app already open is shown as it is, with the folder it suggests.
+	Long: `Open the CYFR app with CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, suggested on its setup screen, under Or set up CYFR on this computer, whose Set up and start does what 'cyfr init' then 'cyfr up' do there, asking nothing; 'cyfr init' sets CYFR up at a terminal. A CYFR app already open is shown as it is, with the folder it suggests.
 
 cyfr setup needs the CYFR app installed: on Linux the cyfr-desktop package (/opt/cyfr/CYFR), on macOS CYFR.app in /Applications, on Windows the CYFR installer's install for this account. It refuses without it, and on a Linux machine with neither DISPLAY nor WAYLAND_DISPLAY set, which has no display for the app.
 
@@ -31,9 +30,9 @@ Exit status 1: the app was not started, the message saying why.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// The app takes the folder as the system spells an absolute path
 		// (tests/fixtures/setup-folders.json).
-		dir, err := filepath.Abs(".")
+		dir, err := cyfrFolder()
 		if err != nil {
-			return fmt.Errorf("cyfr setup cannot read the current directory (%v)", err)
+			return err
 		}
 		return runSetup(dir, cmd.OutOrStdout())
 	},

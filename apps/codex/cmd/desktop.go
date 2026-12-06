@@ -30,19 +30,23 @@ func init() {
 // talks to over its stdin and stdout (internal/desktop): no person runs
 // it, and nothing but those messages is written to its stdout. FOLDER is
 // the folder its setup suggests, the one cyfr setup opened the app in
-// (--setup-project); ~/cyfr without it.
+// (--setup-project); CYFR's folder (cyfrFolder) without it.
 var desktopServeCmd = &cobra.Command{
 	Use:    "desktop-serve [FOLDER]",
 	Short:  "Serve the CYFR app's pages to its main process",
 	Hidden: true,
 	Args:   cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		folder := ""
-		if len(args) == 1 {
-			folder = args[0]
-			if !filepath.IsAbs(folder) {
-				return fmt.Errorf("the folder to suggest is %q, not an absolute path", folder)
+		if len(args) == 0 {
+			folder, err := cyfrFolder()
+			if err != nil {
+				return err
 			}
+			args = []string{folder}
+		}
+		folder := args[0]
+		if !filepath.IsAbs(folder) {
+			return fmt.Errorf("the folder to suggest is %q, not an absolute path", folder)
 		}
 		return runDesktopServe(cmd.Context(), shell.ListenLoopback, folder, os.Stdin, os.Stdout)
 	},
@@ -107,13 +111,9 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), f
 
 // newDesktopService is what desktop-serve serves over this user's device
 // folder until ctx ends, saying to main through tell, which waits on
-// nothing; its setup suggests folder, or ~/cyfr when that is "".
+// nothing; its setup suggests folder.
 func newDesktopService(ctx context.Context, device, folder string, tell func(desktop.Message)) *desktop.Service {
 	host, _ := os.Hostname()
-	if folder == "" {
-		home, _ := os.UserHomeDir()
-		folder = filepath.Join(home, "cyfr")
-	}
 	return &desktop.Service{
 		Token:       desktop.NewToken(),
 		ReadToken:   desktop.NewToken(),

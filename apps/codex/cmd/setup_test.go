@@ -30,12 +30,15 @@ func standInApp(t *testing.T, display bool) string {
 	return record
 }
 
-// cyfr setup starts the installed app with the working directory as the
-// folder it suggests, says so, and returns without waiting for it.
-func TestSetupOpensTheAppWithTheWorkingDirectory(t *testing.T) {
+// cyfr setup starts the installed app with CYFR's folder as the folder it
+// suggests, whichever directory it runs in, says so, and returns without
+// waiting for it, writing nothing.
+func TestSetupOpensTheAppWithCYFRsFolder(t *testing.T) {
 	record := standInApp(t, true)
-	dir := t.TempDir()
-	t.Chdir(dir)
+	ranIn := t.TempDir()
+	t.Chdir(ranIn)
+	dir := filepath.Join(t.TempDir(), "cyfr")
+	t.Setenv(folderVar, dir)
 	out, err := runCommand(t, t.Context(), "setup")
 	if err != nil {
 		t.Fatalf("cyfr setup answered %v\n%s", err, out)
@@ -56,8 +59,11 @@ func TestSetupOpensTheAppWithTheWorkingDirectory(t *testing.T) {
 	if got, want := strings.Fields(string(started)), []string{"--setup-project=" + dir}; len(got) != 2 || filepath.Base(got[0]) != "CYFR" || got[1] != want[0] {
 		t.Errorf("the app was started as %q, want CYFR %s", started, want[0])
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Errorf("cyfr setup wrote %d entries in the working directory, want none", len(entries))
+	if entries, _ := os.ReadDir(ranIn); len(entries) != 0 {
+		t.Errorf("cyfr setup wrote %d entries in the directory it ran in, want none", len(entries))
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Errorf("cyfr setup made CYFR's folder (%v)", err)
 	}
 }
 

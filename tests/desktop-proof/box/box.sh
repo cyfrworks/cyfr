@@ -480,11 +480,11 @@ docker exec -e FIX="$FIX" -e PROOF_UID="$(id -u)" -e DOCKER_GID="$(stat -c %g /v
   bash "$FIX/box.sh" --inside >"$WORK/prepare.log" 2>&1 || { tail -n 30 "$WORK/prepare.log" >&2; fail "the client could not be prepared"; }
 
 step "This box set up by the box's account: cyfr init, then setup's start"
-as_box() { docker exec -u proof -w "$BOXDIR" -e HOME=/home/proof "$CLIENT" "$@"; }
+as_box() { docker exec -u proof -e HOME=/home/proof -e CYFR_FOLDER="$BOXDIR" "$CLIENT" "$@"; }
 as_box timeout 300 /opt/cyfr/resources/cyfr init --no-interactive --no-pull >"$WORK/init.log" 2>&1 ||
   { tail -n 30 "$WORK/init.log" >&2; fail "cyfr init failed in This box's folder"; }
 # setup's work ends at the end of its stdin, which a pipe held open here keeps.
-as_box timeout 600 bash -c 'mkfifo /tmp/held && exec 3<>/tmp/held && exec /opt/cyfr/resources/cyfr internal setup-project run "$PWD" <&3' \
+as_box timeout 600 bash -c 'mkfifo /tmp/held && exec 3<>/tmp/held && exec /opt/cyfr/resources/cyfr internal setup-project run "$CYFR_FOLDER" <&3' \
   >"$WORK/setup.log" 2>&1 || true
 grep -q '"type":"done"' "$WORK/setup.log" || { tail -n 30 "$WORK/setup.log" >&2; fail "setup's start of This box did not finish"; }
 closes=$((SECONDS + 180))

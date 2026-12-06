@@ -71,9 +71,17 @@ var screenCmd = &cobra.Command{
 }
 
 var screenOnCmd = &cobra.Command{
-	Use:   "on",
-	Short: "Show CYFR on this machine's own screen; again, rewrite what shows it",
-	Args:  cobra.NoArgs,
+	Use:         "on",
+	Annotations: map[string]string{folderAnnotation: folderNeeded},
+	Short:       "Show CYFR on this machine's own screen; again, rewrite what shows it",
+	// A machine the screen cannot show CYFR on is refused before CYFR's
+	// folder is looked for (enterFolder): cobra checks Args first.
+	Args: func(cmd *cobra.Command, args []string) error {
+		if err := cobra.NoArgs(cmd, args); err != nil {
+			return err
+		}
+		return screenMachine()
+	},
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runScreenOn(cmd.Context(), cmd.OutOrStdout())
 	},
@@ -144,6 +152,17 @@ func screenPossible() bool {
 	return askTerminal() && machine.supported() && (arch == "amd64" || arch == "arm64")
 }
 
+// screenMachine refuses a machine whose screen cannot show CYFR.
+func screenMachine() error {
+	switch {
+	case !screenPossible():
+		return errors.New("`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64, as your own account")
+	case machine.displayManager():
+		return errors.New("This machine's display manager has the screen. Stop it, then run `cyfr screen on` again")
+	}
+	return nil
+}
+
 // askScreen is init's question, for a new project on a machine that can
 // show CYFR and has no desktop: true for the first answer, which init
 // installs (screenOn) once .env is written.
@@ -169,13 +188,12 @@ func askScreen(ctx context.Context, out io.Writer) (bool, error) {
 // terminal it runs in is never taken away, on tty1 included: the screen
 // starts at the next boot.
 func screenOn(ctx context.Context, confirm bool, out io.Writer) error {
-	switch {
-	case !screenPossible():
-		return errors.New("`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64, as your own account")
-	case machine.displayManager():
-		return errors.New("This machine's display manager has the screen. Stop it, then run `cyfr screen on` again")
-	case !access.HasComposeFile(".") || !fileExists(".env"):
-		return errors.New("There is no CYFR in this directory. Run `cyfr screen on` in the directory `cyfr init` set up")
+	if err := screenMachine(); err != nil {
+		return err
+	}
+	if !access.HasComposeFile(".") || !fileExists(".env") {
+		dir, _ := os.Getwd()
+		return noCYFR(dir)
 	}
 	dir, account, err := screenSite()
 	if err != nil {
@@ -256,7 +274,7 @@ func screenSite() (string, string, error) {
 		return "", "", err
 	}
 	if !screenPath.MatchString(dir) {
-		return "", "", fmt.Errorf("`cyfr screen` needs a project path of letters, digits and / . _ - alone, and this one is %q", dir)
+		return "", "", fmt.Errorf("`cyfr screen` needs CYFR's folder at a path of letters, digits and / . _ - alone, and it is %q", dir)
 	}
 	account, err := user.Current()
 	if err != nil {

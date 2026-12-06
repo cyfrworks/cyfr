@@ -585,13 +585,13 @@ run() {
   fi
   [ "$OS" != windows ] || [ -z "$before" ] || refused_open "$dir" "$arch" "$before"
 
-  # In a folder of its own that holds no CYFR, so the update stops after
-  # the program.
+  # CYFR's folder (CYFR_FOLDER) one of its own that holds no CYFR, so
+  # the update stops after the program.
   mkdir -p "$LOGS/empty"
   if [ "$OS" = linux ]; then
-    out=$(cd "$LOGS/empty" && PATH="$LOGS/nosudo:$PATH" "$CARRIED" update --version "$U" --yes 2>&1)
+    out=$(CYFR_FOLDER="$LOGS/empty" PATH="$LOGS/nosudo:$PATH" "$CARRIED" update --version "$U" --yes 2>&1)
   else
-    out=$(cd "$LOGS/empty" && "$CARRIED" update --version "$U" --yes 2>&1)
+    out=$(CYFR_FOLDER="$LOGS/empty" "$CARRIED" update --version "$U" --yes 2>&1)
   fi
   status=$?
   if [ "$status" != 0 ] && [ "$(grep -cF "The CYFR app of release $U did not verify" <<<"$out")" = 1 ] &&
@@ -603,9 +603,9 @@ run() {
   fi
 
   if [ "$OS" = linux ]; then
-    out=$(cd "$LOGS/empty" && PATH="$LOGS/nosudo:$PATH" "$CARRIED" update --version "$B" --yes 2>&1)
+    out=$(CYFR_FOLDER="$LOGS/empty" PATH="$LOGS/nosudo:$PATH" "$CARRIED" update --version "$B" --yes 2>&1)
   else
-    out=$(cd "$LOGS/empty" && "$CARRIED" update --version "$B" --yes 2>&1)
+    out=$(CYFR_FOLDER="$LOGS/empty" "$CARRIED" update --version "$B" --yes 2>&1)
   fi
   status=$?
   if [ "$status" = 0 ] && grep -qF "The CYFR app is release $B." <<<"$out" &&
@@ -675,7 +675,7 @@ service_checks() {
   id "$outsider" >/dev/null 2>&1 || sudo useradd -M -s /usr/sbin/nologin "$outsider"
   mkdir -p "$LOGS/outsider" && chmod 755 "$LOGS" "$LOGS/outsider"
   said=$(ask "$outsider" "$U")
-  out=$(cd "$LOGS/outsider" && sudo -u "$outsider" env HOME="$LOGS/outsider" "$CARRIED" update --version "$U" --yes 2>&1)
+  out=$(sudo -u "$outsider" env HOME="$LOGS/outsider" CYFR_FOLDER="$LOGS/outsider" "$CARRIED" update --version "$U" --yes 2>&1)
   status=$?
   if [ "$said" = "refused at the socket: Permission denied" ] && [ "$status" != 0 ] &&
     grep -qF "CYFR's update service serves the sudo group's accounts alone, so the update goes through sudo instead." <<<"$out" &&
@@ -784,7 +784,7 @@ window() {
   # app's PATH too: the window's update goes through the update service.
   local path="$LOGS/bin:$PATH"
   [ "$OS" != linux ] || path="$LOGS/bin:$LOGS/nosudo:$PATH"
-  (cd "$LOGS/empty" && PATH="$path" "$APP" >"$LOGS/app-window.log" 2>&1 &)
+  (CYFR_FOLDER="$LOGS/empty" PATH="$path" "$APP" >"$LOGS/app-window.log" 2>&1 &)
   if within 60 answers && within 10 running; then
     before=$(first_pid)
   fi

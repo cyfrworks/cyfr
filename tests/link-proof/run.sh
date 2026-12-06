@@ -206,14 +206,13 @@ env_set() {
   rm -f "$WORK/.env.part"
 }
 
-# The command line in the project directory, as a person runs it there:
-# HOME the run's own, nothing of the caller's environment but PATH and how
-# Docker is reached.
+# The command line as a person runs it, CYFR's folder the project's
+# (CYFR_FOLDER): HOME the run's own, nothing of the caller's environment
+# but PATH and how Docker is reached.
 cyfr_cli() {
   (
-    cd "$WORK" || exit 1
     umask 022
-    exec env -i HOME="$WORK/home" PATH="$PATH" LANG=C.UTF-8 TERM=dumb \
+    exec env -i CYFR_FOLDER="$WORK" HOME="$WORK/home" PATH="$PATH" LANG=C.UTF-8 TERM=dumb \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
       "$CYFR" "$@"

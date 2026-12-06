@@ -467,16 +467,20 @@ cp "$root/tests/registry-stand-in/standin.py" "$scratch/checkout/tests/registry-
 printf '#!/bin/sh\nexit 0\n' >"$scratch/checkout/scripts/wasm-tools.sh"
 chmod +x "$scratch/checkout/scripts/wasm-tools.sh"
 # The stand-in `cyfr`: it records how each run was made (its arguments,
-# HOME, its directory's name, the names in its environment and whether
-# .env.example is the checkout's) in calls.log, then does what init and
-# access do to .env, or exits as $scratch/cli-fails says. It reads nothing
-# of the caller's environment, which cell_cli clears.
+# HOME, CYFR's folder and the directory it started in, the names in its
+# environment and whether .env.example is the checkout's) in calls.log,
+# then, in CYFR's folder as cyfr enters it, does what init and access do
+# to .env, or exits as $scratch/cli-fails says. It reads nothing of the
+# caller's environment, which cell_cli clears.
 cat >"$scratch/bin/cyfr" <<SH
 #!/usr/bin/env bash
+started="\$PWD"
+cd "\${CYFR_FOLDER:?}" || exit 8
 {
   printf 'args=%s\\n' "\$*"
   printf 'home=%s\\n' "\$HOME"
-  printf 'dir=%s\\n' "\$(basename "\$PWD")"
+  printf 'folder=%s\\n' "\$CYFR_FOLDER"
+  printf 'started=%s\\n' "\$started"
   printf 'env=%s\\n' "\$(env | cut -d= -f1 | sort | tr '\\n' ' ')"
   if cmp -s .env.example "$scratch/checkout/.env.example"; then echo example=same; else echo example=other; fi
   if cmp -s docker-compose.yml "$scratch/checkout/docker-compose.yml"; then echo compose=same; else echo compose=other; fi
@@ -513,7 +517,8 @@ mkdir -p "$scratch/cells"
 [ "$(status_of cell cell_new "$scratch/cells/local")" = 0 ] || { cat "$scratch/out" >&2; fail "cell_new failed on the stand-in command line"; }
 [ "$(calls args)" = "init --no-interactive --no-pull" ] || fail "cell_new ran cyfr $(calls args), not init --no-interactive --no-pull"
 [ "$(calls home)" = "$scratch/cells/local/home" ] || fail "the command line ran with HOME $(calls home), not the CYFR's"
-[[ "$(calls dir)" == cyfr-cell-local-* ]] || fail "the command line ran in $(calls dir), not a directory of the run's own"
+[[ "$(calls folder)" == /*/cyfr-cell-local-* ]] || fail "the command line's folder (CYFR_FOLDER) is $(calls folder), not a full path to a folder of the run's own"
+[ "$(calls started)" != "$(calls folder)" ] || fail "the command line started in its folder, so CYFR_FOLDER is not what points it there"
 [ "$(calls example)" = same ] || fail "the command line's .env.example is not the checkout's"
 [ "$(calls compose)" = same ] || fail "the command line's directory holds no docker-compose.yml, the checkout's, as a released cyfr init leaves it"
 case " $(calls env) " in

@@ -171,16 +171,16 @@ func TestBackupRefusesWhileAnotherServerHoldsASlot(t *testing.T) {
 	}
 }
 
-// A directory without docker-compose.yml is refused before the lock, with
-// nothing run.
-func TestBackupRefusesADirectoryWithoutCYFR(t *testing.T) {
+// A folder without docker-compose.yml is refused before the lock, as one
+// that holds no CYFR, with nothing run.
+func TestBackupRefusesAFolderWithoutCYFR(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	if err := os.Remove(filepath.Join(s.project, "docker-compose.yml")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.backup()
-	if err == nil || err.Error() != "There is no CYFR in this directory to back up, so nothing was done: it holds no docker-compose.yml. Run 'cyfr backup' in CYFR's directory" {
-		t.Fatalf("cyfr backup answered %v", err)
+	_, err := runCommand(t, t.Context(), "backup")
+	if want := noCYFR(s.project); err == nil || err.Error() != want.Error() {
+		t.Fatalf("cyfr backup answered %v, want %q", err, want)
 	}
 	if log := s.log(); len(log) != 0 {
 		t.Errorf("cyfr backup ran:\n%s", strings.Join(log, "\n"))

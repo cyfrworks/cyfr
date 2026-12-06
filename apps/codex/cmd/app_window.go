@@ -74,8 +74,8 @@ func writesTheRecord(out io.Writer) bool {
 // elevation, asking nothing): refused, the sentence and the line to run
 // in a terminal instead. Where none is, this computer's own CYFR's change,
 // if its stack is behind the app. The app's run is the app's alone
-// (writesTheRecord), started in device; this computer's own CYFR's runs
-// in its folder.
+// (writesTheRecord), for device named as CYFR's folder; this computer's
+// own CYFR's for its folder (beginWindowUpdate).
 func windowOffer(ctx context.Context, device, project string) desktop.UpdatePlan {
 	current := version.Version
 	p := desktop.UpdatePlan{UpdateOffer: desktop.UpdateOffer{App: current, Says: []string{}}}
@@ -163,7 +163,7 @@ func stackOffer(ctx context.Context, p *desktop.UpdatePlan, project string) {
 		return
 	}
 	c := exec.CommandContext(ctx, self, "update", "--version", version.Version, "--offer")
-	c.Dir = project
+	c.Env = append(os.Environ(), folderVar+"="+project)
 	var out, said bytes.Buffer
 	c.Stdout, c.Stderr = &out, &said
 	if err := runWithin(offerWithin, c); err != nil {
@@ -211,8 +211,9 @@ func lastError(said string) string {
 	return last
 }
 
-// beginWindowUpdate starts plan's run, the app's own cyfr in plan's
-// folder, apart from this cyfr and the app (detachedFromApp): the update
+// beginWindowUpdate starts plan's run, the app's own cyfr for plan's
+// folder, named as CYFR's (folderVar), apart from this cyfr and the app
+// (detachedFromApp): the update
 // closes the app, and with it this cyfr, and goes on to its end. Its
 // output is record, a file, never a pipe of the app's, which would end it
 // once nobody read it. Its input is nothing: no question is asked.
@@ -222,7 +223,7 @@ func beginWindowUpdate(p desktop.UpdatePlan, record *os.File) (func() error, err
 		return nil, fmt.Errorf("The app's cyfr could not be found (%v); nothing was changed", err)
 	}
 	c := exec.Command(self, p.Args...)
-	c.Dir, c.Stdout, c.Stderr = p.Dir, record, record
+	c.Env, c.Stdout, c.Stderr = append(os.Environ(), folderVar+"="+p.Dir), record, record
 	c.SysProcAttr = detachedFromApp()
 	if err := c.Start(); err != nil {
 		return nil, fmt.Errorf("The update could not be started apart from this app (%v); nothing was changed. Run 'cyfr update' in a terminal instead", err)

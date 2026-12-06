@@ -247,17 +247,16 @@ cell_cli_build() {
   CELL_CLI="$WORK/cli/cyfr"
 }
 
-# Run the command line in a directory of its own for cell `$1`, holding the
-# cell's deployment file when it has one and the checkout's .env.example
-# and docker-compose.yml, which a released `cyfr init` lays down and a
-# development build downloads no copy of, as a person runs `cyfr` in
-# their project: `$2...` are its arguments. HOME is the cell's own and the
-# environment is nothing of the caller's but PATH and how Docker is
-# reached, which the access engine asks for the project's containers. The
-# directory's name is the run's own, so the compose project the engine
-# derives from it is one no other stack on this host has. The command
-# line's output is `$cell/cli.log` (appended); the deployment file it
-# leaves becomes the cell's.
+# Run the command line on a folder of its own for cell `$1` (CYFR_FOLDER),
+# holding the cell's deployment file when it has one and the checkout's
+# .env.example and docker-compose.yml, which a released `cyfr init` lays
+# down and a development build downloads no copy of: `$2...` are its
+# arguments. HOME is the cell's own and the environment is nothing of the
+# caller's but PATH and how Docker is reached, which the access engine
+# asks for the project's containers. The folder's name is the run's own,
+# so the compose project the engine derives from it is one no other stack
+# on this host has. The command line's output is `$cell/cli.log`
+# (appended); the deployment file it leaves becomes the cell's.
 cell_cli() {
   local cell="$1" dir log="$1/cli.log" status=0
   shift
@@ -269,8 +268,7 @@ cell_cli() {
   [ ! -f "$cell/.env" ] || cp "$cell/.env" "$dir/.env"
   printf '\n$ cyfr %s\n' "$*" >>"$log"
   (
-    cd "$dir" || exit 1
-    env -i HOME="$cell/home" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TERM=dumb \
+    env -i CYFR_FOLDER="$dir" HOME="$cell/home" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TERM=dumb \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
       "$CELL_CLI" "$@" </dev/null

@@ -296,9 +296,10 @@ identity_standin dir.test
 echo "the account service dir.test: its front at $GATEWAY"
 
 mkfifo "$W/fixture/app-output"
-# cyfr in the folder DIR, as the app's account runs it at a terminal
-# (its docker group among its groups), its docker calls logged as the app's.
-person() { timeout 300 docker exec -u proof -w "$1" -e HOME=/home/proof -e PATH=/opt/wrap:/usr/bin:/bin "$CLIENT_ID" cyfr "${@:2}"; }
+# cyfr for the CYFR in the folder DIR (CYFR_FOLDER), as the app's account
+# runs it at a terminal (its docker group among its groups), its docker
+# calls logged as the app's.
+person() { timeout 300 docker exec -u proof -e CYFR_FOLDER="$1" -e HOME=/home/proof -e PATH=/opt/wrap:/usr/bin:/bin "$CLIENT_ID" cyfr "${@:2}"; }
 # The run's authority loaded into the node of the CYFR in the folder `$1`,
 # as an operator adds a certificate authority to a node's store, tried
 # until the node answers or two minutes pass: `ok`, or what answered.
