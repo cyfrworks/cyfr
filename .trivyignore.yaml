@@ -14,11 +14,11 @@
 # .github/workflows/release.yml, which runs before an image is published.
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
-# Nineteen live in npm's bundled tar, pinned by npm's lockfile. The
+# Twenty live in npm's bundled tar, pinned by npm's lockfile. The
 # image's npm is the one Node 26.14.0, the newest Node LTS, bundles:
 # 11.21.3, measured (2026-12-02) carrying tar 7.5.22. npm 12.2.3, the
-# newest release, was measured the same day carrying tar 7.5.22, and no
-# npm release bundles tar 7.5.24 or tar 8.
+# newest release, was measured (2026-12-06) depending on tar ^7.5.22,
+# and no npm release bundles tar 7.5.24 or tar 8.
 # Patching a dependency inside npm's own tree is not something an image
 # should do to itself, and npm cannot be removed —
 # the backends service launches its backends through `npx` and the builds
@@ -171,12 +171,20 @@ vulnerabilities:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
     statement: npm's bundled tar; no npm release bundles tar 8.
 
-  # tar 7.5.22: denial of service by memory, path reservations growing
-  # with the depth of a symlink's link path until the process is killed
-  # (CVE-2026-140230), and decompressed data and zero-size entries queued
-  # without bound (CVE-2026-140231). Both fixed at 8.0.0, which no npm
-  # release bundles (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm
-  # the image's Node bundles carries 8.0.0 or later.
+  # tar 7.5.22: denial of service by memory, the decompression ratio's
+  # bound read only after a chunk's whole inflated output is in memory
+  # (CVE-2026-140229), path reservations growing with the depth of a
+  # symlink's link path until the process is killed (CVE-2026-140230), and
+  # decompressed data and zero-size entries queued without bound
+  # (CVE-2026-140231). All fixed at 8.0.0, which no npm release bundles
+  # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
+  # bundles carries 8.0.0 or later.
+  - id: CVE-2026-140229
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
   - id: CVE-2026-140230
     # owner: @moonmoon69
     expired_at: 2027-01-15
