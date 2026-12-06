@@ -3,10 +3,10 @@
 
 // The setup proof in the installed app (../app.sh): the app's own setup
 // of CYFR on this computer, from no Docker to Prism, driven from inside its
-// main process (tests/desktop-proof/lib.js). The system's folder dialog is
-// stood in for, answering the folder the run seeded (inputs.folder): the
-// real dialog is a person's to check. Everything else is real: Docker,
-// sg, Compose, the CYFR set up and the app.
+// main process (tests/desktop-proof/lib.js). Everything is real: Docker,
+// sg, Compose, the CYFR set up and the app, which sets CYFR up in the
+// folder the run seeded (inputs.folder), named to it by CYFR_FOLDER in its
+// environment (app.sh launch), as CYFR's one folder.
 import electron from "electron"
 import {createHash} from "node:crypto"
 import {existsSync, readFileSync, writeFileSync} from "node:fs"
@@ -17,7 +17,6 @@ import {accountAt, accountWindow, armWindow} from "../../desktop-proof/account.j
 
 const {FIXTURE, inputs, row, judged, waitFor, js, submit, contentAt, atBootstrap, atDevice, atHome} = lib
 const FOLDER = inputs.folder
-electron.dialog.showOpenDialog = async () => ({canceled: false, filePaths: [FOLDER]})
 
 // The passkey launch records the network service's events from its start
 // (each session's record is the service's whole), for app.sh to read what
@@ -83,7 +82,7 @@ function watchEnd(pid) {
 const read = (w) => js(w.webContents, `(() => {
   const $ = (i) => document.querySelector("#" + i)
   return {docker: $("docker").textContent, commands: $("commands").hidden ? "" : $("commands").textContent,
-    start: !$("start").hidden, folder: $("folder").textContent, progress: $("progress").hidden ? [] : $("progress").textContent.split("\\n"),
+    start: !$("start").hidden, folder: $("folder").textContent, change: !!$("change"), progress: $("progress").hidden ? [] : $("progress").textContent.split("\\n"),
     notice: $("notice").textContent, go: !$("go").hidden, retry: !$("retry").hidden}
 })()`)
 const said = (w) => js(w.webContents, `document.querySelector("#notice").textContent`)
@@ -117,10 +116,14 @@ const envHash = () => createHash("sha256").update(readFileSync(path.join(FOLDER,
 // joined (Prima.Refusal's tailnet_not_joined), word for word.
 const NOT_JOINED = "This machine has not joined your tailnet. Nothing was changed. Run `cyfr access browser tailnet` and approve the machine with the link it prints."
 
-// The folder picked through Change…, as main's answer names it.
-async function pick(w) {
-  await press(w, "change")
-  await waitFor(async () => (await shown(w)).folder === FOLDER || null, "the folder picked")
+// The setup screen names CYFR's folder, the one CYFR_FOLDER names, and
+// offers no other.
+async function inFolder(w) {
+  const s = await waitFor(async () => {
+    const t = await shown(w)
+    return t.folder === FOLDER ? t : null
+  }, "CYFR's folder")
+  if (s.change) throw new Error("the setup screen offers another folder")
 }
 
 async function prism() {
@@ -154,7 +157,7 @@ lib.run("setup", {
     row("stale", after?.docker === "Docker answers on this computer." && after.start && !groups.includes(inputs.docker_gid),
       "Docker answers and Set up and start is offered, though the app's own process lacks the docker group its account has: through sg",
       {after, groups, docker_gid: inputs.docker_gid})
-    await pick(w)
+    await inFolder(w)
     await press(w, "start")
     await judged("downloading", "Set up and start shows each of its steps as it begins, in order, up to the download", async () => {
       const s = await waitFor(async () => {
@@ -172,7 +175,7 @@ lib.run("setup", {
     await waitFor(async () => (await shown(w)).folder || null, "the folder shown")
     await press(w, "here")
     await answered(w)
-    await pick(w)
+    await inFolder(w)
     const before = envHash()
     step("Set up and start pressed")
     await press(w, "start")
@@ -261,7 +264,7 @@ lib.run("setup", {
     await waitFor(async () => (await shown(w)).folder || null, "the folder shown")
     await press(w, "here")
     await answered(w)
-    await pick(w)
+    await inFolder(w)
     await press(w, "start")
     const token = await waitFor(() => existsSync(path.join(FOLDER, ".env")) &&
       /^CYFR_SETUP_TOKEN=([0-9a-f]{64})$/m.exec(readFileSync(path.join(FOLDER, ".env"), "utf8"))?.[1], "the folder's setup token")

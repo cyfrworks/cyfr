@@ -114,7 +114,7 @@ func (a *app) request(ctx context.Context, path string, body map[string]string, 
 	sent := map[string]any{}
 	for k, v := range body {
 		sent[k] = v
-		if n, err := strconv.ParseUint(v, 10, 64); err == nil && (k == "epoch" || k == "picks" || k == "run") {
+		if n, err := strconv.ParseUint(v, 10, 64); err == nil && (k == "epoch" || k == "run") {
 			sent[k] = n
 		}
 		if k == "kept" || k == "again" {
@@ -241,8 +241,8 @@ func TestTheChoosersTokenIsMainsHeaderAlone(t *testing.T) {
 		"the token in the address":                {func(r *http.Request) { r.Header.Del(RunHeader); r.URL.RawQuery = "token=" + a.Token }, http.StatusForbidden},
 	} {
 		for _, path := range []string{"/bootstrap/state", "/bootstrap/connect", "/bootstrap/approve", "/bootstrap/docker",
-			"/bootstrap/start", "/bootstrap/setup", "/bootstrap/open", "/bootstrap/folder"} {
-			// Bounded: a request taken would wait at a pick or a setup.
+			"/bootstrap/start", "/bootstrap/setup", "/bootstrap/open"} {
+			// Bounded: a request taken would wait at a setup.
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			if w := a.request(ctx, path, map[string]string{}, c.edit); w.Code != c.code {
 				t.Errorf("%s at %s answered %d, want %d: %s", name, path, w.Code, c.code, w.Body)
@@ -572,7 +572,6 @@ func TestEveryEndOfMainsMessagesLocksAndSaysNoLock(t *testing.T) {
 		{"shutdown, unread after", `{"version":2,"type":"shutdown"}` + "\n" + `{"version":2,"type":"lock"}` + "\n", 0, false},
 		{"a line that is not main's", `{"type":"lock"}` + "\n", 0, true},
 		{"a line past the bound", strings.Repeat("x", MaxLine+2) + "\n", 0, true},
-		{"a pick's answer", `{"version":2,"type":"folder-picked","path":null,"epoch":0,"pick":0}` + "\n", 0, false},
 		{"the pipe's end alone", "", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -598,7 +597,8 @@ func TestEveryEndOfMainsMessagesLocksAndSaysNoLock(t *testing.T) {
 	}
 }
 
-// The chooser's page runs its one script and style, each by its hash.
+// The chooser's page runs its one script and style, each by its hash, and
+// sets CYFR up in its folder, offering no other.
 func TestTheChooserPageRunsOnlyItsOwnScript(t *testing.T) {
 	a := newApp(t, t.TempDir(), nil)
 	w := a.get("/bootstrap/")
@@ -608,8 +608,14 @@ func TestTheChooserPageRunsOnlyItsOwnScript(t *testing.T) {
 		!strings.Contains(w.Body.String(), "<script>"+bootstrapScript+"</script>") {
 		t.Fatalf("served %d under %q", w.Code, policy)
 	}
-	if !strings.Contains(w.Body.String(), "Or set up CYFR on this computer") || !strings.Contains(w.Body.String(), `id="change"`) {
-		t.Fatal("the chooser does not offer to set up CYFR on this computer")
+	if !strings.Contains(w.Body.String(), "Or set up CYFR on this computer") || !strings.Contains(w.Body.String(), `In the folder <span class="code" id="folder">`) {
+		t.Fatal("the chooser does not offer to set up CYFR on this computer in its folder")
+	}
+	// CYFR's folder is the one: the setup offers no other.
+	for _, other := range []string{`id="change"`, "Change…", "/bootstrap/pick", "/bootstrap/folder"} {
+		if strings.Contains(w.Body.String(), other) {
+			t.Errorf("the chooser offers another folder: it carries %s", other)
+		}
 	}
 }
 
@@ -1677,42 +1683,6 @@ func TestTheAppEndsWhatAFolderBeganAsItLetsGo(t *testing.T) {
 	}
 }
 
-// awaitFolder is the chooser's wait for main's answer to a pick, after
-// the picks it has seen answered, its request edited by edit.
-func (a *app) awaitFolder(ctx context.Context, picks uint64, edit func(*http.Request)) <-chan *httptest.ResponseRecorder {
-	out := make(chan *httptest.ResponseRecorder, 1)
-	raw, _ := json.Marshal(map[string]any{"picks": picks})
-	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://"+shell.Listen+"/bootstrap/folder", strings.NewReader(string(raw)))
-	r.Host = shell.Listen
-	r.Header.Set("Origin", shell.Origin)
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set(RunHeader, a.Token)
-	if edit != nil {
-		edit(r)
-	}
-	go func() {
-		w := httptest.NewRecorder()
-		a.ServeHTTP(w, r)
-		out <- w
-	}()
-	return out
-}
-
-func folderAnswer(t *testing.T, ch <-chan *httptest.ResponseRecorder) answer {
-	t.Helper()
-	select {
-	case w := <-ch:
-		var got answer
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
-			t.Fatalf("the wait answered %d %s", w.Code, w.Body)
-		}
-		return got
-	case <-time.After(5 * time.Second):
-		t.Fatal("the wait for the pick did not answer")
-	}
-	return answer{}
-}
-
 // waiting is whether ch has not answered within a moment.
 func waiting(ch <-chan *httptest.ResponseRecorder) bool {
 	select {
@@ -1723,134 +1693,32 @@ func waiting(ch <-chan *httptest.ResponseRecorder) bool {
 	}
 }
 
-func folderPicked(t *testing.T, a *app, line string) {
-	t.Helper()
-	m, err := ReadFromMain([]byte(line))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.FolderPicked(m)
-}
-
-// The chooser shows the folder main's answer names, and only that: a pick
-// cancelled leaves the folder as it was, and the wait answers each.
-func TestTheChooserShowsTheFolderMainsAnswerNames(t *testing.T) {
+// The chooser shows CYFR's folder, the one the service was given, and
+// nothing changes it: the routes that once asked main for another folder
+// are refused as any route the chooser does not have, with its token and
+// its headers, and main has no message that names one.
+func TestTheChooserShowsCYFRsFolderAlone(t *testing.T) {
 	a := newApp(t, t.TempDir(), nil)
 	a.Folder = "/home/ada/cyfr"
-	if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Folder != "/home/ada/cyfr" || got.Picks != 0 {
+	if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Folder != "/home/ada/cyfr" {
 		t.Fatalf("the chooser was shown %+v", got)
 	}
-	wait := a.awaitFolder(context.Background(), 0, nil)
-	if !waiting(wait) {
-		t.Fatal("the wait answered before main did")
+	unknown := a.request(t.Context(), "/bootstrap/unknown", map[string]string{}, nil)
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("a route the chooser does not have answered %d %s", unknown.Code, unknown.Body)
 	}
-	folderPicked(t, a, `{"version":2,"type":"folder-picked","epoch":0,"pick":0,"path":"/home/ada/elsewhere"}`)
-	if got := folderAnswer(t, wait); got.Folder != "/home/ada/elsewhere" || got.Picks != 1 {
-		t.Fatalf("the pick answered %+v", got)
-	}
-	if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Folder != "/home/ada/elsewhere" || got.Picks != 1 {
-		t.Fatalf("the chooser was shown %+v after the pick", got)
-	}
-	wait = a.awaitFolder(context.Background(), 1, nil)
-	folderPicked(t, a, `{"version":2,"type":"folder-picked","epoch":0,"pick":1,"path":null}`)
-	if got := folderAnswer(t, wait); got.Folder != "/home/ada/elsewhere" || got.Picks != 2 {
-		t.Fatalf("a cancelled pick answered %+v", got)
-	}
-	a.quiet(t)
-}
-
-// The chooser asks before main does, but an answer that came first is
-// never missed: a wait behind main's answers answers at once.
-func TestAWaitBehindMainsAnswerAnswersAtOnce(t *testing.T) {
-	a := newApp(t, t.TempDir(), nil)
-	a.Folder = "/home/ada/cyfr"
-	folderPicked(t, a, `{"version":2,"type":"folder-picked","epoch":0,"pick":0,"path":"/home/ada/elsewhere"}`)
-	if got := folderAnswer(t, a.awaitFolder(context.Background(), 0, nil)); got.Folder != "/home/ada/elsewhere" || got.Picks != 1 {
-		t.Fatalf("answered %+v", got)
-	}
-}
-
-// A lock ends the wait, and a wait begun before the lock answers locked.
-func TestALockEndsTheWaitForAPick(t *testing.T) {
-	a := newApp(t, t.TempDir(), nil)
-	wait := a.awaitFolder(context.Background(), 0, nil)
-	if !waiting(wait) {
-		t.Fatal("the wait answered before anything happened")
-	}
-	a.Lock("Locked.")
-	if got := folderAnswer(t, wait); got.Error != lockedSentence {
-		t.Fatalf("a lock left the wait %+v", got)
-	}
-	if m := a.next(t); m.Type != TypeLocked {
-		t.Fatalf("main heard %+v", m)
-	}
-}
-
-// The person may keep the system's dialog open past the bound every other
-// chooser request has: the wait outlives it, and a page that left ends it.
-func TestAPickWaitsOnThePersonUnbounded(t *testing.T) {
-	bound := chooserBound
-	chooserBound = 20 * time.Millisecond
-	t.Cleanup(func() { chooserBound = bound })
-	a := newApp(t, t.TempDir(), nil)
-	a.Folder = "/home/ada/cyfr"
-	wait := a.awaitFolder(context.Background(), 0, nil)
-	if !waiting(wait) {
-		t.Fatal("the wait ended at the bound")
-	}
-	folderPicked(t, a, `{"version":2,"type":"folder-picked","epoch":0,"pick":0,"path":"/home/ada/elsewhere"}`)
-	if got := folderAnswer(t, wait); got.Folder != "/home/ada/elsewhere" {
-		t.Fatalf("answered %+v", got)
-	}
-	ctx, leave := context.WithCancel(context.Background())
-	gone := a.awaitFolder(ctx, 1, nil)
-	leave()
-	if got := folderAnswer(t, gone); got.Error == "" {
-		t.Fatalf("a page that left was answered %+v", got)
-	}
-}
-
-// The wait is the chooser's own page's alone, as every chooser request is.
-func TestOnlyTheChoosersPageWaitsForAPick(t *testing.T) {
-	a := newApp(t, t.TempDir(), nil)
-	for name, edit := range map[string]func(*http.Request){
-		"another origin": func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") },
-		"another token":  func(r *http.Request) { r.Header.Set(RunHeader, "a-guess") },
-		"a folder named": func(r *http.Request) {
-			r.Body = io.NopCloser(strings.NewReader(`{"folder":"/x"}`))
-		},
-	} {
-		select {
-		case w := <-a.awaitFolder(context.Background(), 0, edit):
-			if w.Code == http.StatusOK {
-				t.Errorf("%s: the wait was taken: %s", name, w.Body)
-			}
-		case <-time.After(time.Second):
-			t.Errorf("%s: the wait was taken, and waits", name)
+	for _, path := range []string{"/bootstrap/folder", "/bootstrap/pick"} {
+		if w := a.request(t.Context(), path, map[string]string{}, nil); w.Code != unknown.Code || w.Body.String() != unknown.Body.String() {
+			t.Errorf("%s answered %d %s, not as a route the chooser does not have", path, w.Code, w.Body)
 		}
 	}
-}
-
-// Main's folder-picked, as Run reads it from main's pipe, names the folder
-// for the pick it answers.
-func TestMainsFolderPickedNamesTheFolder(t *testing.T) {
-	a := newApp(t, t.TempDir(), nil)
-	a.Folder = "/home/ada/cyfr"
-	// Main's pipe stays open: its end ends the service.
-	in, main := io.Pipe()
-	ran := make(chan error, 1)
-	go func() { ran <- a.Run(in) }()
-	t.Cleanup(func() { main.Close(); <-ran })
-	wait := a.awaitFolder(context.Background(), 0, nil)
-	if _, err := io.WriteString(main, `{"version":2,"type":"folder-picked","path":"/home/ada/elsewhere","epoch":0,"pick":0}`+"\n"); err != nil {
-		t.Fatal(err)
+	if _, err := ReadFromMain([]byte(`{"version":2,"type":"folder-picked","path":"/home/ada/elsewhere","epoch":0,"pick":0}`)); !errors.Is(err, ErrRefused) {
+		t.Errorf("main's folder-picked was read (%v)", err)
 	}
-	if got := folderAnswer(t, wait); got.Folder != "/home/ada/elsewhere" || got.Picks != 1 {
-		t.Fatalf("the pick answered %+v", got)
+	if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Folder != "/home/ada/cyfr" {
+		t.Fatalf("the chooser was shown %+v after", got)
 	}
-	if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Folder != "/home/ada/elsewhere" || got.Picks != 1 {
-		t.Fatalf("the chooser was shown %+v", got)
-	}
+	a.quiet(t)
 }
 
 // The chooser's Docker check is cyfr's question, asked at each press, and
@@ -1925,8 +1793,8 @@ func (d *settingUp) step(s string) {
 	<-d.stepped
 }
 
-// The service's end ends both of the chooser's unbounded waits, a pick's
-// and a setup's next step, and an ended service offers no setup's state.
+// The service's end ends the chooser's unbounded wait for a setup's next
+// step, and an ended service offers no setup's state.
 // A setup in flight is a person's run: the service's end does not stop
 // it; cyfr's exit after it ends the run's stdin, which part B's work
 // stops at, never killed (tests/setup-proof/app.sh, its quit row).
@@ -1936,7 +1804,6 @@ func TestTheServicesEndEndsTheChoosersWaitsAndLeavesASetupRunning(t *testing.T) 
 	d := driveSetup(a)
 	started := a.post(t, "/bootstrap/start", map[string]string{})
 	setupCtx := <-d.ctxs
-	pick := a.awaitFolder(context.Background(), 0, nil)
 	step := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		raw, _ := json.Marshal(map[string]any{"seen": started.Setup.Seq})
@@ -1949,19 +1816,17 @@ func TestTheServicesEndEndsTheChoosersWaitsAndLeavesASetupRunning(t *testing.T) 
 		a.ServeHTTP(w, r)
 		step <- w
 	}()
-	if !waiting(pick) || !waiting(step) {
-		t.Fatal("a wait answered before anything happened")
+	if !waiting(step) {
+		t.Fatal("the wait answered before anything happened")
 	}
 	a.End()
-	for name, wait := range map[string]<-chan *httptest.ResponseRecorder{"the pick's": pick, "the setup's": step} {
-		select {
-		case w := <-wait:
-			if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "steps") {
-				t.Fatalf("%s wait answered %d %s at the service's end", name, w.Code, w.Body)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s wait outlived the service", name)
+	select {
+	case w := <-step:
+		if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "steps") {
+			t.Fatalf("the setup's wait answered %d %s at the service's end", w.Code, w.Body)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the setup's wait outlived the service")
 	}
 	for _, path := range []string{"/bootstrap/state", "/bootstrap/setup"} {
 		if w := a.request(context.Background(), path, map[string]string{}, nil); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "steps") {
@@ -1976,8 +1841,8 @@ func TestTheServicesEndEndsTheChoosersWaitsAndLeavesASetupRunning(t *testing.T) 
 
 // A chooser request that passed ServeHTTP's check before End finished
 // is admitted or refused in the hold that decides the end: it answers 503
-// at once and never parks, a pick's wait and a setup's alike, and one that
-// acts begins nothing.
+// at once and never parks, a setup's wait among them, and one that acts
+// begins nothing.
 func TestARequestThatLostTheRaceWithTheEndAnswersAtOnce(t *testing.T) {
 	a := newApp(t, t.TempDir(), nil)
 	a.Folder = "/home/ada/cyfr"
@@ -1987,7 +1852,6 @@ func TestARequestThatLostTheRaceWithTheEndAnswersAtOnce(t *testing.T) {
 	t.Cleanup(func() { d.ends <- nil })
 	a.End()
 	for _, c := range []struct{ path, body string }{
-		{"/bootstrap/folder", `{"picks":0}`},
 		{"/bootstrap/setup", `{"seen":` + strconv.FormatUint(started.Setup.Seq, 10) + `}`},
 		// A request that acts is refused there too, and begins nothing.
 		{"/bootstrap/start", `{"run":1}`},
@@ -2295,24 +2159,17 @@ func TestASetupsStepIsWaitedForUnbounded(t *testing.T) {
 	d.ends <- nil
 }
 
-// A setup's Start acts on the folder the page shows: with main's next pick
-// not yet shown, it runs nothing and answers that folder with why.
-func TestStartActsOnTheFolderThePageShows(t *testing.T) {
+// A setup's Start sets CYFR up in CYFR's folder, the one the service was
+// given, and answers it.
+func TestStartSetsUpCYFRsFolder(t *testing.T) {
 	a := newApp(t, t.TempDir(), nil)
 	a.Folder = "/home/ada/cyfr"
-	ran := make(chan string, 2)
+	ran := make(chan string, 1)
 	a.Setup = func(_ context.Context, folder string, _ func(string)) error { ran <- folder; return nil }
-	shown := a.post(t, "/bootstrap/state", map[string]string{})
-	picked := "/home/ada/other"
-	a.FolderPicked(Message{Path: &picked}) // main's answer, not yet shown by the page
-	got := a.post(t, "/bootstrap/start", map[string]string{"picks": strconv.FormatUint(shown.Picks, 10)})
-	if got.Error == "" || got.Folder != picked || got.Picks != 1 || len(ran) != 0 {
-		t.Fatalf("Start for the folder shown before the pick answered %+v, ran %d", got, len(ran))
+	if got := a.post(t, "/bootstrap/start", map[string]string{}); got.Setup == nil || got.Setup.Folder != a.Folder {
+		t.Fatalf("Start answered %+v", got)
 	}
-	if got := a.post(t, "/bootstrap/start", map[string]string{"picks": "1"}); got.Setup == nil || got.Setup.Folder != picked {
-		t.Fatalf("Start for the folder shown now answered %+v", got)
-	}
-	if folder := <-ran; folder != picked {
+	if folder := <-ran; folder != a.Folder {
 		t.Fatalf("setup ran in %s", folder)
 	}
 }
@@ -2400,11 +2257,11 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 		"/bootstrap/connect": carriesEpoch,
 		"/bootstrap/approve": carriesEpoch,
 		"/bootstrap/cancel":  carriesEpoch,
-		"/bootstrap/start":   carriesEpoch | carriesPicks | carriesRun,
-		"/bootstrap/open":    carriesEpoch | carriesPicks | carriesRun,
+		"/bootstrap/start":   carriesEpoch | carriesRun,
+		"/bootstrap/open":    carriesEpoch | carriesRun,
 		"/bootstrap/box":     carriesEpoch,
-		"/bootstrap/preview": carriesEpoch | carriesPicks,
-		"/bootstrap/change":  carriesEpoch | carriesPicks,
+		"/bootstrap/preview": carriesEpoch,
+		"/bootstrap/change":  carriesEpoch,
 	}
 	for path, route := range chooserRoutes {
 		if route.carries != routes[path] {
@@ -2412,17 +2269,16 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 		}
 	}
 	messages := map[string]generation{
-		TypeFolderPicked: carriesEpoch | carriesPicks,
-		TypeHomeReady:    carriesAttempt,
+		TypeHomeReady: carriesAttempt,
 	}
 	for _, typ := range fromMain {
 		if mainCarries[typ] != messages[typ] {
 			t.Errorf("%s carries %b, and the table says %b", typ, mainCarries[typ], messages[typ])
 		}
 	}
-	fields := map[generation]string{carriesEpoch: "epoch", carriesPicks: "picks", carriesRun: "run"}
-	// A setup done (run 1), a pick answered (picks 1) and a lock (epoch
-	// 1), with a CYFR elsewhere remembered (Resume): what the page shows.
+	fields := map[generation]string{carriesEpoch: "epoch", carriesRun: "run"}
+	// A setup done (run 1) and a lock (epoch 1), with a CYFR elsewhere
+	// remembered (Resume): what the page shows.
 	shown := func(t *testing.T) (*app, *atomic.Int32) {
 		a := newApp(t, t.TempDir(), offline())
 		a.Folder = localFolder
@@ -2437,7 +2293,6 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 		// A CYFR elsewhere that admitted this device, selected last.
 		seed(t, a.Homes, "https://cyfr.example.com", shell.ClientRecord{Directory: account.DefaultDirectory,
 			ClientID: "pcl_1", Certificate: json.RawMessage(`{"a":1}`)})
-		a.FolderPicked(Message{Epoch: 0, Pick: 0})
 		a.Lock("Locked.")
 		a.next(t)
 		return a, &runs
@@ -2457,10 +2312,10 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 			t.Run(path+" "+name, func(t *testing.T) {
 				a, runs := shown(t)
 				before, record := a.post(t, "/bootstrap/state", map[string]string{}), a.record(t)
-				if before.Resume == "" || before.Epoch != 1 || before.Picks != 1 || before.Setup == nil || before.Setup.Run != 1 {
+				if before.Resume == "" || before.Epoch != 1 || before.Setup == nil || before.Setup.Run != 1 {
 					t.Fatalf("the page shows %+v", before)
 				}
-				body := map[string]string{"epoch": "1", "picks": "1", "run": "1", "address": localAddress}
+				body := map[string]string{"epoch": "1", "run": "1", "address": localAddress}
 				body[name] = "0"
 				got := a.post(t, path, body)
 				if got.Next != "" || got.Confirm != "" {
@@ -2472,25 +2327,6 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 				unchanged(t, a, before, record, runs, path+" with a stale "+name)
 			})
 		}
-	}
-	for _, c := range []struct {
-		name string
-		m    Message
-	}{
-		{"folder-picked from before the lock", Message{Type: TypeFolderPicked, Path: new("/home/ada/elsewhere"), Epoch: 0, Pick: 1}},
-		{"folder-picked for a pick answered", Message{Type: TypeFolderPicked, Path: new("/home/ada/elsewhere"), Epoch: 1, Pick: 0}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			a, runs := shown(t)
-			before, record := a.post(t, "/bootstrap/state", map[string]string{}), a.record(t)
-			a.FolderPicked(c.m)
-			unchanged(t, a, before, record, runs, c.name)
-			// The answer to the pick asked for now is taken.
-			a.FolderPicked(Message{Type: TypeFolderPicked, Path: new("/home/ada/elsewhere"), Epoch: 1, Pick: 1})
-			if got := a.post(t, "/bootstrap/state", map[string]string{}); got.Folder != "/home/ada/elsewhere" || got.Picks != 2 {
-				t.Fatalf("the current pick's answer left %+v", got)
-			}
-		})
 	}
 	// Answers to a proposal that is not the one waiting open nothing; the
 	// one waiting is TestAnAnswerToAnEarlierAttemptChangesNothing's.

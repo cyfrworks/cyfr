@@ -129,9 +129,8 @@ type Service struct {
 	Local func(project string) (Local, error)
 	// Shell adapts a selected CYFR's shell configuration; nil leaves it.
 	Shell func(*shell.Config)
-	// Folder is where CYFR is set up on this computer until the person
-	// picks another (FolderPicked): the folder cyfr setup opened the app
-	// in, ~/cyfr otherwise.
+	// Folder is CYFR's one folder on this computer (cmd's cyfrFolder),
+	// where Set up and start sets CYFR up and Ways in asks.
 	Folder string
 	// Docker asks whether Docker answers this account on this computer;
 	// nil asks nothing.
@@ -210,15 +209,11 @@ type Service struct {
 	// ended is whether cyfr is ending, which main hears as its end and
 	// never as a lock.
 	ended bool
-	// folder is the folder main's last folder-picked named, and picks
-	// counts main's answers.
-	folder string
-	picks  uint64
 	// setting is the setup on this computer begun in this run, if any,
 	// which no lock ends.
 	setting *SetupState
-	// woken is closed and replaced at each pick answered, each step of a
-	// setup and each lock, which a chooser waiting for one wakes on.
+	// woken is closed and replaced at each step of a setup and each lock,
+	// which a chooser waiting for one wakes on.
 	woken chan struct{}
 	// listed counts the list's changes the rail is shown (changed).
 	listed uint64
@@ -366,11 +361,10 @@ func (s *Service) bootstrap(w http.ResponseWriter, r *http.Request) {
 		epoch = req.Epoch
 	}
 	req.carries = route.carries
-	// A pick waits on the person at the system's dialog, and a setup's
-	// step and a change of the ways in on Docker, unbounded; every other
-	// request is bounded.
+	// A setup's step and a change of the ways in wait on Docker,
+	// unbounded; every other request is bounded.
 	ctx, cancel := r.Context(), context.CancelFunc(func() {})
-	if r.URL.Path != "/bootstrap/folder" && r.URL.Path != "/bootstrap/setup" && r.URL.Path != "/bootstrap/change" {
+	if r.URL.Path != "/bootstrap/setup" && r.URL.Path != "/bootstrap/change" {
 		ctx, cancel = context.WithTimeout(ctx, chooserBound)
 	}
 	defer cancel()
@@ -412,35 +406,31 @@ var chooserRoutes = map[string]struct {
 	"/bootstrap/connect": {(*Service).connect, carriesEpoch},
 	"/bootstrap/approve": {(*Service).approve, carriesEpoch},
 	"/bootstrap/cancel":  {(*Service).cancel, carriesEpoch},
-	"/bootstrap/folder":  {(*Service).awaitFolder, 0},
 	"/bootstrap/docker":  {(*Service).docker, 0},
-	"/bootstrap/start":   {(*Service).start, carriesEpoch | carriesPicks | carriesRun},
+	"/bootstrap/start":   {(*Service).start, carriesEpoch | carriesRun},
 	"/bootstrap/setup":   {(*Service).awaitSetup, 0},
-	"/bootstrap/open":    {(*Service).openFolder, carriesEpoch | carriesPicks | carriesRun},
+	"/bootstrap/open":    {(*Service).openFolder, carriesEpoch | carriesRun},
 	"/bootstrap/box":     {(*Service).box, carriesEpoch},
 	"/bootstrap/ways":    {(*Service).waysNow, 0},
-	"/bootstrap/preview": {(*Service).preview, carriesEpoch | carriesPicks},
-	"/bootstrap/change":  {(*Service).change, carriesEpoch | carriesPicks},
+	"/bootstrap/preview": {(*Service).preview, carriesEpoch},
+	"/bootstrap/change":  {(*Service).change, carriesEpoch},
 }
 
 // mainCarries is what each message of main's that answers something
-// carries of what it answers, as chooserRoutes says it of a request: the
-// folder-picked answer to the pick the chooser asked for, home-ready to
-// the proposal waiting. A lock, a leave and a shutdown
+// carries of what it answers, as chooserRoutes says it of a request:
+// home-ready answers the proposal waiting. A lock, a leave and a shutdown
 // answer nothing, and always act.
 var mainCarries = map[string]generation{
-	TypeFolderPicked: carriesEpoch | carriesPicks,
-	TypeHomeReady:    carriesAttempt,
+	TypeHomeReady: carriesAttempt,
 }
 
 // generation names what a request or message carries of what it was
-// issued under: the epoch its page was shown in, the picks answered
-// before it, the setup it showed, or the proposal it answers.
+// issued under: the epoch its page was shown in, the setup it showed, or
+// the proposal it answers.
 type generation uint8
 
 const (
 	carriesEpoch generation = 1 << iota
-	carriesPicks
 	carriesRun
 	carriesAttempt
 )
@@ -450,18 +440,14 @@ const (
 // message that acts is refused by, before it changes anything. What it
 // answers is what is so now, for the page to show.
 func (s *Service) stale(req request) *answer {
-	folder, picks := s.folderNow()
 	var run uint64
 	if s.setting != nil {
 		run = s.setting.Run
 	}
-	now := answer{Folder: folder, Picks: picks, Setup: s.settingNow()}
+	now := answer{Folder: s.Folder, Setup: s.settingNow()}
 	switch {
 	case req.carries&carriesEpoch != 0 && req.Epoch != s.epoch:
 		return &answer{Error: lockedSentence}
-	case req.carries&carriesPicks != 0 && req.Picks != picks:
-		now.Error = "The folder changed to " + folder + ". Check it, then press again."
-		return &now
 	case req.carries&carriesRun != 0 && req.Run != run:
 		// A setup begun since the page was shown: what it shows now.
 		return &now
@@ -472,7 +458,8 @@ func (s *Service) stale(req request) *answer {
 	return nil
 }
 
-// chooserBound bounds each chooser request but a pick's wait.
+// chooserBound bounds each chooser request but the waits on Docker
+// (bootstrap).
 var chooserBound = 60 * time.Second
 
 const (
@@ -513,9 +500,8 @@ func (s *Service) finish() {
 	}
 }
 
-// request is a chooser's request: the address typed, the
-// directory approved, or the picks it has seen answered. Epoch is the time
-// since a lock the page was shown in, Picks the pick its folder is, and Run
+// request is a chooser's request: the address typed, or the directory
+// approved. Epoch is the time since a lock the page was shown in, and Run
 // the setup it shows (none 0): a request that acts says what the page
 // showed, and is refused where that is no longer so.
 type request struct {
@@ -531,7 +517,6 @@ type request struct {
 	Again     bool   `json:"again,omitempty"`
 	Home      string `json:"cyfr,omitempty"`
 	Directory string `json:"directory,omitempty"`
-	Picks     uint64 `json:"picks,omitempty"`
 	Seen      uint64 `json:"seen,omitempty"`
 	// Way is the browser address a Ways in page previews, and Shown the
 	// number of the preview whose change it makes (answer.Shown).
@@ -550,15 +535,13 @@ type request struct {
 // Once a CYFR is open, Next is the device's pages. Resume, before any
 // Connect of this run, is the CYFR selected last, elsewhere or a folder's,
 // which the chooser presses by itself once.
-// Folder is where CYFR would be set up on this computer, after
-// Picks of main's answers to a pick, Found whether a CYFR is set up there
-// already, and Docker whether Docker answers there.
+// Folder is CYFR's folder on this computer, Found whether a CYFR is set
+// up there already, and Docker whether Docker answers there.
 type answer struct {
 	Epoch   uint64        `json:"epoch,omitempty"`
 	Docker  *DockerAnswer `json:"docker,omitempty"`
 	Setup   *SetupState   `json:"setup,omitempty"`
 	Folder  string        `json:"folder,omitempty"`
-	Picks   uint64        `json:"picks,omitempty"`
 	Found   bool          `json:"found,omitempty"`
 	Home    string        `json:"cyfr,omitempty"`
 	Confirm string        `json:"confirm,omitempty"`
@@ -632,7 +615,6 @@ func (s *Service) shown() answer {
 	}
 	s.mu.Lock()
 	open, began, home := s.pages != nil, s.began, s.committed.Home
-	folder, picks := s.folderNow()
 	setting := s.settingNow()
 	s.mu.Unlock()
 	if open {
@@ -640,7 +622,7 @@ func (s *Service) shown() answer {
 	}
 	// The last selected, a folder's too, is pressed by the chooser once in
 	// a run; the list's read asks no folder, network or Docker anything.
-	a := answer{Folder: folder, Picks: picks, Setup: setting, Home: list.Last}
+	a := answer{Folder: s.Folder, Setup: setting, Home: list.Last}
 	if !began {
 		a.Resume = list.Last
 		a.ResumeBox = list.Last == "" && s.Box != ""
@@ -1130,15 +1112,7 @@ func remoteDisks(string) disk.Report {
 	return r
 }
 
-// folderNow is the folder and the picks answered, under s.mu.
-func (s *Service) folderNow() (string, uint64) {
-	if s.folder == "" {
-		return s.Folder, s.picks
-	}
-	return s.folder, s.picks
-}
-
-// wake ends every wait for a pick's answer or a setup's step, under s.mu.
+// wake ends every wait for a setup's step, under s.mu.
 func (s *Service) wake() {
 	if s.woken != nil {
 		close(s.woken)
@@ -1152,53 +1126,6 @@ func (s *Service) waitWoken() chan struct{} {
 		s.woken = make(chan struct{})
 	}
 	return s.woken
-}
-
-// awaitFolder answers the folder once main answered more picks than the
-// chooser has seen: its Change… asks here before main is asked, so the
-// answer is never missed. A lock ends the wait.
-func (s *Service) awaitFolder(ctx context.Context, epoch uint64, req request) answer {
-	for {
-		s.mu.Lock()
-		if s.ended {
-			s.mu.Unlock()
-			return answer{ended: true}
-		}
-		if s.epoch != epoch {
-			s.mu.Unlock()
-			return answer{Error: lockedSentence}
-		}
-		folder, picks := s.folderNow()
-		if picks != req.Picks {
-			s.mu.Unlock()
-			return answer{Folder: folder, Picks: picks}
-		}
-		woken := s.waitWoken()
-		s.mu.Unlock()
-		select {
-		case <-woken:
-		case <-ctx.Done():
-			return answer{Error: "The app's connection stopped. Quit it and open it again."}
-		}
-	}
-}
-
-// FolderPicked is main's folder-picked m: the folder the person picked,
-// or nil for none, which leaves the folder as it was. It answers the pick
-// the chooser asked for now alone: one from before a lock, or one answered
-// already, changes nothing (stale).
-func (s *Service) FolderPicked(m Message) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stale(request{Epoch: m.Epoch, Picks: m.Pick, carries: mainCarries[TypeFolderPicked]}) != nil {
-		return
-	}
-	if m.Path != nil {
-		s.folder = *m.Path
-	}
-	s.picks++
-	s.dropShown()
-	s.wake()
 }
 
 // SetupState is the setup on this computer begun in this run: its folder,
@@ -1238,9 +1165,9 @@ func (s *Service) start(_ context.Context, _ uint64, req request) answer {
 	if a := s.stale(req); a != nil {
 		return *a
 	}
-	folder, picks := s.folderNow()
+	folder := s.Folder
 	if s.setting != nil && s.setting.Error == "" {
-		return answer{Folder: folder, Picks: picks, Setup: s.settingNow()}
+		return answer{Folder: folder, Setup: s.settingNow()}
 	}
 	seq, run := uint64(1), uint64(1)
 	if s.setting != nil {
@@ -1363,8 +1290,7 @@ type waysShown struct {
 }
 
 // dropShown moves Ways in's preview number on and drops the change kept,
-// under s.mu: a preview beginning, a pick answered, a setup begun and a
-// lock each do, so that a preview still running keeps nothing when it
+// under s.mu: a preview beginning, a setup begun and a lock each do, so that a preview still running keeps nothing when it
 // ends.
 func (s *Service) dropShown() {
 	s.waysShown++
@@ -1373,11 +1299,10 @@ func (s *Service) dropShown() {
 
 // waysNow is how the CYFR set up in the folder the page shows is reached.
 func (s *Service) waysNow(ctx context.Context, _ uint64, _ request) answer {
-	folder, picks, refused := s.waysHere()
-	if refused != nil {
+	if refused := s.waysHere(); refused != nil {
 		return *refused
 	}
-	return s.waysOf(ctx, folder, picks, WaysAsk{Step: WaysLook})
+	return s.waysOf(ctx, WaysAsk{Step: WaysLook})
 }
 
 // preview is Ways in's press of Show the change: the change to the way
@@ -1393,15 +1318,14 @@ func (s *Service) preview(ctx context.Context, _ uint64, req request) answer {
 	s.dropShown()
 	mine := s.waysShown
 	s.mu.Unlock()
-	folder, picks, refused := s.waysHere()
-	switch {
+	switch refused := s.waysHere(); {
 	case refused != nil:
 		return *refused
 	case req.Way == nil:
 		return answer{Error: "Choose a browser address first."}
 	}
 	ask := WaysAsk{Step: WaysPreview, Way: *req.Way}
-	a := s.waysOf(ctx, folder, picks, ask)
+	a := s.waysOf(ctx, ask)
 	w := a.Ways
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1426,8 +1350,7 @@ func (s *Service) change(ctx context.Context, _ uint64, req request) answer {
 	if a != nil {
 		return *a
 	}
-	folder, picks, refused := s.waysHere()
-	if refused != nil {
+	if refused := s.waysHere(); refused != nil {
 		return *refused
 	}
 	s.mu.Lock()
@@ -1440,35 +1363,34 @@ func (s *Service) change(ctx context.Context, _ uint64, req request) answer {
 	s.mu.Unlock()
 	ask := kept.ask
 	ask.Step = WaysChange
-	return s.waysOf(context.WithoutCancel(ctx), folder, picks, ask)
+	return s.waysOf(context.WithoutCancel(ctx), ask)
 }
 
-// waysHere is the folder Ways in asks of, and picks, or why it asks
-// nothing: on a box's screen, in an app that asks no work, while a setup
-// runs there, or where no CYFR is set up there, as the service reads the
-// folder (found) and not as the page says.
-func (s *Service) waysHere() (string, uint64, *answer) {
+// waysHere is why Ways in asks nothing of CYFR's folder, or nil: on a
+// box's screen, in an app that asks no work, while a setup runs there, or
+// where no CYFR is set up there, as the service reads the folder (found)
+// and not as the page says.
+func (s *Service) waysHere() *answer {
 	s.mu.Lock()
-	folder, picks := s.folderNow()
 	setting := s.settingNow()
 	s.mu.Unlock()
 	switch {
 	case s.Box != "":
-		return "", 0, &answer{Error: "This box's screen does not change how its CYFR is reached."}
+		return &answer{Error: "This box's screen does not change how its CYFR is reached."}
 	case s.Ways == nil:
-		return "", 0, &answer{Error: "This app cannot change how a CYFR on this computer is reached."}
-	case setting != nil && setting.Folder == folder && !setting.Done && setting.Error == "":
-		return "", 0, &answer{Folder: folder, Picks: picks, Setup: setting, Error: "CYFR is still being set up here."}
-	case !s.found(folder):
-		return "", 0, &answer{Folder: folder, Picks: picks, Error: "CYFR is not set up in " + folder + "."}
+		return &answer{Error: "This app cannot change how a CYFR on this computer is reached."}
+	case setting != nil && !setting.Done && setting.Error == "":
+		return &answer{Folder: s.Folder, Setup: setting, Error: "CYFR is still being set up here."}
+	case !s.found(s.Folder):
+		return &answer{Folder: s.Folder, Error: "CYFR is not set up in " + s.Folder + "."}
 	}
-	return folder, picks, nil
+	return nil
 }
 
-// waysOf asks setup's work ask of the CYFR in folder.
-func (s *Service) waysOf(ctx context.Context, folder string, picks uint64, ask WaysAsk) answer {
-	w := s.Ways(ctx, folder, ask)
-	return answer{Folder: folder, Picks: picks, Ways: &w}
+// waysOf asks setup's work ask of the CYFR in CYFR's folder.
+func (s *Service) waysOf(ctx context.Context, ask WaysAsk) answer {
+	w := s.Ways(ctx, s.Folder, ask)
+	return answer{Folder: s.Folder, Ways: &w}
 }
 
 // awaitSetup answers the setup begun once it changed past the chooser's
@@ -1535,11 +1457,11 @@ func (s *Service) openFolder(ctx context.Context, epoch uint64, req request) ans
 		return *refused
 	}
 	defer s.finish()
+	folder := s.Folder
 	s.mu.Lock()
-	folder, _ := s.folderNow()
 	setting := s.settingNow()
 	s.mu.Unlock()
-	if setting != nil && setting.Folder == folder && !setting.Done && setting.Error == "" {
+	if setting != nil && !setting.Done && setting.Error == "" {
 		return answer{Setup: setting, Error: "CYFR is still being set up here."}
 	}
 	if s.Local == nil {
@@ -1731,8 +1653,6 @@ func (s *Service) Run(in io.Reader) error {
 		case TypeShutdown:
 			s.End()
 			return nil
-		case TypeFolderPicked:
-			s.FolderPicked(m)
 		case TypeForget:
 			s.Forget(m.Home)
 		case TypeErased:

@@ -53,7 +53,7 @@ func TestTheRailsReadTokenChangesNothing(t *testing.T) {
 	seed(t, a.Homes, "https://work.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory"})
 	before := a.record(t)
 	for path := range chooserRoutes {
-		body := map[string]string{"token": a.ReadToken, "address": "https://other.example.com", "epoch": "0", "picks": "0", "run": "0"}
+		body := map[string]string{"token": a.ReadToken, "address": "https://other.example.com", "epoch": "0", "run": "0"}
 		if w := a.request(context.Background(), path, body, nil); w.Code != http.StatusForbidden {
 			t.Errorf("%s with the rail's token answered %d %s", path, w.Code, w.Body)
 		}

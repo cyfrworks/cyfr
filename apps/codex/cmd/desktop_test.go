@@ -61,7 +61,7 @@ func TestDesktopServeEndsWhenAWriteToMainFails(t *testing.T) {
 	outR.Close()
 	listen, address := ownListener()
 	ended := make(chan error, 1)
-	go func() { ended <- runDesktopServe(context.Background(), listen, "", inR, outW) }()
+	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW) }()
 	select {
 	case err := <-ended:
 		if err == nil || !strings.Contains(err.Error(), "could not be written") {
@@ -87,7 +87,7 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 	outR, outW := io.Pipe()
 	ended := make(chan error, 1)
 	listen, address := ownListener()
-	go func() { ended <- runDesktopServe(context.Background(), listen, "", inR, outW); outW.Close() }()
+	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW); outW.Close() }()
 	lines := bufio.NewScanner(outR)
 	read := func() map[string]any {
 		t.Helper()
@@ -119,7 +119,7 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 		t.Fatalf("the chooser is not served (%v)", err)
 	}
 	resp.Body.Close()
-	if err := runDesktopServe(context.Background(), listen, "", strings.NewReader(""), io.Discard); err == nil ||
+	if err := runDesktopServe(context.Background(), listen, strings.NewReader(""), io.Discard); err == nil ||
 		!strings.Contains(err.Error(), "close the app using port 7340") {
 		t.Fatalf("a second cyfr took the port: %v", err)
 	}
@@ -239,21 +239,87 @@ func TestDesktopServeHelpShowsNoRoad(t *testing.T) {
 	})
 }
 
-// desktop-serve's setup suggests the folder cyfr setup opened the app in,
-// and CYFR's folder (cyfrFolder) when the app was opened without one; a
-// folder that is not an absolute path is refused before anything is
-// served, and so is a CYFR_FOLDER that is not.
-func TestDesktopServeSuggestsTheFolderItIsGiven(t *testing.T) {
-	given := filepath.Join(t.TempDir(), "setup-here")
-	if got := newDesktopService(t.Context(), t.TempDir(), given, func(desktop.Message) {}).Folder; got != given {
-		t.Errorf("given %q, the setup suggests %q", given, got)
-	}
-	err := desktopServeCmd.RunE(desktopServeCmd, []string{"setup-here"})
-	if err == nil || err.Error() != `the folder to suggest is "setup-here", not an absolute path` {
-		t.Errorf("desktop-serve with a relative folder answered %v", err)
+// The chooser of the app's cyfr shows CYFR's folder, where its Set up and
+// start and Ways in act: the folder CYFR_FOLDER names in the app's
+// environment, and with none, cyfr in the account's own folder
+// (cyfrFolder). A CYFR_FOLDER that is not a full path is refused before
+// anything is served, and desktop-serve takes no folder of its own.
+func TestDesktopServeShowsCYFRsFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	named := filepath.Join(t.TempDir(), "setup-here")
+	for _, c := range []struct {
+		name, set, want string
+	}{
+		{"CYFR_FOLDER", named, named},
+		{"no CYFR_FOLDER", "", filepath.Join(home, "cyfr")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(folderVar, c.set)
+			if got := shownFolder(t); got != c.want {
+				t.Errorf("the chooser shows the folder %q, want %q", got, c.want)
+			}
+		})
 	}
 	t.Setenv(folderVar, "setup-here")
-	if err := desktopServeCmd.RunE(desktopServeCmd, nil); err == nil || !strings.HasPrefix(err.Error(), `CYFR_FOLDER is "setup-here", which is not a full path`) {
+	listen, address := ownListener()
+	if err := runDesktopServe(t.Context(), listen, strings.NewReader(""), io.Discard); err == nil || !strings.HasPrefix(err.Error(), `CYFR_FOLDER is "setup-here", which is not a full path`) {
 		t.Errorf("desktop-serve with a relative CYFR_FOLDER answered %v", err)
 	}
+	if c, err := net.DialTimeout("tcp", address(), time.Second); err == nil {
+		c.Close()
+		t.Error("desktop-serve served with a relative CYFR_FOLDER")
+	}
+	if err := desktopServeCmd.Args(desktopServeCmd, []string{named}); err == nil {
+		t.Error("desktop-serve takes a folder")
+	}
+}
+
+// shownFolder is the folder the chooser of a desktop-serve started now
+// shows, its state's answer, and ends that serve.
+func shownFolder(t *testing.T) string {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ended := make(chan error, 1)
+	listen, address := ownListener()
+	go func() { ended <- runDesktopServe(t.Context(), listen, inR, outW); outW.Close() }()
+	lines := bufio.NewScanner(outR)
+	var ready struct{ URL string }
+	if !lines.Scan() || json.Unmarshal(lines.Bytes(), &ready) != nil {
+		t.Fatalf("cyfr said no ready (%q, %v)", lines.Text(), lines.Err())
+	}
+	go func() { _, _ = io.Copy(io.Discard, outR) }()
+	token, _ := strings.CutPrefix(ready.URL, "http://127.0.0.1:7340/bootstrap/#token=")
+	req, err := http.NewRequest(http.MethodPost, "http://"+address()+"/bootstrap/state", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = shell.Listen
+	req.Header.Set("Origin", shell.Origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(desktop.RunHeader, token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct{ Folder string }
+	err = json.NewDecoder(resp.Body).Decode(&state)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("the chooser's state answered %d (%v)", resp.StatusCode, err)
+	}
+	if _, err := io.WriteString(inW, `{"version":2,"type":"shutdown"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown did not end cyfr")
+	}
+	return state.Folder
 }

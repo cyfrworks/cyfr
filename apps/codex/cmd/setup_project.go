@@ -385,8 +385,8 @@ func refuseOwnFolder(path, shown string) error {
 		return fmt.Errorf("CYFR cannot read your account's own folder %s (%v). Nothing was changed", own, err)
 	}
 	if info, err := os.Stat(path); err == nil && os.SameFile(info, ownInfo) {
-		return fmt.Errorf("CYFR cannot be set up in %s itself, because your account keeps its own CYFR files there, so choose a folder inside it, such as %s. Nothing was changed",
-			shown, filepath.Join(own, "cyfr"))
+		return fmt.Errorf("CYFR cannot be set up in %s itself, because your account keeps its own CYFR files there: set %s to a folder inside it, or unset it for %s. Nothing was changed",
+			shown, folderVar, filepath.Join(own, "cyfr"))
 	}
 	return nil
 }

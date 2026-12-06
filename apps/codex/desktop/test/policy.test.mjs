@@ -8,7 +8,7 @@ import {test} from "node:test"
 import {fragment} from "../../../cyfr/assets/account/sign_in.js"
 import {
   LOOPBACK, SWITCHES, accountLoad, contentNavigation, contentOpen, documentHeaders, grants, homeMessage, printed, readHop,
-  railPress, relyingParty, screenProject, setupProject, unlistedSwitch, updatePress
+  railPress, relyingParty, screenProject, unlistedSwitch, updatePress
 } from "../src/policy.js"
 
 const processes = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/desktop-process.json", import.meta.url)))
@@ -265,12 +265,11 @@ test("the account window's document frames nothing, keeping its own policies, wh
   }
 })
 
-test("the app takes the screen's project, setup's folder, --quit and --updated, and refuses every other switch, a route's among them", () => {
-  assert.deepEqual(SWITCHES, ["screen-project", "setup-project", "quit", "updated"])
+test("the app takes the screen's project, --quit and --updated, and refuses every other switch, a route's and a folder's among them", () => {
+  assert.deepEqual(SWITCHES, ["screen-project", "quit", "updated"])
   assert.equal(unlistedSwitch(["--quit"], "linux"), null)
   assert.equal(unlistedSwitch(["--updated"], "linux"), null)
   assert.equal(unlistedSwitch(["--screen-project=/home/ana/cyfr"], "linux"), null)
-  assert.equal(unlistedSwitch(["--setup-project=/home/ana/setup-here"], "linux"), null)
   assert.equal(unlistedSwitch([], "linux"), null)
   assert.equal(unlistedSwitch(["https://cyfr.example.com"], "linux"), null, "an address is no switch")
   for (const [args, platform, name] of [
@@ -282,7 +281,9 @@ test("the app takes the screen's project, setup's folder, --quit and --updated, 
     [["/inspect"], "win32", "inspect"],
     [["--proxy-server=socks5://127.0.0.1:1055"], "linux", "proxy-server"],
     [["--host-resolver-rules=MAP * ~NOTFOUND"], "linux", "host-resolver-rules"],
-    [["--user-data-dir=/tmp/x"], "linux", "user-data-dir"]
+    [["--user-data-dir=/tmp/x"], "linux", "user-data-dir"],
+    [["--setup-project=/home/ana/setup-here"], "linux", "setup-project"],
+    [["--setup-project=C:\\Users\\ana\\cyfr"], "win32", "setup-project"]
   ]) {
     assert.equal(unlistedSwitch(args, platform), name, args.join(" "))
   }
@@ -296,17 +297,6 @@ test("only --screen-project makes the app a screen, and only for a project it na
     assert.equal(screenProject(true, value, "linux"), null, `--screen-project=${value}`)
   }
   for (const platform of ["darwin", "win32"]) assert.equal(screenProject(true, "/home/ana/cyfr", platform), null, platform)
-})
-
-test("--setup-project takes every folder form cyfr setup can hand it, and refuses the rest, on every system", () => {
-  const systems = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/setup-folders.json", import.meta.url))).systems
-  assert.deepEqual(Object.keys(systems).sort(), ["darwin", "linux", "windows"])
-  assert.equal(setupProject(false, "", "linux"), "", "no switch, ~/cyfr")
-  for (const [system, forms] of Object.entries(systems)) {
-    const platform = system === "windows" ? "win32" : system
-    for (const folder of forms.taken) assert.equal(setupProject(true, folder, platform), folder, `${system}: ${folder}`)
-    for (const folder of forms.refused) assert.equal(setupProject(true, folder, platform), null, `${system}: ${JSON.stringify(folder)}`)
-  }
 })
 
 test("home names a CYFR and an https account service", () => {

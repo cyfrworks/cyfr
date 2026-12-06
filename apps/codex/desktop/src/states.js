@@ -68,7 +68,7 @@
 // The box's screen (`screen`, its project; app.js) is the six-word road
 // with the same rail and chooser, and what only the box has: This box on
 // the rail (`box`), the CYFR its folder names, opened by the chooser; no
-// setup on this computer and no folder dialog. There every lost or failed
+// setup on this computer. There every lost or failed
 // page ends in a lock: a page lost, the content's or a confirmation's, and
 // a failed load of the device's own page are each a lock, and so is cyfr's
 // end, after which the app quits, to be started again locked; on a desktop
@@ -91,14 +91,6 @@
 //
 // What main takes for the person pressing something is in ACTS, and
 // nowhere else.
-//
-// `picking` is the pick of a folder main has asked the system for (the
-// chooser's Change…), numbered, or 0: one at a time, and each answered to
-// cyfr once with folder-picked, the folder the dialog gave or none where
-// the person cancelled, with the chooser's epoch and pick its address
-// named (`pickFor`). A document committing in the content window, a lock
-// and an end answer it at once with none, and a dialog's result for any
-// other pick than the one outstanding is dropped.
 //
 // `notices` is what main has to tell and the person has not yet gone on
 // from: every lock carries it, and the chooser shows it and
@@ -175,12 +167,9 @@
 //                            the content's session
 //   show                     bring the content window forward
 //   external {url}           open url in the person's browser
-//   pick {id}                ask the system for a folder in a dialog of
-//                            the content window; answers picked with id
 //   say {line}
 
 import {LOOPBACK, accountLoad, contentNavigation, contentOpen, homeMessage, parse, railPress, updatePress} from "./policy.js"
-import {absolute} from "./process.js"
 
 /** How long a departure waits for cyfr's left and the old pages' end. */
 export const DEPARTURE_MS = 20_000
@@ -191,7 +180,7 @@ export const DEPARTURE_MS = 20_000
  */
 export function initial(accountRoad, screen = "", updated = false) {
   return {name: "starting", accountRoad: accountRoad && !screen, screen, readyURL: "", home: "", account: "", proxy: "", returning: null,
-    notices: [], picks: 0, picking: 0, pickFor: null, leaves: 0, seen: 0, updated: updated && !screen}
+    notices: [], leaves: 0, seen: 0, updated: updated && !screen}
 }
 
 /**
@@ -206,16 +195,9 @@ export const kept = (s) => s.name === "open"
   ? {home: s.home, account: s.account, accountRoad: s.accountRoad}
   : {home: "", account: "", accountRoad: s.accountRoad}
 
-// The pick outstanding, if any, answered with none: the state without it
-// and the answer.
-const unpicked = (s) => s.picking
-  ? [{...s, picking: 0, pickFor: null}, [{send: {type: "folder-picked", fields: {path: null, ...s.pickFor}}}]]
-  : [s, []]
-
 // Into ended, the way every end goes: close, then `last`.
 function ending(s, last) {
-  const [t, answer] = unpicked(s)
-  return {state: {...t, name: "ended", returning: null}, do: [...answer, {close: true}, last]}
+  return {state: {...s, name: "ended", returning: null}, do: [{close: true}, last]}
 }
 // cyfr's end, or the app's at what cyfr said, for why: on the box's screen
 // the app's one end (quit), after the sentence, which its launcher answers
@@ -252,16 +234,6 @@ const railWays = (s) => s.screen ? ["connect", "box"] : ["connect", "setup"]
 // in the chooser's view, whose storage is memory's (policy.js
 // contentNavigation): a sign-in there would be lost at the next start.
 const REOPEN = {[LOOPBACK + "/bootstrap/again"]: "/", [LOOPBACK + "/bootstrap/signin"]: "/login"}
-// Its Change…, the same way: a folder of the system's dialog, for the
-// pick the chooser shows, named in its address as the epoch it was shown
-// in and the picks answered before it, which the answer carries back.
-function pickAsked(url) {
-  const u = parse(url)
-  if (!u || u.origin !== LOOPBACK || u.pathname !== "/bootstrap/pick" || u.hash) return null
-  const q = u.searchParams, whole = (v) => /^(0|[1-9][0-9]{0,15})$/.test(v ?? "") && Number(v) <= Number.MAX_SAFE_INTEGER
-  if ([...q.keys()].length !== 2 || !whole(q.get("epoch")) || !whole(q.get("pick"))) return null
-  return {epoch: Number(q.get("epoch")), pick: Number(q.get("pick"))}
-}
 
 /**
  * The pages the chooser may link to, Docker's own on installing it, each
@@ -322,14 +294,8 @@ export const ACTS = {
   reopen: {window: "content", by: (_, url) => atChooser(url),
     to: (s, e) => s.accountRoad && s.name === "open" && Object.hasOwn(REOPEN, e.url),
     then: (s, e) => ({state: {...s, notices: []}, allow: false, do: [{root: {home: s.home, path: REOPEN[e.url]}}]})},
-  // Change…, the folder CYFR is set up in on this computer, on the
-  // chooser: the system's dialog, one at a time. The box's screen sets
-  // nothing up, and has neither this nor Docker's page.
-  pick: {window: "content", by: (_, url) => atChooser(url),
-    to: (s, e) => !s.screen && pickAsked(e.url) !== null,
-    then: (s, e) => s.picking ? {state: s, allow: false, do: []}
-      : {state: {...s, picks: s.picks + 1, picking: s.picks + 1, pickFor: pickAsked(e.url)}, allow: false, do: [{pick: {id: s.picks + 1}}]}},
-  // Docker's page on installing it, linked from the chooser.
+  // Docker's page on installing it, linked from the chooser. The box's
+  // screen sets nothing up, and has none.
   external: {window: "content", by: (_, url) => atChooser(url),
     to: (s, e) => !s.screen && EXTERNAL.includes(e.url),
     then: (s, e) => ({state: s, allow: false, do: [{external: {url: e.url}}]})},
@@ -375,11 +341,10 @@ function sentToSignIn(s, e) {
 // may have committed it as the lock began, its opened crossing the lock,
 // and its locked then names it, which main keeps to (settle) as cyfr does.
 function lock(s, why, heard = null) {
-  const [t, answer] = unpicked(s)
   const before = s.name === "proposed" ? {home: s.home, account: s.account, accountRoad: s.accountRoad} : kept(s)
-  const next = {...t, name: "locking", before, barrier: heard !== null,
+  const next = {...s, name: "locking", before, barrier: heard !== null,
     keep: heard, forgotten: heard === null, returning: null}
-  return {state: next, do: [{say: `locked: ${why}`}, ...answer, {close: true}, ...(s.screen ? [{unupdate: true}] : []),
+  return {state: next, do: [{say: `locked: ${why}`}, {close: true}, ...(s.screen ? [{unupdate: true}] : []),
     heard ? {forget: true} : {send: {type: "lock"}}]}
 }
 
@@ -391,12 +356,11 @@ function lock(s, why, heard = null) {
 // connections have ended (parted), within DEPARTURE_MS. Nothing of that
 // CYFR's is forgotten. From the chooser `then` follows at once.
 function away(s, then) {
-  const [t, answer] = unpicked(s)
-  if (s.name !== "open") return beyond({...t, returning: null}, then, [...answer, {close: true}])
+  if (s.name !== "open") return beyond({...s, returning: null}, then, [{close: true}])
   const id = s.leaves + 1
-  const next = {...t, name: "locking", before: kept(s), barrier: false, keep: null, forgotten: true, returning: null,
+  const next = {...s, name: "locking", before: kept(s), barrier: false, keep: null, forgotten: true, returning: null,
     leaves: id, departing: id, parted: false, then}
-  return {state: next, do: [{say: "left: the person chose another"}, ...answer, {close: true}, {part: {id}},
+  return {state: next, do: [{say: "left: the person chose another"}, {close: true}, {part: {id}},
     {send: {type: "leave", fields: {id}}}, {deadline: {id}}]}
 }
 
@@ -418,7 +382,7 @@ function settle(s) {
   const again = !!m.home && m.home === s.before.home && m.account === s.before.account
   const next = {name: again ? "open" : "chooser", accountRoad: s.accountRoad, screen: s.screen, readyURL: s.readyURL,
     railURL: s.railURL, updateURL: s.updateURL, home: again ? m.home : "", account: again ? m.account : "",
-    proxy: again ? s.proxy : "", returning: null, notices: s.notices, picks: s.picks, picking: 0, pickFor: null, leaves: s.leaves, seen: s.seen}
+    proxy: again ? s.proxy : "", returning: null, notices: s.notices, leaves: s.leaves, seen: s.seen}
   const shown = {chooser: s.notices}
   if (!s.wanted) return {state: next, do: [shown]}
   const taken = step(next, {type: "home", message: s.wanted})
@@ -427,8 +391,7 @@ function settle(s) {
 
 // The chooser's state after a departure: main keeps to none.
 const chooserOf = (s) => ({name: "chooser", accountRoad: s.accountRoad, screen: s.screen, readyURL: s.readyURL, railURL: s.railURL,
-  updateURL: s.updateURL, home: "", account: "", proxy: "", returning: null, notices: s.notices, picks: s.picks, picking: 0,
-  pickFor: null, leaves: s.leaves, seen: s.seen})
+  updateURL: s.updateURL, home: "", account: "", proxy: "", returning: null, notices: s.notices, leaves: s.leaves, seen: s.seen})
 
 /**
  * The state after event `e` in state `s`, and the effects that carry it
@@ -571,11 +534,6 @@ function advance(s, e) {
     // Update CYFR's window closed: the offer it showed is dropped.
     case "update-closed":
       return same(s, [{send: {type: "update-closed"}}])
-    // The system's dialog answered pick `id`: the folder, or null.
-    case "picked":
-      if (!s.picking || e.id !== s.picking) return same(s)
-      return same({...s, picking: 0, pickFor: null},
-        [{send: {type: "folder-picked", fields: {path: absolute(e.path) ? e.path : null, ...s.pickFor}}}])
 
     // The content window's top frame, as the engine reports it, read for
     // the answer on its way there (`returning`) alone.
@@ -586,10 +544,8 @@ function advance(s, e) {
       return s.returning?.at === "landing" ? same(s) : withdrawn(s)
     case "landed":
       return withdrawn(s, s.returning?.at === "landing" && e.url === s.returning.url ? [{reload: true}] : [])
-    case "committed": {
-      const [t, answer] = unpicked(s)
-      return withdrawn(t, answer)
-    }
+    case "committed":
+      return withdrawn(s)
     case "load-failed":
       if (s.screen && e.code !== ABORTED && parse(e.url)?.origin === LOOPBACK && !["starting", "locking"].includes(s.name)) {
         return lock(s, `the device's own page did not load (${e.code})`)

@@ -89,8 +89,9 @@
 #
 # No lock is a row: on a desktop nothing locks while no CYFR is open, so a
 # lock during a setup is held by the app's Go and JS tests, and the chooser
-# shown anew mid-run is the renderer lost. The system's folder dialog is
-# stood in for (app/proof.js); the real one is a person's to check.
+# shown anew mid-run is the renderer lost. Each launch names its folder to
+# the app by CYFR_FOLDER in its environment, CYFR's one folder, and the
+# account's own cyfr folder is never made.
 #
 # Usage: tests/setup-proof/app.sh DEB IMAGE
 #   DEB    the candidate cyfr-desktop package for this host's architecture
@@ -370,11 +371,12 @@ stack_left() { (cd "$D" && timeout "$1" docker compose --project-name "$RUN" --p
 # ends past the deadline changes nothing.
 launch() {
   node "$ROOT/tests/desktop-proof/scrub-lines.mjs" <"$W/fixture/app-output" >"$KEPT/app-$1.log" &
-  local scrub=$! status=0
+  local scrub=$! status=0 folder
+  folder=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["folder"])' "$W/fixture/inputs.json")
   SCRUBS="${SCRUBS:-} $scrub"
   timeout 600 docker exec -u "$(id -u):$PG" -w /home/proof -e HOME=/home/proof "$CLIENT_ID" bash -c "
     exec 9>$W/fixture/app-output
-    dbus-run-session -- xvfb-run -a -s '-screen 0 1400x1000x24' bash -c 'exec env -i HOME=/home/proof USER=proof LOGNAME=proof PATH=/opt/wrap:/usr/bin:/bin LANG=C.UTF-8 DISPLAY=\$DISPLAY XAUTHORITY=\$XAUTHORITY DBUS_SESSION_BUS_ADDRESS=\$DBUS_SESSION_BUS_ADDRESS CYFR_DESKTOP_PROOF_FIXTURE=$W/fixture CYFR_DESKTOP_PROOF_PHASE=$1 /opt/cyfr/CYFR' >&9 2>&1" || status=$?
+    dbus-run-session -- xvfb-run -a -s '-screen 0 1400x1000x24' bash -c 'exec env -i HOME=/home/proof USER=proof LOGNAME=proof PATH=/opt/wrap:/usr/bin:/bin LANG=C.UTF-8 DISPLAY=\$DISPLAY XAUTHORITY=\$XAUTHORITY DBUS_SESSION_BUS_ADDRESS=\$DBUS_SESSION_BUS_ADDRESS CYFR_FOLDER=$folder CYFR_DESKTOP_PROOF_FIXTURE=$W/fixture CYFR_DESKTOP_PROOF_PHASE=$1 /opt/cyfr/CYFR' >&9 2>&1" || status=$?
   local deadline=$(( $(date +%s%N) + 15000000000 ))
   grep -E "^(PASS|FAIL)" "$W/fixture/out/setup.txt" 2>/dev/null | sed -n "$(( ${2:-0} + 1 )),\$p" || true
   [ "$status" = 0 ] || failed "$1: the app ended with status $status$( [ "$status" != 124 ] || echo ", at its 600 s limit")"
@@ -402,6 +404,7 @@ launch() {
     failed "$1: 15 s after the app ended, its output was still held open"
   fi
   grep -qx "RESULT $1 passed" "$W/fixture/out/setup.txt" || failed "$1: the launch did not pass"
+  timeout 30 docker exec "$CLIENT_ID" test ! -e /home/proof/cyfr || failed "$1: the account's own cyfr folder was made"
 }
 launch first
 kill "$ANSWERER" 2>/dev/null || true

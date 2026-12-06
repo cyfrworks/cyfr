@@ -253,12 +253,12 @@ func TestSetupsWorkRefusesBeforeItWrites(t *testing.T) {
 		{"a name Docker cannot use", "needs a letter a to z or a digit", func(_ *testing.T, p workProject) string {
 			return filepath.Join(filepath.Dir(p.project), "---")
 		}},
-		{"the account's own folder", "choose a folder inside it", func(t *testing.T, p workProject) string {
+		{"the account's own folder", "set CYFR_FOLDER to a folder inside it", func(t *testing.T, p workProject) string {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			return home
 		}},
-		{"a link to the account's own folder", "choose a folder inside it", func(t *testing.T, p workProject) string {
+		{"a link to the account's own folder", "set CYFR_FOLDER to a folder inside it", func(t *testing.T, p workProject) string {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			link := filepath.Join(t.TempDir(), "mine")
@@ -400,7 +400,7 @@ func TestSetupsWorkWritesOnlyInTheFolderItEntered(t *testing.T) {
 				t.Fatalf("setup wrote %v in the account's own folder (%v); it answered %v", written, walkErr, err)
 			}
 			if c.refused {
-				if err == nil || !strings.Contains(err.Error(), "choose a folder inside it") || p.starts() != 0 || p.count("pull ") != 0 {
+				if err == nil || !strings.Contains(err.Error(), "set CYFR_FOLDER to a folder inside it") || p.starts() != 0 || p.count("pull ") != 0 {
 					t.Fatalf("it answered %v after %v", err, p.log())
 				}
 				if _, statErr := os.Stat(filepath.Join(p.project, ".env")); !errors.Is(statErr, os.ErrNotExist) {
@@ -1184,8 +1184,8 @@ func TestAWorkThatClosedItsStdoutAndLivesOnIsKilledAtTheBound(t *testing.T) {
 	}
 }
 
-// appSetup is the app's chooser over the folder the person picked: its
-// Set up and start pressed, and the setup it began read to its end.
+// appSetup is the app's chooser over CYFR's folder: its Set up and start
+// pressed, and the setup it began read to its end.
 type appSetup struct {
 	Folder string   `json:"folder"`
 	Steps  []string `json:"steps"`
@@ -1194,29 +1194,32 @@ type appSetup struct {
 	Seq    uint64   `json:"seq"`
 }
 
-func setUpFromTheApp(t *testing.T, svc *desktop.Service, folder string) appSetup {
+// setUpFromTheApp presses Set up and start on the chooser of an app whose
+// cyfr was started with CYFR_FOLDER naming folder, as desktop-serve makes
+// it (cyfrFolder), and reads the setup it began to its end.
+func setUpFromTheApp(t *testing.T, folder string) appSetup {
 	t.Helper()
-	// The press says what the page shows: the time since the last lock,
-	// the pick and the setup there, as the state answered them; main
-	// answers the pick the page asked for.
-	raw, _ := json.Marshal(map[string]any{})
+	t.Setenv(folderVar, folder)
+	named, err := cyfrFolder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newDesktopService(t.Context(), t.TempDir(), named, func(desktop.Message) {})
+	t.Cleanup(svc.End)
+	// The press says what the page shows: the time since the last lock and
+	// the setup there, as the state answered them.
 	var shown struct {
-		Epoch, Picks uint64
-		Folder       string
-		Setup        *struct{ Run uint64 }
+		Epoch  uint64
+		Folder string
+		Setup  *struct{ Run uint64 }
 	}
-	read := func() {
-		t.Helper()
-		if w := chosen(svc, svc.Token, "/bootstrap/state", "application/json", string(raw)); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &shown) != nil {
-			t.Fatalf("/bootstrap/state answered %d %s", w.Code, w.Body)
-		}
+	if w := chosen(svc, svc.Token, "/bootstrap/state", "application/json", "{}"); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &shown) != nil {
+		t.Fatalf("/bootstrap/state answered %d %s", w.Code, w.Body)
 	}
-	read()
-	svc.FolderPicked(desktop.Message{Type: desktop.TypeFolderPicked, Path: &folder, Epoch: shown.Epoch, Pick: shown.Picks})
-	if read(); shown.Folder != folder {
-		t.Fatalf("the chooser shows %s, not the folder picked %s", shown.Folder, folder)
+	if shown.Folder != folder {
+		t.Fatalf("the chooser shows %s, not CYFR's folder %s", shown.Folder, folder)
 	}
-	press := map[string]any{"epoch": shown.Epoch, "picks": shown.Picks}
+	press := map[string]any{"epoch": shown.Epoch}
 	if shown.Setup != nil {
 		press["run"] = shown.Setup.Run
 	}
@@ -1233,7 +1236,7 @@ func setUpFromTheApp(t *testing.T, svc *desktop.Service, folder string) appSetup
 	}
 	s := ask("/bootstrap/start", press)
 	if s.Folder != folder {
-		t.Fatalf("Set up and start set up %q, not the folder picked %q", s.Folder, folder)
+		t.Fatalf("Set up and start set up %q, not CYFR's folder %q", s.Folder, folder)
 	}
 	for !s.Done && s.Error == "" {
 		s = ask("/bootstrap/setup", map[string]any{"seen": s.Seq})
@@ -1241,28 +1244,26 @@ func setUpFromTheApp(t *testing.T, svc *desktop.Service, folder string) appSetup
 	return s
 }
 
-// The app's Set up and start sets CYFR up in the folder the person picked
-// and starts it, its steps said as they begin; the account's own folder is
-// refused at the start, in setup's sentence, with nothing written, and
-// Try again then sets up the next folder picked.
-func TestTheAppsSetUpAndStartSetsUpTheFolderPicked(t *testing.T) {
+// The app's Set up and start sets CYFR up in CYFR's folder, the one
+// CYFR_FOLDER names, and starts it, its steps said as they begin; a
+// CYFR_FOLDER naming the account's own folder is refused at the start, in
+// setup's sentence, with nothing written.
+func TestTheAppsSetUpAndStartSetsUpCYFRsFolder(t *testing.T) {
 	p := newWorkProject(t)
-	svc := newDesktopService(t.Context(), t.TempDir(), "", func(desktop.Message) {})
-	t.Cleanup(svc.End)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	refused := setUpFromTheApp(t, svc, home)
-	if !strings.Contains(refused.Error, "choose a folder inside it") || refused.Done {
+	refused := setUpFromTheApp(t, home)
+	if !strings.Contains(refused.Error, "set CYFR_FOLDER to a folder inside it") || refused.Done {
 		t.Fatalf("the account's own folder was set up: %+v", refused)
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 || p.starts() != 0 {
 		t.Fatalf("the refusal wrote %d entries and made %d starts", len(entries), p.starts())
 	}
-	s := setUpFromTheApp(t, svc, p.project)
+	s := setUpFromTheApp(t, p.project)
 	if !s.Done || !slices.Equal(s.Steps, []string{"files", "settings", "images", "start"}) || p.starts() != 1 {
-		t.Fatalf("Try again answered %+v after %d starts", s, p.starts())
+		t.Fatalf("Set up and start answered %+v after %d starts", s, p.starts())
 	}
 	if _, err := os.Stat(filepath.Join(p.project, ".env")); err != nil {
-		t.Fatalf("no .env in the folder picked: %v", err)
+		t.Fatalf("no .env in CYFR's folder: %v", err)
 	}
 }
