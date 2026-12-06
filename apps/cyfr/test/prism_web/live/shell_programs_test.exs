@@ -268,6 +268,10 @@ defmodule PrismWeb.ShellProgramsTest do
     css = File.read!(Path.expand("../../../assets/css/canvas_chrome.css", __DIR__))
     [_, narrow] = Regex.run(~r/@media \(width < 768px\) \{(.*?)\n\}/s, css)
     assert narrow =~ ".canvas-shelf-app-name { display: none; }"
+    # The right end narrows to its icons, leaving the open apps a row of
+    # their own (at 390 px about 92 px, where the wide right end left 20).
+    assert narrow =~ ":root { --canvas-shelf-end: 13rem; }"
+    assert narrow =~ "#aqua-panel-button { font-size: 0; gap: 0; }"
     refute narrow =~ ~r/\.canvas-shelf-program-time \{[^}]*display/
     refute css =~ ~r/\.canvas-shelf-program-time \{[^}]*display: none/
   end
