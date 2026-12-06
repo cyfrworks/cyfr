@@ -204,11 +204,14 @@ detect_mac_arch() {
 
 resolve_version() {
     # A version named is a release's tag, which carries no v: v0.6.0 is
-    # 0.6.0. One GitHub answers it has no release page for is refused here,
-    # before anything is downloaded.
+    # 0.6.0. One with no release is refused here, before anything is
+    # downloaded: GitHub is asked for the release itself, its checksums.txt,
+    # which every release carries and the install downloads first, never
+    # the tag's page, which answers while a tag stands whose release is
+    # deleted.
     if [ -n "${CYFR_VERSION:-}" ]; then
         named="${CYFR_VERSION#v}"
-        if [ "$(http_status "https://github.com/${GITHUB_REPO}/releases/tag/${named}")" = 404 ]; then
+        if [ "$(http_status "https://github.com/${GITHUB_REPO}/releases/download/${named}/checksums.txt")" = 404 ]; then
             printf "Error: there is no release %s of CYFR, so nothing was installed; https://github.com/%s/releases lists them.\n" "$named" "$GITHUB_REPO" >&2
             exit 1
         fi

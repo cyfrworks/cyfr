@@ -457,10 +457,13 @@ run_case "a Mac that does not answer is refused as an Intel Mac" fail \
     "CYFR runs on Apple silicon Macs"
 
 # CYFR_VERSION may carry a leading v, and a version GitHub has no release
-# page for is refused in one sentence before anything is downloaded.
+# for is refused in one sentence before anything is downloaded: the
+# release itself is asked for, never the tag's page, which this curl
+# answers 200 for as GitHub does while a tag stands whose release is
+# deleted.
 status_curl="$fixture/status-bin"
 mkdir "$status_curl"
-printf '#!/bin/sh\nfor a in "$@"; do :; done\nprintf "%%s\\n" "$a" >> "%s/status.asked"\ncat "%s/status.code"\n' "$fixture" "$fixture" >"$status_curl/curl"
+printf '#!/bin/sh\nfor a in "$@"; do :; done\nprintf "%%s\\n" "$a" >> "%s/status.asked"\ncase "$a" in */releases/tag/*) printf 200 ;; *) cat "%s/status.code" ;; esac\n' "$fixture" "$fixture" >"$status_curl/curl"
 chmod +x "$status_curl/curl"
 printf 200 >"$fixture/status.code"
 run_case "CYFR_VERSION's leading v is dropped" ok \
@@ -470,8 +473,8 @@ run_case "CYFR_VERSION's leading v is dropped" ok \
      printf 'resolved %s\n' \"\$version\"
      [ \"\$version\" = 0.6.0-alpha.16 ]" \
     "resolved 0.6.0-alpha.16"
-if [ "$(cat "$fixture/status.asked")" != "https://github.com/cyfrworks/cyfr/releases/tag/0.6.0-alpha.16" ]; then
-    printf 'FAIL: the release page asked for is %s\n' "$(cat "$fixture/status.asked")"
+if [ "$(cat "$fixture/status.asked")" != "https://github.com/cyfrworks/cyfr/releases/download/0.6.0-alpha.16/checksums.txt" ]; then
+    printf 'FAIL: the release asked for is %s\n' "$(cat "$fixture/status.asked")"
     failures=$((failures + 1))
 fi
 printf 404 >"$fixture/status.code"
@@ -480,6 +483,11 @@ run_case "a version with no release is refused, naming where releases are listed
      CYFR_VERSION=9.9.9
      resolve_version" \
     "Error: there is no release 9.9.9 of CYFR, so nothing was installed; https://github.com/cyfrworks/cyfr/releases lists them."
+run_case "a version whose tag stands and whose release is deleted is refused as one with no release" fail \
+    "PATH='$status_curl:$PATH'
+     CYFR_VERSION=0.6.0-alpha.15
+     resolve_version" \
+    "Error: there is no release 0.6.0-alpha.15 of CYFR, so nothing was installed; https://github.com/cyfrworks/cyfr/releases lists them."
 
 # The whole install, its downloads and checks stood in for: the cyfr it
 # installs is a stand-in that notes each run, whether a terminal was its
