@@ -577,6 +577,10 @@ defmodule PrismWeb.LoginLive do
               Its first person sets it up, and administers it, by opening its setup link, or
               by pressing Open CYFR in the CYFR app that set it up.
             </p>
+            <p data-test="setup-link-where" class="text-sm text-gray-300 leading-relaxed">
+              Where CYFR runs on a computer of its own, <code class="text-gray-100">cyfr up</code>
+              prints its setup link there; a hosted CYFR's comes from its host.
+            </p>
           </div>
 
           <p

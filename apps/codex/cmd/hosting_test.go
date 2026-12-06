@@ -266,7 +266,7 @@ func TestUpOnAHostingMachinePrintsNoSetupLink(t *testing.T) {
 	s.edit(".env", hostingEnv)
 	s.answer("ps.out", "c0ffee\n")
 	var out bytes.Buffer
-	if err := runUp(context.Background(), &out); err != nil {
+	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v\n%s", err, out.String())
 	}
 	if want := "The hosting machine started: your proxy forwards each CYFR's address to http://" + access.DefaultPublish + ".\n"; out.String() != want {

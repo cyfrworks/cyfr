@@ -181,15 +181,15 @@ run_case "CYFR_INSECURE_SKIP_VERIFY=1 skips the signature with a warning" ok \
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "signature verification SKIPPED"
 
-# A cosign on PATH that writes its arguments one per line to cosign.args and
-# exits with the status in cosign.exit (0 when absent); its version runs,
-# unless cosign.broken holds the words of a cosign that cannot start. The
-# bundle downloads through an override of download, so no case reaches the
-# network.
+# A cosign on PATH that writes its arguments one per line to cosign.args,
+# the folder TUF_ROOT names to cosign.tuf, and exits with the status in
+# cosign.exit (0 when absent); its version runs, unless cosign.broken holds
+# the words of a cosign that cannot start. The bundle downloads through an
+# override of download, so no case reaches the network.
 cosign_bin="$fixture/cosign-bin"
 mkdir "$cosign_bin"
-printf '#!/bin/sh\nif [ "$1" = version ]; then\n    [ -f "%s/cosign.broken" ] || { echo "cosign v2"; exit 0; }\n    cat "%s/cosign.broken" >&2\n    exit 127\nfi\nprintf "%%s\\n" "$@" > "%s/cosign.args"\nexit "$(cat "%s/cosign.exit" 2>/dev/null || echo 0)"\n' \
-    "$fixture" "$fixture" "$fixture" "$fixture" > "$cosign_bin/cosign"
+printf '#!/bin/sh\nif [ "$1" = version ]; then\n    [ -f "%s/cosign.broken" ] || { echo "cosign v2"; exit 0; }\n    cat "%s/cosign.broken" >&2\n    exit 127\nfi\nprintf "%%s\\n" "$@" > "%s/cosign.args"\nprintf "%%s\\n" "${TUF_ROOT:-}" > "%s/cosign.tuf"\nexit "$(cat "%s/cosign.exit" 2>/dev/null || echo 0)"\n' \
+    "$fixture" "$fixture" "$fixture" "$fixture" "$fixture" > "$cosign_bin/cosign"
 chmod +x "$cosign_bin/cosign"
 with_cosign="PATH='$cosign_bin:$PATH'"
 bundle_ok='download() { printf bundle > "$2"; }'
@@ -218,6 +218,14 @@ if [ "$args" = "$expected_args" ]; then
 else
     printf 'FAIL: %s\n' "$desc"
     printf '%s\n' "$args" | sed 's/^/    /'
+    failures=$((failures + 1))
+fi
+# cosign's trust root cache is the install's temporary folder's, never
+# ~/.sigstore, which would outlive the install.
+if [ "$(cat "$fixture/cosign.tuf" 2>/dev/null)" = "$fixture/sigstore" ]; then
+    printf 'PASS: cosign keeps its trust root in the install'"'"'s folder\n'
+else
+    printf 'FAIL: cosign kept its trust root at "%s"\n' "$(cat "$fixture/cosign.tuf" 2>/dev/null)"
     failures=$((failures + 1))
 fi
 
@@ -643,6 +651,34 @@ install_case "a refused link where a login reads ~/.local/bin says a new login f
      printf 'PATH=\"\$HOME/.local/bin:\$PATH\"\\n' >\"\$HOME/.profile\"" \
     "cyfr is not on your PATH.
 Run it as $bin/cyfr; after you log in again, cyfr is found by its name."
+# A sudo that will ask is announced before it asks, in cyfr's own words
+# (apps/codex/cmd/prerequisites.go holds each), naming Ubuntu on Ubuntu
+# 26.04 alone; one that asks nothing is not announced (above).
+ubuntu_words="Ubuntu will now ask for your password: the one you log in to this machine with."
+other_words="This machine will now ask for your password: the one you log in to it with."
+for words in "$ubuntu_words" "$other_words"; do
+    if ! grep -qF "\"$words\"" "$REPO_ROOT/apps/codex/cmd/prerequisites.go"; then
+        printf 'FAIL: cyfr no longer says "%s" before its own sudo\n' "$words"
+        failures=$((failures + 1))
+    fi
+done
+install_case "a sudo that asks is announced first, naming Ubuntu on Ubuntu 26.04" ok \
+    "$link_refused
+     ubuntu_2604() { return 0; }" \
+    "  sudo ln -sf $bin/cyfr /usr/local/bin/cyfr
+$ubuntu_words
+"
+install_case "a sudo that asks is announced first, naming no system elsewhere" ok \
+    "$link_refused
+     ubuntu_2604() { return 1; }" \
+    "  sudo ln -sf $bin/cyfr /usr/local/bin/cyfr
+$other_words
+"
+if [ "$(runs sudo)" != "-n true
+ln -sf $bin/cyfr /usr/local/bin/cyfr" ]; then
+    printf 'FAIL: announcing the link'"'"'s password, sudo ran as\n%s\n' "$(runs sudo)"
+    failures=$((failures + 1))
+fi
 install_case "Ctrl-C at the link's password says cyfr is installed and where" 130 \
     ": >'$fixture/sudo.int'
      $link_refused" \

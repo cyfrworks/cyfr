@@ -81,6 +81,7 @@ done
 pgrp="$(ps -o pgid= -p $$ 2>/dev/null)"
 pgrp="${pgrp//[[:space:]]/}"
 [ "$pgrp" = "$$" ] || note+=" {shared process group}"
+[ -t 1 ] && note+=" {terminal}"
 printf '%s%s\n' "$*" "$note" >> "$d/log"
 # md5sum where it exists, BSD md5 otherwise: the bare hex digest either way.
 digest() { if command -v md5sum >/dev/null; then md5sum | cut -c1-32; else md5 -q; fi; }
@@ -137,6 +138,9 @@ case "$1" in
       *) answer cyfrps ;;
     esac ;;
   rm) answer rm ;;
+  image)
+    # An image named in image.absent is not on this machine.
+    if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi ;;
   exec) answer schema ;;
   pull)
     if [ -f "$d/pull.fail" ] && [[ "$2" == *"$(cat "$d/pull.fail")"* ]]; then exit 1; fi

@@ -209,12 +209,13 @@ var operationNames = map[string]string{
 	"cancel": "Cancelling a tailnet join",
 }
 
-// outcomeWords are how a completed operation ended.
+// outcomeWords are how a completed operation ended, as its sentence
+// says it.
 var outcomeWords = map[string]string{
-	"ok":                "done",
-	outcomeStartedLocal: "started on this machine only",
-	"rolled_back":       "rolled back",
-	"not_applied":       "not applied",
+	"ok":                "is done",
+	outcomeStartedLocal: "is started on this machine only",
+	"rolled_back":       "is rolled back",
+	"not_applied":       "is not applied",
 	"failed":            "failed",
 }
 
@@ -237,9 +238,8 @@ func describeReceipt(r access.Receipt) string {
 	case "completed":
 		how = outcomeWords[r.Outcome]
 		if how == "" {
-			how = r.Outcome
+			how = "ended " + r.Outcome
 		}
-		how = "is " + how
 	default:
 		how = "is " + r.State
 	}
@@ -313,6 +313,10 @@ type accessOptions struct {
 	domain, acmeEmail, publish, keyFile, hostname string
 	proxyHops, proxyCIDRs                         string
 	newNode, noOpen                               bool
+	// pull is whether the change pulls the images its new head starts
+	// that this machine lacks: cyfr access browser's change, and the first
+	// run's unless --no-pull.
+	pull bool
 }
 
 // addAccessFlags adds the flags of the browser address a command applies.
@@ -647,7 +651,7 @@ func changedRows(p access.Preview) []string {
 		lines = append(lines, "Link for the CYFR app: "+p.OldWords.Link+" → "+p.NewWords.Link)
 	}
 	if p.OldWords.CertificateEmail != p.NewWords.CertificateEmail {
-		lines = append(lines, "Certificate email: "+p.OldWords.CertificateEmail+" → "+p.NewWords.CertificateEmail)
+		lines = append(lines, "Certificate email: "+cmp.Or(p.OldWords.CertificateEmail, "none")+" → "+cmp.Or(p.NewWords.CertificateEmail, "none"))
 	}
 	if p.OldWords.Ports != p.NewWords.Ports && next.Browser != access.BrowserDomain {
 		lines = append(lines, "Ports opened on this machine: "+p.OldWords.Ports+" → "+p.NewWords.Ports)
@@ -756,7 +760,9 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 			ctx = context.Background()
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
-		return runAccess(ctx, args[0], accessFlags(cmd), yes, cmd.OutOrStdout())
+		o := accessFlags(cmd)
+		o.pull = true
+		return runAccess(ctx, args[0], o, yes, cmd.OutOrStdout())
 	},
 }
 
@@ -817,8 +823,19 @@ func changeBrowser(ctx context.Context, browser string, o accessOptions, yes boo
 		c := accessChange{target: target, p: p, join: join}
 		c.fresh, c.read = setUpAt(ctx, e, p)
 		printPreview(out, p, c.consequences())
-		if yes {
+		// The images the new head starts and this machine lacks are
+		// pulled, each said, once the change is confirmed and before it
+		// starts them, as every start pulls them (warmPull).
+		pulled := func() (accessChange, error) {
+			if o.pull {
+				if err := warmPull(ctx, imagesFromCompose("docker-compose.yml", p.New.Profiles), true, out, out); err != nil {
+					return accessChange{}, err
+				}
+			}
 			return c, nil
+		}
+		if yes {
+			return pulled()
 		}
 		a, err := ask(ctx, in, out, "Make this change? (yes/no)", "no")
 		if err != nil {
@@ -837,7 +854,7 @@ func changeBrowser(ctx context.Context, browser string, o accessOptions, yes boo
 			}
 			return accessChange{}, errDeclined
 		}
-		return c, nil
+		return pulled()
 	}, finish)
 	if errors.Is(err, errDeclined) {
 		return nil
