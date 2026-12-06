@@ -268,6 +268,41 @@ func TestJoinWaitsForItsApproval(t *testing.T) {
 	}
 }
 
+// The join hands the image its container runs to OnImage before the
+// attempt is accepted: nothing is recorded yet, and the join's deadline
+// begins once OnImage returns, so a slow pull of the image keeps none of
+// the approval's time.
+func TestAJoinHandsOverItsImageBeforeItIsAccepted(t *testing.T) {
+	h := newHome(t)
+	want, err := h.e.serveImage(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var images []string
+	var pulled time.Time
+	sleeps := 0
+	h.clock.onSleep = func(time.Time) {
+		if sleeps++; sleeps == 5 {
+			h.fake.approve(stateVolume, "cyfr")
+		}
+	}
+	rc, err := h.e.Join(bg, JoinRequest{ID: id(1), OnImage: func(image string) {
+		images = append(images, image)
+		if rec, err := h.e.readJoin(); rec != nil || err != nil {
+			t.Errorf("the join was recorded before its image was handed over: %+v, %v", rec, err)
+		}
+		h.clock.advance(4 * time.Minute)
+		pulled = h.clock.Now()
+	}})
+	if err != nil || rc.Payload["name"] != "cyfr.tail1234.ts.net" {
+		t.Fatalf("join answered %+v, %v", rc, err)
+	}
+	rec, err := h.e.readJoin()
+	if err != nil || !slices.Equal(images, []string{want}) || rec.Deadline.Before(pulled.Add(JoinDeadline).Truncate(time.Second)) {
+		t.Errorf("OnImage was given %q, want %q once, and the deadline is %v, want from %v on (%v)", images, want, rec.Deadline, pulled.Add(JoinDeadline), err)
+	}
+}
+
 // A person who takes minutes to sign in to Tailscale and approve the
 // machine still joins it: the join container waits for the approval
 // until the join's own deadline, past containerboot's default boot

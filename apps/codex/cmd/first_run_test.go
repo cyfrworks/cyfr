@@ -966,6 +966,54 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 	}
 }
 
+// The first run's tailnet join runs its container from the image the join
+// names: where this machine lacks it, it is pulled, said as every pull is,
+// before the join and its approval link; where it is there, nothing is
+// pulled or said; with --no-pull it is not looked at.
+func TestTheFirstRunsJoinPullsItsImageBeforeTheApprovalLink(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		absent, noPull bool
+	}{{"absent", true, false}, {"present", false, false}, {"absent, --no-pull", true, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			if c.absent {
+				s.answer("image.absent", fakeJoinImage+"\n")
+			}
+			askTerminal, askInput = func() bool { return true }, strings.NewReader("\n")
+			args := []string{"up"}
+			if c.noPull {
+				args = append(args, "--no-pull")
+			}
+			out, err := runCommand(t, t.Context(), args...)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			log := s.log()
+			pull := slices.IndexFunc(log, func(l string) bool { return strings.HasPrefix(l, "pull --quiet "+fakeJoinImage) })
+			look := slices.IndexFunc(log, func(l string) bool { return strings.HasPrefix(l, "image inspect --format {{.Id}} "+fakeJoinImage) })
+			join := slices.Index(log, "ENGINE join  new_node=false key=false")
+			said, link := strings.Index(out, "Pulling "+fakeJoinImage+"\n"), strings.Index(out, "To join this machine to your tailnet")
+			switch {
+			case join < 0 || link < 0:
+				t.Fatalf("the first run did not join:\n%s\n%s", strings.Join(log, "\n"), out)
+			case c.noPull:
+				if look >= 0 || pull >= 0 || said >= 0 {
+					t.Errorf("with --no-pull the join's image was looked at or pulled:\n%s\n%s", strings.Join(log, "\n"), out)
+				}
+			case c.absent:
+				if look < 0 || pull < 0 || pull > join || said < 0 || said > link {
+					t.Errorf("the absent join image was not pulled and said before the join and its link:\n%s\n%s", strings.Join(log, "\n"), out)
+				}
+			default:
+				if look < 0 || look > join || pull >= 0 || said >= 0 {
+					t.Errorf("the join image there was pulled or said, or not looked at before the join:\n%s\n%s", strings.Join(log, "\n"), out)
+				}
+			}
+		})
+	}
+}
+
 // A first run whose change of how CYFR is reached meets another command
 // holding the lock ends on the lock's refusal, said once: nothing was
 // changed, nothing is started, and the question is still unanswered, so

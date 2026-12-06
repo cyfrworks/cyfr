@@ -517,6 +517,9 @@ func (e *fakeEngine) doSwitch(ctx context.Context, r access.SwitchRequest) (acce
 	return answered(rec)
 }
 
+// fakeJoinImage is the image the fake's join runs.
+const fakeJoinImage = "tailscale/tailscale:fake-join"
+
 // Join answers what the test's join answers, a machine joined as
 // cyfr.tail1234.ts.net otherwise, its auth key read whole.
 func (e *fakeEngine) Join(ctx context.Context, r access.JoinRequest) (access.Receipt, error) {
@@ -525,10 +528,14 @@ func (e *fakeEngine) Join(ctx context.Context, r access.JoinRequest) (access.Rec
 	if r.AuthKey != nil {
 		key, _ = io.ReadAll(r.AuthKey)
 	}
-	s.logLine("join %s new_node=%v key=%v", r.Hostname, r.NewNode, key != nil)
 	if err := e.composeRefusal(); err != nil {
 		return access.Receipt{}, err
 	}
+	// As the engine does, before the attempt is accepted.
+	if r.OnImage != nil {
+		r.OnImage(fakeJoinImage)
+	}
+	s.logLine("join %s new_node=%v key=%v", r.Hostname, r.NewNode, key != nil)
 	s.mu.Lock()
 	s.joins = append(s.joins, r)
 	s.joinKeys = append(s.joinKeys, key)

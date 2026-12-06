@@ -401,6 +401,14 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 	if key != nil {
 		req.AuthKey = bytes.NewReader(key)
 	}
+	if o.pull {
+		// The join's container runs the image the join names: pulled,
+		// said, where this machine lacks it, as every start pulls
+		// (warmPull), so no silent pull comes before the approval link.
+		// An interrupt during it ends the join below, as one while it
+		// waits does.
+		req.OnImage = func(image string) { _ = warmPull(ctx, []string{image}, true, out, out) }
+	}
 	rec, err := e.Join(ctx, req)
 	if ctx.Err() != nil {
 		if err == nil && receiptFailure(rec) == nil {

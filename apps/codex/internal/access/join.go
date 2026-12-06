@@ -207,6 +207,11 @@ func (e *Engine) doJoin(ctx context.Context, r JoinRequest) (Receipt, error) {
 			return refuse(joinBusy(c.JoinID, c.expiry()))
 		}
 	}
+	// Before the attempt is accepted and its deadline set, so a pull of
+	// the image keeps none of the approval's time.
+	if r.OnImage != nil {
+		r.OnImage(image)
+	}
 
 	a := &joinAttempt{
 		joinRecord:    joinRecord{JoinID: newRequestID(), RequestID: r.ID, Deadline: e.now().Add(JoinDeadline).UTC().Truncate(time.Second), State: "waiting", Key: len(key) > 0},
