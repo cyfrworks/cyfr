@@ -462,8 +462,11 @@ defmodule Compendium.Scaffold do
 
   # The steps name what a person types and what a tool call sends, each
   # as it exists: a compile registers what it built, and a vanilla
-  # tincture, which has nothing to compile, is registered by the scan
-  # every local entry takes.
+  # tincture, which has nothing to compile, is registered as it is
+  # written, since every write inside a unit under `entries/` is a change
+  # the Compendium's projection derives at its next read
+  # (`Compendium.ProjectionReconciler`); only the scan every local entry
+  # takes sees files changed outside CYFR.
   @doc false
   def where_to_edit(base_path),
     do:
@@ -477,11 +480,14 @@ defmodule Compendium.Scaffold do
         "reference '#{reference}'; a compile registers what it built"
 
   @doc false
-  def register_step, do: "Register: " <> register_how()
+  def register_step, do: "Nothing to compile or register: " <> registered_as_written()
 
   @doc false
-  def register_how,
-    do: "cyfr register, or the entry tool's register action, which registers every local entry"
+  def registered_as_written,
+    do:
+      "a vanilla tincture is registered as it is written, and so is each change saved " <>
+        "through CYFR; a change made to its files outside CYFR is registered by cyfr " <>
+        "register, or the entry tool's register action, which registers every local entry"
 
   # ============================================================================
   # Tincture Templates

@@ -588,8 +588,8 @@ defmodule Compendium.Builds do
       {:error, _} ->
         {:error,
          "No package.json found at #{Enum.join(package, "/")}. " <>
-           "Vanilla tinctures don't need compilation — register them with " <>
-           Compendium.Scaffold.register_how()}
+           "Vanilla tinctures don't need compilation: " <>
+           Compendium.Scaffold.registered_as_written()}
     end
   end
 
