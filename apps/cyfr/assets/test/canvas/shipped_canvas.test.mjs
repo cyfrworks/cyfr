@@ -90,6 +90,7 @@ import {
   takeStep,
   text,
   today,
+  told,
   week
 } from "../../../../../seed/entries/local/t/canvas/0.9.6/src/model.ts"
 
@@ -819,6 +820,34 @@ describe("schedule_runs.changes", () => {
 })
 
 describe("the delivery contract", () => {
+  test("a list says it is empty only once its stream's picture has been whole, and a later picture's read keeps that", async () => {
+    const p = contract()
+    try {
+      await settle()
+      const lists = ["runs.changes", "schedules.changes", CARDS]
+      for (const stream of lists) assert.equal(told(p.state(), stream), false, stream)
+      assert.equal(today(p.state(), new Date()).sentence, "")
+      for (const stream of lists) p.tell(stream, "snapshot")
+      for (const stream of lists) assert.equal(told(p.state(), stream), true, stream)
+      assert.equal(today(p.state(), new Date()).sentence, "No runs yet.")
+      p.tell("runs.changes", "resync")
+      assert.equal(told(p.state(), "runs.changes"), true)
+    } finally {
+      p.stop()
+    }
+    // Each empty sentence, and each count that would say none, waits for its stream.
+    const source = page()
+    assert.match(source, /const known = told\(state, CARDS\);/)
+    assert.match(source, /count=\{known \? `\$\{view\.openCount\} open` : undefined\}/)
+    assert.match(source, /\? \(\s*known && <p className="empty">No cards yet\./)
+    assert.match(source, /count=\{known \? String\(view\.threads\.length \+ view\.threadsMore\) : undefined\}/)
+    assert.match(source, /\? \(\s*known && <p className="empty">No workspace threads\./)
+    assert.match(source, /\? \(\s*told\(state, "runs\.changes"\) && \(\s*<p className="empty">No runs yet\./)
+    assert.match(source, /const known = told\(state, "schedules\.changes"\);/)
+    assert.match(source, /count=\{rows\.length > 0 \? String\(rows\.length\) : known \? "none yet" : undefined\}/)
+    assert.match(source, /\? \(\s*known && \(\s*<p className="empty">\s*Nothing is scheduled\./)
+  })
+
   test("a delivery event's data is no item: unavailable's time and denied's refusal fold into nothing", async () => {
     const p = contract()
     try {
@@ -1053,8 +1082,9 @@ describe("what needs attention", () => {
     )
     assert.equal(today(one, now).sentence, "2 of your last 3 runs failed. One grant fixes all of them.")
     assert.equal(today(folded(run("a", "completed"), run("b", "completed")), now).sentence, "None of your last 2 runs failed.")
-    assert.equal(today(folded(run("a", "started")), now).sentence, "No runs yet.")
-    assert.equal(today(EMPTY, now).sentence, "No runs yet.")
+    assert.equal(today(snapshotted(folded(run("a", "started")), "runs.changes"), now).sentence, "No runs yet.")
+    assert.equal(today(snapshotted(EMPTY, "runs.changes"), now).sentence, "No runs yet.")
+    assert.equal(today(EMPTY, now).sentence, "")
     assert.match(today(EMPTY, now).date, /30/)
   })
 
@@ -1663,7 +1693,7 @@ describe("the thread's cards", () => {
     assert.ok(own.open.length < own.openCount)
     const day = board(pictured(daily))
     assert.equal(day.openCount, daily.picture.filter((item) => item.kind === "card" && item.stands === "open").length + 30)
-    assert.match(page(), /count=\{`\$\{view\.openCount\} open`\}/)
+    assert.match(page(), /count=\{known \? `\$\{view\.openCount\} open` : undefined\}/)
   })
 
   test("who is at work shows on a workspace thread's canvas and on each workspace thread's summary on the daily thread's", () => {

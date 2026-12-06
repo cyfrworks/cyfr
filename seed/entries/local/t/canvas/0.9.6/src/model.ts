@@ -148,6 +148,9 @@ export interface State {
   pictures: Record<string, string[] | null>;
   // Per stream, its delivery state when it is not live.
   delivery: Record<string, Delivery>;
+  // The streams whose picture has been whole once (a `snapshot` heard), so
+  // an empty list of one is one the stream told, never one not yet heard.
+  told: string[];
   // What the windows over the canvas cover of it, as the shell tells it.
   covered: Rect[];
   // The posture the shell tells it, or null before it has.
@@ -217,6 +220,7 @@ export const EMPTY: State = {
   revisions: {},
   pictures: {},
   delivery: {},
+  told: [],
   covered: [],
   posture: null,
   prefs: {},
@@ -523,7 +527,8 @@ export function snapshotted(state: State, stream: string): State {
   const named = state.pictures[stream];
   const delivery = { ...state.delivery };
   delete delivery[stream];
-  const next = { ...state, delivery, pictures: { ...state.pictures, [stream]: null } };
+  const told = state.told.includes(stream) ? state.told : [...state.told, stream];
+  const next = { ...state, delivery, told, pictures: { ...state.pictures, [stream]: null } };
   if (!named) return next;
   const keep = new Set(named);
   const kept = (item: Item) => keep.has(text(item[KEYS[stream]]));
@@ -539,6 +544,12 @@ export function snapshotted(state: State, stream: string): State {
     default:
       return next;
   }
+}
+
+// Whether `stream`'s picture has been whole once: until it has, the canvas
+// says nothing of its list being empty.
+export function told(state: State, stream: string): boolean {
+  return state.told.includes(stream);
 }
 
 // `stream` turned stale, unavailable or denied. Denied ends it: what it
@@ -1081,7 +1092,7 @@ export function today(state: State, now: Date): { date: string; sentence: string
   const date = said(calendarDay(now, state.zone), { weekday: "long", day: "numeric", month: "long" });
   const settled = state.runs.filter((run) => run.kind !== "started");
   const failed = settled.filter((run) => run.kind === "failed").length;
-  if (settled.length === 0) return { date, sentence: "No runs yet." };
+  if (settled.length === 0) return { date, sentence: told(state, "runs.changes") ? "No runs yet." : "" };
   const last = settled.length === 1 ? "your last run" : `your last ${settled.length} runs`;
   if (failed === 0) {
     return { date, sentence: settled.length === 1 ? "Your last run finished." : `None of ${last} failed.` };
