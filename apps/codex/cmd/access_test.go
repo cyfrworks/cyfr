@@ -399,7 +399,7 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 		"  Who can reach CYFR: only this computer\n",
 		"  Address on this computer: " + testPrivate + "\n",
 		"  cyfr (p-cyfr-1): running\n",
-		"  cyfr: healthy\n",
+		"\ncyfr: healthy\n",
 		"Unfinished: The change of how CYFR is reached (request " + strings.Repeat("b", 32) + ") is unfinished (stopped). Run `cyfr access --resume` to finish it.\n",
 		"Last change, 2026-10-19T08:00:00Z: The change of how CYFR is reached (request " + strings.Repeat("a", 32) + ") is done.\n",
 	} {

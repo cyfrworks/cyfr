@@ -80,6 +80,37 @@ func TestStatusTakesNoLockAndChangesNothing(t *testing.T) {
 	}
 }
 
+// A domain's health is its proxy's alone, its certificate said once: the
+// link, which the head also selects, is no proxy and holds none.
+func TestStatusOfADomainSaysItsProxyCertificateOnce(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	linked := domainTarget
+	linked.Link = LinkOn
+	if _, err := h.e.Switch(bg, h.request(id(1), linked, "")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := h.e.Status(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Head.Link() {
+		t.Fatalf("the domain head has the link off: %v", s.Head.Profiles)
+	}
+	certificates := 0
+	for _, l := range s.Health {
+		if strings.HasPrefix(l, "Certificate: ") {
+			certificates++
+		}
+		if strings.HasPrefix(l, "link") {
+			t.Errorf("health names the link as the domain's proxy: %v", s.Health)
+		}
+	}
+	if certificates != 1 || !slices.Contains(s.Health, "caddy: running") {
+		t.Errorf("health is %v, want caddy running and one certificate line", s.Health)
+	}
+}
+
 // A Docker that does not answer leaves status saying why, never that
 // nothing runs: the stack's containers run on, unlisted.
 func TestStatusSaysDockerDidNotAnswer(t *testing.T) {

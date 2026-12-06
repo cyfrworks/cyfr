@@ -90,7 +90,11 @@ func (e *Engine) health(ctx context.Context, h Head, cs []Container) []string {
 		}
 		return append(lines, e.certificate(ctx, name, "cat /var/lib/tailscale/certs/"+h.Host+".crt"))
 	case BrowserDomain:
-		proxies, err := e.servicesOf(ctx, h, nil)
+		// The domain's proxy alone: the head's other access services (the
+		// link) hold no certificate.
+		proxy := h
+		proxy.Profiles = Profiles(h.Browser, false)
+		proxies, err := e.servicesOf(ctx, proxy, nil)
 		if err != nil {
 			return []string{"The proxy: its service could not be read (" + err.Error() + ")"}
 		}

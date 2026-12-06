@@ -1151,7 +1151,7 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 		}
 	}
 	for _, line := range st.Health {
-		fmt.Fprintln(out, "  "+line)
+		fmt.Fprintln(out, line)
 	}
 	if st.Unfinished != nil {
 		fmt.Fprintln(out, "Unfinished: "+describeReceipt(*st.Unfinished)+" Run `cyfr access --resume` to finish it.")
