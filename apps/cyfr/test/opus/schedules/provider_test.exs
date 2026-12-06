@@ -646,6 +646,17 @@ defmodule Opus.Schedules.ProviderTest do
 
       assert paused.status == "paused"
 
+      # A paused schedule shows no next run, though its cursor is kept for
+      # the resume.
+      assert is_binary(created.next_run_at)
+      assert paused.next_run_at == nil
+
+      assert {:ok, %{next_run_at: nil}} =
+               Provider.handle("schedule", ctx, %{
+                 "action" => "get",
+                 "schedule_id" => created.schedule_id
+               })
+
       assert {:ok, resumed} =
                Provider.handle("schedule", ctx, %{
                  "action" => "resume",
@@ -653,6 +664,7 @@ defmodule Opus.Schedules.ProviderTest do
                })
 
       assert resumed.status == "active"
+      assert is_binary(resumed.next_run_at)
     end
 
     test "a paused schedule still occupies its cap slot", %{ctx: ctx} do

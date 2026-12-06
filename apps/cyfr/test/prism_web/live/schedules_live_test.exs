@@ -31,7 +31,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     {view, _html} = mount_athanor(conn, "/schedules")
     render_click(view, "toggle_create")
-    render_change(view, "cron_preset_change", %{"cron_preset" => "custom"})
+    render_change(view, "change", %{"cron_preset" => "custom"})
 
     params = %{
       "name" => "console-schedule-#{System.unique_integer([:positive])}",
@@ -138,7 +138,7 @@ defmodule PrismWeb.SchedulesLiveTest do
   } do
     assert profile_options(view) == [{"", "No grant to choose"}]
 
-    render_change(view, "reference_change", Map.delete(params, "profile_id"))
+    render_change(view, "change", Map.delete(params, "profile_id"))
 
     assert profile_options(view) == [
              {"", "Choose a grant"},
@@ -197,13 +197,26 @@ defmodule PrismWeb.SchedulesLiveTest do
     refute has_element?(view, ~s(#schedule-form select[name="profile_id"] option[selected]))
   end
 
-  # The browser sends the changed select alone.
+  # The form sends every field on each change, as a browser does, so what
+  # the person typed before naming the reagent stands.
+  test "a name typed before the reagent is picked stays, and the reagent's grants are offered",
+       %{view: view, params: params} do
+    view |> form("#schedule-form", %{"name" => "typed-first"}) |> render_change()
+
+    view
+    |> form("#schedule-form", %{"name" => "typed-first", "reference" => reagent_option(view)})
+    |> render_change(%{"_target" => ["reference"]})
+
+    assert has_element?(view, ~s(#schedule-form input[name="name"][value="typed-first"]))
+    assert {params["profile_id"], "default (#{params["profile_id"]})"} in profile_options(view)
+  end
+
   test "another reagent on a filled offer keeps the rest of the form and asks its grant again",
        %{conn: conn, ctx: ctx, params: params} do
     other = other_reagent!(ctx)
     {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer(params)))
 
-    render_change(view, "reference_change", %{
+    render_change(view, "change", %{
       "_target" => ["reference"],
       "reference" => "r:local.other-target:0.1.0"
     })
@@ -237,7 +250,7 @@ defmodule PrismWeb.SchedulesLiveTest do
   describe "a line for Aqua" do
     test "the form takes a line in place of a reagent, a profile and a call, and the schedule holds it",
          %{view: view, ctx: ctx, params: params} do
-      render_change(view, "target_change", %{"target" => "aqua"})
+      render_change(view, "change", %{"target" => "aqua"})
 
       assert has_element?(view, "textarea[name=line][required]")
       refute has_element?(view, "select[name=profile_id]")
@@ -270,7 +283,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       ctx: ctx,
       params: params
     } do
-      render_change(view, "target_change", %{"target" => "aqua"})
+      render_change(view, "change", %{"target" => "aqua"})
 
       render_submit(view, "create", %{
         "name" => params["name"],
@@ -719,7 +732,6 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert Jason.decode!(cleared.input) == %{"function" => "api#run", "args" => %{}}
     end
 
-    # The browser sends the changed select alone.
     test "another reagent keeps the rest of the edit, and the stored grant is offered for its own reagent alone",
          %{view: view, ctx: ctx, params: params} do
       before = made!(view, ctx, params)
@@ -732,7 +744,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert {"prof_unlisted", "prof_unlisted"} in profile_options(view)
       kept = Map.take(:sys.get_state(view.pid).socket.assigns.form.params, ~w(name function args))
 
-      render_change(view, "reference_change", %{
+      render_change(view, "change", %{
         "_target" => ["reference"],
         "reference" => "r:local.other-target:0.1.0"
       })
@@ -818,7 +830,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     test "a line for Aqua is edited by its person, and an empty one is refused in the tool's words",
          %{view: view, ctx: ctx, params: params} do
-      render_change(view, "target_change", %{"target" => "aqua"})
+      render_change(view, "change", %{"target" => "aqua"})
 
       aqua = %{
         "name" => params["name"],
@@ -853,7 +865,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       before = made!(view, ctx, params)
 
       edit!(view, before.id)
-      render_change(view, "target_change", %{"target" => "aqua"})
+      render_change(view, "change", %{"target" => "aqua"})
 
       render_submit(view, "save", %{
         "name" => params["name"],
@@ -877,7 +889,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       # Back to a reagent: the profile is asked for, then bound.
       edit!(view, before.id)
       assert :sys.get_state(view.pid).socket.assigns.form.params["target"] == "aqua"
-      render_change(view, "target_change", %{"target" => "reagent"})
+      render_change(view, "change", %{"target" => "reagent"})
       back = Map.put(params, "target", "reagent")
       render_submit(view, "save", %{back | "profile_id" => ""})
       assert form_error(view) =~ "Please choose the grant this schedule runs under"
@@ -1132,6 +1144,15 @@ defmodule PrismWeb.SchedulesLiveTest do
       )
 
     Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.other-target")
+  end
+
+  # The first reagent the form's Reagent select offers.
+  defp reagent_option(view) do
+    view
+    |> element(~s(#schedule-form select[name="reference"] option[value*="schedule-target"]))
+    |> render()
+    |> then(&Regex.run(~r/value="([^"]+)"/, &1, capture: :all_but_first))
+    |> hd()
   end
 
   # The profile select's options, each as its value and its text.
