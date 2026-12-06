@@ -132,4 +132,38 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
     Cyfr.Test.Sandbox.end_views()
   end
+
+  test "a key made closes its form, and its card closes on Done", %{conn: conn} do
+    user = test_user()
+    {view, _html} = conn |> log_in_user(user) |> mount_athanor("/api-keys")
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+
+    render_click(view, "toggle_create")
+    render_change(view, "form_changed", %{"name" => "once", "tools" => "r:local.ship"})
+    render_submit(view, "create", %{"name" => "once", "tools" => "r:local.ship"})
+
+    assert {:ok, [%{ref: ref}]} =
+             Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+    Sanctum.TestContext.prove!(ctx, ref)
+
+    wait_until(
+      fn -> is_map(:sys.get_state(view.pid).socket.assigns.new_key) end,
+      2_000,
+      "the key"
+    )
+
+    # The form is gone, so nothing in it makes a second key; the key's
+    # card stays until Done.
+    refute has_element?(view, "#api-key-form")
+    assert has_element?(view, ~s(button[phx-click="toggle_create"]), "Create Key")
+    view |> element(~s(button[phx-click="dismiss_key"])) |> render_click()
+    refute has_element?(view, ~s(button[phx-click="dismiss_key"]))
+
+    # A new form starts empty.
+    render_click(view, "toggle_create")
+    assert has_element?(view, ~s(#api-key-form input[name="name"][value=""]))
+    assert has_element?(view, ~s(#api-key-form input[name="tools"][value=""]))
+    Cyfr.Test.Sandbox.end_views()
+  end
 end

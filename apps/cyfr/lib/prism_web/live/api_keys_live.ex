@@ -4,7 +4,8 @@
 defmodule PrismWeb.ApiKeysLive do
   @moduledoc """
   The athanor's API keys: list, create, rotate, revoke, through the `key`
-  tool. A minted key is shown once, in its reveal card, until dismissed.
+  tool. A minted key is shown once, in its reveal card, until dismissed
+  (Done); the form that made it closes, emptied.
   A key's permissions are ticked from a preset and may be narrowed to
   named tools; both are fixed once it is made (`Sanctum.ApiKey`).
 
@@ -39,14 +40,11 @@ defmodule PrismWeb.ApiKeysLive do
       |> assign(:page_title, "API Keys")
       |> assign(:active_nav, "api_keys")
       |> assign(:keys, [])
-      |> assign(:show_create, false)
       |> assign(:new_key, nil)
       |> assign(:loading, true)
       |> assign(:permissions, Sanctum.ApiKey.permissions())
       |> assign(:presets, Sanctum.ApiKey.presets())
-      |> assign(:checked_scopes, first_preset())
-      |> assign(:key_name, "")
-      |> assign(:key_tools, "")
+      |> blank_form(false)
 
     {:ok, socket}
   end
@@ -63,11 +61,8 @@ defmodule PrismWeb.ApiKeysLive do
   def handle_event("toggle_create", _params, socket) do
     {:noreply,
      socket
-     |> assign(:show_create, !socket.assigns.show_create)
-     |> assign(:new_key, nil)
-     |> assign(:key_name, "")
-     |> assign(:key_tools, "")
-     |> assign(:checked_scopes, first_preset())}
+     |> blank_form(!socket.assigns.show_create)
+     |> assign(:new_key, nil)}
   end
 
   def handle_event("form_changed", params, socket) do
@@ -141,9 +136,12 @@ defmodule PrismWeb.ApiKeysLive do
               socket.assigns.keys
           end
 
+        # The form closes once its key is made, so nothing in it makes a
+        # second key by mistake; the key's card stays until Done.
         {:noreply,
          socket
          |> assign(:keys, keys)
+         |> blank_form(false)
          |> assign(:new_key, key)
          |> put_flash(:info, "API key created. Copy it now — it won't be shown again.")}
 
@@ -153,6 +151,14 @@ defmodule PrismWeb.ApiKeysLive do
       {:error, reason, socket} ->
         {:noreply, put_flash(socket, :error, "Failed to create: #{error_message(reason)}")}
     end
+  end
+
+  defp blank_form(socket, show) do
+    socket
+    |> assign(:show_create, show)
+    |> assign(:key_name, "")
+    |> assign(:key_tools, "")
+    |> assign(:checked_scopes, first_preset())
   end
 
   defp rotate(socket, name) do
