@@ -127,7 +127,8 @@ defmodule Opus.Schedules.StreamsTest do
       assert %{"name" => "nightlier"} = heard(id)
 
       {:ok, _} = call(ctx, %{"action" => "pause", "schedule_id" => id})
-      assert %{"status" => "paused", "next_run_at" => _} = heard(id)
+      # A paused schedule shows no next run, as the tool's answer says it.
+      assert %{"status" => "paused", "next_run_at" => nil} = heard(id)
 
       {:ok, _} = call(ctx, %{"action" => "resume", "schedule_id" => id})
       assert %{"status" => "active", "next_run_at" => next} = heard(id)
@@ -224,7 +225,9 @@ defmodule Opus.Schedules.StreamsTest do
       assert paused.id in ids
       refute gone.id in ids
       refute feed.id in ids
-      assert %{"status" => "paused"} = Enum.find(wired, &(&1["schedule_id"] == paused.id))
+
+      assert %{"status" => "paused", "next_run_at" => nil} =
+               Enum.find(wired, &(&1["schedule_id"] == paused.id))
 
       assert {:error, :no_athanor} = Provider.live_schedules(%{ctx | athanor_id: nil}, nil)
       assert {:ok, []} = Provider.live_schedules(foreign(ctx), nil)

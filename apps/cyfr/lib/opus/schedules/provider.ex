@@ -914,7 +914,8 @@ defmodule Opus.Schedules.Provider do
       concurrency: schedule.concurrency,
       missed_runs: schedule.missed_runs,
       catch_up_limit: schedule.catch_up_limit,
-      next_run_at: next_run_shown(schedule),
+      next_run_at:
+        schedule |> Cyfr.Bus.Schedules.next_run_at() |> then(&(&1 && DateTime.to_iso8601(&1))),
       last_run_at: schedule.last_run_at && DateTime.to_iso8601(schedule.last_run_at),
       last_execution_id: schedule.last_execution_id,
       run_count: schedule.run_count,
@@ -924,12 +925,6 @@ defmodule Opus.Schedules.Provider do
       updated_at: DateTime.to_iso8601(schedule.updated_at)
     }
   end
-
-  # A paused schedule runs at no time. Its stored cursor is where a resume
-  # starts from (`resumed_cursor/1`), never a run that will happen.
-  defp next_run_shown(%{status: "paused"}), do: nil
-  defp next_run_shown(%{next_run_at: %DateTime{} = at}), do: DateTime.to_iso8601(at)
-  defp next_run_shown(_schedule), do: nil
 
   # Display plane: a corrupt stored column renders as null (logged); the
   # scheduler's EXECUTION read of the same columns stays fail-closed
