@@ -159,7 +159,8 @@ defmodule PrismWeb.DisplayHelpers do
   @doc """
   Returns a human-readable relative time string from an ISO8601 timestamp.
 
-  - < 60s either way: "just now"
+  - < 60s past: "just now"; < 60s ahead: "in a moment", so a time ahead
+    never reads as past
   - < 60m: "2m ago", or "in 2m" for a time ahead
   - < 24h: "1h ago", or "in 1h"
   - < 7d: "3d ago", or "in 3d"
@@ -179,9 +180,11 @@ defmodule PrismWeb.DisplayHelpers do
   def relative_time(other), do: to_string(other)
 
   defp relative_time_from_dt(dt) do
-    diff = DateTime.diff(DateTime.utc_now(), dt, :second)
+    now = DateTime.utc_now()
+    diff = DateTime.diff(now, dt, :second)
 
     cond do
+      diff in -59..0 and DateTime.after?(dt, now) -> "in a moment"
       abs(diff) < 60 -> "just now"
       abs(diff) >= 604_800 -> Calendar.strftime(dt, "%Y-%m-%d %H:%M")
       diff > 0 -> span(diff) <> " ago"

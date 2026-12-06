@@ -28,13 +28,13 @@ defmodule PrismWeb.DisplayHelpersTest do
       assert relative_time(from_now(2 * 3600 + 30)) == "in 2h"
       assert relative_time(from_now(10 * 60 + 30)) == "in 10m"
       assert relative_time(from_now(3 * 86_400 + 30)) == "in 3d"
+      assert relative_time(from_now(5)) == "in a moment"
     end
 
-    test "a time past reads as how long ago, a time within a minute as just now" do
+    test "a time past reads as how long ago, a time within the last minute as just now" do
       assert relative_time(from_now(-(2 * 3600 + 30))) == "2h ago"
       assert relative_time(from_now(-(10 * 60 + 30))) == "10m ago"
       assert relative_time(from_now(-5)) == "just now"
-      assert relative_time(from_now(5)) == "just now"
     end
   end
 
