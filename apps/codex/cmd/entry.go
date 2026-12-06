@@ -262,7 +262,7 @@ lockfile their build installs from.`,
   cyfr new reagent my-api --version 0.2.0
   cyfr new tincture my-dashboard
   cyfr new tincture my-game --template vite
-  cyfr new tincture my-dashboard --template react`,
+  cyfr new tincture my-chart --template react`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		kind, err := newKind(args[0])

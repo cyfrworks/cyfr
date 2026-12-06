@@ -204,7 +204,8 @@ defmodule Compendium.Fork do
   # ============================================================================
 
   # A tincture's last step is the one Builds takes for its files: compile
-  # one with a package manifest, register a vanilla one
+  # one with a package manifest; a vanilla one is registered as it is
+  # written, with nothing to compile or register
   # (`Compendium.Builds.package_manifest/1`).
   defp next_steps("t", base, reference, files) do
     last =

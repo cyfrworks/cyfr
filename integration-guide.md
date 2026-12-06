@@ -1511,7 +1511,7 @@ edit source → cyfr build compile <ref> → cyfr run <ref> <function> --args <j
 **Tinctures** — vanilla (no compile step) or React (requires build):
 
 ```
-Vanilla:  cyfr new tincture <name>                    → edit HTML/JS/CSS → cyfr register → reload
+Vanilla:  cyfr new tincture <name>                    → edit HTML/JS/CSS → reload (cyfr register only for files changed on disk outside CYFR)
 React:    cyfr new tincture <name> --template react   → edit src/App.tsx → cyfr build compile
 ```
 
