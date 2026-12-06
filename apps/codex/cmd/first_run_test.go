@@ -852,11 +852,11 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 					t.Errorf("cyfr %s answered %v, want %q", strings.Join(args, " "), err, want)
 				}
 			}
-			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Nothing of CYFR runs. "+want+".\n" || !s.hasCall("ENGINE stop down") {
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nNothing of CYFR runs. "+want+".\n" || !s.hasCall("ENGINE stop down") {
 				t.Errorf("cyfr down answered %v, its stop called %v:\n%s", err, s.hasCall("ENGINE stop down"), out)
 			}
 			s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "cyfr", State: "running"}}}
-			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "CYFR server stopped. "+want+".\n" {
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nCYFR server stopped. "+want+".\n" {
 				t.Errorf("cyfr down with cyfr running answered %v:\n%s", err, out)
 			}
 			s.engine.status = access.Status{}
