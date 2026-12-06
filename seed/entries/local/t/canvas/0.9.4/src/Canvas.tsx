@@ -713,8 +713,9 @@ function Schedule({ row }: { row: ScheduleRow }) {
       <div className="body">
         <div className="title">{row.name}</div>
         <div className="muted">
-          next {row.next} · last {row.last} · {row.runs} runs, {row.errors} errors
+          next {row.next} · last {row.last} · {row.tally}
         </div>
+        {row.lastFailure !== null && <div className="reason bad">{row.lastFailure}</div>}
         {refused !== null && <div className="reason bad">Refused · {refused}</div>}
       </div>
       {row.control !== null && (
