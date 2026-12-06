@@ -425,18 +425,78 @@ func TestSetup_AReservedNameAsksAnother(t *testing.T) {
 	}
 }
 
+// The lock page says what a lost PIN or passphrase leaves: the key cannot
+// be opened, and the account service's pages remove it.
+func TestLocked_SaysWhereALostKeyIsRemoved(t *testing.T) {
+	home := newFakeHome(t)
+	b := newBox(t, home, t.TempDir())
+	setUpAndOpen(t, home, b)
+	b.shell.Lock("")
+	page := b.page()
+	if !strings.Contains(page, "CYFR is locked") || !strings.Contains(page, home.accounts.URL()+"/account/devices") ||
+		!strings.Contains(page, home.accounts.URL()+"/account/recover") {
+		t.Fatalf("the lock page names no way on from a lost passphrase:\n%s", page)
+	}
+}
+
+// termsShown is the fake account service's terms as a page shows them,
+// unescaped (body): their title opens their text, outside the box's label.
+var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
+<details><summary>Terms of Service</summary><p class="terms">` + accounttest.Terms + `</p></details>`
+
+// termsBlip refuses the first request for the terms' text, as a moment's
+// loss of the network would, and passes every other.
+type termsBlip struct {
+	base   http.RoundTripper
+	failed atomic.Bool
+}
+
+func (f *termsBlip) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/v1/legal/terms") && f.failed.CompareAndSwap(false, true) {
+		return nil, errors.New("a blip")
+	}
+	return f.base.RoundTrip(r)
+}
+
+// A read of the terms' text that failed keeps nothing: the next page
+// reads it again, and shows it once the account service answers.
+func TestSetup_ATermsReadThatFailedIsReadAgain(t *testing.T) {
+	home := newFakeHome(t)
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
+	blip := &termsBlip{}
+	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+		client := *c.Client
+		blip.base = client.Transport
+		if blip.base == nil {
+			blip.base = http.DefaultTransport
+		}
+		client.Transport = blip
+		c.Client = &client
+	})
+	b.page()
+	if !blip.failed.Load() {
+		t.Fatal("the first page read no terms")
+	}
+	b.page()
+	if shown := body(b.post("/passphrase", nil)); !strings.Contains(shown, termsShown) {
+		t.Fatalf("the account service answers the terms now, and the page shows none:\n%s", shown)
+	}
+}
+
 // Where the account service names terms, setting up without accepting
 // them makes nothing and shows them; accepted, the acceptance precedes the
 // name's claim, and newer terms the registry asks for meanwhile are asked
 // again before it.
 func TestSetup_TheTermsAreAcceptedFirst(t *testing.T) {
 	home := newFakeHome(t)
-	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: "https://cyfr.example/terms"}
+	terms := home.accounts.URL() + "/v1/legal/terms"
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: terms}
 	b := newBox(t, home, t.TempDir())
 	b.page()
-	shown := body(b.post("/passphrase", nil))
-	if !strings.Contains(shown, "I accept the terms at https://cyfr.example/terms") {
-		t.Fatalf("the setup page shows no terms:\n%s", shown)
+	drawn := b.post("/passphrase", nil)
+	shown := body(drawn)
+	if !strings.Contains(shown, termsShown) || !strings.Contains(drawn.Body.String(), "Be &lt;b&gt;kind&lt;/b&gt;.") {
+		t.Fatalf("the setup page shows no terms, or not as text:\n%s", drawn.Body)
 	}
 	p := codeShape.FindStringSubmatch(shown)[1]
 	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}})
@@ -444,9 +504,9 @@ func TestSetup_TheTermsAreAcceptedFirst(t *testing.T) {
 		t.Fatal("setting up without the terms made a key, or said nothing")
 	}
 	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}, "accept": {"yes"}})
-	home.accounts.Policy = &account.Policy{Version: "2026-11", URL: "https://cyfr.example/terms"}
+	home.accounts.Policy = &account.Policy{Version: "2026-11", URL: terms}
 	b.post("/saved", nil)
-	if page := b.page(); !strings.Contains(page, "terms changed") || !strings.Contains(page, `name="accept"`) {
+	if page := b.page(); !strings.Contains(page, "terms changed") || !strings.Contains(page, `name="accept"`) || !strings.Contains(page, termsShown) {
 		t.Fatalf("newer terms are not asked:\n%s", page)
 	}
 	ticketOf(t, b.post("/saved", url.Values{"accept": {"yes"}}), home)

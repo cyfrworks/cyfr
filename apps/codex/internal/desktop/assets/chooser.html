@@ -1,8 +1,8 @@
 <main>
 <section id="choose">
 <h1>Connect to a CYFR</h1>
-<form id="connect"><label>Its address or link<input id="address" autocomplete="url" placeholder="https://cyfr.example.com or cyfr://link/…" autofocus required></label>
-<button>Connect</button></form>
+<form id="connect"><fieldset id="connecting" class="bare"><label>Its address or link<input id="address" autocomplete="url" placeholder="https://cyfr.example.com or cyfr://link/…" autofocus required></label>
+<button>Connect</button></fieldset></form>
 <button id="reopen" hidden>Try again</button>
 <button id="here" class="quiet">Or set up CYFR on this computer</button>
 </section>
@@ -13,7 +13,7 @@
 <p id="run" hidden>Run these in a terminal, then press Check again:</p>
 <pre class="code" id="commands" hidden></pre>
 <p id="install" hidden>Install Docker from <a id="page">Docker's page</a>, start it, then press Check again.</p>
-<button id="check" class="quiet" hidden>Check again</button>
+<button id="recheck" class="quiet" hidden>Check again</button>
 <button id="start" hidden>Set up and start</button>
 <p class="lines" id="progress" hidden></p>
 <button id="retry" hidden>Try again</button>
@@ -56,8 +56,10 @@
 <section id="join" hidden>
 <h1>Let this computer into the CYFR at <span class="code" id="joining"></span></h1>
 <p>On a device already in that CYFR, open <b>Devices</b>, then scan this code or paste the request below. A device that can only type takes the code.</p>
+<p>New to that CYFR? Send the request to whoever invited you.</p>
 <div id="qr"></div>
 <p class="code" id="request"></p>
+<button id="copy" class="quiet">Copy</button>
 <dl><dt>Code</dt><dd class="code" id="code"></dd><dt>Check</dt><dd class="code" id="check"></dd></dl>
 <p>Allow it there only if that device shows the same check.</p>
 <p id="waiting" role="status">Waiting to be let in. This app asks again about every 13 seconds, so once a device there allows this computer, the CYFR opens here within about that.</p>

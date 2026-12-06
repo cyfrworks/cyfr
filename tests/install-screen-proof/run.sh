@@ -1113,7 +1113,8 @@ clean_install() {
   # the shell says before it reads the terms.
   shell_page terms
   check "the setup page offers the account service's terms, $ACCOUNT_SERVICE/v1/legal/version" \
-    grep -qF "I accept the terms at $ACCOUNT_SERVICE/v1/legal/version" "$GUEST_DIR/shell-terms.html"
+    sh -c 'grep -qF "I accept the terms</label>" "$2" && grep -qF "<p>The terms are at <span class=\"code\">$1</span></p>" "$2"' \
+    sh "$ACCOUNT_SERVICE/v1/legal/version" "$GUEST_DIR/shell-terms.html"
   printf 'alice\t%s\t%s\t \n' "$SECRET" "$SECRET" | guest_keys || fail "QMP did not type"
   sleep 15
   guest_ssh 'stat -c %a ~/.cyfr/device/holder.json && cat ~/.cyfr/device/holder.json' >"$GUEST_DIR/holder.txt" 2>&1

@@ -9,7 +9,8 @@ import "html/template"
 // targets for a seven-inch screen and its on-screen keyboard.
 const style = `body{background:#0b1418;color:#e8f1f2;font:1.25rem system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:90vh}
 main{max-width:34rem;padding:1.5rem}h1{font-size:1.6rem;color:#7fd6d0}
-input{font-size:1.5rem;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0 .75rem}
+input{font-size:1.5rem;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0 .75rem}.box input{width:auto;margin:0 .5rem 0 0}
+.terms{font-size:1rem;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#162229;padding:.6rem}
 button{font-size:1.3rem;padding:.7rem 1.4rem;margin:.3rem .3rem .3rem 0;border-radius:.4rem;border:0;background:#2a9d8f;color:#fff}
 button.quiet{background:#33444a}.notice{background:#3b2a12;padding:.6rem;border-radius:.4rem}
 .warn{color:#ffb4a2}.code{font:1.1rem monospace;word-break:break-all;background:#162229;padding:.6rem}
@@ -90,10 +91,11 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/resume">{{template "proof"}}<label>Recovery code<input name="code" type="password" autocomplete="off" autofocus required></label><button>Finish</button></form>
 {{else if eq .Page "locked"}}
 <h1>CYFR is locked</h1>
-<form method="post" action="/unlock">{{template "proof"}}
+<form id="unlock" method="post" action="/unlock">{{template "proof"}}
 {{template "typed" .}}
 <button>Unlock</button></form>
-{{range .Warn}}<p class="warn">{{.}}</p>{{end}}
+<p>Lost the {{if .Digits}}PIN{{else}}passphrase{{end}}? Nobody can bring it back. Remove this device's key from your account at {{.Service}}/account/devices, or with your recovery code at {{.Service}}/account/recover.</p>
+{{range .Warn}}<p class="warn">{{.}}</p>{{end}}<script>{{.Unlocking}}</script>
 {{else if eq .Page "name"}}
 <h1>Your name</h1>
 <form method="post" action="/name">{{template "proof"}}<label>A name for life<input name="name" value="{{.Name}}" autocomplete="off" required></label><button>Take it</button></form>
@@ -141,4 +143,5 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off"></label>{{end}}
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
 {{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required></label>{{end}}
-{{define "terms"}}{{if .Terms}}<label><input type="checkbox" name="accept" value="yes"> I accept the terms at {{.Terms}}</label>{{end}}{{end}}`))
+{{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
+{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><p class="terms">{{.TermsText}}</p></details>{{else}}<p>The terms are at <span class="code">{{.Terms}}</span></p>{{end}}{{end}}{{end}}`))

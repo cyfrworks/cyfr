@@ -144,7 +144,7 @@ lib.run("setup", {
       async () => {
         const missing = await answered(w)
         await ask("give-docker")
-        await press(w, "check")
+        await press(w, "recheck")
         after = await waitFor(async () => {
           const s = await shown(w)
           return s.docker && !s.docker.startsWith("Checking") && s.docker !== missing.docker ? s : null

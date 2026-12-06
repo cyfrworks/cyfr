@@ -44,6 +44,10 @@ type Service struct {
 	Writes int
 }
 
+// Terms is the text of the terms the service serves at /v1/legal/terms,
+// whatever policy names them.
+const Terms = "# Terms of Service\n\nBe <b>kind</b>."
+
 // Reserved is the one name the registry keeps from every account, as
 // cyfr.run keeps its own: its lookup is not found and its claim refused
 // RESERVED.
@@ -170,6 +174,8 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 			policy = map[string]any{"version": s.Policy.Version, "url": s.Policy.URL}
 		}
 		reply(w, http.StatusOK, map[string]any{"directory": s.origin, "registry": s.origin, "policy": policy})
+	case r.Method == http.MethodGet && path == "/v1/legal/terms":
+		reply(w, http.StatusOK, map[string]any{"name": "terms", "title": "Terms of Service", "content_markdown": Terms})
 	case r.Method == http.MethodPost && path == "/directory/v1/register":
 		s.write(w, body, "")
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/append"):
