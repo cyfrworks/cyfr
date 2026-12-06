@@ -111,9 +111,10 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	}
 }
 
-// A command line refused on main before the directory was read is refused
+// A command line a command refuses, or a machine it cannot run on, is refused
 // before CYFR's folder is looked for: a wrong word, an option of another
-// kind, two flags that exclude each other, a missing subcommand.
+// kind, two flags that exclude each other, a missing subcommand, a machine
+// whose screen cannot show CYFR.
 func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	dirs := openedDirs(t)
 	absent := filepath.Join(t.TempDir(), "absent")
@@ -129,6 +130,7 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 		{[]string{"access", "browser", "proxy", "--domain", "cyfr.example.com", "--proxy-hops", "1", "--proxy-cidrs", "10.0.0.0/8"}, "are set none of the others can be"},
 		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show or rotate; "sideways" is none of them`},
 		{[]string{"restore"}, "accepts 1 arg(s), received 0"},
+		{[]string{"screen", "on"}, "`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
 	} {
 		err := runCommandLine(t, c.args...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
