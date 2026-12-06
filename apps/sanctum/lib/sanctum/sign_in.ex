@@ -894,13 +894,14 @@ defmodule Sanctum.SignIn do
          home,
          now
        ) do
-    waiting =
+    signed_by_waiting? =
       instance
       |> Sanctum.CyfrCache.match(waiting_key(answer.identifier, :_))
-      |> Enum.map(fn {_key, waiting} -> waiting.key end)
-      |> Enum.filter(&(&1.credential_id == answer.credential_id))
+      |> Enum.any?(fn {_key, %{key: key}} ->
+        match?({:ok, _key}, verify(answer, request, %{state | keys: [key]}, home, now))
+      end)
 
-    if Enum.any?(waiting, &match?({:ok, _key}, verify(answer, request, %{state | keys: [&1]}, home, now))),
+    if signed_by_waiting?,
       do: refused(:passkey_waiting, :passkey_waiting),
       else: refused(:unknown_key)
   end

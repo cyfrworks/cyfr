@@ -319,7 +319,9 @@ defmodule PrismWeb.LoginLiveTest do
     refute_vocabulary(html)
   end
 
-  defp squeezed(html), do: String.replace(html, ~r/\s+/, " ")
+  # An element's text, its runs of space one space each.
+  defp squeezed(html),
+    do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.replace(~r/\s+/, " ")
 
   # The account's directory, read for an account this CYFR has not read
   # yet, holds the read here until the test releases it, past the
