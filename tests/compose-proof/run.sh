@@ -76,9 +76,11 @@
 #          without it and is that person's desktop with it. Before the
 #          switches: COMPOSE_PROFILES=domain,tailnet in the command line's
 #          environment starts neither proxy with no browser address and
-#          builds off, and the same key in .env, an incoherent .env and one
-#          with no kind are each refused by `cyfr up` with the sentence the
-#          vectors hold, nothing started. The predicates are
+#          builds off; the same key in .env and an incoherent .env are each
+#          refused by `cyfr up` with the sentence the vectors hold, nothing
+#          started; and a .env with no kind, a first run left before its
+#          reach answer, is finished by `cyfr up` with no terminal as none
+#          and starts. The predicates are
 #          predicates.sh's, held to canned objects by predicates-test.sh.
 #
 #   interrupt
@@ -1890,16 +1892,13 @@ modes_case() {
   sentence_text="$(expected "boot sentence 'none with a host'" boot_sentence 'none with a host')" || exit 1
   grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the boot's own"
   env_set CYFR_HOST localhost
-  cp "$WORK/.env" "$WORK/.env.with-kind"
-  env_set CYFR_BROWSER
-  refused_before_start "a .env with no kind" access_missing
-  sentence_text="$(expected "boot sentence 'a release with the kind unset'" boot_sentence 'a release with the kind unset')" || exit 1
-  grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the boot's own"
-  cp "$WORK/.env.with-kind" "$WORK/.env"
 
-  step "modes: up again, then every ordered pair of none, tailnet and domain, running"
-  cli_ok up-again up
+  step "modes: a .env with no kind is a first run left before its reach answer: cyfr up with no terminal records none and starts"
+  env_set CYFR_BROWSER
+  cli_ok up-no-kind up
   expect_head none localhost
+
+  step "modes: every ordered pair of none, tailnet and domain, running"
   # none -> domain -> tailnet -> none -> tailnet -> domain -> none
   for m in domain tailnet none tailnet domain none; do
     step "modes: switch to $m"
