@@ -122,8 +122,13 @@ release_build() {
 # Release `$1` of the root mix.exs, assembled into $BUILD_PATH/rel/$1 as
 # the image's builder stage assembles one: MIX_ENV=prod, the prod deps and
 # their prebuilt binaries, the compile, the digested assets, the release.
+# What an earlier build left at $BUILD_PATH/rel/$1 goes first: Mix keeps
+# each application under lib/ by its version and `--overwrite` removes
+# none, so a build folder restored from a cache made at another version
+# would leave that version's libraries in the release beside this one's.
 release_assemble() {
   local name="$1"
+  rm -rf "$BUILD_PATH/rel/$name" || fail "the earlier $name release at $BUILD_PATH/rel/$name could not be removed"
   (
     cd "$ROOT" || exit 1
     export MIX_ENV=prod MIX_BUILD_PATH="$BUILD_PATH"
