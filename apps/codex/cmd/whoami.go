@@ -36,6 +36,9 @@ preserves the local identity and adds a warning.`,
   cyfr whoami --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
+		if err := noCYFRHere(client.BaseURL); err != nil {
+			return err
+		}
 
 		session, sessionErr := client.CallTool(cmd.Context(), ops.Session, ops.SessionWhoamiArgs{})
 		if sessionErr != nil {
