@@ -573,9 +573,9 @@ function Tinctures({ state }: { state: State }) {
     <Section
       widget="tinctures"
       state={state}
-      count={state.tinctures.length > 0 ? String(state.tinctures.length) : undefined}
+      count={state.tinctures?.length ? String(state.tinctures.length) : undefined}
     >
-      {state.tinctures.length === 0 ? (
+      {state.tinctures === null ? null : state.tinctures.length === 0 ? (
         <p className="empty">No tinctures are installed yet. Ask Aqua to make you one.</p>
       ) : (
         <div className="launcher">

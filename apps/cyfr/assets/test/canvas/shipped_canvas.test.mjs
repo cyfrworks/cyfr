@@ -91,9 +91,9 @@ import {
   text,
   today,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.9.5/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.9.6/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.5/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.6/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -590,6 +590,18 @@ describe("a stream's first open", () => {
 })
 
 describe("the installed tinctures", () => {
+  test("are not known until the shell tells them, and only a told empty list says none are installed", () => {
+    const frame = started()
+    assert.equal(frame.state().tinctures, null)
+    frame.calls.installed([])
+    assert.deepEqual(frame.state().tinctures, [])
+    frame.stop()
+    assert.match(
+      page(),
+      /\{state\.tinctures === null \? null : state\.tinctures\.length === 0 \? \(\s*<p className="empty">No tinctures are installed yet\./
+    )
+  })
+
   test("are the shell's list, each with a ref, a name, its emoji or none, and whether it is open", async () => {
     const page = started()
     page.calls.installed([
@@ -1959,10 +1971,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.9.5, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.9.6, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.9.5")
+    assert.equal(declared.version, "0.9.6")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

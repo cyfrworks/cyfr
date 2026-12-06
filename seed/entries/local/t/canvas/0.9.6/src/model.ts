@@ -129,7 +129,9 @@ export type Posture = "desk" | "hand";
 export type Item = Record<string, unknown>;
 
 export interface State {
-  tinctures: InstalledTincture[];
+  // The shell's list once it has told it; null until then, so an empty
+  // list is one the shell told, never one not yet heard.
+  tinctures: InstalledTincture[] | null;
   // One entry per run, the latest change first.
   runs: Item[];
   // By schedule id.
@@ -207,7 +209,7 @@ export const RETRY_MS = [2_000, 5_000, 15_000, 60_000];
 const UNANSWERED = "unavailable";
 
 export const EMPTY: State = {
-  tinctures: [],
+  tinctures: null,
   runs: [],
   schedules: new Map(),
   scheduleRuns: [],
