@@ -2901,7 +2901,8 @@ update_refused_case() {
   status=0
   cli_run refused update --continue-as "$NEW_VERSION" --yes || status=$?
   [ "$status" -ne 0 ] || fail "cyfr update to another schema exited 0: $(tail -n 20 "$WORK/refused.log")"
-  for said in "This CYFR's database was built from schema" "there is no upgrade path between them, so nothing was stopped or changed"; do
+  for said in "This CYFR's database was built from schema" \
+    "there is no upgrade path between them, so nothing was stopped, and nothing else was changed (cyfr itself is now release $NEW_VERSION)."; do
     grep -qF -- "$said" "$WORK/refused.log" || fail "the refusal does not say \"$said\": $(tail -n 20 "$WORK/refused.log")"
   done
   ok "exit $status: $(grep -m1 -F "was built from schema" "$WORK/refused.log")"
