@@ -741,7 +741,8 @@ defmodule PrismWeb.SchedulesLiveTest do
       render_click(view, "refresh")
 
       edit!(view, before.id)
-      assert {"prof_unlisted", "prof_unlisted"} in profile_options(view)
+      stored = {"prof_unlisted", "This schedule's grant, no longer active (prof_unlisted)"}
+      assert stored in profile_options(view)
       kept = Map.take(:sys.get_state(view.pid).socket.assigns.form.params, ~w(name function args))
 
       render_change(view, "change", %{

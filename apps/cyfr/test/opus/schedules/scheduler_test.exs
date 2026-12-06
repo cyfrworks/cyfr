@@ -980,6 +980,31 @@ defmodule Opus.Schedules.SchedulerTest do
       assert {:ok, %{last_error: ^said, last_execution_id: nil}} =
                CronSchedule.get_for_daemon(instance(), schedule.id)
     end
+
+    test "whose grant its person revoked says so, naming the reagent, as a direct run does",
+         %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      failures = watch_failures()
+      :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), @profile_id)
+      schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
+      scheduler!()
+
+      wait_until(fn ->
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
+      end)
+
+      assert [%{state: "failed", execution_id: nil}] = occurrences(ctx, schedule)
+
+      assert {:ok, %{last_error: said}} = CronSchedule.get_for_daemon(instance(), schedule.id)
+
+      assert said ==
+               "Last run did not start: Consent required: the grant for r:local.test was " <>
+                 "revoked — grant it again to run it"
+
+      assert_receive {^failures,
+                      %{reason: {:consent_required, %{cause: :revoked, ref: "r:local.test"}}}},
+                     10_000
+    end
   end
 
   # The scheduler's failure events, as `{ref, metadata}` messages to the case.
