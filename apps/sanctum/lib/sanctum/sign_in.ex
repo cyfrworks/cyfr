@@ -140,8 +140,9 @@ defmodule Sanctum.SignIn do
   Every refusal of steps 1, 2 and 4, and of a terminal's request that is
   not the one held, is `:answer_refused`, with no detail, but a sign-in
   signed by a passkey that waits to be added (below), which is
-  `:passkey_waiting`: the precise reason is logged by its shape. A request held on another member, or
-  after this one restarted, is unknown here.
+  `:passkey_waiting`: the precise reason is logged by its shape. A
+  request held on another member, or after this one restarted, is
+  unknown here.
 
   ## A passkey for an account a browser holds none of
 

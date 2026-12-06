@@ -28,9 +28,9 @@ defmodule PrismWeb.LoginLive do
   the account's, is held for a device of the account to add, and the page
   shows its short code with the way on: approve it in Your devices, in
   the CYFR app or on the box, then sign in with it. The page says the same
-  for any account, so it tells nobody who has one here. Signed with
-  before a device adds it, that passkey is refused with the reason and
-  both ways on, approval or the recovery code. A confirmation or a registry
+  for any account, so it tells nobody who has one here. A sign-in with
+  that passkey before a device adds it is refused saying so, with both
+  ways on: approval, or the recovery code. A confirmation or a registry
   signature, answered in the tab the system layer opened, sends the
   browser back where its request named; one that named nowhere says it is
   done and closes its tab (`account:close`), since the page that asked
