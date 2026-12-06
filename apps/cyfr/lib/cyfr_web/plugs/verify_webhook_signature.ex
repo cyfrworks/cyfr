@@ -114,8 +114,10 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignature do
 
     case reason do
       :missing_raw_body -> deny_400(conn)
-      :missing_signature -> deny_401(conn, reason, webhook.signature_header)
-      :malformed_signature -> deny_401(conn, reason, webhook.signature_header)
+      # What is signed, the body or <time>.<body>, follows the timestamp
+      # header.
+      :missing_signature -> deny_401(conn, reason, signed_by(webhook))
+      :malformed_signature -> deny_401(conn, reason, signed_by(webhook))
       :missing_timestamp -> deny_401(conn, reason, webhook.timestamp_header)
       :malformed_timestamp -> deny_401(conn, reason, webhook.timestamp_header)
       :timestamp_skew -> deny_401(conn, reason, webhook.timestamp_header)
@@ -131,6 +133,8 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignature do
       :unavailable -> deny_503(conn)
     end
   end
+
+  defp signed_by(webhook), do: {webhook.signature_header, webhook.timestamp_header}
 
   # `webhook_id` is nil where no active webhook holds the slug. The reason
   # is one atom of a closed set: the lookup's two outcomes and the
