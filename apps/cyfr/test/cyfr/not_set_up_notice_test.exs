@@ -5,7 +5,7 @@ defmodule Cyfr.NotSetUpNoticeTest do
   @moduledoc """
   The boot's notice for a CYFR with no person yet, after the marker
   `cyfr up` looks for: how its first person sets it up, the setup link
-  every CYFR serves, and what `cyfr init` writes when no setup token is
+  every CYFR serves, and what `cyfr up` writes when no setup token is
   set; and, after no such marker, how a spent one is replaced. It never
   carries the token.
   """
@@ -56,7 +56,7 @@ defmodule Cyfr.NotSetUpNoticeTest do
     assert notice ==
              "[Cyfr] Setup link spent: no one is set up on this CYFR yet, and its setup link is " <>
                "spent (a restore spends it), so no one can set it up with it: take CYFR_SETUP_TOKEN " <>
-               "out of .env, run `cyfr init`, which writes a new one, then `cyfr down` and `cyfr up`."
+               "out of .env, then run `cyfr down` and `cyfr up`, which writes a new one."
 
     refute notice =~ @token
   end

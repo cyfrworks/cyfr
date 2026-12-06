@@ -954,7 +954,7 @@ defmodule Cyfr.Application do
   end
 
   # A CYFR with no person yet is set up by its first person, its
-  # administrator: through its setup link (`cyfr init` prints it, a hosting
+  # administrator: through its setup link (`cyfr up` prints it, a hosting
   # machine's create answers it), or Open CYFR in the CYFR app that set it
   # up. Said at boot, under `mix phx.server` and in releases alike,
   # after `not_set_up_marker/0`, which `cyfr up` reads from the log; never
@@ -993,12 +993,12 @@ defmodule Cyfr.Application do
       {:ok, :none} ->
         not_set_up_marker() <>
           " no one is set up on this CYFR yet, and CYFR_SETUP_TOKEN is unset, so no one can " <>
-          "set it up: `cyfr init` writes one into .env."
+          "set it up: run `cyfr down`, then `cyfr up`, which writes one into .env."
 
       {:ok, :spent} ->
         "[Cyfr] Setup link spent: no one is set up on this CYFR yet, and its setup link is " <>
           "spent (a restore spends it), so no one can set it up with it: take CYFR_SETUP_TOKEN " <>
-          "out of .env, run `cyfr init`, which writes a new one, then `cyfr down` and `cyfr up`."
+          "out of .env, then run `cyfr down` and `cyfr up`, which writes a new one."
 
       _open_or_unanswered ->
         not_set_up_marker() <>

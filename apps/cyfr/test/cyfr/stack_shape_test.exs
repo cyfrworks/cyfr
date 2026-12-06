@@ -75,7 +75,7 @@ defmodule Cyfr.StackShapeTest do
                      entrypoint healthcheck mem_limit cpus)
 
   # The devices of a person's VM, at the paths .env names where the
-  # machine has them, /dev/null where it has none (`cyfr init` and
+  # machine has them, /dev/null where it has none (`cyfr up` and
   # `cyfr update` write them): Locus is given these two and no other device,
   # and the guard the tun device alone.
   @kvm "${CYFR_LOCUS_KVM:-/dev/null}:/dev/kvm"

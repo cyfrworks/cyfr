@@ -222,7 +222,7 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
       assert File.read!(".env") == complete()
     end
 
-    test "provisions every missing name into a new .env, mode 0600, as cyfr init mints keys" do
+    test "provisions every missing name into a new .env, mode 0600, as cyfr up mints keys" do
       settings!()
 
       assert [
@@ -244,7 +244,7 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
                ""
              ] = String.split(File.read!(".env"), "\n")
 
-      # The tunnel key as `cyfr init` mints it: the public half is the
+      # The tunnel key as `cyfr up` mints it: the public half is the
       # private half's, and the address is its private name on Prism's port.
       [private, "psk:" <> psk] = String.split(link_key, ",")
       private = Base.decode16!(private, case: :lower)
@@ -267,8 +267,8 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
       # the run's alone, the server's as the builds role's.
       "server CYFR_LOCUS_BUILDS_KEY=" <> builds = Enum.at(rest, length(server_lines()))
 
-      # The setup token as `cyfr init` mints it, which the boot accepts, in
-      # the link printed once, as `cyfr init` prints it.
+      # The setup token as `cyfr up` mints it, which the boot accepts, in
+      # the link printed once, as `cyfr up` prints it.
       assert link_token == setup_token
       assert Prima.Device.setup_token?(setup_token)
 

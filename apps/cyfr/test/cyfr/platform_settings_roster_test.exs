@@ -207,7 +207,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
   # The names a deployment's .env carries that nothing in the tree reads:
   # every `${…}` name docker-compose.yml interpolates, every name
-  # `cyfr init` mints for the tunnel key as its owner declares them
+  # `cyfr up` mints for the tunnel key as its owner declares them
   # (`minted_link_names/0`), and every name the `cyfr` command reads as
   # its own, as their owner declares them (`cyfr_names/0`), less those a
   # release's reader spells.
@@ -231,9 +231,9 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     carried |> Enum.uniq() |> Enum.reject(&MapSet.member?(read, &1)) |> Enum.sort()
   end
 
-  # The .env names of the tunnel key `cyfr init` mints, as their owner
+  # The .env names of the tunnel key `cyfr up` mints, as their owner
   # declares them (apps/codex/internal/link/name.go's `KeyVar` and
-  # `PublicVar`, which `cyfr init` writes).
+  # `PublicVar`, which `cyfr up` writes).
   defp minted_link_names do
     ~r/^\s*(?:KeyVar|PublicVar)\s*=\s*"([A-Z][A-Z0-9_]*)"/m
     |> Regex.scan(File.read!(Path.join(@root, "apps/codex/internal/link/name.go")),
@@ -685,7 +685,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   end
 
   describe "the inventory" do
-    test "the compose-only class is the names docker-compose.yml interpolates, cyfr init " <>
+    test "the compose-only class is the names docker-compose.yml interpolates, cyfr up " <>
            "mints for the tunnel key or the cyfr command reads as its own that no release reads" do
       assert Roster.compose_only() |> Enum.sort() == derived_compose_only()
       assert "CYFR_CPU_LIMIT" in Roster.compose_only()

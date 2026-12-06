@@ -891,7 +891,7 @@ defmodule Cyfr.RuntimeConfigTest do
                  RuntimeConfig.crypto_keyring(env(%{"CYFR_CRYPTO_KEYRING" => unset}), true)
 
         assert message =~ "CYFR_CRYPTO_KEYRING is not set"
-        assert message =~ "`cyfr init` writes one into each new .env"
+        assert message =~ "`cyfr up` writes one into each new .env"
 
         assert {:ok, nil} =
                  RuntimeConfig.crypto_keyring(env(%{"CYFR_CRYPTO_KEYRING" => unset}), false)

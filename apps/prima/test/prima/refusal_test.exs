@@ -19,9 +19,9 @@ defmodule Prima.RefusalTest do
   # tests/fixtures/access.json, on both sides.
   @access_rows [
     {:access_missing, :setup_required,
-     "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr init` for a new CYFR, or `cyfr access browser none|tailnet|domain|proxy` for this one."},
+     "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr access browser none|tailnet|domain|proxy` to set it."},
     {{:access_missing, %{}}, :setup_required,
-     "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr init` for a new CYFR, or `cyfr access browser none|tailnet|domain|proxy` for this one."},
+     "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr access browser none|tailnet|domain|proxy` to set it."},
     {{:access_assertion_from_file, %{}}, :forbidden,
      "CYFR_LOCAL_INGRESS_ASSERTED is the compose file's assertion and cannot come from .env. Remove it from .env."},
     {{:access_unknown_browser, %{value: "lan"}}, :invalid_argument,
