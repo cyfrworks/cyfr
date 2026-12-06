@@ -22,7 +22,6 @@
 // returns only to the content session that hopped.
 
 import {spawn} from "node:child_process"
-import path from "node:path"
 
 import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, session, shell} from "electron"
 

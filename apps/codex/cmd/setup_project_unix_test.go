@@ -253,12 +253,12 @@ func TestSetupsWorkRefusesBeforeItWrites(t *testing.T) {
 		{"a name Docker cannot use", "needs a letter a to z or a digit", func(_ *testing.T, p workProject) string {
 			return filepath.Join(filepath.Dir(p.project), "---")
 		}},
-		{"the account's own folder", "set CYFR_FOLDER to a folder inside it", func(t *testing.T, p workProject) string {
+		{"the account's own folder", "set CYFR_FOLDER to a folder inside it, or remove it to use the folder ", func(t *testing.T, p workProject) string {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			return home
 		}},
-		{"a link to the account's own folder", "set CYFR_FOLDER to a folder inside it", func(t *testing.T, p workProject) string {
+		{"a link to the account's own folder", "set CYFR_FOLDER to a folder inside it, or remove it to use the folder ", func(t *testing.T, p workProject) string {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			link := filepath.Join(t.TempDir(), "mine")
@@ -400,7 +400,7 @@ func TestSetupsWorkWritesOnlyInTheFolderItEntered(t *testing.T) {
 				t.Fatalf("setup wrote %v in the account's own folder (%v); it answered %v", written, walkErr, err)
 			}
 			if c.refused {
-				if err == nil || !strings.Contains(err.Error(), "set CYFR_FOLDER to a folder inside it") || p.starts() != 0 || p.count("pull ") != 0 {
+				if err == nil || !strings.Contains(err.Error(), "set CYFR_FOLDER to a folder inside it, or remove it to use the folder ") || p.starts() != 0 || p.count("pull ") != 0 {
 					t.Fatalf("it answered %v after %v", err, p.log())
 				}
 				if _, statErr := os.Stat(filepath.Join(p.project, ".env")); !errors.Is(statErr, os.ErrNotExist) {
@@ -1253,7 +1253,7 @@ func TestTheAppsSetUpAndStartSetsUpCYFRsFolder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	refused := setUpFromTheApp(t, home)
-	if !strings.Contains(refused.Error, "set CYFR_FOLDER to a folder inside it") || refused.Done {
+	if !strings.Contains(refused.Error, "set CYFR_FOLDER to a folder inside it, or remove it to use the folder ") || refused.Done {
 		t.Fatalf("the account's own folder was set up: %+v", refused)
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 || p.starts() != 0 {

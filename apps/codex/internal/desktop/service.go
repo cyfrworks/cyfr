@@ -1290,8 +1290,8 @@ type waysShown struct {
 }
 
 // dropShown moves Ways in's preview number on and drops the change kept,
-// under s.mu: a preview beginning, a setup begun and a lock each do, so that a preview still running keeps nothing when it
-// ends.
+// under s.mu: a preview beginning, a setup begun and a lock each do, so
+// that a preview still running keeps nothing when it ends.
 func (s *Service) dropShown() {
 	s.waysShown++
 	s.waysKept = nil
