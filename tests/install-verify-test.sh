@@ -501,7 +501,7 @@ install_case() {
     mkdir "$fixture/home" "$fixture/tmp"
     printf '%s\n' "${holds:-no}" >"$fixture/holds"
     run_case "$1" "$2" "HOME='$fixture/home'
-         TMPDIR='$fixture/tmp'
+         export TMPDIR='$fixture/tmp'
          PATH='$sudo_bin:/usr/local/bin:/usr/bin:/bin'
          unset CYFR_INSTALL_DIR
          $3
