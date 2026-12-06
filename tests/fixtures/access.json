@@ -5536,6 +5536,48 @@
       ]
     },
     {
+      "code": "access_invalid_asked",
+      "class": "invalid_argument",
+      "variants": [
+        {
+          "fixed": {
+            "kind": "domain"
+          },
+          "slots": [
+            "input",
+            "rule"
+          ],
+          "template": "`{input}` is not a valid domain: {rule}.",
+          "example": {
+            "payload": {
+              "input": "x-input",
+              "kind": "domain",
+              "rule": "x-rule"
+            },
+            "sentence": "`x-input` is not a valid domain: x-rule."
+          }
+        },
+        {
+          "fixed": {
+            "kind": "proxy_hops"
+          },
+          "slots": [
+            "input",
+            "rule"
+          ],
+          "template": "`{input}` is not a valid number of proxies: {rule}.",
+          "example": {
+            "payload": {
+              "input": "x-input",
+              "kind": "proxy_hops",
+              "rule": "x-rule"
+            },
+            "sentence": "`x-input` is not a valid number of proxies: x-rule."
+          }
+        }
+      ]
+    },
+    {
       "code": "access_option_outside_browser",
       "class": "invalid_argument",
       "variants": [

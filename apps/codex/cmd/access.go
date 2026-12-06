@@ -386,7 +386,8 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 		Hostname: o.hostname,
 		NewNode:  o.newNode,
 		OnAuthURL: func(url string) {
-			fmt.Fprintf(out, "To join this machine to your tailnet, open this link and approve the machine:\n  %s\n", hyperlink(out, url))
+			// The join waits JoinDeadline for the approval: the link says so.
+			fmt.Fprintf(out, "To join this machine to your tailnet, open this link and approve the machine within %d minutes:\n  %s\n", int(access.JoinDeadline.Minutes()), hyperlink(out, url))
 			if choice.onAuthURL != nil {
 				choice.onAuthURL(url)
 			}

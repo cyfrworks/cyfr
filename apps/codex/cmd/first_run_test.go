@@ -216,7 +216,7 @@ func TestTheFirstRunsDefaultJoinsTheTailnet(t *testing.T) {
 	if len(s.engine.joins) != 1 || len(s.engine.switches) != 1 || s.engine.switches[0].Target.Browser != access.BrowserTailnet {
 		t.Fatalf("the first run joined %v and switched %v, want one join and a switch to tailnet", s.engine.joins, s.engine.switches)
 	}
-	if !strings.Contains(out, "To join this machine to your tailnet, open this link and approve the machine:\n  https://login.tailscale.com/a/approve-test\n") {
+	if !strings.Contains(out, "To join this machine to your tailnet, open this link and approve the machine within 10 minutes:\n  https://login.tailscale.com/a/approve-test\n") {
 		t.Errorf("the first run printed no approval link:\n%s", out)
 	}
 	if got := accessOf(t); got != access.BrowserTailnet {
@@ -249,7 +249,7 @@ func TestAJoinNotMadeLeavesTheFirstRunStartedOnThisComputer(t *testing.T) {
 				return access.Receipt{Op: "join", State: "completed", Outcome: "failed", Code: code, Payload: payload}, nil
 			}
 			out, err := firstUp(t, true, "1\n")
-			want := access.Refuse(code, payload).Message() + "\nCYFR starts reached from this computer only. Run `cyfr access browser tailnet` to join this computer to your tailnet."
+			want := access.Refuse(code, payload).Message() + "\nCYFR is reached from this computer only. Run `cyfr access browser tailnet` to join this computer to your tailnet."
 			if err == nil || err.Error() != want {
 				t.Fatalf("cyfr up answered %v, want %q\n%s", err, want, out)
 			}
@@ -874,17 +874,26 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 
 // A domain or a proxy count the change refuses is asked again at the
 // question, with the change's own reason, as a choice that is none of the
-// four is; it is never printed back inside a command to run. At the end
-// of the input it answers this computer only, naming no command.
+// four is; the reason alone, since the question is asked again on the
+// next line and there is no command to run again, and it is never printed
+// back inside a command to run. At the end of the input it answers this
+// computer only, naming no command.
 func TestAValueTheChangeRefusesIsAskedAgain(t *testing.T) {
-	domainReason := engineFailure(func() error {
-		_, err := access.Derive(access.Target{Browser: access.BrowserDomain, Domain: "not a domain!"}, access.Current{Port: 4000}, nil)
-		return err
-	}()).Error()
-	hopsReason := engineFailure(func() error {
-		_, err := access.Derive(access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com", Hops: "abc"}, access.Current{Port: 4000}, nil)
-		return err
-	}()).Error()
+	reason := func(target access.Target) string {
+		t.Helper()
+		_, err := access.Derive(target, access.Current{Port: 4000}, nil)
+		var refused *access.Refusal
+		if !errors.As(err, &refused) {
+			t.Fatalf("the change took %+v (%v)", target, err)
+		}
+		asked := access.Refuse("access_invalid_asked", refused.Payload).Message()
+		if command := engineFailure(err).Error(); !strings.HasPrefix(command, asked) || !strings.HasSuffix(asked, ".") || strings.Contains(asked, "run the command again") {
+			t.Fatalf("the question's reason %q is not the command's refusal %q without its ending", asked, command)
+		}
+		return asked
+	}
+	domainReason := reason(access.Target{Browser: access.BrowserDomain, Domain: "not a domain!"})
+	hopsReason := reason(access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com", Hops: "abc"})
 	for _, c := range []struct {
 		name, answers, reason, reached string
 	}{
@@ -901,8 +910,8 @@ func TestAValueTheChangeRefusesIsAskedAgain(t *testing.T) {
 			if err != nil {
 				t.Fatalf("cyfr up: %v\n%s", err, out)
 			}
-			if c.reason != "" && !strings.Contains(out, c.reason+"\n") {
-				t.Errorf("the refused value was not asked again with the reason %q:\n%s", c.reason, out)
+			if c.reason != "" && !strings.Contains(out, c.reason+"\n") || strings.Contains(out, "run the command again") {
+				t.Errorf("the refused value was not asked again with the reason %q alone:\n%s", c.reason, out)
 			}
 			if got := accessOf(t); got != c.reached || strings.Contains(out, "--domain not a domain!") || strings.Contains(out, "--proxy-hops abc") {
 				t.Errorf("CYFR is reached as %s, want %s, or the refused value was named in a command:\n%s", got, c.reached, out)

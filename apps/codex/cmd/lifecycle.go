@@ -677,6 +677,12 @@ func reachAndStart(ctx context.Context, out io.Writer) error {
 	port := existingSelection(".env").port
 	way, err := askReach(ctx, bufio.NewReader(askInput), out, func(r reach) error {
 		_, err := access.Derive(r.target(), access.Current{Port: port}, nil)
+		// The question is asked again on the next line: an input refused
+		// is said by its reason alone, with no command to run again.
+		var refused *access.Refusal
+		if errors.As(err, &refused) && refused.Code == "access_invalid" {
+			return refusalError{access.Refuse("access_invalid_asked", refused.Payload)}
+		}
 		return engineFailure(err)
 	})
 	if err != nil {
@@ -701,7 +707,7 @@ func reachAndStart(ctx context.Context, out io.Writer) error {
 			return reachErr
 		}
 		if reachErr != nil {
-			reachErr = fmt.Errorf("%w\nCYFR starts reached from this computer only. Run %s %s", reachErr, way.command(), way.purpose())
+			reachErr = fmt.Errorf("%w\nCYFR is reached from this computer only. Run %s %s", reachErr, way.command(), way.purpose())
 		}
 	}
 	if err := recordLocal(); err != nil {
