@@ -176,7 +176,7 @@ func cyfrRepository(enterprise bool) string {
 // enterpriseMachine reads whether the .env at path makes this a hosting
 // machine (release.Enterprise); a .env that is not there is an ordinary
 // machine's, and a value the setting does not take refuses. A .env that
-// does not read refuses ending on closing (nothingChanged).
+// does not read refuses ending on closing (unchanged).
 func enterpriseMachine(path, closing string) (bool, error) {
 	if !fileExists(path) {
 		return false, nil
@@ -217,9 +217,9 @@ func stackLacks(services *yaml.Node) []string {
 var errUpdateInterrupted = errors.New("cyfr update was interrupted before anything stopped")
 
 // interrupted is the refusal of an update a signal ended before anything
-// stopped, closing on what it changed (nothingChanged).
+// stopped, closing on what it changed (unchanged).
 func (u *updater) interrupted() error {
-	return fmt.Errorf("%w; %s, and the running stack was not touched", errUpdateInterrupted, u.nothingChanged())
+	return fmt.Errorf("%w; %s and the running stack was not touched", errUpdateInterrupted, u.unchanged(itChangedNothing))
 }
 
 // runUpdate is `cyfr update` in the working directory: the program step
@@ -257,7 +257,7 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 			// A refusal of the program step leaves no device setting the
 			// stack refuses to start with (emptyStrayDevices), as the home
 			// step's own refusals do; an interrupt changes nothing.
-			if _, emptyErr := emptyStrayDevices(out, o, machineDevices(), nothingChangedClause(false, false, "")); emptyErr != nil {
+			if _, emptyErr := emptyStrayDevices(out, o, machineDevices(), nothingWasChanged.nothing); emptyErr != nil {
 				return errors.Join(err, emptyErr)
 			}
 		}
@@ -299,7 +299,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	have := machineDevices()
 	v := version.Version
 	u := &updater{ctx: ctx, command: "update", version: v, out: out, errOut: errOut, devices: have, replaced: o.continueAs != ""}
-	emptied, err := emptyStrayDevices(out, o, have, u.nothingChanged())
+	emptied, err := emptyStrayDevices(out, o, have, u.unchanged(nothingWasChanged))
 	if err != nil {
 		return err
 	}
@@ -310,18 +310,18 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if err := u.fetchManifest(); err != nil {
 		return err
 	}
-	enterprise, err := enterpriseMachine(".env", u.nothingChanged())
+	enterprise, err := enterpriseMachine(".env", u.unchanged(nothingWasChanged))
 	if err != nil {
 		return err
 	}
 	u.hosting = enterprise
-	plan, err := planCompose("docker-compose.yml", u.manifest, u.version, enterprise, u.nothingChanged())
+	plan, err := planCompose("docker-compose.yml", u.manifest, u.version, enterprise, u.unchanged(nothingWasChanged))
 	if err != nil {
 		return err
 	}
 	u.compose = plan
 	if _, err := exec.LookPath("docker"); err != nil {
-		return fmt.Errorf("cyfr update needs docker on PATH to update the stack; %s", u.nothingChanged())
+		return fmt.Errorf("cyfr update needs docker on PATH to update the stack; %s", u.unchanged(nothingWasChanged))
 	}
 	if o.offer {
 		return u.showChange()
@@ -358,7 +358,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	// The change confirmed is the one shown: a compose file another
 	// command rewrote before the lock is planned afresh by a new update.
 	if now, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(now, plan.original) {
-		return fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.nothingChanged())
+		return fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
 	}
 	head, err := e.Head()
 	if err != nil {
@@ -591,7 +591,7 @@ func (u *updater) run() error {
 		// Refused for the folders programs keep, nothing was changed: the
 		// stack it stopped starts again, as a backup's does.
 		if refused := (keptRefused{}); errors.As(err, &refused) {
-			return u.restartOld(fmt.Errorf("The snapshot failed: %v; %s, and %s", u.redactor().Text(err.Error()), where, u.nothingChanged()))
+			return u.restartOld(fmt.Errorf("The snapshot failed: %v; %s, and %s", u.redactor().Text(err.Error()), where, u.unchanged(nothingWasChanged)))
 		}
 		if unreleased := u.leaveStopped(); unreleased != "" {
 			return fmt.Errorf("The snapshot failed: %v.\n%s; %s; %s. Fix the cause and run 'cyfr update' again", u.redactor().Text(err.Error()), unreleased, u.composeAsRead(), where)
@@ -646,15 +646,15 @@ func (u *updater) fetchManifest() error {
 	case u.ctx.Err() != nil:
 		return u.interrupted()
 	case errors.Is(err, release.ErrUnverified):
-		return fmt.Errorf("The manifest of release %s did not verify (%v); %s", u.version, err, u.nothingChanged())
+		return fmt.Errorf("The manifest of release %s did not verify (%v); %s", u.version, err, u.unchanged(nothingWasChanged))
 	case err != nil:
-		return fmt.Errorf("cyfr update needs network access to release %s's manifest: %v; %s", u.version, err, u.nothingChanged())
+		return fmt.Errorf("cyfr update needs network access to release %s's manifest: %v; %s", u.version, err, u.unchanged(nothingWasChanged))
 	case m == nil || m.Version != u.version:
-		return fmt.Errorf("The manifest of release %s did not verify (it names another version); %s", u.version, u.nothingChanged())
+		return fmt.Errorf("The manifest of release %s did not verify (it names another version); %s", u.version, u.unchanged(nothingWasChanged))
 	}
 	for _, repo := range managedRepositories {
 		if digest, _ := m.Digest(repo); !manifestDigest.MatchString(digest) {
-			return fmt.Errorf("The manifest of release %s did not verify (no sha256 digest for %s); %s", u.version, repo, u.nothingChanged())
+			return fmt.Errorf("The manifest of release %s did not verify (no sha256 digest for %s); %s", u.version, repo, u.unchanged(nothingWasChanged))
 		}
 	}
 	u.manifest = m
@@ -684,7 +684,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 	}
 	from := plan.homeRelease()
 	if err := u.refuseNewer(from, "is on"); err != nil {
-		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.nothingChanged()))
+		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
 	}
 	// .env is refused as every start refuses it before its first docker
 	// call, the schema read's included.
@@ -697,7 +697,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 		return "", "", "", err
 	}
 	if err := u.refuseNewer(u.leaving, "runs"); err != nil {
-		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.nothingChanged()))
+		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
 	}
 	if edits, err = u.composeEdits(); err != nil {
 		return "", "", "", err
@@ -832,14 +832,14 @@ func (u *updater) offer(yes bool, confirmed string) (bool, error) {
 		// compose file: that is asked at a terminal or refused.
 		fmt.Fprint(u.out, edits)
 		if !askTerminal() {
-			return true, fmt.Errorf("docker-compose.yml is not the file release %s shipped, and there is no terminal to ask on whether to replace it, a question --yes does not answer; %s. Run 'cyfr update' at a terminal", u.leaving, u.nothingChanged())
+			return true, fmt.Errorf("%s: docker-compose.yml is not the file release %s shipped, and there is no terminal to ask on whether to replace it; --yes does not answer this question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), u.leaving)
 		}
 		question = fmt.Sprintf("Replace docker-compose.yml with release %s's and update %s?%s (yes/no)", u.version, what, stops)
 	} else if yes {
 		return false, nil
 	}
 	if !askTerminal() {
-		return true, fmt.Errorf("There is no terminal to confirm the update on, so %s. Run it again with --yes to make it, or at a terminal", u.nothingChanged())
+		return true, fmt.Errorf("%s: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", upperFirst(u.unchanged(nothingChanged)))
 	}
 	// The question ends with an interrupt as the steps before the stop do,
 	// and exits as an interrupted question does.
@@ -849,9 +849,9 @@ func (u *updater) offer(yes bool, confirmed string) (bool, error) {
 	}
 	if a = strings.ToLower(a); a != "yes" && a != "y" {
 		if u.compose.onRelease() {
-			fmt.Fprintf(u.out, "%s. Run cyfr update again when you want each person's programs in a computer of their own.\n", upperFirst(u.nothingChanged()))
+			fmt.Fprintf(u.out, "%s. Run cyfr update again when you want each person's programs in a computer of their own.\n", upperFirst(u.unchanged(nothingChanged)))
 		} else {
-			fmt.Fprintf(u.out, "%s. Run cyfr update again when you want this release.\n", upperFirst(u.nothingChanged()))
+			fmt.Fprintf(u.out, "%s. Run cyfr update again when you want this release.\n", upperFirst(u.unchanged(nothingChanged)))
 		}
 		return true, nil
 	}
@@ -876,11 +876,11 @@ func (u *updater) composeEdits() (string, error) {
 	}
 	left, err := fetchScaffold(u.leaving)
 	if err != nil {
-		return "", fmt.Errorf("cyfr update could not fetch the scaffold files of release %s, whose docker-compose.yml tells your changes to it apart (%v); %s", u.leaving, err, u.nothingChanged())
+		return "", fmt.Errorf("cyfr update could not fetch the scaffold files of release %s, whose docker-compose.yml tells your changes to it apart (%v); %s", u.leaving, err, u.unchanged(nothingWasStopped))
 	}
 	shipped, ok := left.File("docker-compose.yml")
 	if !ok {
-		return "", fmt.Errorf("Release %s's scaffold carries no docker-compose.yml to tell your changes to it apart; %s", u.leaving, u.nothingChanged())
+		return "", fmt.Errorf("Release %s's scaffold carries no docker-compose.yml to tell your changes to it apart; %s", u.leaving, u.unchanged(nothingWasStopped))
 	}
 	u.left = left
 	differ := composeDifference(shipped, u.compose.original)
@@ -1775,36 +1775,36 @@ func (u *updater) readConfig() error {
 	defer cancel()
 	args, err := u.composeArgs(ctx, "config", "--format", "json")
 	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.nothingChanged())
+		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
 	raw, err := u.configOutput(ctx, args...)
 	if err != nil {
-		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.nothingChanged())
+		return fmt.Errorf("docker compose could not read the stack's configuration (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
 	var config composeConfig
 	if err := json.Unmarshal([]byte(raw), &config); err != nil {
-		return fmt.Errorf("docker compose's configuration did not read as JSON; %s", u.nothingChanged())
+		return fmt.Errorf("docker compose's configuration did not read as JSON; %s", u.unchanged(nothingWasChanged))
 	}
 	cyfr, ok := config.Services["cyfr"]
 	if !ok {
-		return fmt.Errorf("the stack's configuration has no cyfr service; %s", u.nothingChanged())
+		return fmt.Errorf("the stack's configuration has no cyfr service; %s", u.unchanged(nothingWasChanged))
 	}
 	if len(cyfr.VolumesFrom) > 0 {
-		return fmt.Errorf("the cyfr service mounts the volumes of %s (volumes_from), which cyfr %s cannot place, so it cannot snapshot the storage root; %s", strings.Join(cyfr.VolumesFrom, ", "), u.command, u.nothingChanged())
+		return fmt.Errorf("the cyfr service mounts the volumes of %s (volumes_from), which cyfr %s cannot place, so it cannot snapshot the storage root; %s", strings.Join(cyfr.VolumesFrom, ", "), u.command, u.unchanged(nothingWasChanged))
 	}
 	mounts, err := cyfr.mounts()
 	if err != nil {
-		return fmt.Errorf("%v; %s", err, u.nothingChanged())
+		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
 	}
 	env := func(name string) string { return serviceSetting(cyfr.Environment, name) }
 	if snapshot := env(restoreBarrier); snapshot != "" {
-		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in .env), so CYFR may hold the snapshot's data undeclared; run 'cyfr restore %s' again before cyfr %s; %s", snapshot, restoreBarrier, snapshot, u.command, u.nothingChanged())
+		return fmt.Errorf("A cyfr restore of %s has not finished (%s is set in .env), so CYFR may hold the snapshot's data undeclared; run 'cyfr restore %s' again before cyfr %s; %s", snapshot, restoreBarrier, snapshot, u.command, u.unchanged(nothingWasChanged))
 	}
 	containerToHost := func(p string) (string, bool) { return mountedHost(mounts, p) }
 	c := &stackConfig{image: cyfr.Image, mounts: config.resolve(mounts)}
 	kept, problem := keptIn(config)
 	if problem != "" {
-		return fmt.Errorf("%s, so cyfr %s cannot snapshot them; %s", strings.ToUpper(problem[:1])+problem[1:], u.command, u.nothingChanged())
+		return fmt.Errorf("%s, so cyfr %s cannot snapshot them; %s", strings.ToUpper(problem[:1])+problem[1:], u.command, u.unchanged(nothingWasChanged))
 	}
 	c.kept = kept
 	// nestedMounts answers every mount whose target lies strictly under the
@@ -1815,7 +1815,7 @@ func (u *updater) readConfig() error {
 		for _, n := range mountsUnder(mounts, root) {
 			v, target := n.mount, path.Clean(n.mount.Target)
 			if v.Type != "bind" || v.Source == "" {
-				return nil, fmt.Errorf("The storage root %s has a %s mount at %s, which cyfr %s cannot snapshot; %s", root, v.Type, target, u.command, u.nothingChanged())
+				return nil, fmt.Errorf("The storage root %s has a %s mount at %s, which cyfr %s cannot snapshot; %s", root, v.Type, target, u.command, u.unchanged(nothingWasChanged))
 			}
 			nested = append(nested, storageMount{rel: n.rel, host: resolvedOr(v.Source)})
 		}
@@ -1825,7 +1825,7 @@ func (u *updater) readConfig() error {
 	settingPath := func(name, fallback string) (string, error) {
 		value, ok := settingPathIn(cyfr.Environment, name, fallback)
 		if !ok {
-			return "", fmt.Errorf("%s is set but blank; %s", name, u.nothingChanged())
+			return "", fmt.Errorf("%s is set but blank; %s", name, u.unchanged(nothingWasChanged))
 		}
 		return value, nil
 	}
@@ -1834,7 +1834,7 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return err
 	}
-	if c.enterprise, err = enterpriseMachine(".env", u.nothingChanged()); err != nil {
+	if c.enterprise, err = enterpriseMachine(".env", u.unchanged(nothingWasChanged)); err != nil {
 		return err
 	}
 	if !c.enterprise {
@@ -1843,7 +1843,7 @@ func (u *updater) readConfig() error {
 			return err
 		}
 		if _, ok := containerToHost(dbPath); !ok {
-			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dbPath, u.command, u.nothingChanged())
+			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dbPath, u.command, u.unchanged(nothingWasChanged))
 		}
 		c.dbPath = dbPath
 	}
@@ -1852,7 +1852,7 @@ func (u *updater) readConfig() error {
 		c.storage = "local"
 		host, ok := containerToHost(dataPath)
 		if !ok {
-			return fmt.Errorf("The storage root %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dataPath, u.command, u.nothingChanged())
+			return fmt.Errorf("The storage root %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", dataPath, u.command, u.unchanged(nothingWasChanged))
 		}
 		c.dataPath = dataPath
 		nested, err := nestedMounts(dataPath)
@@ -1866,16 +1866,16 @@ func (u *updater) readConfig() error {
 	case "s3":
 		c.storage, c.hostState = "s3", path.Join(dataPath, hostPart)
 		if _, ok := containerToHost(c.hostState); !ok {
-			return fmt.Errorf("The host's state %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.hostState, u.command, u.nothingChanged())
+			return fmt.Errorf("The host's state %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.hostState, u.command, u.unchanged(nothingWasChanged))
 		}
 		if c.enterprise {
 			c.cyfrs = path.Join(dataPath, cyfrsPart)
 			if _, ok := containerToHost(c.cyfrs); !ok {
-				return fmt.Errorf("The CYFRs' folder %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.cyfrs, u.command, u.nothingChanged())
+				return fmt.Errorf("The CYFRs' folder %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; %s", c.cyfrs, u.command, u.unchanged(nothingWasChanged))
 			}
 		}
 	default:
-		return fmt.Errorf("CYFR_STORAGE=%s is neither local nor s3; %s", storage, u.nothingChanged())
+		return fmt.Errorf("CYFR_STORAGE=%s is neither local nor s3; %s", storage, u.unchanged(nothingWasChanged))
 	}
 
 	// The keyring file is a dotenv file written by the engine's editor, so
@@ -1887,7 +1887,7 @@ func (u *updater) readConfig() error {
 	if !c.enterprise {
 		ring := cyfr.Environment[keyringVar]
 		if ring == nil || strings.TrimSpace(*ring) == "" {
-			return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; %s. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, u.nothingChanged(), keyringVar, u.command)
+			return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; %s. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, u.unchanged(nothingWasChanged), keyringVar, u.command)
 		}
 		keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
 		if err != nil {
@@ -1899,15 +1899,15 @@ func (u *updater) readConfig() error {
 	// an update starts refuses its boot without it, so the update refuses
 	// before anything stops. A backup starts no other release.
 	if u.command == "update" && !c.enterprise && env(instanceIDVar) == "" {
-		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; %s. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, u.nothingChanged(), instanceIDVar)
+		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; %s. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, u.unchanged(nothingWasChanged), instanceIDVar)
 	}
 	if f, err := os.Open(".env"); err != nil {
-		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; %s", u.command, err, u.nothingChanged())
+		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; %s", u.command, err, u.unchanged(nothingWasChanged))
 	} else {
 		f.Close()
 	}
 	if c.image == "" {
-		return fmt.Errorf("the cyfr service names no image, through which cyfr %s reads its storage; %s", u.command, u.nothingChanged())
+		return fmt.Errorf("the cyfr service names no image, through which cyfr %s reads its storage; %s", u.command, u.unchanged(nothingWasChanged))
 	}
 	if project, err := os.Getwd(); err == nil {
 		c.state = stateIn(c.mounts, resolvedOr(filepath.Join(project, ".cyfr")))
@@ -2049,11 +2049,11 @@ func (u *updater) fetchScaffold() error {
 		return fmt.Errorf("Failed to fetch the scaffold files (%v); the running stack was not touched, and %s", err, u.composeAsRead())
 	}
 	if err := r.Check(); err != nil {
-		return fmt.Errorf("%v; %s", err, u.nothingChanged())
+		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
 	}
 	for _, name := range r.Managed() {
 		if info, err := os.Lstat(name); err == nil && !info.Mode().IsRegular() {
-			return fmt.Errorf("%s, a scaffold file cyfr update replaces, is not a regular file, so the snapshot cannot hold it; %s", name, u.nothingChanged())
+			return fmt.Errorf("%s, a scaffold file cyfr update replaces, is not a regular file, so the snapshot cannot hold it; %s", name, u.unchanged(nothingWasChanged))
 		}
 	}
 	compose, ok := r.File("docker-compose.yml")
@@ -2605,13 +2605,13 @@ func (u *updater) readSchema() error {
 			redaction = u.engine.Redactor()
 		}
 		err = redaction.Err(err)
-		return fmt.Errorf("cyfr update could not read which schema this CYFR's database was built from (%v), and release %s runs only on a database built from its own schema; %s. Fix the cause and run 'cyfr update' again", err, u.version, u.nothingChanged())
+		return fmt.Errorf("cyfr update could not read which schema this CYFR's database was built from (%v), and release %s runs only on a database built from its own schema; %s. Fix the cause and run 'cyfr update' again", err, u.version, u.unchanged(nothingWasStopped))
 	}
 	if schema != u.manifest.SchemaFingerprint {
-		return fmt.Errorf("This CYFR's database was built from schema %s, and release %s runs only on a database built from schema %s: there is no upgrade path between them, so %s.\nTo start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall' here, then delete this directory by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", shortFingerprint(schema), u.version, shortFingerprint(u.manifest.SchemaFingerprint), u.nothingChanged(), u.version, u.version, installScript, u.version)
+		return fmt.Errorf("This CYFR's database was built from schema %s, and release %s runs only on a database built from schema %s: there is no upgrade path between them, so %s.\nTo start over on release %s, keeping nothing of this CYFR: run 'cyfr uninstall' here, then delete this directory by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release %s with: %s | CYFR_VERSION=%s sh", shortFingerprint(schema), u.version, shortFingerprint(u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), u.version, u.version, installScript, u.version)
 	}
 	if u.leaving, err = markedLine(output, "CYFR_RELEASE="); err != nil {
-		return fmt.Errorf("cyfr update could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr update' again", err, u.nothingChanged())
+		return fmt.Errorf("cyfr update could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr update' again", err, u.unchanged(nothingWasStopped))
 	}
 	return nil
 }
@@ -2751,7 +2751,7 @@ func (u *updater) readRoster() error {
 	}
 	output, err := u.composeOutput(ctx, "exec", "-T", "cyfr", "bin/cyfr", "rpc", rosterExpr)
 	if err != nil {
-		return fmt.Errorf("cyfr update could not read the roster of live slots through the running cyfr (%v); %s", err, u.nothingChanged())
+		return fmt.Errorf("cyfr update could not read the roster of live slots through the running cyfr (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
 	var answer struct {
 		Owners  *[]string     `json:"owners"`
@@ -2766,12 +2766,12 @@ func (u *updater) readRoster() error {
 		err = errors.New("no owners or no slots")
 	}
 	if err != nil {
-		return fmt.Errorf("The roster of live slots did not read (%v); cyfr update reads no answer as an empty roster, and %s", err, u.nothingChanged())
+		return fmt.Errorf("The roster of live slots did not read (%v); cyfr update reads no answer as an empty roster, and %s", err, u.unchanged(nothingWasChanged))
 	}
 	// The release the running cyfr reports holds the refusal whatever the
 	// compose file's tags say (latest, or a set that differs).
 	if err := u.refuseNewer(answer.Release, "runs"); err != nil {
-		return fmt.Errorf("%w. %s", err, upperFirst(u.nothingChanged()))
+		return fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
 	}
 	var foreign []rosterSlot
 	for _, slot := range *answer.Slots {
@@ -2780,7 +2780,7 @@ func (u *updater) readRoster() error {
 		}
 	}
 	if len(foreign) > 0 {
-		return fmt.Errorf("A server outside this stack holds a live slot on this database: %s. cyfr update cannot stop it; stop it first, then run 'cyfr update' again. %s", slotNames(foreign), upperFirst(u.nothingChanged()))
+		return fmt.Errorf("A server outside this stack holds a live slot on this database: %s. cyfr update cannot stop it; stop it first, then run 'cyfr update' again. %s", slotNames(foreign), upperFirst(u.unchanged(nothingWasChanged)))
 	}
 	return nil
 }
@@ -2793,12 +2793,12 @@ func (u *updater) readRoster() error {
 func (u *updater) listRunning(ctx context.Context) error {
 	apart, wide, err := u.ownServices(ctx)
 	if err != nil {
-		return fmt.Errorf("%v; %s", err, u.nothingChanged())
+		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
 	}
 	u.own, u.beside = wide, nil
 	ps, err := u.composeOutput(ctx, "ps", "--services", "--status", "running")
 	if err != nil {
-		return fmt.Errorf("docker compose could not list the running services (%v); %s", err, u.nothingChanged())
+		return fmt.Errorf("docker compose could not list the running services (%v); %s", err, u.unchanged(nothingWasChanged))
 	}
 	u.running = nil
 	for _, line := range strings.Split(ps, "\n") {
@@ -3378,26 +3378,39 @@ func (u *updater) devicesTurn() (on, off bool) {
 	return passes(u.devices) && !passes(values), passes(values) && !passes(u.devices)
 }
 
-// nothingChanged is the clause every refusal of an update, or of a backup,
-// that ends before anything is stopped closes on, and its decline: nothing
-// was changed, or, where the update emptied device settings first
-// (emptyStrayDevices) or its program step replaced this cyfr (replaced),
-// nothing else, the program named. A free function that refuses for the
-// update is handed it by its caller (closing).
-func (u *updater) nothingChanged() string {
-	return nothingChangedClause(u.replaced, u.emptied, u.version)
+// unchangedWords is how one refusal of an update, or its decline, says
+// what it left as it was: nothing, its own words on an update that has
+// changed nothing yet, and else, the same where something has been changed
+// already (unchangedClause).
+type unchangedWords struct{ nothing, nothingElse string }
+
+var (
+	nothingWasChanged = unchangedWords{"nothing was changed", "nothing else was changed"}
+	nothingWasStopped = unchangedWords{"nothing was stopped or changed", "nothing was stopped, and nothing else was changed"}
+	nothingChanged    = unchangedWords{"nothing changed", "nothing else changed"}
+	itChangedNothing  = unchangedWords{"it changed nothing", "it changed nothing else"}
+)
+
+// unchanged is what a refusal of this update, or of a backup or a restore
+// that shares its steps, says it left as it was, in the refusal's own words
+// (unchangedClause). A free function that refuses for the update is handed
+// it by its caller.
+func (u *updater) unchanged(w unchangedWords) string {
+	return unchangedClause(w, u.replaced, u.emptied, u.version)
 }
 
-// nothingChangedClause is nothingChanged's one wording, for a refusal made
-// before the updater exists.
-func nothingChangedClause(replaced, emptied bool, version string) string {
+// unchangedClause is the one wording of what an update that ends unmade
+// changed: nothing, or, where it emptied device settings first
+// (emptyStrayDevices), nothing else, or, where its program step replaced
+// this cyfr (--continue-as), nothing else and the program named.
+func unchangedClause(w unchangedWords, replaced, emptied bool, version string) string {
 	switch {
 	case replaced:
-		return "nothing else was changed: cyfr itself is now release " + version
+		return w.nothingElse + " (cyfr itself is now release " + version + ")"
 	case emptied:
-		return "nothing else was changed"
+		return w.nothingElse
 	}
-	return "nothing was changed"
+	return w.nothing
 }
 
 // upperFirst is s opening a sentence.

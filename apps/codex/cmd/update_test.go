@@ -1277,9 +1277,9 @@ func TestUpdatePinsTheCyfrLinesToTheMachinesImage(t *testing.T) {
 // machine and that every CYFR it serves stops, not one CYFR.
 func TestADeclinedUpdateSaysWhatItChangedAndWhatStops(t *testing.T) {
 	cases := []struct{ name, env, continueAs, question, closing string }{
-		{"an ordinary machine", "", "", "Update this CYFR? (yes/no) [no]: ", "Nothing was changed"},
-		{"after the program step", "", testVersion, "Update this CYFR? (yes/no) [no]: ", "Nothing else was changed: cyfr itself is now release " + testVersion},
-		{"a hosting machine", "CYFR_ENTERPRISE=on\n", "", "Update this machine? Every CYFR it serves stops until the update ends. (yes/no) [no]: ", "Nothing was changed"},
+		{"an ordinary machine", "", "", "Update this CYFR? (yes/no) [no]: ", "Nothing changed"},
+		{"after the program step", "", testVersion, "Update this CYFR? (yes/no) [no]: ", "Nothing else changed (cyfr itself is now release " + testVersion + ")"},
+		{"a hosting machine", "CYFR_ENTERPRISE=on\n", "", "Update this machine? Every CYFR it serves stops until the update ends. (yes/no) [no]: ", "Nothing changed"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1297,13 +1297,14 @@ func TestADeclinedUpdateSaysWhatItChangedAndWhatStops(t *testing.T) {
 }
 
 // An update the program step handed over to (--continue-as) has replaced
-// cyfr already, so every refusal that can follow the handover says so
-// rather than that nothing changed: one case per kind of path, a refusal
-// in the offer (another schema, a newer release), in a free function its
-// caller hands the clause to (a compose file that predates the stack), and
-// in a step before the stop (a configuration that does not read).
+// cyfr already, so every refusal that can follow the handover says so in
+// its own words, keeping what it says of stopping: one case per kind of
+// path, a refusal in the offer (another schema, a newer release), in a free
+// function its caller hands the clause to (a compose file that predates the
+// stack), and in a step before the stop (a configuration that does not
+// read).
 func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
-	const closing = "nothing else was changed: cyfr itself is now release " + testVersion
+	const replaced = " (cyfr itself is now release " + testVersion + ")"
 	newer := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
 	for name, c := range map[string]struct {
 		compose string
@@ -1312,11 +1313,11 @@ func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
 		says    string
 	}{
 		"another schema": {string(shippedCompose(t)), map[string]string{"schema.out": "booting\nCYFR_SCHEMA=" + schemaOther + "\n"}, false,
-			"there is no upgrade path between them, so " + closing + ".\n"},
+			"there is no upgrade path between them, so nothing was stopped, and nothing else was changed" + replaced + ".\n"},
 		"a newer release":  {newer, nil, false, "never moves a CYFR to an older release"},
-		"no bundled stack": {"services:\n  web:\n    image: nginx\n", nil, false, "so this project predates the stack; " + closing + ".\n"},
+		"no bundled stack": {"services:\n  web:\n    image: nginx\n", nil, false, "so this project predates the stack; nothing else was changed" + replaced + ".\n"},
 		"a step before the stop": {string(shippedCompose(t)), map[string]string{"config.out": "not json"}, true,
-			"docker compose's configuration did not read as JSON; " + closing},
+			"docker compose's configuration did not read as JSON; nothing else was changed" + replaced},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, []byte(c.compose), nil)
@@ -1325,8 +1326,9 @@ func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
 			}
 			var out bytes.Buffer
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{continueAs: testVersion, yes: c.yes})
-			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(strings.ToLower(err.Error()), closing) || strings.Contains(strings.ToLower(err.Error()), "nothing was") {
-				t.Fatalf("the refused update answered %v, want it to say %q and %q, never that nothing was changed:\n%s", err, c.says, closing, out.String())
+			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(strings.ToLower(err.Error()), "nothing else was changed"+replaced) ||
+				strings.Contains(strings.ToLower(err.Error()), "nothing was changed") || strings.Contains(err.Error(), "stopped or changed") {
+				t.Fatalf("the refused update answered %v, want it to say %q, nothing else was changed and cyfr's release, never that nothing was changed:\n%s", err, c.says, out.String())
 			}
 			s.nothingStopped()
 		})
@@ -1985,7 +1987,7 @@ const editedOffer = "docker-compose.yml is not the file release 0.8.0 shipped: t
 
 // editedRefusal is the update's refusal of an edited docker-compose.yml
 // with no terminal to ask on, --yes or not.
-const editedRefusal = "docker-compose.yml is not the file release 0.8.0 shipped, and there is no terminal to ask on whether to replace it, a question --yes does not answer; nothing was changed. Run 'cyfr update' at a terminal"
+const editedRefusal = "Nothing changed: docker-compose.yml is not the file release 0.8.0 shipped, and there is no terminal to ask on whether to replace it; --yes does not answer this question. Run 'cyfr update' at a terminal"
 
 // A docker-compose.yml that is not the file the release being left
 // shipped, its image lines aside, is said before anything stops: the lines
@@ -2024,7 +2026,7 @@ func TestUpdateAsksBeforeReplacingAnEditedComposeFile(t *testing.T) {
 			askWith(t, c.terminal, strings.NewReader(c.answer))
 			out, err := s.run(context.Background())
 			switch {
-			case c.terminal && (err != nil || !strings.HasSuffix(out, question+"Nothing was changed. Run cyfr update again when you want this release.\n")):
+			case c.terminal && (err != nil || !strings.HasSuffix(out, question+"Nothing changed. Run cyfr update again when you want this release.\n")):
 				t.Fatalf("a declined update answered %v:\n%s", err, out)
 			case !c.terminal && (err == nil || err.Error() != editedRefusal):
 				t.Fatalf("the update answered %v, want %q:\n%s", err, editedRefusal, out)
@@ -3024,7 +3026,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 	}{
 		"no":          {true, "no\n", ""},
 		"no answer":   {true, "", ""},
-		"no terminal": {false, "yes\n", "There is no terminal to confirm the update on, so nothing was changed. Run it again with --yes to make it, or at a terminal"},
+		"no terminal": {false, "yes\n", "Nothing changed: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, []byte(compose), nil)
@@ -3032,7 +3034,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 			var out bytes.Buffer
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
 			switch {
-			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update this CYFR? (yes/no) [no]: Nothing was changed. Run cyfr update again when you want this release.\n")):
+			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update this CYFR? (yes/no) [no]: Nothing changed. Run cyfr update again when you want this release.\n")):
 				t.Fatalf("a declined update answered %v:\n%s", err, out.String())
 			case c.says != "" && (err == nil || err.Error() != c.says):
 				t.Fatalf("the update answered %v, want %q:\n%s", err, c.says, out.String())
@@ -3370,11 +3372,11 @@ func TestUpdateQuestionEndsOnAnInterrupt(t *testing.T) {
 // stopped, snapshotted or written.
 func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 	unreadable := func(reason string) string {
-		return "cyfr update could not read which schema this CYFR's database was built from (" + reason + "), and release 0.9.0 runs only on a database built from its own schema; nothing was changed. Fix the cause and run 'cyfr update' again"
+		return "cyfr update could not read which schema this CYFR's database was built from (" + reason + "), and release 0.9.0 runs only on a database built from its own schema; nothing was stopped or changed. Fix the cause and run 'cyfr update' again"
 	}
 	for name, c := range map[string]struct{ out, exit, want string }{
 		"another schema": {"booting\nCYFR_SCHEMA=" + schemaOther + "\n", "0",
-			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was changed.\n" +
+			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
 				"To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall' here, then delete this directory by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
 		"no answer":         {"booting\n", "0", unreadable("0 lines starting CYFR_SCHEMA=, want one")},
 		"two answers":       {"CYFR_SCHEMA=" + schemaRelease + "\nCYFR_SCHEMA=" + schemaRelease + "\n", "0", unreadable("2 lines starting CYFR_SCHEMA=, want one")},
@@ -3403,7 +3405,7 @@ func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("schema.exit", "1")
 	out, err := s.run(context.Background())
-	if err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not read which schema this CYFR's database was built from (") || !strings.HasSuffix(err.Error(), "), and release 0.9.0 runs only on a database built from its own schema; nothing was changed. Fix the cause and run 'cyfr update' again") {
+	if err == nil || !strings.HasPrefix(err.Error(), "cyfr update could not read which schema this CYFR's database was built from (") || !strings.HasSuffix(err.Error(), "), and release 0.9.0 runs only on a database built from its own schema; nothing was stopped or changed. Fix the cause and run 'cyfr update' again") {
 		t.Fatalf("a failed read answered %v\n%s", err, out)
 	}
 	if s.hasCall("pull ") {

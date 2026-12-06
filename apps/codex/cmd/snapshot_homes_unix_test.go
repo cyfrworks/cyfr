@@ -163,7 +163,7 @@ func TestABackupRefusesAKeptBindItCannotLookFor(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(parent, 0o755) })
 	out, err := s.backup()
 	if err == nil || !strings.Contains(err.Error(), "cyfr backup cannot tell whether the folder "+kept+", which holds the folders programs keep, is there (") ||
-		!strings.HasSuffix(err.Error(), "; nothing was changed") {
+		!strings.HasSuffix(err.Error(), "; nothing was stopped or changed") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	s.nothingStopped()

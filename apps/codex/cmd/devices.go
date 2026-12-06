@@ -169,7 +169,7 @@ func strayDevices(values, have map[string]string) []string {
 // CYFR app's offer or its confirmed change, which hold to what it showed.
 // have are this machine's devices as the update read them (machineDevices).
 // It answers whether it emptied any.
-// A failed write refuses ending on closing (nothingChanged).
+// A failed write refuses ending on closing (unchanged).
 func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string, closing string) (bool, error) {
 	if o.offer || o.confirmed != "" || !(o.yes || askTerminal()) || !access.HasComposeFile(".") {
 		return false, nil

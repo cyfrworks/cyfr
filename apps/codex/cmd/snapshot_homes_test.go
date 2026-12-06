@@ -198,7 +198,7 @@ func TestABackupWithoutTheRoomStopsNothing(t *testing.T) {
 	out, err := s.backup()
 	if err == nil || !strings.HasPrefix(err.Error(), "The snapshot needs about ") ||
 		!strings.Contains(err.Error(), "and the disk that holds backups/ has ") ||
-		!strings.Contains(err.Error(), "free; nothing was changed. Free at least ") ||
+		!strings.Contains(err.Error(), "free; nothing was stopped or changed. Free at least ") ||
 		!strings.Contains(err.Error(), "there and run 'cyfr backup' again") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -320,7 +320,7 @@ func (s *updateScenario) noPartialSnapshot() {
 func TestABackupRefusesANameTooLongBeforeTheStop(t *testing.T) {
 	s, folder := longScenario(t, false)
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")+"; nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")+"; nothing was stopped or changed") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	if strings.Contains(out+err.Error(), "past-the-limit") {
@@ -353,7 +353,7 @@ func TestABackupRefusesANameTooLongAfterTheStopAndStartsTheStackAgain(t *testing
 func TestAnUpdateRefusesANameTooLongBeforeTheStop(t *testing.T) {
 	s, _ := longScenario(t, false)
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; nothing was stopped or changed") {
 		t.Fatalf("cyfr update answered %v\n%s", err, out)
 	}
 	s.nothingStopped()

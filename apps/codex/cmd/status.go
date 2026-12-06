@@ -12,7 +12,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/output"
+	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -68,7 +70,7 @@ var statusCmd = &cobra.Command{
 
 // noCYFRHere refuses a call to this computer's own loopback from a hosting
 // machine's directory, the one whose .env sets CYFR_ENTERPRISE=on
-// (enterpriseMachine, as cyfr update and cyfr access read it): the machine
+// (release.Enterprise, as cyfr update and cyfr access read it): the machine
 // serves each CYFR at its own address, through the proxy, and none of its
 // own at the loopback, which answers every request not found.
 func noCYFRHere(address string) error {
@@ -80,7 +82,11 @@ func noCYFRHere(address string) error {
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return nil
 	}
-	if hosting, _ := enterpriseMachine(".env", ""); !hosting {
+	values, err := access.ReadEnvValues(".env")
+	if err != nil {
+		return nil
+	}
+	if hosting, _ := release.Enterprise(values); !hosting {
 		return nil
 	}
 	return errors.New("A hosting machine has no CYFR of its own: name one with --url https://<its address>.")
