@@ -614,6 +614,24 @@ defmodule Compendium.ScaffoldTest do
       assert %{status: "unchanged"} =
                Enum.find(entries, &(&1.name == "vanilla" and &1.kind == "t"))
     end
+
+    # The frame draws nothing beneath a tincture, so a page that paints no
+    # background shows its text over whatever the screen shows behind it.
+    test "each template's stylesheet paints its own background beneath light text",
+         %{ctx: ctx} do
+      for {name, opts, sheet} <- [
+            {"plain-look", [], ["style.css"]},
+            {"react-look", [template: "react"], ["src", "index.css"]},
+            {"vite-look", [template: "vite"], ["src", "style.css"]}
+          ] do
+        assert {:ok, _} = Scaffold.create(ctx, name, "t", "0.1.0", opts)
+        base = ["entries", "local", "t", name, "0.1.0"]
+        css = Arca.Test.UnitFixtures.unit_file!(ctx, base, Path.join(sheet))
+
+        assert css =~ "color-scheme: dark"
+        assert css =~ ~r/body \{[^}]*color: #f4f6fb;[^}]*background: #141a2b;/
+      end
+    end
   end
 
   describe "athanor-scoped scaffold" do

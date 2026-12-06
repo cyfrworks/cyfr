@@ -546,7 +546,9 @@ defmodule Compendium.Scaffold do
   defp tincture_style_css do
     """
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: system-ui, sans-serif; padding: 1rem; color: #1a1a2e; }
+    :root { color-scheme: dark; }
+    html, body { min-height: 100%; }
+    body { font-family: system-ui, sans-serif; padding: 1rem; color: #f4f6fb; background: #141a2b; }
     h1 { margin-bottom: 0.5rem; }
     #data { margin-top: 1rem; }
     """
