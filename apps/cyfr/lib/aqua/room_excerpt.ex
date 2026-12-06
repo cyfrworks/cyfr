@@ -10,12 +10,14 @@ defmodule Aqua.RoomExcerpt do
   thread — nothing runs there — so the excerpt is read here, under the
   person's own seat in it (`Sanctum.SharedThreads.tail/3`, which answers a
   thread they do not sit in as a missing one), and handed to the turn as
-  context (`Aqua.Runner.send_message/4`'s `:room`): it rides the prompt
-  of that one turn, whatever its brain (an API request's last block, or
-  after the text of the opening post a program is written,
-  `Aqua.Harness.Program`), and is never a row of the private thread,
-  never its history, never a note. Shared to private is the only direction;
-  nothing here writes.
+  context (`Aqua.Runner.send_message/4`'s `:room`), never a row of the
+  private thread, never its history, never a note. An API request carries
+  it as its last block, and the request's stored form leaves it out
+  (`Aqua.Loop.Request.without_excerpt/1`). A program is handed it after
+  the text of the turn's opening post (`Aqua.Harness.Program`), and the
+  program's native session keeps it, as it keeps every post and file it
+  is handed, for the later turns that resume that session. Shared to
+  private is the only direction; nothing here writes.
 
   Bounded: the newest lines that fit `max_bytes/0`, oldest first, headed
   by one line naming the thread, so the excerpt and the person's own
