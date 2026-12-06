@@ -316,6 +316,15 @@ reused "the release whose build wrote its digested copies and .gz"
 unbuilt
 pass "a build that writes digested copies and .gz into the ignored paths is recorded and reused"
 
+# What a build at another version left in the release folder, as a build
+# folder restored from a cache holds it.
+mkdir -p "$scratch/build/rel/cyfr/lib/cyfr-0.0.9/priv/static"
+[ "$(status_of drive build)" = 0 ] || { cat "$scratch/out" >&2; fail "a build over an earlier version's release was not recorded"; }
+[ ! -e "$scratch/build/rel/cyfr/lib/cyfr-0.0.9" ] || fail "the release still holds the library of the version built before it"
+[ -x "$scratch/build/rel/cyfr/bin/cyfr" ] || fail "the build over an earlier version's release left no release"
+unbuilt
+pass "a release is assembled into a folder holding nothing of the version built there before"
+
 # --- nothing of the hosting application in the release -----------------------
 
 # A release as `mix release cyfr` lays one out, in the parts the
