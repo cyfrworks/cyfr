@@ -70,6 +70,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
   describe "invitation links" do
     defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
+    defp words(html), do: html |> text() |> String.replace(~r/\s+/, " ")
 
     test "the administrator makes a link offering a name, shown once, lists every link by name and place, and revokes one",
          %{conn: conn} do
@@ -114,6 +115,17 @@ defmodule PrismWeb.SettingsLiveTest do
                Sanctum.shared_address(Arca.Test.SuiteBoot.instance()) <> "/invite#"
              )
 
+      # The link names whom it is for; it is bound to no installation.
+      assert view |> element(~s([data-test="invitation-for"])) |> render() |> words() ==
+               "Send this link to uj-wren. It is shown only now."
+
+      refute has_element?(view, ~s([data-test="invitation-app"]))
+
+      # Its expiry is the browser's to show, in the person's own zone.
+      [expires] = view |> element("#invite-cyfr table") |> render() |> times() |> Enum.take(1)
+      assert {:ok, _at, 0} = DateTime.from_iso8601(expires)
+      refute view |> element("#invite-cyfr table") |> render() =~ "UTC"
+
       code = link |> String.split("#") |> List.last()
       assert has_element?(view, ~s([data-test="invitation-copy"]))
 
@@ -150,6 +162,39 @@ defmodule PrismWeb.SettingsLiveTest do
                Sanctum.Invitations.lookup(Arca.Test.SuiteBoot.instance(), code)
 
       assert Arca.Repo.get!(Arca.Schemas.Invitation, threaded.id).revoked_at == nil
+    end
+
+    test "revoking the link just shown takes it off the page; revoking another leaves it",
+         %{conn: conn} do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      ctx = Sanctum.TestContext.session!(ops.user_id)
+      {:ok, %{invitation: other}} = Sanctum.Invitations.create(ctx, nil, "uj-other")
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      view |> form("#invitation-form", %{"name" => "uj-rook"}) |> render_submit()
+      assert has_element?(view, ~s([data-test="invitation-link"]))
+
+      [%{id: id}] =
+        Arca.Repo.all(
+          from(i in Arca.Schemas.Invitation,
+            where: i.name == "uj-rook" and i.issued_by == ^ops.user_id
+          )
+        )
+
+      view
+      |> element(~s([data-test="invitation-revoke"][phx-value-id="#{other.id}"]))
+      |> render_click()
+
+      assert has_element?(view, ~s([data-test="invitation-link"]))
+
+      view
+      |> element(~s([data-test="invitation-revoke"][phx-value-id="#{id}"]))
+      |> render_click()
+
+      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-rook\s*this CYFR\s*revoked/)
+      refute has_element?(view, ~s([data-test="invitation-new"]))
+      refute has_element?(view, ~s([data-test="invitation-copy"]))
     end
 
     test "a person who is not the administrator sees their own thread links with Revoke, and makes none here",
@@ -271,7 +316,8 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert has_element?(view, "#request-stats h3", "Your requests, last hour")
     assert has_element?(view, "#request-stats", "Nobody's athanor but yours is counted here.")
-    assert has_element?(view, ~s([data-test="auth-method"]), "your account, in this browser")
+    # Every session's, the CYFR app's among them: no browser is named.
+    assert view |> element(~s([data-test="auth-method"])) |> render() |> words() == "your account"
 
     {:ok, %Cyfr.Platform.Settings.Roster.Entry{doc: doc}} =
       Cyfr.Platform.Settings.Roster.fetch("max_athanors")
@@ -290,6 +336,24 @@ defmodule PrismWeb.SettingsLiveTest do
           view |> element("#host-decisions") |> render()
         ],
         do: PrismWeb.Vocabulary.refute_vocabulary(html)
+  end
+
+  test "the allowlist offers no Remove on an administrator's own allow, which the door never removes",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, ops.user_id)
+    {:ok, own} = Sanctum.Door.Store.allow(instance, "identifier", identifier, ops.user_id)
+    other = "per_" <> Prima.Digest.sha256_hex("other-#{System.unique_integer([:positive])}")
+    {:ok, theirs} = Sanctum.Door.Store.allow(instance, "identifier", other, ops.user_id)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+
+    assert {:error, :platform_admin} = Sanctum.Door.Store.remove(instance, own.id)
+    assert has_element?(view, "#allowlist tr", identifier)
+    refute has_element?(view, ~s([data-test="door-remove"][phx-value-id="#{own.id}"]))
+    assert has_element?(view, ~s([data-test="door-remove"][phx-value-id="#{theirs.id}"]))
   end
 
   test "the allowlist puts each entry's name and Remove before the long entry, which a phone " <>
@@ -829,6 +893,15 @@ defmodule PrismWeb.SettingsLiveTest do
     defp text(view, selector),
       do: view |> element(selector) |> render() |> String.replace(~r/\s+/, " ")
 
+    # When a key was added, as its row's time names the instant, in ms.
+    defp added_at(view, kid) do
+      [at | _signed_in] =
+        view |> element(~s([data-test="key"][data-kid="#{kid}"])) |> render() |> times()
+
+      {:ok, at, 0} = DateTime.from_iso8601(at)
+      DateTime.to_unix(at, :millisecond)
+    end
+
     test "lists every key of the account by its maker or name, with its sessions here, and links to the account pages for removal",
          %{conn: conn} do
       person = test_user()
@@ -855,12 +928,22 @@ defmodule PrismWeb.SettingsLiveTest do
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="keys"])) |> render())
 
       passkey_row = text(view, ~s([data-test="key"][data-kid="#{passkey_kid}"]))
-      assert passkey_row =~ "Apple Passwords passkey, added #{day(passkey_added.at)}"
+      assert passkey_row =~ "Apple Passwords passkey, added"
+      assert added_at(view, passkey_kid) == passkey_added.at
       assert passkey_row =~ "Safari on macOS"
       assert passkey_row =~ "(this session)"
 
       device_row = text(view, ~s([data-test="key"][data-kid="#{device_kid}"]))
-      assert device_row =~ "Moon&#39;s terminal, added #{day(device_added.at)}"
+      assert device_row =~ "Moon&#39;s terminal, added"
+      assert added_at(view, device_kid) == device_added.at
+
+      # Every time on the card is the browser's to show, in the one form a
+      # person reads a time, in their own zone: none is written in UTC here.
+      refute card =~ "UTC"
+
+      for time <- view |> element(~s([data-test="keys"])) |> render() |> times(),
+          do: assert({:ok, _at, 0} = DateTime.from_iso8601(time))
+
       refute device_row =~ "(this session)"
 
       assert view
@@ -1211,7 +1294,13 @@ defmodule PrismWeb.SettingsLiveTest do
     end
   end
 
-  defp day(ms), do: ms |> DateTime.from_unix!(:millisecond) |> Calendar.strftime("%-d %b %Y")
+  # The instants of every time the page's `LocalTimes` hook shows.
+  defp times(html),
+    do:
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("time[data-local]")
+      |> LazyHTML.attribute("datetime")
 
   # The registry: `handles` answers a handle's resolution by name (`:free`
   # for none, `:taken` for one held), the policy version is current, and

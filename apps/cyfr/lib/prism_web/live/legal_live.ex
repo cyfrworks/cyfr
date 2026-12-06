@@ -13,7 +13,8 @@ defmodule PrismWeb.LegalLive do
   page as fetched with its host and that host's address, and the page names
   its source by that host once one has loaded. The element the page renders
   into names that address as `data-link-base`, against which the hook
-  resolves the page's relative links.
+  resolves the page's relative links, and is marked `data-flow`: the text
+  is wrapped at its source, so its paragraphs flow to the reader's width.
 
   The Privacy tab opens with a paragraph of this CYFR's own, saying who
   can read what is kept here, before cyfr.run's policy.
@@ -164,6 +165,7 @@ defmodule PrismWeb.LegalLive do
           phx-update="ignore"
           data-raw-content={@markdown}
           data-link-base={@link_base}
+          data-flow
           class="text-gray-300 prose prose-invert max-w-none"
         >
         </div>

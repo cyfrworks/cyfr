@@ -70,6 +70,15 @@ describe("the markdown hook's parse step", () => {
     test(name, () => assert.equal(parseMarkdown(raw), html))
   }
 
+  test("prose that flows reads a single line break as a space, and a blank line still parts paragraphs", () => {
+    assert.equal(
+      parseMarkdown("By using it\nyou agree to these terms.\n\nNext paragraph", {flow: true}),
+      "<p>By using it\nyou agree to these terms.</p>\n<p>Next paragraph</p>\n"
+    )
+    // A message parsed after it keeps its line breaks.
+    assert.equal(parseMarkdown("first line\nsecond line"), "<p>first line<br>second line</p>\n")
+  })
+
   test("a fenced code block is highlighted in the hook's own code element", () => {
     assert.equal(
       parseMarkdown("```js\nconst x = 1\n```\n\n\n"),

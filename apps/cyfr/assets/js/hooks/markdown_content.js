@@ -7,7 +7,10 @@
 // lists below are the whole sanitizer policy for assistant- and
 // user-authored markdown; loosen them only with the XSS surface in mind.
 // An element that names data-link-base has its rendered links that name
-// no address of their own resolved against that base (resolveLinks).
+// no address of their own resolved against that base (resolveLinks). A
+// message keeps each of its line breaks; an element marked data-flow holds
+// prose wrapped at its source, whose single line breaks are spaces, so its
+// paragraphs flow to the width they are read at.
 
 import {marked} from "../../vendor/marked.esm.js"
 import DOMPurify from "../../vendor/purify.es.mjs"
@@ -41,14 +44,15 @@ function ensureMarkedConfig() {
 
 // The configured parse step: marked's HTML with highlighted code and links
 // that open apart, before the sanitizer. Its output is never put in the
-// page; renderMarkdownToHTML sanitizes it first.
-export function parseMarkdown(raw) {
+// page; renderMarkdownToHTML sanitizes it first. `flow` reads a single
+// line break as a space rather than a break.
+export function parseMarkdown(raw, {flow = false} = {}) {
   ensureMarkedConfig()
-  return marked.parse(raw)
+  return marked.parse(raw, {breaks: !flow})
 }
 
-function renderMarkdownToHTML(raw) {
-  return DOMPurify.sanitize(parseMarkdown(raw), {
+function renderMarkdownToHTML(raw, options) {
+  return DOMPurify.sanitize(parseMarkdown(raw, options), {
     ALLOWED_TAGS: [
       "h1","h2","h3","h4","h5","h6","p","br","hr","blockquote",
       "ul","ol","li","a","strong","em","del","code","pre",
@@ -84,7 +88,7 @@ const MarkdownContent = {
     const raw = this.el.getAttribute("data-raw-content")
     if (!raw) return
     try {
-      this.el.innerHTML = renderMarkdownToHTML(raw)
+      this.el.innerHTML = renderMarkdownToHTML(raw, {flow: this.el.hasAttribute("data-flow")})
       const base = this.el.getAttribute("data-link-base")
       if (base) resolveLinks(this.el, base)
     } catch (e) {

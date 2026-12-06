@@ -15,9 +15,9 @@ defmodule PrismWeb.SettingsLive do
       once cyfr.run says it is theirs (`session.name`). The account itself,
       its keys and its recovery code, are the account pages'.
     * **Keys on your account** — every key of the person's account, as
-      its log lists them (`session.list`): a passkey by its maker and the
-      date it was added ("Apple Passwords passkey, added 8 Nov 2026"), a
-      device by the name its terminal or box gave here, and under each
+      its log lists them (`session.list`): a passkey by its maker and when
+      it was added ("Apple Passwords passkey, added 8 Nov 2026, 09:00
+      GMT+8"), a device by the name its terminal or box gave here, and under each
       key the person's sessions here that it signed, by browser and
       system, when signed in and last seen, each with one **Sign out**
       that ends that session alone (`session.end`), the session this page
@@ -35,9 +35,16 @@ defmodule PrismWeb.SettingsLive do
       the thread it names, its state and expiry, and, while pending,
       revoked (`invitation.revoke`). The administrator also makes one
       naming no thread (`invitation.create` with no `thread_id`),
-      offering an optional name: the link is shown once with a copy
-      control, and with a sentence when it opens only on this computer
-      (`local_only`).
+      offering an optional name and, for someone who uses the CYFR app,
+      the request their app shows, whose code and check the form shows as
+      it is typed (`Sanctum.Link.code/1`) for the administrator to compare
+      with the app's screen: the link is shown once with a copy control,
+      naming whom it is for and the installation it admits, and with a
+      sentence when it opens only on this computer (`local_only`), until
+      that invitation is revoked.
+    * **Server allowlist** — for the platform administrator: each entry,
+      with **Remove** on all but an administrator's own allow, which the
+      door never removes.
     * **Installations of the CYFR app** — for the platform administrator,
       every installation on this CYFR's device list, whoever's
       (`pairing.installs`), each by its person, its code and the path its
@@ -98,12 +105,16 @@ defmodule PrismWeb.SettingsLive do
       is closed and opened again from the page.
 
   The refusals each change can meet are shown as the refusal's own
-  sentence.
+  sentence. Every time is shown in the one form a person reads a time, in
+  their own zone (`time[data-local]`, which the page's `LocalTimes` hook
+  rewrites), but the memory record's, which keeps UTC days.
 
   The identity card's controls carry its own `data-test` names, and this
   page's `keys`, `keys-scope`, `keys-account`, `key` (with `data-kid`),
   `session` (with `data-id`), `session-end`; `invite-cyfr`, `invitation-create`, `invitation-new`,
-  `invitation-local`, `invitation-link`, `invitation-copy`, `invitation-name` and `invitation-revoke`;
+  `invitation-local`, `invitation-link`, `invitation-copy`, `invitation-for`, `invitation-app`,
+  `invitation-check`, `invitation-check-value`, `invitation-name` and `invitation-revoke`;
+  `door-remove`;
   `installs`, `installs-none`, `installs-unread`, `install-person`, `install-code` and
   `install-path` (with `data-path`);
   `setup`, `setup-open`, `setup-close`, `setup-key`, `setup-key-share`, `setup-no-key`,
@@ -146,6 +157,7 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:door_entries, [])
       |> assign(:door_requests, [])
       |> assign(:admins, [])
+      |> assign(:admin_identifiers, MapSet.new())
       |> assign(:door_value, "")
       |> assign(:door_note, "")
       |> assign(:removing_disk, nil)
@@ -154,8 +166,12 @@ defmodule PrismWeb.SettingsLive do
       # keeps nothing typed into the last ones.
       |> assign(:invitation_form, 0)
       |> assign(:installs, {:ok, []})
-      |> assign(:new_link, nil)
-      |> assign(:new_link_local, false)
+      # The invitation just made, shown once: its id, link, whether it
+      # opens only on this computer, the name it offers and the
+      # installation it is bound to.
+      |> assign(:new_invitation, nil)
+      # The code and check of the request typed into the invitation form.
+      |> assign(:invitation_check, nil)
       |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
@@ -323,11 +339,17 @@ defmodule PrismWeb.SettingsLive do
       |> Map.reject(fn {_key, value} -> value == "" end)
 
     case call_tool(socket, "invitation/create", args) do
-      {:ok, %{invitation_url: link} = answer} ->
+      {:ok, %{invitation_url: link, invitation: invitation} = answer} ->
         {:noreply,
          socket
-         |> assign(:new_link, link)
-         |> assign(:new_link_local, Map.get(answer, :local_only, false))
+         |> assign(:new_invitation, %{
+           id: invitation.id,
+           link: link,
+           local: Map.get(answer, :local_only, false),
+           name: invitation[:name],
+           app: request_check(args["request"])
+         })
+         |> assign(:invitation_check, nil)
          |> update(:invitation_form, &(&1 + 1))
          |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
          |> load_invitations()}
@@ -338,10 +360,20 @@ defmodule PrismWeb.SettingsLive do
     end
   end
 
+  # The request typed into the invitation form, read as it is typed: its
+  # code and check, which the newcomer's CYFR app shows beside it.
+  def handle_event("invitation_form_changed", params, socket),
+    do: {:noreply, assign(socket, :invitation_check, request_check(params["request"]))}
+
+  # A revoked invitation's link, shown since it was made, goes with it.
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
     case call_tool(socket, "invitation/revoke", %{"invitation_id" => id}) do
       {:ok, _} ->
-        {:noreply, socket |> load_invitations() |> put_flash(:info, "Invitation link revoked.")}
+        {:noreply,
+         socket
+         |> update(:new_invitation, &if(match?(%{id: ^id}, &1), do: nil, else: &1))
+         |> load_invitations()
+         |> put_flash(:info, "Invitation link revoked.")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Could not revoke: #{error_message(reason)}")}
@@ -729,11 +761,43 @@ defmodule PrismWeb.SettingsLive do
     |> assign(:door_entries, entries)
     |> assign(:door_requests, requests)
     |> assign(:admins, admins)
+    |> assign(:admin_identifiers, administrators(socket.assigns.context.instance, admins))
   end
 
   # A socket whose capability went since it read the door drops what it read.
   defp load_door(socket),
-    do: assign(socket, door_entries: [], door_requests: [], admins: [])
+    do:
+      assign(socket,
+        door_entries: [],
+        door_requests: [],
+        admins: [],
+        admin_identifiers: MapSet.new()
+      )
+
+  # The account identifiers the administrators sign in with. The door never
+  # removes the allow of one (`Sanctum.Door.Store.remove/2`), so the page
+  # offers no Remove on it.
+  defp administrators(instance, admins) do
+    for %{user_id: user_id} <- admins,
+        {:ok, identifier} <- [Sanctum.Tenancy.Users.identifier(instance, user_id)],
+        into: MapSet.new(),
+        do: identifier
+  end
+
+  defp removable?(%{effect: "allow", kind: "identifier", value: value}, administrators),
+    do: not MapSet.member?(administrators, value)
+
+  defp removable?(_entry, _administrators), do: true
+
+  # The code and check of an installation's request, as its CYFR app shows
+  # them beside it (`Sanctum.Link.code/1`); `nil` for text that is no
+  # request.
+  defp request_check(request) do
+    case Sanctum.Link.request_key(request) do
+      {:ok, peer} -> Sanctum.Link.code(peer)
+      :error -> nil
+    end
+  end
 
   # The invitations the person may see, newest first: every one to the
   # administrator, their own to anyone else, a thread's among them.
@@ -770,13 +834,6 @@ defmodule PrismWeb.SettingsLive do
   defp invitation_place(%{thread_title: title}), do: title
   defp invitation_place(%{thread_id: _id}), do: "a thread"
   defp invitation_place(_none), do: "this CYFR"
-
-  defp until(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, at, _offset} -> Calendar.strftime(at, "%-d %b %Y, %H:%M UTC")
-      _unparsed -> iso
-    end
-  end
 
   # An entry's name, as the door answers it, everyone for `*`, or, while
   # no name is known, the identifier itself.
@@ -934,16 +991,11 @@ defmodule PrismWeb.SettingsLive do
   end
 
   # A key as the card reads it: a passkey by its maker, a device by the
-  # name it gave here, each with the date it was added.
-  defp key_title(%{kind: "passkey", maker: maker} = key) when is_binary(maker),
-    do: "#{maker} passkey, added #{day(key.added_at)}"
-
-  defp key_title(%{kind: "passkey"} = key), do: "Passkey, added #{day(key.added_at)}"
-
-  defp key_title(%{name: name} = key) when is_binary(name),
-    do: "#{name}, added #{day(key.added_at)}"
-
-  defp key_title(key), do: "Device, added #{day(key.added_at)}"
+  # name it gave here.
+  defp key_title(%{kind: "passkey", maker: maker}) when is_binary(maker), do: "#{maker} passkey"
+  defp key_title(%{kind: "passkey"}), do: "Passkey"
+  defp key_title(%{name: name}) when is_binary(name), do: name
+  defp key_title(_key), do: "Device"
 
   defp session_title(%{browser: browser, system: system})
        when is_binary(browser) and is_binary(system),
@@ -953,14 +1005,14 @@ defmodule PrismWeb.SettingsLive do
   defp session_title(%{system: system}) when is_binary(system), do: system
   defp session_title(_session), do: "A session"
 
-  defp day(iso), do: stamp(iso, "%-d %b %Y")
-  defp minute(iso), do: stamp(iso, "%-d %b %Y, %H:%M UTC")
+  attr :at, :string, required: true
 
-  defp stamp(iso, format) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, at, _offset} -> Calendar.strftime(at, format)
-      _unreadable -> ""
-    end
+  # An instant as the server answers it, which the page's `LocalTimes`
+  # hook shows in the one form a person reads a time, in their own zone.
+  defp local_time(assigns) do
+    ~H"""
+    <time datetime={@at} data-local>{@at}</time>
+    """
   end
 
   defp seen(iso) do
@@ -971,9 +1023,9 @@ defmodule PrismWeb.SettingsLive do
   end
 
   # How this page's session signed in, in words: every console session
-  # is an account's sign-in in a browser, a passkey's or a device's
-  # approval (`Sanctum.Session`).
-  defp signed_in_with(:session), do: "your account, in this browser"
+  # is an account's sign-in, a passkey's or a device's approval, in a
+  # browser or in the CYFR app (`Sanctum.Session`).
+  defp signed_in_with(:session), do: "your account"
   defp signed_in_with(:device), do: "a device of your account"
   defp signed_in_with(:api_key), do: "an API key"
   defp signed_in_with(_other), do: "-"
@@ -1024,7 +1076,7 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:mcp, mcp)
 
     ~H"""
-    <div class="space-y-6">
+    <div id="settings" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Settings">
         <:actions>
           <.link
@@ -1196,10 +1248,12 @@ defmodule PrismWeb.SettingsLive do
               </:col>
               <:col :let={e} label="Actions">
                 <.button
+                  :if={removable?(e, @admin_identifiers)}
                   variant="ghost"
                   phx-click="door_remove"
                   phx-value-id={e.id}
                   data-confirm={remove_question(e)}
+                  data-test="door-remove"
                 >
                   Remove
                 </.button>
@@ -1326,11 +1380,20 @@ defmodule PrismWeb.SettingsLive do
               after seven days.
             </p>
 
-            <div :if={@new_link} data-test="invitation-new" class="mb-4 space-y-2">
-              <p class="text-xs text-gray-400">
-                Send this link to the person you invite. It is shown only now.
+            <div :if={@new_invitation} data-test="invitation-new" class="mb-4 space-y-2">
+              <p class="text-xs text-gray-400" data-test="invitation-for">
+                Send this link to {if @new_invitation.name,
+                  do: @new_invitation.name,
+                  else: "the person you invite"}. It is shown only now.
               </p>
-              <p :if={@new_link_local} class="text-xs text-yellow-400" data-test="invitation-local">
+              <p :if={@new_invitation.app} class="text-xs text-gray-400" data-test="invitation-app">
+                It admits their CYFR app {@new_invitation.app.code} alone, whose check is {@new_invitation.app.check}.
+              </p>
+              <p
+                :if={@new_invitation.local}
+                class="text-xs text-yellow-400"
+                data-test="invitation-local"
+              >
                 This address opens only on this computer. To invite someone on another computer,
                 make CYFR reachable there first with <code>cyfr access</code>.
               </p>
@@ -1339,12 +1402,12 @@ defmodule PrismWeb.SettingsLive do
                   data-test="invitation-link"
                   class="flex-1 text-xs text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
                 >
-                  {@new_link}
+                  {@new_invitation.link}
                 </code>
                 <.button
                   variant="ghost"
                   data-test="invitation-copy"
-                  phx-click={JS.dispatch("phx:clipboard", detail: %{text: @new_link})}
+                  phx-click={JS.dispatch("phx:clipboard", detail: %{text: @new_invitation.link})}
                 >
                   Copy
                 </.button>
@@ -1361,7 +1424,7 @@ defmodule PrismWeb.SettingsLive do
                   {i[:state]}
                 </.badge>
               </:col>
-              <:col :let={i} label="Expires">{until(i[:expires_at])}</:col>
+              <:col :let={i} label="Expires"><.local_time at={i[:expires_at]} /></:col>
               <:col :let={i} label="Actions">
                 <.button
                   :if={i[:state] == "pending"}
@@ -1379,6 +1442,7 @@ defmodule PrismWeb.SettingsLive do
             <form
               :if={@context.platform_admin}
               id="invitation-form"
+              phx-change="invitation_form_changed"
               phx-submit="invitation_create"
               class="mt-4 flex gap-2 items-end"
             >
@@ -1404,6 +1468,15 @@ defmodule PrismWeb.SettingsLive do
                 Create an invitation link
               </.button>
             </form>
+            <p
+              :if={@context.platform_admin and @invitation_check}
+              class="mt-2 text-xs text-gray-300"
+              data-test="invitation-check"
+            >
+              That request is CYFR app <span class="font-mono">{@invitation_check.code}</span>. Its
+              check is <span class="font-mono" data-test="invitation-check-value">{@invitation_check.check}</span>.
+              Make the link only if their CYFR app shows this same check.
+            </p>
             <div
               :if={@context.platform_admin}
               class="mt-2 space-y-1 text-xs text-gray-500"
@@ -1539,7 +1612,7 @@ defmodule PrismWeb.SettingsLive do
               <.empty_state message="No decisions about the host yet" />
             </div>
             <.table :if={@host_decisions != []} id="host-decision-rows" rows={@host_decisions}>
-              <:col :let={d} label="When">{until(d["inserted_at"] || "")}</:col>
+              <:col :let={d} label="When"><.local_time at={d["inserted_at"] || ""} /></:col>
               <:col :let={d} label="Call">{d["tool"]}{if d["action"], do: "." <> d["action"]}</:col>
               <:col :let={d} label="Outcome">{decision_outcome(d)}</:col>
               <:col :let={d} label="Actions">
@@ -1909,7 +1982,7 @@ defmodule PrismWeb.SettingsLive do
         <ul class="divide-y divide-gray-800 text-sm">
           <li :for={key <- @keys || []} class="py-2 space-y-1" data-test="key" data-kid={key.kid}>
             <p>
-              <span class="font-medium">{key_title(key)}</span>
+              <span class="font-medium">{key_title(key)}, added <.local_time at={key.added_at} /></span>
               <span class="text-gray-400 font-mono">{key.code}</span>
             </p>
             <p :if={key.sessions == []} class="text-xs text-gray-500">No sessions here</p>
@@ -1923,7 +1996,8 @@ defmodule PrismWeb.SettingsLive do
                 <span>
                   <span class="text-gray-200">{session_title(session)}</span>
                   <span :if={session.current} class="text-gray-200">(this session)</span>
-                  · signed in {minute(session.signed_in_at)} · last seen {seen(session.last_seen_at)}
+                  · signed in <.local_time at={session.signed_in_at} />
+                  · last seen {seen(session.last_seen_at)}
                 </span>
                 <.button
                   variant="ghost"
