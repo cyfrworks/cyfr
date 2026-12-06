@@ -391,10 +391,18 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 				selfExecutable = func() (string, error) { return stays[0], nil }
 			}
 			t.Setenv("HOME", home)
-			homeBefore := listing(t, s.home)
-			if home == s.home {
-				delete(homeBefore, ".cyfr/version-check.json")
+			// ~/.cyfr loses the record, so a Mac, whose folder's size is
+			// its entries', lists its size changed: it is compared without.
+			homeListing := func() map[string]string {
+				l := listing(t, s.home)
+				if home == s.home {
+					delete(l, ".cyfr/version-check.json")
+					fields := strings.Fields(l[".cyfr"])
+					l[".cyfr"] = strings.Join(slices.Delete(fields, 1, 2), " ")
+				}
+				return l
 			}
+			homeBefore := homeListing()
 			s.runDown()
 			out, err := s.run(true)
 			if err != nil {
@@ -403,7 +411,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			if got, want := listing(t, s.dir), listing(t, s.down); !maps.Equal(got, want) {
 				t.Errorf("the folder after cyfr uninstall differs from the one after cyfr down:\nuninstall %v\ndown      %v", got, want)
 			}
-			if got := listing(t, s.home); !maps.Equal(got, homeBefore) {
+			if got := homeListing(); !maps.Equal(got, homeBefore) {
 				t.Errorf("the scenario's home changed:\nbefore %v\nafter  %v", homeBefore, got)
 			}
 			if want := append(slices.Clone(s.downDocker.calls), s.ownCalls()...); !slices.Equal(s.docker.calls, want) {
@@ -854,45 +862,82 @@ func TestUninstallRemovesOrNamesTheInstalledApp(t *testing.T) {
 // What CYFR made outside its folder is removed or named with the command
 // that removes it: the plan removes the tailnet join's network with the
 // stack's and the record of the newest release in ~/.cyfr, and ~/.cyfr
-// goes with it where the record was all it held; it names CYFR's folder,
-// whose data is the containers' user's, with its removal as root on Linux
-// and as this account elsewhere.
+// with it where the record is all it holds, said as a link where it is one,
+// whose target stays; it names CYFR's folder, whose data is the
+// containers' user's, with its removal as root on Linux and as this
+// account elsewhere.
 func TestUninstallRemovesWhatHoldsNothingOfThePersonsAndNamesTheRest(t *testing.T) {
-	s := newUninstallScenario(t)
-	machine.system = func() string { return "linux" }
-	own := filepath.Join(s.home, ".cyfr")
-	for _, name := range []string{"config.json", "other.json"} {
-		if err := os.Remove(filepath.Join(own, name)); err != nil {
-			t.Fatal(err)
-		}
+	for _, kind := range []string{"a folder", "a link"} {
+		t.Run(kind, func(t *testing.T) {
+			s := newUninstallScenario(t)
+			machine.system = func() string { return "linux" }
+			own := filepath.Join(s.home, ".cyfr")
+			for _, name := range []string{"config.json", "other.json"} {
+				if err := os.Remove(filepath.Join(own, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cache := filepath.Join(own, "version-check.json")
+			said := "this program's folder for this account, " + own
+			target := filepath.Join(s.outside, "cyfr-settings")
+			if kind == "a link" {
+				if err := os.Rename(own, target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, own); err != nil {
+					t.Fatal(err)
+				}
+				said = "this program's link " + own + ", to " + target
+			}
+			plan, _ := s.plan()
+			if line := "  " + said + ", and this program's record of the newest release in it, " + cache + ", which is all it holds\n"; !strings.Contains(plan, line) || strings.Index(plan, line) > strings.Index(plan, "It leaves") {
+				t.Errorf("the plan does not remove %q:\n%s", line, plan)
+			}
+			out, err := s.run(true)
+			if err != nil {
+				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+			}
+			if _, err := os.Lstat(own); err == nil {
+				t.Errorf("%s stays, though it held the record of the newest release alone", own)
+			}
+			if !strings.Contains(out, "Removed "+said+".\n") {
+				t.Errorf("the uninstall did not say %s went:\n%s", own, out)
+			}
+			if kind == "a link" && !exists(target) {
+				t.Errorf("the folder %s links to went with the link", target)
+			}
+			if !slices.Contains(s.docker.calls, "network rm n1 n2 j1") {
+				t.Errorf("the tailnet join's network j1 was not removed:\n%s", strings.Join(s.docker.calls, "\n"))
+			}
+			if line := "  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    sudo rm -rf -- '" + s.dir + "'\n"; !strings.Contains(out, line) {
+				t.Errorf("the uninstall did not name CYFR's folder with its removal:\n%s", out)
+			}
+			machine.system = func() string { return "darwin" }
+			if got, want := folderRemoval(s.dir), "rm -rf -- '"+s.dir+"'"; got != want {
+				t.Errorf("a Mac removes the folder with %q, want %q", got, want)
+			}
+			machine.system = func() string { return "windows" }
+			if got, want := folderRemoval(s.dir), "Remove-Item -LiteralPath '"+s.dir+"' -Recurse -Force"; got != want {
+				t.Errorf("Windows removes the folder with %q, want %q", got, want)
+			}
+		})
 	}
-	cache := filepath.Join(own, "version-check.json")
-	plan, _ := s.plan()
-	if line := "  this program's record of the newest release, " + cache + "\n"; !strings.Contains(plan, line) || strings.Index(plan, line) > strings.Index(plan, "It leaves") {
-		t.Errorf("the plan does not remove %q:\n%s", line, plan)
-	}
-	if strings.Contains(plan, own+"\n") {
-		t.Errorf("the plan leaves ~/.cyfr, which held the record alone:\n%s", plan)
-	}
-	out, err := s.run(true)
-	if err != nil {
-		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
-	}
-	if exists(own) {
-		t.Errorf("%s stays, though it held the record of the newest release alone", own)
-	}
-	if !slices.Contains(s.docker.calls, "network rm n1 n2 j1") {
-		t.Errorf("the tailnet join's network j1 was not removed:\n%s", strings.Join(s.docker.calls, "\n"))
-	}
-	if line := "  every file in " + s.dir + ", CYFR's data among them, which this command removes:\n    sudo rm -rf -- '" + s.dir + "'\n"; !strings.Contains(out, line) {
-		t.Errorf("the uninstall did not name CYFR's folder with its removal:\n%s", out)
-	}
-	machine.system = func() string { return "darwin" }
-	if got, want := folderRemoval(s.dir), "rm -rf -- '"+s.dir+"'"; got != want {
-		t.Errorf("a Mac removes the folder with %q, want %q", got, want)
-	}
+}
+
+// On Windows a path is one PowerShell word: in single quotes, with every
+// single quote inside doubled, the typographic ones PowerShell takes as
+// single quotes too.
+func TestUninstallQuotesAPathForPowerShell(t *testing.T) {
+	old := machine.system
+	t.Cleanup(func() { machine.system = old })
 	machine.system = func() string { return "windows" }
-	if got, want := folderRemoval(s.dir), "Remove-Item -LiteralPath '"+s.dir+"' -Recurse -Force"; got != want {
-		t.Errorf("Windows removes the folder with %q, want %q", got, want)
+	for path, want := range map[string]string{
+		`C:\Users\a b\cyfr`:                 `'C:\Users\a b\cyfr'`,
+		`C:\Users\o'neil\cyfr`:              `'C:\Users\o''neil\cyfr'`,
+		"C:\\x\u2018\u2019\u201a\u201b$(y)": "'C:\\x\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b$(y)'",
+	} {
+		if got, want := removal(path, false), "Remove-Item -LiteralPath "+want+" -Recurse -Force"; got != want {
+			t.Errorf("removal(%q) = %q, want %q", path, got, want)
+		}
 	}
 }

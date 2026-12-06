@@ -69,7 +69,11 @@ func hyperlink(out io.Writer, address string) string {
 }
 
 // terminalOf is out where it is a terminal, which a child handed it draws
-// on as a terminal (a pull's progress), and nil otherwise.
+// on as a terminal, and nil otherwise. warmPull hands it docker's pull,
+// whose output prints no .env value: the first run's, every start's and
+// a change of how CYFR is reached. cyfr update's and cyfr restore's docker
+// output passes the redactor instead, a pull's too, and never reaches the
+// terminal itself.
 func terminalOf(out io.Writer) io.Writer {
 	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		return f

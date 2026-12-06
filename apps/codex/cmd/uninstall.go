@@ -39,7 +39,7 @@ var uninstallCmd = &cobra.Command{
 cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
 - the stack's networks, the tailnet join's among them, and the images its compose file names (one another container still uses stays, and is said);
 - this machine's screen service, when 'cyfr screen on' installed it, giving the screen back to its login prompt, the CYFR app (the package cyfr-desktop), wherever the system's package records hold it and this program is not the app's own, and the link to this program in /usr/local/bin, each as root through sudo;
-- this program, by the path it runs from, and its record of the newest release in ~/.cyfr. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
+- this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
 The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
 
 CYFR never asks for, reads or keeps a password. When the screen service, the app or the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with those commands as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
@@ -108,6 +108,10 @@ type uninstallPlan struct {
 	// the folder is the folder's.
 	own  string
 	owns []string
+	// ownGone is that folder where the cache is all it holds, or it holds
+	// nothing: it goes with the cache. ownLink is where it links, where it
+	// is a link, which alone goes. "" otherwise.
+	ownGone, ownLink string
 	// appArmor is the AppArmor profile this CYFR runs under, as .env names
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
 	// the machine may share it, so it stays. "" when there is none.
@@ -195,8 +199,9 @@ func readUninstallPlan() (*uninstallPlan, error) {
 }
 
 // readOwn reads this program's folder for this account, own, which the
-// project folder does not hold: the cache in it goes, and the folder, where
-// it holds anything else, stays and is named.
+// project folder does not hold: the cache in it goes, and the folder goes
+// with it where the cache is all it holds; where it holds anything else, it
+// stays and is named. A folder that cannot be read stays unnamed.
 func (p *uninstallPlan) readOwn(own string) {
 	cache, err := versionCheckPath()
 	if err != nil {
@@ -205,8 +210,19 @@ func (p *uninstallPlan) readOwn(own string) {
 	if _, err := os.Lstat(cache); err == nil {
 		p.cache = cache
 	}
-	entries, _ := os.ReadDir(own)
+	info, err := os.Lstat(own)
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(own)
+	if err != nil {
+		return
+	}
 	if !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return filepath.Join(own, e.Name()) != cache }) {
+		p.ownGone = own
+		if info.Mode()&fs.ModeSymlink != 0 {
+			p.ownLink, _ = os.Readlink(own)
+		}
 		return
 	}
 	p.own = own
@@ -230,17 +246,42 @@ func (p *uninstallPlan) ownWords() string {
 	return strings.Join(p.owns, " and ") + ", in " + p.own
 }
 
+// ownGoneWords name this program's folder for this account as it goes:
+// a link as a link, with where it links, which stays.
+func (p *uninstallPlan) ownGoneWords() string {
+	if p.ownLink != "" {
+		return "this program's link " + p.ownGone + ", to " + p.ownLink
+	}
+	return "this program's folder for this account, " + p.ownGone
+}
+
 // removal is the command, in this system's own shell, that removes path
 // and everything under it, as root through sudo where root says.
 func removal(path string, root bool) string {
 	if machine.system() == "windows" {
-		return "Remove-Item -LiteralPath " + shellQuote([]string{path}) + " -Recurse -Force"
+		return "Remove-Item -LiteralPath " + powerShellQuote(path) + " -Recurse -Force"
 	}
 	command := "rm -rf -- " + shellQuote([]string{path})
 	if root {
 		command = "sudo " + command
 	}
 	return command
+}
+
+// powerShellQuote is s as one PowerShell word: in single quotes, where
+// PowerShell takes each of the typographic single quotes as one too, so
+// every one of them inside is doubled.
+func powerShellQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		if strings.ContainsRune("'\u2018\u2019\u201a\u201b", r) {
+			b.WriteRune(r)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
 }
 
 // folderRemoval is the command that removes CYFR's folder dir: on Linux
@@ -293,7 +334,12 @@ func (p *uninstallPlan) show(out io.Writer) {
 	} else if p.bundle != "" && p.link {
 		fmt.Fprintln(out, "  the CYFR app's link "+usrLocalLink)
 	}
-	if p.cache != "" {
+	switch {
+	case p.ownGone != "" && p.cache != "":
+		fmt.Fprintf(out, "  %s, and this program's record of the newest release in it, %s, which is all it holds\n", p.ownGoneWords(), p.cache)
+	case p.ownGone != "":
+		fmt.Fprintf(out, "  %s, which holds nothing\n", p.ownGoneWords())
+	case p.cache != "":
 		fmt.Fprintln(out, "  this program's record of the newest release, "+p.cache)
 	}
 	fmt.Fprintln(out, "It leaves, as they are:")
@@ -559,12 +605,15 @@ func (r *uninstallRun) run(ctx context.Context) error {
 		if err := os.Remove(p.cache); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return r.failed("removing "+p.cache, err)
 		}
-		// This program's folder for this account goes with it where the
-		// cache was all it held.
-		if p.own == "" {
-			os.Remove(filepath.Dir(p.cache))
-		}
 		r.done("this program's record of the newest release")
+	}
+	if p.ownGone != "" {
+		// os.Remove takes a link, not what it links, and an empty folder
+		// alone: anything written there since the plan keeps it.
+		if err := os.Remove(p.ownGone); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return r.failed("removing "+p.ownGone, err)
+		}
+		r.done(p.ownGoneWords())
 	}
 	return nil
 }
