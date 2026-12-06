@@ -42,8 +42,8 @@ defmodule Sanctum.Providers.Door do
   never the last one (`Sanctum.Tenancy.Users.mark_platform_admin/3`,
   `clear_platform_admin/2`). Each is a sensitive change
   (`platform_admin_marking`): the administrator's fresh confirmation names
-  the person by their name here, as the allowlist does, never by their id
-  (`Sanctum.Consent.Authz.confirm/3`).
+  the person as the allowlist does, by their name here or else by their
+  account's identifier, never by their id (`Sanctum.Consent.Authz.confirm/3`).
   """
 
   require Logger
@@ -336,11 +336,12 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{} = ctx, %{"action" => action, "person" => value})
       when action in ["mark_admin", "clear_admin"] and is_binary(value) do
     with {:ok, user} <- person_for(ctx.instance, value),
+         {:ok, shown} <- shown_name(ctx.instance, user, action, value),
          :ok <-
            Authz.confirm(ctx, :platform_admin_marking, %{
              operation: "door." <> action,
              arguments: %{"person" => value},
-             resource: shown_name(ctx.instance, user)
+             resource: shown
            }) do
       result =
         case action do
@@ -640,13 +641,20 @@ defmodule Sanctum.Providers.Door do
   defp namespace({:ok, %{namespace: name}}) when is_binary(name) and name != "", do: name
   defp namespace(_unnamed), do: nil
 
-  # A person as the administrator confirming a change to them reads them:
-  # by their name here, as the allowlist shows it, else as people are
-  # named to other people; never by their id.
-  defp shown_name(instance, user) do
+  # A person as the administrator confirming a change to them reads them
+  # as the allowlist shows them: by their name here, else by their
+  # account's identifier, which no other person shares; never by their id.
+  defp shown_name(instance, user, action, value) do
     case namespace({:ok, user}) do
-      nil -> Users.display_name(instance, user.id)
-      name -> "@" <> name
+      nil ->
+        case Users.identifier(instance, user.id) do
+          {:ok, identifier} -> {:ok, identifier}
+          {:error, :not_found} -> refusal(action, value, :no_account)
+          {:error, reason} -> refusal(action, value, reason)
+        end
+
+      name ->
+        {:ok, "@" <> name}
     end
   end
 end

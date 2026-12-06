@@ -85,6 +85,31 @@ defmodule Sanctum.Providers.DoorAdminTest do
     end
   end
 
+  test "the confirmation names a person with no name here by their account's identifier, never as someone",
+       %{admin: admin, n: n} do
+    {:ok, unnamed} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|unnamed-#{n}",
+        provider: "github"
+      })
+
+    {:ok, identifier} = Users.identifier(instance(), unnamed.id)
+
+    for action <- ["mark_admin", "clear_admin"] do
+      assert {:error, {:confirmation_required, %{id: secret}}} = door(admin, action, unnamed.id)
+
+      {:ok, record} =
+        Arca.PendingConfirmations.get(
+          Sanctum.Context.actor(admin),
+          Prima.Confirmation.ref(secret)
+        )
+
+      assert Jason.decode!(record.preview)["resource"] == identifier
+      refute record.preview =~ "someone"
+      refute record.preview =~ unnamed.id
+    end
+  end
+
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",
        %{admin: admin, ops: ops, mira: mira, n: n} do
     {:ok, identifier} = Users.identifier(instance(), mira.id)
