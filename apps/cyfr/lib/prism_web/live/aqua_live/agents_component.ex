@@ -1193,8 +1193,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # How a brain stands on its card: a program found signed out, whatever
   # else it waits on (Aqua's grant, say), since what is known is a
   # standing row's alone; a ready key, connected; a ready program as the
-  # page's ask was answered (`known/3`), and installed when it said
-  # neither.
+  # page's ask was answered (`known/3`), and when it said neither,
+  # needing no sign-in for a program that answers unsigned, else
+  # installed.
   defp standing(status, agent, known) do
     program = program_of(agent)
     ready? = match?({:ready, _name}, status)
@@ -1203,7 +1204,17 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> :connected
-      true -> get_in(known, [program, :account]) || :installed
+      true -> get_in(known, [program, :account]) || unsigned(program)
+    end
+  end
+
+  # A program whose own free models answer with nothing signed in
+  # (`Opus.Programs.Definition.brains/0`'s `sign_in`) needs no sign-in;
+  # any other is installed.
+  defp unsigned(program) do
+    case Opus.Programs.Definition.brain(program) do
+      %{sign_in: :optional} -> :no_sign_in
+      _required_or_none -> :installed
     end
   end
 
@@ -2354,6 +2365,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </span>
         <span :if={@standing == :signed_in} class="text-emerald-400">Signed in</span>
         <span :if={@standing == :installed} class="text-gray-400">Installed</span>
+        <span :if={@standing == :no_sign_in} class="text-gray-400">No sign-in needed</span>
         <span :if={@standing == :checking} data-test="checking" class="text-gray-400">
           Checking…
         </span>

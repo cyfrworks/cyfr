@@ -203,7 +203,7 @@ func (d *driver) listOnce() (listing, string, error) {
 	}
 	o.close()
 	keep = gone != nil || d.removeFiles(listed.SessionID) != nil
-	return out, brainwire.SignedIn, nil
+	return out, d.p.sessionAccount(), nil
 }
 
 // selectEach selects each model the listing session offers in turn and

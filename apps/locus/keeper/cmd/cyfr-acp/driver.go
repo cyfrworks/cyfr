@@ -474,7 +474,7 @@ func (d *driver) models(id string) error {
 		choices = append(choices, a.Choice)
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", listedModels(listed.answer, listed.efforts)).Set("access", choices).
-		Set("account", brainwire.SignedIn).SetOptional("default", byDefault))
+		SetOptional("account", d.p.sessionAccount()).SetOptional("default", byDefault))
 }
 
 // ---------------------------------------------------------------------------
@@ -642,11 +642,12 @@ func (d *driver) configure(s *starting) error {
 
 // started answers the start once the session answered and the stub listed
 // CYFR's tools: a session the program answered is its positive sign-in
-// answer. A load's replay is never passed on, so `held` names none.
+// answer, but for a program that answers unsigned (sessionAccount). A
+// load's replay is never passed on, so `held` names none.
 func (d *driver) started(s *starting) error {
 	d.starting = nil
 	return d.c.Emit(brainwire.NewEvent("started").Set("session", d.session).Set("fresh", !s.resume).Set("held", []string{}).
-		Set("account", brainwire.SignedIn).SetOptional("version", d.c.Version()))
+		SetOptional("account", d.p.sessionAccount()).SetOptional("version", d.c.Version()))
 }
 
 // startedSignedOut answers a start the program refused for want of a

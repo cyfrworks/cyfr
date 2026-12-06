@@ -1387,6 +1387,8 @@ defmodule PrismWeb.AquaLive do
                   <span class="text-emerald-400">signed in</span>
                 <% {:ready, "signed_out"} -> %>
                   <span data-test="setup-signed-out" class="text-amber-300">signed out</span>
+                <% {:ready, "installed"} when program.sign_in == :optional -> %>
+                  <span data-test="setup-no-sign-in" class="text-gray-400">no sign-in needed</span>
                 <% {:ready, "checking"} -> %>
                   <span data-test="setup-checking" class="text-gray-400">Checking…</span>
                 <% {:ready, "not_checked"} -> %>

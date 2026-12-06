@@ -43,6 +43,11 @@ type profile struct {
 	// signedOut is the one error code the program answers a session with
 	// when it has no sign-in.
 	signedOut int
+	// unsigned says the program answers a session whether or not anything
+	// is signed in (OpenCode, on its own free models): a session it
+	// answered says nothing of its account, so a start and a listing name
+	// none (sessionAccount), and only its signed-out answer says one.
+	unsigned bool
 	// lastModel says a new session starts on the model the program last
 	// ran, not on one it takes by default (OpenCode): a listing names no
 	// default.
@@ -178,6 +183,15 @@ const (
 	steerPrompt
 	steerRequest
 )
+
+// sessionAccount is what a session the program answered says of its
+// account: signed in, or nothing for a program that answers unsigned.
+func (p *profile) sessionAccount() string {
+	if p.unsigned {
+		return ""
+	}
+	return brainwire.SignedIn
+}
 
 // profiles are the programs the driver runs as, by the name it runs under.
 var profiles = map[string]*profile{antigravity.name: antigravity, opencode.name: opencode, cursor.name: cursor}
@@ -383,6 +397,7 @@ var opencode = &profile{
 	// a session itself never answers it, since OpenCode's own free models
 	// need no sign-in.
 	signedOut: -32000,
+	unsigned:  true,
 	// A new session's current model is the one OpenCode last ran, not a
 	// default of its own.
 	lastModel: true,
