@@ -245,8 +245,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
     html = render_async(pane, 5_000)
     refute html =~ "Adding…"
 
-    assert :sys.get_state(pane.pid).socket.assigns.flash["error"] ==
+    # Drawn in the pane itself: the chat around it draws no flash of its own.
+    assert has_element?(
+             pane,
+             "#shared-flash-error",
              "No account with that name yet: check the spelling, or ask them to make one."
+           )
 
     refute_receive {:held, _second}, 500
 
@@ -274,8 +278,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane |> form("#shared-add", %{"person" => "@resting-name"}) |> render_submit()
     render_async(pane, 5_000)
 
-    assert :sys.get_state(pane.pid).socket.assigns.flash["error"] ==
+    assert has_element?(
+             pane,
+             "#shared-flash-error",
              "This CYFR is resting. Try again in a moment."
+           )
 
     refute_received :asked
     Cyfr.Test.Sandbox.end_views()
@@ -316,6 +323,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     |> render_click()
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
+    assert has_element?(pane, "#shared-flash-info", "Removed.")
 
     pane
     |> element(~s(#shared-people button[phx-click=withdraw][phx-value-identifier="#{waiting}"]))

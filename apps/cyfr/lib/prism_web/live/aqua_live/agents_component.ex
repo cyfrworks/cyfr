@@ -1193,8 +1193,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # How a brain stands on its card: a program found signed out, whatever
   # else it waits on (Aqua's grant, say), since what is known is a
   # standing row's alone; a ready key, connected; a ready program as the
-  # page's ask was answered (`known/3`), and installed when it said
-  # neither.
+  # page's ask was answered (`known/3`), and when it said neither,
+  # needing no sign-in for a program that answers unsigned, else
+  # installed.
   defp standing(status, agent, known) do
     program = program_of(agent)
     ready? = match?({:ready, _name}, status)
@@ -1203,7 +1204,17 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> :connected
-      true -> get_in(known, [program, :account]) || :installed
+      true -> get_in(known, [program, :account]) || unsigned(program)
+    end
+  end
+
+  # A program whose own free models answer with nothing signed in
+  # (`Opus.Programs.Definition.brains/0`'s `sign_in`) needs no sign-in;
+  # any other is installed.
+  defp unsigned(program) do
+    case Opus.Programs.Definition.brain(program) do
+      %{sign_in: :optional} -> :no_sign_in
+      _required_or_none -> :installed
     end
   end
 
@@ -2313,7 +2324,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <%!-- Aqua runs on a crew member, whose brain, model and options
            it takes: the member's own card sets those. While the member
            does not stand, the sentence Aqua's turn is refused with says
-           why. --%>
+           why, and a name the crew does not hold is still the one
+           chosen. --%>
       <form
         :if={@is_soul}
         id={"aqua-card-#{@agent["name"]}-member"}
@@ -2328,6 +2340,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
         >
           <option value="" selected={is_nil(@agent["member"])}>No crew member</option>
+          <option
+            :if={@agent["member"] && not Enum.any?(@crew, &(&1["name"] == @agent["member"]))}
+            value={@agent["member"]}
+            selected
+          >
+            {@agent["member"]} (not in the crew)
+          </option>
           <option
             :for={member <- @crew}
             :if={not member["disabled"] or member["name"] == @agent["member"]}
@@ -2354,6 +2373,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </span>
         <span :if={@standing == :signed_in} class="text-emerald-400">Signed in</span>
         <span :if={@standing == :installed} class="text-gray-400">Installed</span>
+        <span :if={@standing == :no_sign_in} class="text-gray-400">No sign-in needed</span>
         <span :if={@standing == :checking} data-test="checking" class="text-gray-400">
           Checking…
         </span>

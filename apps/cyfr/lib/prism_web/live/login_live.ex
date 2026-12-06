@@ -574,9 +574,8 @@ defmodule PrismWeb.LoginLive do
           <div :if={!@set_up} data-test="not-set-up" class="space-y-3">
             <h2 class="text-lg font-medium text-white text-center">This CYFR is not set up yet</h2>
             <p class="text-sm text-gray-300 leading-relaxed">
-              Its first person sets it up, and administers it, by opening the setup link that
-              <code class="font-mono text-white">cyfr init</code>
-              printed, or by pressing Open CYFR in the CYFR app that set it up.
+              Its first person sets it up, and administers it, by opening its setup link, or
+              by pressing Open CYFR in the CYFR app that set it up.
             </p>
           </div>
 

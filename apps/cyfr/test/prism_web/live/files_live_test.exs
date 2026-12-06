@@ -314,6 +314,14 @@ defmodule PrismWeb.FilesLiveTest do
     assert get(conn, "/a/#{route}/files/download/data").status == 404
   end
 
+  test "a file missing from a folder the page shows answers a plain 404, not a download",
+       %{conn: conn, route: route} do
+    response = get(conn, "/a/#{route}/files/download/data/missing.txt")
+    assert response.status == 404
+    assert get_resp_header(response, "content-disposition") == []
+    assert response.resp_body == "Not found"
+  end
+
   test "a shaped folder says so, and a shipped unit refuses to go in words", %{conn: conn} do
     {view, html} = mount_athanor(conn, "/files?p=entries")
     assert html =~ ~r/>\s*shaped\s*</

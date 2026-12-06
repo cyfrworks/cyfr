@@ -187,7 +187,7 @@ defmodule Compendium.AquaTemplateTest do
   # Aqua's own file holds the person's settings beside its prompt: the
   # crew member it runs on and what it may use. Setting them leaves it a
   # shipped copy, which a reset leaves alone; its prompt's words are what
-  # make it edited.
+  # make it edited, and a reset of them keeps the member it runs on.
   test "Aqua's own file is edited by its prompt's words, never by its settings", %{ctx: ctx} do
     fill!(ctx)
     actor = Sanctum.Context.actor(ctx)
@@ -214,8 +214,9 @@ defmodule Compendium.AquaTemplateTest do
 
     assert {:ok, %{reverted: reverted}} = AquaTemplate.reset(ctx)
     assert "aqua/aqua.md" in reverted
-    assert {:ok, %{prompt: prompt}} = AquaAgent.get(ctx, "aqua")
+    assert {:ok, %{prompt: prompt, member: "scribe"}} = AquaAgent.get(ctx, "aqua")
     assert prompt == soul.prompt
+    assert {:ok, [%{path: "aqua/aqua.md", state: :bundled} | _]} = AquaTemplate.status(ctx)
   end
 
   test "reset restores edited copies, pulls what ships, and KEEPS athanor-made agents", %{

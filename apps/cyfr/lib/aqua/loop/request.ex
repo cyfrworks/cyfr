@@ -788,6 +788,16 @@ defmodule Aqua.Loop.Request do
   @excerpt_prefix "## Read from a shared thread\n\n"
 
   @doc """
+  The room excerpt (`Aqua.RoomExcerpt.read/2`, the turn spec's
+  `excerpt`) as the one block a brain is handed: placed last in an API
+  request (`messages/3`), and after the text of the turn's opening post a
+  program is written (`Aqua.Harness.Program`).
+  """
+  @spec excerpt_block(String.t()) :: map()
+  def excerpt_block(excerpt) when is_binary(excerpt),
+    do: %{"type" => "text", "text" => @excerpt_prefix <> excerpt}
+
+  @doc """
   The request without the room excerpt `attach/3` placed last: the form
   the payload store keeps of a request that carried the transient read.
   The block is the last content block of the last message, and is
@@ -840,7 +850,7 @@ defmodule Aqua.Loop.Request do
   defp attach(messages, _what, []), do: strip_ids(messages)
 
   defp attach(messages, :excerpt, excerpt) when is_binary(excerpt) do
-    block = %{"type" => "text", "text" => @excerpt_prefix <> excerpt}
+    block = excerpt_block(excerpt)
 
     case List.last(messages) do
       %{"role" => "user"} = last ->

@@ -1494,7 +1494,7 @@ defmodule PrismWeb.ProgramsLive do
                     class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell"
                     data-test="sign-in"
                   >
-                    {account_words(server[:brain] && server[:brain].account)}
+                    {account_words(server[:brain], server.name)}
                   </td>
                   <td class="hidden px-4 py-3 text-sm text-gray-300 md:table-cell" data-test="crew">
                     {crew_words(server[:brain] && server[:brain].crew)}
@@ -2092,9 +2092,20 @@ defmodule PrismWeb.ProgramsLive do
   defp acting?({_action, name}, %{name: name}), do: true
   defp acting?(_acting, _server), do: false
 
-  defp account_words(:signed_in), do: "Signed in"
-  defp account_words(:signed_out), do: "Signed out"
-  defp account_words(_unknown), do: "—"
+  # A brain's sign-in as its driver last reported it; a program whose own
+  # free models answer with nothing signed in
+  # (`Opus.Programs.Definition.brains/0`'s `sign_in`) needs none while no
+  # report says it is signed out.
+  defp account_words(%{account: :signed_in}, _name), do: "Signed in"
+  defp account_words(%{account: :signed_out}, _name), do: "Signed out"
+  defp account_words(nil, _name), do: "—"
+
+  defp account_words(_unknown, name) do
+    case Opus.Programs.Definition.brain(name) do
+      %{sign_in: :optional} -> "No sign-in needed"
+      _required_or_none -> "—"
+    end
+  end
 
   defp crew_words([_ | _] = names), do: Enum.join(names, ", ")
   defp crew_words(_none), do: "—"

@@ -24,11 +24,12 @@ defmodule PrismWeb.CoreComponents do
   # meanwhile leaves the newer one standing.
   attr :kind, :atom, required: true
   attr :message, :string, required: true
+  attr :id, :string, default: nil, doc: "the element's id, `flash-<kind>` when none"
 
   def flash(assigns) do
     ~H"""
     <div
-      id={"flash-#{@kind}"}
+      id={@id || "flash-#{@kind}"}
       phx-hook="FlashAutoHide"
       phx-click={JS.push("flash:dismiss", value: %{key: @kind, shown: flash_token(@message)})}
       class={[

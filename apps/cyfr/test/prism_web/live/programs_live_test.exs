@@ -1360,6 +1360,20 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="update-program"]))
     end
 
+    # OpenCode answers on its own free models with nothing signed in, and
+    # its driver names no account: its row says it needs no sign-in, and
+    # signed out only when a report says so.
+    test "OpenCode's row says it needs no sign-in until a report says it is signed out",
+         %{conn: conn, athanor: athanor} do
+      row = brain_row!(athanor, "opencode")
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "opencode", "sign-in") == "No sign-in needed"
+
+      known!(athanor, row, :account, :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "opencode", "sign-in") == "Signed out"
+    end
+
     test "Crew names the members that run on the row's program, and no other row's",
          %{conn: conn, athanor: athanor, user: user} do
       brain_row!(athanor)

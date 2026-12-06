@@ -50,6 +50,7 @@ defmodule PrismWeb.AquaLiveTest do
       "program" => "openai-codex",
       "model" => "gpt-6.1-sol"
     },
+    "opencode" => %{"title" => "OpenCode", "program" => "opencode"},
     "explorer" => %{
       "title" => "Explorer",
       "brain_ref" => "r:local.gemini",
@@ -668,7 +669,15 @@ defmodule PrismWeb.AquaLiveTest do
         if reason,
           do: assert(said.(view) == Prima.Refusal.message(reason)),
           else: refute(has_element?(view, ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"])))
+
+        # Runs on shows the name the file holds, one the crew lacks as such.
+        chosen = ~s(#aqua-card-aqua-member option[value="#{edit["member"]}"][selected])
+        assert has_element?(view, chosen)
+        refute has_element?(view, ~s(#aqua-card-aqua-member option[value=""][selected]))
+        assert has_element?(view, chosen, "ghost (not in the crew)") == (reason != nil)
       end
+
+      refute has_element?(view, ~s(#aqua-card-aqua-member option[value="ghost"]))
 
       {:ok, _} =
         Cyfr.Test.AquaTool.call(ctx, %{
@@ -793,6 +802,25 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, brain <> ~s([data-state="signed_in"]))
       refute has_element?(view, card <> ".opacity-60")
       refute has_element?(view, card, "Model connected")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # OpenCode answers on its own free models with nothing signed in, and
+    # its driver's listing names no account: the member's card and the
+    # setup's row say it needs no sign-in, never that it is signed in.
+    test "OpenCode's card and setup row say it needs no sign-in once it answered",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      :ok = member!(ctx, "opencode")
+      card = "#aqua-card-opencode"
+      brain = "#aqua-setup-brain-opencode"
+
+      {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+      lists!(fake, row, fn -> has_element?(view, card, "No sign-in needed") end)
+      assert has_element?(view, brain <> ~s( [data-test="setup-no-sign-in"]), "no sign-in needed")
+      refute has_element?(view, card, "Signed in")
+      refute has_element?(view, brain, "signed in")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3447,7 +3475,13 @@ defmodule PrismWeb.AquaLiveTest do
         refute has_element?(view, offered)
         assert get_agent(ctx, "mine") == {:ok, before}
 
-        # Signed in, as its account member says.
+        # Signed in, as its account member says; OpenCode's driver names
+        # none, so it needs no sign-in, which its step still offers.
+        {answered, words} =
+          if name == "opencode",
+            do: {"installed", "no sign-in needed"},
+            else: {"signed_in", "signed in"}
+
         listing = [
           %{"id" => "the-model", "name" => "The model", "efforts" => []},
           %{"id" => "other", "name" => "Other", "efforts" => []}
@@ -3458,12 +3492,16 @@ defmodule PrismWeb.AquaLiveTest do
         lists!(
           fake,
           row,
-          fn -> has_element?(view, brain <> ~s([data-state="signed_in"])) end,
+          fn -> has_element?(view, brain <> ~s([data-state="#{answered}"])) end,
           listing
         )
 
-        assert has_element?(view, brain <> ~s([data-state="signed_in"]), "signed in")
-        refute has_element?(view, step)
+        assert has_element?(view, brain <> ~s([data-state="#{answered}"]), words)
+
+        if name == "opencode",
+          do: assert(has_element?(view, step, installed_step(name, title))),
+          else: refute(has_element?(view, step))
+
         assert choices(view, offered) == [{"program:#{name}", title}]
         assert get_agent(ctx, "mine") == {:ok, before}
 
@@ -6400,7 +6438,8 @@ defmodule PrismWeb.AquaLiveTest do
   # Plays the driver of `row` for every listing a page asks of it, a new
   # driver process each, until `shown` holds: its hello, as the row's
   # driver, once the session stands, then the models `listing` names and
-  # each one's efforts, signed in by the account member; or, for
+  # each one's efforts, signed in by the account member where the row's
+  # driver names one (`listed/3`); or, for
   # `{:signed_out, sentence}`, the refusal a program with no sign-in
   # answers, that member signed out; or, for `{:refused, sentence}`, a
   # refusal that says nothing of the account.
@@ -6857,14 +6896,13 @@ defmodule PrismWeb.AquaLiveTest do
       "account" => "signed_in"
     }
 
-  defp listed(id, models, row),
-    do: %{
-      "t" => "models",
-      "id" => id,
-      "models" => models,
-      "access" => driver_access(Arca.McpServerStorage.driver(row)),
-      "account" => "signed_in"
-    }
+  # OpenCode's driver names no account, since OpenCode answers a session
+  # with nothing signed in (apps/locus/keeper/cmd/cyfr-acp).
+  defp listed(id, models, row) do
+    driver = Arca.McpServerStorage.driver(row)
+    answer = %{"t" => "models", "id" => id, "models" => models, "access" => driver_access(driver)}
+    if driver == "cyfr-opencode", do: answer, else: Map.put(answer, "account", "signed_in")
+  end
 
   # The one access choice each shipped driver lists, in its own words, as
   # the driver answers a listing (apps/locus/keeper/cmd).

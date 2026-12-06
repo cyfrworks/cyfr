@@ -78,7 +78,8 @@ defmodule PrismWeb.ThreadPaneLive do
   The pane sits beside the shared thread the chat overlay shows, when it
   shows one (`PrismWeb.RoomFeed`, the session's `room_feed` and `room`):
   ticked, its box reads that thread into each send as the turn's context
-  (`Aqua.RoomExcerpt` — under the person's own seat, never kept); it
+  (`Aqua.RoomExcerpt`: under the person's own seat, kept by no row of
+  CYFR's, and by a program brain's session as that module says); it
   starts unticked, since Aqua reads a shared thread itself when a
   question needs it (`threads.read`). It offers to paste a line onto the
   thread (`thread.aloud`). Until the person dismisses it, a line says
@@ -2757,7 +2758,7 @@ defmodule PrismWeb.ThreadPaneLive do
       <label
         :if={reads_room?(@room) and not crew?(@thread)}
         id={@dom <> "-read-room"}
-        title="Each message you send here carries what the thread beside it shows — read for you, never kept"
+        title="Each message you send here carries what the thread beside it shows — read for you"
         class="flex cursor-pointer items-center gap-2 border-t border-gray-800 px-3 py-1 text-xs text-gray-500"
       >
         <input
