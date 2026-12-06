@@ -237,9 +237,11 @@ defmodule Sanctum.Consent.Authz do
 
   `:ok` when the action needs no fresh confirmation, or when the
   confirmation whose secret `ctx.confirmation_id` holds is consumed for
-  exactly this change. Otherwise a new record is opened for this change
-  and answered as the consent signal `{:error, {:confirmation_required,
-  %{id, operation, expires_at}}}`, its `id` the record's secret.
+  exactly this change. A repeat whose record, this change's by this
+  opener, was cancelled is refused with `cancelled/0` and opens nothing.
+  Otherwise a new record is opened for this change and answered as the
+  consent signal `{:error, {:confirmation_required, %{id, operation,
+  expires_at}}}`, its `id` the record's secret.
   `{:error, :invalid_request}` names an action outside the table or a
   malformed change.
   """
@@ -664,8 +666,8 @@ defmodule Sanctum.Consent.Authz do
   # person can still act as one, read from the store in the transaction
   # that consumes it (`Arca.PendingConfirmations.consume/4`), never from
   # a mark the context carried in, whatever kind of context it is. A
-  # record that does not answer is asked for again, except inside a
-  # caller's transaction.
+  # record that does not answer is asked for again, except a cancelled
+  # one, which is refused, and except inside a caller's transaction.
   defp named(ctx, {action, _change, _preview} = asked, expected, id, mode) do
     actor = Context.actor(ctx)
     consuming = [administrator: Sanctum.Pairing.administrators_only?(action)]
@@ -728,14 +730,15 @@ defmodule Sanctum.Consent.Authz do
     end
   end
 
-  # A record found past its expiry is announced as expired; any record
-  # that does not answer is asked for again. A store that could not answer
-  # is no verdict. A repeat before the proof (`:not_confirmed`, which the
-  # store answers only for this exact change's unexpired pending record,
-  # opened by this same credential) waits on that record: the asker is
-  # answered the secret it presented and the record's expiry again, and
-  # nothing is opened, so repeating early never mints a new secret or, at
-  # the opener's bound, voids the record the person is proving.
+  # A record found past its expiry is announced as expired; a cancelled
+  # one is refused; any other record that does not answer is asked for
+  # again. A store that could not answer is no verdict. A repeat before
+  # the proof (`:not_confirmed`, which the store answers only for this
+  # exact change's unexpired pending record, opened by this same
+  # credential) waits on that record: the asker is answered the secret it
+  # presented and the record's expiry again, and nothing is opened, so
+  # repeating early never mints a new secret or, at the opener's bound,
+  # voids the record the person is proving.
   defp reask(_ctx, _asked, _id, :database_error), do: {:error, :unavailable}
 
   defp reask(ctx, asked, id, :not_confirmed) do
