@@ -109,13 +109,6 @@ func TestCyfrReadsEachMessageFromMain(t *testing.T) {
 				m.Offer != uint64(offer) {
 				t.Fatalf("read %+v from %s", m, c.Message)
 			}
-			path, has := o["path"]
-			switch {
-			case has && path == nil && m.Path != nil:
-				t.Fatalf("a cancelled pick read as %q", *m.Path)
-			case has && path != nil && (m.Path == nil || *m.Path != path):
-				t.Fatalf("the folder read as %v", m.Path)
-			}
 		})
 	}
 }

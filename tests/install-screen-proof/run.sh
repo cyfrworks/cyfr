@@ -305,9 +305,9 @@ guest_reboot() {
   observe_start
 }
 
-# The app cyfr setup opens in ~/setup-here, as pgrep -f reads its main
-# process.
-SETUP_APP="^/opt/cyfr/CYFR --setup-project=/home/proof/setup-here\$"
+# The app cyfr setup opens, as pgrep -f reads its main process: its path
+# and nothing after it.
+SETUP_APP="^/opt/cyfr/CYFR\$"
 
 # Whether the account holds the docker group and the app's main process,
 # read from its status file by root, does not (box.py lacks, which is no
@@ -359,10 +359,10 @@ setup_in_the_app_before_the_group() {
   pane_type 'HOME=/home/proof/setup-home CYFR_FOLDER=/home/proof/setup-here WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
     fail "setup: the line was not typed"
   screen_shows "Connect to a CYFR" 180 || { guest_screenshot setup-app-stuck.png || true; fail "the CYFR app did not show its first screen on tty1 within 180 s (setup-app-stuck.png)"; }
-  check "cyfr setup says it is opening the CYFR app for ~/setup-here" pane_wait '^Opening the CYFR app for /home/proof/setup-here\.$' 10
+  check "cyfr setup says it is opening the CYFR app" pane_wait '^Opening the CYFR app\.$' 10
   check "the app's process lacks the docker group the account has" guest_root "$STALE_GROUP"
   screen_press "Or set up CYFR on this computer" || fail "Or set up CYFR on this computer was not on the display ($GUEST_DIR/screen-press.txt)"
-  check "the setup screen suggests the folder CYFR_FOLDER names" screen_shows "/home/proof/setup-here" 30
+  check "the setup screen names the folder CYFR_FOLDER names" screen_shows "/home/proof/setup-here" 30
   screen_shows "Set up and start" 120 || { guest_screenshot setup-app-stuck.png || true; fail "Set up and start was not offered within 120 s: Docker did not answer the app's setup (setup-app-stuck.png)"; }
   guest_screenshot setup-app-ready.png || fail "the setup screen was not captured"
   screen_press "Set up and start" || fail "Set up and start was not on the display ($GUEST_DIR/screen-press.txt)"

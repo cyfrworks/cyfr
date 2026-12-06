@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -73,13 +72,6 @@ const (
 	// its lock says, which then names none.
 	TypeLeave    = "leave"
 	TypeShutdown = "shutdown"
-	// FolderPicked is main's answer to the person's pick of a folder (the
-	// chooser's Change…): the folder, absolute, or none where the person
-	// cancelled or the pick ended unanswered, with the epoch and the pick
-	// the chooser asked it for, as its address named them. Main sends one
-	// for each pick and none otherwise; the page that asked never names a
-	// folder.
-	TypeFolderPicked = "folder-picked"
 	// Forget is the person's confirmed Forget of the CYFR at home on this
 	// computer, which main sends only once it left that CYFR: cyfr marks it
 	// being forgotten and asks main to erase each of its stores (erase).
@@ -109,18 +101,15 @@ var fields = map[string]struct{ required, optional []string }{
 	TypeLock:         {},
 	TypeLeave:        {required: []string{"id"}},
 	TypeShutdown:     {},
-	TypeFolderPicked: {required: []string{"path", "epoch", "pick"}},
 	TypeForget:       {required: []string{"home"}},
 	TypeErased:       {required: []string{"id", "ok"}},
 	TypeUpdate:       {required: []string{"offer"}},
 	TypeUpdateClosed: {},
 }
 
-var fromMain = []string{TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeFolderPicked, TypeForget, TypeErased, TypeUpdate,
-	TypeUpdateClosed}
+var fromMain = []string{TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeForget, TypeErased, TypeUpdate, TypeUpdateClosed}
 
-// Message is one message in either direction. Path is a folder-picked
-// answer's folder, nil when none was picked. Attempt is a proposal's
+// Message is one message in either direction. Attempt is a proposal's
 // number, from 1, and ID a departure's (leave and left), from 1.
 type Message struct {
 	Type    string
@@ -147,22 +136,11 @@ type Message struct {
 	// socks5://127.0.0.1:<port> (link.ServeSOCKS): main gives that CYFR's
 	// sessions this proxy alone, its own loopback bypass taken away.
 	Proxy string
-	Path  *string
-	// Epoch and Pick are what the chooser showed as it asked for the pick
-	// a folder-picked answers: the time since a lock, and the picks
-	// answered before it. cyfr takes only the answer to the pick asked
-	// for now.
-	Epoch, Pick uint64
 }
 
 // maxWhole is the largest whole number both sides read exactly, a
 // JavaScript number's.
 const maxWhole = 1<<53 - 1
-
-// absolute is whether a folder-picked folder is spelled from a root, on
-// any system the app runs on: /, a drive's letter, colon and separator, or
-// a share's two backslashes (process.js absolute).
-var absolute = regexp.MustCompile(`^(/|\\\\|[A-Za-z]:[\\/])`).MatchString
 
 // Refusal is why a line is not a message this side reads.
 type Refusal struct{ Reason string }
@@ -208,9 +186,6 @@ func ReadFromMain(line []byte) (Message, error) {
 		if !ok {
 			return Message{}, refuse("fields")
 		}
-		if f == "path" && string(raw) == "null" {
-			continue
-		}
 		if f == "attempt" || f == "id" || f == "offer" {
 			n := &msg.Attempt
 			switch f {
@@ -224,17 +199,6 @@ func ReadFromMain(line []byte) (Message, error) {
 			}
 			continue
 		}
-		if f == "epoch" || f == "pick" {
-			n := &msg.Epoch
-			if f == "pick" {
-				n = &msg.Pick
-			}
-			// null is no number: JSON leaves a number it decodes as it was.
-			if string(raw) == "null" || json.Unmarshal(raw, n) != nil || *n > maxWhole {
-				return Message{}, refuse("fields")
-			}
-			continue
-		}
 		if f == "ok" {
 			if string(raw) != "true" && string(raw) != "false" {
 				return Message{}, refuse("fields")
@@ -243,7 +207,7 @@ func ReadFromMain(line []byte) (Message, error) {
 			continue
 		}
 		var s string
-		if json.Unmarshal(raw, &s) != nil || s == "" || f == "path" && !absolute(s) {
+		if json.Unmarshal(raw, &s) != nil || s == "" {
 			return Message{}, refuse("fields")
 		}
 		// The CYFR a forget names is an origin in its one spelling.
@@ -252,11 +216,8 @@ func ReadFromMain(line []byte) (Message, error) {
 				return Message{}, refuse("fields")
 			}
 		}
-		switch f {
-		case "home":
+		if f == "home" {
 			msg.Home = s
-		case "path":
-			msg.Path = &s
 		}
 	}
 	return msg, nil

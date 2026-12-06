@@ -820,10 +820,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/locus-runtime-image/runners.py", ~w(initial_credit)},
       {"tests/locus-runtime-image/worker_auth.py", ~w(ops codes)}
     ],
-    "setup-folders.json" => [
-      {"apps/codex/cmd/setup_test.go", ~w(systems taken refused)},
-      {"apps/codex/desktop/test/policy.test.mjs", ~w(systems taken refused)}
-    ],
     "sign_in.json" => [
       {"apps/codex/desktop/test/main.test.mjs", ~w(home requests)},
       {"apps/codex/desktop/test/policy.test.mjs", ~w(home max_fragment_bytes requests)},

@@ -78,7 +78,6 @@ function reset({relaunch = false} = {}) {
   world.relaunched = null
   world.wholeDocument = false
   world.refuseLoad = false
-  world.dialogs = []
   world.opened = []
   world.app.removeAllListeners()
   world.powerMonitor.removeAllListeners()
@@ -322,8 +321,8 @@ function fromPartition(partition) {
 }
 
 world.app = Object.assign(new EventEmitter(), {
-  commandLine: {getSwitchValue: (name) => ({"screen-project": world.screen, "setup-project": world.setup})[name] ?? "",
-    hasSwitch: (name) => ({"screen-project": world.screen, "setup-project": world.setup, quit: world.quitSwitch,
+  commandLine: {getSwitchValue: (name) => ({"screen-project": world.screen})[name] ?? "",
+    hasSwitch: (name) => ({"screen-project": world.screen, quit: world.quitSwitch,
       updated: world.updatedSwitch})[name] !== undefined,
     appendSwitch: (...a) => world.switches.push(a)},
   enableSandbox() {}, configureWebAuthn() {},
@@ -399,9 +398,7 @@ mock.module("electron", {exports: {
     showMessageBox: (parent, options) => {
       world.boxes.push({parent, options})
       return world.messageBox(parent, options)
-    },
-    // The system's folder dialog, open until the test answers it.
-    showOpenDialog: (parent, options) => new Promise((answer) => world.dialogs.push({parent, options, answer}))},
+    }},
   Menu: {setApplicationMenu: (menu) => world.menus.push(menu),
     // A menu main pops up: its items, for the test to press one, and where.
     buildFromTemplate: (items) => {
@@ -2123,60 +2120,22 @@ test("localhost and every name under it, a private address among them, are 127.0
   assert.ok(child.heard.some((m) => m.type === "home-ready" && m.home === "http://h-xeypbemm44chehc5.localhost:4000" && m.attempt === 1))
 })
 
-// ---- the folder CYFR is set up in on this computer ----
+// ---- CYFR's folder on this computer ----
 
-// Change…, as the chooser shown in epoch 1 asks for its pick 0.
-const PICK = "http://127.0.0.1:7340/bootstrap/pick?epoch=1&pick=0"
-const folders = () => child.heard.filter((m) => m.type === "folder-picked")
-
-test("Change… opens the system's folder dialog over the app's window, never loads, and cyfr hears the folder once", async () => {
+// The chooser's old address for another folder: it never loads, and the
+// app asks the system nothing and tells cyfr nothing of it.
+test("the chooser's address for another folder never loads and asks nothing", async () => {
   for (const road of [false, true]) {
     await started(road)
     const w = content()
-    assert.ok(navigate(w, PICK).prevented, "its address never loads")
-    assert.equal(world.dialogs.length, 1)
-    const [{parent, options}] = world.dialogs
-    assert.equal(parent, frame(), "over the app's window")
-    assert.deepEqual(options.properties, ["openDirectory", "createDirectory"])
-    assert.ok(navigate(w, PICK).prevented)
-    assert.equal(world.dialogs.length, 1, "one pick at a time")
-    world.dialogs[0].answer({canceled: false, filePaths: ["/home/ada/elsewhere"]})
+    const heard = child.heard.length
+    for (const url of ["http://127.0.0.1:7340/bootstrap/pick?epoch=1&pick=0", "http://127.0.0.1:7340/bootstrap/folder"]) {
+      assert.ok(navigate(w, url).prevented, `${url} never loads`)
+    }
     await settled()
-    assert.deepEqual(folders(), [{version: VERSION, type: "folder-picked", path: "/home/ada/elsewhere", epoch: 1, pick: 0}])
-    navigate(w, PICK)
-    world.dialogs[1].answer({canceled: true, filePaths: []})
-    await settled()
-    assert.deepEqual(folders().at(-1), {version: VERSION, type: "folder-picked", path: null, epoch: 1, pick: 0}, "cancelled")
+    assert.deepEqual(child.heard.slice(heard), [], "cyfr hears nothing of it")
+    assert.deepEqual(world.opened, [])
     assert.equal(content(), w, "the chooser stands")
-    assert.deepEqual(world.fetched, [])
-  }
-})
-
-test("a redirect, or a page other than the chooser, opens no dialog", async () => {
-  await started(false)
-  const w = content()
-  assert.ok(redirected(w, PICK).prevented)
-  assert.ok(await opens())
-  await give(w)
-  assert.ok(navigate(w, PICK).prevented)
-  assert.equal(world.dialogs.length, 0)
-  assert.deepEqual(folders(), [])
-})
-
-test("a lock, or the chooser leaving, answers the pick with none at once, and the dialog's folder after is dropped", async () => {
-  const ends = {
-    "cyfr's lock": async () => saysLocked({}),
-    "the chooser loading again": async (w) => { w.webContents.reload(); await settled() },
-    "a dialog that failed": async () => { world.dialogs[0].answer(Promise.reject(new Error("no portal"))); await settled() }
-  }
-  for (const [name, end] of Object.entries(ends)) {
-    await started(false)
-    navigate(content(), PICK)
-    await end(content())
-    assert.deepEqual(folders(), [{version: VERSION, type: "folder-picked", path: null, epoch: 1, pick: 0}], name)
-    world.dialogs[0].answer({canceled: false, filePaths: ["/home/ada/elsewhere"]})
-    await settled()
-    assert.deepEqual(folders(), [{version: VERSION, type: "folder-picked", path: null, epoch: 1, pick: 0}], `${name}: the late folder is dropped`)
   }
 })
 
@@ -2361,26 +2320,30 @@ test("only an explicit project makes the app a screen; another switch value is r
   world.exited = undefined
 })
 
-test("the folder cyfr setup opened the app in is the one its cyfr suggests; a switch naming no folder is refused", async () => {
-  const folder = process.platform === "win32" ? "C:\\Users\\ana\\setup-here" : "/home/ana/setup-here"
-  world.setup = folder
-  try {
-    await started(true)
-    assert.deepEqual(world.spawned, [["desktop-serve", folder]])
-    for (const value of ["", "setup-here", process.platform === "win32" ? "C:\\Users\\..\\ana" : "/home/ana/../bob"]) {
-      world.setup = value
-      world.exited = undefined
-      const said = await started(true)
-      assert.equal(world.exited, 2, value)
-      assert.deepEqual(world.spawned, [], value)
-      assert.ok(said.some((l) => l.startsWith("refused: --setup-project")), value)
-    }
-  } finally {
-    world.setup = undefined
-    world.exited = undefined
-  }
+// The app sets CYFR up in CYFR's folder alone, which its cyfr reads from
+// the app's own environment: it starts cyfr naming no folder, and a
+// --setup-project is refused as any switch the app does not take.
+test("the app's cyfr is started naming no folder, and --setup-project is refused as any switch the app does not take", async () => {
   await started(true)
-  assert.deepEqual(world.spawned, [["desktop-serve"]], "no switch, ~/cyfr")
+  assert.deepEqual(world.spawned, [["desktop-serve"]])
+  const argv = process.argv
+  for (const value of ["/home/ana/setup-here", ""]) {
+    reset()
+    world.exited = undefined
+    process.argv = [argv[0], `--setup-project=${value}`]
+    const said = []
+    try {
+      startApp({cyfr: "/opt/cyfr/resources/cyfr", say: (line) => said.push(line)})
+    } finally {
+      process.argv = argv
+    }
+    await settled()
+    assert.equal(world.exited, 2, value)
+    assert.deepEqual(said, ["refused: --setup-project is not taken"], value)
+    assert.deepEqual(world.spawned, [], value)
+    assert.deepEqual(world.frames, [], value)
+  }
+  world.exited = undefined
 })
 
 test("the screen's first page is the chooser with its rail, as a desktop's: the shell's own page instead ends the app", ON_LINUX, async () => {

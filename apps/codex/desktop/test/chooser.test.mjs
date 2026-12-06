@@ -37,7 +37,7 @@ const ROAD = "#road=passkey"
 // its requests, so what the page stores, sends and names is recorded
 // (stored, bodies, headers) to show none of it is one.
 async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (notice ? `&notice=${notice}` : ""),
-  {type = "navigate", saved = null, picked = {}, docker = [], setup = {}, refused = {}} = {}) {
+  {type = "navigate", saved = null, docker = [], setup = {}, refused = {}} = {}) {
   const elements = new Map()
   for (const [tag, id] of page.matchAll(/<[a-z0-9]+\b[^>]*\bid="([a-z]+)"[^>]*>/g)) {
     const listeners = {}
@@ -77,7 +77,7 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
       // before it answers OK.
       const status = refused[path]?.shift()
       if (status) return {ok: false, status, json: async () => ({})}
-      return {ok: true, status: 200, json: async () => (path === "/bootstrap/state" ? state : path === "/bootstrap/folder" ? picked : path === "/bootstrap/docker" ? docker.shift() : setup[path] ? setup[path].shift() : connected)}
+      return {ok: true, status: 200, json: async () => (path === "/bootstrap/state" ? state : path === "/bootstrap/docker" ? docker.shift() : setup[path] ? setup[path].shift() : connected)}
     }
   })
   await settled()
@@ -431,31 +431,16 @@ test("every notice against every way a load of the chooser can begin: main's alo
   }
 })
 
-// Setting up CYFR on this computer: the folder is cyfr's word, and Change…
-// asks main, never naming one.
-test("the chooser shows the folder cyfr names, and Change… asks main, then shows the folder cyfr answers", async () => {
-  for (const [seen, state] of [[0, {folder: "/home/ada/cyfr"}], [3, {folder: "/home/ada/there", picks: 3, epoch: 2}]]) {
-    const {$, went} = await chooser("", state, OPEN, "#road=words", {picked: {folder: "/home/ada/elsewhere", picks: seen + 1}})
-    assert.equal($("choose").hidden, false)
-    assert.equal($("folder").textContent, state.folder)
-    $("change").fire("click")
-    assert.deepEqual(went.pressed, [`/bootstrap/pick?epoch=${state.epoch ?? 0}&pick=${seen}`],
-      "main is asked by its own address, naming the time the page was shown in and the picks it has seen")
-    assert.deepEqual(went.asked, [["/bootstrap/folder", {picks: seen}]], "cyfr is asked for the answer after the picks seen")
-    await settled()
-    assert.equal($("folder").textContent, "/home/ada/elsewhere")
-    $("change").fire("click")
-    await settled()
-    assert.deepEqual(went.asked.at(-1), ["/bootstrap/folder", {picks: seen + 1}], "the next waits for the next answer")
-  }
-})
-
-test("the chooser never names a folder, and says why a pick went unanswered", async () => {
-  const {$, went} = await chooser("", {folder: "/home/ada/cyfr"}, OPEN, "#road=words", {picked: {error: "CYFR locked. Connect again."}})
-  $("change").fire("click")
+// Setting up CYFR on this computer: in CYFR's one folder, cyfr's word,
+// and no other.
+test("the setup screen names the folder cyfr answers, offers no other, and no request names one", async () => {
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr"}, OPEN, "#road=words", {docker: [{docker: {ready: true}}]})
+  $("here").fire("click")
   await settled()
+  assert.equal($("setup").hidden, false)
   assert.equal($("folder").textContent, "/home/ada/cyfr")
-  assert.equal($("notice").textContent, "CYFR locked. Connect again.")
+  assert.equal($("change"), undefined, "no Change…")
+  assert.ok(!/Change|pick/.test(page), "the page offers no other folder")
   for (const [, body] of went.asked) assert.ok(!JSON.stringify(body).includes("/home/ada"), JSON.stringify(body))
 })
 
@@ -532,7 +517,7 @@ test("Set up and start shows its steps as they begin, then opens the CYFR set up
     "/bootstrap/setup", "/bootstrap/open"])
   assert.deepEqual(went.asked.filter(([p]) => p === "/bootstrap/setup").map(([, b]) => b), [{seen: 1}, {seen: 2}, {seen: 5}],
     "each wait is for the step after the one shown")
-  assert.deepEqual(went.asked.find(([p]) => p === "/bootstrap/start")[1], {picks: 0, run: 0}, "the page names no folder: the pick and the setup it shows")
+  assert.deepEqual(went.asked.find(([p]) => p === "/bootstrap/start")[1], {run: 0}, "the page names no folder: the setup it shows")
   assert.deepEqual(progressOf($), ["Setting up CYFR in /home/ada/cyfr", ...SETUP_WORDS])
   assert.deepEqual(went.byItself, ["/"], "then the first person's page")
 })
@@ -546,7 +531,7 @@ test("a setup that failed says why and offers Try again, which starts it again",
   $("start").fire("click")
   await settled()
   assert.equal($("notice").textContent, "CYFR cannot be set up in /home/ada itself. Nothing was changed.")
-  assert.deepEqual([$("retry").hidden, $("change").hidden, $("go").hidden], [false, false, true])
+  assert.deepEqual([$("retry").hidden, $("go").hidden], [false, true])
   $("retry").fire("click")
   await settled()
   assert.equal(went.asked.filter(([p]) => p === "/bootstrap/start").length, 2)
@@ -569,7 +554,7 @@ test("after a lock the chooser shows the setup's progress again, and once it is 
     assert.deepEqual(went.byItself, [])
     $("go").fire("click")
     await settled()
-    assert.deepEqual(went.asked.at(-1), ["/bootstrap/open", {picks: 0, run: 1}], "Open CYFR is the press, for the folder and the setup shown")
+    assert.deepEqual(went.asked.at(-1), ["/bootstrap/open", {run: 1}], "Open CYFR is the press, for the setup shown")
   }
 })
 
@@ -577,34 +562,18 @@ test("the CYFR set up opens at the device's pages on the six-word road, through 
   const done = {setup: {run: 1, folder: "/home/ada/cyfr", steps: ["files", "settings", "images", "start"], done: true, seq: 2}}
   for (const [road, byItself] of [["#road=words", ["/"]], [ROAD, []]]) {
     const setup = {"/bootstrap/start": [running([], 1)], "/bootstrap/setup": [done], "/bootstrap/open": [{cyfr: "http://h-xeypbemm44chehc5.localhost:4000", next: "/"}]}
-    const {$, went} = await chooser("", {folder: "/home/ada/cyfr", picks: 1, epoch: 4}, {}, road, {docker: [{docker: {ready: true}}], setup})
+    const {$, went} = await chooser("", {folder: "/home/ada/cyfr", epoch: 4}, {}, road, {docker: [{docker: {ready: true}}], setup})
     $("here").fire("click")
     await settled()
     $("start").fire("click")
     await settled()
-    assert.deepEqual(went.asked.find(([p]) => p === "/bootstrap/start")[1], {picks: 1, run: 0}, road)
-    assert.deepEqual(went.asked.at(-1), ["/bootstrap/open", {picks: 1, run: 1}], road)
+    assert.deepEqual(went.asked.find(([p]) => p === "/bootstrap/start")[1], {run: 0}, road)
+    assert.deepEqual(went.asked.at(-1), ["/bootstrap/open", {run: 1}], road)
     // The device's pages make the first person on the six-word road; on
     // the passkey road main opens the CYFR's setup page itself.
     assert.deepEqual(went.byItself, byItself, road)
     assert.deepEqual(went.epochs, [0, 4, 4, 4, 4], "the state asked first, then each request in the time it answered")
   }
-})
-
-test("a Start refused because the folder changed shows the folder now and its sentence, and the next press is for it", async () => {
-  const changed = "The folder changed to /home/ada/other. Check it, then press Set up and start again."
-  const setup = {"/bootstrap/start": [{folder: "/home/ada/other", picks: 2, error: changed}, running([], 1)]}
-  const {$, went} = await chooser("", {folder: "/home/ada/cyfr", picks: 1}, {}, "#road=words", {docker: [{docker: {ready: true}}], setup})
-  $("here").fire("click")
-  await settled()
-  $("start").fire("click")
-  await settled()
-  assert.equal($("folder").textContent, "/home/ada/other")
-  assert.equal($("notice").textContent, changed)
-  assert.equal($("start").hidden, false, "Set up and start is still offered")
-  $("start").fire("click")
-  await settled()
-  assert.deepEqual(went.asked.filter(([p]) => p === "/bootstrap/start").map(([, b]) => b), [{picks: 1, run: 0}, {picks: 2, run: 0}])
 })
 
 test("a refused Open of the CYFR set up says why", async () => {
@@ -630,7 +599,7 @@ test("a folder set up already offers Open CYFR on the setup screen, and none is 
     if (!offered) continue
     $("go").fire("click")
     await settled()
-    assert.deepEqual(went.asked.at(-1), ["/bootstrap/open", {picks: 0, run: 0}])
+    assert.deepEqual(went.asked.at(-1), ["/bootstrap/open", {run: 0}])
     assert.deepEqual(went.byItself, ["/"])
   }
 })
@@ -719,14 +688,14 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
   $("acmeemail").value = "ops@example.com"
   $("way").fire("submit")
   await settled()
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {kind: "domain", domain: "cyfr.example.com", acme_email: "ops@example.com"}}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {way: {kind: "domain", domain: "cyfr.example.com", acme_email: "ops@example.com"}}])
   assert.equal($("shown").textContent, preview.join("\n"))
   assert.deepEqual([$("shown").hidden, $("make").hidden, $("keep").hidden, $("show").hidden], [false, false, false, true])
 
   $("make").fire("click")
   await settled()
   // cyfr keeps the change it showed: the page names its number alone.
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {picks: 0, shown: 7}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {shown: 7}])
   assert.equal($("notice").textContent, refused)
   assert.equal($("make").hidden, true)
   assert.equal($("leave").hidden, false)
@@ -762,12 +731,12 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
 
   $("linkswitch").fire("click")
   await settled()
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {link: "off"}}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {way: {link: "off"}}])
   assert.equal($("shown").textContent, preview.join("\n"))
   assert.deepEqual([$("make").hidden, $("keep").hidden], [false, false])
   $("make").fire("click")
   await settled()
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {picks: 0, shown: 4}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {shown: 4}])
   assert.equal($("shown").textContent, "The CYFR app no longer reaches this server through its link.")
   assert.deepEqual([$("linkis").textContent, $("linkline").hidden, $("linktext").hidden, $("linkqr").hidden], ["off", true, true, true])
   assert.equal($("linkswitch").textContent, "Turn the link on")
@@ -776,7 +745,7 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
   // refusal says, off.
   $("linkswitch").fire("click")
   await settled()
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {link: "on"}}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {way: {link: "on"}}])
   $("make").fire("click")
   await settled()
   assert.equal($("notice").textContent, refused)
@@ -851,7 +820,7 @@ test("a preview answered after the form was edited is not shown, and nothing can
   $("domain").value = "cyfr.example.com"
   $("way").fire("submit")
   await settled()
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {kind: "domain", domain: "cyfr.example.com", acme_email: ""}}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {way: {kind: "domain", domain: "cyfr.example.com", acme_email: ""}}])
   $("domain").value = "elsewhere.example.com"
   $("way").fire("input")
   answer({ways: {...now, preview: ["CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine."]}})
@@ -919,7 +888,7 @@ test("a change shown is made only as shown: an edit after it hides Make this cha
   $("way").fire("input")
   $("way").fire("submit")
   await settled()
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {kind: "none"}}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {way: {kind: "none"}}])
   assert.equal($("make").hidden, false)
   $("way").fire("input")
   assert.deepEqual([$("make").hidden, $("shown").hidden, $("show").hidden], [true, true, false])

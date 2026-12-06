@@ -4,11 +4,8 @@
 package cmd
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,10 +27,11 @@ func standInApp(t *testing.T, display bool) string {
 	return record
 }
 
-// cyfr setup starts the installed app with CYFR's folder as the folder it
-// suggests, whichever directory it runs in, says so, and returns without
-// waiting for it, writing nothing.
-func TestSetupOpensTheAppWithCYFRsFolder(t *testing.T) {
+// cyfr setup starts the installed app with no folder or other argument,
+// whichever directory it runs in and whatever CYFR_FOLDER names (the app's
+// cyfr reads that itself), says so naming no directory, and returns
+// without waiting for it, writing nothing.
+func TestSetupOpensTheAppSuggestingNothing(t *testing.T) {
 	record := standInApp(t, true)
 	ranIn := t.TempDir()
 	t.Chdir(ranIn)
@@ -43,7 +41,7 @@ func TestSetupOpensTheAppWithCYFRsFolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr setup answered %v\n%s", err, out)
 	}
-	if want := "Opening the CYFR app for " + dir + ".\n"; out != want {
+	if want := "Opening the CYFR app.\n"; out != want {
 		t.Errorf("cyfr setup printed %q, want %q", out, want)
 	}
 	var started []byte
@@ -56,8 +54,8 @@ func TestSetupOpensTheAppWithCYFRsFolder(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded wait for a program this test does not hold to write its record
 	}
-	if got, want := strings.Fields(string(started)), []string{"--setup-project=" + dir}; len(got) != 2 || filepath.Base(got[0]) != "CYFR" || got[1] != want[0] {
-		t.Errorf("the app was started as %q, want CYFR %s", started, want[0])
+	if got := strings.Fields(string(started)); len(got) != 1 || filepath.Base(got[0]) != "CYFR" {
+		t.Errorf("the app was started as %q, want CYFR alone", started)
 	}
 	if entries, _ := os.ReadDir(ranIn); len(entries) != 0 {
 		t.Errorf("cyfr setup wrote %d entries in the directory it ran in, want none", len(entries))
@@ -76,9 +74,9 @@ func TestSetupRefusesWithoutTheAppOrADisplay(t *testing.T) {
 		display bool
 		want    string
 	}{
-		{"no app", false, true, "cyfr setup opens the CYFR app, which is not installed here. Run cyfr init at a terminal."},
-		{"no app, no display", false, false, "cyfr setup opens the CYFR app, which is not installed here. Run cyfr init at a terminal."},
-		{"no display", true, false, "This machine has no display for the CYFR app. Run cyfr init here instead."},
+		{"no app", false, true, "cyfr setup opens the CYFR app, which is not installed here. Run cyfr up at a terminal."},
+		{"no app, no display", false, false, "cyfr setup opens the CYFR app, which is not installed here. Run cyfr up at a terminal."},
+		{"no display", true, false, "This machine has no display for the CYFR app. Run cyfr up here instead."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			record := standInApp(t, c.display)
@@ -95,51 +93,5 @@ func TestSetupRefusesWithoutTheAppOrADisplay(t *testing.T) {
 				t.Errorf("cyfr setup started the app (%v)", err)
 			}
 		})
-	}
-}
-
-// setupFolders is tests/fixtures/setup-folders.json: per system, the
-// folder forms the app takes and those it refuses.
-type setupFolders struct {
-	Systems map[string]struct {
-		Taken   []string `json:"taken"`
-		Refused []string `json:"refused"`
-	} `json:"systems"`
-}
-
-// The folders the app takes are those this system calls absolute, and the
-// ones it refuses are relative or hold a . or .. after their volume, which
-// filepath.Abs never answers: the launcher hands over only forms the app
-// takes (the app's policy test reads the same file).
-func TestSetupFolderFormsAreTheSystems(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "setup-folders.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var all setupFolders
-	if err := json.Unmarshal(raw, &all); err != nil {
-		t.Fatal(err)
-	}
-	forms, ok := all.Systems[runtime.GOOS]
-	if !ok || len(forms.Taken) == 0 || len(forms.Refused) == 0 {
-		t.Fatalf("setup-folders.json has no forms for %s", runtime.GOOS)
-	}
-	unresolved := func(dir string) bool {
-		rest := dir[len(filepath.VolumeName(dir)):]
-		return !slices.ContainsFunc(strings.FieldsFunc(rest, func(r rune) bool { return os.IsPathSeparator(uint8(r)) }),
-			func(s string) bool { return s == "." || s == ".." })
-	}
-	for _, dir := range forms.Taken {
-		if !filepath.IsAbs(dir) || !unresolved(dir) {
-			t.Errorf("%q is taken, but this system does not call it absolute with nothing to resolve", dir)
-		}
-	}
-	for _, dir := range forms.Refused {
-		if filepath.IsAbs(dir) && unresolved(dir) {
-			t.Errorf("%q is refused, but this system calls it absolute with nothing to resolve", dir)
-		}
-	}
-	if here, err := filepath.Abs("."); err != nil || !filepath.IsAbs(here) || !unresolved(here) {
-		t.Errorf("the working directory is %q (%v), not a form the app takes", here, err)
 	}
 }
