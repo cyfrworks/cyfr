@@ -8,8 +8,8 @@
 # account, with the screen's keyboard (wvkbd), its watches (swayidle on a
 # stand-in logind, ../screen/login1.py) and a loop standing in for the
 # screen's launcher. Its folder's CYFR, This box, runs on this machine's
-# Docker, set up by the box's account with `cyfr init` and setup's own
-# start; the CYFR elsewhere, x.test, has a domain address behind a TLS front,
+# Docker, set up and started by the box's account through setup's own
+# start, as the CYFR app's Set up and start runs it; the CYFR elsewhere, x.test, has a domain address behind a TLS front,
 # a release of the same image. Both read their people's accounts at the
 # account service dir.test, the cyfr.run stand-in
 # (tests/registry-stand-in/standin.py) behind a TLS front. Every press is a person's,
@@ -479,10 +479,8 @@ docker run -d --init --name "$CLIENT" --network host ${HEAVY_CHECK_CPUS:+--cpuse
 docker exec -e FIX="$FIX" -e PROOF_UID="$(id -u)" -e DOCKER_GID="$(stat -c %g /var/run/docker.sock)" "$CLIENT" \
   bash "$FIX/box.sh" --inside >"$WORK/prepare.log" 2>&1 || { tail -n 30 "$WORK/prepare.log" >&2; fail "the client could not be prepared"; }
 
-step "This box set up by the box's account: cyfr init, then setup's start"
+step "This box set up and started by the box's account through setup's start"
 as_box() { docker exec -u proof -e HOME=/home/proof -e CYFR_FOLDER="$BOXDIR" "$CLIENT" "$@"; }
-as_box timeout 300 /opt/cyfr/resources/cyfr init --no-interactive --no-pull >"$WORK/init.log" 2>&1 ||
-  { tail -n 30 "$WORK/init.log" >&2; fail "cyfr init failed in This box's folder"; }
 # setup's work ends at the end of its stdin, which a pipe held open here keeps.
 as_box timeout 600 bash -c 'mkfifo /tmp/held && exec 3<>/tmp/held && exec /opt/cyfr/resources/cyfr internal setup-project run "$CYFR_FOLDER" <&3' \
   >"$WORK/setup.log" 2>&1 || true

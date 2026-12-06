@@ -133,7 +133,7 @@ is done:
 **A start.** On its first run the loop makes `.env` mode 0600 and writes
 into it what a `mix` boot needs and nothing sets: `CYFR_SETUP_TOKEN`, the
 runtime root, the backends key and the tunnel key (`CYFR_LINK_KEY` and
-`CYFR_LINK_PUBLIC`), minted as `cyfr init` mints them. Later runs keep
+`CYFR_LINK_PUBLIC`), minted as the first `cyfr up` mints them. Later runs keep
 every value, so a worktree keeps its private name. The builds key, which a `mix` boot refuses without
 the backends' URL only the stack sets, is minted for each run unless `.env`
 sets one. It then builds the tree's Locus image with `scripts/image.sh`
@@ -142,7 +142,7 @@ shares one), starts the containers, and runs `mix phx.server` in the
 foreground at its private address, `http://h-<16 letters and
 digits>.localhost:4000`, which it prints. The run that writes the setup
 token prints the setup link there, `<private address>/setup#<token>`, as
-`cyfr init` does: it asks for a name and a passkey at the local cyfr.run's
+`cyfr up` does: it asks for a name and a passkey at the local cyfr.run's
 account pages, which set up CYFR's first person, who administers it, and
 shows their recovery code. Prism and the server reload as their files
 change; a change under `apps/locus` or to the Locus image's other inputs

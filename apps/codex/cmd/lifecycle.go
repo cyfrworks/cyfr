@@ -629,11 +629,7 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 		}
 	}
 	if hosting {
-		if err := runUp(ctx, out); err != nil {
-			return errors.Join(err, screenErr)
-		}
-		hostingEnding(out)
-		return screenErr
+		return errors.Join(startHosting(ctx, out), screenErr)
 	}
 	return errors.Join(screenErr, reachAndStart(ctx, out))
 }
@@ -764,12 +760,11 @@ func askNonEmpty(ctx context.Context, in *bufio.Reader, out io.Writer, question 
 // setup link.
 const hostingCreate = `docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://<its address>"}))'`
 
-// hostingEnding is a new hosting machine's last word, after its start:
-// the next step, which gives no setup link: the machine has none, and
-// each CYFR's is its create's answer. The create command is bare docker,
-// which cyfr does not carry through the docker group: where the first run
-// went through it (groupRunning), the terminal is told to log in again
-// first.
+// hostingEnding is a hosting machine's last word after each start: the
+// next step, which gives no setup link: the machine has none, and each
+// CYFR's is its create's answer. The create command is bare docker, which
+// cyfr does not carry through the docker group: where the run went
+// through it (groupRunning), the terminal is told to log in again first.
 func hostingEnding(out io.Writer) {
 	if groupRunning {
 		fmt.Fprintln(out, "Log in again first: the docker group applies from your next login.")
@@ -1301,13 +1296,13 @@ On Ubuntu 26.04 with AppArmor on, before it writes anything, it offers the AppAr
 
 .env gets the stack's keys: CYFR_SECRET_KEY_BASE, CYFR_LOCUS_BACKENDS_KEY, CYFR_SETUP_TOKEN, the runtime root CYFR_LOCUS_RUNTIME_ROOT with the LOCUS_RUNTIME_KEY derived from it for LOCUS_RUNTIME_SERVICE_ID (wrk_locus unless .env names another), CYFR_LOCUS_BUILDS_KEY, so builds are on, CYFR_CRYPTO_KEYRING, the keyring CYFR seals its data at rest with, which cyfr does not start without and nothing derives, CYFR_INSTANCE_ID, the id that names this CYFR and that its database records, and the tunnel key: CYFR_LINK_KEY, its private half and pre-shared key, and CYFR_LINK_PUBLIC, its public half, which names CYFR's private address, http://h-<16 letters and digits>.localhost:<CYFR_PORT>, the address this computer reaches it at whatever its browser address. CYFR_SETUP_TOKEN is the key of the setup link, <CYFR address>/setup#<token>: opened once CYFR is up, it sets up CYFR's first person, who administers it, with their account, and once someone is set up it opens nothing. It also assigns CYFR_CORS_ALLOWED_ORIGINS the empty allowlist, since cyfr serves Prism, the API, /mcp and the tinctures from its own origin and no browser client of this stack is cross-origin.
 
-Then, at a terminal, for a new CYFR, it asks where you will open CYFR: 1, the default, on your phone and laptop too, through Tailscale (it needs a Tailscale account); 2, on this computer only; 3, anywhere on the internet at a domain of yours, which it asks for; 4, through a proxy of your own, asking its domain and how many proxies stand in front of CYFR (1 when not given). The answer is applied as 'cyfr access browser tailnet', 'domain --domain <domain>' or 'proxy --domain <domain> --proxy-hops <count>' applies it, without asking to confirm it: for Tailscale it prints the link that approves this machine on your tailnet, opens it in the default browser on a machine with a display, and waits for the approval. A change that is not made (a join that is declined, fails, expires or is cancelled with Ctrl-C, or a domain the change refuses) leaves CYFR reached from this computer only: it starts so, and the run ends on why and on the command that makes the change, with the exit status that command gives. A choice that needs one of that command's flags is answered 2 and made with the command afterwards. With no terminal (--no-interactive, CYFR_NO_INTERACTIVE or no tty) nothing is asked, the screen keeps its login prompt, and CYFR is reached from this computer only.
+Then, at a terminal, for a new CYFR, it asks where you will open CYFR: 1, the default, on your phone and laptop too, through Tailscale (it needs a Tailscale account); 2, on this computer only; 3, anywhere on the internet at a domain of yours, which it asks for; 4, through a proxy of your own, asking its domain and how many proxies stand in front of CYFR (1 when not given). The answer is applied as 'cyfr access browser tailnet', 'domain --domain <domain>' or 'proxy --domain <domain> --proxy-hops <count>' applies it, without asking to confirm it: for Tailscale it prints the link that approves this machine on your tailnet, opens it in the default browser on a machine with a display, and waits for the approval. A change that is not made (a join that is declined, fails or expires, or a domain the change refuses) leaves CYFR reached from this computer only: it starts so, and the run ends on why and on the command that makes the change, with the exit status that command gives. A choice that needs one of that command's flags is answered 2 and made with the command afterwards. With no terminal (--no-interactive, CYFR_NO_INTERACTIVE or no tty) nothing is asked, the screen keeps its login prompt, and CYFR is reached from this computer only. An interrupt (Ctrl-C) anywhere in the first run ends it: it says so, asks nothing more, starts nothing and exits 130; cyfr up run again goes on from what is there, keeping the files and keys, and asks how CYFR is reached while it has never started.
 
 The first run then starts CYFR as below, ending on how its first person is set up: the setup link (on a machine with no display and no browser address, with the ssh command that brings the address to another computer), or, with the screen, the reboot that shows setup there; then the link the CYFR app reaches it at, with its QR code.
 
-With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. It ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written.
+With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written.
 
-WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack.
+WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack; an ordinary CYFR that has never started is first asked, at a terminal, how it is reached, as the first run asks.
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
@@ -1381,9 +1376,19 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 		}
 	}
 	if hosting {
-		return runUp(ctx, out)
+		return startHosting(ctx, out)
 	}
 	return reachAndStart(ctx, out)
+}
+
+// startHosting starts the hosting machine in the working directory and
+// ends on its next step, the command that makes each CYFR.
+func startHosting(ctx context.Context, out io.Writer) error {
+	if err := runUp(ctx, out); err != nil {
+		return err
+	}
+	hostingEnding(out)
+	return nil
 }
 
 // runUp is cyfr up's start of the CYFR in the working directory.

@@ -426,7 +426,8 @@ pane_wait() {
 # second until a line matches the extended regex DONE, within SECONDS cut
 # at the case's deadline (PANE_BUDGET holds what it waited). Whenever more
 # lines match a PATTERN than it has answered, it types that PATTERN's
-# ANSWER: a line, or for @password the test account's password.
+# ANSWER: a line, for @password the test account's password, or for
+# @interrupt Ctrl-C.
 # PANE_ANSWERED[i] counts the answers to the i-th PATTERN, which is the
 # number of times what it matches was asked; PANE_SCREEN holds the last
 # read. Returns 1 at the deadline, or when a PATTERN is asked a fourth time.
@@ -457,6 +458,8 @@ pane_converse() {
       [ "${PANE_ANSWERED[i]}" -lt 3 ] || return 1
       if [ "${answers[i]}" = @password ]; then
         pane_password || return 1
+      elif [ "${answers[i]}" = @interrupt ]; then
+        guest_ssh 'tmux send-keys -t proof C-c' || return 1
       else
         pane_type "${answers[i]}" || return 1
       fi
@@ -504,8 +507,8 @@ pane_step() {
 # This tree's cyfr for the guests, built once per run and stamped as the
 # published release INSTALL_VERSION, with the releaseproof tag as the
 # update proofs build theirs (apps/codex/cmd/release_proof.go): it reads
-# its releases from GUEST_RELEASES on the guest, unsigned, so cyfr init
-# lays down this tree's scaffold (scripts/scaffold-tarball.sh), which
+# its releases from GUEST_RELEASES on the guest, unsigned, so cyfr up's
+# first run lays down this tree's scaffold (scripts/scaffold-tarball.sh), which
 # candidate_build makes beside it and candidate_scaffold_load puts there.
 # Its own bytes are not a signed release: the case runs it in place of the
 # program the installer put down, a stand-in for a signed candidate, and
@@ -522,7 +525,7 @@ candidate_build() {
   CANDIDATE_SCAFFOLD="$WORK/cyfr-scaffold.tar.gz"
   "$ROOT/scripts/scaffold-tarball.sh" "$CANDIDATE_SCAFFOLD" >>"$OUT/candidate-build.log" 2>&1 ||
     fail "this tree's scaffold did not build ($OUT/candidate-build.log)"
-  STAND_IN="stand-in: after the installer ran, cyfr is this tree's, built here with the releaseproof tag and stamped $INSTALL_VERSION, not a signed release's delivery; cyfr init lays down this tree's scaffold from $GUEST_RELEASES, unsigned"
+  STAND_IN="stand-in: after the installer ran, cyfr is this tree's, built here with the releaseproof tag and stamped $INSTALL_VERSION, not a signed release's delivery; cyfr up's first run lays down this tree's scaffold from $GUEST_RELEASES, unsigned"
   {
     echo "$STAND_IN"
     echo "built from $ROOT at $(git -C "$ROOT" rev-parse HEAD), with these changes:"
@@ -535,7 +538,8 @@ candidate_build() {
 
 # candidate_scaffold_load: the guest under way holds this tree's scaffold
 # as release INSTALL_VERSION's, and names it the newest, in
-# GUEST_RELEASES, root's and readable by every account, before cyfr init.
+# GUEST_RELEASES, root's and readable by every account, before the first
+# run.
 candidate_scaffold_load() {
   guest_copy_in "$CANDIDATE_SCAFFOLD" cyfr-scaffold.tar.gz || fail "the scaffold was not copied into the guest"
   guest_root "install -d -m 0755 $GUEST_RELEASES/$INSTALL_VERSION &&
@@ -563,8 +567,8 @@ candidate_app_build() {
     fail "the candidate app did not build, within 600 s or at all ($OUT/candidate-app.log)"
   CANDIDATE_DEB="$WORK/app/cyfr-desktop_${INSTALL_VERSION}_linux_amd64.deb"
   [ -f "$CANDIDATE_DEB" ] || fail "the candidate app's package is not at $CANDIDATE_DEB ($OUT/candidate-app.log)"
-  STAND_IN="$STAND_IN; the CYFR app's package is this tree's, around that cyfr, installed before cyfr init"
-  echo "stand-in: the CYFR app's package is this tree's, sha256 $(sha256sum <"$CANDIDATE_DEB" | cut -d ' ' -f 1), installed in the guest before cyfr init" >>"$OUT/candidate.txt"
+  STAND_IN="$STAND_IN; the CYFR app's package is this tree's, around that cyfr, installed before the first run"
+  echo "stand-in: the CYFR app's package is this tree's, sha256 $(sha256sum <"$CANDIDATE_DEB" | cut -d ' ' -f 1), installed in the guest before the first run" >>"$OUT/candidate.txt"
   ok "built the candidate app"
 }
 
@@ -608,10 +612,10 @@ FOLDER_DIGEST='find aqua -type f | LC_ALL=C sort | xargs -d "\n" sha256sum | sha
 aqua_digest() { (cd "$1" && sh -c "$FOLDER_DIGEST"); }
 
 # Loads the server and Locus images into the guest under way, whose
-# Docker cyfr init installed, and points the docker-compose.yml init laid
+# Docker the first run installed, and points the docker-compose.yml it laid
 # down at them: each line naming a cyfr or cyfr-locus image changes, and
 # nothing else. cyfr up starts what that file names and pulls nothing the
-# host holds. The aqua/ init wrote is this tree's seed/aqua, as the
+# host holds. The aqua/ the first run wrote is this tree's seed/aqua, as the
 # scaffold ships it.
 candidate_server_load() {
   local loaded image id
@@ -639,7 +643,7 @@ want = [app if n == "cyfr" else locus for n in named]
 sys.exit(0 if named.count("cyfr") == 2 and named.count("cyfr-locus") >= 1 and len(old) == len(named)
          and [l.split("image:")[1].strip() for l in new] == want else 1)' \
     "$GUEST_DIR/compose-candidate.diff" "$ROOT/docker-compose.yml" "$APP_IMAGE" "$LOCUS_IMAGE"
-  check "the guest's aqua/ is this tree's seed/aqua, file for file, as cyfr init laid it down" \
+  check "the guest's aqua/ is this tree's seed/aqua, file for file, as the first run laid it down" \
     test "$(guest_ssh "cd ~/cyfr && $FOLDER_DIGEST")" = "$(aqua_digest "$ROOT/seed")"
 }
 
@@ -661,9 +665,9 @@ sys.exit(0 if named.count("cyfr") == 2 and named.count("cyfr-locus") >= 1 and le
 ACCOUNT_SERVICE=https://dir.test
 STANDIN_DIR=/opt/proof-standin
 # The box's private address, http://<private name>.localhost:4000, the name
-# the tunnel key `cyfr init` minted in ~/cyfr/.env gives it
+# the tunnel key the first run minted in ~/cyfr/.env gives it
 # (apps/codex/internal/link): the home the proof asks what a cookie opens.
-# account_settings sets it, once init has written .env.
+# account_settings sets it, once the first run has written .env.
 BOX_HOME=""
 
 # box_address: the box's private address, from the public half of the
@@ -723,7 +727,7 @@ account_standin() {
     fail "the account service was not started in the guest ($GUEST_DIR/root.txt)"
 }
 
-# account_settings: once init has written .env, before cyfr up, .env names
+# account_settings: once the first run has written .env, before the start, .env names
 # the account service as the directory and the registry, lets the server's
 # calls reach Docker's default bridge gateway, where the guest's stand-in
 # answers it, and names the inetrc in ~/cyfr/data/proof/ (the data folder
@@ -731,7 +735,7 @@ account_standin() {
 # authority beside it, which account_trust loads.
 account_settings() {
   local gateway
-  BOX_HOME=$(box_address) || fail "~/cyfr/.env holds no tunnel key cyfr init minted"
+  BOX_HOME=$(box_address) || fail "~/cyfr/.env holds no tunnel key the first run minted"
   gateway=$(guest_root_out "docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'") &&
     [[ "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Docker's default bridge in the guest has no IPv4 gateway ($gateway)"
   printf '{host, {%s}, ["dir.test"]}.\n{lookup, [file, native]}.\n' "${gateway//./,}" |
@@ -747,7 +751,7 @@ account_settings() {
     sh "$GUEST_DIR/env-account.txt" "$ACCOUNT_SERVICE" "$gateway"
 }
 
-# link_off: once init has written .env, before cyfr up, the box's link is
+# link_off: once the first run has written .env, before the start, the box's link is
 # off, CYFR_LINK out of .env as `cyfr access link off` leaves it, as the
 # update and compose proofs turn it off and for their reason: on, the box
 # would reach tailcat.dev and Tailscale's relays every night.

@@ -76,6 +76,24 @@ func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
 	}
 }
 
+// Every cyfr up that starts a hosting machine ends on the command that
+// makes each CYFR, so one whose first run ended before its start (an
+// interrupt) is told its next step when cyfr up goes on.
+func TestUpOnAHostingMachineEndsOnTheCreateCommand(t *testing.T) {
+	newFirstRunScenario(t)
+	if _, err := runCommand(t, t.Context(), "up", "--no-pull", "--enterprise"); err != nil {
+		t.Fatalf("up --enterprise: %v", err)
+	}
+	_ = upCmd.Flags().Set("enterprise", "false")
+	text, err := runCommand(t, t.Context(), "up")
+	if err != nil {
+		t.Fatalf("up on the hosting machine: %v\n%s", err, text)
+	}
+	if !strings.HasSuffix(text, "Next: make each CYFR at the address your proxy serves it; the answer is its setup link:\n  "+hostingCreate+"\n") {
+		t.Errorf("up on the hosting machine printed:\n%s", text)
+	}
+}
+
 // The create command up --enterprise ends on is bare docker, which a
 // terminal older than the account's docker group cannot run: where the
 // first run itself ran through the group (groupRunning), it says to log in

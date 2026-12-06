@@ -158,13 +158,13 @@
 #          a reagent run on the shipped cyfr by the real runtime: the
 #          project's locus service and its guard started from the Locus
 #          image built from the tree, with every setting the shipped file
-#          gives them and the keys `cyfr init` wrote (the root in cyfr's .env, the
+#          gives them and the keys the first run wrote (the root in cyfr's .env, the
 #          key it derives for wrk_locus beside it), so cyfr dispatches to
 #          the worker URL the shipped file names and the runtime calls back
 #          at the host API address it names, each side checking the other's
 #          signature. The worker URL and the host API URL resolve to the
 #          shipped file's values. The devices of a person's own computer
-#          are cyfr init's own reading of the runner (both its paths where
+#          are the first run's own reading of the runner (both its paths where
 #          the runner has /dev/kvm and /dev/net/tun as a VM needs them,
 #          both empty where it lacks either), read apart from cyfr's reader,
 #          and the keeper's start line in the locus service's log says
@@ -202,7 +202,7 @@
 #          matches (scripts/janitor.sh's rule 1 reads a name from its
 #          start), so a killed run's are left to the next run's refusal
 #          to name. The project is the old release's scaffold, as its
-#          `cyfr init` lays it down, so its compose file names the old
+#          first run lays it down, so its compose file names the old
 #          images by digest and the overlay sets no app image; the update
 #          is the tree's command line built with the releaseproof tag at
 #          the new release, which reads both releases from the run's
@@ -253,7 +253,7 @@
 #   enterprise
 #          a hosting machine on the enterprise image built from the tree
 #          (Dockerfile, CYFR_RELEASE=cyfr_enterprise, the enterprise build
-#          context), COMPOSE_PROOF_ENTERPRISE_IMAGE: `cyfr init --enterprise`
+#          context), COMPOSE_PROOF_ENTERPRISE_IMAGE: `cyfr up --enterprise`
 #          writes .env with CYFR_ENTERPRISE=on, the proxy head with no
 #          browser address of its own (CYFR_HOST=localhost, no
 #          CYFR_PUBLIC_URL), the link off (no CYFR_LINK), and none of one
@@ -272,7 +272,7 @@
 # The project is the run's own: its directory is named for the run, which
 # makes the compose project the command line derives from it one no other
 # stack on this host has; it holds a copy of docker-compose.yml, the
-# overlay as its docker-compose.override.yml, and the .env `cyfr init`
+# overlay as its docker-compose.override.yml, and the .env `cyfr up`
 # writes, with the run's own settings beside it, and the shipped Caddyfile
 # as proof.Caddyfile with its site address made plain HTTP, so Caddy serves
 # the proof's port 80 with no certificate to trust while its reverse_proxy
@@ -961,7 +961,7 @@ expect_head() {
     *) fail "no head of a kind '$kind'" ;;
   esac
   await_healthy
-  # The whole head: no case changes the port cyfr init writes (the shipped
+  # The whole head: no case changes the port the first run writes (the shipped
   # default), gives an email, or turns builds on.
   head="$(python3 -I -c '
 import json, sys
@@ -1036,29 +1036,37 @@ project_new() {
   "$HERE/tailscale-standin/build.sh" image "$STANDIN_IMAGE"
   ok "built $CYFR and $STANDIN_IMAGE"
 
+  # The first run runs before the compose file is in the folder: this
+  # development build then writes the files and keys and starts nothing,
+  # so the run's settings are in .env before the first start.
   if update_case; then
     update_releases
-    step "the project's directory: the old release's scaffold, as its cyfr init lays it down, the overlay, and the .env cyfr init writes"
+    step "the project's directory: the old release's scaffold, as its first run lays it down, the overlay, and the .env cyfr up's first run writes"
     tar -xzf "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" -C "$WORK" || fail "the old release's scaffold did not extract"
-    cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
-    update_overlay
+    mv "$WORK/docker-compose.yml" "$WORK/docker-compose.yml.held"
   else
-    step "the project's directory: the shipped file, the overlay, the shipped aqua/ as an install lays it down, and the .env cyfr init writes"
-    cp "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml"
+    step "the project's directory: the shipped file, the overlay, the shipped aqua/ as an install lays it down, and the .env cyfr up's first run writes"
     # The person's, as the scaffold's: a folder the compose file binds that
     # is not there is made by Docker as root at the first start.
     cp -R "$ROOT/seed/aqua" "$WORK/aqua"
-    cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
     cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$WORK/keeper.seccomp.json"
     cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$WORK/container.seccomp.json"
     cp "$ROOT/.env.example" "$WORK/.env.example"
   fi
   if [ "$CASE" = enterprise ]; then
-    cli_ok init init --enterprise --no-interactive --no-pull
+    cli_ok init up --enterprise --no-interactive --no-pull
   else
-    cli_ok init init --no-interactive --no-pull
+    cli_ok init up --no-interactive --no-pull
   fi
-  [ -f "$WORK/.env" ] || fail "cyfr init wrote no .env"
+  [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
+  if update_case; then
+    mv "$WORK/docker-compose.yml.held" "$WORK/docker-compose.yml"
+    cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
+    update_overlay
+  else
+    cp "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml"
+    cp "$HERE/compose.yml" "$WORK/docker-compose.override.yml"
+  fi
   # The run's own settings: its images, the private host the
   # shutdown case's upstream is, builds off as an operator turns them
   # off, its key empty, and the link off, as `cyfr access link off` leaves
@@ -2574,7 +2582,7 @@ enterprise_ask() {
 
 enterprise_case() {
   local key host a b c snapshot status answer
-  step "enterprise: cyfr init --enterprise wrote a hosting machine's .env"
+  step "enterprise: cyfr up --enterprise's first run wrote a hosting machine's .env"
   [ "$(env_value CYFR_ENTERPRISE)" = on ] || fail ".env sets CYFR_ENTERPRISE to '$(env_value CYFR_ENTERPRISE)', not on"
   [ "$(env_value CYFR_BROWSER)" = proxy ] && [ "$(env_value CYFR_HOST)" = localhost ] && [ -z "$(env_value CYFR_PUBLIC_URL)" ] ||
     fail ".env's head is $(env_value CYFR_BROWSER) $(env_value CYFR_HOST) $(env_value CYFR_PUBLIC_URL), not proxy at localhost with no browser address"
@@ -2584,13 +2592,13 @@ enterprise_case() {
     ! grep -q "^$key=" "$WORK/.env" || fail "a hosting machine's .env holds $key, one CYFR's key"
   done
   [ -n "$(env_value CYFR_SECRET_KEY_BASE)" ] || fail "a hosting machine's .env holds no CYFR_SECRET_KEY_BASE"
-  ! grep -q '/setup#' "$WORK/init.log" || fail "cyfr init --enterprise printed a setup link"
-  grep -qF 'Enterprise.Hosting.Operator.create' "$WORK/init.log" || fail "cyfr init --enterprise does not name the create command: $(tail -n 10 "$WORK/init.log")"
+  ! grep -q '/setup#' "$WORK/init.log" || fail "cyfr up --enterprise printed a setup link"
   ok "CYFR_ENTERPRISE=on, proxy at localhost with no browser address, link off, one hop, no CYFR's key, no setup link"
 
-  step "enterprise: cyfr up starts the machine healthy with no CYFR, printing no setup link"
+  step "enterprise: cyfr up starts the machine healthy with no CYFR, printing no setup link and ending on the create command"
   cli_ok up-enterprise up
   ! grep -q '/setup#' "$WORK/up-enterprise.log" || fail "cyfr up printed a setup link on a hosting machine"
+  grep -qF 'Enterprise.Hosting.Operator.create' "$WORK/up-enterprise.log" || fail "cyfr up on a hosting machine does not name the create command: $(tail -n 10 "$WORK/up-enterprise.log")"
   await_healthy
   [ "$(running)" = cyfr ] || fail "the hosting machine runs $(running), not cyfr alone"
   answer="$(enterprise_ask nobody.proof.example)"
@@ -3051,8 +3059,8 @@ runtime_case() {
   [ -n "$host_api" ] && [ "$host_api" = "$(service_env "$shipped" LOCUS_RUNTIME_HOST_API_URL "$(table service)")" ] ||
     fail "the runtime's host API URL '$host_api' is not the shipped file's"
   [ -n "$(env_value CYFR_LOCUS_RUNTIME_ROOT)" ] && [ -n "$(env_value LOCUS_RUNTIME_KEY)" ] ||
-    fail "cyfr init wrote no runtime root or derived key"
-  ok "cyfr dispatches to $workers; the runtime calls $host_api; the root and its derived key are init's"
+    fail "the first run wrote no runtime root or derived key"
+  ok "cyfr dispatches to $workers; the runtime calls $host_api; the root and its derived key are the first run's"
 
   step "the runtime is up and healthy"
   health="" runtime_id=""
@@ -3066,7 +3074,7 @@ runtime_case() {
     fail "Locus is ${health:-not running} after 120 s: $(docker logs --tail 30 "$runtime_id" 2>&1 || true)"
   ok "Locus runs $LOCUS_IMAGE and is healthy, its runtime among its roles"
 
-  step "cyfr init named the devices this runner has for a person's own computer, and the keeper gives what they make possible"
+  step "the first run named the devices this runner has for a person's own computer, and the keeper gives what they make possible"
   kvm_node="$(stat -L -c '%F %t %T %g %a' /dev/kvm 2>/dev/null || true)"
   tun_node="$(stat -L -c '%F %t %T %g %a' /dev/net/tun 2>/dev/null || true)"
   why="$(keeper_wall_holds "$kvm_node" "$tun_node" "$(env_value CYFR_LOCUS_KVM)" "$(env_value CYFR_LOCUS_TUN)" "$(docker logs "$runtime_id" 2>&1)")" ||

@@ -4,7 +4,7 @@
 # The `cyfr` release as the release proofs start it, sourced by
 # tests/release-boot/boot.sh and the browser harness's scripts: built as
 # `Dockerfile` builds it (MIX_ENV=prod, `mix release cyfr`), started with
-# the deployment file `cyfr init` writes, built from this checkout's
+# the deployment file the first run of `cyfr up` writes, built from this checkout's
 # apps/codex, and the test's own settings beside it, and nothing else of
 # the caller's, and stopped by its own `stop`.
 #
@@ -248,10 +248,11 @@ cell_cli_build() {
 }
 
 # Run the command line on a folder of its own for cell `$1` (CYFR_FOLDER),
-# holding the cell's deployment file when it has one and the checkout's
-# .env.example and docker-compose.yml, which a released `cyfr init` lays
-# down and a development build downloads no copy of: `$2...` are its
-# arguments. HOME is the cell's own and the environment is nothing of the
+# holding the checkout's .env.example, which a released `cyfr up` lays
+# down and a development build downloads no copy of, and, once the cell
+# has a deployment file, that file and the checkout's docker-compose.yml:
+# a first run in a folder with no compose file writes the files and keys
+# and starts nothing, as a cell needs. `$2...` are its arguments. HOME is the cell's own and the environment is nothing of the
 # caller's but PATH and how Docker is reached, which the access engine
 # asks for the project's containers. The folder's name is the run's own,
 # so the compose project the engine derives from it is one no other stack
@@ -264,8 +265,10 @@ cell_cli() {
   dir="$WORK/cyfr-cell-$(basename "$cell")-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
   mkdir -p "$dir" "$cell/home"
   cp "$ROOT/.env.example" "$dir/.env.example"
-  cp "$ROOT/docker-compose.yml" "$dir/docker-compose.yml"
-  [ ! -f "$cell/.env" ] || cp "$cell/.env" "$dir/.env"
+  if [ -f "$cell/.env" ]; then
+    cp "$ROOT/docker-compose.yml" "$dir/docker-compose.yml"
+    cp "$cell/.env" "$dir/.env"
+  fi
   printf '\n$ cyfr %s\n' "$*" >>"$log"
   (
     env -i CYFR_FOLDER="$dir" HOME="$cell/home" PATH="$PATH" LANG="${LANG:-en_US.UTF-8}" TERM=dumb \
@@ -304,18 +307,18 @@ cell_value() {
 }
 
 # A new cell at `$1`: an empty storage root, a copy of the repository's
-# seed tree, and the deployment file `cyfr init --no-interactive --no-pull`
-# writes: the stack's keys minted for this cell alone, the builds key among
+# seed tree, and the deployment file the first run,
+# `cyfr up --no-interactive --no-pull`, writes: the stack's keys minted for this cell alone, the builds key among
 # them, the empty CORS allowlist, the client ids .env.example ships, and
 # the browser address `none` with every setting it implies. Beside it the
 # backends' URL as docker-compose.yml's cyfr service sets it, read from
 # that file, whose host builds are run at, as every compose boot has it,
-# and the cell's own settings, each init writes none of: the listener
+# and the cell's own settings, each the first run writes none of: the listener
 # ports, the host API on loopback, the runtime's service id, the
 # operators, and the pinned validator, and the cell's own directory
 # (`cell_directory_start`), which is its registry too, its address a
 # private egress target as an operator names one, and no OCI registry.
-# The link that init turns on is turned off: a cell is a release on this
+# The link that the first run turns on is turned off: a cell is a release on this
 # host, with no link service beside it and no folder for the tunnel
 # listener's socket, which the image makes (/run/cyfr-link).
 cell_new() {
@@ -326,7 +329,7 @@ cell_new() {
   cp -R "$ROOT/seed" "$cell/seed"
   rm -f "$cell/.env"
 
-  cell_cli "$cell" init --no-interactive --no-pull
+  cell_cli "$cell" up --no-interactive --no-pull
   backends_url="$(sed -n 's|^ *- CYFR_LOCUS_BACKENDS_URL=${CYFR_LOCUS_BACKENDS_URL:-\([^}]*\)}$|\1|p' "$ROOT/docker-compose.yml")"
   [ -n "$backends_url" ] || fail "docker-compose.yml's cyfr service sets no default CYFR_LOCUS_BACKENDS_URL"
   cell_set "$cell" CYFR_LOCUS_BACKENDS_URL "$backends_url"
@@ -578,7 +581,7 @@ const secrets = process.env.REDACT_SECRETS.split("\n");
 for (const line of read(".env").split("\n")) {
   const at = line.indexOf("=");
   if (at < 0 || !/KEY|SECRET|ROOT|PASSWORD|TOKEN|URL/.test(line.slice(0, at))) continue;
-  // As written, and without the quotes cyfr init puts around a value
+  // As written, and without the quotes cyfr up puts around a value
   // such as the keyring'"'"'s JSON.
   const raw = line.slice(at + 1);
   const value = /^(["'"'"']).*\1$/s.test(raw) ? raw.slice(1, -1) : raw;
