@@ -384,13 +384,17 @@ func (e *Engine) Switch(ctx context.Context, r SwitchRequest) (Receipt, error) {
 // for (cyfr when empty), whether the machine's tailnet identity is
 // replaced first (--new-node), the auth key when one was given (the CLI
 // alone holds one; only its SHA-256 fingerprint enters the request
-// digest), and where the approval link is reported while the join waits.
+// digest), where the approval link is reported while the join waits, and
+// what is done with the image the join's container runs before the join
+// is accepted (OnImage, when set): the CLI pulls it there where this
+// machine lacks it, so the join's deadline begins once the image is here.
 type JoinRequest struct {
 	ID        string
 	Hostname  string
 	NewNode   bool
 	AuthKey   io.Reader
 	OnAuthURL func(url string)
+	OnImage   func(image string)
 }
 
 // Join enrolls this machine in a tailnet through a join container that

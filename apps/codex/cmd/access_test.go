@@ -289,7 +289,7 @@ func TestAccessTailnetJoinsFirstUnlessJoined(t *testing.T) {
 	if err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{hostname: "home"}, true, &out); err != nil {
 		t.Fatalf("cyfr access browser tailnet: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "open this link and approve the machine:\n  https://login.tailscale.com/a/approve-test\n") {
+	if !strings.Contains(out.String(), "open this link and approve the machine within 10 minutes:\n  https://login.tailscale.com/a/approve-test\n") {
 		t.Errorf("the approval link is not printed:\n%s", out.String())
 	}
 	if len(s.switches) != 1 || !requestIDPattern.MatchString(s.switches[0].ID) {
@@ -399,7 +399,7 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 		"  Who can reach CYFR: only this computer\n",
 		"  Address on this computer: " + testPrivate + "\n",
 		"  cyfr (p-cyfr-1): running\n",
-		"  cyfr: healthy\n",
+		"\ncyfr: healthy\n",
 		"Unfinished: The change of how CYFR is reached (request " + strings.Repeat("b", 32) + ") is unfinished (stopped). Run `cyfr access --resume` to finish it.\n",
 		"Last change, 2026-10-19T08:00:00Z: The change of how CYFR is reached (request " + strings.Repeat("a", 32) + ") is done.\n",
 	} {
@@ -970,7 +970,7 @@ func TestAccessOpensTheJoinLinkOnADisplay(t *testing.T) {
 			if opened {
 				between, handed = "Opened it in your browser.\n", []string{link}
 			}
-			want := "open this link and approve the machine:\n  " + link + "\n" + between + "Waiting for the approval (Ctrl-C cancels the join)...\n"
+			want := "open this link and approve the machine within 10 minutes:\n  " + link + "\n" + between + "Waiting for the approval (Ctrl-C cancels the join)...\n"
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("access printed:\n%s\nwant within it:\n%s", out.String(), want)
 			}

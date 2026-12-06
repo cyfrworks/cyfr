@@ -390,7 +390,8 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 		Hostname: o.hostname,
 		NewNode:  o.newNode,
 		OnAuthURL: func(url string) {
-			fmt.Fprintf(out, "To join this machine to your tailnet, open this link and approve the machine:\n  %s\n", hyperlink(out, url))
+			// The join waits JoinDeadline for the approval: the link says so.
+			fmt.Fprintf(out, "To join this machine to your tailnet, open this link and approve the machine within %d minutes:\n  %s\n", int(access.JoinDeadline.Minutes()), hyperlink(out, url))
 			if choice.onAuthURL != nil {
 				choice.onAuthURL(url)
 			}
@@ -399,6 +400,14 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 	}
 	if key != nil {
 		req.AuthKey = bytes.NewReader(key)
+	}
+	if o.pull {
+		// The join's container runs the image the join names: pulled,
+		// said, where this machine lacks it, as every start pulls
+		// (warmPull), so no silent pull comes before the approval link.
+		// An interrupt during it ends the join below, as one while it
+		// waits does.
+		req.OnImage = func(image string) { _ = warmPull(ctx, []string{image}, true, out, out) }
 	}
 	rec, err := e.Join(ctx, req)
 	if ctx.Err() != nil {
@@ -1168,7 +1177,7 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 		}
 	}
 	for _, line := range st.Health {
-		fmt.Fprintln(out, "  "+line)
+		fmt.Fprintln(out, line)
 	}
 	if st.Unfinished != nil {
 		fmt.Fprintln(out, "Unfinished: "+describeReceipt(*st.Unfinished)+" Run `cyfr access --resume` to finish it.")

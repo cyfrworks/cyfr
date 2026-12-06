@@ -1979,8 +1979,14 @@ defmodule Prima.Refusal do
        when is_binary(input) and is_map_key(@access_input_kinds, kind) and is_binary(rule),
        do:
          {:invalid_argument,
-          "`#{input}` is not a valid #{Map.fetch!(@access_input_kinds, kind)}: #{rule}. " <>
-            "Nothing was changed. Correct it and run the command again."}
+          invalid_input(input, kind, rule) <>
+            " Nothing was changed. Correct it and run the command again."}
+
+  # The same input refused where `cyfr up` asked for it, and asks again on
+  # the next line: the reason alone, with no command to run again.
+  defp row({:access_invalid_asked, %{input: input, kind: kind, rule: rule}})
+       when is_binary(input) and is_map_key(@access_input_kinds, kind) and is_binary(rule),
+       do: {:invalid_argument, invalid_input(input, kind, rule)}
 
   defp row({:tailnet_https_off, %{name: name}}) when is_binary(name),
     do:
@@ -2325,4 +2331,9 @@ defmodule Prima.Refusal do
 
   # A sentence carried on after a colon: its first letter in lower case.
   defp lower_first(<<first::utf8, rest::binary>>), do: String.downcase(<<first::utf8>>) <> rest
+
+  # Why a `cyfr access` input of kind is refused, the reason both the
+  # command's refusal and `cyfr up`'s question give.
+  defp invalid_input(input, kind, rule),
+    do: "`#{input}` is not a valid #{Map.fetch!(@access_input_kinds, kind)}: #{rule}."
 end

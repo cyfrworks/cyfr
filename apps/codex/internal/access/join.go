@@ -207,6 +207,11 @@ func (e *Engine) doJoin(ctx context.Context, r JoinRequest) (Receipt, error) {
 			return refuse(joinBusy(c.JoinID, c.expiry()))
 		}
 	}
+	// Before the attempt is accepted and its deadline set, so a pull of
+	// the image keeps none of the approval's time.
+	if r.OnImage != nil {
+		r.OnImage(image)
+	}
 
 	a := &joinAttempt{
 		joinRecord:    joinRecord{JoinID: newRequestID(), RequestID: r.ID, Deadline: e.now().Add(JoinDeadline).UTC().Truncate(time.Second), State: "waiting", Key: len(key) > 0},
@@ -466,12 +471,20 @@ func (e *Engine) joined(ctx context.Context, j *journal, s tsStatus) (Receipt, e
 	return e.endJoin(ctx, j, ref)
 }
 
-// endJoin removes the attempt's container and writes its receipt.
+// endJoin removes the attempt's container and the join's own network,
+// which only a join's container joins and the next attempt makes again
+// (prepareJoin), and writes its receipt. The state volume stays: the
+// tailscale service and a retry take the machine's state from it.
 func (e *Engine) endJoin(ctx context.Context, j *journal, ref *Refusal) (Receipt, error) {
 	a := j.Join
 	if why := e.removeJoinContainers(ctx, a.JoinID); why != "" {
 		return e.outcomeUnknown(j, errors.New(why))
 	}
+	// Removed as the last of the attempt's machinery, and never a reason
+	// the outcome is unknown: the join's answer is known by now, and a
+	// network left (another join container still on it, or a Docker that
+	// did not answer) is one the next attempt takes as it is.
+	e.docker.Run(ctx, Call{Args: []string{"network", "rm", e.joinNetwork()}, Deadline: StopDeadline})
 	r := Receipt{RequestID: a.RequestID, RequestDigest: a.RequestDigest, Op: "join", State: "completed", Outcome: "ok", Payload: map[string]string{}}
 	switch {
 	case ref != nil:

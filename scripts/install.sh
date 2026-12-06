@@ -204,11 +204,14 @@ detect_mac_arch() {
 
 resolve_version() {
     # A version named is a release's tag, which carries no v: v0.6.0 is
-    # 0.6.0. One GitHub answers it has no release page for is refused here,
-    # before anything is downloaded.
+    # 0.6.0. One with no release is refused here, before anything is
+    # downloaded: GitHub is asked for the release itself, its checksums.txt,
+    # which every release carries and the install downloads first, never
+    # the tag's page, which answers while a tag stands whose release is
+    # deleted.
     if [ -n "${CYFR_VERSION:-}" ]; then
         named="${CYFR_VERSION#v}"
-        if [ "$(http_status "https://github.com/${GITHUB_REPO}/releases/tag/${named}")" = 404 ]; then
+        if [ "$(http_status "https://github.com/${GITHUB_REPO}/releases/download/${named}/checksums.txt")" = 404 ]; then
             printf "Error: there is no release %s of CYFR, so nothing was installed; https://github.com/%s/releases lists them.\n" "$named" "$GITHUB_REPO" >&2
             exit 1
         fi
@@ -432,7 +435,10 @@ ubuntu_2604() {
 # release.yml at the version's tag, under GitHub Actions' OIDC issuer — the
 # identity `cyfr up` and `cyfr update` verify (internal/release). Without
 # cosign or the bundle the install refuses unless CYFR_ALLOW_UNVERIFIED=1,
-# which installs on the checksum alone.
+# which installs on the checksum alone. A cosign on PATH that does not run
+# (`cosign version` fails) is said as that, with its own words, and is
+# treated as a cosign missing: only a verification cosign ran and refused
+# is a failed signature.
 verify_signature() {
     dir="$1"
     bundle_url="$2"
@@ -444,13 +450,25 @@ verify_signature() {
     fi
 
     command -v cosign >/dev/null 2>&1 || offer_cosign
-    if ! command -v cosign >/dev/null 2>&1; then
+    cosign_lacks=" is not installed"
+    if command -v cosign >/dev/null 2>&1; then
+        if cosign_said="$(cosign version 2>&1)"; then
+            cosign_lacks=""
+        else
+            cosign_lacks=", at $(command -v cosign), does not run ($(printf '%s' "$cosign_said" | tr '\n' ' ' | cut -c1-300))"
+        fi
+    fi
+    if [ -n "$cosign_lacks" ]; then
         if allow_unverified; then
-            printf "WARNING: CYFR_ALLOW_UNVERIFIED=1 and cosign is not installed — checksums.txt's\n" >&2
+            printf "WARNING: CYFR_ALLOW_UNVERIFIED=1 and cosign%s — checksums.txt's\n" "$cosign_lacks" >&2
             printf "         signature is NOT verified; only the archive's checksum is.\n" >&2
             return
         fi
-        printf "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.\n" >&2
+        if [ "$cosign_lacks" = " is not installed" ]; then
+            printf "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.\n" >&2
+        else
+            printf "Error: cosign%s, so it cannot verify that checksums.txt is the release workflow's — refusing to install.\n" "$cosign_lacks" >&2
+        fi
         printf "Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
         printf "CYFR_ALLOW_UNVERIFIED=1 to install on the checksum alone.\n" >&2
         exit 1

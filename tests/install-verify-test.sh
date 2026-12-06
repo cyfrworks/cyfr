@@ -183,12 +183,13 @@ run_case "CYFR_INSECURE_SKIP_VERIFY=1 skips the signature with a warning" ok \
 
 # A cosign on PATH that writes its arguments one per line to cosign.args,
 # the folder TUF_ROOT names to cosign.tuf, and exits with the status in
-# cosign.exit (0 when absent). The bundle downloads
-# through an override of download, so no case reaches the network.
+# cosign.exit (0 when absent); its version runs, unless cosign.broken holds
+# the words of a cosign that cannot start. The bundle downloads through an
+# override of download, so no case reaches the network.
 cosign_bin="$fixture/cosign-bin"
 mkdir "$cosign_bin"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/cosign.args"\nprintf "%%s\\n" "${TUF_ROOT:-}" > "%s/cosign.tuf"\nexit "$(cat "%s/cosign.exit" 2>/dev/null || echo 0)"\n' \
-    "$fixture" "$fixture" "$fixture" > "$cosign_bin/cosign"
+printf '#!/bin/sh\nif [ "$1" = version ]; then\n    [ -f "%s/cosign.broken" ] || { echo "cosign v2"; exit 0; }\n    cat "%s/cosign.broken" >&2\n    exit 127\nfi\nprintf "%%s\\n" "$@" > "%s/cosign.args"\nprintf "%%s\\n" "${TUF_ROOT:-}" > "%s/cosign.tuf"\nexit "$(cat "%s/cosign.exit" 2>/dev/null || echo 0)"\n' \
+    "$fixture" "$fixture" "$fixture" "$fixture" "$fixture" > "$cosign_bin/cosign"
 chmod +x "$cosign_bin/cosign"
 with_cosign="PATH='$cosign_bin:$PATH'"
 bundle_ok='download() { printf bundle > "$2"; }'
@@ -235,6 +236,28 @@ run_case "a signature cosign refuses fails closed" fail \
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "verification FAILED"
 rm -f "$fixture/cosign.exit"
+
+# A cosign on PATH that does not run is said as that, with its own words,
+# never as a signature that failed, and is treated as a cosign missing.
+printf 'mise ERROR no version is set for cosign\n' > "$fixture/cosign.broken"
+run_case "a cosign that does not run refuses, saying so in its own words" fail \
+    "$with_cosign
+     $bundle_ok
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "Error: cosign, at $cosign_bin/cosign, does not run (mise ERROR no version is set for cosign), so it cannot verify that checksums.txt is the release workflow's — refusing to install."
+case "$output" in
+    *FAILED*|*tampered*)
+        printf 'FAIL: a cosign that does not run was called a failed signature:\n%s\n' "$output"
+        failures=$((failures + 1))
+        ;;
+esac
+run_case "a cosign that does not run with CYFR_ALLOW_UNVERIFIED=1 installs on the checksum, with a warning" ok \
+    "CYFR_ALLOW_UNVERIFIED=1
+     $with_cosign
+     $bundle_ok
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "WARNING: CYFR_ALLOW_UNVERIFIED=1 and cosign, at $cosign_bin/cosign, does not run (mise ERROR no version is set for cosign) — checksums.txt's"
+rm -f "$fixture/cosign.broken"
 
 run_case "a signature bundle that does not download refuses" fail \
     "$with_cosign
@@ -466,10 +489,13 @@ run_case "a Mac that does not answer is refused as an Intel Mac" fail \
     "CYFR runs on Apple silicon Macs"
 
 # CYFR_VERSION may carry a leading v, and a version GitHub has no release
-# page for is refused in one sentence before anything is downloaded.
+# for is refused in one sentence before anything is downloaded: the
+# release itself is asked for, never the tag's page, which this curl
+# answers 200 for as GitHub does while a tag stands whose release is
+# deleted.
 status_curl="$fixture/status-bin"
 mkdir "$status_curl"
-printf '#!/bin/sh\nfor a in "$@"; do :; done\nprintf "%%s\\n" "$a" >> "%s/status.asked"\ncat "%s/status.code"\n' "$fixture" "$fixture" >"$status_curl/curl"
+printf '#!/bin/sh\nfor a in "$@"; do :; done\nprintf "%%s\\n" "$a" >> "%s/status.asked"\ncase "$a" in */releases/tag/*) printf 200 ;; *) cat "%s/status.code" ;; esac\n' "$fixture" "$fixture" >"$status_curl/curl"
 chmod +x "$status_curl/curl"
 printf 200 >"$fixture/status.code"
 run_case "CYFR_VERSION's leading v is dropped" ok \
@@ -479,8 +505,8 @@ run_case "CYFR_VERSION's leading v is dropped" ok \
      printf 'resolved %s\n' \"\$version\"
      [ \"\$version\" = 0.6.0-alpha.16 ]" \
     "resolved 0.6.0-alpha.16"
-if [ "$(cat "$fixture/status.asked")" != "https://github.com/cyfrworks/cyfr/releases/tag/0.6.0-alpha.16" ]; then
-    printf 'FAIL: the release page asked for is %s\n' "$(cat "$fixture/status.asked")"
+if [ "$(cat "$fixture/status.asked")" != "https://github.com/cyfrworks/cyfr/releases/download/0.6.0-alpha.16/checksums.txt" ]; then
+    printf 'FAIL: the release asked for is %s\n' "$(cat "$fixture/status.asked")"
     failures=$((failures + 1))
 fi
 printf 404 >"$fixture/status.code"
@@ -489,6 +515,11 @@ run_case "a version with no release is refused, naming where releases are listed
      CYFR_VERSION=9.9.9
      resolve_version" \
     "Error: there is no release 9.9.9 of CYFR, so nothing was installed; https://github.com/cyfrworks/cyfr/releases lists them."
+run_case "a version whose tag stands and whose release is deleted is refused as one with no release" fail \
+    "PATH='$status_curl:$PATH'
+     CYFR_VERSION=0.6.0-alpha.15
+     resolve_version" \
+    "Error: there is no release 0.6.0-alpha.15 of CYFR, so nothing was installed; https://github.com/cyfrworks/cyfr/releases lists them."
 
 # The whole install, its downloads and checks stood in for: the cyfr it
 # installs is a stand-in that notes each run, whether a terminal was its

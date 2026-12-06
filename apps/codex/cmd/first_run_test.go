@@ -23,6 +23,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -116,18 +117,8 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 		}
 	}
 	template, compose := readShippedTemplate(t), shippedCompose(t)
-	saved := downloadScaffold
-	t.Cleanup(func() { downloadScaffold = saved })
-	downloadScaffold = func(string) error {
-		for name, data := range map[string][]byte{"docker-compose.yml": compose, ".env.example": []byte(template)} {
-			if fileExists(name) {
-				continue
-			}
-			if err := os.WriteFile(name, data, 0o644); err != nil {
-				return err
-			}
-		}
-		return nil
+	fetchScaffold = func(string) (scaffoldRelease, error) {
+		return releaseFiles{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
 	s.answer("ps.out", "c0ffee\n")
 	s.answer("inspect.out", "2026-12-06T00:01:02.123456789Z\n")
@@ -140,6 +131,28 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 		}
 	})
 	return s
+}
+
+// releaseFiles is a release's files by name: Write lays each down in the
+// working directory where no file is, as a release's Write(false) does.
+type releaseFiles map[string][]byte
+
+func (r releaseFiles) Managed() []string { return nil }
+func (r releaseFiles) Check() error      { return nil }
+func (r releaseFiles) File(name string) ([]byte, bool) {
+	data, ok := r[name]
+	return data, ok
+}
+func (r releaseFiles) Write(bool) error {
+	for name, data := range r {
+		if fileExists(name) {
+			continue
+		}
+		if err := os.WriteFile(name, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // firstUp is `cyfr up --no-pull` run as the cyfr process runs it, at a
@@ -203,7 +216,7 @@ func TestTheFirstRunsDefaultJoinsTheTailnet(t *testing.T) {
 	if len(s.engine.joins) != 1 || len(s.engine.switches) != 1 || s.engine.switches[0].Target.Browser != access.BrowserTailnet {
 		t.Fatalf("the first run joined %v and switched %v, want one join and a switch to tailnet", s.engine.joins, s.engine.switches)
 	}
-	if !strings.Contains(out, "To join this machine to your tailnet, open this link and approve the machine:\n  https://login.tailscale.com/a/approve-test\n") {
+	if !strings.Contains(out, "To join this machine to your tailnet, open this link and approve the machine within 10 minutes:\n  https://login.tailscale.com/a/approve-test\n") {
 		t.Errorf("the first run printed no approval link:\n%s", out)
 	}
 	if got := accessOf(t); got != access.BrowserTailnet {
@@ -236,7 +249,7 @@ func TestAJoinNotMadeLeavesTheFirstRunStartedOnThisComputer(t *testing.T) {
 				return access.Receipt{Op: "join", State: "completed", Outcome: "failed", Code: code, Payload: payload}, nil
 			}
 			out, err := firstUp(t, true, "1\n")
-			want := access.Refuse(code, payload).Message() + "\nCYFR starts reached from this computer only. Run `cyfr access browser tailnet` to join this computer to your tailnet."
+			want := access.Refuse(code, payload).Message() + "\nCYFR is reached from this computer only. Run `cyfr access browser tailnet` to join this computer to your tailnet."
 			if err == nil || err.Error() != want {
 				t.Fatalf("cyfr up answered %v, want %q\n%s", err, want, out)
 			}
@@ -371,9 +384,9 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 			absent := filepath.Join(t.TempDir(), "cyfr")
 			t.Setenv(folderVar, absent)
 			t.Chdir(t.TempDir())
-			saved := downloadScaffold
-			t.Cleanup(func() { downloadScaffold = saved })
-			downloadScaffold = func(string) error { return c.err }
+			saved := fetchScaffold
+			t.Cleanup(func() { fetchScaffold = saved })
+			fetchScaffold = func(string) (scaffoldRelease, error) { return nil, c.err }
 			askTerminal = func() bool { return false }
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err == nil || ExitStatus(err) != exitFailure || !strings.Contains(err.Error(), c.says) {
@@ -618,7 +631,8 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	if got := ExitStatus(first.err); got != exitInterrupted {
 		t.Errorf("the interrupted first run exits %d (%v), want %d", got, first.err, exitInterrupted)
 	}
-	if first.err == nil || first.err.Error() != "Interrupted. CYFR is set up in its folder and has not started: cyfr up goes on from here." {
+	dir, _ := os.Getwd()
+	if first.err == nil || first.err.Error() != "Interrupted. CYFR's setup in "+dir+" is not finished: run 'cyfr up' to finish it." {
 		t.Errorf("the interrupted first run ends with %v", first.err)
 	}
 	if strings.Contains(first.out, reachQuestion) || s.engine.starts != 0 {
@@ -798,23 +812,24 @@ func TestTheReachQuestionIsAskedOnlyUntilItIsAnswered(t *testing.T) {
 	}
 }
 
-// One answer says whether CYFR's folder holds a CYFR: its compose file and
-// a .env that says how CYFR is reached. A folder with less, as a first run
-// interrupted at its download or before the question was answered leaves
-// it, holds none: the install script's question says no, every command
-// that needs a CYFR refuses with the one sentence, cyfr update ends with
-// the program naming cyfr up, and cyfr up goes on with the first run.
-func TestAHalfMadeFolderHoldsNoCYFRAndCyfrUpGoesOnFromIt(t *testing.T) {
+// One answer says what CYFR's folder holds: a CYFR set up is its compose
+// file and a .env that says how CYFR is reached. A folder with less, as a
+// first run interrupted at its download or before the question was
+// answered leaves it, is a setup not finished: the install script's
+// question says no, every command that needs a CYFR refuses with the one
+// sentence that names it, cyfr down stops what runs or says nothing does,
+// cyfr uninstall shows its plan, and cyfr up goes on with the first run.
+func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		env  bool
 	}{
-		{"a compose file and no .env", false},
+		{"the release's files and no .env", false},
 		{"a .env that does not say how CYFR is reached", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			if err := os.WriteFile("docker-compose.yml", shippedCompose(t), 0o644); err != nil {
+			if rel, err := fetchScaffold("0.0.0"); err != nil || rel.Write(false) != nil {
 				t.Fatal(err)
 			}
 			if c.env {
@@ -830,11 +845,23 @@ func TestAHalfMadeFolderHoldsNoCYFRAndCyfrUpGoesOnFromIt(t *testing.T) {
 			if out, err := runCommand(t, t.Context(), "internal", "folder-holds-cyfr"); err != nil || out != "no\n" {
 				t.Errorf("folder-holds-cyfr printed %q (%v), want no", out, err)
 			}
-			for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}} {
+			want := "CYFR's setup in " + dir + " is not finished: run 'cyfr up' to finish it"
+			for _, args := range [][]string{{"access", "status"}, {"backup"}, {"access", "link", "show"}} {
 				_, err := runCommand(t, t.Context(), args...)
-				if want := noCYFR(dir); err == nil || err.Error() != want.Error() {
+				if err == nil || err.Error() != want {
 					t.Errorf("cyfr %s answered %v, want %q", strings.Join(args, " "), err, want)
 				}
+			}
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nNothing of CYFR runs. "+want+".\n" || !s.hasCall("ENGINE stop down") {
+				t.Errorf("cyfr down answered %v, its stop called %v:\n%s", err, s.hasCall("ENGINE stop down"), out)
+			}
+			s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "cyfr", State: "running"}}}
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Stopping the CYFR server...\nCYFR server stopped. "+want+".\n" {
+				t.Errorf("cyfr down with cyfr running answered %v:\n%s", err, out)
+			}
+			s.engine.status = access.Status{}
+			if _, err := runCommand(t, t.Context(), "uninstall"); err == nil || !strings.HasPrefix(err.Error(), "Nothing was removed: there is no terminal to confirm the uninstall on.") {
+				t.Errorf("cyfr uninstall with no terminal answered %v, want its plan shown and nothing removed", err)
 			}
 			starts := s.engine.starts
 			out, err := firstUp(t, true, "2\n")
@@ -847,17 +874,26 @@ func TestAHalfMadeFolderHoldsNoCYFRAndCyfrUpGoesOnFromIt(t *testing.T) {
 
 // A domain or a proxy count the change refuses is asked again at the
 // question, with the change's own reason, as a choice that is none of the
-// four is; it is never printed back inside a command to run. At the end
-// of the input it answers this computer only, naming no command.
+// four is; the reason alone, since the question is asked again on the
+// next line and there is no command to run again, and it is never printed
+// back inside a command to run. At the end of the input it answers this
+// computer only, naming no command.
 func TestAValueTheChangeRefusesIsAskedAgain(t *testing.T) {
-	domainReason := engineFailure(func() error {
-		_, err := access.Derive(access.Target{Browser: access.BrowserDomain, Domain: "not a domain!"}, access.Current{Port: 4000}, nil)
-		return err
-	}()).Error()
-	hopsReason := engineFailure(func() error {
-		_, err := access.Derive(access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com", Hops: "abc"}, access.Current{Port: 4000}, nil)
-		return err
-	}()).Error()
+	reason := func(target access.Target) string {
+		t.Helper()
+		_, err := access.Derive(target, access.Current{Port: 4000}, nil)
+		var refused *access.Refusal
+		if !errors.As(err, &refused) {
+			t.Fatalf("the change took %+v (%v)", target, err)
+		}
+		asked := access.Refuse("access_invalid_asked", refused.Payload).Message()
+		if command := engineFailure(err).Error(); !strings.HasPrefix(command, asked) || !strings.HasSuffix(asked, ".") || strings.Contains(asked, "run the command again") {
+			t.Fatalf("the question's reason %q is not the command's refusal %q without its ending", asked, command)
+		}
+		return asked
+	}
+	domainReason := reason(access.Target{Browser: access.BrowserDomain, Domain: "not a domain!"})
+	hopsReason := reason(access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com", Hops: "abc"})
 	for _, c := range []struct {
 		name, answers, reason, reached string
 	}{
@@ -874,13 +910,134 @@ func TestAValueTheChangeRefusesIsAskedAgain(t *testing.T) {
 			if err != nil {
 				t.Fatalf("cyfr up: %v\n%s", err, out)
 			}
-			if c.reason != "" && !strings.Contains(out, c.reason+"\n") {
-				t.Errorf("the refused value was not asked again with the reason %q:\n%s", c.reason, out)
+			if c.reason != "" && !strings.Contains(out, c.reason+"\n") || strings.Contains(out, "run the command again") {
+				t.Errorf("the refused value was not asked again with the reason %q alone:\n%s", c.reason, out)
 			}
 			if got := accessOf(t); got != c.reached || strings.Contains(out, "--domain not a domain!") || strings.Contains(out, "--proxy-hops abc") {
 				t.Errorf("CYFR is reached as %s, want %s, or the refused value was named in a command:\n%s", got, c.reached, out)
 			}
 		})
+	}
+}
+
+// One computer holds one CYFR: where Docker holds another CYFR's stack, a
+// first run, ordinary or a hosting machine's, is refused before it writes
+// or asks anything, naming where that CYFR is, and where Docker cannot be
+// asked, it says so and writes nothing. Docker is asked about the machine
+// with the networks the release's compose file fixes, though the folder
+// the first run would make does not exist yet.
+func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
+	network := func(name, subnet string) string {
+		return `{"Labels":{"com.docker.compose.project":"cyfr-old","com.docker.compose.network":"` + name + `"},"IPAM":{"Config":[{"Subnet":"` + subnet + `"}]}}`
+	}
+	for _, args := range [][]string{{"up", "--no-pull"}, {"up", "--no-pull", "--enterprise"}} {
+		for _, c := range []struct {
+			name, want string
+			docker     func(s *updateScenario)
+		}{
+			{"another CYFR", "This computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR, so nothing was written in ", func(s *updateScenario) {
+				s.answer("network-ls-com.docker.compose.network.out", "n0\nn1\nn2\n")
+				s.answer("network-inspect.out", network("default", "172.16.230.0/24")+"\n"+network("edge", "172.16.234.0/24")+"\n"+network("locus", "172.16.231.0/24")+"\n")
+				s.answer("working-dir.out", "/home/ada/walk3\n")
+			}},
+			{"Docker not answering", "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is the docker daemon running?), so nothing was written in ", func(s *updateScenario) {
+				s.answer("network-ls-com.docker.compose.network.err", "Cannot connect to the Docker daemon. Is the docker daemon running?\n")
+				s.answer("network-ls-com.docker.compose.network.exit", "1")
+			}},
+		} {
+			t.Run(strings.Join(args, " ")+", "+c.name, func(t *testing.T) {
+				s := newFirstRunScenario(t)
+				absent := filepath.Join(t.TempDir(), "cyfr")
+				t.Setenv(folderVar, absent)
+				c.docker(s)
+				askTerminal = func() bool { return false }
+				out, err := runCommand(t, t.Context(), args...)
+				if err == nil || err.Error() != c.want+absent {
+					t.Errorf("the first run answered %v, want %q\n%s", err, c.want+absent, out)
+				}
+				if _, err := os.Stat(absent); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the refused first run made %s (%v)", absent, err)
+				}
+				if s.engine.starts != 0 {
+					t.Errorf("CYFR started %d times", s.engine.starts)
+				}
+			})
+		}
+	}
+}
+
+// The first run's tailnet join runs its container from the image the join
+// names: where this machine lacks it, it is pulled, said as every pull is,
+// before the join and its approval link; where it is there, nothing is
+// pulled or said; with --no-pull it is not looked at.
+func TestTheFirstRunsJoinPullsItsImageBeforeTheApprovalLink(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		absent, noPull bool
+	}{{"absent", true, false}, {"present", false, false}, {"absent, --no-pull", true, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			if c.absent {
+				s.answer("image.absent", fakeJoinImage+"\n")
+			}
+			askTerminal, askInput = func() bool { return true }, strings.NewReader("\n")
+			args := []string{"up"}
+			if c.noPull {
+				args = append(args, "--no-pull")
+			}
+			out, err := runCommand(t, t.Context(), args...)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			log := s.log()
+			pull := slices.IndexFunc(log, func(l string) bool { return strings.HasPrefix(l, "pull --quiet "+fakeJoinImage) })
+			look := slices.IndexFunc(log, func(l string) bool { return strings.HasPrefix(l, "image inspect --format {{.Id}} "+fakeJoinImage) })
+			join := slices.Index(log, "ENGINE join  new_node=false key=false")
+			said, link := strings.Index(out, "Pulling "+fakeJoinImage+"\n"), strings.Index(out, "To join this machine to your tailnet")
+			switch {
+			case join < 0 || link < 0:
+				t.Fatalf("the first run did not join:\n%s\n%s", strings.Join(log, "\n"), out)
+			case c.noPull:
+				if look >= 0 || pull >= 0 || said >= 0 {
+					t.Errorf("with --no-pull the join's image was looked at or pulled:\n%s\n%s", strings.Join(log, "\n"), out)
+				}
+			case c.absent:
+				if look < 0 || pull < 0 || pull > join || said < 0 || said > link {
+					t.Errorf("the absent join image was not pulled and said before the join and its link:\n%s\n%s", strings.Join(log, "\n"), out)
+				}
+			default:
+				if look < 0 || look > join || pull >= 0 || said >= 0 {
+					t.Errorf("the join image there was pulled or said, or not looked at before the join:\n%s\n%s", strings.Join(log, "\n"), out)
+				}
+			}
+		})
+	}
+}
+
+// A first run whose change of how CYFR is reached meets another command
+// holding the lock ends on the lock's refusal, said once: nothing was
+// changed, nothing is started, and the question is still unanswered, so
+// cyfr up asks it again once the lock is free.
+func TestAFirstRunThatMeetsTheLockSaysSoOnce(t *testing.T) {
+	s := newFirstRunScenario(t)
+	if out, err := firstUp(t, false, ""); err != nil {
+		t.Fatalf("the first run: %v\n%s", err, out)
+	}
+	if err := access.EditEnvFile(".env", nil, []string{"CYFR_BROWSER"}); err != nil {
+		t.Fatal(err)
+	}
+	starts := s.engine.starts
+	s.engine.holder = "cyfr up on lilaqua"
+	saved := lookupDomain
+	t.Cleanup(func() { lookupDomain = saved })
+	lookupDomain = func(context.Context, string) error { return nil }
+	out, err := firstUp(t, true, "3\ncyfr.example.com\n")
+	busy := refusalError{(&access.ErrBusy{Holder: "cyfr up on lilaqua"}).Refusal()}.Error()
+	if err == nil || err.Error() != busy {
+		t.Errorf("the first run answered:\n%v\nwant the lock's refusal alone:\n%s\n%s", err, busy, out)
+	}
+	if s.engine.starts != starts || accessOf(t) != "" {
+		t.Errorf("the first run started %d times and left CYFR reached as %q", s.engine.starts-starts, accessOf(t))
 	}
 }
 
@@ -919,7 +1076,8 @@ func TestAnInterruptDuringTheFirstRunsJoinSaysWhatTheJoinLeft(t *testing.T) {
 			if got := ExitStatus(err); got != exitInterrupted {
 				t.Errorf("the interrupted first run exits %d (%v), want %d", got, err, exitInterrupted)
 			}
-			const ended = "\nInterrupted. CYFR is set up in its folder and has not started: cyfr up goes on from here."
+			dir, _ := os.Getwd()
+			ended := "\nInterrupted. CYFR's setup in " + dir + " is not finished: run 'cyfr up' to finish it."
 			if err == nil || !strings.HasPrefix(err.Error(), c.said) || !strings.HasSuffix(err.Error(), ended) {
 				t.Errorf("the interrupted first run ends with:\n%v\nwant %q first, then %q", err, c.said, ended)
 			}

@@ -99,13 +99,4 @@ func init() {
 		}
 		return r, nil
 	}
-	// The first run lays the scaffold down as scaffold.Download does a fetched
-	// one, keeping every file that exists.
-	downloadScaffold = func(version string) error {
-		r, err := fetchScaffold(version)
-		if err != nil {
-			return err
-		}
-		return r.Write(false)
-	}
 }

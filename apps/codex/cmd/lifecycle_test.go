@@ -830,7 +830,7 @@ func TestInitRefusesAlteredScaffold(t *testing.T) {
 	})
 	t.Chdir(t.TempDir())
 
-	downloadErr := scaffold.Download(checksums.Version)
+	_, downloadErr := scaffold.Fetch(checksums.Version)
 	if downloadErr == nil || !strings.Contains(downloadErr.Error(), "checksum mismatch") {
 		t.Fatalf("expected the checksum mismatch, got %v", downloadErr)
 	}

@@ -261,13 +261,17 @@ type config struct {
 		NetworkMode string             `yaml:"network_mode"`
 	} `yaml:"services"`
 	// Networks are the subnets the stack fixes (heldBy).
-	Networks map[string]struct {
-		Ipam struct {
-			Config []struct {
-				Subnet string `yaml:"subnet"`
-			} `yaml:"config"`
-		} `yaml:"ipam"`
-	} `yaml:"networks"`
+	Networks networks `yaml:"networks"`
+}
+
+// networks are a compose file's networks, by name, with the subnets each
+// fixes.
+type networks map[string]struct {
+	Ipam struct {
+		Config []struct {
+			Subnet string `yaml:"subnet"`
+		} `yaml:"config"`
+	} `yaml:"ipam"`
 }
 
 // publication is one published port of a flattened service, as compose

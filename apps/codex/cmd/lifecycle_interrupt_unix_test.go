@@ -68,3 +68,45 @@ func TestUpInterruptHoldsTheLockUntilComposeEnds(t *testing.T) {
 		t.Fatalf("cyfr up left the lock held, by %s", holder)
 	}
 }
+
+// An interrupt once CYFR has begun to start, on a CYFR no one is set up on,
+// lets the start run to its end, and its last line is what a person needs
+// next there: cyfr up again, which prints the setup link the interrupt
+// kept from being said.
+func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.answer("ps.out", "c0ffee\n")
+	s.answer("inspect.out", "2026-12-06T00:01:02.123456789Z\n")
+	s.answer("logs.out", notSetUpLine)
+	s.answer("logs.exit", "0")
+	s.answer("up.block", "")
+	result := make(chan error, 1)
+	t.Cleanup(func() {
+		s.answer("up.release", "")
+		select {
+		case <-result:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	go func() { result <- upCmd.RunE(upCmd, nil) }()
+	for deadline := time.Now().Add(5 * time.Second); !s.hasCall(profiles + "up -d"); {
+		if time.Now().After(deadline) {
+			t.Fatal("cyfr up did not reach docker compose up")
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded wait for the fake compose's up
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	s.answer("up.release", "")
+	select {
+	case err := <-result:
+		want := "cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `cyfr up` again to print its setup link"
+		if err == nil || err.Error() != want {
+			t.Fatalf("cyfr up answered %v, want %q", err, want)
+		}
+		result <- err
+	case <-time.After(5 * time.Second):
+		t.Fatal("cyfr up did not end after compose")
+	}
+}
