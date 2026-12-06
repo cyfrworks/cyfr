@@ -150,6 +150,9 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:door_note, "")
       |> assign(:removing_disk, nil)
       |> assign(:invitations, [])
+      # Each link made gives the invitation form new inputs, so the browser
+      # keeps nothing typed into the last ones.
+      |> assign(:invitation_form, 0)
       |> assign(:installs, {:ok, []})
       |> assign(:new_link, nil)
       |> assign(:new_link_local, false)
@@ -325,6 +328,7 @@ defmodule PrismWeb.SettingsLive do
          socket
          |> assign(:new_link, link)
          |> assign(:new_link_local, Map.get(answer, :local_only, false))
+         |> update(:invitation_form, &(&1 + 1))
          |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
          |> load_invitations()}
 
@@ -1387,7 +1391,7 @@ defmodule PrismWeb.SettingsLive do
                 <.input
                   name="name"
                   value=""
-                  id="invitation-name"
+                  id={"invitation-name-#{@invitation_form}"}
                   placeholder="filled in on their new account page"
                 />
               </label>
@@ -1396,7 +1400,7 @@ defmodule PrismWeb.SettingsLive do
                 <.input
                   name="request"
                   value=""
-                  id="invitation-request"
+                  id={"invitation-request-#{@invitation_form}"}
                   placeholder="cyfr-join/1/…"
                 />
               </label>

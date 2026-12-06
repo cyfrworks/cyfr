@@ -99,7 +99,13 @@ defmodule PrismWeb.SettingsLiveTest do
                ~s([data-test="invitation-revoke"][phx-value-id="#{threaded.id}"])
              )
 
+      assert has_element?(view, "#invitation-name-0")
       view |> form("#invitation-form", %{"name" => "uj-wren"}) |> render_submit()
+
+      # The form's boxes are new ones once the link is made, so the browser
+      # keeps nothing typed into the last ones.
+      refute has_element?(view, "#invitation-name-0")
+      assert has_element?(view, ~s(#invitation-form input[name="name"][value=""]))
 
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
 
