@@ -500,10 +500,13 @@ defmodule PrismWeb.CoreComponents do
   attr :rows, :list, required: true
   attr :row_click, :any, default: nil
 
-  # A `sticky` column stays in view while the table scrolls sideways.
+  # A `sticky` column stays in view while the table scrolls sideways; a
+  # column's `class` is added to its header and its cells, such as
+  # `hidden sm:table-cell` for one a phone leaves out.
   slot :col, required: true do
     attr :label, :string, required: true
     attr :sticky, :boolean
+    attr :class, :string
   end
 
   def table(assigns) do
@@ -516,7 +519,8 @@ defmodule PrismWeb.CoreComponents do
               :for={col <- @col}
               class={[
                 "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500",
-                col[:sticky] && "sticky left-0 z-10 bg-gray-900"
+                col[:sticky] && "sticky left-0 z-10 bg-gray-900",
+                col[:class]
               ]}
             >
               {col[:label]}
@@ -533,7 +537,8 @@ defmodule PrismWeb.CoreComponents do
               :for={col <- @col}
               class={[
                 "px-4 py-3 text-sm text-gray-300 whitespace-nowrap",
-                col[:sticky] && "sticky left-0 z-10 bg-gray-900"
+                col[:sticky] && "sticky left-0 z-10 bg-gray-900",
+                col[:class]
               ]}
             >
               {render_slot(col, row)}

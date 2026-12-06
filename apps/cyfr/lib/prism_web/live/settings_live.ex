@@ -1153,12 +1153,11 @@ defmodule PrismWeb.SettingsLive do
 
             <div :if={@door_requests != []} class="mb-4">
               <h4 class="text-xs text-gray-500 uppercase mb-2">Requests</h4>
+              <%!-- The name and the actions first, the long identifier last and left out on a phone. --%>
               <.table id="door-requests" rows={@door_requests}>
                 <:col :let={r} label="Name">
                   <span data-test="door-request-name">{entry_name(r)}</span>
                 </:col>
-                <:col :let={r} label="Identifier">{r.value}</:col>
-                <:col :let={r} label="Asked by">{asked_by(r)}</:col>
                 <:col :let={r} label="Actions">
                   <div class="flex gap-2">
                     <.button
@@ -1179,22 +1178,22 @@ defmodule PrismWeb.SettingsLive do
                     </.button>
                   </div>
                 </:col>
+                <:col :let={r} label="Asked by">{asked_by(r)}</:col>
+                <:col :let={r} label="Identifier" class="hidden sm:table-cell">{r.value}</:col>
               </.table>
             </div>
 
             <div :if={@door_entries == []} class="py-4">
               <.empty_state message="No entries: no account signs in here but by an invitation" />
             </div>
+            <%!-- The name, its effect and the actions first, the long entry last and left out on a phone. --%>
             <.table :if={@door_entries != []} id="door-entries" rows={@door_entries}>
-              <:col :let={e} label="Entry">{e.value}</:col>
               <:col :let={e} label="Name">
                 <span data-test="door-entry-name">{entry_name(e)}</span>
               </:col>
-              <:col :let={e} label="Kind">{e.kind}</:col>
               <:col :let={e} label="Effect">
                 <.badge color={if e.effect == "allow", do: "green", else: "red"}>{e.effect}</.badge>
               </:col>
-              <:col :let={e} label="Note">{e.note || "-"}</:col>
               <:col :let={e} label="Actions">
                 <.button
                   variant="ghost"
@@ -1221,6 +1220,9 @@ defmodule PrismWeb.SettingsLive do
                   Removing {entry_name(e)}'s disk…
                 </span>
               </:col>
+              <:col :let={e} label="Kind">{e.kind}</:col>
+              <:col :let={e} label="Note">{e.note || "-"}</:col>
+              <:col :let={e} label="Entry" class="hidden sm:table-cell">{e.value}</:col>
             </.table>
 
             <div id="admins" class="mt-6">

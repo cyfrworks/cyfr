@@ -286,6 +286,34 @@ defmodule PrismWeb.SettingsLiveTest do
         do: PrismWeb.Vocabulary.refute_vocabulary(html)
   end
 
+  test "the allowlist puts each entry's name and Remove before the long entry, which a phone " <>
+         "leaves out",
+       %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+
+    headers =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#allowlist th")
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+    assert headers == ["Name", "Effect", "Actions", "Kind", "Note", "Entry"]
+
+    for cell <- ["th", "td:last-child"] do
+      assert has_element?(
+               view,
+               ~s(#allowlist #{cell}[class~="hidden"][class~="sm:table-cell"])
+             )
+    end
+  end
+
   test "the page links to API Keys", %{conn: conn} do
     person = test_user()
     {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
@@ -460,7 +488,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(
                view,
                "#allowlist tr",
-               ~r/#{Regex.escape(value)}\s+#{Regex.escape(name)}/
+               ~r/#{Regex.escape(name)}\s.*\s#{Regex.escape(value)}/s
              ),
              value
     end
@@ -530,14 +558,14 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(
              view,
              "#allowlist tr",
-             ~r/#{Regex.escape(asked)}\s*#{Regex.escape(asked)}\s*@#{Regex.escape(ops.namespace)}/
+             ~r/#{Regex.escape(asked)}\s*Allow\s*Reject\s*@#{Regex.escape(ops.namespace)}\s*#{Regex.escape(asked)}/
            )
 
     for {identifier, name} <- [{invited.identifier, mira}, {allowed.identifier, oren}] do
       assert has_element?(
                view,
                "#allowlist tr",
-               ~r/#{Regex.escape(identifier)}\s*@#{Regex.escape(name)}\s*identifier/
+               ~r/@#{Regex.escape(name)}\s.*\sidentifier\s.*\s#{Regex.escape(identifier)}/s
              ),
              name
     end
@@ -545,7 +573,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(
              view,
              "#allowlist tr",
-             ~r/@#{Regex.escape(wren)}\s*#{Regex.escape(refused.identifier)}\s*themselves, at sign-in/
+             ~r/@#{Regex.escape(wren)}\s*Allow\s*Reject\s*themselves, at sign-in\s*#{Regex.escape(refused.identifier)}/
            )
 
     # Each one's athanor is at their name, as a public address reads it.
