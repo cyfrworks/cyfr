@@ -313,6 +313,23 @@ defmodule CyfrWeb.ContextGuardTest do
                %{"error" => "Your sign-in ended. Sign in again to go on."}
     end
 
+    # The page acts before any announcement reaches it, as a page whose
+    # own action removed the device it signed in with does.
+    test "a page that finds its session gone on its next action is told that it ended",
+         %{conn: conn} do
+      user = test_user()
+      {conn, _token, hash} = signed_in(conn, user)
+      {view, _html} = mount_athanor(conn, "/settings")
+
+      delete_session!(hash)
+      bound!(0)
+
+      assert {:error, {:redirect, %{to: "/login"}}} = render_click(view, "memory_more", %{})
+
+      assert assert_redirected(view, "/login") ==
+               %{"error" => "Your sign-in ended. Sign in again to go on."}
+    end
+
     test "a page whose own session stands is told nothing", %{conn: conn} do
       user = test_user()
       {gone_conn, _token, gone} = signed_in(conn, user)

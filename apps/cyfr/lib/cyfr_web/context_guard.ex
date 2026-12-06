@@ -47,7 +47,8 @@ defmodule CyfrWeb.ContextGuard do
   `:not_standing`) sends the person to sign in, told why when a
   retirement's announcement named this page's session
   (`Cyfr.Bus.Session.reasons/0`: denied, a device removed, signed out), and
-  told only that the sign-in ended when it was another of the person's, a focus that no longer
+  told only that the sign-in ended otherwise (another of the person's
+  sessions named, or none, as when the page finds it gone first), a focus that no longer
   stands (`:not_member`) sends them to the root, and a store that cannot
   answer (`:unavailable`) halts the action with "try again shortly" —
   never a success and never a sign-out. A remote person whose identity
@@ -344,13 +345,14 @@ defmodule CyfrWeb.ContextGuard do
     end
   end
 
-  # The session itself went, by a retirement the announcement named: the
-  # person is told which on the sign-in page. Only a page whose own
-  # session went says it, so no one is told anything of another's.
-  defp refuse(socket, reason, why)
-       when reason in [:unauthenticated, :not_standing] and not is_nil(why) do
+  # The session itself went: the person is told why on the sign-in page,
+  # by the retirement the announcement named for this page's session, or,
+  # with no such announcement (it expired, or the revalidation came
+  # first), only that it ended. Only a page whose own session went says
+  # it, so no one is told anything of another's.
+  defp refuse(socket, reason, why) when reason in [:unauthenticated, :not_standing] do
     socket
-    |> LiveView.put_flash(:error, Prima.Refusal.message({:session_ended, why}))
+    |> LiveView.put_flash(:error, Prima.Refusal.message({:session_ended, why || :ended}))
     |> LiveView.redirect(to: refusal_path(reason))
   end
 
@@ -373,8 +375,6 @@ defmodule CyfrWeb.ContextGuard do
     |> LiveView.put_flash(:error, @identity_gone)
     |> LiveView.redirect(to: refusal_path(:identity_gone))
   end
-
-  defp refuse(socket, reason), do: LiveView.redirect(socket, to: refusal_path(reason))
 
   @doc """
   Put a context the page narrowed to another athanor on the socket.
