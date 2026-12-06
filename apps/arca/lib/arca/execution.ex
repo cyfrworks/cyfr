@@ -1389,7 +1389,10 @@ defmodule Arca.Execution do
   The check's refusal is answered as itself (`{:error, :not_standing}`),
   and a missing input as `{:error, :missing_grant}`; neither writes.
 
-  The answered map also carries `closed_questions`: the run's own open
+  The answered map also carries `event_data`: the lifecycle event's data
+  as stored, which a live publish of the event carries unchanged, so the
+  event has one shape whether it is read back or received;
+  `closed_questions`: the run's own open
   questions the end closed in its transaction, never another run's
   (`Arca.Questions.close_run!/2`), for the caller to announce; and
   `settled`: the descendants still open under the run, which the end
@@ -1498,20 +1501,22 @@ defmodule Arca.Execution do
         |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
         |> Arca.Repo.update_all(set: Map.to_list(changeset.changes))
 
+      event_data =
+        %{
+          "status" => status,
+          "outcome" => outcome,
+          "duration_ms" => Map.get(attrs, :duration_ms),
+          "error" => Map.get(attrs, :error_message)
+        }
+        |> Map.reject(fn {_k, v} -> is_nil(v) end)
+        |> Map.merge(Map.drop(Map.get(attrs, :event, %{}), ["status", "outcome"]))
+
       event =
         Arca.ExecutionEvents.append!(
           row_actor,
           id,
           lifecycle_type(status, Map.get(attrs, :outcome)),
-          data:
-            %{
-              "status" => status,
-              "outcome" => outcome,
-              "duration_ms" => Map.get(attrs, :duration_ms),
-              "error" => Map.get(attrs, :error_message)
-            }
-            |> Map.reject(fn {_k, v} -> is_nil(v) end)
-            |> Map.merge(Map.drop(Map.get(attrs, :event, %{}), ["status", "outcome"]))
+          data: event_data
         )
 
       # The row as the terminal write left it, read back under the lock:
@@ -1527,7 +1532,7 @@ defmodule Arca.Execution do
 
       %{ended | event_seq: event.seq}
       |> Arca.Data.project()
-      |> Map.merge(%{closed_questions: closed, settled: settled})
+      |> Map.merge(%{closed_questions: closed, settled: settled, event_data: event_data})
     end)
   end
 

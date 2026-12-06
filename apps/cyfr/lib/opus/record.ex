@@ -707,10 +707,7 @@ defmodule Opus.Record do
             questions_ended(record.instance, record.athanor_id, execution)
 
             :ok =
-              publish(record, "execution.completed", execution.event_seq, %{
-                "status" => "completed",
-                "duration_ms" => record.duration_ms
-              })
+              publish(record, "execution.completed", execution.event_seq, execution.event_data)
               |> settled(record, execution)
 
             {:ok, Arca.Execution.row_threads(execution)}
@@ -773,11 +770,7 @@ defmodule Opus.Record do
       {:ok, execution} ->
         questions_ended(record.instance, record.athanor_id, execution)
 
-        publish(record, "execution.failed", execution.event_seq, %{
-          "status" => "failed",
-          "error" => message,
-          "duration_ms" => record.duration_ms
-        })
+        publish(record, "execution.failed", execution.event_seq, execution.event_data)
         |> settled(record, execution)
 
       _ ->
@@ -814,11 +807,7 @@ defmodule Opus.Record do
       {:ok, execution} ->
         questions_ended(record.instance, record.athanor_id, execution)
 
-        publish(record, "execution.result_lost", execution.event_seq, %{
-          "status" => "failed",
-          "error" => "result not retained",
-          "duration_ms" => record.duration_ms
-        })
+        publish(record, "execution.result_lost", execution.event_seq, execution.event_data)
         |> settled(record, execution)
 
       _ ->
@@ -884,12 +873,12 @@ defmodule Opus.Record do
       {:ok, execution} ->
         questions_ended(record.instance, record.athanor_id, execution)
 
-        data =
-          %{"status" => Atom.to_string(status), "error" => record.error}
-          |> Map.reject(fn {_k, v} -> is_nil(v) end)
-
         record
-        |> publish("execution." <> Atom.to_string(status), execution.event_seq, data)
+        |> publish(
+          "execution." <> Atom.to_string(status),
+          execution.event_seq,
+          execution.event_data
+        )
         |> settled(record, execution)
 
       {:error, reason} ->

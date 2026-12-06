@@ -747,6 +747,54 @@ defmodule Opus.RecordTest do
     end
   end
 
+  describe "a terminal event" do
+    # One event has one shape: what a subscriber receives live is what a
+    # reader of the stored stream reads back.
+    test "is received live as it is read back, outcome included", %{ctx: ctx} do
+      completed = reagent_run(ctx)
+      failed = reagent_run(ctx)
+      cancelled = reagent_run(ctx)
+
+      for record <- [completed, failed, cancelled] do
+        :ok = Record.write_started(ctx, record)
+        :ok = Opus.Events.subscribe(record.id, ctx)
+      end
+
+      {:ok, _} =
+        Record.write_completed(Record.complete(completed, %{"result" => 42}),
+          retention_class: "api"
+        )
+
+      :ok = Record.write_failed(Record.fail(failed, "Reagent crashed"))
+      {:ok, _} = Record.cancel(ctx, cancelled.id)
+
+      shapes =
+        for record <- [completed, failed, cancelled] do
+          live = received_terminal(record.id)
+          stored = List.last(Opus.Events.since(ctx.instance, record.id, {0, 0}, ctx.athanor_id))
+          {live.type, live.data, stored.data}
+        end
+
+      assert [
+               {"execution.completed", %{"outcome" => "ok"} = completed_live, completed_live},
+               {"execution.failed", %{"outcome" => "error"} = failed_live, failed_live},
+               {"execution.cancelled", %{"outcome" => "cancelled"} = cancelled_live,
+                cancelled_live}
+             ] = shapes
+    end
+  end
+
+  defp received_terminal(id) do
+    # Each record is subscribed after its start, so its first lifecycle
+    # event received is its terminal one.
+    receive do
+      %Cyfr.Bus.ExecutionEvent{execution_id: ^id, type: "execution." <> _} = message ->
+        Cyfr.Bus.ExecutionEvent.event(message)
+    after
+      2_000 -> flunk("no terminal event was received for #{id}")
+    end
+  end
+
   describe "write_failed/1" do
     test "updates record with failure data", %{ctx: ctx} do
       record = reagent_run(ctx)
