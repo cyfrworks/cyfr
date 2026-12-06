@@ -341,6 +341,11 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	if ctx.Err() != nil {
 		return errSetupCancelled
 	}
+	// The app asks nothing: a .env a first run at a terminal left before
+	// its reach question was answered is this computer only.
+	if err := recordLocal(); err != nil {
+		return err
+	}
 	step(setupStepStart)
 	// Compose names the project after the folder as it was chosen, through
 	// a link too: what opens the folder later looks for it by that name.
