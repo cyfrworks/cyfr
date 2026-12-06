@@ -368,7 +368,7 @@ If you prefer a guided workflow, you can also use **Prism**'s **Aqua chat** to b
 
 ## External MCP Servers
 
-Connect external MCP-compatible servers (Context7, GitHub, custom tools) to make their tools available alongside CYFR's built-in tools. Add one on the **Programs** page: its definition is a JSON object, such as `{"url":"https://api.githubcopilot.com/mcp/"}` for GitHub or `{"url":"https://mcp.notion.com/mcp","headers":{"Authorization":"vault:notion-key"}}` for Notion. A server at a private address, this machine's own or one on its local network, is refused unless whoever runs the machine names its host in `CYFR_PRIVATE_EGRESS_TARGETS` ([configuration-guide.md](configuration-guide.md)), and `localhost` there is CYFR's own container, not the machine.
+Connect external MCP-compatible servers (Context7, GitHub, custom tools) to make their tools available alongside CYFR's built-in tools. Add one on the **Programs** page: its definition is a JSON object, such as `{"url":"https://api.githubcopilot.com/mcp/"}` for GitHub or `{"url":"https://mcp.notion.com/mcp","headers":{"Authorization":"vault:notion-key"}}` for Notion. A server at a private address, this machine's own or one on its local network, is refused unless whoever runs the machine covers its address in `CYFR_PRIVATE_EGRESS_TARGETS`, as that setting's row in [configuration-guide.md](configuration-guide.md) says, and `localhost` there is CYFR's own container, not the machine.
 
 ```bash
 # Test the connection
