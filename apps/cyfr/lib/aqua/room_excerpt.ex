@@ -11,8 +11,10 @@ defmodule Aqua.RoomExcerpt do
   person's own seat in it (`Sanctum.SharedThreads.tail/3`, which answers a
   thread they do not sit in as a missing one), and handed to the turn as
   context (`Aqua.Runner.send_message/4`'s `:room`): it rides the prompt
-  of that one turn and is never a row of the private thread, never its
-  history, never a note. Shared to private is the only direction;
+  of that one turn, whatever its brain (an API request's last block, or
+  after the text of the opening post a program is written,
+  `Aqua.Harness.Program`), and is never a row of the private thread,
+  never its history, never a note. Shared to private is the only direction;
   nothing here writes.
 
   Bounded: the newest lines that fit `max_bytes/0`, oldest first, headed

@@ -2304,6 +2304,49 @@ defmodule Aqua.LoopTest do
     assert Jason.decode!(step.excluded) == ["room_excerpt"]
   end
 
+  test "a shared thread the person holds no seat in reaches no model", %{
+    ctx: ctx,
+    thread: thread
+  } do
+    other = Arca.Test.Shares.person!()
+    {:ok, foreign} = Sanctum.SharedThreads.create(Instances.a(), other.id, "Not theirs")
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.id, foreign.id, "FOREIGN-LINE")
+
+    {:ok, %{turn: turn}} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "@aqua what did they say?"},
+        turn: %{
+          agent: "aqua",
+          requested_by: ctx.user_id,
+          options: %{"room" => %{"shared_thread_id" => foreign.id, "title" => "Not theirs"}}
+        }
+      })
+
+    script!([reply("I cannot read it.")])
+    assert :completed = Task.await(run(ctx, turn), 60_000)
+
+    assert %{input: sent} = Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
+    refute Jason.encode!(sent) =~ "FOREIGN-LINE"
+    refute Jason.encode!(sent) =~ "Read from a shared thread"
+    assert Jason.encode!(sent) =~ "what did they say?"
+  end
+
+  test "a shared thread the person sits in and did not tick reaches no model", %{
+    ctx: ctx,
+    thread: thread
+  } do
+    {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-ONLY-LINE")
+
+    turn = accept!(ctx, thread, "@aqua what did they say?")
+    script!([reply("Which thread?")])
+    assert :completed = Task.await(run(ctx, turn), 60_000)
+
+    assert %{input: sent} = Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
+    refute Jason.encode!(sent) =~ "ROOM-ONLY-LINE"
+    refute Jason.encode!(sent) =~ "Read from a shared thread"
+  end
+
   test "the step cap counts every model step of the turn, across a pause and a retry", %{
     ctx: ctx,
     thread: thread
