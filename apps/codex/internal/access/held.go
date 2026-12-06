@@ -41,7 +41,8 @@ func HeldBy(ctx context.Context, project string, compose []byte) (string, error)
 }
 
 // heldBy answers that this computer already holds another CYFR's stack,
-// running or stopped, or "" when Docker shows none. The compose file fixes
+// running or stopped, naming its folder and how a cyfr command acts on it
+// (CYFR_FOLDER), or "" when Docker shows none. The compose file fixes
 // some of its networks' subnets (and its container names), so one computer
 // holds one CYFR, and cyfr down keeps those networks (doStop). Only a
 // CYFR's stack has every one of them: a project is taken for one only
@@ -113,13 +114,16 @@ func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 		return "", nil
 	}
 	slices.Sort(other)
-	where := "the Compose project " + other[0]
+	// A container left names the folder; with none, the project's name is
+	// Docker's for the folder, its name lowercased and stripped
+	// (ProjectName), which is not the folder's own.
+	where, folder := "stopped, which Docker names "+other[0]+" after its folder", "that folder's full path"
 	res, err = e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", "label=" + labelProject + "=" + other[0],
 		"--format", `{{.Label "` + labelWorkingDir + `"}}`}, Deadline: probeDeadline})
 	if dir, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), "\n"); err == nil && dir != "" {
-		where = "in " + dir
+		where, folder = "in "+dir, dir
 	}
-	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR", nil
+	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to " + folder, nil
 }
 
 // unasked is a docker call of heldBy's that failed: Docker could not be

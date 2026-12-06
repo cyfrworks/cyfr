@@ -31,14 +31,14 @@ func TestWarmPullShowsDockersProgressAtATerminal(t *testing.T) {
 	image := "ghcr.io/cyfrworks/cyfr-locus:0.6.1@sha256:" + strings.Repeat("0123456789abcdef", 4)
 
 	var piped bytes.Buffer
-	if err := warmPull(t.Context(), []string{image}, false, &piped, &piped); err != nil {
+	if err := warmPull(t.Context(), imageRefs([]string{image}), false, &piped, &piped); err != nil {
 		t.Fatal(err)
 	}
 	if want := "Pulling ghcr.io/cyfrworks/cyfr-locus:0.6.1@sha256:0123456789ab…\n"; piped.String() != want {
 		t.Errorf("the pull said %q, want %q", piped.String(), want)
 	}
 	onATerminal(t)
-	if err := warmPull(t.Context(), []string{image}, false, os.Stdout, &bytes.Buffer{}); err != nil {
+	if err := warmPull(t.Context(), imageRefs([]string{image}), false, os.Stdout, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(log)

@@ -117,9 +117,12 @@ func folderRefusal(dir string, state folderHolding) error {
 	return noCYFR(dir)
 }
 
-// noCYFR is the refusal where CYFR's folder dir holds no CYFR.
+// noCYFR is the refusal where CYFR's folder dir holds no CYFR. It says
+// what it looked at, the folder, and no more: a CYFR set up under another
+// CYFR_FOLDER may run on this computer, and cyfr up is where it is named
+// (oneCYFR).
 func noCYFR(dir string) error {
-	return fmt.Errorf("No CYFR is set up on this computer (its folder %s holds none): run 'cyfr up' to set one up", dir)
+	return fmt.Errorf("No CYFR is set up in the folder %s: run 'cyfr up' to set one up", dir)
 }
 
 // setupNotFinished is the one name of a first run not finished in CYFR's

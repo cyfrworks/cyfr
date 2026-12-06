@@ -251,12 +251,26 @@ case "$output" in
         failures=$((failures + 1))
         ;;
 esac
+case "$output" in
+    *"Repair or reinstall that cosign"*) ;;
+    *)
+        printf 'FAIL: a cosign that does not run was not advised to be repaired:\n%s\n' "$output"
+        failures=$((failures + 1))
+        ;;
+esac
 run_case "a cosign that does not run with CYFR_ALLOW_UNVERIFIED=1 installs on the checksum, with a warning" ok \
     "CYFR_ALLOW_UNVERIFIED=1
      $with_cosign
      $bundle_ok
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "WARNING: CYFR_ALLOW_UNVERIFIED=1 and cosign, at $cosign_bin/cosign, does not run (mise ERROR no version is set for cosign) — checksums.txt's"
+# One that does not run and says nothing is said without empty brackets.
+: > "$fixture/cosign.broken"
+run_case "a cosign that does not run and says nothing refuses without empty brackets" fail \
+    "$with_cosign
+     $bundle_ok
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "Error: cosign, at $cosign_bin/cosign, does not run, so it cannot verify that checksums.txt is the release workflow's — refusing to install."
 rm -f "$fixture/cosign.broken"
 
 run_case "a signature bundle that does not download refuses" fail \

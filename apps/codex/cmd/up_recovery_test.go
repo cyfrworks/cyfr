@@ -268,7 +268,7 @@ func TestUpRecoversAnInterruptedSwitchThroughTheRealEngine(t *testing.T) {
 	})
 	t.Run("as the cyfr process", func(t *testing.T) {
 		docker, dir, id := interruptedSwitch(t)
-		stdout, stderr, status := runAsCyfr(t, "real-state", dir, "up")
+		stdout, stderr, status := runAsCyfr(t, "real-state", dir, "up", "--no-pull")
 		if status != 0 {
 			t.Fatalf("cyfr up exited %d:\n%s\n%s", status, stdout, stderr)
 		}

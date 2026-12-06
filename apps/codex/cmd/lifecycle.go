@@ -1053,7 +1053,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 		if len(images) == 0 {
 			images = []string{cyfrRepository(hosting) + ":latest"}
 		}
-		if err := warmPull(ctx, images, false, out, errOut); err != nil {
+		if err := warmPull(ctx, imageRefs(images), false, out, errOut); err != nil {
 			// The one error a pull answers is an interrupt.
 			return firstRunInterrupted()
 		}
@@ -1101,18 +1101,19 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 	if held == "" {
 		return nil
 	}
-	return fmt.Errorf("%s%s, so nothing was written in %s", strings.ToUpper(held[:1]), held[1:], dir)
+	return fmt.Errorf("Nothing was written in %s: %s", dir, held)
 }
 
 // enterpriseInPlace is --enterprise's refusal where CYFR's folder dir
 // holds an ordinary CYFR, and the way that works: uninstall takes the
 // stack, its networks (which one computer's one CYFR is told by, oneCYFR)
 // and this program off, and prints the commands that remove what it
-// leaves; with the folder and the volumes removed too, the install line
+// leaves; with the folder and the volumes removed too (a snapshot of
+// cyfr backup is in the folder, so one kept is moved out first), the install line
 // with --enterprise sets a hosting machine up on a clean machine, which
 // meets nothing of the old CYFR and whose commands need no CYFR_FOLDER.
 func enterpriseInPlace(dir string) string {
-	return "CYFR's folder " + dir + " holds an ordinary CYFR, and a CYFR does not become a hosting machine in place, so nothing was changed. To make a hosting machine of this computer, take this CYFR off with cyfr uninstall (cyfr backup first keeps its data), remove what it leaves, its folder " + dir + " and its volumes, by the commands it prints, then install again with --enterprise: " + installScript + " | sh -s -- --enterprise"
+	return "CYFR's folder " + dir + " holds an ordinary CYFR, and a CYFR does not become a hosting machine in place, so nothing was changed. To make a hosting machine of this computer, take this CYFR off with cyfr uninstall (to keep its data, run cyfr backup first and move the snapshot it writes in " + filepath.Join(dir, "backups") + " out of that folder), remove what it leaves, its folder " + dir + " and its volumes, by the commands it prints, then install again with --enterprise: " + installScript + " | sh -s -- --enterprise"
 }
 
 // hostingInit is whether cyfr up sets up a hosting machine: asked, in a new
@@ -1330,31 +1331,42 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// warmPull pulls images, the ones docker-compose.yml starts with the
-// head's profiles (cyfr, and cyfr-locus for locus and locus-guard), or the
-// published cyfr image on a dev build (no compose). A release's compose
-// names each as <repository>:<version>@<digest>, and `docker pull` of such
-// a reference pulls by the digest, so the warm pull fetches exactly the
-// images the verified scaffold names. The pulls run outside the lock and
-// change nothing of the stack, so they are no call of the engine. Each is
-// said in one line; at a terminal docker draws its progress on it below
-// that line, and elsewhere its quiet pull prints only the reference, which
-// the line names already, and its failures. A failed pull is warned of,
-// and an interrupt ends the pulls (errPullInterrupted). With missing, an
-// image this machine has is passed over, found by a local look that
-// reaches no network: so every start pulls what it lacks, said, before the
-// engine's start would pull it inside compose without a word.
+// warmPull pulls images: on a first run before its question the ones
+// docker-compose.yml starts with the head's profiles, or the published
+// cyfr image on a dev build (no compose); on a start or a change of how
+// CYFR is reached, the ones the engine's configuration of the head starts,
+// its override included (access StartImages). A release's compose names
+// each as <repository>:<version>@<digest>, and `docker pull` of such a
+// reference pulls by the digest, so the warm pull fetches exactly the
+// images the verified scaffold names. The pulls change nothing of the
+// stack, so they are no call of the engine. Each is said in one line; at a
+// terminal docker draws its progress on it below that line, and elsewhere
+// its quiet pull prints only the reference, which the line names already,
+// and its failures. An interrupt ends the pulls (errPullInterrupted).
+//
+// Without missing, the first run's pull before its question, every image
+// is pulled and a failed pull is warned of: the machine may have the
+// image, and the start pulls what it lacks. With missing, a start's pull,
+// an image this machine has is passed over, found by a local look that
+// reaches no network, so every start pulls what it lacks, said, before the
+// engine's start would pull it inside compose without a word. An image a
+// service builds (Buildable) whose pull fails is warned of, Docker's words
+// in the warning, since compose builds it; any other ends the pulls with
+// pullFailed, Docker's words kept for it alone: cyfr up and the CYFR app's
+// Set up and start end there (upWith); a change of how CYFR is reached
+// warns and goes on (pullWarned).
 // errPullInterrupted is a pull an interrupt ended: nothing of the stack
 // has started or changed.
 var errPullInterrupted = interruption{errors.New("Interrupted while pulling CYFR's images; nothing was started or changed.")}
 
-func warmPull(ctx context.Context, images []string, missing bool, out, errOut io.Writer) error {
+func warmPull(ctx context.Context, images []access.StartImage, missing bool, out, errOut io.Writer) error {
 	docker := func(stdout, stderr io.Writer, args ...string) error {
 		c := exec.CommandContext(ctx, "docker", args...)
 		c.Stdout, c.Stderr, c.WaitDelay = stdout, stderr, dockerWaitDelay
 		return c.Run()
 	}
-	for _, img := range images {
+	for _, image := range images {
+		img := image.Ref
 		if missing && docker(io.Discard, io.Discard, "image", "inspect", "--format", "{{.Id}}", img) == nil {
 			continue
 		}
@@ -1366,14 +1378,62 @@ func warmPull(ctx context.Context, images []string, missing bool, out, errOut io
 		if terminal := terminalOf(out); terminal != nil {
 			args, stdout = []string{"pull", img}, terminal
 		}
-		err := docker(stdout, errOut, args...)
+		var said bytes.Buffer
+		stderr := errOut
+		if missing {
+			stderr = &said
+		}
+		err := docker(stdout, stderr, args...)
 		if ctx.Err() != nil {
 			return errPullInterrupted
 		}
-		if err != nil {
-			fmt.Fprintf(errOut, "Warning: failed to pull %s: %v (continuing anyway)\n", shortDigest(img), err)
+		if err == nil {
+			continue
 		}
+		if !missing {
+			fmt.Fprintf(errOut, "Warning: failed to pull %s: %v (continuing anyway)\n", shortDigest(img), err)
+			continue
+		}
+		words := strings.Join(strings.Fields(said.String()), " ")
+		if words == "" {
+			words = err.Error()
+		}
+		failed := pullFailed{image: img, words: words}
+		if !image.Buildable {
+			return failed
+		}
+		fmt.Fprintf(out, "Warning: %v; the start builds it\n", failed)
 	}
+	return nil
+}
+
+// imageRefs are references as warmPull takes them, none of them built.
+func imageRefs(refs []string) []access.StartImage {
+	images := make([]access.StartImage, len(refs))
+	for i, ref := range refs {
+		images[i] = access.StartImage{Ref: ref}
+	}
+	return images
+}
+
+// pullFailed is a pull of an image this machine lacks that failed, in
+// Docker's own words.
+type pullFailed struct{ image, words string }
+
+func (p pullFailed) Error() string {
+	return "the image " + shortDigest(p.image) + " could not be pulled (" + p.words + "), and this computer does not have it"
+}
+
+// pullWarned is a change of how CYFR is reached going on past a pull that
+// failed (pullFailed), warned of: the change's own start then fails, and
+// the change answers that as it answers any start that fails. Any other
+// error, an interrupt, is as it is.
+func pullWarned(err error, out io.Writer) error {
+	var failed pullFailed
+	if !errors.As(err, &failed) {
+		return err
+	}
+	fmt.Fprintf(out, "Warning: %v (continuing anyway)\n", failed)
 	return nil
 }
 
@@ -1487,7 +1547,7 @@ var upCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Start CYFR with Docker Compose in detached mode, as .env says CYFR is reached, from its folder, ~/cyfr or the absolute path CYFR_FOLDER names. Where that folder holds no CYFR yet, cyfr up is the first run: it sets CYFR up there, asks how it is reached, and starts it.
 
-THE FIRST RUN. It makes CYFR's folder when it first writes to it, so a first run declined, refused or interrupted at a question leaves no folder behind. One computer holds one CYFR: where Docker holds another CYFR's stack, running or stopped, by the networks the release's docker-compose.yml fixes, the first run is refused before it writes anything or offers the AppArmor profile, naming that CYFR's folder, or its Compose project where no container is left to name the folder. It downloads docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json (the seccomp profiles Locus and every other service run under), .env.example, the services' own env examples and the bundled scaffold (` + strings.Join(scaffold.Guides, ", ") + `, wit/ definitions, the aqua/ soul, roles and scrolls) for this CLI's version; generates .gitignore and the data/aqua directories; writes .env from .env.example; and pulls the images the stack starts (--no-pull skips the pulls).
+THE FIRST RUN. It makes CYFR's folder when it first writes to it, so a first run declined, refused or interrupted at a question leaves no folder behind. One computer holds one CYFR: where Docker holds another CYFR's stack, running or stopped, by the networks the release's docker-compose.yml fixes, the first run is refused before it writes anything or offers the AppArmor profile, naming that CYFR's folder, or where no container is left to name it the name Docker gives that stopped CYFR after its folder, and how a cyfr command acts on that CYFR (CYFR_FOLDER). It downloads docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json (the seccomp profiles Locus and every other service run under), .env.example, the services' own env examples and the bundled scaffold (` + strings.Join(scaffold.Guides, ", ") + `, wit/ definitions, the aqua/ soul, roles and scrolls) for this CLI's version; generates .gitignore and the data/aqua directories; writes .env from .env.example; and pulls the images the stack starts (--no-pull skips the pulls).
 
 On Ubuntu 26.04 LTS at a terminal, when this account cannot reach Docker, the first run first shows the commands that install what is missing (docker.io, docker-compose-v2 and apparmor, the running service and this account's membership of the docker group), asks, and runs them through one sudo; answered no, it installs nothing, writes nothing and exits 0. CYFR never asks for, reads or keeps a password: when sudo will ask, it first says it asks for the password you log in to this machine with, and sudo asks in its own prompt before any command runs, so a refused password changes nothing. An account outside the sudo and admin groups is told so before anything is asked, with the commands as one sudo line for whoever administers the machine, and nothing is changed; answered 1 at the screen question, it is told before anything is written, in words alone, that whoever administers the machine can add it to the sudo group. The rest then runs in a process that has the group, and every later cyfr command gets the group the same way. On macOS and Windows at a terminal, while Docker does not answer, it offers to open Docker's installer page for Docker Desktop and says what the system's prompt will be (a Mac's login password or Touch ID; Windows asking to allow the app to make changes), or, with Docker Desktop installed, says to start it; then it waits, writing nothing, until Docker answers, and goes on. Answered no, it opens and writes nothing and exits 0.
 
@@ -1501,13 +1561,13 @@ Then, at a terminal, for a new CYFR, it asks where you will open CYFR: 1, the de
 
 The first run then starts CYFR as below, ending on how its first person is set up: the setup link (on a machine with no display and no browser address, with the ssh command that brings the address to another computer), or, with the screen, the reboot that shows setup there; then the link the CYFR app reaches it at, with its QR code.
 
-With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (cyfr backup first keeps the CYFR's data), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
+With --enterprise, the first run sets up a hosting machine instead: many CYFRs, each at an address of its own behind your own proxy, run by the enterprise image ghcr.io/cyfrworks/cyfr-enterprise, the open-source core with the hosting application (Fair Source). .env gets CYFR_ENTERPRISE=on, no browser address of the machine's own (CYFR_BROWSER=proxy, CYFR_HOST=localhost), the proxy listener your proxy forwards to at CYFR_PROXY_PUBLISH (127.0.0.1:4001) trusting that one proxy (CYFR_TRUSTED_PROXY_HOPS=1), the link off, and the machine's keys but none of one CYFR's (no keyring, CYFR id, setup token or tunnel key: each CYFR's are made with it); docker-compose.yml's cyfr and link services run the enterprise image by its digest in the release's signed manifest. Neither the screen nor the way it is reached is asked about. Each start of a hosting machine ends on the command that makes a CYFR, whose answer is its setup link. A CYFR that exists does not become a hosting machine in place: where the folder holds an ordinary CYFR, --enterprise is refused and nothing is written; the refusal names the way that works: cyfr uninstall (to keep the CYFR's data, cyfr backup first, its snapshot moved out of the folder, which is removed), the folder and the volumes it leaves removed by the commands it prints, then the install line with --enterprise ('| sh -s -- --enterprise').
 
 WHERE CYFR IS SET UP. cyfr up first adds to .env the keys it lacks, saying which: a key already there is never rewritten, a service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written; an empty or absent CYFR_LOCUS_BUILDS_KEY is builds turned off, and stays off. With --force it first lays docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json down again from this cyfr's release (never .env or .env.example). Then it starts the stack; an ordinary CYFR that has never started is first asked, at a terminal, how it is reached, as the first run asks.
 
 The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs reagents, its builds role compiles reagents and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
-cyfr, locus and locus-guard always start; Locus starts its builds role when .env sets CYFR_LOCUS_BUILDS_KEY, which the first run writes. CYFR_BROWSER in .env chooses the proxy: tailscale for tailnet and caddy for domain; none starts with none, where Prism is at the private address alone, nor with proxy, where cyfr's proxy listener is published on this machine's loopback at CYFR_PROXY_PUBLISH for your own proxy. On Linux with AppArmor on, before anything starts, cyfr up on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the profile built into this cyfr by its name, at a terminal it shows the two commands that install and load it, asks, and runs them through one sudo, giving root the profile from cyfr itself, and without one it refuses, naming the one command to run; elsewhere it leaves that to the keeper, which proves at its boot that it runs under its release's profile. cyfr up then takes the stack's lock and finishes a change an interrupted command left, then refuses a .env whose settings contradict how CYFR is reached, with the sentence the server would refuse it with, before anything starts. Then, every start alike, the first run's among them, it pulls the images the stack starts that this machine lacks, each said as the first run's pulls are, with Docker's progress at a terminal (--no-pull skips this); where every one is there it says nothing more and reaches no network. With a tailnet address, CYFR is served on the tailnet only once the machine's tailnet identity is the one .env names. A start that fails says why, with the server's own refusal from its log when it gave one, and exits 1. A start prints Prism's address on this computer, the private address, and its browser address when it has one; when cyfr's log says no one is set up on it yet, cyfr up then says how its first person is set up: with this machine's screen showing CYFR (the cyfr-screen service), by a reboot when the screen has not started yet, or on that screen (Ctrl+Alt+F1); otherwise by opening the setup link, from a phone or laptop with Tailscale on for a tailnet address, and with no browser address on a machine with no display through the ssh command it prints. With the link on (CYFR_LINK=on, as the first run writes it), it then waits up to a minute for the link service to serve, saying so when it is not ready at once (at a terminal, Ctrl-C ends the wait, the stack left running), and prints the link the CYFR app reaches this server at, with its QR code at a terminal: while no one is set up on it, the setup link, the link with /setup#<token>. A link that is not ready by then is said, with 'cyfr access link show' to print it later, and the start still succeeds.
+cyfr, locus and locus-guard always start; Locus starts its builds role when .env sets CYFR_LOCUS_BUILDS_KEY, which the first run writes. CYFR_BROWSER in .env chooses the proxy: tailscale for tailnet and caddy for domain; none starts with none, where Prism is at the private address alone, nor with proxy, where cyfr's proxy listener is published on this machine's loopback at CYFR_PROXY_PUBLISH for your own proxy. On Linux with AppArmor on, before anything starts, cyfr up on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the profile built into this cyfr by its name, at a terminal it shows the two commands that install and load it, asks, and runs them through one sudo, giving root the profile from cyfr itself, and without one it refuses, naming the one command to run; elsewhere it leaves that to the keeper, which proves at its boot that it runs under its release's profile. cyfr up then takes the stack's lock and finishes a change an interrupted command left, then refuses a .env whose settings contradict how CYFR is reached, with the sentence the server would refuse it with, before anything starts. Then, every start alike, the first run's among them, it pulls the images the stack starts that this machine lacks, each said as the first run's pulls are, with Docker's progress at a terminal (--no-pull skips this); where every one is there it says nothing more and reaches no network. The images are the ones the stack's configuration starts, docker-compose.override.yml's included. A pull that fails, of an image this machine lacks, ends the start there, before the start, naming the image in Docker's words and saying to check the network and run cyfr up again (in the CYFR app, to press Try again); of an image a service builds (build:), it is warned of, and the start builds it. The first run's own pull, before its question, only warns, since the start pulls what is still lacking. With a tailnet address, CYFR is served on the tailnet only once the machine's tailnet identity is the one .env names. A start that fails says why, with the server's own refusal from its log when it gave one, and exits 1. A start prints Prism's address on this computer, the private address, and its browser address when it has one; when cyfr's log says no one is set up on it yet, cyfr up then says how its first person is set up: with this machine's screen showing CYFR (the cyfr-screen service), by a reboot when the screen has not started yet, or on that screen (Ctrl+Alt+F1); otherwise by opening the setup link, from a phone or laptop with Tailscale on for a tailnet address, and with no browser address on a machine with no display through the ssh command it prints. With the link on (CYFR_LINK=on, as the first run writes it), it then waits up to a minute for the link service to serve, saying so when it is not ready at once (at a terminal, Ctrl-C ends the wait, the stack left running), and prints the link the CYFR app reaches this server at, with its QR code at a terminal: while no one is set up on it, the setup link, the link with /setup#<token>. A link that is not ready by then is said, with 'cyfr access link show' to print it later, and the start still succeeds.
 
 A .env that names, at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN, a device this machine does not have for a person's computer of their own is refused before anything starts, naming 'cyfr update', which writes what this machine has: Docker would refuse to start Locus with it.
 
@@ -1609,7 +1669,8 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 // pull, under the lock and before anything starts, it pulls the images
 // the head starts and this machine lacks (warmPull), each said, which the
 // start would otherwise pull inside compose without a word; with every one
-// there it reaches no network.
+// there it reaches no network, and a pull that fails, of an image no
+// service builds, ends it before the start.
 func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pull bool) error {
 	// Registry auth is per-user: the person mints and stores their push
 	// tokens on CYFR's Registry page. There are no static registry
@@ -1660,8 +1721,24 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		return engineFailure(err)
 	}
 	if pull {
-		if err := warmPull(ctx, imagesFromCompose("docker-compose.yml", head.Profiles), true, out, out); err != nil {
-			return err
+		images, err := e.StartImages(ctx, head)
+		if err != nil {
+			return engineFailure(err)
+		}
+		// The CYFR app's page offers Try again after a setup that failed;
+		// at a terminal cyfr up is run again. A recovery under the lock
+		// may have started part of the stack, so the refusal says what is
+		// true on every path.
+		again := "run cyfr up again"
+		if !withLink {
+			again = "press Try again"
+		}
+		if err := warmPull(ctx, images, true, out, out); err != nil {
+			var failed pullFailed
+			if !errors.As(err, &failed) {
+				return err
+			}
+			return fmt.Errorf("CYFR did not start: %v. Check that this computer reaches the network, then %s", failed, again)
 		}
 	}
 	// A home started on this machine alone runs, and its sentence is the
@@ -1941,62 +2018,51 @@ var downCmd = &cobra.Command{
 // holds two, which a start refuses to choose between, is stopped, since
 // the stop reaches the project's containers by their label.
 //
-// Where CYFR's setup is not finished (folderHolds), it stops what that
-// setup started, or says that nothing of CYFR runs, read before the stop,
-// then names the setup not finished.
+// It says that it stopped CYFR, or that nothing of CYFR runs, read under
+// the lock before the stop (stopStack); where CYFR's setup is not finished
+// (folderHolds), it then names the setup not finished.
 func runDown(ctx context.Context, out io.Writer) error {
 	dir, _ := os.Getwd()
 	state, err := folderHolds(dir)
 	if err != nil {
 		return err
 	}
-	ran := true
-	if state == folderUnfinished {
-		ran = anyRuns(ctx)
-	}
-	_, unlock, err := stopStack(ctx, "down", out)
+	_, unlock, ran, err := stopStack(ctx, "down", out)
 	if err != nil {
 		return err
 	}
 	unlock()
-	switch {
-	case state != folderUnfinished:
-		fmt.Fprintln(out, "CYFR server stopped.")
-	case ran:
-		fmt.Fprintln(out, "CYFR server stopped. "+setupNotFinished(dir)+".")
-	default:
-		fmt.Fprintln(out, "Nothing of CYFR runs. "+setupNotFinished(dir)+".")
+	said := "Nothing of CYFR runs."
+	if ran {
+		said = "CYFR server stopped."
 	}
+	if state == folderUnfinished {
+		said += " " + setupNotFinished(dir) + "."
+	}
+	fmt.Fprintln(out, said)
 	return nil
-}
-
-// anyRuns is whether a container of the stack in the working directory
-// runs; true where Docker does not answer, which says nothing of what
-// runs.
-func anyRuns(ctx context.Context) bool {
-	e, err := openEngine(".")
-	if err != nil {
-		return true
-	}
-	st, err := e.Status(ctx)
-	return err != nil || st.Unobserved != nil || slices.ContainsFunc(st.Containers, access.Container.Running)
 }
 
 // stopStack is cyfr down's stop, for command: the stack's lock, its
 // recovery, then every service stopped, removed and checked stopped, Serve
 // closed first, said before it begins, since a service may take its whole
-// grace to stop. It answers the engine and the lock's release, still held.
-func stopStack(ctx context.Context, command string, out io.Writer) (stackEngine, func(), error) {
+// grace to stop. It answers the engine, the lock's release, still held,
+// and whether a container of the stack ran before the stop, read after
+// the recovery, which may start it; true where Docker does not answer,
+// which says nothing of what runs.
+func stopStack(ctx context.Context, command string, out io.Writer) (stackEngine, func(), bool, error) {
 	e, unlock, _, err := openLocked(ctx, command, out)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
+	runs, err := e.Runs(ctx)
+	ran := err != nil || runs
 	fmt.Fprintln(out, "Stopping the CYFR server...")
 	if err := answerFailure(e.Stop(context.WithoutCancel(ctx), command, true)); err != nil {
 		unlock()
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return e, unlock, nil
+	return e, unlock, ran, nil
 }
 
 // restoreBarred reports whether the dotenv file at path sets

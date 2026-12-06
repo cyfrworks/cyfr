@@ -43,6 +43,8 @@ type stackEngine interface {
 	Words() (access.Words, error)
 	CheckStack(ctx context.Context) error
 	Status(ctx context.Context) (access.Status, error)
+	Runs(ctx context.Context) (bool, error)
+	StartImages(ctx context.Context, h access.Head) ([]access.StartImage, error)
 	Preview(ctx context.Context, t access.Target, joinID string) (access.Preview, error)
 	Switch(ctx context.Context, r access.SwitchRequest) (access.Receipt, error)
 	Join(ctx context.Context, r access.JoinRequest) (access.Receipt, error)
@@ -240,6 +242,11 @@ func describeReceipt(r access.Receipt) string {
 		if how == "" {
 			how = "ended " + r.Outcome
 		}
+		// A cancelled operation is recorded failed; its refusal's sentence
+		// says it was cancelled, which failed would contradict.
+		if ref := r.Refusal(); ref != nil && ref.Class == "cancelled" {
+			how = "ended"
+		}
 	default:
 		how = "is " + r.State
 	}
@@ -407,7 +414,7 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 		// (warmPull), so no silent pull comes before the approval link.
 		// An interrupt during it ends the join below, as one while it
 		// waits does.
-		req.OnImage = func(image string) { _ = warmPull(ctx, []string{image}, true, out, out) }
+		req.OnImage = func(image string) { _ = pullWarned(warmPull(ctx, imageRefs([]string{image}), true, out, out), out) }
 	}
 	rec, err := e.Join(ctx, req)
 	if ctx.Err() != nil {
@@ -836,7 +843,11 @@ func changeBrowser(ctx context.Context, browser string, o accessOptions, yes boo
 		// starts them, as every start pulls them (warmPull).
 		pulled := func() (accessChange, error) {
 			if o.pull {
-				if err := warmPull(ctx, imagesFromCompose("docker-compose.yml", p.New.Profiles), true, out, out); err != nil {
+				images, err := e.StartImages(ctx, p.New)
+				if err != nil {
+					return accessChange{}, engineFailure(err)
+				}
+				if err := pullWarned(warmPull(ctx, images, true, out, out), out); err != nil {
 					return accessChange{}, err
 				}
 			}

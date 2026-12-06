@@ -81,7 +81,8 @@ func TestStatusTakesNoLockAndChangesNothing(t *testing.T) {
 }
 
 // A domain's health is its proxy's alone, its certificate said once: the
-// link, which the head also selects, is no proxy and holds none.
+// link, which the head also selects, is no proxy and holds none. The
+// proxy's state is the list of containers', said there once.
 func TestStatusOfADomainSaysItsProxyCertificateOnce(t *testing.T) {
 	h := newHome(t)
 	h.fake.startStack(t, h.head())
@@ -106,8 +107,11 @@ func TestStatusOfADomainSaysItsProxyCertificateOnce(t *testing.T) {
 			t.Errorf("health names the link as the domain's proxy: %v", s.Health)
 		}
 	}
-	if certificates != 1 || !slices.Contains(s.Health, "caddy: running") {
-		t.Errorf("health is %v, want caddy running and one certificate line", s.Health)
+	if certificates != 1 || len(s.Health) != 1 {
+		t.Errorf("health is %v, want one certificate line alone", s.Health)
+	}
+	if !slices.ContainsFunc(s.Containers, func(c Container) bool { return c.Service == "caddy" && running(c.State) }) {
+		t.Errorf("the containers %v do not list caddy running", s.Containers)
 	}
 }
 
@@ -299,5 +303,33 @@ func TestStatusNamesNodeIDsOnlyForTheSameName(t *testing.T) {
 		if !slices.Contains(s.Health, c.want) {
 			t.Errorf("with .env naming %s (%s), health is %v, want %q", c.host, c.node, s.Health, c.want)
 		}
+	}
+}
+
+// The images a start runs are the configuration's, the default file set's
+// override included: an image the override names replaces the base
+// file's, and one a service builds is said to be built.
+func TestStartImagesAreTheConfigurationsOverrideIncluded(t *testing.T) {
+	h := newHome(t)
+	const local = "proof/cyfr:local"
+	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("services:\n  cyfr:\n    image: "+local+"\n    build: .\n  link:\n    image: "+local+"\n"))
+	head, err := h.e.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, err := h.e.StartImages(bg, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(images, StartImage{Ref: local, Buildable: true}) {
+		t.Errorf("the start's images %+v do not hold the override's %s, built", images, local)
+	}
+	if slices.ContainsFunc(images, func(i StartImage) bool { return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr:") }) {
+		t.Errorf("the start's images %+v hold the base file's cyfr image, which no service runs", images)
+	}
+	if !slices.ContainsFunc(images, func(i StartImage) bool {
+		return strings.HasPrefix(i.Ref, "ghcr.io/cyfrworks/cyfr-locus:") && i.Buildable
+	}) {
+		t.Errorf("the start's images %+v do not hold Locus's, which the base file builds", images)
 	}
 }

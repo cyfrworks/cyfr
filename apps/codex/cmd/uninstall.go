@@ -116,6 +116,9 @@ type uninstallPlan struct {
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
 	// the machine may share it, so it stays. "" when there is none.
 	appArmor string
+	// volumes are the stack's volumes, which stay: none where the stack
+	// never started (stackVolumes).
+	volumes []string
 }
 
 // readUninstallPlan reads what an uninstall of the CYFR in the working
@@ -347,7 +350,9 @@ func (p *uninstallPlan) show(out io.Writer) {
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(out, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
 	}
-	fmt.Fprintln(out, "  the stack's volumes")
+	if len(p.volumes) > 0 {
+		fmt.Fprintln(out, "  the stack's volumes")
+	}
 	if p.own != "" {
 		fmt.Fprintln(out, "  "+p.ownWords())
 	}
@@ -384,6 +389,9 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	if err != nil {
 		return fmt.Errorf("cyfr uninstall could not read CYFR's folder (%v); nothing was removed", err)
 	}
+	if p.volumes, err = stackVolumes(ctx, p.project); err != nil {
+		return fmt.Errorf("cyfr uninstall could not list the stack's volumes (%v); nothing was removed", err)
+	}
 	root := p.rootCommands()
 	if len(root) > 0 {
 		if err := mayAdminister(root, out, "cyfr uninstall"); err != nil {
@@ -418,6 +426,23 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	}
 	fmt.Fprint(out, p.left(r.volumes))
 	return nil
+}
+
+// stackVolumes are the volumes Docker holds of the stack named project,
+// read for the plan before it is shown, without the lock; the ending
+// looks again, under it.
+func stackVolumes(ctx context.Context, project string) ([]string, error) {
+	e, err := openEngine(".")
+	if err != nil {
+		return nil, engineFailure(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, uninstallTimeout)
+	defer cancel()
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project}, Deadline: uninstallTimeout})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("docker volume ls exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+	}
+	return strings.Fields(string(res.Stdout)), err
 }
 
 // rootCommands are the uninstall's commands as root, in the order it runs
@@ -515,7 +540,7 @@ func (r *uninstallRun) failed(step string, err error) error {
 // holds nothing the project folder holds or holds the target of.
 func (r *uninstallRun) run(ctx context.Context) error {
 	p := r.p
-	e, unlock, err := stopStack(ctx, "uninstall", r.out)
+	e, unlock, _, err := stopStack(ctx, "uninstall", r.out)
 	if err != nil {
 		return r.failed("stopping the stack as cyfr down does", err)
 	}

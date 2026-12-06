@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -309,6 +310,50 @@ func (e *Engine) Status(ctx context.Context) (Status, error) {
 	s, err := e.status(ctx)
 	r := e.redactor()
 	return r.status(s), r.err(err)
+}
+
+// Runs is whether a container of the project runs, the cheapest look the
+// engine has: one docker ps of the project, without the lock. A Docker
+// that does not answer is its error.
+func (e *Engine) Runs(ctx context.Context) (bool, error) {
+	cs, err := e.observe(ctx)
+	return slices.ContainsFunc(cs, Container.Running), e.redactor().err(err)
+}
+
+// StartImage is an image a start of a head runs; Buildable where a
+// service that runs it says how to build it (build:), which compose does
+// when the image cannot be pulled.
+type StartImage struct {
+	Ref       string
+	Buildable bool
+}
+
+// StartImages are the images a start of h runs, each once, by reference:
+// every image of a service in compose's configuration of h's selection
+// (flatten), the default file set's override included, so an image an
+// override names is the one, and the base file's is not. It reads without
+// the lock, and of a head .env does not hold yet too, as a change of how
+// CYFR is reached pulls before it writes .env.
+func (e *Engine) StartImages(ctx context.Context, h Head) ([]StartImage, error) {
+	content, err := e.flatten(ctx, h)
+	if err != nil {
+		return nil, e.redactor().err(err)
+	}
+	c, err := parseConfig(content)
+	if err != nil {
+		return nil, err
+	}
+	buildable := map[string]bool{}
+	for _, svc := range c.Services {
+		if svc.Image != "" {
+			buildable[svc.Image] = buildable[svc.Image] || svc.Build != nil
+		}
+	}
+	var images []StartImage
+	for _, ref := range slices.Sorted(maps.Keys(buildable)) {
+		images = append(images, StartImage{Ref: ref, Buildable: buildable[ref]})
+	}
+	return images, nil
 }
 
 // Preview is a change shown before it is made: both complete heads, their
