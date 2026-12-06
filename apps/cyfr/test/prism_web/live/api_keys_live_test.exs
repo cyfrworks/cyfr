@@ -111,4 +111,25 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert has_element?(view, ~s(button[phx-click="revoke"][phx-value-id="damaged"]))
     Cyfr.Test.Sandbox.end_views()
   end
+
+  test "the confirmation names its request by the start of the ref a terminal prints",
+       %{conn: conn} do
+    user = test_user()
+    {view, _html} = conn |> log_in_user(user) |> mount_athanor("/api-keys")
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+
+    render_click(view, "toggle_create")
+    render_submit(view, "create", %{"name" => "matched"})
+
+    assert {:ok, [%{ref: ref, operation: "key.create"}]} =
+             Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+    assert has_element?(
+             view,
+             ~s([data-test="confirmation"][data-ref="#{ref}"] [data-test="confirmation-ref"]),
+             "Request " <> String.slice(ref, 0, 12) <> "…"
+           )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
 end
