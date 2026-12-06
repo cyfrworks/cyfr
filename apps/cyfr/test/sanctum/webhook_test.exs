@@ -456,6 +456,27 @@ defmodule Sanctum.WebhookTest do
   end
 
   describe "issuing a webhook's secret is a sensitive change" do
+    test "a name already taken, standing or revoked, is refused before a confirmation is asked",
+         %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+      {:ok, _} = create(person, %{name: "standing", target_ref: "r:local.handler"})
+      {:ok, _} = create(person, %{name: "gone", target_ref: "r:local.handler"})
+      :ok = Webhook.revoke(person, "gone")
+
+      unproven = fn name ->
+        Webhook.create(person, %{
+          name: name,
+          target_ref: "r:local.handler",
+          function: @function,
+          profile_id: "prof-handler",
+          replay_protection: "none"
+        })
+      end
+
+      assert {:error, :already_exists} = unproven.("standing")
+      assert {:error, :name_revoked} = unproven.("gone")
+    end
+
     test "created or rotated from a session with no proof, it answers the signal and mints nothing",
          %{ctx: ctx} do
       {person, _user} = Sanctum.TestContext.person!(ctx)

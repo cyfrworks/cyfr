@@ -279,6 +279,22 @@ defmodule Sanctum.WebhookMCPTest do
 
       {:ok, %{webhooks: hooks}} = handle(ctx, %{"action" => "list"})
       refute Enum.any?(hooks, &(&1.name == "r"))
+
+      {:error, reason} =
+        handle(ctx, %{
+          "action" => "create",
+          "name" => "r",
+          "replay_protection" => "none",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
+          "profile_id" => "prof-handler"
+        })
+
+      assert %Prima.Refusal{
+               class: :conflict,
+               message:
+                 "The name r belonged to a webhook that was revoked, and a revoked webhook's name is not used again: choose another name"
+             } = Sanctum.Refusals.classify(reason)
     end
 
     test "missing name returns error", %{ctx: ctx} do
