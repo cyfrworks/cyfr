@@ -164,23 +164,24 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
-  def handle_event("cron_preset_change", %{"cron_preset" => preset}, socket) do
-    {:noreply, assign(socket, :cron_preset, preset)}
-  end
+  # Every change of the form sends the whole form, so a field the person
+  # typed stands whatever else changed. Another reagent named asks its
+  # grant again, from that reagent's grants. A field the form no longer
+  # draws (a reagent's call while it runs a line for Aqua) keeps its value.
+  def handle_event("change", params, socket) do
+    held = socket.assigns.form.params
+    form = Map.merge(held, Map.take(params, Map.keys(@empty_form)))
+    reagent_changed? = form["reference"] != held["reference"]
+    form = if reagent_changed?, do: Map.put(form, "profile_id", ""), else: form
 
-  # What the schedule runs: a reagent, or a line for Aqua.
-  def handle_event("target_change", %{"target" => target}, socket)
-      when target in ["reagent", "aqua"] do
-    form = Map.merge(socket.assigns.form.params, %{"target" => target})
-    {:noreply, assign(socket, :form, to_form(form))}
-  end
+    socket =
+      assign(socket,
+        form: to_form(form),
+        cron_preset: Map.get(params, "cron_preset", socket.assigns.cron_preset),
+        cron_custom: Map.get(params, "cron_custom", socket.assigns.cron_custom)
+      )
 
-  # Another reagent named: the rest of the form stands, and the grant,
-  # which is the reagent's, is chosen again from that reagent's grants. The
-  # browser sends the one field.
-  def handle_event("reference_change", %{"reference" => reference}, socket) do
-    form = Map.merge(socket.assigns.form.params, %{"reference" => reference, "profile_id" => ""})
-    {:noreply, socket |> assign(:form, to_form(form)) |> load_profiles()}
+    {:noreply, if(reagent_changed?, do: load_profiles(socket), else: socket)}
   end
 
   def handle_event("create", %{"name" => name, "target" => "aqua"} = params, socket) do
@@ -768,6 +769,7 @@ defmodule PrismWeb.SchedulesLive do
           <.form
             for={@form}
             id="schedule-form"
+            phx-change="change"
             phx-submit={if @editing, do: "save", else: "create"}
             class="space-y-4 p-4"
           >
@@ -783,7 +785,6 @@ defmodule PrismWeb.SchedulesLive do
                 <label class="block text-xs font-medium text-gray-400 mb-1">Frequency</label>
                 <select
                   name="cron_preset"
-                  phx-change="cron_preset_change"
                   required
                   class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 >
@@ -816,7 +817,6 @@ defmodule PrismWeb.SchedulesLive do
                 <label class="block text-xs font-medium text-gray-400 mb-1">Runs</label>
                 <select
                   name="target"
-                  phx-change="target_change"
                   data-test="schedule-target"
                   class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 >
@@ -848,7 +848,6 @@ defmodule PrismWeb.SchedulesLive do
                   <select
                     name="reference"
                     required
-                    phx-change="reference_change"
                     class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="" disabled selected={@form[:reference].value == ""}>
@@ -862,7 +861,6 @@ defmodule PrismWeb.SchedulesLive do
                   <.input
                     name="reference"
                     value={@form[:reference].value}
-                    phx-change="reference_change"
                     phx-debounce="blur"
                     placeholder="r:local.weather:1.0.0"
                     required
