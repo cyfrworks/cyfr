@@ -52,7 +52,8 @@ defmodule PrismWeb.AquaPanelLive do
   tells it what it has open through `PrismWeb.RoomFeed`), a send from here
   carries a bounded excerpt of what was said there as context for the
   turn when the person ticks the pane's box for it — read under the
-  person's own seat, into the daily thread only, never kept — and an
+  person's own seat, into the daily thread only, kept by no row of CYFR's
+  and by a program brain's session as `Aqua.RoomExcerpt` says — and an
   answer can be pasted onto the shared thread, attributed to the person.
   The pane does both and names the shared thread. A crew member's thread
   is reached from its room. While the athanor's seeding has not finished
