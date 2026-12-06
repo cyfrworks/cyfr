@@ -137,9 +137,10 @@ func standInMachine(t *testing.T) *standIn {
 	return s
 }
 
-// initProjectOnScreen makes the working directory a new project for cyfr
-// init, with a compose file and the fake engine, on a machine that can
-// show CYFR, at a terminal, whose Docker answers this account.
+// initProjectOnScreen makes the working directory CYFR's folder for a
+// first run (cyfr up), with a compose file and the fake engine, on a
+// machine that can show CYFR, at a terminal, whose Docker answers this
+// account.
 func initProjectOnScreen(t *testing.T) (*standIn, *fakeStack) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(newInitProject(t))

@@ -740,16 +740,16 @@ func TestForceRefetchesTheSeccompProfiles(t *testing.T) {
 	got := forceRefetched(true)
 	for _, want := range append([]string{"docker-compose.yml", "Caddyfile"}, scaffold.SeccompProfiles...) {
 		if !slices.Contains(got, want) {
-			t.Errorf("init --force re-fetches %v, which lacks %s", got, want)
+			t.Errorf("cyfr up --force re-fetches %v, which lacks %s", got, want)
 		}
 	}
 	for _, kept := range []string{".env", ".env.example"} {
 		if slices.Contains(got, kept) {
-			t.Errorf("init --force re-fetches %s, which it must keep", kept)
+			t.Errorf("cyfr up --force re-fetches %s, which it must keep", kept)
 		}
 	}
 	if dev := forceRefetched(false); len(dev) != 0 {
-		t.Errorf("a dev build's init --force removes %v, which its no-op tarball cannot replace", dev)
+		t.Errorf("a dev build's cyfr up --force removes %v, which its no-op tarball cannot replace", dev)
 	}
 }
 

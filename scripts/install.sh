@@ -6,6 +6,10 @@ set -eu
 # Install script for cyfr CLI
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh -s -- --enterprise
+#
+# The script's arguments are cyfr up's: the cyfr up it runs at the end
+# takes them, and so does the line it ends on when it runs none.
 #
 # Environment variables:
 #   CYFR_VERSION              - the exact version to install, a pre-release
@@ -88,7 +92,7 @@ main() {
         homebrew_tip "$version"
     fi
 
-    set_up "$cyfr" "$install_dir/$binary"
+    set_up "$cyfr" "$install_dir/$binary" "$@"
 }
 
 # has_tty is whether /dev/tty opens: a terminal to ask at, though the
@@ -100,19 +104,36 @@ has_tty() {
 }
 
 # The install's last step: where CYFR's folder holds no CYFR, as cyfr
-# answers, and a terminal opens, cyfr up runs on it and sets CYFR up;
-# otherwise the last line names cyfr up. $1 is cyfr as the person runs
-# it, $2 the installed file.
+# answers, and a terminal opens that the script also writes to, cyfr up
+# runs on it and sets CYFR up; otherwise the last line names cyfr up. $1
+# is cyfr as the person runs it, $2 the installed file, the rest cyfr up's
+# arguments, the script's own. An interrupt (Ctrl-C) reaches cyfr up, which
+# says what it left: the script waits for it, so cyfr's words come last
+# and its status is the script's, and the exit trap still runs.
 set_up() {
-    holds="$("$2" internal folder-holds-cyfr </dev/null 2>/dev/null)" || holds=""
+    named="$1" installed="$2"
+    shift 2
+    holds="$("$installed" internal folder-holds-cyfr </dev/null 2>/dev/null)" || holds=""
     if [ "$holds" = yes ]; then
-        printf "\nCYFR is set up on this computer: %s up starts it.\n" "$1"
-    elif [ "$holds" = no ] && has_tty; then
-        printf "\nSetting CYFR up: %s up\n\n" "$1"
-        "$2" up </dev/tty
+        printf "\nCYFR is set up on this computer: %s up starts it.\n" "$named"
+    elif [ "$holds" = no ] && [ -t 1 ] && has_tty; then
+        printf "\nSetting CYFR up: %s up%s\n\n" "$named" "$(words "$@")"
+        status=0
+        trap : INT
+        "$installed" up "$@" </dev/tty || status=$?
+        trap - INT
+        return "$status"
     else
-        printf "\nNext: at a terminal, run %s up to set CYFR up and start it.\n" "$1"
+        printf "\nNext: at a terminal, run %s up%s to set CYFR up and start it.\n" "$named" "$(words "$@")"
     fi
+}
+
+# words is its arguments, each after a space, as a command line names
+# them.
+words() {
+    for word in "$@"; do
+        printf ' %s' "$word"
+    done
 }
 
 # Which release $1 is, as resolve_version took it: the one CYFR_VERSION
@@ -583,4 +604,4 @@ link_onto_path() {
     printf "Linked /usr/local/bin/cyfr to %s/cyfr, so cyfr is on your PATH.\n" "$1"
 }
 
-main
+main "$@"

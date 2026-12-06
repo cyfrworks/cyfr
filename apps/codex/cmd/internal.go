@@ -41,8 +41,8 @@ var dockerRunCmd = &cobra.Command{
 
 // folderHoldsCYFRCmd answers the install script whether CYFR's folder
 // holds a CYFR, so the script runs the first run only where none is: it
-// prints yes or no, and refuses as every command does a folder setting it
-// refuses.
+// prints yes or no (folderHolds), and refuses as every command does a
+// folder setting it refuses and a folder it cannot look at.
 var folderHoldsCYFRCmd = &cobra.Command{
 	Use:    "folder-holds-cyfr",
 	Short:  "Print whether CYFR's folder holds a CYFR: yes or no",
@@ -53,8 +53,12 @@ var folderHoldsCYFRCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		held, err := folderHolds(dir)
+		if err != nil {
+			return err
+		}
 		answer := "no"
-		if cyfrSetUp(dir) {
+		if held {
 			answer = "yes"
 		}
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), answer)

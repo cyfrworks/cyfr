@@ -410,18 +410,22 @@ func (e *fakeEngine) Status(ctx context.Context) (access.Status, error) {
 // its proxy publication and whether it states a trust, as the engine
 // reads them, and for tailnet from the join joinID completed.
 func (e *fakeEngine) Preview(ctx context.Context, t access.Target, joinID string) (access.Preview, error) {
-	old, _ := e.Head()
+	old, headErr := e.Head()
 	d, err := e.derive(t, joinID)
 	if err != nil {
 		return access.Preview{}, err
 	}
 	public := envAssignments(filepath.Join(e.dir, ".env"))[link.PublicVar]
-	oldPrivate, _ := access.ResolveLink(public, old.Port)
 	newPrivate, _ := access.ResolveLink(public, d.Head.Port)
-	p := access.Preview{
-		Old: old, New: d.Head, OldDigest: old.Digest(), NewDigest: d.Head.Digest(),
-		OldWords: access.Describe(old, oldPrivate), NewWords: access.Describe(d.Head, newPrivate),
+	p := access.Preview{New: d.Head, NewDigest: d.Head.Digest(), NewWords: access.Describe(d.Head, newPrivate)}
+	// As the engine's: a .env whose head does not read has no old head
+	// to compare with.
+	if headErr != nil {
+		p.AddressChanges = e.s.addressChanges
+		return p, nil
 	}
+	oldPrivate, _ := access.ResolveLink(public, old.Port)
+	p.Old, p.OldDigest, p.OldWords = old, old.Digest(), access.Describe(old, oldPrivate)
 	if p.OldDigest == p.NewDigest {
 		e.s.mu.Lock()
 		reopen := e.s.serveClosed && t.Browser == access.BrowserTailnet

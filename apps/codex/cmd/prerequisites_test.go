@@ -101,7 +101,7 @@ func TestInitInstallsThroughOneSudoAndContinues(t *testing.T) {
 		t.Errorf("output:\n%s", out)
 	}
 	if got := sgRan(t, record); !slices.Equal(got, []string{"up", "--no-pull"}) {
-		t.Errorf("sg ran init again as %q", got)
+		t.Errorf("sg ran cyfr up again as %q", got)
 	}
 }
 
@@ -622,7 +622,7 @@ func TestContinuesInATerminalOlderThanTheGroup(t *testing.T) {
 				if got := sgRan(t, record); !slices.Equal(got, again) {
 					t.Errorf("sg ran %q, want %q", got, again)
 				}
-				nothingWritten(t, "docker-compose.yml")
+				nothingWritten(t, ".env", "docker-compose.yml")
 			})
 		}
 	}
@@ -644,7 +644,7 @@ func TestSaysLogInAgainForEachCommandWhereThereIsNoSg(t *testing.T) {
 			if err := runCommandLine(t, c.args...); err == nil || err.Error() != want {
 				t.Fatalf("err %v, want %q", err, want)
 			}
-			nothingWritten(t, "docker-compose.yml")
+			nothingWritten(t, ".env", "docker-compose.yml")
 		})
 	}
 }

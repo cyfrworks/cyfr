@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/version"
 )
 
 // newInitProject makes the working directory, a directory of the test's
@@ -472,40 +474,6 @@ func TestTheFirstRunFollowsTheTemplatesPort(t *testing.T) {
 	}
 }
 
-// Run again on a .env that does not say how its home is reached, the first run
-// refuses with access_missing's sentence and writes nothing.
-func TestTheFirstRunRefusesAnExistingEnvWithoutAccessAndWritesNothing(t *testing.T) {
-	for _, c := range []struct {
-		name, env string
-		want      string
-	}{
-		{"no CYFR_BROWSER", "CYFR_SECRET_KEY_BASE=kept\nCYFR_HOST=localhost\n", access.Refuse("access_missing", nil).Message()},
-		{"CYFR_BROWSER blank", "CYFR_BROWSER=\nCYFR_LOCUS_RUNTIME_ROOT=\n", access.Refuse("access_missing", nil).Message()},
-		// The last assignment is the one compose reads.
-		{"CYFR_BROWSER blanked by a later line", "CYFR_BROWSER=none\nCYFR_BROWSER=\n", access.Refuse("access_missing", nil).Message()},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			newInitProject(t)
-			s := useFakeEngine(t)
-			if err := os.WriteFile(".env", []byte(c.env), 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("the first run answered %v, want %q", err, c.want)
-			}
-			if got := read(t, ".env"); got != c.env {
-				t.Errorf(".env holds %q, want it as it was", got)
-			}
-			nothingWritten(t, ".env", ".env.example")
-			if s.locks != 0 {
-				t.Errorf("the refused first run took the lock")
-			}
-		})
-	}
-}
-
 // A dev build fetches no scaffold, and says where its files come from: a
 // repo checkout, or the checkout's own source development stack, never a
 // bare `mix phx.server`, which runs no reagent.
@@ -666,8 +634,9 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr up after the interrupt: %v\n%s", err, out)
 	}
-	if again, _ := os.ReadFile(".env"); !bytes.Equal(again, env) {
-		t.Errorf("cyfr up after the interrupt changed .env:\n%s\nwas:\n%s", again, env)
+	// The keys are kept; the answer is added.
+	if again, _ := os.ReadFile(".env"); !bytes.Equal(again, append(env, "CYFR_BROWSER=none\n"...)) {
+		t.Errorf("cyfr up after the interrupt changed .env other than by its answer:\n%s\nwas:\n%s", again, env)
 	}
 	started := "CYFR server started.\n  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
 	if !strings.Contains(out, reachQuestion) || !strings.Contains(out, started) || s.engine.starts != 1 {
@@ -733,10 +702,321 @@ func TestTheFirstRunEndsOnceWithWhatIsTrueForItsAnswer(t *testing.T) {
 				t.Fatalf("cyfr up: %v\n%s", err, out)
 			}
 			after := out[strings.Index(out, reachQuestion):]
+			if strings.Contains(after, "Done. CYFR is reached") {
+				t.Errorf("the first run closed the change before CYFR started:\n%s", after)
+			}
 			ending := after[strings.Index(after, "CYFR server started.\n"):]
 			if want := c.ending(); ending != want {
 				t.Errorf("after the question the first run ended:\n%q\nwant:\n%q", ending, want)
 			}
 		})
+	}
+}
+
+// A CYFR_FOLDER that cannot be looked at, under a file or under a folder
+// this account cannot enter, is refused, naming the folder and why: cyfr
+// up writes nothing anywhere, in the directory it was started in least of
+// all, starts nothing, and the install script's question refuses too, so
+// the script runs no first run.
+func TestAFolderThatCannotBeLookedAtIsRefusedAndNothingIsWritten(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		make func(t *testing.T, base string) string
+	}{
+		{"under a file", func(t *testing.T, base string) string {
+			f := filepath.Join(base, "afile")
+			if err := os.WriteFile(f, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(f, "cyfr")
+		}},
+		{"under a folder this account cannot enter", func(t *testing.T, base string) string {
+			d := filepath.Join(base, "closed")
+			if err := os.Mkdir(d, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(d, 0o755) })
+			if _, err := os.Stat(filepath.Join(d, "cyfr")); err == nil || errors.Is(err, fs.ErrNotExist) {
+				t.Skip("this account enters a folder of mode 0 (root)")
+			}
+			return filepath.Join(d, "cyfr")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			folder := c.make(t, t.TempDir())
+			t.Setenv(folderVar, folder)
+			started := t.TempDir()
+			t.Chdir(started)
+			out, err := firstUp(t, false, "")
+			want := "cyfr cannot use CYFR's folder " + folder + " ("
+			if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), "), so nothing was changed") {
+				t.Errorf("cyfr up answered %v, want the refusal %q...\n%s", err, want, out)
+			}
+			if entries, _ := os.ReadDir(started); len(entries) != 0 || s.engine.starts != 0 {
+				t.Errorf("cyfr up wrote %v in the directory it was started in and started %d times", entries, s.engine.starts)
+			}
+			answer, err := runCommand(t, t.Context(), "internal", "folder-holds-cyfr")
+			if err == nil || !strings.HasPrefix(err.Error(), want) || answer != "Error: "+err.Error()+"\n" {
+				t.Errorf("folder-holds-cyfr printed %q and answered %v, want the refusal", answer, err)
+			}
+		})
+	}
+}
+
+// The reach question is asked until it is answered, and never after: a
+// first run answered this computer only, or Tailscale and switched, whose
+// start fails, is not asked again by the next cyfr up, which starts CYFR
+// as it was answered.
+func TestTheReachQuestionIsAskedOnlyUntilItIsAnswered(t *testing.T) {
+	for _, c := range []struct {
+		name, answers, reached string
+	}{
+		{"this computer only", "2\n", access.BrowserNone},
+		{"Tailscale", "\n", access.BrowserTailnet},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			s.engine.startErr = errors.New("cyfr did not become healthy")
+			out, err := firstUp(t, true, c.answers)
+			if err == nil || !strings.Contains(out, reachQuestion) {
+				t.Fatalf("the first run asked %v and answered %v, want the question and the start's failure:\n%s", strings.Contains(out, reachQuestion), err, out)
+			}
+			s.engine.startErr = nil
+			joins := len(s.engine.joins)
+			out, err = firstUp(t, true, "")
+			if err != nil {
+				t.Fatalf("cyfr up again: %v\n%s", err, out)
+			}
+			if strings.Contains(out, reachQuestion) || len(s.engine.joins) != joins {
+				t.Errorf("cyfr up asked how CYFR is reached again, or joined again:\n%s", out)
+			}
+			if got := accessOf(t); got != c.reached || !strings.Contains(out, "CYFR server started.\n") {
+				t.Errorf("cyfr up started CYFR reached as %s, want %s:\n%s", got, c.reached, out)
+			}
+		})
+	}
+}
+
+// One answer says whether CYFR's folder holds a CYFR: its compose file and
+// a .env that says how CYFR is reached. A folder with less, as a first run
+// interrupted at its download or before the question was answered leaves
+// it, holds none: the install script's question says no, every command
+// that needs a CYFR refuses with the one sentence, cyfr update ends with
+// the program naming cyfr up, and cyfr up goes on with the first run.
+func TestAHalfMadeFolderHoldsNoCYFRAndCyfrUpGoesOnFromIt(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		env  bool
+	}{
+		{"a compose file and no .env", false},
+		{"a .env that does not say how CYFR is reached", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			if err := os.WriteFile("docker-compose.yml", shippedCompose(t), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if c.env {
+				if _, err := firstUp(t, false, ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := access.EditEnvFile(".env", nil, []string{"CYFR_BROWSER"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir, _ := os.Getwd()
+			askTerminal = func() bool { return false }
+			if out, err := runCommand(t, t.Context(), "internal", "folder-holds-cyfr"); err != nil || out != "no\n" {
+				t.Errorf("folder-holds-cyfr printed %q (%v), want no", out, err)
+			}
+			for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}} {
+				_, err := runCommand(t, t.Context(), args...)
+				if want := noCYFR(dir); err == nil || err.Error() != want.Error() {
+					t.Errorf("cyfr %s answered %v, want %q", strings.Join(args, " "), err, want)
+				}
+			}
+			starts := s.engine.starts
+			out, err := firstUp(t, true, "2\n")
+			if err != nil || !strings.Contains(out, reachQuestion) || s.engine.starts != starts+1 || accessOf(t) != access.BrowserNone {
+				t.Errorf("cyfr up answered %v, started %d times and left CYFR reached as %q, want the first run asked and started:\n%s", err, s.engine.starts-starts, accessOf(t), out)
+			}
+		})
+	}
+}
+
+// A domain or a proxy count the change refuses is asked again at the
+// question, with the change's own reason, as a choice that is none of the
+// four is; it is never printed back inside a command to run. At the end
+// of the input it answers this computer only, naming no command.
+func TestAValueTheChangeRefusesIsAskedAgain(t *testing.T) {
+	domainReason := engineFailure(func() error {
+		_, err := access.Derive(access.Target{Browser: access.BrowserDomain, Domain: "not a domain!"}, access.Current{Port: 4000}, nil)
+		return err
+	}()).Error()
+	hopsReason := engineFailure(func() error {
+		_, err := access.Derive(access.Target{Browser: access.BrowserProxy, Domain: "cyfr.example.com", Hops: "abc"}, access.Current{Port: 4000}, nil)
+		return err
+	}()).Error()
+	for _, c := range []struct {
+		name, answers, reason, reached string
+	}{
+		{"a domain", "3\nnot a domain!\ncyfr.example.com\n", domainReason, access.BrowserDomain},
+		{"a proxy count", "4\ncyfr.example.com\nabc\n2\n", hopsReason, access.BrowserProxy},
+		{"a domain, then the end of the input", "3\nnot a domain!\n", "", access.BrowserNone},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			newFirstRunScenario(t)
+			saved := lookupDomain
+			t.Cleanup(func() { lookupDomain = saved })
+			lookupDomain = func(context.Context, string) error { return nil }
+			out, err := firstUp(t, true, c.answers)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			if c.reason != "" && !strings.Contains(out, c.reason+"\n") {
+				t.Errorf("the refused value was not asked again with the reason %q:\n%s", c.reason, out)
+			}
+			if got := accessOf(t); got != c.reached || strings.Contains(out, "--domain not a domain!") || strings.Contains(out, "--proxy-hops abc") {
+				t.Errorf("CYFR is reached as %s, want %s, or the refused value was named in a command:\n%s", got, c.reached, out)
+			}
+		})
+	}
+}
+
+// An interrupt during the first run's Tailscale join says what the join
+// left first, in its own words, then ends the first run as an interrupt
+// does: the machine joined, or the join's cancel that failed.
+func TestAnInterruptDuringTheFirstRunsJoinSaysWhatTheJoinLeft(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		joined bool
+		said   string
+	}{
+		{"joined", true, "the join was interrupted after the machine joined your tailnet as cyfr.tail1234.ts.net"},
+		{"its cancel failed", false, "the join was interrupted, and cancelling it failed (the join's container did not answer)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			ctx, interrupt := context.WithCancel(t.Context())
+			defer interrupt()
+			if !c.joined {
+				s.engine.cancelErr = errors.New("the join's container did not answer")
+			}
+			s.engine.join = func(ctx context.Context, r access.JoinRequest) (access.Receipt, error) {
+				interrupt()
+				if !c.joined {
+					return access.Receipt{}, ctx.Err()
+				}
+				rec := okReceipt("join")
+				rec.RequestID = r.ID
+				rec.Payload = map[string]string{"join_id": "join-" + r.ID, "name": "cyfr.tail1234.ts.net", "node_id": "nTESTNODE1CNTRL"}
+				return rec, nil
+			}
+			askTerminal = func() bool { return true }
+			askInput = strings.NewReader("\n")
+			out, err := runCommand(t, ctx, "up", "--no-pull")
+			if got := ExitStatus(err); got != exitInterrupted {
+				t.Errorf("the interrupted first run exits %d (%v), want %d", got, err, exitInterrupted)
+			}
+			const ended = "\nInterrupted. CYFR is set up in its folder and has not started: cyfr up goes on from here."
+			if err == nil || !strings.HasPrefix(err.Error(), c.said) || !strings.HasSuffix(err.Error(), ended) {
+				t.Errorf("the interrupted first run ends with:\n%v\nwant %q first, then %q", err, c.said, ended)
+			}
+			if s.engine.starts != 0 {
+				t.Errorf("the interrupted first run started CYFR:\n%s", out)
+			}
+		})
+	}
+}
+
+// What of CYFR's folder and the CLI a person can remove is laid down again
+// by cyfr up where CYFR is set up: .gitignore, data/ and aqua/, and the
+// CLI's local context at the port .env names, made the current one where
+// the current names none.
+func TestUpLaysDownWhatAPersonRemovedOfTheFolder(t *testing.T) {
+	newFirstRunScenario(t)
+	if _, err := firstUp(t, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".gitignore", "data", "aqua"} {
+		if err := os.RemoveAll(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Contexts = map[string]*config.Context{"elsewhere": {URL: "https://cyfr.example.com"}}
+	cfg.CurrentContext = "gone"
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := firstUp(t, false, ""); err != nil {
+		t.Fatalf("cyfr up: %v\n%s", err, out)
+	}
+	if got := read(t, ".gitignore"); got != projectGitignore {
+		t.Errorf(".gitignore holds %q", got)
+	}
+	for _, name := range []string{"data", "aqua"} {
+		if info, err := os.Stat(name); err != nil || !info.IsDir() {
+			t.Errorf("cyfr up did not lay %s/ down again: %v", name, err)
+		}
+	}
+	cfg, err = config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local := cfg.Contexts["local"]; local == nil || local.URL != "http://127.0.0.1:4000" || cfg.CurrentContext != "local" || cfg.Contexts["elsewhere"] == nil {
+		t.Errorf("the CLI's contexts are %v, current %q, want local at http://127.0.0.1:4000 current and elsewhere kept", cfg.Contexts, cfg.CurrentContext)
+	}
+}
+
+// The first run with the screen chosen ends as a start on a machine whose
+// screen has not started yet ends: on the reboot that shows setup there,
+// with no setup link.
+func TestTheFirstRunWithTheScreenEndsOnTheReboot(t *testing.T) {
+	// The stand-in machine's PATH is one folder of its own, then the
+	// scenario's docker on it, and after them the few tools that docker's
+	// script runs: no sudo or other program of the machine's.
+	tools := t.TempDir()
+	for _, name := range []string{"cat", "rm", "ls", "wc", "ps", "sleep", "grep", "sed", "tr", "sha256sum", "mkdir", "touch", "head", "tail", "cut", "sort", "mv", "cp"} {
+		if path, err := exec.LookPath(name); err == nil {
+			if err := os.Symlink(path, filepath.Join(tools, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m := standInMachine(t)
+	m.reachable = true
+	// The service the screen's commands enable is enabled once they ran,
+	// and has not started.
+	enabled := false
+	apply, applyInput := machine.apply, machine.applyInput
+	enables := func(commands []string) {
+		enabled = enabled || slices.Contains(commands, "systemctl enable cyfr-screen")
+	}
+	machine.apply = func(commands []string) error { enables(commands); return apply(commands) }
+	machine.applyInput = func(commands []string, input []byte) error { enables(commands); return applyInput(commands, input) }
+	machine.screenService = func() (bool, bool, error) { return enabled, false, nil }
+	s := newFirstRunScenario(t)
+	t.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+tools)
+	stubLauncher(t, false, nil)
+	// A development build installs no CYFR app with the screen, which a
+	// release downloads.
+	saved := version.Version
+	t.Cleanup(func() { version.Version = saved })
+	version.Version = "dev"
+	out, err := firstUp(t, true, "1\n2\n")
+	if err != nil {
+		t.Fatalf("cyfr up: %v\n%s", err, out)
+	}
+	if installed := len(m.applied) == 1 && slices.Contains(m.applied[0], "systemctl enable cyfr-screen"); !installed || s.engine.starts != 1 {
+		t.Fatalf("applied %q and started %d times, want the screen installed and one start:\n%s", m.applied, s.engine.starts, out)
+	}
+	ending := "CYFR server started.\n  Prism on this computer: " + projectPrivate(t) + "/\n\nNow run sudo reboot. This screen opens setup at power-on.\n"
+	if !strings.Contains(out, ending) || strings.Contains(out, "/setup#") {
+		t.Errorf("the first run printed:\n%s\nwant it to end on:\n%s", out, ending)
 	}
 }

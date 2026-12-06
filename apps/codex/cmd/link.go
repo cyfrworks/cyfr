@@ -131,13 +131,17 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, out io.Writer) e
 }
 
 // linkSwitched is what a change of the link ends on once made, under its
-// lock: turned off, that the CYFR app no longer reaches this server; turned
-// on, the link once the server holds it (readyLink). At a terminal the
-// link is printed with its QR code (sayLink), or how to start a CYFR that
-// is not running; the app's Ways in (app) prints nothing of it, since the
-// look that follows shows the link or why there is none, and only waits.
+// lock, after its closing sentence (sayDone): turned off, that the CYFR
+// app no longer reaches this server; turned on, the link once the server
+// holds it (readyLink). At a terminal the link is printed with its QR
+// code (sayLink), or how to start a CYFR that is not running; the app's
+// Ways in (app) prints nothing of it, since the look that follows shows
+// the link or why there is none, and only waits.
 func linkSwitched(ctx context.Context, out io.Writer, app bool) func(stackEngine, accessChange, bool) {
-	return func(e stackEngine, c accessChange, _ bool) {
+	return func(e stackEngine, c accessChange, done bool) {
+		if done {
+			sayDone(ctx, e, c, out)
+		}
 		head := c.p.New
 		switch {
 		case !head.Link():

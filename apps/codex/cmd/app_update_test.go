@@ -152,6 +152,9 @@ func newAppScenario(t *testing.T, current, latest, app string) *appScenario {
 	if err := os.WriteFile("docker-compose.yml", []byte("services: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if runtime.GOOS != "windows" {
 		a.docker = filepath.Join(t.TempDir(), "docker-calls")
 		script := "#!/bin/sh\necho \"docker $*\" >> '" + a.docker + "'\n"

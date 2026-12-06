@@ -204,12 +204,16 @@ func TestARelativePathNamesWhatItNamedWhereItWasTyped(t *testing.T) {
 	}
 }
 
-// cyfrHere starts t in a folder that holds a CYFR's compose file, named
-// CYFR's folder, and answers it.
+// cyfrHere starts t in a folder that holds a CYFR, named CYFR's folder,
+// and answers it: a compose file and a .env that says how CYFR is reached
+// (folderHolds).
 func cyfrHere(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("CYFR_BROWSER=none\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)

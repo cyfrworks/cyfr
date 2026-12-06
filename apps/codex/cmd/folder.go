@@ -4,9 +4,12 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/spf13/cobra"
@@ -34,11 +37,54 @@ func cyfrFolder() (string, error) {
 	return filepath.Join(own, "cyfr"), nil
 }
 
-// folderHoldsCYFR is whether CYFR's folder holds a CYFR: a compose file,
-// as every command that starts or stops the stack reads one.
+// folderHolds is whether CYFR's folder dir holds a CYFR, the one answer
+// every command reads: its compose file and a .env that says how CYFR is
+// reached (CYFR_BROWSER), which the first run writes once that is
+// answered, or at once where nothing is asked. A folder with less is a
+// first run not finished, which cyfr up goes on from and every other
+// command refuses (noCYFR). A folder that does not exist holds none; one
+// that cannot be looked at is refused, naming it and why, so no command
+// acts anywhere else. A .env that does not read is the command's own to
+// refuse, as it refuses one.
+func folderHolds(dir string) (bool, error) {
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, folderUnusable(dir, err)
+	case !info.IsDir():
+		return false, folderUnusable(dir, errors.New("it is a file, not a folder"))
+	}
+	if !access.HasComposeFile(dir) {
+		return false, nil
+	}
+	env := filepath.Join(dir, ".env")
+	switch _, err := os.Stat(env); {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, folderUnusable(dir, err)
+	}
+	values, err := access.ReadEnvValues(env)
+	return err != nil || strings.TrimSpace(values["CYFR_BROWSER"]) != "", nil
+}
+
+// folderHoldsCYFR is folderHolds of CYFR's folder, false where it cannot
+// be named or looked at.
 func folderHoldsCYFR() bool {
 	dir, err := cyfrFolder()
-	return err == nil && access.HasComposeFile(dir)
+	if err != nil {
+		return false
+	}
+	held, err := folderHolds(dir)
+	return err == nil && held
+}
+
+// folderUnusable is the refusal of a CYFR's folder dir that cannot be
+// looked at or entered, for why.
+func folderUnusable(dir string, why error) error {
+	return fmt.Errorf("cyfr cannot use CYFR's folder %s (%v), so nothing was changed", dir, why)
 }
 
 // noCYFR is the one refusal of every command that needs a CYFR where the
@@ -108,8 +154,12 @@ func enterFolder(c *cobra.Command, args []string) error {
 	if err := absolutePaths(c, args); err != nil {
 		return err
 	}
+	held, err := folderHolds(dir)
+	if err != nil {
+		return err
+	}
 	switch _, statErr := os.Stat(dir); {
-	case access.HasComposeFile(dir):
+	case held:
 	case mode == folderFirst && statErr != nil:
 		return nil
 	case mode == folderFirst:
@@ -126,7 +176,7 @@ func enterFolder(c *cobra.Command, args []string) error {
 // the compose project keeps the folder's name through a link.
 func enter(dir string) error {
 	if err := os.Chdir(dir); err != nil {
-		return fmt.Errorf("cyfr cannot use CYFR's folder %s (%v), so nothing was changed", dir, err)
+		return folderUnusable(dir, err)
 	}
 	return os.Setenv("PWD", dir)
 }

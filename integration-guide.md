@@ -1466,7 +1466,7 @@ out of memory.
 
 ## Quick Setup Checklist
 
-This assumes you've completed the Quick Start in the [README](README.md) (install, init, server running).
+This assumes you've completed the Quick Start in the [README](README.md) (install, first run, server running).
 
 ```bash
 # 1. Start CYFR, open the setup link it prints in a browser and set up your account,

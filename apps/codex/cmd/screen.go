@@ -186,14 +186,12 @@ func askScreen(ctx context.Context, out io.Writer) (bool, error) {
 // screenOn writes what shows CYFR into the project, then installs it through
 // one sudo, asking first when confirm says to. It starts nothing, so the
 // terminal it runs in is never taken away, on tty1 included: the screen
-// starts at the next boot.
+// starts at the next boot. It runs in CYFR's folder: cyfr screen on's
+// entry refused one that holds no CYFR (enterFolder), and the first run
+// calls it once its files are written.
 func screenOn(ctx context.Context, confirm bool, out io.Writer) error {
 	if err := screenMachine(); err != nil {
 		return err
-	}
-	if !access.HasComposeFile(".") || !fileExists(".env") {
-		dir, _ := os.Getwd()
-		return noCYFR(dir)
 	}
 	dir, account, err := screenSite()
 	if err != nil {

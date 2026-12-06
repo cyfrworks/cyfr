@@ -259,7 +259,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          LINK_TESTS="TestWriteRefusesAFolderLinkedOutside TestWriteFollowsAFolderLinkThatStaysInside TestWriteRefusesALinkTheRootDoesNotFollow TestSnapshotReadsNoScaffoldFileThroughAFolderLinkedOutside TestInitStopsOnAFolderLinkedOutside TestRollbackRemovesNoScaffoldFileThroughAFolderLinkedOutside"
+          LINK_TESTS="TestWriteRefusesAFolderLinkedOutside TestWriteFollowsAFolderLinkThatStaysInside TestWriteRefusesALinkTheRootDoesNotFollow TestSnapshotReadsNoScaffoldFileThroughAFolderLinkedOutside TestTheFirstRunStopsOnAFolderLinkedOutside TestRollbackRemovesNoScaffoldFileThroughAFolderLinkedOutside"
           go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${LINK_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/link-tests.log"
           for t in $LINK_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/link-tests.log" || { echo "::error::the scaffold link test $t did not run and pass"; exit 1; }; done
           if grep -- "--- SKIP: " "$RUNNER_TEMP/link-tests.log"; then echo "::error::a scaffold link test or case skipped"; exit 1; fi

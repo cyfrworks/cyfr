@@ -278,7 +278,7 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	// Where the folder holds no CYFR, the root's step did not enter it
 	// (folderMay), and nothing of the working directory is read.
 	if !folderHoldsCYFR() {
-		fmt.Fprintln(out, "No CYFR is set up on this computer, so the update ends with the program.")
+		fmt.Fprintln(out, "No CYFR is set up on this computer, so the update ends with the program: cyfr up sets CYFR up.")
 		return nil
 	}
 	return runHomeUpdate(ctx, out, errOut, o)

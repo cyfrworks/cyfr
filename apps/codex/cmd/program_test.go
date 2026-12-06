@@ -197,7 +197,7 @@ func TestUpdateInstallsOnlyANewerRelease(t *testing.T) {
 				if len(s.fetched) != 0 {
 					t.Errorf("cyfr update fetched %v", s.fetched)
 				}
-				if !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program.") {
+				if !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program: cyfr up sets CYFR up.") {
 					t.Errorf("cyfr update did not go on to say there is no home:\n%s", out)
 				}
 				s.unchanged()
@@ -273,7 +273,7 @@ func TestUpdateRefusesBeforeAnyRequest(t *testing.T) {
 	s = newProgramScenario(t, "0.6.0-alpha.1", "")
 	s.latestErr = release.ErrNoRelease
 	out, err := s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No release of CYFR is published yet, so this cyfr (0.6.0-alpha.1) stays.\n") || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program.") {
+	if err != nil || !strings.Contains(out, "No release of CYFR is published yet, so this cyfr (0.6.0-alpha.1) stays.\n") || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program: cyfr up sets CYFR up.") {
 		t.Errorf("no published release answered %v:\n%s", err, out)
 	}
 	s.unchanged()
@@ -350,11 +350,11 @@ func TestUpdateHandsOverToTheInstalledProgram(t *testing.T) {
 	}
 }
 
-// A folder that holds a compose file is a CYFR, whether the first
-// run wrote it or a source checkout holds it, and the update goes on to the
-// CYFR's step there, which begins with the manifest fetch. Without one
-// the update ends with the program, saying no CYFR is set up.
-func TestUpdateGoesOnWhereTheFolderHoldsAComposeFile(t *testing.T) {
+// A folder that holds a CYFR (folderHolds: a compose file and a .env that
+// says how CYFR is reached) is updated: the update goes on to the CYFR's
+// step there, which begins with the manifest fetch. Without one the update
+// ends with the program, saying no CYFR is set up and naming cyfr up.
+func TestUpdateGoesOnWhereTheFolderHoldsACYFR(t *testing.T) {
 	s := newProgramScenario(t, "0.9.0", "0.9.0")
 	savedFetch := fetchManifest
 	t.Cleanup(func() { fetchManifest = savedFetch })
@@ -362,10 +362,13 @@ func TestUpdateGoesOnWhereTheFolderHoldsAComposeFile(t *testing.T) {
 	fetchManifest = func(context.Context, string) (*release.Manifest, error) { return nil, offline }
 
 	out, err := s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program.") {
+	if err != nil || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program: cyfr up sets CYFR up.") {
 		t.Fatalf("cyfr update with no compose file in the folder answered %v:\n%s", err, out)
 	}
 	if err := os.WriteFile("docker-compose.yml", []byte("services: {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	out, err = s.run(updateOptions{})
@@ -376,7 +379,7 @@ func TestUpdateGoesOnWhereTheFolderHoldsAComposeFile(t *testing.T) {
 	// holding none, the update ends with the program.
 	t.Setenv(folderVar, filepath.Join(t.TempDir(), "absent"))
 	out, err = s.run(updateOptions{})
-	if err != nil || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program.") {
+	if err != nil || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program: cyfr up sets CYFR up.") {
 		t.Fatalf("cyfr update started beside a compose file, its folder elsewhere, answered %v:\n%s", err, out)
 	}
 	s.unchanged()
@@ -387,7 +390,7 @@ func TestUpdateGoesOnWhereTheFolderHoldsAComposeFile(t *testing.T) {
 func TestContinueAsChecksTheRelease(t *testing.T) {
 	s := newProgramScenario(t, "0.9.1", "1.0.0")
 	out, err := s.run(updateOptions{continueAs: "0.9.1"})
-	if err != nil || s.lookups != 0 || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program.") || strings.Contains(out, "newest release") {
+	if err != nil || s.lookups != 0 || !strings.Contains(out, "No CYFR is set up on this computer, so the update ends with the program: cyfr up sets CYFR up.") || strings.Contains(out, "newest release") {
 		t.Errorf("the handed-over program answered %v after %d lookups:\n%s", err, s.lookups, out)
 	}
 	s.unchanged()

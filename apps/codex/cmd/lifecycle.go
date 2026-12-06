@@ -35,6 +35,7 @@ import (
 	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/prompt"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
@@ -560,6 +561,11 @@ type initOptions struct {
 	// it and enters it just before its first write, and removes it again
 	// when it fails while the folder is still empty.
 	dir string
+	// ask is a first run at a terminal, which asks how CYFR is reached
+	// (reachAndStart): an ordinary CYFR's .env leaves CYFR_BROWSER to the
+	// answer. Without it, a .env that does not say gets this computer
+	// only, as nothing is asked.
+	ask bool
 }
 
 // The steps a first run begins, as initProject's step is told them.
@@ -592,6 +598,7 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 		o.dir = dir
 	}
 	fresh := o.dir != "" || !fileExists(".env")
+	o.ask = askTerminal()
 	screen := false
 	if fresh && !o.enterprise {
 		var err error
@@ -636,31 +643,51 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 // errFirstRunInterrupted is how a first run interrupted after its first
 // write ends: nothing more is asked or started, and cyfr up run again
 // takes the files, keys and images that are there and asks how CYFR is
-// reached while it has never started.
+// reached while .env does not say (reachAndStart).
 var errFirstRunInterrupted = interruption{errors.New("Interrupted. CYFR is set up in its folder and has not started: cyfr up goes on from here.")}
 
-// reachAndStart starts the ordinary CYFR in the working directory. One
-// that has never started is first asked, at a terminal, how it is
-// reached, and the answer applied as cyfr access browser applies it; a
-// join not made leaves it started on this computer only, the error naming
-// the command that joins it.
+// reachAndStart starts the new ordinary CYFR in the working directory,
+// first asking how it is reached while .env does not say, which only a
+// first run at a terminal leaves it (initOptions.ask). The answer is
+// recorded where it is given: this computer only, or a change not made,
+// as CYFR_BROWSER=none; any other, as cyfr access browser applies it, its
+// closing the start's own (reachClose). So the question is asked until it
+// is answered, and never after: a start that fails, or an interrupt after
+// the answer, leaves it answered. A join not made leaves CYFR started on
+// this computer only, the error naming the command that joins it.
 func reachAndStart(ctx context.Context, out io.Writer) error {
-	way := reach{browser: access.BrowserNone}
-	if neverBooted() && askTerminal() {
-		var err error
-		if way, err = askReach(ctx, bufio.NewReader(askInput), out); err != nil {
-			return errFirstRunInterrupted
-		}
+	values, err := access.ReadEnvValues(".env")
+	if err != nil {
+		return fmt.Errorf("read .env: %w", engineFailure(err))
+	}
+	if strings.TrimSpace(values["CYFR_BROWSER"]) != "" {
+		return runUp(ctx, out)
+	}
+	port := existingSelection(".env").port
+	way, err := askReach(ctx, bufio.NewReader(askInput), out, func(r reach) error {
+		_, err := access.Derive(r.target(), access.Current{Port: port}, nil)
+		return engineFailure(err)
+	})
+	if err != nil {
+		return errFirstRunInterrupted
 	}
 	var reachErr error
 	if way.browser != access.BrowserNone {
-		reachErr = changeBrowser(ctx, way.browser, way.o, true, browserClose(out, false), out)
+		reachErr = changeBrowser(ctx, way.browser, way.o, true, reachClose(out), out)
 		if ctx.Err() != nil {
+			// What the change says of a join it made or could not
+			// cancel is true, and said first.
+			if reachErr != nil && !errors.Is(reachErr, prompt.ErrAborted) {
+				return interruption{errors.Join(reachErr, errFirstRunInterrupted.err)}
+			}
 			return errFirstRunInterrupted
 		}
 		if reachErr != nil {
 			reachErr = fmt.Errorf("%w\nCYFR starts reached from this computer only. Run %s %s", reachErr, way.command(), way.purpose())
 		}
+	}
+	if err := recordLocal(); err != nil {
+		return errors.Join(reachErr, err)
 	}
 	if err := runUp(ctx, out); err != nil {
 		return errors.Join(err, reachErr)
@@ -668,11 +695,45 @@ func reachAndStart(ctx context.Context, out io.Writer) error {
 	return reachErr
 }
 
+// recordLocal answers how CYFR is reached with this computer only where
+// .env does not say yet: the first run's answer 2, or a change not made.
+// The rest of the head is this computer only's already (newEnv).
+func recordLocal() error {
+	values, err := access.ReadEnvValues(".env")
+	if err != nil {
+		return fmt.Errorf("read .env: %w", engineFailure(err))
+	}
+	if strings.TrimSpace(values["CYFR_BROWSER"]) != "" {
+		return nil
+	}
+	if err := access.EditEnvFile(".env", map[string]string{"CYFR_BROWSER": access.BrowserNone}, nil); err != nil {
+		return fmt.Errorf("write .env: %w", engineFailure(err))
+	}
+	return nil
+}
+
+// reachClose is how the first run's change of the browser address
+// finishes: what the start does not say of it, a proxy's stated limit.
+// The change's closing sentence is not said, since CYFR has not started
+// yet; the start's ending says how it is reached.
+func reachClose(out io.Writer) func(stackEngine, accessChange, bool) {
+	return func(_ stackEngine, c accessChange, done bool) {
+		if done && c.p.New.Browser == access.BrowserProxy {
+			fmt.Fprintln(out, proxyTrustLimit(c.p.New.Publish))
+		}
+	}
+}
+
 // reach is an answer to the first run's question of how CYFR is reached:
 // the browser address cyfr access browser applies, and its options.
 type reach struct {
 	browser string
 	o       accessOptions
+}
+
+// target is the change r makes.
+func (r reach) target() access.Target {
+	return access.Target{Browser: r.browser, Domain: r.o.domain, Hops: r.o.proxyHops}
 }
 
 // command is the cyfr access browser command that applies r.
@@ -700,18 +761,40 @@ func (r reach) purpose() string {
 
 // askReach asks how a new CYFR is reached, the first answer the default:
 // a domain answer asks the domain, a proxy answer the domain and how many
-// proxies stand in front of CYFR. An answer that is none of them is asked
+// proxies stand in front of CYFR, each asked again, with the change's own
+// reason, while check refuses it. An answer that is none of them is asked
 // again; the end of the input answers this computer only. An interrupt
 // answers ctx's error.
-func askReach(ctx context.Context, in *bufio.Reader, out io.Writer) (reach, error) {
+func askReach(ctx context.Context, in *bufio.Reader, out io.Writer, check func(reach) error) (reach, error) {
 	local := reach{browser: access.BrowserNone}
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "Where will you open CYFR?")
-	fmt.Fprintln(out, "  1. On your phone and laptop too, through Tailscale, a private network of your own devices. Needs a Tailscale account: you approve this computer with a link CYFR prints. Its name shows in public certificate logs.")
+	fmt.Fprintln(out, "  1. On your phone and laptop too, through Tailscale, a private network of your own devices. Needs a Tailscale account: you approve this computer with a link CYFR prints. This computer's name on Tailscale becomes public: its HTTPS certificate is listed in logs anyone can search.")
 	fmt.Fprintln(out, "  2. On this computer only. Needs nothing more.")
 	fmt.Fprintln(out, "  3. Anywhere on the internet, at a domain of yours. Needs the domain's DNS to name this computer, and its ports 80 and 443 open to the internet.")
-	fmt.Fprintln(out, "  4. Through a proxy of your own (nginx, a tunnel, a NAS), at the domain it serves. Needs your proxy to forward to this computer.")
+	fmt.Fprintln(out, "  4. Through a proxy of your own (nginx, a tunnel, a NAS), at the domain it serves. Needs your proxy to forward to "+access.DefaultPublish+" on this computer.")
 	fmt.Fprintln(out, "cyfr access browser changes it later.")
+	// value asks question until check takes the answer it makes: "" at
+	// the end of the input.
+	value := func(question, def string, make func(string) reach) (string, error) {
+		for {
+			answer, more, err := askLine(ctx, in, out, question, def)
+			if err != nil || answer == "" && !more {
+				return "", err
+			}
+			if answer == "" {
+				continue
+			}
+			err = check(make(answer))
+			if err == nil {
+				return answer, nil
+			}
+			if !more {
+				return "", nil
+			}
+			fmt.Fprintln(out, err.Error())
+		}
+	}
 	for {
 		answer, more, err := askLine(ctx, in, out, "Choose 1, 2, 3 or 4", "1")
 		if err != nil {
@@ -722,15 +805,24 @@ func askReach(ctx context.Context, in *bufio.Reader, out io.Writer) (reach, erro
 			return reach{browser: access.BrowserTailnet}, nil
 		case "2":
 			return local, nil
-		case "3", "4":
-			domain, err := askNonEmpty(ctx, in, out, "Your domain, such as cyfr.example.com")
+		case "3":
+			domain, err := value("Your domain, such as cyfr.example.com", "", func(d string) reach {
+				return reach{browser: access.BrowserDomain, o: accessOptions{domain: d}}
+			})
 			if err != nil || domain == "" {
 				return local, err
 			}
-			if answer == "3" {
-				return reach{browser: access.BrowserDomain, o: accessOptions{domain: domain}}, nil
+			return reach{browser: access.BrowserDomain, o: accessOptions{domain: domain}}, nil
+		case "4":
+			domain, err := value("Your domain, such as cyfr.example.com", "", func(d string) reach {
+				return reach{browser: access.BrowserProxy, o: accessOptions{domain: d, proxyHops: "1"}}
+			})
+			if err != nil || domain == "" {
+				return local, err
 			}
-			hops, _, err := askLine(ctx, in, out, "How many proxies stand in front of CYFR, yours included", "1")
+			hops, err := value("How many proxies stand in front of CYFR, yours included", "1", func(h string) reach {
+				return reach{browser: access.BrowserProxy, o: accessOptions{domain: domain, proxyHops: h}}
+			})
 			if err != nil || hops == "" {
 				return local, err
 			}
@@ -740,17 +832,6 @@ func askReach(ctx context.Context, in *bufio.Reader, out io.Writer) (reach, erro
 			return local, nil
 		}
 		fmt.Fprintln(out, "Answer 1, 2, 3 or 4.")
-	}
-}
-
-// askNonEmpty asks question until it is answered; "" at the end of the
-// input.
-func askNonEmpty(ctx context.Context, in *bufio.Reader, out io.Writer, question string) (string, error) {
-	for {
-		answer, more, err := askLine(ctx, in, out, question, "")
-		if err != nil || answer != "" || !more {
-			return answer, err
-		}
 	}
 }
 
@@ -801,8 +882,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 
 	// What the first run cannot complete is refused before anything is
 	// written: a folder Docker cannot name the project after, which every
-	// start would refuse, and a .env that does not say what browser
-	// address its server has, whose cure is `cyfr access browser <kind>`.
+	// start would refuse, and a .env every start refuses (envRefused).
 	if o.project == "" {
 		named := "."
 		if o.dir != "" {
@@ -814,7 +894,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	}
 	envExisted := o.dir == "" && fileExists(".env")
 	if envExisted {
-		if _, err := existingAccess(".env"); err != nil {
+		if err := envRefused(".env"); err != nil {
 			return err
 		}
 	}
@@ -899,26 +979,31 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 		if err != nil {
 			return err
 		}
+		// Asked how CYFR is reached, an ordinary CYFR's .env says it once
+		// it is answered (reachAndStart): till then, the first run is
+		// not finished.
+		if o.ask && !hosting {
+			if text, err = access.EditEnv(text, nil, []string{"CYFR_BROWSER"}); err != nil {
+				return engineFailure(err)
+			}
+		}
 		if err := writeFileAtomic(".env", text, 0600); err != nil {
 			return fmt.Errorf("Failed to write .env: %w", err)
 		}
 		sel = selection{profiles: d.Head.Profiles, port: d.Head.Port}
 	}
 
-	// Generate .gitignore if it doesn't already exist (idempotent), before
-	// the engine makes .cyfr/.
-	if _, err := os.Stat(".gitignore"); os.IsNotExist(err) {
-		if err := os.WriteFile(".gitignore", []byte(projectGitignore), 0644); err != nil {
-			return fmt.Errorf("Failed to write .gitignore: %w", err)
+	// Where nothing is asked, a .env an earlier first run left without
+	// saying how CYFR is reached is this computer only, as a new one is.
+	if !o.ask && fileExists(".env") {
+		if err := recordLocal(); err != nil {
+			return err
 		}
 	}
 
-	// Create directories. These are the bind-mount sources in
-	// docker-compose.yml, so they must exist even on a dev build where the
-	// scaffold tarball is a no-op. The container's entrypoint seeds aqua/
-	// from /app/aqua-defaults on first start if it's empty.
-	_ = os.MkdirAll("data", 0755)
-	_ = scaffold.MakeDir("aqua")
+	if err := layFolder(sel.port, errOut); err != nil {
+		return err
+	}
 
 	// Warm-pull the images docker-compose.yml starts with the head's
 	// profiles (cyfr, and cyfr-locus for locus and locus-guard). A release's
@@ -949,20 +1034,6 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 				fmt.Fprintf(errOut, "Warning: failed to pull %s: %v (continuing anyway)\n", img, err)
 			}
 		}
-	}
-
-	// Add local context: the loopback listener the CLI talks to.
-	cfg, err := config.Load()
-	if err != nil {
-		cfg = &config.Config{
-			CurrentContext: "local",
-			Contexts:       map[string]*config.Context{},
-		}
-	}
-	cfg.Contexts["local"] = &config.Context{URL: "http://127.0.0.1:" + strconv.Itoa(sel.port)}
-	cfg.CurrentContext = "local"
-	if err := cfg.Save(); err != nil {
-		fmt.Fprintf(errOut, "warning: could not save CLI config: %v\n", err)
 	}
 
 	// The files and keys are in the directory and .env; what the run says of
@@ -1075,24 +1146,18 @@ func setupLink(address string, values map[string]string) (link string, ok bool) 
 	return address + "/setup#" + token, true
 }
 
-// existingAccess is the kind of browser address the existing .env at path
-// says its server has, refusing one naming a COMPOSE_* setting, which
-// every command that runs compose refuses (compose_env_refused), and one
-// without CYFR_BROWSER, with access_missing's sentence.
-func existingAccess(path string) (string, error) {
+// envRefused refuses the existing .env at path where every command that
+// runs compose refuses it: one naming a COMPOSE_* setting
+// (compose_env_refused), or one that does not read.
+func envRefused(path string) error {
 	var r *access.Refusal
 	if err := access.CheckEnvFile(path); errors.As(err, &r) && r.Code == "compose_env_refused" {
-		return "", refusalError{r}
+		return refusalError{r}
 	}
-	values, err := access.ReadEnvValues(path)
-	if err != nil {
-		return "", fmt.Errorf("read %s: %w", path, engineFailure(err))
+	if _, err := access.ReadEnvValues(path); err != nil {
+		return fmt.Errorf("read %s: %w", path, engineFailure(err))
 	}
-	current := values["CYFR_BROWSER"]
-	if current == "" {
-		return "", refusalError{access.Refuse("access_missing", nil)}
-	}
-	return current, nil
+	return nil
 }
 
 // cyfrKeys are the settings of one CYFR's own keys, which a hosting
@@ -1165,6 +1230,42 @@ const projectGitignore = `# CYFR project — all runtime state (every athanor's 
 # died inside leaves: it holds .env's secrets.
 ..env.tmp-*
 `
+
+// layFolder lays down, each where it is missing, what of CYFR's folder in
+// the working directory and of this account's CLI a person can remove
+// and CYFR needs: .gitignore, before the engine makes .cyfr/; data/ and
+// aqua/, the compose file's bind-mount sources, which Docker would
+// otherwise make as root (the entrypoint seeds an empty aqua/); and the
+// CLI's local context at the loopback listener on port, the current one
+// where the current names none. The first run lays it, and so does every
+// start of a CYFR that is set up.
+func layFolder(port int, errOut io.Writer) error {
+	if _, err := os.Stat(".gitignore"); errors.Is(err, fs.ErrNotExist) {
+		if err := os.WriteFile(".gitignore", []byte(projectGitignore), 0644); err != nil {
+			return fmt.Errorf("Failed to write .gitignore: %w", err)
+		}
+	}
+	_ = os.MkdirAll("data", 0755)
+	_ = scaffold.MakeDir("aqua")
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(errOut, "warning: could not read CLI config: %v\n", err)
+		return nil
+	}
+	url := "http://127.0.0.1:" + strconv.Itoa(port)
+	_, current := cfg.Contexts[cfg.CurrentContext]
+	if local := cfg.Contexts["local"]; local != nil && local.URL == url && current {
+		return nil
+	}
+	cfg.Contexts["local"] = &config.Context{URL: url}
+	if !current {
+		cfg.CurrentContext = "local"
+	}
+	if err := cfg.Save(); err != nil {
+		fmt.Fprintf(errOut, "warning: could not save CLI config: %v\n", err)
+	}
+	return nil
+}
 
 // fileExists reports whether path exists (file or directory).
 func fileExists(path string) bool {
@@ -1325,31 +1426,28 @@ Exit status 3: cyfr started, but on this machine only, because the tailnet machi
 		if err != nil {
 			return err
 		}
-		if !cyfrSetUp(dir) {
+		held, err := folderHolds(dir)
+		if err != nil {
+			return err
+		}
+		if !held {
 			return firstRun(ctx, dir, o, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		}
 		return upSetUp(ctx, o, cmd.OutOrStdout(), cmd.ErrOrStderr())
 	},
 }
 
-// cyfrSetUp is whether CYFR is set up in its folder dir, so cyfr up starts
-// it rather than run the first run: the folder holds its compose file and
-// its .env. A first run that stopped between the two goes on from there.
-func cyfrSetUp(dir string) bool {
-	return access.HasComposeFile(dir) && fileExists(filepath.Join(dir, ".env"))
-}
-
-// upSetUp is cyfr up where CYFR is set up, in its folder: a .env that
-// names a COMPOSE_* setting or no browser address refused (existingAccess),
-// and one a restore has not declared (refuseUndeclaredRestore),
-// --enterprise
-// refused for an ordinary CYFR (hostingInit), the keys .env lacks added
+// upSetUp is cyfr up where CYFR is set up, in its folder (folderHolds): a
+// .env every start refuses refused (envRefused), and one a restore has
+// not declared (refuseUndeclaredRestore), --enterprise refused for an
+// ordinary CYFR (hostingInit), the keys .env lacks added
 // (ensureEnvFileKeys), with --force the deploy files laid down again
-// (refetchDeployFiles), then the start (runUp).
+// (refetchDeployFiles), what a person can remove of the folder laid down
+// again (layFolder), then the start.
 func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	// A .env every start refuses is refused before anything is written,
 	// and so is a restore not yet declared, whose .env is the snapshot's.
-	if _, err := existingAccess(".env"); err != nil {
+	if err := envRefused(".env"); err != nil {
 		return err
 	}
 	if err := refuseUndeclaredRestore(); err != nil {
@@ -1371,10 +1469,13 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 			return err
 		}
 	}
+	if err := layFolder(existingSelection(".env").port, errOut); err != nil {
+		return err
+	}
 	if hosting {
 		return startHosting(ctx, out)
 	}
-	return reachAndStart(ctx, out)
+	return runUp(ctx, out)
 }
 
 // startHosting starts the hosting machine in the working directory and

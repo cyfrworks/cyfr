@@ -8,6 +8,10 @@
 # Needs dash, setsid and script (util-linux).
 #
 # Usage: sh tests/install-verify-test.sh
+#
+# It is run directly, not through scripts/heavy-check.sh: that runner
+# starts its command with SIGINT ignored, and a shell cannot trap a signal
+# ignored when it started, so the Ctrl-C cases would fail there.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +22,7 @@ INSTALL_SH="$REPO_ROOT/scripts/install.sh"
 # main, so a case runs them and installs nothing.
 FUNCTIONS="$(mktemp)"
 trap 'rm -f "$FUNCTIONS"' EXIT
-if [ "$(tail -n 1 "$INSTALL_SH")" != main ]; then
+if [ "$(tail -n 1 "$INSTALL_SH")" != 'main "$@"' ]; then
     echo "FAIL: scripts/install.sh no longer ends by calling main"
     exit 1
 fi
@@ -479,21 +483,25 @@ run_case "a version with no release is refused, naming where releases are listed
 
 # The whole install, its downloads and checks stood in for: the cyfr it
 # installs is a stand-in that notes each run, whether a terminal was its
-# input, and answers folder-holds-cyfr from holds. HOME is a new folder,
-# whose .local/bin is the install's; sudo is a stand-in that notes its
-# runs and answers sudo.exit.
+# input, and answers folder-holds-cyfr from holds; where up.int is, its
+# up is interrupted as Ctrl-C interrupts it, its whole process group
+# signalled, and says so a moment later. HOME is a new folder, whose
+# .local/bin is the install's, and TMPDIR another; sudo is a stand-in that
+# notes its runs and answers sudo.exit. script_args are the script's own
+# arguments.
 fake_cyfr="$fixture/fake-cyfr"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/cyfr.runs"\n[ -t 0 ] && echo "(a terminal)" >> "%s/cyfr.runs"\n[ "$*" = "internal folder-holds-cyfr" ] && cat "%s/holds"\nexit 0\n' "$fixture" "$fixture" "$fixture" >"$fake_cyfr"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/cyfr.runs"\n[ -t 0 ] && echo "(a terminal)" >> "%s/cyfr.runs"\n[ "$*" = "internal folder-holds-cyfr" ] && cat "%s/holds"\nif [ "$1" = up ] && [ -f "%s/up.int" ]; then\n    trap "sleep 1; echo Interrupted, as cyfr says it.; exit 130" INT\n    kill -INT 0\n    while :; do sleep 1; done\nfi\nexit 0\n' "$fixture" "$fixture" "$fixture" "$fixture" >"$fake_cyfr"
 chmod +x "$fake_cyfr"
 sudo_bin="$fixture/sudo-bin"
 mkdir "$sudo_bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/sudo.runs"\n[ -f "%s/sudo.int" ] && kill -INT "$PPID"\nexit "$(cat "%s/sudo.exit" 2>/dev/null || echo 0)"\n' "$fixture" "$fixture" "$fixture" >"$sudo_bin/sudo"
 chmod +x "$sudo_bin/sudo"
 install_case() {
-    rm -rf "$fixture/home" "$fixture/cyfr.runs" "$fixture/sudo.runs" "$fixture/sudo.exit" "$fixture/sudo.int"
-    mkdir "$fixture/home"
+    rm -rf "$fixture/home" "$fixture/tmp" "$fixture/cyfr.runs" "$fixture/sudo.runs" "$fixture/sudo.exit" "$fixture/sudo.int" "$fixture/up.int"
+    mkdir "$fixture/home" "$fixture/tmp"
     printf '%s\n' "${holds:-no}" >"$fixture/holds"
     run_case "$1" "$2" "HOME='$fixture/home'
+         TMPDIR='$fixture/tmp'
          PATH='$sudo_bin:/usr/local/bin:/usr/bin:/bin'
          unset CYFR_INSTALL_DIR
          $3
@@ -504,7 +512,7 @@ install_case() {
          extract() { :; }
          resolve_install_dir() { mkdir -p \"\$HOME/.local/bin\"; echo \"\$HOME/.local/bin\"; }
          install_binary() { cp '$fake_cyfr' \"\$2\"; }
-         main" "$4"
+         main ${script_args:-}" "$4"
 }
 bin="$fixture/home/.local/bin"
 runs() { cat "$fixture/$1.runs" 2>/dev/null; }
@@ -522,6 +530,8 @@ if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || [ -n "$(runs sudo)" ]; 
     printf 'FAIL: with no terminal cyfr ran as\n%s\nand sudo as\n%s\n' "$(runs cyfr)" "$(runs sudo)"
     failures=$((failures + 1))
 fi
+script_args="--enterprise --no-pull" install_case "with no terminal its line names the script's arguments" ok "" \
+    "Next: at a terminal, run $bin/cyfr up --enterprise --no-pull to set CYFR up and start it."
 run_case "has_tty answers no terminal under dash and ends nothing" ok \
     "has_tty && exit 1
      echo after" \
@@ -556,6 +566,27 @@ if [ "$(runs cyfr)" != "internal folder-holds-cyfr
 up
 (a terminal)" ]; then
     printf 'FAIL: on a terminal cyfr ran as\n%s\n' "$(runs cyfr)"
+    failures=$((failures + 1))
+fi
+script_args="--enterprise --no-pull" install_case "on a terminal cyfr up takes the script's arguments, in order" ok "" \
+    "Setting CYFR up: cyfr up --enterprise --no-pull"
+if [ "$(runs cyfr)" != "internal folder-holds-cyfr
+up --enterprise --no-pull
+(a terminal)" ]; then
+    printf 'FAIL: given arguments, cyfr ran as\n%s\n' "$(runs cyfr)"
+    failures=$((failures + 1))
+fi
+install_case "with its output in a file it runs no cyfr up and names it" ok \
+    "exec >'$fixture/install.log'" ""
+if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || ! grep -q "^Next: at a terminal, run cyfr up to set CYFR up and start it.$" "$fixture/install.log"; then
+    printf 'FAIL: with its output in a file, cyfr ran as\n%s\nand the file ends\n%s\n' "$(runs cyfr)" "$(tail -n 2 "$fixture/install.log")"
+    failures=$((failures + 1))
+fi
+install_case "Ctrl-C during cyfr up waits for cyfr, whose words come last, and exits as it does" 130 \
+    ": >'$fixture/up.int'" \
+    "Interrupted, as cyfr says it."
+if [ "$(printf '%s\n' "$output" | tail -n 1)" != "Interrupted, as cyfr says it." ] || [ -n "$(ls -A "$fixture/tmp")" ]; then
+    printf 'FAIL: after Ctrl-C during cyfr up the install printed\n%s\nand left in its temporary folder: %s\n' "$output" "$(ls -A "$fixture/tmp")"
     failures=$((failures + 1))
 fi
 holds=yes install_case "where a CYFR is set up it names cyfr up and runs nothing" ok "" \

@@ -718,12 +718,20 @@ fixed_names "$PROOF/old-compose.yml" >"$PROOF/fixed-old"
 fixed_names "$PROOF/new-compose.yml" >"$PROOF/fixed-new"
 grep -q '^name ' "$PROOF/fixed-new" || fail "no container name read from the new release's compose file"
 
-step "the install, made with the old release's cyfr init, as a person makes it"
-if [ "$OLD_KIND" = release ]; then
-  cli_ok "$OLD_CYFR" init init --no-interactive
+step "the install, made by the old release's own first command, as a person makes it"
+# The base's images are in the image store alone, under its release tags.
+no_pull=()
+[ "$OLD_KIND" = release ] || no_pull=(--no-pull)
+# The old program is asked what it has: a release before the first run
+# sets CYFR up with cyfr init; one that carries it, with cyfr up asking
+# nothing, stopped again before .env is edited. The second branch runs
+# once an old side carries the first run, and the first goes once every
+# old side does.
+if "$OLD_CYFR" --help 2>/dev/null | grep -qE '^ +init +'; then
+  cli_ok "$OLD_CYFR" init init --no-interactive "${no_pull[@]}"
 else
-  # The base's images are in the image store alone, under its release tags.
-  cli_ok "$OLD_CYFR" init init --no-interactive --no-pull
+  cli_ok "$OLD_CYFR" up up --no-interactive "${no_pull[@]}"
+  cli_ok "$OLD_CYFR" down down
 fi
 port="$(run_names_free_port)" || fail "no free port for the install"
 env_set CYFR_PORT "$port"

@@ -423,7 +423,16 @@ func TestScreenOnRefuses(t *testing.T) {
 			s := screenProject(t)
 			c.set(s)
 			var out bytes.Buffer
-			err := screenOn(context.Background(), true, &out)
+			var err error
+			if strings.HasPrefix(c.want, "No CYFR") {
+				// A folder that holds no CYFR is refused at the
+				// command's entry (enterFolder), before screen on.
+				dir, _ := os.Getwd()
+				t.Setenv(folderVar, dir)
+				err = runCommandLine(t, "screen", "on")
+			} else {
+				err = screenOn(context.Background(), true, &out)
+			}
 			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 				t.Fatalf("err = %v, want %q", err, c.want)
 			}
@@ -696,17 +705,17 @@ const screenQuestion = "This machine has no desktop. Show CYFR on its screen?\n"
 	"  2. No. This screen keeps its login prompt, and you open CYFR from another machine.\n" +
 	"Choose 1 or 2 [1]: "
 
-// envWatch is a terminal's input that records whether .env existed when
-// the first question read it.
+// envWatch is a terminal's input that records whether .env existed when a
+// question read it, the reach question apart, which is asked once .env is
+// written: a read made while out does not show it yet.
 type envWatch struct {
-	in            io.Reader
-	read, written bool
+	in      io.Reader
+	out     *bytes.Buffer
+	written bool
 }
 
 func (w *envWatch) Read(p []byte) (int, error) {
-	if !w.read {
-		w.read, w.written = true, fileExists(".env")
-	}
+	w.written = w.written || fileExists(".env") && !strings.Contains(w.out.String(), reachQuestion)
 	return w.in.Read(p)
 }
 
@@ -728,9 +737,9 @@ func TestTheFirstRunAsksForTheScreenBeforeWriting(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s, _ := initProjectOnScreen(t)
 			stubLauncher(t, true, nil)
-			in := &envWatch{in: strings.NewReader(c.input)}
-			askInput = in
 			var out bytes.Buffer
+			in := &envWatch{in: strings.NewReader(c.input), out: &out}
+			askInput = in
 			if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
 				t.Fatalf("the first run: %v\n%s", err, out.String())
 			}
