@@ -208,8 +208,8 @@ const railTries = (home) => js(rail().webContents, `(async () => {
     body: JSON.stringify(header ? {epoch: 0, ...body} : {token: read, epoch: 0, ...body})}).then((r) => r.status, () => "failed")
   const tried = {}, inBody = {}
   for (const [p, body] of [["/bootstrap/state", {}], ["/bootstrap/connect", {address: ${literal(home)}}],
-    ["/bootstrap/approve", {cyfr: ${literal(home)}, directory: ${literal(DIRECTORY)}}], ["/bootstrap/start", {picks: 0, run: 0}],
-    ["/bootstrap/open", {picks: 0, run: 0}], ["/bootstrap/docker", {}]]) {
+    ["/bootstrap/approve", {cyfr: ${literal(home)}, directory: ${literal(DIRECTORY)}}], ["/bootstrap/start", {run: 0}],
+    ["/bootstrap/open", {run: 0}], ["/bootstrap/docker", {}]]) {
     tried[p] = await post(p, body, true)
     inBody[p] = await post(p, body, false)
   }
