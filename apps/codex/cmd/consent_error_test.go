@@ -163,10 +163,11 @@ func newCLIServer(t *testing.T, expiresAt string, answers ...string) *cliServer 
 		s.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
-		// A JSON-RPC error body is the home's refusal, answered at 400.
-		if strings.HasPrefix(answer, `{"jsonrpc"`) {
-			w.WriteHeader(http.StatusBadRequest)
-			io.WriteString(w, answer)
+		// "refused: " and a sentence is a tool's refusal, as the home
+		// answers one once the call was admitted: a result marked isError.
+		if sentence, ok := strings.CutPrefix(answer, "refused: "); ok {
+			text, _ := json.Marshal(sentence)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+string(text)+`}],"isError":true}}`)
 			return
 		}
 		if strings.HasPrefix(answer, "cnf_") {
@@ -603,8 +604,7 @@ func TestNewClient_ANewIdEndsTheWait(t *testing.T) {
 func TestNewClient_ARefusedRepeatEndsTheWait(t *testing.T) {
 	term := onTerminal(t, true)
 	const cancelled = "The change was cancelled while it waited for confirmation, so nothing was changed"
-	srv := newCLIServer(t, soon(), pendingSecret,
-		`{"jsonrpc":"2.0","id":1,"error":{"code":-33101,"message":"`+cancelled+`"}}`)
+	srv := newCLIServer(t, soon(), pendingSecret, "refused: "+cancelled)
 	flagURL = srv.URL
 	t.Cleanup(func() { flagURL = "" })
 

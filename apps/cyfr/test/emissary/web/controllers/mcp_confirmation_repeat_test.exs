@@ -218,6 +218,24 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
   # ---------------------------------------------------------------------------
 
   describe "a tools/call repeated under _meta" do
+    test "after its record was cancelled is refused saying so, and opens nothing",
+         %{token: token, ctx: ctx, user: user} do
+      {id, _expires_at} = signal!(tools_call(token, "vault", entry("cancelled-key")))
+      [%{ref: ref}] = open_records(ctx, user)
+      {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(ctx), ref)
+
+      conn = tools_call(token, "vault", entry("cancelled-key"), repeat(id))
+
+      assert %{"result" => %{"isError" => true, "content" => [%{"text" => message}]}} =
+               json_response(conn, 200)
+
+      assert message ==
+               "The change was cancelled while it waited for confirmation, so nothing was changed"
+
+      assert open_records(ctx, user) == []
+      assert entries(ctx, "cancelled-key") == []
+    end
+
     test "waits on its own record before the proof, completes once after it, and the secret is recorded nowhere",
          %{token: token, ctx: ctx, user: user} do
       authenticator = TestContext.passkey!(user.id)
