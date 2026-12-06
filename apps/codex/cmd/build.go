@@ -133,7 +133,7 @@ var buildToolchainsCmd = &cobra.Command{
 var buildValidateCmd = &cobra.Command{
 	Use:   "validate <base64>",
 	Short: "Validate a WASM binary",
-	Long:  "Validate a base64-encoded WASM binary and show its metadata.",
+	Long:  "Validate a base64-encoded WASM binary and show its metadata. Exits 1 when the binary is not valid.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
@@ -141,6 +141,15 @@ var buildValidateCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Validate failed")
 		}
-		return renderResult(result)
+		_ = renderResult(result)
+		// The answer is the exit status too, for a script that reads it.
+		if valid, _ := result["valid"].(bool); !valid {
+			why, _ := result["message"].(string)
+			if why == "" {
+				why, _ = result["reason"].(string)
+			}
+			return fmt.Errorf("The binary is not valid WASM: %s", why)
+		}
+		return nil
 	},
 }
