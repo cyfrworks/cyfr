@@ -1271,6 +1271,48 @@ func TestUpdatePinsTheCyfrLinesToTheMachinesImage(t *testing.T) {
 	}
 }
 
+// A declined update says what it changed: where its program step replaced
+// this cyfr (--continue-as), that cyfr itself is now this release, never
+// that nothing changed; and on a hosting machine its question names the
+// machine and that every CYFR it serves stops, not one CYFR.
+func TestADeclinedUpdateSaysWhatItChangedAndWhatStops(t *testing.T) {
+	cases := []struct{ name, env, continueAs, question, closing string }{
+		{"an ordinary machine", "", "", "Update this CYFR? (yes/no) [no]: ", "Nothing changed"},
+		{"after the program step", "", testVersion, "Update this CYFR? (yes/no) [no]: ", "Nothing else changed: cyfr itself is now release " + testVersion},
+		{"a hosting machine", "CYFR_ENTERPRISE=on\n", "", "Update this machine? Every CYFR it serves stops until the update ends. (yes/no) [no]: ", "Nothing changed"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.edit(".env", scenarioEnv+c.env)
+			askWith(t, true, strings.NewReader("no\n"))
+			var out bytes.Buffer
+			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{continueAs: c.continueAs})
+			if want := c.question + c.closing + ". Run cyfr update again when you want this release.\n"; err != nil || !strings.HasSuffix(out.String(), want) {
+				t.Fatalf("the declined update answered %v, want it to end %q:\n%s", err, want, out.String())
+			}
+			s.nothingStopped()
+		})
+	}
+}
+
+// A CYFR on a newer release refused after the program step installed an
+// older cyfr (--version) says that cyfr itself changed, never that nothing
+// did.
+func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
+	newer := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
+	s := newUpdateScenario(t, []byte(newer), nil)
+	var out bytes.Buffer
+	err := runHomeUpdate(context.Background(), &out, &out, updateOptions{continueAs: testVersion})
+	if err == nil || !strings.Contains(err.Error(), "release 1.0.0, newer than this cyfr's "+testVersion) {
+		t.Fatalf("a home on 1.0.0 answered %v:\n%s", err, out.String())
+	}
+	if want := ". Nothing else changed: cyfr itself is now release " + testVersion; !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("a home on 1.0.0 refused after the program step answered %q, want it to end %q", err, want)
+	}
+	s.nothingRan()
+}
+
 // lastReleaseCompose is the compose file of the last release's shape,
 // three Locus containers (testdata/three-container, as main shipped it at
 // bfb14c188), its images on release 0.8.0.
@@ -3234,7 +3276,7 @@ func TestUpdateRefusesAHomeOnANewerReleaseWhateverItsTags(t *testing.T) {
 			s.composes = map[string]string{"0.8.0": compose}
 			s.answer("rpc.out", roster)
 			out, err := s.run(context.Background())
-			for _, part := range []string{"release 1.0.0, newer than this cyfr's 0.9.0, and cyfr update never moves a CYFR to an older release", "Nothing was changed"} {
+			for _, part := range []string{"release 1.0.0, newer than this cyfr's 0.9.0, and cyfr update never moves a CYFR to an older release", "Nothing changed"} {
 				if err == nil || !strings.Contains(err.Error(), part) {
 					t.Fatalf("a home on 1.0.0 answered %v, want %q:\n%s", err, part, out)
 				}
