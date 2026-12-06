@@ -40,8 +40,8 @@ func freshOpenCode(s *wireSession, config map[string]any) string {
 	}
 	s.send(startCommand("", config, filesTool))
 	started := s.expect("started")
-	if started["fresh"] != true || started["account"] != "signed_in" {
-		s.t.Fatalf("a fresh start answers a new session, signed in: %v", started)
+	if _, named := started["account"]; started["fresh"] != true || named {
+		s.t.Fatalf("a fresh start answers a new session, naming no account: %v", started)
 	}
 	return started["session"].(string)
 }
@@ -213,7 +213,9 @@ func TestOpenCodeSpentAllowanceIsALimit(t *testing.T) {
 // Each model is listed with the efforts OpenCode offers once it is
 // selected, read in a listing session of the driver's own, also while a
 // session runs, whose model the listing leaves; the listing session is
-// deleted from the program's store.
+// deleted from the program's store. OpenCode answers a session unsigned
+// and starts it on the model it last ran, so a listing names neither an
+// account nor a default.
 func TestOpenCodeEffortsAreReadBySelectingEachModel(t *testing.T) {
 	s := startOpenCode(t, "")
 	s.expect("hello")
@@ -221,8 +223,14 @@ func TestOpenCodeEffortsAreReadBySelectingEachModel(t *testing.T) {
 	listing := s.expect("models")
 	want := []any{map[string]any{"id": "opencode/big-pickle", "name": "Opencode/big-pickle", "efforts": []any{}},
 		map[string]any{"id": "probe/think", "name": "Probe/think", "efforts": []any{"low", "high"}}}
-	if !reflect.DeepEqual(listing["models"], want) || listing["account"] != "signed_in" {
+	if !reflect.DeepEqual(listing["models"], want) {
 		t.Fatalf("each model with the efforts its selection offers: %v", listing)
+	}
+	if _, named := listing["account"]; named {
+		t.Fatalf("a listing of OpenCode's names no account: %v", listing)
+	}
+	if _, named := listing["default"]; named {
+		t.Fatalf("a listing of OpenCode's names no default: %v", listing)
 	}
 	if store := strings.TrimSpace(openCodeStore(s.home)); store != "" {
 		t.Fatalf("the listing session is deleted: %q", store)

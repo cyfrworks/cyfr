@@ -175,11 +175,12 @@ defmodule Compendium.AquaTemplate do
   @doc """
   Reset the soul, the rules file and the crew to what ships: every edited
   copy of a shipped one (edited as `status/1` reads it) is restored to
-  the shipped bytes, and every
+  what ships, and every
   shipped one the athanor does not hold is copied in. The packs of
   `aqua/scrolls/` are no part of it: `cyfr` follows CYFR's release (`Compendium.Packs`), and
   every other pack is the person's. By default athanor-made agents are KEPT
-  and reported; `all: true` deletes them too, so the tree is
+  and reported, and so is the crew member Aqua runs on, the `member` its
+  restored file names; `all: true` deletes them too, so the tree is
   exactly the shipped set. Either way the template's presence is checked
   before anything changes: a broken install refuses rather than destroys.
   """
@@ -236,9 +237,9 @@ defmodule Compendium.AquaTemplate do
   # One unit's part of a reset: an edited copy is restored, a shipped unit
   # the athanor lacks is copied in, and the athanor's own work is kept —
   # or, with `all: true`, deleted so the shipped set is all that remains.
-  defp reset_unit(ctx, unit, :shipped, _all?) do
+  defp reset_unit(ctx, unit, :shipped, all?) do
     case edited?(ctx, unit) do
-      {:ok, true} -> outcome(Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit))
+      {:ok, true} -> outcome(revert(ctx, unit, all?))
       {:ok, false} -> :unchanged
       {:error, _} = error -> error
     end
@@ -260,6 +261,32 @@ defmodule Compendium.AquaTemplate do
 
   defp outcome(:ok), do: :reverted
   defp outcome({:error, _} = error), do: error
+
+  # An edited copy back to what ships. Aqua's own file keeps the crew
+  # member it runs on, the athanor's choice as the crew is, read and
+  # written in one update: the shipped file with the `member` its copy
+  # names, none when the copy names none or does not parse.
+  defp revert(ctx, unit, false) do
+    if unit == AquaPath.soul_file() do
+      with {:ok, shipped} <- seed_soul(Sanctum.system_context(ctx.instance)) do
+        Arca.Overlay.update(Sanctum.Context.actor(ctx), unit, &seated(&1, shipped))
+      end
+    else
+      Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+    end
+  end
+
+  defp revert(ctx, unit, true), do: Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+
+  defp seated(held, shipped) do
+    member =
+      case AquaAgent.parse(AquaPath.soul_name(), held) do
+        {:ok, %{member: member}} -> member
+        {:error, _unparsed} -> nil
+      end
+
+    {:ok, AquaAgent.serialize(%{shipped | member: member})}
+  end
 
   # The seed's soul and crew, parsed with the same format module the
   # athanor's union reads them with. No roster rule beyond "each file

@@ -2899,7 +2899,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
     account =
       case values["provider"] do
-        provider when is_binary(provider) -> "a #{provider} account, "
+        provider when is_binary(provider) -> "an account at #{provider}, "
         _none -> ""
       end
 
