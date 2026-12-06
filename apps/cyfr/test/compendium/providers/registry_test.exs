@@ -180,6 +180,15 @@ defmodule Compendium.Providers.RegistryTest do
     end
   end
 
+  # The identity names the registry it is held at, so a client never
+  # assumes cyfr.run.
+  test "whoami names the registry this CYFR is configured with", %{ctx: ctx} do
+    Prima.Test.Env.put_app_env(:cyfr, :registry_url, "dir.test")
+
+    assert {:ok, %{registry: "dir.test", authenticated: false}} =
+             RegistryProvider.handle(ctx, %{"action" => "whoami"})
+  end
+
   # A push token is a credential issued (`Sanctum.Pairing`'s
   # `credential_issuance`): issuing one waits on a fresh confirmation, whose
   # preview names what is issued and holds no secret. The registry is an HTTP stub,

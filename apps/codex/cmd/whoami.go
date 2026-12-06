@@ -25,7 +25,8 @@ var whoamiCmd = &cobra.Command{
 	GroupID: "identity",
 	Long: `Display who this command line calls CYFR as: the API key's name, its
 person's name and role (administrator or person), the address it called,
-their name at cyfr.run, their athanor and their publisher memberships.
+their name at the registry CYFR is configured with, their athanor and their
+publisher memberships.
 
 Composes the local identity (` + "`session.whoami`" + `) with the registry
 identity (` + "`registry.whoami`" + `). The two actions are split so the
@@ -81,18 +82,19 @@ func composeWhoami(address string, session, registry map[string]any, registryErr
 }
 
 // renderWhoami prints a flat, labelled property list: the key, its person's
-// name and role and the address called first, then the cyfr.run line — the
-// personal-namespace slug when claimed, or a parenthetical status when not.
-// Provider / Email / Athanor follow, memberships render as a single line
-// when present.
+// name and role and the address called first, then the registry's name
+// line, labelled by the registry the server answers it is configured with
+// (cyfr.run unless CYFR_REGISTRY_URL names another) — the personal-namespace
+// slug when claimed, or a parenthetical status when not. Provider / Email /
+// Athanor follow, memberships render as a single line when present.
 //
-// Five states drive the `cyfr.run name:` line:
+// Five states drive the `<registry> name:` line:
 //
 //   - claimed:       `alice`
 //   - unclaimed:     `(no personal namespace claimed)`
-//   - no tokens:     `(no cyfr.run push tokens)`
-//   - reg. offline:  `(registry.cyfr.run unreachable)`
-//   - signed out:    skipped; output is just `Not signed in.`
+//   - no tokens:     `(no push tokens)`
+//   - not read:      `Registry name: (not read)`, registry.whoami failed
+//   - signed out:    skipped; output is just `No API key.`
 //
 // The pipe-delimited User ID follows the identity and membership fields
 // for support and command-line filtering.
@@ -128,7 +130,8 @@ func renderWhoami(composed map[string]any, registryErr error) {
 	authenticated, _ := registry["authenticated"].(bool)
 	personal := personalSlug(registry)
 
-	// CYFR User line — primary identity.
+	// The registry name line — primary identity, at the registry the
+	// server names.
 	var cyfrUser string
 	var hint string
 	switch {
@@ -138,13 +141,17 @@ func renderWhoami(composed map[string]any, registryErr error) {
 		cyfrUser = "(no personal namespace claimed)"
 		hint = "Your name is not finished yet: finish it in Settings."
 	case hasRegistry:
-		cyfrUser = "(no cyfr.run push tokens)"
-		hint = "Finish your name in Settings if it is not finished, then make your push tokens on CYFR's Registry page."
+		cyfrUser = "(no push tokens)"
+		hint = "Sync push tokens on CYFR's Registry page."
 	default:
-		cyfrUser = "(registry.cyfr.run unreachable)"
+		cyfrUser = "(not read)"
+	}
+	label, _ := registry["registry"].(string)
+	if label == "" {
+		label = "Registry"
 	}
 
-	fmt.Printf("cyfr.run name: %s\n", cyfrUser)
+	fmt.Printf("%s name: %s\n", label, cyfrUser)
 	if provider != "" {
 		fmt.Printf("Provider: %s\n", prettyProvider(provider))
 	}
