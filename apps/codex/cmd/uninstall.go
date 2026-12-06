@@ -29,7 +29,7 @@ func init() {
 
 var uninstallCmd = &cobra.Command{
 	Use:         "uninstall",
-	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded},
+	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderStops},
 	Short:       "Take CYFR's stack and this program off this machine: it stops CYFR as cyfr down does and removes nothing else from your folder",
 	GroupID:     "server",
 	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
@@ -275,10 +275,10 @@ func (p *uninstallPlan) show(out io.Writer) {
 // shown, one question, then each removal in turn, and what is left named.
 func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	dir, _ := os.Getwd()
-	switch held, err := folderHolds(dir); {
+	switch state, err := folderHolds(dir); {
 	case err != nil:
 		return err
-	case !held:
+	case state == folderNone:
 		return noCYFR(dir)
 	}
 	p, err := readUninstallPlan()

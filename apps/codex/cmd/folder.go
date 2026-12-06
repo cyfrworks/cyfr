@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -37,48 +38,67 @@ func cyfrFolder() (string, error) {
 	return filepath.Join(own, "cyfr"), nil
 }
 
-// folderHolds is whether CYFR's folder dir holds a CYFR, the one answer
-// every command reads: its compose file and a .env that says how CYFR is
-// reached (CYFR_BROWSER), which the first run writes once that is
-// answered, or at once where nothing is asked. A folder with less is a
-// first run not finished, which cyfr up goes on from and every other
-// command refuses (noCYFR). A folder that does not exist holds none; one
-// that cannot be looked at is refused, naming it and why, so no command
-// acts anywhere else. A .env that does not read is the command's own to
-// refuse, as it refuses one.
-func folderHolds(dir string) (bool, error) {
+// folderHolding is what CYFR's folder holds: no CYFR, a first run not
+// finished, or a CYFR set up.
+type folderHolding int
+
+const (
+	folderNone folderHolding = iota
+	folderUnfinished
+	folderSetUp
+)
+
+// folderHolds is what CYFR's folder dir holds, the one answer every
+// command reads. A CYFR is set up where the folder holds its compose file
+// and a .env that says how CYFR is reached (CYFR_BROWSER), which the first
+// run writes once that is answered, or at once where nothing is asked. A
+// folder that is not, and holds the files a first run lays down first,
+// the compose file and the keeper's profile beside it, which only CYFR's
+// release lays down (scaffold.KeeperProfile), is a first run not finished:
+// cyfr up finishes it, cyfr down and cyfr uninstall act on it, and every
+// other command refuses it (folderRefusal). Any other folder holds none,
+// one that does not exist among them; one that cannot be looked at is
+// refused, naming it and why, so no command acts anywhere else. A .env
+// that does not read is the command's own to refuse, as it refuses one.
+func folderHolds(dir string) (folderHolding, error) {
 	info, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return false, nil
+		return folderNone, nil
 	case err != nil:
-		return false, folderUnusable(dir, err)
+		return folderNone, folderUnusable(dir, err)
 	case !info.IsDir():
-		return false, folderUnusable(dir, errors.New("it is a file, not a folder"))
+		return folderNone, folderUnusable(dir, errors.New("it is a file, not a folder"))
 	}
 	if !access.HasComposeFile(dir) {
-		return false, nil
+		return folderNone, nil
+	}
+	unfinished := folderNone
+	if fileExists(filepath.Join(dir, scaffold.KeeperProfile)) {
+		unfinished = folderUnfinished
 	}
 	env := filepath.Join(dir, ".env")
 	switch _, err := os.Stat(env); {
 	case errors.Is(err, fs.ErrNotExist):
-		return false, nil
+		return unfinished, nil
 	case err != nil:
-		return false, folderUnusable(dir, err)
+		return folderNone, folderUnusable(dir, err)
 	}
-	values, err := access.ReadEnvValues(env)
-	return err != nil || strings.TrimSpace(values["CYFR_BROWSER"]) != "", nil
+	if values, err := access.ReadEnvValues(env); err != nil || strings.TrimSpace(values["CYFR_BROWSER"]) != "" {
+		return folderSetUp, nil
+	}
+	return unfinished, nil
 }
 
-// folderHoldsCYFR is folderHolds of CYFR's folder, false where it cannot
-// be named or looked at.
+// folderHoldsCYFR is whether CYFR's folder holds a CYFR set up, false
+// where it cannot be named or looked at.
 func folderHoldsCYFR() bool {
 	dir, err := cyfrFolder()
 	if err != nil {
 		return false
 	}
-	held, err := folderHolds(dir)
-	return err == nil && held
+	state, err := folderHolds(dir)
+	return err == nil && state == folderSetUp
 }
 
 // folderUnusable is the refusal of a CYFR's folder dir that cannot be
@@ -87,15 +107,32 @@ func folderUnusable(dir string, why error) error {
 	return fmt.Errorf("cyfr cannot use CYFR's folder %s (%v), so nothing was changed", dir, why)
 }
 
-// noCYFR is the one refusal of every command that needs a CYFR where the
-// folder holds none.
+// folderRefusal is the one refusal of a command that needs a CYFR set up,
+// for what CYFR's folder dir holds instead: none, or a first run not
+// finished (setupNotFinished).
+func folderRefusal(dir string, state folderHolding) error {
+	if state == folderUnfinished {
+		return errors.New(setupNotFinished(dir))
+	}
+	return noCYFR(dir)
+}
+
+// noCYFR is the refusal where CYFR's folder dir holds no CYFR.
 func noCYFR(dir string) error {
 	return fmt.Errorf("No CYFR is set up on this computer (its folder %s holds none): run 'cyfr up' to set one up", dir)
 }
 
+// setupNotFinished is the one name of a first run not finished in CYFR's
+// folder dir, and what finishes it.
+func setupNotFinished(dir string) string {
+	return "CYFR's setup in " + dir + " is not finished: run 'cyfr up' to finish it"
+}
+
 // folderAnnotation marks a command that acts on CYFR's folder, and each
 // command under it, with how: folderNeeded refuses where the folder holds
-// no CYFR (noCYFR); folderFirst is cyfr up, whose first run sets CYFR up
+// no CYFR set up (folderRefusal); folderStops is cyfr down's and cyfr
+// uninstall's, which act on a first run not finished too, so what it
+// started can be stopped and taken off; folderFirst is cyfr up, whose first run sets CYFR up
 // where it holds none, entering the folder where it exists and leaving its
 // making to the first run's first write (initProject); folderMay goes on
 // where it holds none, without entering it (cyfr update, which then
@@ -103,6 +140,7 @@ func noCYFR(dir string) error {
 const (
 	folderAnnotation = "cyfr.folder"
 	folderNeeded     = "needs"
+	folderStops      = "stops"
 	folderFirst      = "first"
 	folderMay        = "may"
 )
@@ -154,19 +192,20 @@ func enterFolder(c *cobra.Command, args []string) error {
 	if err := absolutePaths(c, args); err != nil {
 		return err
 	}
-	held, err := folderHolds(dir)
+	state, err := folderHolds(dir)
 	if err != nil {
 		return err
 	}
 	switch _, statErr := os.Stat(dir); {
-	case held:
+	case state == folderSetUp:
 	case mode == folderFirst && statErr != nil:
 		return nil
 	case mode == folderFirst:
+	case mode == folderStops && state == folderUnfinished:
 	case mode == folderMay:
 		return nil
 	default:
-		return noCYFR(dir)
+		return folderRefusal(dir, state)
 	}
 	return enter(dir)
 }

@@ -585,7 +585,7 @@ const (
 // the start: an ordinary CYFR is first asked, at a terminal, how it is
 // reached (reachAndStart); a hosting machine ends on the command that
 // makes a CYFR (startHosting). An interrupt after the first write ends the
-// run there (errFirstRunInterrupted). A folder with no compose file, which
+// run there (firstRunInterrupted). A folder with no compose file, which
 // a development build downloads none of, is set up and not started.
 func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Writer) error {
 	switch continued, err := prepareMachine(ctx, o.continuation, out, errOut); {
@@ -627,7 +627,7 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 		var outside outsideTheGroups
 		switch screenErr = screenOn(ctx, false, out); {
 		case ctx.Err() != nil:
-			return errFirstRunInterrupted
+			return firstRunInterrupted()
 		case errors.As(screenErr, &refused):
 			screenErr = errors.New("The password was not accepted, " + notSetUp + " Run `cyfr screen on` to set it up")
 		case errors.As(screenErr, &outside):
@@ -640,11 +640,15 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 	return errors.Join(screenErr, reachAndStart(ctx, out))
 }
 
-// errFirstRunInterrupted is how a first run interrupted after its first
-// write ends: nothing more is asked or started, and cyfr up run again
-// takes the files, keys and images that are there and asks how CYFR is
-// reached while .env does not say (reachAndStart).
-var errFirstRunInterrupted = interruption{errors.New("Interrupted. CYFR is set up in its folder and has not started: cyfr up goes on from here.")}
+// firstRunInterrupted is how a first run interrupted after its first
+// write, in CYFR's folder, the working directory, ends: nothing more is
+// asked or started, and the setup is not finished (setupNotFinished):
+// cyfr up run again takes the files, keys and images that are there and
+// asks how CYFR is reached while .env does not say (reachAndStart).
+func firstRunInterrupted() interruption {
+	dir, _ := os.Getwd()
+	return interruption{errors.New("Interrupted. " + setupNotFinished(dir) + ".")}
+}
 
 // reachAndStart starts the new ordinary CYFR in the working directory,
 // first asking how it is reached while .env does not say, which only a
@@ -669,7 +673,7 @@ func reachAndStart(ctx context.Context, out io.Writer) error {
 		return engineFailure(err)
 	})
 	if err != nil {
-		return errFirstRunInterrupted
+		return firstRunInterrupted()
 	}
 	var reachErr error
 	if way.browser != access.BrowserNone {
@@ -678,9 +682,9 @@ func reachAndStart(ctx context.Context, out io.Writer) error {
 			// What the change says of a join it made or could not
 			// cancel is true, and said first.
 			if reachErr != nil && !errors.Is(reachErr, prompt.ErrAborted) {
-				return interruption{errors.Join(reachErr, errFirstRunInterrupted.err)}
+				return interruption{errors.Join(reachErr, firstRunInterrupted().err)}
 			}
-			return errFirstRunInterrupted
+			return firstRunInterrupted()
 		}
 		if reachErr != nil {
 			reachErr = fmt.Errorf("%w\nCYFR starts reached from this computer only. Run %s %s", reachErr, way.command(), way.purpose())
@@ -972,7 +976,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 		// The download takes no interrupt. One that came during it is
 		// heeded here, before any key is minted.
 		if ctx.Err() != nil {
-			return interruption{errors.New("Interrupted before .env was written: cyfr up goes on from here.")}
+			return firstRunInterrupted()
 		}
 		begin(initStepSettings)
 		text, _, d, err := newEnv(".env.example", newDevices(ctx, o.project), hosting)
@@ -1028,7 +1032,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 			pull.Stderr = errOut
 			err := pull.Run()
 			if ctx.Err() != nil {
-				return errFirstRunInterrupted
+				return firstRunInterrupted()
 			}
 			if err != nil {
 				fmt.Fprintf(errOut, "Warning: failed to pull %s: %v (continuing anyway)\n", img, err)
@@ -1426,11 +1430,11 @@ Exit status 3: cyfr started, but on this machine only, because the tailnet machi
 		if err != nil {
 			return err
 		}
-		held, err := folderHolds(dir)
+		state, err := folderHolds(dir)
 		if err != nil {
 			return err
 		}
-		if !held {
+		if state != folderSetUp {
 			return firstRun(ctx, dir, o, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		}
 		return upSetUp(ctx, o, cmd.OutOrStdout(), cmd.ErrOrStderr())
@@ -1796,10 +1800,10 @@ func stackLog(ctx context.Context, e stackEngine, head access.Head) (access.Resu
 
 var downCmd = &cobra.Command{
 	Use:         "down",
-	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded},
+	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderStops},
 	Short:       "Stop the CYFR stack",
 	GroupID:     "server",
-	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and named after the folder, so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it.",
+	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and named after the folder, so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it. Where CYFR's setup is not finished, it stops what that setup started, or says that nothing of CYFR runs, and that cyfr up finishes the setup.",
 	Example:     "  cyfr down",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -1820,14 +1824,46 @@ var downCmd = &cobra.Command{
 // checkout `cyfr up` started without it both hold one; a directory that
 // holds two, which a start refuses to choose between, is stopped, since
 // the stop reaches the project's containers by their label.
+//
+// Where CYFR's setup is not finished (folderHolds), it stops what that
+// setup started, or says that nothing of CYFR runs, read before the stop,
+// then names the setup not finished.
 func runDown(ctx context.Context, out io.Writer) error {
+	dir, _ := os.Getwd()
+	state, err := folderHolds(dir)
+	if err != nil {
+		return err
+	}
+	ran := true
+	if state == folderUnfinished {
+		ran = anyRuns(ctx)
+	}
 	_, unlock, err := stopStack(ctx, "down", out)
 	if err != nil {
 		return err
 	}
 	unlock()
-	fmt.Fprintln(out, "CYFR server stopped.")
+	switch {
+	case state != folderUnfinished:
+		fmt.Fprintln(out, "CYFR server stopped.")
+	case ran:
+		fmt.Fprintln(out, "CYFR server stopped. "+setupNotFinished(dir)+".")
+	default:
+		fmt.Fprintln(out, "Nothing of CYFR runs. "+setupNotFinished(dir)+".")
+	}
 	return nil
+}
+
+// anyRuns is whether a container of the stack in the working directory
+// runs; true where Docker does not answer, which says nothing of what
+// runs.
+func anyRuns(ctx context.Context) bool {
+	e, err := openEngine(".")
+	if err != nil {
+		return true
+	}
+	st, err := e.Status(ctx)
+	return err != nil || st.Unobserved != nil || slices.ContainsFunc(st.Containers, access.Container.Running)
 }
 
 // stopStack is cyfr down's stop, for command: the stack's lock, its

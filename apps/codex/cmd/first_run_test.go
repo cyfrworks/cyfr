@@ -23,6 +23,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -119,7 +120,7 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 	saved := downloadScaffold
 	t.Cleanup(func() { downloadScaffold = saved })
 	downloadScaffold = func(string) error {
-		for name, data := range map[string][]byte{"docker-compose.yml": compose, ".env.example": []byte(template)} {
+		for name, data := range map[string][]byte{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")} {
 			if fileExists(name) {
 				continue
 			}
@@ -798,23 +799,24 @@ func TestTheReachQuestionIsAskedOnlyUntilItIsAnswered(t *testing.T) {
 	}
 }
 
-// One answer says whether CYFR's folder holds a CYFR: its compose file and
-// a .env that says how CYFR is reached. A folder with less, as a first run
-// interrupted at its download or before the question was answered leaves
-// it, holds none: the install script's question says no, every command
-// that needs a CYFR refuses with the one sentence, cyfr update ends with
-// the program naming cyfr up, and cyfr up goes on with the first run.
-func TestAHalfMadeFolderHoldsNoCYFRAndCyfrUpGoesOnFromIt(t *testing.T) {
+// One answer says what CYFR's folder holds: a CYFR set up is its compose
+// file and a .env that says how CYFR is reached. A folder with less, as a
+// first run interrupted at its download or before the question was
+// answered leaves it, is a setup not finished: the install script's
+// question says no, every command that needs a CYFR refuses with the one
+// sentence that names it, cyfr down stops what runs or says nothing does,
+// and cyfr up goes on with the first run.
+func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		env  bool
 	}{
-		{"a compose file and no .env", false},
+		{"the release's files and no .env", false},
 		{"a .env that does not say how CYFR is reached", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			if err := os.WriteFile("docker-compose.yml", shippedCompose(t), 0o644); err != nil {
+			if err := downloadScaffold("0.0.0"); err != nil {
 				t.Fatal(err)
 			}
 			if c.env {
@@ -830,12 +832,21 @@ func TestAHalfMadeFolderHoldsNoCYFRAndCyfrUpGoesOnFromIt(t *testing.T) {
 			if out, err := runCommand(t, t.Context(), "internal", "folder-holds-cyfr"); err != nil || out != "no\n" {
 				t.Errorf("folder-holds-cyfr printed %q (%v), want no", out, err)
 			}
-			for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}} {
+			want := "CYFR's setup in " + dir + " is not finished: run 'cyfr up' to finish it"
+			for _, args := range [][]string{{"access", "status"}, {"backup"}, {"access", "link", "show"}} {
 				_, err := runCommand(t, t.Context(), args...)
-				if want := noCYFR(dir); err == nil || err.Error() != want.Error() {
+				if err == nil || err.Error() != want {
 					t.Errorf("cyfr %s answered %v, want %q", strings.Join(args, " "), err, want)
 				}
 			}
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "Nothing of CYFR runs. "+want+".\n" || !s.hasCall("ENGINE stop down") {
+				t.Errorf("cyfr down answered %v, its stop called %v:\n%s", err, s.hasCall("ENGINE stop down"), out)
+			}
+			s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "cyfr", State: "running"}}}
+			if out, err := runCommand(t, t.Context(), "down"); err != nil || out != "CYFR server stopped. "+want+".\n" {
+				t.Errorf("cyfr down with cyfr running answered %v:\n%s", err, out)
+			}
+			s.engine.status = access.Status{}
 			starts := s.engine.starts
 			out, err := firstUp(t, true, "2\n")
 			if err != nil || !strings.Contains(out, reachQuestion) || s.engine.starts != starts+1 || accessOf(t) != access.BrowserNone {

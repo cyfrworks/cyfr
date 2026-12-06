@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/scaffold"
 )
 
 // uninstallDocker stands in for docker inside the test process: it records
@@ -595,17 +596,53 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 }
 
 // Only a CYFR the first run made is uninstalled: a folder with an unrelated
-// compose project is refused as one that holds no CYFR, with nothing
-// stopped or removed.
+// compose project, which holds none of the files CYFR's release lays down,
+// is refused as one that holds no CYFR, with nothing stopped or removed.
 func TestUninstallRefusesWhatIsNotACYFR(t *testing.T) {
 	s := newUninstallScenario(t)
 	s.write(filepath.Join(s.dir, ".env"), "OTHER=1\n")
+	if err := os.Remove(filepath.Join(s.dir, scaffold.KeeperProfile)); err != nil {
+		t.Fatal(err)
+	}
 	before := listing(t, s.dir)
 	_, err := s.run(true)
 	if want := noCYFR(s.dir); err == nil || err.Error() != want.Error() {
 		t.Fatalf("cyfr uninstall answered %v, want %q", err, want)
 	}
 	s.nothingRemoved(before)
+}
+
+// A first run not finished, its .env not yet saying how CYFR is reached or
+// not yet written, is taken off as a finished one is: its plan shows the
+// stack and the images its compose file names, the stack is stopped, and
+// its networks, images and this program go.
+func TestUninstallTakesOffAFirstRunNotFinished(t *testing.T) {
+	for _, env := range []string{"a .env that does not say how CYFR is reached", "no .env"} {
+		t.Run(env, func(t *testing.T) {
+			s := newUninstallScenario(t)
+			if env == "no .env" {
+				if err := os.Remove(filepath.Join(s.dir, ".env")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s.write(filepath.Join(s.dir, ".env"), "CYFR_PORT=4000\n")
+			}
+			out, err := s.run(true)
+			if err != nil {
+				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+			}
+			plan := "  the CYFR stack of " + s.dir + ": its containers and networks, and the images " + strings.Join(s.images(), ", ") + "\n"
+			if !strings.HasPrefix(out, "cyfr uninstall removes:\n"+plan) || !strings.Contains(out, "CYFR is uninstalled.") {
+				t.Errorf("cyfr uninstall said\n%s\nwant the plan's first line\n%s", out, plan)
+			}
+			if own := s.ownCalls(); !slices.Equal(s.docker.calls[len(s.docker.calls)-len(own):], own) {
+				t.Errorf("docker ran\n%s\nwant it to end on the uninstall's own calls\n%s", strings.Join(s.docker.calls, "\n"), strings.Join(own, "\n"))
+			}
+			if exists(s.self) {
+				t.Errorf("this program, %s, is still there", s.self)
+			}
+		})
+	}
 }
 
 // The screen service is given back, one root command at a time; a Homebrew

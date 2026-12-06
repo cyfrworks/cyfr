@@ -53,12 +53,12 @@ var folderHoldsCYFRCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		held, err := folderHolds(dir)
+		state, err := folderHolds(dir)
 		if err != nil {
 			return err
 		}
 		answer := "no"
-		if held {
+		if state == folderSetUp {
 			answer = "yes"
 		}
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), answer)
