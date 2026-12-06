@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -35,7 +36,18 @@ type UnreachableError struct {
 }
 
 func (e *UnreachableError) Error() string {
-	return "CYFR could not be reached at " + e.Address + " (" + e.Err.Error() + ")"
+	return "CYFR could not be reached at " + e.Address + " (" + e.Cause() + ")"
+}
+
+// Cause is why nothing answered, in the transport's own words without the
+// request it was for: a refused connection, a name that does not resolve,
+// a certificate refused, a timeout.
+func (e *UnreachableError) Cause() string {
+	var request *url.Error
+	if errors.As(e.Err, &request) {
+		return request.Err.Error()
+	}
+	return e.Err.Error()
 }
 
 func (e *UnreachableError) Unwrap() error { return e.Err }

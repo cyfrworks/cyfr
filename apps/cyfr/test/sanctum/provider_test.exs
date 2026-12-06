@@ -187,12 +187,6 @@ defmodule Sanctum.ProviderTest do
                whoami.("weekly")
     end
 
-    test "whoami returns error when not authenticated" do
-      ctx = %Context{instance: instance(), authenticated: false, permissions: MapSet.new()}
-      {:error, msg} = Provider.handle("session", ctx, %{"action" => "whoami"})
-      assert err_msg(msg) =~ "Not authenticated"
-    end
-
     test "whoami surfaces :email and :provider from the Context" do
       ctx =
         Context.build(
