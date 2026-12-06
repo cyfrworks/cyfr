@@ -801,6 +801,31 @@ describe("the account pages' hop and return", () => {
     })
   }
 
+  for (const mode of ["setup", "invite"]) {
+    test(`the ${mode} page hands its page the new token when another link is pasted into its tab, and stops when it goes`, () => {
+      const was = {add: globalThis.addEventListener, remove: globalThis.removeEventListener}
+      const target = new EventTarget()
+      globalThis.addEventListener = target.addEventListener.bind(target)
+      globalThis.removeEventListener = target.removeEventListener.bind(target)
+      try {
+        address("#ab12")
+        const {page, events} = account(mode)
+        globalThis.location.hash = "#cd34"
+        target.dispatchEvent(new Event("hashchange"))
+        page.destroyed()
+        globalThis.location.hash = "#ef56"
+        target.dispatchEvent(new Event("hashchange"))
+        assert.deepEqual(events, [
+          {event: "account_token", payload: {token: "ab12"}},
+          {event: "account_token", payload: {token: "cd34"}}
+        ])
+      } finally {
+        globalThis.addEventListener = was.add
+        globalThis.removeEventListener = was.remove
+      }
+    })
+  }
+
   test("the hop sends the browser to the account pages alone", () => {
     const {assigned} = address("")
     const {listeners} = account("return")

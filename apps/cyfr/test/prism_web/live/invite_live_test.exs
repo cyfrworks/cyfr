@@ -8,7 +8,7 @@ defmodule PrismWeb.InviteLiveTest do
   your account" each send the browser to the account pages with a sign-in
   request holding the code's hash, never the code; the new page is
   offered the name the invitation carries. A code that admits no one is
-  one sentence. The page says none of the words the vocabulary rule keeps
+  one sentence. Each code handed over is read anew. The page says none of the words the vocabulary rule keeps
   from a person.
   """
   use PrismWeb.ConnCase, async: false
@@ -135,6 +135,24 @@ defmodule PrismWeb.InviteLiveTest do
                  account.identifier
                )
     end
+  end
+
+  # Another link pasted into the tab changes only the address's fragment,
+  # which the page's script hands over again: the page answers for it.
+  test "a code handed over after another is read anew, a valid one after a refused one and back",
+       %{conn: conn, code: code} do
+    {:ok, view, _html} = live(conn, ~p"/invite")
+    render_hook(view, "account_token", %{"token" => "unknown"})
+    assert has_element?(view, ~s([data-test="invite-refused"]))
+
+    render_hook(view, "account_token", %{"token" => code})
+    refute has_element?(view, ~s([data-test="invite-refused"]))
+    assert has_element?(view, ~s([data-test="invite-from"]))
+    assert has_element?(view, ~s([data-test="invite-sign-in"]))
+
+    render_hook(view, "account_token", %{"token" => "unknown"})
+    assert has_element?(view, ~s([data-test="invite-refused"]))
+    refute has_element?(view, ~s([data-test="invite-sign-in"]))
   end
 
   test "a code that admits no one is one sentence", %{conn: conn} do

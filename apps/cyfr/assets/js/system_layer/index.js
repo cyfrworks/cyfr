@@ -61,8 +61,10 @@ import {shownTime} from "../local_time.js"
  *   * The setup and invitation pages, an element with `data-account`
  *     `"setup"` or `"invite"`, hand their page the setup token or the
  *     invitation code the address carries in its fragment
- *     (`account_token`, `{token}`), on mount and on every reconnect, since a
- *     new page process holds none.
+ *     (`account_token`, `{token}`), on mount, on every reconnect, since a
+ *     new page process holds none, and whenever the fragment changes, as
+ *     it does when another link is pasted into the tab, which loads no
+ *     new page.
  *
  * A change that waits on a fresh confirmation repeats once its record is
  * confirmed. A typed value is never held by the server meanwhile: the
@@ -230,7 +232,10 @@ export default {
   },
 
   destroyed() {
-    if (this.el.dataset.account) return
+    if (this.el.dataset.account) {
+      if (this.onHash) globalThis.removeEventListener("hashchange", this.onHash)
+      return
+    }
 
     // A layer that goes covers nothing and does nothing more: its state
     // machine ends, and a fullscreen exit still settling finds it gone.
@@ -273,6 +278,10 @@ export default {
     }
     if (mode === "return") return this.pushAnswer()
     this.pushToken()
+    if (typeof globalThis.addEventListener === "function") {
+      this.onHash = () => this.pushToken()
+      globalThis.addEventListener("hashchange", this.onHash)
+    }
   },
 
   // The answer the account pages returned, taken from the address once and
