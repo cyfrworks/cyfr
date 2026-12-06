@@ -1529,9 +1529,9 @@ defmodule PrismWeb.SettingsLive do
           <section id="host-decisions">
             <h3 class="text-sm font-medium text-gray-400 mb-1">Decisions about the host</h3>
             <p class="text-xs text-gray-500 mb-4">
-              What the gate admitted or refused outside every athanor: sign-ins, setup and
-              the other calls no athanor holds. Each person's own athanor keeps its own, which
-              only they read.
+              What the gate admitted or refused outside every athanor: setup and the other
+              calls no athanor holds. Each person's own athanor keeps its own, which only they
+              read.
             </p>
             <div :if={@host_decisions == []} class="py-2">
               <.empty_state message="No decisions about the host yet" />
