@@ -182,12 +182,14 @@ run_case "CYFR_INSECURE_SKIP_VERIFY=1 skips the signature with a warning" ok \
     "signature verification SKIPPED"
 
 # A cosign on PATH that writes its arguments one per line to cosign.args and
-# exits with the status in cosign.exit (0 when absent). The bundle downloads
-# through an override of download, so no case reaches the network.
+# exits with the status in cosign.exit (0 when absent); its version runs,
+# unless cosign.broken holds the words of a cosign that cannot start. The
+# bundle downloads through an override of download, so no case reaches the
+# network.
 cosign_bin="$fixture/cosign-bin"
 mkdir "$cosign_bin"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/cosign.args"\nexit "$(cat "%s/cosign.exit" 2>/dev/null || echo 0)"\n' \
-    "$fixture" "$fixture" > "$cosign_bin/cosign"
+printf '#!/bin/sh\nif [ "$1" = version ]; then\n    [ -f "%s/cosign.broken" ] || { echo "cosign v2"; exit 0; }\n    cat "%s/cosign.broken" >&2\n    exit 127\nfi\nprintf "%%s\\n" "$@" > "%s/cosign.args"\nexit "$(cat "%s/cosign.exit" 2>/dev/null || echo 0)"\n' \
+    "$fixture" "$fixture" "$fixture" "$fixture" > "$cosign_bin/cosign"
 chmod +x "$cosign_bin/cosign"
 with_cosign="PATH='$cosign_bin:$PATH'"
 bundle_ok='download() { printf bundle > "$2"; }'
@@ -226,6 +228,28 @@ run_case "a signature cosign refuses fails closed" fail \
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "verification FAILED"
 rm -f "$fixture/cosign.exit"
+
+# A cosign on PATH that does not run is said as that, with its own words,
+# never as a signature that failed, and is treated as a cosign missing.
+printf 'mise ERROR no version is set for cosign\n' > "$fixture/cosign.broken"
+run_case "a cosign that does not run refuses, saying so in its own words" fail \
+    "$with_cosign
+     $bundle_ok
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "Error: cosign, at $cosign_bin/cosign, does not run (mise ERROR no version is set for cosign), so it cannot verify that checksums.txt is the release workflow's — refusing to install."
+case "$output" in
+    *FAILED*|*tampered*)
+        printf 'FAIL: a cosign that does not run was called a failed signature:\n%s\n' "$output"
+        failures=$((failures + 1))
+        ;;
+esac
+run_case "a cosign that does not run with CYFR_ALLOW_UNVERIFIED=1 installs on the checksum, with a warning" ok \
+    "CYFR_ALLOW_UNVERIFIED=1
+     $with_cosign
+     $bundle_ok
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "WARNING: CYFR_ALLOW_UNVERIFIED=1 and cosign, at $cosign_bin/cosign, does not run (mise ERROR no version is set for cosign) — checksums.txt's"
+rm -f "$fixture/cosign.broken"
 
 run_case "a signature bundle that does not download refuses" fail \
     "$with_cosign
