@@ -86,30 +86,3 @@ func TestAStartBesideAnotherCYFRSaysThisComputerHasOne(t *testing.T) {
 		})
 	}
 }
-
-// Before anything is written, the first run asks the same of the compose
-// file the release lays down, as it ships: a project holding every network
-// it fixes is another CYFR, named by its folder.
-func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
-	h := newHome(t)
-	network := func(name, subnet string) string {
-		return fmt.Sprintf(`{"Labels":{%q:"cyfr-old",%q:%q},"IPAM":{"Config":[{"Subnet":%q}]}}`, labelProject, labelNetwork, name, subnet)
-	}
-	h.fake.hook = func(_ context.Context, c *fakeCall) *fakeAnswer {
-		switch a := c.Args; {
-		case a[0] == "network" && a[1] == "ls":
-			return &fakeAnswer{Stdout: "n0\nn1\nn2\n"}
-		case a[0] == "network" && a[1] == "inspect":
-			return &fakeAnswer{Stdout: network("default", "172.16.230.0/24") + "\n" + network("edge", "172.16.234.0/24") + "\n" + network("locus", "172.16.231.0/24") + "\n"}
-		case a[0] == "ps":
-			return &fakeAnswer{Stdout: "/home/ada/cyfr\n"}
-		}
-		return nil
-	}
-	if got, want := h.e.HeldBy(bg, repoFile(t, "docker-compose.yml")), "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR"; got != want {
-		t.Errorf("HeldBy answered %q, want %q", got, want)
-	}
-	if got := h.e.HeldBy(bg, []byte("networks: [not, a, map]")); got != "" {
-		t.Errorf("a compose file that does not read answered %q", got)
-	}
-}

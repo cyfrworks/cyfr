@@ -85,7 +85,7 @@ printf '%s%s\n' "$*" "$note" >> "$d/log"
 # md5sum where it exists, BSD md5 otherwise: the bare hex digest either way.
 digest() { if command -v md5sum >/dev/null; then md5sum | cut -c1-32; else md5 -q; fi; }
 answer() {
-  printf '%s %s %s\n' "$1" "$(digest < docker-compose.yml)" "$(ls backups/*/snapshot.json 2>/dev/null | wc -l)" >> "$d/state"
+  printf '%s %s %s\n' "$1" "$({ digest < docker-compose.yml; } 2>/dev/null)" "$(ls backups/*/snapshot.json 2>/dev/null | wc -l)" >> "$d/state"
   [ -f "$d/$1.edit" ] && cat "$d/$1.edit" >> docker-compose.yml
   [ -f "$d/$1.signal" ] && kill -TERM "$PPID"
   if [ -f "$d/$1.block" ]; then while [ ! -f "$d/$1.release" ]; do sleep 0.02; done; fi
@@ -122,11 +122,13 @@ case "$1" in
     last="${@: -1}"
     case "$2" in
       ls) answer "network-ls-${last##*=}" ;;
+      inspect) answer network-inspect ;;
       rm) answer "network-rm-$3" ;;
     esac ;;
   ps)
     case "$*" in
       *'.Label "com.docker.compose.service"'*) last="${@: -1}"; answer "containers-${last##*=}" ;;
+      *'.Label "com.docker.compose.project.working_dir"'*) answer working-dir ;;
       *network=*)
         n="$*"
         n="${n##*network=}"

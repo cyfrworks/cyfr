@@ -1098,21 +1098,10 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	return nil
 }
 
-// heldElsewhere answers, before the first run writes anything, that this
-// computer already holds another CYFR's stack, for the compose file the
-// release lays down in dir, the project named project ("" for dir's own
-// name), or "" (access HeldBy). A variable so a test stands in Docker's
-// answer.
-var heldElsewhere = func(ctx context.Context, dir, project string, compose []byte) string {
-	e, err := access.OpenAs(dir, cmp.Or(project, access.ProjectName(dir)), nil)
-	if err != nil {
-		return ""
-	}
-	return e.HeldBy(ctx, compose)
-}
-
 // oneCYFR refuses a first run, before it writes anything, where this
-// computer already holds another CYFR (heldElsewhere), naming where.
+// computer already holds another CYFR, naming where, or where Docker
+// cannot be asked whether it does (access HeldBy). The project is the one
+// the first run would start, named after dir unless o names it.
 func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 	dir := o.dir
 	if dir == "" {
@@ -1121,7 +1110,10 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so nothing was changed", err)
 		}
 	}
-	held := heldElsewhere(ctx, dir, o.project, compose)
+	held, err := access.HeldBy(ctx, cmp.Or(o.project, access.ProjectName(dir)), compose)
+	if err != nil {
+		return fmt.Errorf("%v, so nothing was written in %s", err, dir)
+	}
 	if held == "" {
 		return nil
 	}

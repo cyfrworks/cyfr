@@ -61,7 +61,9 @@ func (e *Engine) startHead(ctx context.Context, h Head, j *journal, full bool, h
 		first = append([]string{"up", "-d"}, otherServices(c, h)...)
 	}
 	if why := e.compose(ctx, h, StartDeadline, first...); why != "" {
-		if held := e.heldBy(ctx, c.Networks); held != "" {
+		// The start's own failure is said already: a Docker that cannot be
+		// asked adds nothing to it.
+		if held, _ := e.heldBy(ctx, c.Networks); held != "" {
 			why = held
 		}
 		return started{why: why, content: content}

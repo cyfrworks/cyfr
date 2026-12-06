@@ -922,38 +922,47 @@ func TestAValueTheChangeRefusesIsAskedAgain(t *testing.T) {
 
 // One computer holds one CYFR: where Docker holds another CYFR's stack, a
 // first run, ordinary or a hosting machine's, is refused before it writes
-// or asks anything, naming where that CYFR is. Docker is asked with the
-// networks the release's compose file fixes, for the folder the first run
-// would make.
+// or asks anything, naming where that CYFR is, and where Docker cannot be
+// asked, it says so and writes nothing. Docker is asked about the machine
+// with the networks the release's compose file fixes, though the folder
+// the first run would make does not exist yet.
 func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
+	network := func(name, subnet string) string {
+		return `{"Labels":{"com.docker.compose.project":"cyfr-old","com.docker.compose.network":"` + name + `"},"IPAM":{"Config":[{"Subnet":"` + subnet + `"}]}}`
+	}
 	for _, args := range [][]string{{"up", "--no-pull"}, {"up", "--no-pull", "--enterprise"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			s := newFirstRunScenario(t)
-			absent := filepath.Join(t.TempDir(), "cyfr")
-			t.Setenv(folderVar, absent)
-			var asked []byte
-			saved := heldElsewhere
-			t.Cleanup(func() { heldElsewhere = saved })
-			heldElsewhere = func(_ context.Context, dir, _ string, compose []byte) string {
-				if dir != absent {
-					t.Errorf("Docker was asked for the folder %s, want %s", dir, absent)
+		for _, c := range []struct {
+			name, want string
+			docker     func(s *updateScenario)
+		}{
+			{"another CYFR", "This computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR, so nothing was written in ", func(s *updateScenario) {
+				s.answer("network-ls-com.docker.compose.network.out", "n0\nn1\nn2\n")
+				s.answer("network-inspect.out", network("default", "172.16.230.0/24")+"\n"+network("edge", "172.16.234.0/24")+"\n"+network("locus", "172.16.231.0/24")+"\n")
+				s.answer("working-dir.out", "/home/ada/walk3\n")
+			}},
+			{"Docker not answering", "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is the docker daemon running?), so nothing was written in ", func(s *updateScenario) {
+				s.answer("network-ls-com.docker.compose.network.err", "Cannot connect to the Docker daemon. Is the docker daemon running?\n")
+				s.answer("network-ls-com.docker.compose.network.exit", "1")
+			}},
+		} {
+			t.Run(strings.Join(args, " ")+", "+c.name, func(t *testing.T) {
+				s := newFirstRunScenario(t)
+				absent := filepath.Join(t.TempDir(), "cyfr")
+				t.Setenv(folderVar, absent)
+				c.docker(s)
+				askTerminal = func() bool { return false }
+				out, err := runCommand(t, t.Context(), args...)
+				if err == nil || err.Error() != c.want+absent {
+					t.Errorf("the first run answered %v, want %q\n%s", err, c.want+absent, out)
 				}
-				asked = compose
-				return "this computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR"
-			}
-			askTerminal = func() bool { return false }
-			out, err := runCommand(t, t.Context(), args...)
-			want := "This computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR, so nothing was written in " + absent
-			if err == nil || err.Error() != want {
-				t.Errorf("the first run answered %v, want %q\n%s", err, want, out)
-			}
-			if _, err := os.Stat(absent); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the refused first run made %s (%v)", absent, err)
-			}
-			if !bytes.Equal(asked, shippedCompose(t)) || s.engine.starts != 0 {
-				t.Errorf("Docker was asked with the compose file %v, and CYFR started %d times", bytes.Equal(asked, shippedCompose(t)), s.engine.starts)
-			}
-		})
+				if _, err := os.Stat(absent); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the refused first run made %s (%v)", absent, err)
+				}
+				if s.engine.starts != 0 {
+					t.Errorf("CYFR started %d times", s.engine.starts)
+				}
+			})
+		}
 	}
 }
 

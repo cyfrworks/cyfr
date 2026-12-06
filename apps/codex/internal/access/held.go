@@ -6,6 +6,7 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -16,31 +17,40 @@ import (
 // labelNetwork is on every network compose makes.
 const labelNetwork = "com.docker.compose.network"
 
-// HeldBy is heldBy for compose, the content of a compose file not yet
-// written: the first run asks it before it writes anything, so a second
-// CYFR on this computer is refused with nothing written. A file that does
-// not read fixes nothing, and answers "".
-func (e *Engine) HeldBy(ctx context.Context, compose []byte) string {
+// HeldBy answers, for compose, the content of the compose file the first
+// run lays down for the project named project, that this computer already
+// holds another CYFR's stack, or "" when Docker shows none. The first run
+// asks it before it writes anything, so a second CYFR on this computer is
+// refused with nothing written. It asks Docker about the machine and needs
+// no folder: the folder the first run would make may not exist yet, and
+// no call runs in it. A Docker that cannot be asked is its error, never an
+// answer of none. A compose file that does not read fixes nothing, and
+// answers "".
+func HeldBy(ctx context.Context, project string, compose []byte) (string, error) {
 	var c struct {
 		Networks networks `yaml:"networks"`
 	}
 	if yaml.Unmarshal(compose, &c) != nil {
-		return ""
+		return "", nil
 	}
-	return e.redactor().text(e.heldBy(ctx, c.Networks))
+	// An engine with no folder: its docker calls run in cyfr's own working
+	// directory and hold no lock.
+	e := &Engine{project: project}
+	e.docker = newSystemDocker(e)
+	return e.heldBy(ctx, c.Networks)
 }
 
-// heldBy answers, for a start of c that failed, that this computer already
-// holds another CYFR's stack, running or stopped, or "" when Docker shows
-// none. The compose file fixes some of its networks' subnets (and its
-// container names), so one computer holds one CYFR, and cyfr down keeps
-// those networks (doStop). Only a CYFR's stack has every one of them: a
-// project is taken for one only where Docker holds, under that project,
-// each network c fixes a subnet for, by the same compose name and on the
-// same subnets. A network that merely holds an address range c fixes is
-// no CYFR, and the start keeps its own sentence. Docker is asked; its
-// error's words are never read, and any call that fails answers "".
-func (e *Engine) heldBy(ctx context.Context, c networks) string {
+// heldBy answers that this computer already holds another CYFR's stack,
+// running or stopped, or "" when Docker shows none. The compose file fixes
+// some of its networks' subnets (and its container names), so one computer
+// holds one CYFR, and cyfr down keeps those networks (doStop). Only a
+// CYFR's stack has every one of them: a project is taken for one only
+// where Docker holds, under a project other than e's, each network c fixes
+// a subnet for, by the same compose name and on the same subnets. A
+// network that merely holds an address range c fixes is no CYFR. A call
+// that fails is the error, with Docker's own words, never an answer of
+// none.
+func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 	fixed := map[string][]string{}
 	for name, n := range c {
 		for _, p := range n.Ipam.Config {
@@ -50,16 +60,19 @@ func (e *Engine) heldBy(ctx context.Context, c networks) string {
 		}
 	}
 	if len(fixed) == 0 {
-		return ""
+		return "", nil
 	}
 	res, err := e.docker.Run(ctx, Call{Args: []string{"network", "ls", "-q", "--filter", "label=" + labelNetwork}, Deadline: probeDeadline})
+	if err != nil {
+		return "", unasked(res, err)
+	}
 	ids := strings.Fields(string(res.Stdout))
-	if err != nil || len(ids) == 0 {
-		return ""
+	if len(ids) == 0 {
+		return "", nil
 	}
 	res, err = e.docker.Run(ctx, Call{Args: append([]string{"network", "inspect", "--format", "{{json .}}"}, ids...), Deadline: probeDeadline})
 	if err != nil {
-		return ""
+		return "", unasked(res, err)
 	}
 	// Each other project's networks by compose name, with their subnets.
 	held := map[string]map[string][]string{}
@@ -97,7 +110,7 @@ func (e *Engine) heldBy(ctx context.Context, c networks) string {
 		}
 	}
 	if len(other) == 0 {
-		return ""
+		return "", nil
 	}
 	slices.Sort(other)
 	where := "the Compose project " + other[0]
@@ -106,5 +119,16 @@ func (e *Engine) heldBy(ctx context.Context, c networks) string {
 	if dir, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), "\n"); err == nil && dir != "" {
 		where = "in " + dir
 	}
-	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR"
+	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR", nil
+}
+
+// unasked is a docker call of heldBy's that failed: Docker could not be
+// asked, in its own words where it gave some. The calls carry nothing
+// secret, so their output is said.
+func unasked(res Result, err error) error {
+	why := strings.Join(strings.Fields(string(res.Stderr)), " ")
+	if why == "" {
+		why = err.Error()
+	}
+	return fmt.Errorf("Docker could not be asked whether this computer holds another CYFR (%s)", why)
 }
