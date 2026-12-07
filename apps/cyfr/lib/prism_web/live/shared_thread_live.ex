@@ -18,13 +18,13 @@ defmodule PrismWeb.SharedThreadLive do
   this CYFR naming the thread (`invitation.create`), offering an optional
   name and saying when the link opens only on this computer
   (`local_only`), or a private one for someone using the CYFR app: the
-  pane shows this CYFR's link to send them first (`Sanctum.Link.link/1`),
-  or on a CYFR with no private address, which can have no link, that it
-  has none, and takes back the request their app shows, whose code and
-  check the pane shows as it is typed
-  (`PrismWeb.CoreComponents.request_check/1`) for the person inviting to compare with the app's screen, and the
+  pane shows this CYFR's link to send them first (`Sanctum.Link.link/1`)
+  and takes back the request their app shows, whose code and check the
+  pane shows as it is typed (`PrismWeb.CoreComponents.request_check/1`)
+  for the person inviting to compare with the app's screen, and the
   invitation link admits that app alone; a request refused stays in its
-  field beside the refusal. It archives it or leaves it. A pair is a
+  field beside the refusal. On a CYFR with no private address, which can
+  have no link, the form says it has none and offers no app's request. It archives it or leaves it. A pair is a
   thread of two that gains and loses no one, so its only control is
   leave.
 
@@ -544,6 +544,7 @@ defmodule PrismWeb.SharedThreadLive do
             class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
           />
           <input
+            :if={@linkable?}
             type="text"
             name="request"
             value={@invite_typed["request"]}

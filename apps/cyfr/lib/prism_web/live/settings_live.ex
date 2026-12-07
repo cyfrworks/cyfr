@@ -38,16 +38,15 @@ defmodule PrismWeb.SettingsLive do
       naming no thread (`invitation.create` with no `thread_id`),
       offering an optional name and, for someone who uses the CYFR app,
       this CYFR's link to send them first, with a copy control
-      (`Sanctum.Link.link/1`), or on a CYFR with no private address, a
-      hosting machine's, which can have no link, that it has none, and
-      the request their app shows, whose
+      (`Sanctum.Link.link/1`), and the request their app shows, whose
       code and check the form shows as it is typed
       (`PrismWeb.CoreComponents.request_check/1`, as a shared thread's
       invite form does) for the administrator to compare with the app's
       screen: the link is shown once with a copy control, naming whom it
       is for and the installation it admits, and with a sentence when it
       opens only on this computer (`local_only`), until that invitation is
-      revoked.
+      revoked. A CYFR with no private address, a hosting machine's, can
+      have no link: its form says so and offers no app's request.
     * **Server allowlist** — for the platform administrator: each entry,
       with **Remove** on all but an administrator's own allow, which the
       door never removes; an allow or a deny by name, a deny asked to be
@@ -1514,7 +1513,7 @@ defmodule PrismWeb.SettingsLive do
                   placeholder="filled in on their new account page"
                 />
               </label>
-              <label class="flex-1 text-xs text-gray-500">
+              <label :if={@linkable?} class="flex-1 text-xs text-gray-500">
                 Their CYFR app's request (optional)
                 <.input
                   name="request"

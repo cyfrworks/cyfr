@@ -138,6 +138,31 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     refute has_element?(view_a, ~s([data-test="setup-reach-how"]), "This CYFR has no link.")
   end
 
+  test "Settings' invitation form at B, which can have no link, asks for no CYFR app's request; A's does",
+       %{a: a, b: b} do
+    view_b = settings_page!(:b, b)
+    assert has_element?(view_b, ~s(#invitation-form input[name="name"]))
+    refute has_element?(view_b, ~s(#invitation-form input[name="request"]))
+    refute render(view_b) =~ "Their CYFR app&#39;s request"
+
+    view_a = settings_page!(:a, a)
+    assert has_element?(view_a, ~s(#invitation-form input[name="request"]))
+  end
+
+  test "a thread's invitation form at B, which can have no link, asks for no CYFR app's request; A's does",
+       %{a: a, b: b} do
+    {:ok, at_b} = Sanctum.SharedThreads.create(b, Arca.Test.Actor.owner_id(), "Plans")
+    pane_b = thread_pane!(:b, b, at_b.id)
+    render_click(pane_b, "toggle_invite", %{})
+    assert has_element?(pane_b, ~s(#shared-invite-form input[name="name"]))
+    refute has_element?(pane_b, ~s(#shared-invite-form input[name="request"]))
+
+    {:ok, at_a} = Sanctum.SharedThreads.create(a, Arca.Test.Actor.owner_id(), "Plans")
+    pane_a = thread_pane!(:a, a, at_a.id)
+    render_click(pane_a, "toggle_invite", %{})
+    assert has_element?(pane_a, ~s(#shared-invite-form input[name="request"]))
+  end
+
   # Both stores at one revision, the higher, by writes to the lower that
   # change no setting: B is seeded beside a suite's file that has
   # already been written.
