@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -406,7 +407,7 @@ func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) stri
 		}
 		expiry := ""
 		if expiresAt, ok := confirmationExpiry(payload); ok {
-			expiry = " before " + expiresAt.Local().Format(localTimeLayout)
+			expiry = " before " + localTime(expiresAt)
 		}
 		return fmt.Sprintf("Confirmation required: %s needs a fresh confirmation; nothing was changed.\n  Confirm %s in Prism or on the box%s, where this key or client is named as the one asking.", operation, record, expiry)
 	}
@@ -566,7 +567,7 @@ func (w *confirmationWait) leave(pending *mcp.ConsentError, expiresAt time.Time,
 	ref := confirmation.Ref(id)
 	until := ""
 	if expires {
-		until = " until " + expiresAt.Local().Format(localTimeLayout)
+		until = " until " + localTime(expiresAt)
 	}
 
 	withdrawn := make(chan error, 1)
@@ -600,9 +601,26 @@ func (w *confirmationWait) leave(pending *mcp.ConsentError, expiresAt time.Time,
 	return interruption{err: errors.New(line)}
 }
 
-// localTimeLayout is an instant as the person at the terminal reads it,
-// in its own zone, with the zone named.
-const localTimeLayout = "2006-01-02 15:04:05 MST"
+// localTime is an instant as the person at the terminal reads it, in its
+// own zone, named by its UTC offset (GMT+8, GMT-6, GMT+5:30, GMT), never by
+// an abbreviation, which is ambiguous: CST is both Taipei's and US
+// Central's.
+func localTime(t time.Time) string {
+	t = t.Local()
+	_, offset := t.Zone()
+	zone := "GMT"
+	if offset != 0 {
+		sign := "+"
+		if offset < 0 {
+			sign, offset = "-", -offset
+		}
+		zone += sign + strconv.Itoa(offset/3600)
+		if minutes := offset % 3600 / 60; minutes != 0 {
+			zone += fmt.Sprintf(":%02d", minutes)
+		}
+	}
+	return t.Format("2006-01-02 15:04:05 ") + zone
+}
 
 // confirmationExpiry is when the pending confirmation expires, if its
 // payload says.

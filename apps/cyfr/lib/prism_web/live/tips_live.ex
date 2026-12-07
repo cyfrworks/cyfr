@@ -19,6 +19,7 @@ defmodule PrismWeb.TipsLive do
   # Each tip's "Show me", by the tip's id: a path under the athanor,
   # linked through `PrismWeb.Nav.href/2`.
   @show_me [
+    {"aqua", "/aqua?setup=1"},
     {"canvases", "/aqua?canvases=1"},
     {"cards", "/"},
     {"modes", "/settings"},
@@ -48,6 +49,18 @@ defmodule PrismWeb.TipsLive do
         Short answers to what CYFR does not show at first. Each "Show me" opens the place a tip
         talks about.
       </p>
+
+      <.tip id="aqua" title="Aqua's first answer" athanor_route={@athanor_route}>
+        <p>
+          Aqua answers once it runs on a crew member. On Aqua's page, <strong>Set up Aqua</strong>
+          takes you there: connect a program or a key, make a crew member on it, and choose the
+          one Aqua runs on.
+        </p>
+        <p>
+          With no key and no plan of your own, tick OpenCode: its own free models need no key and
+          no sign-in, and what Aqua sends on one goes to OpenCode under its terms.
+        </p>
+      </.tip>
 
       <.tip id="canvases" title="Choose your canvases" athanor_route={@athanor_route}>
         <p>
@@ -107,6 +120,12 @@ defmodule PrismWeb.TipsLive do
           <strong>Invitation link</strong>
           for someone who is not here yet.
         </p>
+        <p>
+          While CYFR has no browser address, an invitation link for a browser opens only on this
+          computer: <code>cyfr access browser</code>
+          gives it one. Someone who uses the CYFR app comes in by this CYFR's link, with the
+          request their app shows.
+        </p>
       </.tip>
 
       <.tip id="keys" title="API keys and scripts" athanor_route={@athanor_route}>
@@ -115,6 +134,11 @@ defmodule PrismWeb.TipsLive do
           command line acts as you with an API key. On API Keys, <strong>Create Key</strong>, name
           it and tick what it may do; copy the key when it is shown, since it is shown only once.
           Revoke it there when the script no longer needs it.
+        </p>
+        <p>
+          Each new key needs your fresh confirmation: CYFR shows the request, and the key is made
+          once you confirm it. <code>cyfr key create</code>
+          asks the same way: confirm its request in CYFR, then press Enter at the terminal.
         </p>
         <p>
           Give the key to the script: <code>cyfr</code>
