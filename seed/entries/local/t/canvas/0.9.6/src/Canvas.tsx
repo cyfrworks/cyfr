@@ -36,6 +36,7 @@ import {
   strip,
   takeStep,
   today,
+  told,
   week,
   type CardView,
   type Cause,
@@ -195,11 +196,19 @@ function Heading({ state, now }: { state: State; now: Date }) {
 function Thread({ state }: { state: State }) {
   const view = board(state);
   const refusal = state.refusals[CARDS];
+  const known = told(state, CARDS);
   return (
     <>
-      <Section widget="cards" fixed state={state} count={`${view.openCount} open`} refusal={refusal} streams={[CARDS]}>
+      <Section
+        widget="cards"
+        fixed
+        state={state}
+        count={known ? `${view.openCount} open` : undefined}
+        refusal={refusal}
+        streams={[CARDS]}
+      >
         {view.open.length === 0 && view.closed.length === 0 ? (
-          <p className="empty">No cards yet. Aqua writes them here as you talk.</p>
+          known && <p className="empty">No cards yet. Aqua writes them here as you talk.</p>
         ) : (
           <div className="items">
             {view.open.map((card) => (
@@ -234,12 +243,12 @@ function Thread({ state }: { state: State }) {
           widget="threads"
           fixed
           state={state}
-          count={String(view.threads.length + view.threadsMore)}
+          count={known ? String(view.threads.length + view.threadsMore) : undefined}
           refusal={refusal}
           streams={[CARDS]}
         >
           {view.threads.length === 0 ? (
-            <p className="empty">No workspace threads. Ask Aqua to start one for a piece of work.</p>
+            known && <p className="empty">No workspace threads. Ask Aqua to start one for a piece of work.</p>
           ) : (
             view.threads.map((thread) => <ThreadRow key={thread.id} thread={thread} />)
           )}
@@ -545,7 +554,9 @@ function Runs({ state }: { state: State }) {
       streams={["runs.changes"]}
     >
       {rows.length === 0 ? (
-        <p className="empty">No runs yet. A run of any reagent shows here as it happens.</p>
+        told(state, "runs.changes") && (
+          <p className="empty">No runs yet. A run of any reagent shows here as it happens.</p>
+        )
       ) : (
         <>
           <div className="strip" aria-label="Your last runs, newest first">
@@ -573,9 +584,9 @@ function Tinctures({ state }: { state: State }) {
     <Section
       widget="tinctures"
       state={state}
-      count={state.tinctures.length > 0 ? String(state.tinctures.length) : undefined}
+      count={state.tinctures?.length ? String(state.tinctures.length) : undefined}
     >
-      {state.tinctures.length === 0 ? (
+      {state.tinctures === null ? null : state.tinctures.length === 0 ? (
         <p className="empty">No tinctures are installed yet. Ask Aqua to make you one.</p>
       ) : (
         <div className="launcher">
@@ -615,18 +626,21 @@ function TinctureTile({ tincture }: { tincture: InstalledTincture }) {
 function Schedules({ state, now }: { state: State; now: Date }) {
   const rows = scheduleRows(state, now);
   const days = week(state, now);
+  const known = told(state, "schedules.changes");
   return (
     <Section
       widget="schedules"
       state={state}
-      count={rows.length > 0 ? String(rows.length) : "none yet"}
+      count={rows.length > 0 ? String(rows.length) : known ? "none yet" : undefined}
       refusal={state.refusals["schedules.changes"]}
       streams={["schedules.changes", "schedule_runs.changes"]}
     >
       {rows.length === 0 ? (
-        <p className="empty">
-          Nothing is scheduled. Ask Aqua to run something for you, say every morning at seven.
-        </p>
+        known && (
+          <p className="empty">
+            Nothing is scheduled. Ask Aqua to run something for you, say every morning at seven.
+          </p>
+        )
       ) : (
         rows.map((row) => <Schedule key={row.id} row={row} />)
       )}

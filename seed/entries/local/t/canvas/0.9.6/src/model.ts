@@ -129,7 +129,9 @@ export type Posture = "desk" | "hand";
 export type Item = Record<string, unknown>;
 
 export interface State {
-  tinctures: InstalledTincture[];
+  // The shell's list once it has told it; null until then, so an empty
+  // list is one the shell told, never one not yet heard.
+  tinctures: InstalledTincture[] | null;
   // One entry per run, the latest change first.
   runs: Item[];
   // By schedule id.
@@ -146,6 +148,9 @@ export interface State {
   pictures: Record<string, string[] | null>;
   // Per stream, its delivery state when it is not live.
   delivery: Record<string, Delivery>;
+  // The streams whose picture has been whole once (a `snapshot` heard), so
+  // an empty list of one is one the stream told, never one not yet heard.
+  told: string[];
   // What the windows over the canvas cover of it, as the shell tells it.
   covered: Rect[];
   // The posture the shell tells it, or null before it has.
@@ -207,7 +212,7 @@ export const RETRY_MS = [2_000, 5_000, 15_000, 60_000];
 const UNANSWERED = "unavailable";
 
 export const EMPTY: State = {
-  tinctures: [],
+  tinctures: null,
   runs: [],
   schedules: new Map(),
   scheduleRuns: [],
@@ -215,6 +220,7 @@ export const EMPTY: State = {
   revisions: {},
   pictures: {},
   delivery: {},
+  told: [],
   covered: [],
   posture: null,
   prefs: {},
@@ -378,16 +384,17 @@ export const STEPS: Step[] = [
     field: "hide_aqua_setup",
     title: "Set up Aqua",
     text: "Aqua makes tinctures and reagents for you and runs them.",
-    done: (state) => state.system?.model_connected === true,
+    // Done, so neither offered nor hidden, until the status is told.
+    done: (state) => !told(state, "system.changes") || state.system?.model_connected === true,
   },
   {
     page: "canvases",
     field: "hide_canvases",
     title: "Choose a canvas",
     text: "Pick the canvas your threads are drawn on, on Aqua's page, or ask Aqua to change it.",
-    // The daily thread's step: a workspace thread's canvas is the one its
-    // Aqua set or the default.
-    done: (state) => state.thread?.kind === "workspace",
+    // The daily thread's step, offered once the open names the daily thread:
+    // a workspace thread's canvas is the one its Aqua set or the default.
+    done: (state) => state.thread?.kind !== "daily",
   },
 ];
 
@@ -521,7 +528,8 @@ export function snapshotted(state: State, stream: string): State {
   const named = state.pictures[stream];
   const delivery = { ...state.delivery };
   delete delivery[stream];
-  const next = { ...state, delivery, pictures: { ...state.pictures, [stream]: null } };
+  const told = state.told.includes(stream) ? state.told : [...state.told, stream];
+  const next = { ...state, delivery, told, pictures: { ...state.pictures, [stream]: null } };
   if (!named) return next;
   const keep = new Set(named);
   const kept = (item: Item) => keep.has(text(item[KEYS[stream]]));
@@ -539,12 +547,24 @@ export function snapshotted(state: State, stream: string): State {
   }
 }
 
+// Whether `stream`'s picture has been whole once: until it has, the canvas
+// says nothing of its list being empty.
+export function told(state: State, stream: string): boolean {
+  return state.told.includes(stream);
+}
+
 // `stream` turned stale, unavailable or denied. Denied ends it: what it
-// held goes, and the section says it is no longer granted.
+// held goes, the list is no longer told, and the section says it is no
+// longer granted.
 export function delivered(state: State, stream: string, kind: Delivery["state"], at: string | null): State {
   const next = { ...state, delivery: { ...state.delivery, [stream]: { state: kind, at } } };
   if (kind !== "denied") return next;
-  const cleared = { ...next, revisions: { ...next.revisions, [stream]: {} }, pictures: { ...next.pictures, [stream]: null } };
+  const cleared = {
+    ...next,
+    revisions: { ...next.revisions, [stream]: {} },
+    pictures: { ...next.pictures, [stream]: null },
+    told: next.told.filter((name) => name !== stream),
+  };
   if (stream === "runs.changes") return { ...cleared, runs: [] };
   if (stream === "schedules.changes") return { ...cleared, schedules: new Map() };
   if (stream === "schedule_runs.changes") return { ...cleared, scheduleRuns: [] };
@@ -1079,7 +1099,7 @@ export function today(state: State, now: Date): { date: string; sentence: string
   const date = said(calendarDay(now, state.zone), { weekday: "long", day: "numeric", month: "long" });
   const settled = state.runs.filter((run) => run.kind !== "started");
   const failed = settled.filter((run) => run.kind === "failed").length;
-  if (settled.length === 0) return { date, sentence: "No runs yet." };
+  if (settled.length === 0) return { date, sentence: told(state, "runs.changes") ? "No runs yet." : "" };
   const last = settled.length === 1 ? "your last run" : `your last ${settled.length} runs`;
   if (failed === 0) {
     return { date, sentence: settled.length === 1 ? "Your last run finished." : `None of ${last} failed.` };
