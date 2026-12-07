@@ -79,7 +79,7 @@ defmodule PrismWeb.TipsLiveTest do
              "A run fails only when CYFR itself could not run it"
            )
 
-    assert has_element?(view, "#tip-failures", "A reagent's own refusal or failure")
+    assert has_element?(view, "#tip-failures", "A reagent's own refusal or error answer")
     assert has_element?(view, "#tip-failures strong", "Output")
   end
 

@@ -133,7 +133,7 @@ defmodule PrismWeb.TipsLive do
           read its <strong>Error</strong>, what went wrong in the run's own words.
         </p>
         <p>
-          A run fails only when CYFR itself could not run it. A reagent's own refusal or failure,
+          A run fails only when CYFR itself could not run it. A reagent's own refusal or error answer,
           such as a fetch that finds no page, completes its run: open the run and its
           <strong>Output</strong>
           says what the reagent answered.

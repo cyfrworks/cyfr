@@ -61,7 +61,10 @@ defmodule Sanctum.UnauthorizedVocabularyTest do
   test "an API key's missing permission names the form's label beside the scope word" do
     for {name, label} <- Sanctum.ApiKey.permissions() do
       message =
-        Unauthorized.message({:missing_permission, String.to_existing_atom(name)}, :api_key)
+        Unauthorized.message(
+          {:missing_permission, Sanctum.Atoms.safe_to_permission_atom(name)},
+          :api_key
+        )
 
       assert message =~
                "missing required permission '#{name}' " <>

@@ -214,6 +214,7 @@ defmodule Sanctum.VaultTest do
       assert message =~ "an API key cannot give"
       assert message =~ "in CYFR signed in (a vault entry's value on the Vault page)"
       refute message =~ "this surface"
+      refute message =~ "paired device"
     end
 
     test "a guest-planed context is refused before anything else", %{ctx: ctx} do
