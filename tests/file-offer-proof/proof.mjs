@@ -76,7 +76,7 @@ if (!viewport) {
 
 const { sender: SENDER, recipient: RECIPIENT, outsider: OUTSIDER } = setup.people;
 const FOLDER = "data/reports";
-const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll"];
+const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape"];
 
 // Each file is one line of ASCII of an exact length, so every count is
 // exact and the editor carries it unchanged.
@@ -410,6 +410,58 @@ async function checkThreadScroll(sender, recipient) {
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
   ), "the newest post is visible after reopening, Send from earlier history, reload, and narrowing the window",
   { reopened, posted, reloaded, narrowed });
+}
+
+// chat_escape: Escape pressed with the focus inside Chat closes it and gives
+// the focus back to Chat's button, as its × does: from the write box and from
+// a button of the sheet. With the focus outside Chat, on its own button,
+// Escape leaves it open. With Aqua's panel open beside it, Escape inside Chat
+// closes Chat alone, and Escape inside the panel then closes the panel.
+async function checkChatEscape({ page }) {
+  const present = (selector) => page.locator(selector).count().then((n) => n > 0);
+  const becomes = (selector, want, what, timeoutMs = 5_000) =>
+    waitFor(async () => ((await present(selector)) === want ? true : null), { what, timeoutMs }).then(() => true, () => false);
+  const openChat = async () => {
+    if (!(await present("#chat-sheet"))) await page.locator("#chat-button").click();
+    await becomes("#chat-sheet", true, "Chat open");
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.id || null);
+  const escapeFrom = async (selector) => {
+    await openChat();
+    await page.locator(selector).first().focus();
+    const at = await focused();
+    await page.keyboard.press("Escape");
+    const closed = await becomes("#chat-sheet", false, `Chat closed by Escape from ${selector}`);
+    return { from: selector, focused_at_press: at, closed, focus_after: await focused() };
+  };
+
+  const inside = [await escapeFrom("#shared-input"), await escapeFrom("#chat-close")];
+
+  await openChat();
+  await page.locator("#chat-button").focus();
+  await page.keyboard.press("Escape");
+  const outside = { from: "#chat-button", open_after: !(await becomes("#chat-sheet", false, "Chat closed by Escape from outside it", 2_000)) };
+
+  // Aqua's panel opened by its keys, Ctrl+J: in the hand Chat's sheet
+  // covers the shelf and its button.
+  await openChat();
+  await page.keyboard.press("Control+j");
+  const aquaOpened = await becomes("#aqua-panel-sheet", true, "Aqua's panel open beside Chat");
+  // The panel takes the focus as it opens; the press below starts in Chat.
+  await waitFor(() => page.evaluate(() => document.getElementById("aqua-panel-sheet")?.contains(document.activeElement) || null),
+    { what: "the focus in Aqua's panel as it opens", timeoutMs: 5_000 }).catch(() => null);
+  const fromChat = await escapeFrom("#shared-input");
+  const aquaStayed = await present("#aqua-panel-sheet");
+  await page.locator("#aqua-panel-close").focus();
+  await page.keyboard.press("Escape");
+  const aquaClosed = await becomes("#aqua-panel-sheet", false, "Aqua's panel closed by Escape from inside it");
+  const both = { aqua_opened: aquaOpened, chat: fromChat, aqua_stayed: aquaStayed, aqua_closed: aquaClosed };
+
+  row("chat_escape",
+    inside.every((i) => i.closed && i.focus_after === "chat-button") && outside.open_after &&
+      aquaOpened && fromChat.closed && aquaStayed && aquaClosed,
+    "Escape with the focus inside Chat closes it, the focus back on Chat's button; outside Chat it leaves Chat open; with Aqua's panel open too, Escape inside Chat closes Chat alone and Escape inside the panel closes the panel",
+    { inside, outside, both });
 }
 
 async function main() {
@@ -776,6 +828,7 @@ async function main() {
       timeline.map((t) => `${t.step}: ${["sender", "recipient", "outsider"].map((w) => `${w} ${t.moved[w] >= 0 ? "+" : ""}${t.moved[w]} (expected ${t.expected[w] ?? 0})`).join(", ")}${t.held ? "" : " FAILED"}`));
 
     await checkThreadScroll(sender, recipient);
+    await checkChatEscape(sender);
   } catch (error) {
     console.error(error);
     for (const view of [sender, recipient, outsider]) {
