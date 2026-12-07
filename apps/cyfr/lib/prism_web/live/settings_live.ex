@@ -45,7 +45,8 @@ defmodule PrismWeb.SettingsLive do
       screen: the link is shown once with a copy control, naming whom it
       is for and the installation it admits, and with a sentence when it
       opens only on this computer (`local_only`), until that invitation is
-      revoked.
+      revoked. A CYFR with no private address, a hosting machine's, can
+      have no link: its form says so and offers no app's request.
     * **Server allowlist** — for the platform administrator: each entry,
       with **Remove** on all but an administrator's own allow, which the
       door never removes; an allow or a deny by name, a deny asked to be
@@ -190,6 +191,9 @@ defmodule PrismWeb.SettingsLive do
       # request's code and check show beside it (`request_check/1`).
       |> assign(:invitation_typed, %{"name" => "", "request" => ""})
       |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
+      # The link reaches a CYFR at its private address, so one with none, a
+      # hosting machine's, has no link and never will.
+      |> assign(:linkable?, Sanctum.private_address(socket.assigns.context.instance) != nil)
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
       |> assign(:host_decision, nil)
@@ -1509,7 +1513,7 @@ defmodule PrismWeb.SettingsLive do
                   placeholder="filled in on their new account page"
                 />
               </label>
-              <label class="flex-1 text-xs text-gray-500">
+              <label :if={@linkable?} class="flex-1 text-xs text-gray-500">
                 Their CYFR app's request (optional)
                 <.input
                   name="request"
@@ -1527,8 +1531,15 @@ defmodule PrismWeb.SettingsLive do
               request={@invitation_typed["request"]}
               class="mt-2 text-xs text-gray-300"
             />
+            <p
+              :if={@context.platform_admin and not @linkable?}
+              class="mt-2 text-xs text-gray-500"
+              data-test="invitation-no-link"
+            >
+              This CYFR has no link: people come in from a browser, at its address.
+            </p>
             <div
-              :if={@context.platform_admin}
+              :if={@context.platform_admin and @linkable?}
               class="mt-2 space-y-1 text-xs text-gray-500"
               data-test="invitation-private"
             >
@@ -1977,6 +1988,9 @@ defmodule PrismWeb.SettingsLive do
             <span class="font-medium">How this CYFR is reached.</span>
             <p class="text-xs text-gray-400 mt-1" data-test="setup-reach-how">
               <%= cond do %>
+                <% is_nil(@private_address) -> %>
+                  People come in from a browser at its browser address, where an invitation
+                  link opens. This CYFR has no link.
                 <% @browser_address && @server_link -> %>
                   People come in from a browser at its browser address, where an invitation
                   link opens, and with the CYFR app by this CYFR's link.

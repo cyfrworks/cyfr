@@ -1047,6 +1047,8 @@ defmodule Sanctum.SharedThreads do
       author: row.author,
       content: row.content,
       attachments: Map.get(row.payload || %{}, "attachments", []),
+      # A copy of the poster's assistant's line (`Aqua.Aloud`), drawn so.
+      shared_agent: Map.get(row.payload || %{}, "shared_agent") == true,
       inserted_at: row.inserted_at
     }
   end

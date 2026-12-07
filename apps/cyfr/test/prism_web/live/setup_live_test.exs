@@ -8,10 +8,11 @@ defmodule PrismWeb.SetupLiveTest do
   people are here or not: "Sign in with your account" and "Create your
   account" each send the browser to the account pages with a sign-in
   request holding the token's digest, and a browser signed in here is
-  offered "Become this CYFR's administrator", which signs in the same
-  way. A token that is not this CYFR's current one, or one spent, goes to
-  `/`. The page says none of the words the vocabulary rule keeps from a
-  person.
+  offered "Become an administrator", which signs in the same way. On a
+  CYFR that has people it says the CYFR is set up and the link makes one
+  more administrator. A token that is not this CYFR's current one, or one
+  spent, goes to `/`. The page says none of the words the vocabulary rule
+  keeps from a person.
   """
   use PrismWeb.ConnCase, async: false
 
@@ -37,7 +38,7 @@ defmodule PrismWeb.SetupLiveTest do
     assert html =~ "This link makes your account this CYFR&#39;s administrator."
     assert html =~ "Sign in with your account"
     assert html =~ "Create your account"
-    refute html =~ "Become this CYFR"
+    refute html =~ "Become an administrator"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
              "Your account lives at dir.example. These buttons take you there and bring you back here."
@@ -113,12 +114,25 @@ defmodule PrismWeb.SetupLiveTest do
     assert_redirect(view, ~p"/")
   end
 
-  test "an unspent token opens the page on a CYFR that has people", %{conn: conn} do
+  test "an unspent token opens the page on a CYFR that has people, which says it is set up and the link makes one more administrator",
+       %{conn: conn} do
     {_person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
     {:ok, view, _html} = live(conn, ~p"/setup")
     html = render_hook(view, "account_token", %{"token" => @token})
     assert html =~ "Sign in with your account"
     assert html =~ "Create your account"
+
+    assert has_element?(view, "h1", "Become an administrator")
+    refute has_element?(view, "h1", "Set up CYFR")
+
+    assert has_element?(
+             view,
+             ~s([data-test="setup-set-up"]),
+             "This CYFR is already set up. This link makes your account one of its administrators."
+           )
+
+    refute html =~ "This link makes your account this CYFR&#39;s administrator."
+    refute_vocabulary(html)
   end
 
   test "a browser signed in here is offered the one step, which signs in under the token",
@@ -127,9 +141,13 @@ defmodule PrismWeb.SetupLiveTest do
     {:ok, view, _html} = live(conn, ~p"/setup")
     html = render_hook(view, "account_token", %{"token" => @token})
 
-    assert html =~ "Become this CYFR&#39;s administrator"
+    assert has_element?(view, ~s([data-test="setup-become"]), "Become an administrator")
     refute html =~ "Create your account"
     refute_vocabulary(html)
+
+    # One button, and the sentence over it says one.
+    assert view |> element(~s([data-test="account-host"])) |> render() =~
+             "Your account lives at dir.example. This button takes you there and brings you back here."
 
     view |> element(~s([data-test="setup-become"])) |> render_click()
     assert_push_event(view, "account:hop", %{url: sign})

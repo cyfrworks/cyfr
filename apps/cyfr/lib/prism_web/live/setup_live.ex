@@ -18,10 +18,12 @@ defmodule PrismWeb.SetupLive do
   it.
 
   The person signs in with their account, or creates it; a browser that
-  holds a session that stands is offered "Become this CYFR's
-  administrator", which signs in the same way. This CYFR mints a sign-in
-  request bound to this browser and holding the setup token's digest
-  (`Sanctum.SignIn.request/3`), and the page sends the browser to the
+  holds a session that stands, which only a CYFR with people has, is
+  offered "Become an administrator", which signs in the same way. On a
+  CYFR that already has people the page says the link makes one more
+  administrator of a CYFR that is set up, not a first setup. This CYFR
+  mints a sign-in request bound to this browser and holding the setup
+  token's digest (`Sanctum.SignIn.request/3`), and the page sends the browser to the
   account pages with it, the sign page or the new page. The answer comes
   back to the sign-in page (`PrismWeb.LoginLive`), which admits the
   account under the token, a new person (`Sanctum.Newcomer.admit/4`) or
@@ -58,6 +60,7 @@ defmodule PrismWeb.SetupLive do
       |> assign(:token, nil)
       |> assign(:directory_host, Sanctum.SignIn.directory_host())
       |> assign(:error, nil)
+      |> assign(:set_up?, false)
 
     {:ok, assign(socket, :signed_in, signed_in?(socket, params, session)), layout: false}
   end
@@ -82,9 +85,23 @@ defmodule PrismWeb.SetupLive do
   def handle_event("account_token", %{"token" => token}, %{assigns: %{step: :reading}} = socket)
       when is_binary(token) do
     case Sanctum.Newcomer.setup_open(socket.assigns.instance, token) do
-      :ok -> {:noreply, assign(socket, step: :open, token: token, error: nil)}
-      {:error, :setup_closed} -> {:noreply, redirect(socket, to: ~p"/")}
-      {:error, reason} -> {:noreply, assign(socket, :error, PrismWeb.Ops.error_message(reason))}
+      :ok ->
+        set_up? = set_up?(socket.assigns.instance)
+
+        {:noreply,
+         assign(socket,
+           step: :open,
+           token: token,
+           error: nil,
+           set_up?: set_up?,
+           page_title: if(set_up?, do: "Become an administrator", else: "Set up CYFR")
+         )}
+
+      {:error, :setup_closed} ->
+        {:noreply, redirect(socket, to: ~p"/")}
+
+      {:error, reason} ->
+        {:noreply, assign(socket, :error, PrismWeb.Ops.error_message(reason))}
     end
   end
 
@@ -120,6 +137,17 @@ defmodule PrismWeb.SetupLive do
 
   defp hop(socket, _page), do: socket
 
+  # Whether the CYFR already has people (`Sanctum.Link` asks the same).
+  # The answer only chooses the page's words and decides nothing, so a
+  # refusal from the store reads as a first setup, as the page did before
+  # it asked.
+  defp set_up?(instance) do
+    case Sanctum.Tenancy.Users.list_by_id(instance, limit: 1) do
+      {:ok, [_person | _]} -> true
+      _none_or_refused -> false
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -132,7 +160,9 @@ defmodule PrismWeb.SetupLive do
             alt="Aqua"
             class="h-14 w-14 rounded-full mx-auto ring-2 ring-indigo-400/30"
           />
-          <h1 class="text-2xl font-bold tracking-tight text-indigo-200">Set up CYFR</h1>
+          <h1 class="text-2xl font-bold tracking-tight text-indigo-200">
+            {if @set_up?, do: "Become an administrator", else: "Set up CYFR"}
+          </h1>
         </div>
 
         <div
@@ -146,11 +176,16 @@ defmodule PrismWeb.SetupLive do
             {@error}
           </p>
           <div :if={@step == :open} class="space-y-4">
-            <p class="text-sm text-gray-300 leading-relaxed">
+            <p :if={!@set_up?} class="text-sm text-gray-300 leading-relaxed">
               This link makes your account this CYFR's administrator.
             </p>
+            <p :if={@set_up?} data-test="setup-set-up" class="text-sm text-gray-300 leading-relaxed">
+              This CYFR is already set up. This link makes your account one of its administrators.
+            </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
-              Your account lives at {@directory_host}. These buttons take you there and bring you back here.
+              Your account lives at {@directory_host}. {if @signed_in,
+                do: "This button takes you there and brings you back here.",
+                else: "These buttons take you there and bring you back here."}
             </p>
             <button
               :if={@signed_in}
@@ -159,7 +194,7 @@ defmodule PrismWeb.SetupLive do
               data-test="setup-become"
               class="w-full px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition-colors cursor-pointer"
             >
-              Become this CYFR's administrator
+              Become an administrator
             </button>
             <button
               :if={!@signed_in}

@@ -46,6 +46,15 @@ defmodule PrismWeb.People do
 
   def label(nil, looking), do: Users.display_name(instance(looking), nil)
 
+  @doc """
+  The writer a line is drawn under: `label`, the person's, or for a copy
+  of their assistant's line (`shared_agent`, `Aqua.Aloud`) "shared from
+  Aqua by" them. Aqua's pane and the shared thread both draw it.
+  """
+  @spec credit(String.t(), boolean()) :: String.t()
+  def credit(label, true) when is_binary(label), do: "shared from Aqua by #{label}"
+  def credit(label, _shared_agent) when is_binary(label), do: label
+
   defp viewer?(id, %Sanctum.Context{user_id: user_id}) when is_binary(id), do: id == user_id
   defp viewer?(_id, _looking), do: false
 
