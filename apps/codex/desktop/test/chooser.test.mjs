@@ -45,14 +45,18 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
     const listeners = {}
     elements.set(id, {hidden: /\shidden[\s>]/.test(tag), textContent: "", value: "", onclick: null,
       addEventListener: (type, f) => { listeners[type] = f },
-      fire: (type, event = {}) => listeners[type]?.({preventDefault() {}, ...event}),
+      fire: (type) => listeners[type]?.({preventDefault() {}}),
+      selected: false,
+      select() { this.selected = true },
       // A paste as the browser makes it: the page's listener first, then,
-      // unless it prevented that, the text put in at the caret, which a
-      // click past the address filled in leaves at its end.
-      paste(text) {
+      // unless it prevented that or the field is disabled, the text put in
+      // place of what is selected, or else at the caret, which a click past
+      // the address filled in leaves at its end.
+      paste(text, {disabled = false} = {}) {
         let prevented = false
+        this.selected = false
         listeners.paste?.({clipboardData: {getData: (kind) => kind === "text/plain" ? text : ""}, preventDefault() { prevented = true }})
-        if (!prevented) this.value += text
+        if (!prevented && !disabled) this.value = this.selected ? text : this.value + text
       },
       children: [], replaceChildren(...c) { this.children = c }})
   }
@@ -318,6 +322,16 @@ test("an address or link pasted into Connect, which holds the CYFR shown, takes 
     await settled()
     assert.deepEqual(went.asked, [["/bootstrap/connect", {address: pasted}]], pasted)
   }
+})
+
+test("a paste into Connect while a Connect is in flight leaves the address it is connecting to", async () => {
+  const {$, went} = await chooser("", {cyfr: HOME}, {error: "It did not answer."})
+  $("connect").fire("submit")
+  assert.equal($("connecting").disabled, true, "held while the Connect asks")
+  $("address").paste("https://bob.example:8443", {disabled: $("connecting").disabled})
+  assert.equal($("address").value, HOME)
+  await settled()
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: HOME}]])
 })
 
 test("set up, as main's address names it, opens at setting up on this computer", async () => {
