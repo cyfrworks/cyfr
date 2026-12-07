@@ -6,10 +6,14 @@
 # inside a container built from this directory's Dockerfile, so the
 # verification host installs nothing and joins no group. A person's terminal
 # on the guest's own screen runs the install script as `curl ... | sh` pipes
-# it, with production trust, then `cyfr up`, the first run, which asks
-# nothing, says it installs Docker and does at sudo's own prompt, loads the
-# AppArmor profile at sudo's own prompt, writes CYFR's folder and is refused at its
-# start, before anything starts, for images no registry holds; then `cyfr
+# it, with production trust, under CYFR_FOLDER a name that is not a full
+# path: the installed release cannot say whether that folder holds a CYFR,
+# so the script ends on its line naming cyfr up and the machine is as clean
+# as before it. The proof therefore does not show the script going on into
+# cyfr up, which tests/install-verify-test.sh holds with stand-ins. Then
+# `cyfr up`, the first run, which asks nothing, says it installs Docker and
+# does at sudo's own prompt, loads the AppArmor profile at sudo's own
+# prompt, writes CYFR's folder and is refused at its start, before anything starts, for images no registry holds; then `cyfr
 # up` again starts CYFR on this computer, which answers on its port, and
 # ends on the ways in and on `cyfr access screen on`, which shows CYFR on the
 # screen at the next boot. Before the first run, two of its
@@ -484,7 +488,8 @@ docker_from_that_terminal() {
 }
 
 # box_install: on the guest under way, the account service in the guest,
-# the install script typed into tty1's terminal, cyfr up's first run,
+# the install script typed into tty1's terminal, ending on its line naming
+# cyfr up, this tree's cyfr up's first run,
 # refused at its start for images no registry holds, this tree's server in
 # the release's place and the account service named in .env, cyfr up
 # again, which starts CYFR, cyfr access screen on, then a reboot: the screen
@@ -498,8 +503,11 @@ box_install() {
   box_helpers
   guest_copy_in "$ROOT/scripts/install.sh" install.sh || fail "the install script was not copied into the guest"
 
-  step "the install script, typed into tty1's terminal"
-  pane_step script "cat install.sh | sh" 900 "$SUDO_PROMPT" @password
+  step "the install script, typed into tty1's terminal with CYFR_FOLDER not a full path, ending on its line naming cyfr up"
+  # With CYFR_FOLDER a name that is not a full path the installed release
+  # cannot answer whether that folder holds a CYFR, so the script runs no
+  # first run, and this tree's cyfr meets the machine without Docker below.
+  pane_step script "cat install.sh | CYFR_FOLDER=cyfr-proof sh" 900 "$SUDO_PROMPT" @password
   check "the install script exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "the bare install line takes release $INSTALL_VERSION and says which it took" transcript_has script "^Installing cyfr v${INSTALL_VERSION//./\\.}, the newest (release|pre-release, since no release that is not a pre-release is published yet) \\(linux/amd64\\)"
   check "sudo's own prompt asked once, for cosign and the link (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
@@ -511,6 +519,8 @@ box_install() {
   check "cyfr is in ~/.local/bin, the person's" grep -qE '^proof 7[0-9]{2}$' "$GUEST_DIR/cyfr.txt"
   check "the install script linked cyfr onto PATH" transcript_has script 'sudo ln -sf /home/proof/.local/bin/cyfr /usr/local/bin/cyfr'
   check "it says it linked cyfr" transcript_has script '^Linked /usr/local/bin/cyfr to /home/proof/\.local/bin/cyfr, so cyfr is on your PATH\.'
+  check "its last line names cyfr up" sh -c '[ "$(awk "/^script exit status [0-9]+/ { print last; exit } NF { last = \$0 }" "$1")" = "Next: at a terminal, run cyfr up to set CYFR up and start it." ]' sh "$GUEST_DIR/transcript-script.txt"
+  check "nothing was installed, no group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
   pane_step_end script
 
   guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not copied into the guest"
