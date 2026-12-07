@@ -152,7 +152,8 @@ defmodule Sanctum.Unauthorized do
 
   def message({:missing_permission, permission}, :api_key) do
     "Unauthorized: missing required permission '#{permission}' " <>
-      "(API key does not include this scope — recreate with --scope #{permission})"
+      "(#{form_label(permission)}API key does not include this scope — " <>
+      "recreate with --scope #{permission})"
   end
 
   def message({:missing_permission, permission}, _) do
@@ -206,4 +207,14 @@ defmodule Sanctum.Unauthorized do
     do:
       "A profile that lends a key here is damaged and cannot lend its key — " <>
         "revoke profile #{profile_id} and grant it again."
+
+  # The name the API Keys form gives a key's permission
+  # (`Sanctum.ApiKey.permissions/0`), beside the scope word the command
+  # line takes; a permission no key may hold has none.
+  defp form_label(permission) do
+    case List.keyfind(Sanctum.ApiKey.permissions(), to_string(permission), 0) do
+      {_name, label} -> "\"#{label}\" on the API Keys form; "
+      nil -> ""
+    end
+  end
 end

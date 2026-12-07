@@ -534,6 +534,20 @@ defmodule Sanctum.Consent.AuthzTest do
       end
     end
 
+    # The sentence a key's refusal reads names only what admits the change
+    # at the door and in a chain alike: a person signed in.
+    test "a key's refusal in a chain names no way the chain refuses" do
+      {:error, refusal} =
+        Authz.authorize_interactive_in_chain(ctx(auth_method: :api_key, plane: :guest))
+
+      message = Authz.message(refusal)
+      assert message =~ "make this change in CYFR signed in"
+      refute message =~ "device"
+
+      assert Authz.authorize_interactive_in_chain(ctx(auth_method: :device, plane: :guest)) ==
+               {:error, {:surface_not_permitted, :device}}
+    end
+
     test "the door still asks the plane; the chain does not" do
       guest = ctx(auth_method: :session, plane: :guest)
       assert {:error, _} = Authz.authorize_interactive(guest)

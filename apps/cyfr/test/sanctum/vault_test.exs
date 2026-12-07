@@ -194,6 +194,29 @@ defmodule Sanctum.VaultTest do
       assert {:error, {:surface_not_permitted, :api_key}} = Vault.delete(key_ctx, "vlt_x")
     end
 
+    test "an API key's rotate through the vault tool is refused with where the change is made",
+         %{ctx: ctx} do
+      key_ctx = %{ctx | auth_method: :api_key}
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                reason: {:consent_class_required, {:surface_not_permitted, :api_key}},
+                message: message
+              }} =
+               Sanctum.Gate.call_external("vault", key_ctx, %{
+                 "action" => "rotate",
+                 "id" => "vlt_x",
+                 "fields" => %{"OPENAI_API_KEY" => "sk-made-up"},
+                 "expected_payload_rev" => 0
+               })
+
+      assert message =~ "an API key cannot give"
+      assert message =~ "in CYFR signed in (a vault entry's value on the Vault page)"
+      refute message =~ "this surface"
+      refute message =~ "paired device"
+    end
+
     test "a guest-planed context is refused before anything else", %{ctx: ctx} do
       guest = Sanctum.Context.enter_guest(ctx)
 
