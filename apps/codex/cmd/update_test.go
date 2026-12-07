@@ -3284,6 +3284,70 @@ func TestUpdateGoesOnToTheHome(t *testing.T) {
 	}
 }
 
+// The cyfr an update installed writes the folder's screen files again
+// where this machine's screen unit names the folder: an earlier release's
+// launcher, which calls a command this program does not have, ends as this
+// program writes it, with the rest of the files, and one line says so. On
+// a machine with no screen unit, or one whose unit names another folder,
+// it writes none and says nothing.
+func TestUpdateRewritesTheScreensFiles(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		unit     func(dir string) ([]byte, error)
+		rewrites bool
+	}{
+		{"the unit names this folder", func(dir string) ([]byte, error) {
+			return []byte("[Service]\nUser=alice\nWorkingDirectory=" + dir + "\nExecStart=" + dir + "/.cyfr/screen/session.sh\n"), nil
+		}, true},
+		{"no screen unit", func(string) ([]byte, error) { return nil, fs.ErrNotExist }, false},
+		{"the unit names another folder", func(string) ([]byte, error) {
+			return []byte("[Service]\nUser=alice\nWorkingDirectory=/home/alice/other\n"), nil
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			savedLatest, savedUnit := latestRelease, readScreenUnit
+			t.Cleanup(func() { latestRelease, readScreenUnit = savedLatest, savedUnit })
+			latestRelease = func(context.Context) (string, error) { return testVersion, nil }
+			readScreenUnit = func() ([]byte, error) { return c.unit(s.project) }
+			if err := os.MkdirAll(screenDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			launcher := filepath.Join(screenDir, "launcher.sh")
+			earlier := "#!/bin/sh\nwhile :; do\n    /opt/cyfr/resources/cyfr screen app " + s.project + "\n    sleep 1\ndone\n"
+			if err := os.WriteFile(launcher, []byte(earlier), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if err := runUpdate(context.Background(), &out, &out, updateOptions{yes: true}); err != nil {
+				t.Fatalf("cyfr update --yes: %v\n%s", err, out.String())
+			}
+			said := strings.Count(out.String(), "Rewrote what shows CYFR on this machine's screen for release "+testVersion+"; the screen takes it at its next start, which 'sudo systemctl restart cyfr-screen' makes now.\n")
+			entries, _ := os.ReadDir(screenDir)
+			if !c.rewrites {
+				if got := read(t, launcher); got != earlier || len(entries) != 1 || said != 0 {
+					t.Errorf("wrote the screen's files (%d of them, the launcher %q) or said so %d times:\n%s", len(entries), got, said, out.String())
+				}
+				return
+			}
+			fresh := t.TempDir()
+			t.Chdir(fresh)
+			if _, err := writeScreenFiles(s.project, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			want, _ := os.ReadDir(screenDir)
+			if len(entries) != len(want) || said != 1 {
+				t.Errorf("the update left %d screen files of %d, saying so %d times:\n%s", len(entries), len(want), said, out.String())
+			}
+			for _, e := range want {
+				if got, wrote := read(t, filepath.Join(s.project, screenDir, e.Name())), read(t, filepath.Join(screenDir, e.Name())); got != wrote {
+					t.Errorf("the update left %s as\n%s\nwant\n%s", e.Name(), got, wrote)
+				}
+			}
+		})
+	}
+}
+
 // A home on release 1.0.0 is refused by a cyfr of 0.9.0 before anything
 // stops, whatever its compose file's tags say: named 1.0.0, the offer
 // refuses with nothing run; latest, or a set of cyfr tags that differ, the

@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -241,7 +242,7 @@ func screenOn(ctx context.Context, out io.Writer) error {
 	if err := rootStep(ctx, out, "These commands show CYFR on this machine's own screen from its next power-on, as root:", commands, "cyfr access screen on", errScreenInterrupted.Error()); err != nil {
 		return err
 	}
-	if err := writeScreenFiles(dir, account); err != nil {
+	if _, err := writeScreenFiles(dir, account); err != nil {
 		return fmt.Errorf("cyfr access screen on could not write %s (%v)", screenDir, err)
 	}
 	if machine.apply(commands) != nil {
@@ -429,32 +430,81 @@ func screenOff(ctx context.Context, out io.Writer) error {
 }
 
 // writeScreenFiles renders the embedded files into the project, naming
-// the directory and the account, which `cyfr access screen on` writes. They hold
-// nothing of how CYFR is reached: the shell reads that from the folder
-// each time it starts.
-func writeScreenFiles(dir, account string) error {
+// the directory and the account, which `cyfr access screen on` writes and
+// `cyfr update` writes again (updateScreenFiles). They hold nothing of how
+// CYFR is reached: the shell reads that from the folder each time it
+// starts. It answers whether any file's bytes changed.
+func writeScreenFiles(dir, account string) (bool, error) {
 	fill := strings.NewReplacer("@DIR@", dir, "@ACCOUNT@", account)
 	if err := os.MkdirAll(screenDir, 0o700); err != nil {
-		return err
+		return false, err
 	}
 	entries, err := screenFiles.ReadDir("screen")
 	if err != nil {
-		return err
+		return false, err
 	}
+	changed := false
 	for _, e := range entries {
 		raw, err := screenFiles.ReadFile("screen/" + e.Name())
 		if err != nil {
-			return err
+			return changed, err
 		}
 		mode := os.FileMode(0o644)
 		if strings.HasSuffix(e.Name(), ".sh") {
 			mode = 0o755
 		}
-		if err := writeFileAtomic(filepath.Join(screenDir, e.Name()), []byte(fill.Replace(string(raw))), mode); err != nil {
-			return err
+		path, data := filepath.Join(screenDir, e.Name()), []byte(fill.Replace(string(raw)))
+		if held, err := os.ReadFile(path); err != nil || !bytes.Equal(held, data) {
+			changed = true
+		}
+		if err := writeFileAtomic(path, data, mode); err != nil {
+			return changed, err
 		}
 	}
-	return nil
+	return changed, nil
+}
+
+// readScreenUnit is the unit `cyfr access screen on` installed, as root
+// holds it; tests stand in for it.
+var readScreenUnit = func() ([]byte, error) { return os.ReadFile(screenUnit) }
+
+// updateScreenFiles is cyfr update's step for this machine's own screen,
+// run by the cyfr the update installed, in CYFR's folder: where the
+// installed screen unit names this folder, it writes the folder's screen
+// files again (writeScreenFiles), naming the account the unit names. They
+// are derived from the program, so the program that changes brings them
+// along; they are the account's own, so it takes no sudo and asks
+// nothing. One line says it, where a file changed; a write that failed
+// says what rewrites them. The running screen keeps what it started with
+// until its next start.
+func updateScreenFiles(out io.Writer) {
+	unit, err := readScreenUnit()
+	if err != nil {
+		return
+	}
+	dir, account := unitSetting(unit, "WorkingDirectory"), unitSetting(unit, "User")
+	there, err := os.Stat(dir)
+	here, hereErr := os.Stat(".")
+	if dir == "" || account == "" || err != nil || hereErr != nil || !os.SameFile(there, here) {
+		return
+	}
+	switch changed, err := writeScreenFiles(dir, account); {
+	case err != nil:
+		fmt.Fprintf(out, "What shows CYFR on this machine's screen could not be rewritten for release %s (%v); run 'cyfr access screen on' to rewrite it.\n", version.Version, err)
+	case changed:
+		fmt.Fprintf(out, "Rewrote what shows CYFR on this machine's screen for release %s; the screen takes it at its next start, which 'sudo systemctl restart cyfr-screen' makes now.\n", version.Version)
+	}
+}
+
+// unitSetting is the value of the systemd unit's first line key=value, ""
+// without one.
+func unitSetting(unit []byte, key string) string {
+	for _, line := range strings.Split(string(unit), "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), key+"="); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 // screenIdle is how long the screen waits without local input before it

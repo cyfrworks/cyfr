@@ -543,7 +543,7 @@ func TestScreenRefusalsChangeNothing(t *testing.T) {
 			dir, _ := os.Getwd()
 			// The screen files an earlier screen on wrote, one of them since
 			// changed, so a rewrite shows.
-			if err := writeScreenFiles(dir, account); err != nil {
+			if _, err := writeScreenFiles(dir, account); err != nil {
 				t.Fatal(err)
 			}
 			launcher := filepath.Join(screenDir, "launcher.sh")
@@ -597,7 +597,7 @@ func TestScreenOnFailed(t *testing.T) {
 // session, which runs the launcher, both of which can run.
 func TestScreenFilesAreFilledIn(t *testing.T) {
 	screenProject(t)
-	if err := writeScreenFiles("/home/alice/cyfr", "alice"); err != nil {
+	if _, err := writeScreenFiles("/home/alice/cyfr", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	launcher := read(t, filepath.Join(screenDir, "launcher.sh"))
