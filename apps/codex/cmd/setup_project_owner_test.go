@@ -303,7 +303,7 @@ func TestTheBackstopForEachWayTheWorkIsToldToStop(t *testing.T) {
 					if took := at.Sub(told); took < workEndsWithin*9/10 {
 						t.Fatalf("killed %v after it was told, before the bound", took)
 					}
-				case <-time.After(workEndsWithin + 2*time.Second):
+				case <-time.After(workEndsWithin * 7 / 5):
 					if verb != workRun {
 						t.Fatal("the work outlived the bound")
 					}

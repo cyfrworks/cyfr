@@ -1609,7 +1609,7 @@ go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' \
   '          go test ./... -race' $'          exit 0\n          go test ./... -race' \
   'run: go test -race -count=1 -timeout 20m ./...' $'run: |\n          exit 0\n          go test -race -count=1 -timeout 20m ./...'
 go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' \
-  '          go test ./... -race -timeout 20m -coverprofile="$RUNNER_TEMP/cover.out"' $'          echo \'\n          go test ./... -race -timeout 20m -coverprofile="$RUNNER_TEMP/cover.out"\'' \
+  '          go test ./... -race -coverprofile="$RUNNER_TEMP/cover.out"' $'          echo \'\n          go test ./... -race -coverprofile="$RUNNER_TEMP/cover.out"\'' \
   'run: go test -race -count=1 -timeout 20m ./...' $'run: |\n          echo \'\n          go test -race -count=1 -timeout 20m ./...\''
 go_mutant codex-ci.yml 'no step of codex-ci.yml runs go-codex' $'      - name: go test\n' $'      - name: go test\n        continue-on-error: true\n'
 go_mutant test.yml 'no step of test.yml runs runner-launch-go' 'working-directory: apps/locus/keeper' 'working-directory: apps/locus'

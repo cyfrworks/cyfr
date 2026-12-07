@@ -1107,12 +1107,12 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 			}
 			select {
 			case <-read:
-			case <-time.After(5 * time.Second):
+			case <-time.After(workEndsWithin):
 				t.Fatal("the reading waited for its work")
 			}
 			for _, pid := range pids {
 				for !gone(pid) {
-					if time.Since(ended) > workEndsWithin+5*time.Second {
+					if time.Since(ended) > 2*workEndsWithin {
 						t.Fatalf("process %d of the work outlived the bound", pid)
 					}
 					time.Sleep(50 * time.Millisecond) // sleep-ok: polls an observable condition
@@ -1200,7 +1200,7 @@ func TestAWorkThatClosedItsStdoutAndLivesOnIsKilledAtTheBound(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ended before it finished") {
 		t.Fatalf("it answered %v", err)
 	}
-	if took < workEndsWithin*9/10 || took > workEndsWithin+5*time.Second {
+	if took < workEndsWithin*9/10 || took > 2*workEndsWithin {
 		t.Fatalf("its work ended after %v, not at the bound", took)
 	}
 }

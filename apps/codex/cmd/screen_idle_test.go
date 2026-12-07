@@ -297,8 +297,12 @@ said "Got sleep lock: 13"`,
 		t.Run(name, func(t *testing.T) {
 			screenCompositor(t, idletest.Options{})
 			programs := quietScreen()
-			// sleep-ok: the stand-in runs on, answering nothing, until stopped.
-			programs["swayidle"] = swayidleAnswersThen + again + "\nwhile :; do /bin/sleep 0.1; done"
+			// The first swayidle does as the case says; the watches' next
+			// one marks its start and says nothing until stopped.
+			// sleep-ok: the stand-ins run on, answering nothing, until stopped.
+			starts := filepath.Join(t.TempDir(), "starts")
+			programs["swayidle"] = "if [ -e '" + starts + "' ]; then echo again >> '" + starts + "'; exec /bin/sleep 600; fi\n" +
+				"echo first > '" + starts + "'\n" + swayidleAnswersThen + again + "\nwhile :; do /bin/sleep 0.1; done"
 			screenPrograms(t, programs)
 			w := startWatches(t, time.Hour)
 			w.becomes(t, "")
@@ -306,9 +310,18 @@ said "Got sleep lock: 13"`,
 			lockedWith(t, w.locks, suspendLocked)
 			// The question's deadline finds the screen locked for it and
 			// saying so already: it locks, and so hides, nothing more. The
-			// look ends before the watches, lost at that deadline, start
-			// again and a new swayidle takes its own lock.
-			time.Sleep(idle.AnswerWithin + watchesAgain/2) // sleep-ok: past the question's own deadline, before the watches start again
+			// watches, lost at that deadline, start again a while after it
+			// (watchesAgain): once the next swayidle has begun, all the
+			// deadline did is in, and that swayidle says nothing to follow.
+			for deadline := time.Now().Add(idle.AnswerWithin + watchesTick + watchesAgain + 5*time.Second); ; {
+				if raw, _ := os.ReadFile(starts); strings.Contains(string(raw), "again") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the watches never started again after the question's deadline")
+				}
+				time.Sleep(20 * time.Millisecond) // sleep-ok: polls an observable condition
+			}
 			select {
 			case why := <-w.changes:
 				t.Fatalf("it became %q on a lock got and no answer", why)

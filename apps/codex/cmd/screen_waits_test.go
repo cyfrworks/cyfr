@@ -122,7 +122,9 @@ func inOwnProcess(t *testing.T) bool {
 // name (localFolder.transport). The roots trust the test servers'
 // certificate for the rest of this process, which is the case's own
 // (inOwnProcess), and that connection reaches accounts here and through
-// no proxy.
+// no proxy, for the rest of the process too: the shell's client may still
+// be dialling a connection its ended request began when the case ends,
+// and that dial reads dialTCP.
 func screenAccounts(t *testing.T, accounts *accounttest.Service) {
 	t.Helper()
 	if os.Getenv(ownProcessVar) != t.Name() {
@@ -134,8 +136,7 @@ func screenAccounts(t *testing.T, accounts *accounttest.Service) {
 		t.Fatal(err)
 	}
 	name := hostPort(at)
-	savedDial, savedProxy := dialTCP, computersProxy
-	t.Cleanup(func() { dialTCP, computersProxy = savedDial, savedProxy })
+	savedDial := dialTCP
 	dialTCP = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if address == name {
 			address = accounts.Addr()

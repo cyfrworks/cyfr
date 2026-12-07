@@ -82,12 +82,12 @@ func TestApplyWithinEndsWhatRootStartedAtItsBound(t *testing.T) {
 		return c.Run()
 	}
 	start := time.Now()
-	err := applyWithin(time.Second, []string{"(trap '' TERM; /bin/sleep 2; printf finished > " + shellQuote([]string{marker}) + ") & wait"})
+	err := applyWithin(time.Second, []string{"(trap '' TERM; /bin/sleep 3; printf finished > " + shellQuote([]string{marker}) + ") & wait"})
 	if !errors.Is(err, errOverran) {
 		t.Fatalf("applyWithin answered %v, want errOverran", err)
 	}
 	took := time.Since(start)
-	time.Sleep(2 * time.Second) // sleep-ok: longer than the child's own work, which a bound that ended it never finishes
+	time.Sleep(4 * time.Second) // sleep-ok: longer than the child's own work, which a bound that ended it never finishes
 	if _, err := os.Stat(marker); err == nil {
 		t.Errorf("a child root started finished its work after the bound answered (in %v)", took)
 	}
