@@ -131,6 +131,10 @@ defmodule PrismWeb.ShellLive do
   screen. After a move by a direction or the panel the page's address
   names the thread then shown, in place of the one before it; Aqua's
   panel is told each thread shown (`{:shown, subject}`) and follows it.
+  A Dashboard page's close and the brand in the top bar push
+  `show_canvas` to this view: the thread shown is asked as a press in
+  Aqua's panel asks it, so the page closes onto its canvas at its
+  address, and a reload shows that thread.
   A page a turn of Aqua's opens for the person, the Schedules form it
   filled, reaches this view from Aqua's panel (`{:open_page, href}`) and
   opens over the canvas as any of Prism's pages does.
@@ -630,6 +634,21 @@ defmodule PrismWeb.ShellLive do
   # desktop's own hook reads the page's address after each move.
   def handle_event("page_shown", %{"desktop" => desktop?}, socket) when is_boolean(desktop?),
     do: {:noreply, assign(socket, :covered, not desktop?)}
+
+  # The canvas this screen shows, asked by a page's close or the brand:
+  # the thread shown asked as a press in Aqua's panel asks it
+  # (`shown_asked/2`), so a page over it moves to its address and closes.
+  # A screen that shows no canvas yet sends the page to the desktop's.
+  def handle_event("show_canvas", _params, socket) do
+    case Frames.visible_canvas(socket.assigns.frames) do
+      nil ->
+        desktop = PrismWeb.DesktopLive.path(socket.assigns.athanor_route)
+        {:noreply, push_event(socket, "navigate", %{to: desktop})}
+
+      subject ->
+        {:noreply, shown_asked(socket, subject)}
+    end
+  end
 
   def handle_event("focus_tincture", %{"index" => idx_str}, socket) do
     case Integer.parse(to_string(idx_str)) do

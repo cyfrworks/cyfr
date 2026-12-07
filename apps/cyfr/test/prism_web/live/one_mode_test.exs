@@ -21,6 +21,10 @@ defmodule PrismWeb.OneModeTest do
 
   defp route(athanor), do: Athanors.route_slug(athanor)
 
+  # A control whose press pushes `show_canvas` to the desktop's own element.
+  defp canvas_asked(control),
+    do: ~s(#{control}[phx-click*='"show_canvas"'][phx-click*='"#shell-page"'])
+
   # The desktop's LiveView, as the session's root layout renders it beside
   # the page's: a root view of its own, its signed session on its container,
   # the shell inside it.
@@ -48,7 +52,11 @@ defmodule PrismWeb.OneModeTest do
          %{conn: conn, athanor: athanor} do
       {view, _html} = mount_athanor(conn, "/vault")
       assert has_element?(view, "#settings-overlay")
-      assert has_element?(view, ~s(#settings-close[href="/a/#{route(athanor)}"]))
+      # The close and the brand ask the desktop for the canvas it shows
+      # (`PrismWeb.ShellLive`'s `show_canvas`), whose thread's address the
+      # page moves to.
+      assert has_element?(view, canvas_asked("#settings-close"))
+      assert has_element?(find_live_child(view, "topbar"), canvas_asked("#brand"))
       assert has_element?(view, "#drawer")
 
       html = conn |> get("/a/#{route(athanor)}/vault") |> html_response(200)

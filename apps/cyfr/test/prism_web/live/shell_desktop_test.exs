@@ -1651,6 +1651,42 @@ defmodule PrismWeb.ShellDesktopTest do
       assert Frames.visible_canvas(frames(view)) == workspace.id
     end
 
+    test "a page's close or the brand, over a workspace thread's canvas, moves the page to " <>
+           "that thread's address, the daily thread's to its own, and with no page moves nothing",
+         %{conn: conn, ctx: ctx, user: user} do
+      workspace = workspace!(ctx, user, "Moon report")
+      view = shell!(conn)
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      here = PrismWeb.DesktopLive.thread_path(route, workspace.id)
+      today = PrismWeb.DesktopLive.thread_path(route, "daily")
+
+      render_hook(view, "switch_canvas", %{"canvas" => workspace.id})
+      assert Frames.visible_canvas(frames(view)) == workspace.id
+
+      # No page over the canvas: the brand moves nothing.
+      render_hook(view, "show_canvas", %{})
+      refute_push_event(view, "navigate", %{to: _})
+
+      # Settings over the workspace thread's canvas: its close lands on that
+      # thread's address, so a reload shows it.
+      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "show_canvas", %{})
+      assert_push_event(view, "navigate", %{to: ^here, replace: true})
+      assert Frames.visible_canvas(frames(view)) == workspace.id
+
+      # Over the daily thread's canvas, the daily thread's.
+      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "show_canvas", %{})
+      assert_push_event(view, "navigate", %{to: ^today, replace: true})
+      assert Frames.visible_canvas(frames(view)) == "daily"
+    end
+
     test "the desktop keeps the zone the browser reports as the person's, and one that is no zone leaves it",
          %{conn: conn, user: user} do
       zone = fn ->

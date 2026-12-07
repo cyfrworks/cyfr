@@ -4,7 +4,9 @@
 defmodule PrismWeb.TopbarLive do
   @moduledoc """
   The chrome — a nested LiveView mounted via `live_render` in the app
-  layout, remounted with every page: the brand (a link to the desktop),
+  layout, remounted with every page: the brand (back to the canvas the
+  desktop shows, at its thread's address: `PrismWeb.ShellLive`'s
+  `show_canvas`),
   the link to the person's Aqua page, the drawer button (the Dashboard's
   pages, each opening over the desktop), a search icon for the palette,
   the person, how many files
@@ -510,10 +512,15 @@ defmodule PrismWeb.TopbarLive do
         >
           <.icon name="grid" class="h-5 w-5" />
         </button>
-        <.link navigate="/" class="flex items-center gap-2">
+        <button
+          id="brand"
+          type="button"
+          phx-click={Phoenix.LiveView.JS.push("show_canvas", target: "#shell-page")}
+          class="flex items-center gap-2"
+        >
           <img src={~p"/images/logo.jpg"} alt="CYFR" class="h-7 w-7 rounded-md" />
           <span class="text-lg font-bold text-white tracking-tight">CYFR</span>
-        </.link>
+        </button>
         <.link
           :if={@authenticated}
           id="aqua-link"
@@ -612,12 +619,13 @@ defmodule PrismWeb.TopbarLive do
                   </li>
                 <% end %>
               </ul>
-              <.link
-                navigate={PrismWeb.DesktopLive.path(@athanor_route)}
+              <button
+                type="button"
+                phx-click={Phoenix.LiveView.JS.push("show_canvas", target: "#shell-page")}
                 class="block mt-2 text-xs text-blue-400 hover:text-blue-300"
               >
                 Open the canvas →
-              </.link>
+              </button>
             </:popover>
           </.indicator>
 
