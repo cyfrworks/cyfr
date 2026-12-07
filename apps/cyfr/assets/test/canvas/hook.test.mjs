@@ -182,11 +182,12 @@ function connectBridge({reply, state = "live", frame, app = false}) {
 }
 
 // Post `message` from the frame's end of the port and wait until the
-// bridge has forwarded or dropped it.
+// bridge has forwarded or dropped it: a person's verb with another element
+// focused is held for the frame's focus first, so the wait outlasts that.
 async function send(bridge, port, message) {
   const before = bridge.hook.dropped + bridge.events.length
   port.postMessage(message)
-  await eventually(() => bridge.hook.dropped + bridge.events.length > before)
+  await eventually(() => bridge.hook.dropped + bridge.events.length > before, {tries: 200})
 }
 
 const forwarded = (events) => events.filter(({event}) => event === "frame_verb").map(({payload}) => payload.message)
@@ -785,6 +786,63 @@ describe("a canvas frame's bridge", () => {
     }
   })
 
+  test("a person's verb that reaches the shell before the focus its press gave the frame waits for it: forwarded once the frame is the active element, dropped when it never is", async () => {
+    const bridge = connect()
+    const port = bridge.load()
+    bridge.hook.lifespan = 0
+    const open = (call) => ({v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call}})
+    const press = (call) => ({v: 1, verb: "press", frame: CANVAS, args: {control: "pause-digest", call}})
+    const answered = () => bridge.heard.slice(3)
+
+    try {
+      await eventually(() => bridge.heard.length === 3)
+
+      // A tap in the frame: the page holds activation, and the verb its
+      // click sent reaches the shell while the shell's composer is still
+      // its active element. Held: neither forwarded nor dropped.
+      activation("active")
+      focus({id: "the composer"})
+      port.postMessage(open(1))
+      await new Promise((resolve) => setTimeout(resolve, 40)) // sleep-ok: the verb is held, and no event marks that
+      assert.deepEqual(forwarded(bridge.events), [])
+      assert.equal(bridge.hook.dropped, 0)
+      assert.deepEqual(answered(), [])
+
+      // The shell learns of the focus: the held verb goes, once, as the input's.
+      focus(bridge.el)
+      await eventually(() => forwarded(bridge.events).length === 1)
+      assert.deepEqual(forwarded(bridge.events), [open(1)])
+      assert.deepEqual(
+        bridge.events.filter(({event}) => event === "frame_verb").map(({payload}) => payload.input),
+        [1]
+      )
+
+      // A tap in another frame, which keeps the shell's focus: this frame's
+      // verb is dropped once the wait is over, told it did not run.
+      focus({tagName: "IFRAME", id: "another frame"})
+      const started = Date.now()
+      port.postMessage(press(2))
+      await eventually(() => bridge.hook.dropped === 1, {tries: 200})
+      assert.ok(Date.now() - started >= bridge.hook.focusWait)
+      await eventually(() => answered().length === 1)
+      assert.deepEqual(answered(), [
+        {v: 1, verb: "pressed", frame: CANVAS, args: {control: "pause-digest", call: 2, outcome: "cancelled"}}
+      ])
+
+      // Held, and hidden before the focus comes: dropped, never forwarded.
+      focus({id: "the composer"})
+      port.postMessage(press(3))
+      await new Promise((resolve) => setTimeout(resolve, 40)) // sleep-ok: the verb is held, and no event marks that
+      stand(bridge.el, "hidden")
+      focus(bridge.el)
+      await eventually(() => bridge.hook.dropped === 2)
+      assert.deepEqual(forwarded(bridge.events), [open(1)])
+    } finally {
+      bridge.close()
+      port.close()
+    }
+  })
+
   test("a verb within the activation's lifespan of the previous spend is dropped at once, too_soon, and one after it is forwarded", async () => {
     const bridge = connect()
     const port = bridge.load()
@@ -901,8 +959,7 @@ describe("a canvas frame's bridge", () => {
       await send(bridge, port, {v: 1, verb: "press", frame: CANVAS, args: press})
       await send(bridge, port, {v: 1, verb: "prefs", frame: CANVAS, args: {document: {widgets: {}}, call: 2}})
       // An open with the page holding activation but another element its
-      // active element, as when the frame's click reaches the shell before
-      // the shell knows the frame has focus.
+      // active element for the whole of the wait for the frame's focus.
       activation("active")
       focus({id: "another element"})
       await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call: 3}})

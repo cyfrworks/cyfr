@@ -168,11 +168,13 @@ once the shell's document holds that frame as its active element (at most
 moments after the click focused the frame, as a person's click does.
 Playwright's own click sends the button's down and up at once. In
 Chromium the canvas's frame runs in a process of its own, and the shell
-learns that the click focused it by way of the browser process, which on a
-loaded host can come after the verb the page sends over its port, so the
-bridge drops the verb, the frame not yet being its active element. Nothing
-is evaluated on a frame while the button is down, and what the shell
-received is read once it has handled the verbs the click sent.
+learns that the click focused it by way of the browser process, which can
+come after the verb the page sends over its port; the bridge then holds
+the verb a moment for that focus (`iframe_bridge.js`), and holding the
+button until the focus has come lets the instrument read each verb's
+outcome as the shell handles it. Nothing is evaluated on a frame while the
+button is down, and what the shell received is read once it has handled
+the verbs the click sent.
 
 | step | what holds, and how it is seen |
 |---|---|
@@ -273,8 +275,9 @@ hook's own `keydown` listener pushes `switch_canvas`; and it wraps
 bridge sets on a frame's port is called through a wrapper that first
 records `performance.now()` with the message's `verb` and `frame`, whether
 the shell holds transient user activation, whether the canvas's iframe is
-the active element, and whether the bridge dropped that message, then calls
-the handler with the same event. The instrument changes no message and no
+the active element, and whether the bridge dropped that message (for one
+the bridge may hold for the frame's focus, read again until it is dropped
+or a second has passed), then calls the handler with the same event. The instrument changes no message and no
 file of the shell, and records nothing of a boot, bearer, argument or
 stream payload.
 
