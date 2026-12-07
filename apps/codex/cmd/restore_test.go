@@ -69,23 +69,14 @@ pgrp="${pgrp//[[:space:]]/}"
 [ "$pgrp" = "$$" ] || note+=" {shared process group}"
 [ -t 1 ] && note+=" {terminal}"
 printf '%s%s\n' "$*" "$note" >> "$d/log"
-# digest sets sum to the bare hex digest of the file $1's bytes, empty
-# where there is none. md5sum, or BSD md5 where it is missing, begins only
-# for bytes other than the last ones digested: $d/digest holds that digest
-# on its first line and those bytes after it, put in place whole by a
-# rename. Reading files and setting variables in this shell, a call begins
-# no program but those, rarely.
+# digest sets sum to the bare hex digest of the file $1, empty where there
+# is none: md5sum where it exists, BSD md5 otherwise. It and the rest set
+# variables and read files in this shell, so a call begins no program but
+# md5sum.
 digest() {
-  local text last
   sum=
   [ -f "$1" ] || return 0
-  IFS= read -r -d '' text < "$1"
-  if [ -f "$d/digest" ]; then
-    IFS= read -r -d '' last < "$d/digest"
-    if [ "${last#*$'\n'}" = "$text" ]; then sum="${last%%$'\n'*}"; return 0; fi
-  fi
-  if command -v md5sum >/dev/null; then sum="$(md5sum < <(printf '%s' "$text"))"; sum="${sum:0:32}"; else sum="$(md5 -q < <(printf '%s' "$text"))"; fi
-  printf '%s\n%s' "$sum" "$text" > "$d/digest.$$" && mv -f "$d/digest.$$" "$d/digest"
+  if command -v md5sum >/dev/null; then sum="$(md5sum < "$1")"; sum="${sum:0:32}"; else sum="$(md5 -q < "$1")"; fi
 }
 # put writes the file $1 out as cat does, read by this shell.
 put() { local text; IFS= read -r -d '' text < "$1"; printf '%s' "$text"; }
