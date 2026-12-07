@@ -15,7 +15,8 @@ defmodule PrismWeb.InviteLive do
   offers anything, anew for each code it is handed. A code that
   admits no one, expired, used, revoked or issued by someone who has since
   lost the standing to invite, is one answer, `Prima.Refusal`'s
-  `invitation_invalid` sentence.
+  `invitation_invalid` sentence. Its expiry shows in the one form a person
+  reads a time, in their own zone (`PrismWeb.CoreComponents.local_time/1`).
 
   Otherwise the newcomer signs in with their account, or creates it, the
   new page offered the name the invitation carries: this CYFR mints a
@@ -78,8 +79,16 @@ defmodule PrismWeb.InviteLive do
       {:error, :invitation_invalid} ->
         {:noreply, assign(socket, step: :refused, hash: nil, invitation: nil, error: nil)}
 
+      # A code that could not be read now leaves no earlier one's
+      # invitation standing under its address.
       {:error, reason} ->
-        {:noreply, assign(socket, :error, PrismWeb.Ops.error_message(reason))}
+        {:noreply,
+         assign(socket,
+           step: :reading,
+           hash: nil,
+           invitation: nil,
+           error: PrismWeb.Ops.error_message(reason)
+         )}
     end
   end
 
@@ -162,11 +171,14 @@ defmodule PrismWeb.InviteLive do
               </span>
               {if @invitation[:thread], do: "on this CYFR.", else: "this CYFR."}
             </p>
-            <p data-test="invite-expires" class="text-xs text-gray-500">
-              The invitation can be used once, until {Calendar.strftime(
-                @invitation.expires_at,
-                "%-d %B %Y, %H:%M UTC"
-              )}.
+            <p
+              id="invite-expires"
+              phx-hook="LocalTimes"
+              data-test="invite-expires"
+              class="text-xs text-gray-500"
+            >
+              The invitation can be used once, until
+              <.local_time at={DateTime.to_iso8601(@invitation.expires_at)} />.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
               Your account lives at {@directory_host}. These buttons take you there and bring you back here.

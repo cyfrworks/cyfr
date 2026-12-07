@@ -161,6 +161,9 @@ defmodule PrismWeb.SharedThreadLive do
     {:noreply,
      socket
      |> update(:inviting?, &(not &1))
+     # The form opens and closes empty, so no check stands for a request
+     # no longer in it.
+     |> assign(:invite_request, nil)
      |> assign(:may_invite?, may_invite?)
      |> assign(
        :server_link,

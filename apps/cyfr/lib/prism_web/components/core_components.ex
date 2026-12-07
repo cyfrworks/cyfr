@@ -784,6 +784,24 @@ defmodule PrismWeb.CoreComponents do
   end
 
   # ============================================================================
+  # Times
+  # ============================================================================
+
+  @doc """
+  An instant as the server answers it (ISO 8601), which the page's script
+  shows in the one form a person reads a time, in their own zone: the
+  `LocalTimes` hook on an element around it, or the system layer's
+  prompts (`time[data-local]`).
+  """
+  attr :at, :string, required: true
+
+  def local_time(assigns) do
+    ~H"""
+    <time datetime={@at} data-local>{@at}</time>
+    """
+  end
+
+  # ============================================================================
   # Invitations
   # ============================================================================
 

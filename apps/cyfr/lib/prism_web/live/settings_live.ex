@@ -1036,16 +1036,6 @@ defmodule PrismWeb.SettingsLive do
   defp session_title(%{system: system}) when is_binary(system), do: system
   defp session_title(_session), do: "A session"
 
-  attr :at, :string, required: true
-
-  # An instant as the server answers it, which the page's `LocalTimes`
-  # hook shows in the one form a person reads a time, in their own zone.
-  defp local_time(assigns) do
-    ~H"""
-    <time datetime={@at} data-local>{@at}</time>
-    """
-  end
-
   defp seen(iso) do
     case DateTime.from_iso8601(iso) do
       {:ok, at, _offset} -> PrismWeb.DisplayHelpers.relative_time(at)

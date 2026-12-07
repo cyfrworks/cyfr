@@ -693,7 +693,9 @@ async function door(page, settings, value, action) {
   const button = page.locator(`button[phx-click="door_${action}"][phx-value-door="${value}"]`);
   await button.waitFor({ timeout: 30_000 });
   await button.click();
-  // Denying asks the page's own confirm first.
+  // A deny asks in the page, naming whom, once the name is found; it is
+  // done only on the ask's own Deny.
+  if (action === "deny") await page.locator('[data-test="door-deny-confirm"]').click();
   return told(page, action === "allow" ? "Allowed." : "Denied.");
 }
 

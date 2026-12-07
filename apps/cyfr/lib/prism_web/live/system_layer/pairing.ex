@@ -43,6 +43,8 @@ defmodule PrismWeb.SystemLayer.Pairing do
 
   use Phoenix.Component
 
+  import PrismWeb.CoreComponents, only: [local_time: 1]
+
   attr :prompt_id, :string, required: true
   attr :pairing, :map, default: nil
   attr :myself, :any, required: true
@@ -236,16 +238,6 @@ defmodule PrismWeb.SystemLayer.Pairing do
           <p class="text-sm text-gray-300" data-test="pairing-reading">Reading your devices.</p>
       <% end %>
     </section>
-    """
-  end
-
-  attr :at, :string, required: true
-
-  # An ISO 8601 instant, as the server answers it until the layer's script
-  # shows it in the browser's own time zone.
-  defp local_time(assigns) do
-    ~H"""
-    <time datetime={@at} data-local>{@at}</time>
     """
   end
 

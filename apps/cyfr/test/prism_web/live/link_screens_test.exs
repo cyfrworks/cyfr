@@ -167,6 +167,11 @@ defmodule PrismWeb.LinkScreensTest do
 
       assert Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id)) == []
 
+      # Closed and opened again, the form is empty, and so is its check.
+      pane |> element("#shared-invite") |> render_click()
+      pane |> element("#shared-invite") |> render_click()
+      refute has_element?(pane, "#shared-invite-check")
+
       pane
       |> form("#shared-invite-form", %{"request" => Link.request(hex(key))})
       |> render_submit()
