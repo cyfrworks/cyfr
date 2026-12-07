@@ -324,6 +324,9 @@ type accessOptions struct {
 	// that this machine lacks: cyfr access browser's change, and the first
 	// run's unless --no-pull.
 	pull bool
+	// again is the command as the person typed it (continued), which a
+	// root step's sentence says to run again.
+	again string
 }
 
 // addAccessFlags adds the flags of the browser address a command applies.
@@ -720,7 +723,7 @@ var accessCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `See and change how CYFR is reached.
 
-'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access screen <on|off>' shows CYFR on this machine's own screen from its next power-on, or gives the screen back to its login prompt. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
+'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access screen <on|off>' shows CYFR on this machine's own screen from its next power-on, or gives the screen back to its login prompt. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption. A hosting machine (CYFR_ENTERPRISE=on) has no CYFR of its own: there browser, link and screen are refused before they ask or change anything, each CYFR being reached at the address its proxy serves, and status and --resume run.`,
 	Example: `  cyfr access browser tailnet
   cyfr access link show
   cyfr access screen on
@@ -748,7 +751,7 @@ var accessCmd = &cobra.Command{
 
 var accessBrowserCmd = &cobra.Command{
 	Use:         "browser <none|tailnet|domain|proxy>",
-	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes"},
+	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", hostingAnnotation: "yes"},
 	Short:       "Choose CYFR's browser address: none, your tailnet, a domain, or a domain your own proxy serves",
 	Long: `Choose CYFR's browser address, and every setting that follows from it in .env (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL, CYFR_TAILNET_NODE_ID, CADDY_ACME_EMAIL, CYFR_PROXY_PUBLISH).
 
@@ -784,7 +787,7 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
 		o := accessFlags(cmd)
-		o.pull = true
+		o.pull, o.again = true, continued(cmd, args).typed()
 		return runAccess(ctx, args[0], o, yes, cmd.OutOrStdout())
 	},
 }
@@ -831,7 +834,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if !yes {
 		choice.confirm = askJoin(ctx, in, out, o)
 	}
-	err = confirmedChange(ctx, "access browser "+browser, id, out, false, func(e stackEngine) (accessChange, error) {
+	err = confirmedChange(ctx, "access browser "+browser, o.again, id, out, false, func(e stackEngine) (accessChange, error) {
 		p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
 		if err != nil {
 			return accessChange{}, err
@@ -919,7 +922,8 @@ func setUpAt(ctx context.Context, e stackEngine, p access.Preview) (fresh bool, 
 
 // confirmedChange is the confirmed path of a change of how CYFR is reached,
 // `cyfr <command>`'s and the CYFR app's alike, in the working directory:
-// the AppArmor check; the lock with recovery; confirm, which works the
+// the AppArmor check, whose sentences name again, the command to run
+// again; the lock with recovery; confirm, which works the
 // change out under the lock, shows it and answers whether to make it (an
 // error, errDeclined among them, makes none); the switch to its target,
 // request id id, which runs to its end once it begins: an interrupt then
@@ -929,9 +933,9 @@ func setUpAt(ctx context.Context, e stackEngine, p access.Preview) (fresh bool, 
 // app's change (app) heeds ctx only until it holds the lock: a quit before
 // then changes nothing, and from recovery on, the first step that may
 // write, nothing stops it.
-func confirmedChange(ctx context.Context, command, id string, out io.Writer, app bool, confirm func(stackEngine) (accessChange, error), finish func(e stackEngine, c accessChange, done bool)) error {
+func confirmedChange(ctx context.Context, command, again, id string, out io.Writer, app bool, confirm func(stackEngine) (accessChange, error), finish func(e stackEngine, c accessChange, done bool)) error {
 	// The switch starts the stack.
-	if err := ensureAppArmor(ctx, out, "cyfr "+command); err != nil {
+	if err := ensureAppArmor(ctx, out, again); err != nil {
 		return err
 	}
 	if app {
@@ -1288,7 +1292,7 @@ func changeInFolder(ctx context.Context, target access.Target, way desktop.WaysA
 	if err != nil {
 		return err
 	}
-	return confirmedChange(ctx, "access browser "+target.Browser, id, out, true, func(e stackEngine) (accessChange, error) {
+	return confirmedChange(ctx, "access browser "+target.Browser, "cyfr access browser "+target.Browser, id, out, true, func(e stackEngine) (accessChange, error) {
 		var now, listed bytes.Buffer
 		c, err := showChange(ctx, e, target, &now)
 		if err != nil {

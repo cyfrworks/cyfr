@@ -471,7 +471,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	// The link turned off at a terminal while its preview stood: the change
 	// is refused, and says the link as .env has it now.
 	off = shownWay(t, desktop.Way{Link: access.LinkOff})
-	if err := runLink(t.Context(), access.LinkOff, true, &bytes.Buffer{}); err != nil {
+	if err := runLink(t.Context(), access.LinkOff, true, "", &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	moved, err := waysWork(t, desktop.WaysChange, &off)

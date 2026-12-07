@@ -85,6 +85,7 @@ The update holds the stack's lock from before its first docker call to its end, 
 		o.offer, _ = cmd.Flags().GetBool("offer")
 		o.confirmed, _ = cmd.Flags().GetString("confirmed")
 		o.noInteractive = flagNoInteractive
+		o.again = continued(cmd, args).typed()
 		return runUpdate(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), o)
 	},
 }
@@ -312,7 +313,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	// be refused with is emptied, and said (emptyStrayDevices).
 	have := machineDevices()
 	v := version.Version
-	u := &updater{ctx: ctx, command: "update", version: v, out: out, errOut: errOut, devices: have, replaced: o.continueAs != ""}
+	u := &updater{ctx: ctx, command: "update", version: v, out: out, errOut: errOut, again: o.again, devices: have, replaced: o.continueAs != ""}
 	emptied, err := emptyStrayDevices(out, o, have, u.unchanged(nothingWasChanged))
 	if err != nil {
 		return err
@@ -400,7 +401,7 @@ func (u *updater) upOnRelease(offered bool) error {
 	if err := refuseUndeclaredRestore(); err != nil {
 		return err
 	}
-	if err := ensureAppArmor(u.ctx, u.out, "cyfr update"); err != nil {
+	if err := ensureAppArmor(u.ctx, u.out, u.again); err != nil {
 		return err
 	}
 	e, unlock, receipts, err := openLocked(u.ctx, "update", u.out)
@@ -449,6 +450,9 @@ type updater struct {
 	command     string
 	version     string
 	out, errOut io.Writer
+	// again is the command as the person typed it, which a root step's
+	// sentence says to run again: the update's (updateOptions.again).
+	again string
 	// engine holds the stack's lock and runs every docker call of the
 	// update; head is .env's access head, whose selection every compose
 	// call of the update runs with, own beside it.
@@ -558,7 +562,7 @@ func (u *updater) run() error {
 	// The release's profile is offered before anything is changed, so a
 	// person who declines it keeps the running stack and its release; sudo's
 	// login, once asked, is kept for the removal of the profile it replaces.
-	held, err := offerAppArmor(u.ctx, u.out, "cyfr update")
+	held, err := offerAppArmor(u.ctx, u.out, u.again)
 	if held {
 		defer machine.forget()
 	}
@@ -723,9 +727,14 @@ func (u *updater) change() (text, edits, none string, err error) {
 	} else {
 		fmt.Fprintf(&b, "\nThis CYFR's docker-compose.yml names no release (%s); this cyfr is release %s.\n", plan.cyfrImage(), u.version)
 	}
-	fmt.Fprintf(&b, "Updating it stops the stack, snapshots it into backups/, replaces docker-compose.yml with release %s's own, the snapshot keeping this one with any edits you made to it, and starts it. Its images change:\n", u.version)
-	for _, change := range imageChanges(plan.managed) {
-		fmt.Fprintf(&b, "  %s\n", change)
+	fmt.Fprintf(&b, "Updating it stops the stack, snapshots it into backups/, replaces docker-compose.yml with release %s's own, the snapshot keeping this one with any edits you made to it, and starts it. ", u.version)
+	if changes := imageChanges(plan.managed); len(changes) == 0 {
+		fmt.Fprintln(&b, "Its images do not change.")
+	} else {
+		fmt.Fprintln(&b, "Its images change:")
+		for _, change := range changes {
+			fmt.Fprintf(&b, "  %s\n", change)
+		}
 	}
 	if len(plan.overrides) > 0 {
 		fmt.Fprintf(&b, "Image lines cyfr update does not manage, which release %s's docker-compose.yml does not keep:\n", u.version)
@@ -1073,13 +1082,15 @@ func shortDigest(ref string) string {
 
 // imageChanges answers each change of a managed image the switch makes, by
 // image: its repository as the file writes it, then its reference before
-// and after, each change once, in the order the file first names it. No
-// service is named: the release's file may run the images under other
+// and after, each change once, in the order the file first names it. A
+// line whose digest is the same before and after changes no image, its
+// tag alone differing, and is not one, though the switch still writes it.
+// No service is named: the release's file may run the images under other
 // names.
 func imageChanges(managed []imageLine) []string {
 	var changes []string
 	for _, line := range managed {
-		if line.value == line.replacement {
+		if line.value == line.replacement || sameDigest(line.value, line.replacement) {
 			continue
 		}
 		beside := func(ref string) string {
@@ -1091,6 +1102,13 @@ func imageChanges(managed []imageLine) []string {
 		}
 	}
 	return changes
+}
+
+// sameDigest is whether two image references both pin a digest, the same.
+func sameDigest(a, b string) bool {
+	_, da, okA := strings.Cut(a, "@sha256:")
+	_, db, okB := strings.Cut(b, "@sha256:")
+	return okA && okB && da == db
 }
 
 // ---- the compose file ------------------------------------------------------

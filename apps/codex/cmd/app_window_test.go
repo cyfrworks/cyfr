@@ -268,10 +268,10 @@ func TestTheAppsUpdateFromItsWindowUpdatesTheAppAlone(t *testing.T) {
 	a.theAppsOwn()
 	a.road.ran = true
 	record := theRecord(t)
-	if err := runUpdate(a.ctx, record, record, updateOptions{version: "1.1.0"}); err != nil {
+	if err := runUpdate(a.ctx, record, record, updateOptions{version: "1.1.0", again: typedUpdate(updateOptions{version: "1.1.0"})}); err != nil {
 		t.Fatalf("cyfr update answered %v:\n%s", err, read(t, record.Name()))
 	}
-	a.steps("fetch 1.1.0", "elevate cyfr update --version 1.1.0", "quit", "replace installer 1.1.0", "finish", "reopen --updated")
+	a.steps("fetch 1.1.0", "elevate cyfr update --version=1.1.0", "quit", "replace installer 1.1.0", "finish", "reopen --updated")
 
 	// The program handed over to, at the new release, with the record its
 	// output, in this folder, which holds a compose file.

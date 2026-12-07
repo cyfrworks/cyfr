@@ -400,13 +400,14 @@ PASSWORD_SENTENCE='Ubuntu will now ask for your password: the one you log in to 
 # sudo's own prompt (rootStep).
 STOP_SENTENCE='Ctrl-C at its prompt stops here, and nothing is changed.'
 
-# says_stop_before_sudo NAME: in the step NAME's transcript, the line before
-# each of sudo's prompts that follows the password sentence is
-# STOP_SENTENCE, and the password sentence comes right before it.
+# says_stop_before_sudo NAME [SENTENCE]: in the step NAME's transcript, the
+# line before each of sudo's prompts that follows the password sentence is
+# SENTENCE, by default STOP_SENTENCE, and the password sentence comes right
+# before it.
 says_stop_before_sudo() {
   local said
   said=$(grep -A2 -xF -- "$PASSWORD_SENTENCE" "$GUEST_DIR/transcript-$1.txt" | sed -n '2,3p')
-  [ "$(sed -n 1p <<<"$said")" = "$STOP_SENTENCE" ] && sed -n 2p <<<"$said" | grep -qE -- "$SUDO_PROMPT"
+  [ "$(sed -n 1p <<<"$said")" = "${2:-$STOP_SENTENCE}" ] && sed -n 2p <<<"$said" | grep -qE -- "$SUDO_PROMPT"
 }
 
 # requirements_refused: on the machine without Docker, before the first
@@ -498,11 +499,13 @@ box_install() {
   guest_copy_in "$ROOT/scripts/install.sh" install.sh || fail "the install script was not copied into the guest"
 
   step "the install script, typed into tty1's terminal"
-  pane_step script "cat install.sh | sh" 900 'Install cosign\? \[y/N\]' y "$SUDO_PROMPT" @password
+  pane_step script "cat install.sh | sh" 900 "$SUDO_PROMPT" @password
   check "the install script exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "the bare install line takes release $INSTALL_VERSION and says which it took" transcript_has script "^Installing cyfr v${INSTALL_VERSION//./\\.}, the newest (release|pre-release, since no release that is not a pre-release is published yet) \\(linux/amd64\\)"
-  check "it asks to install cosign once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
-  check "it shows the commands before it asks" sh -c 'sed "/Install cosign/q" "$1" | grep -qx "  sudo apt-get update" && sed "/Install cosign/q" "$1" | grep -qx "  sudo apt-get install -y cosign"' sh "$GUEST_DIR/transcript-script.txt"
+  check "sudo's own prompt asked once, for cosign and the link (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
+  check "it asks no question of its own" sh -c '! grep -qF "[y/N]" "$1"' sh "$GUEST_DIR/transcript-script.txt"
+  check "it says it installs cosign, which verifies the release, with the commands it shows" sh -c 'grep -A2 -xF "cosign verifies this release, and this machine lacks it. Installing it with these commands, as root:" "$1" | sed -n "2,3p" | tr "\n" "|" | grep -qxF "  sudo apt-get update|  sudo apt-get install -y cosign|"' sh "$GUEST_DIR/transcript-script.txt"
+  check "it says whose password, then that Ctrl-C stops with nothing installed, on the lines before sudo's prompt" says_stop_before_sudo script 'Ctrl-C at its prompt stops here, and nothing is installed.'
   check "the release's signature is verified" transcript_has script 'Signature verified'
   guest_ssh 'stat -c "%U %a" ~/.local/bin/cyfr' >"$GUEST_DIR/cyfr.txt" 2>&1
   check "cyfr is in ~/.local/bin, the person's" grep -qE '^proof 7[0-9]{2}$' "$GUEST_DIR/cyfr.txt"

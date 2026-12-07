@@ -141,7 +141,7 @@ func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 		ctx := interruptAtSudo(t, &machine.authenticate)
 		var out bytes.Buffer
 		err := ensureAppArmor(ctx, &out, "cyfr up")
-		wantInterrupted(t, err, stoppedAtSudo)
+		wantInterrupted(t, err, goOn(stoppedAtSudo, "cyfr up"))
 		if s.applied != nil || s.forgotten != 1 {
 			t.Errorf("applied %q, forgot sudo's login %d times, want nothing applied and once\n%s", s.applied, s.forgotten, out.String())
 		}
@@ -239,7 +239,7 @@ func TestInitLoadsBeforeItWritesAnything(t *testing.T) {
 	before, _ := os.ReadDir(dir)
 	var out bytes.Buffer
 	err := initProject(ctx, initOptions{}, nil, &out, &out)
-	wantInterrupted(t, err, stoppedAtSudo)
+	wantInterrupted(t, err, goOn(stoppedAtSudo, "cyfr up"))
 	if after, _ := os.ReadDir(dir); len(after) != len(before) {
 		t.Errorf("init stopped at sudo wrote %v, where the folder held %v", after, before)
 	}
@@ -282,7 +282,8 @@ func TestUpLoadsTheProfileBeforeAnythingStarts(t *testing.T) {
 
 // cyfr update loads the release's profile before it changes anything:
 // one stopped at sudo's prompt keeps the running stack, its release and
-// its .env.
+// its .env, and names the command as typed, the release it named among
+// it, the program step's handover included.
 func TestUpdateLoadsBeforeItStops(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	appArmorOn(t, olderName)
@@ -291,8 +292,8 @@ func TestUpdateLoadsBeforeItStops(t *testing.T) {
 	askTerminal = func() bool { return true }
 	ctx := interruptAtSudo(t, &machine.authenticate)
 	env, _ := os.ReadFile(".env")
-	_, err := s.run(ctx)
-	wantInterrupted(t, err, stoppedAtSudo)
+	_, err := runCommand(t, ctx, "update", "--continue-as", testVersion, "--version", testVersion, "--yes")
+	wantInterrupted(t, err, goOn(stoppedAtSudo, "cyfr update --version="+testVersion+" --yes"))
 	if s.hasCall("ENGINE hold") || s.hasCall(profiles+"stop") || s.hasCall("SCAFFOLD WRITE") {
 		t.Errorf("update changed the stack before the offer:\n%s", strings.Join(s.log(), "\n"))
 	}
@@ -342,13 +343,13 @@ func TestRestoreLoadsTheProfileBeforeItStarts(t *testing.T) {
 }
 
 // cyfr access refuses before the lock and the switch that starts the
-// stack.
+// stack, naming the command as typed, its flags among it.
 func TestAccessLoadsTheProfileBeforeItSwitches(t *testing.T) {
 	s := newAccessProject(t)
 	appArmorOn(t)
 	askTerminal = func() bool { return false }
-	err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, true, &bytes.Buffer{})
-	if want := notLoaded("cyfr access browser domain"); err == nil || err.Error() != want {
+	_, err := runCommand(t, t.Context(), "access", "browser", "domain", "--domain", "cyfr.example.com", "--acme-email", "ops@example.com", "--yes")
+	if want := notLoaded("cyfr access browser --acme-email=ops@example.com --domain=cyfr.example.com --yes domain"); err == nil || err.Error() != want {
 		t.Fatalf("cyfr access answered %v, want %q", err, want)
 	}
 	if s.locks != 0 || len(s.switches) != 0 {

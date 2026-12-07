@@ -401,22 +401,38 @@ verify_checksum() {
     printf "Checksum verified.\n"
 }
 
-# On Ubuntu 26.04 at a terminal, offers to install cosign from Ubuntu's
-# archive, once. The script itself may be on a pipe, so the question goes to
-# the terminal.
-offer_cosign() {
+# The commands that install cosign on this system, as a person runs them:
+# from Ubuntu 26.04's archive, or Homebrew's on macOS; none elsewhere.
+cosign_commands() {
+    if ubuntu_2604; then
+        printf '  sudo apt-get update\n  sudo apt-get install -y cosign\n'
+    elif [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+        printf '  brew install cosign\n'
+    fi
+}
+
+# On Ubuntu 26.04 at a terminal, installs cosign from Ubuntu's archive,
+# once, asking nothing: the install needs it, and sudo's own prompt is where
+# a person stops it, as at cyfr's own root steps (apps/codex/cmd/
+# prerequisites.go, rootStep). Ctrl-C there ends the install with nothing
+# installed; one while apt installs says whether cosign is there after it.
+# Without sudo it installs nothing, and the refusal shows the commands. The
+# script itself may be on a pipe, so sudo reads the terminal.
+install_cosign() {
     ubuntu_2604 || return 0
     has_tty || return 0
-    printf 'cosign verifies this release, and this machine lacks it. These commands install it:\n  sudo apt-get update\n  sudo apt-get install -y cosign\nInstall cosign? [y/N] ' >/dev/tty
-    read -r answer </dev/tty || return 0
-    case "$answer" in
-        y | Y | yes | YES) say_password && sudo apt-get update </dev/tty && sudo apt-get install -y cosign </dev/tty ;;
-    esac
+    command -v sudo >/dev/null 2>&1 || return 0
+    printf 'cosign verifies this release, and this machine lacks it. Installing it with these commands, as root:\n'
+    cosign_commands
+    trap 'not=" not"; command -v cosign >/dev/null 2>&1 && not=""; printf "\n\nInterrupted; cosign was%s installed, and nothing else was.\n" "$not"; exit 130' INT
+    say_password 'Ctrl-C at its prompt stops here, and nothing is installed.'
+    sudo apt-get update </dev/tty && sudo apt-get install -y cosign </dev/tty
+    trap - INT
 }
 
 # Before sudo asks for a password, says whose, in cyfr's own words
-# (apps/codex/cmd/prerequisites.go, unlockSudo); nothing where sudo asks
-# none.
+# (apps/codex/cmd/prerequisites.go, unlockSudo), then $1, where given;
+# nothing where sudo asks none.
 say_password() {
     sudo -n true 2>/dev/null && return 0
     if ubuntu_2604; then
@@ -424,6 +440,7 @@ say_password() {
     else
         printf 'This machine will now ask for your password: the one you log in to it with.\n'
     fi
+    [ -z "${1:-}" ] || printf '%s\n' "$1"
 }
 
 ubuntu_2604() {
@@ -449,7 +466,7 @@ verify_signature() {
         return
     fi
 
-    command -v cosign >/dev/null 2>&1 || offer_cosign
+    command -v cosign >/dev/null 2>&1 || install_cosign
     cosign_lacks=" is not installed"
     if command -v cosign >/dev/null 2>&1; then
         if cosign_said="$(cosign version 2>&1)"; then
@@ -468,6 +485,13 @@ verify_signature() {
         fi
         if [ "$cosign_lacks" = " is not installed" ]; then
             printf "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.\n" >&2
+            commands="$(cosign_commands)"
+            case "$commands" in
+                "") ;;
+                *"
+"*) printf "These commands install it, then run the install again:\n%s\n" "$commands" >&2 ;;
+                *) printf "This command installs it, then run the install again:\n%s\n" "$commands" >&2 ;;
+            esac
             printf "Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
         else
             printf "Error: cosign%s, so it cannot verify that checksums.txt is the release workflow's — refusing to install.\n" "$cosign_lacks" >&2

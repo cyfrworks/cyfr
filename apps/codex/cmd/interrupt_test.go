@@ -131,7 +131,7 @@ func TestAnInterruptedStepPrintsItsSentence(t *testing.T) {
 	if ExitStatus(err) != exitInterrupted {
 		t.Errorf("the interrupted first run exits %d, want %d", ExitStatus(err), exitInterrupted)
 	}
-	if !strings.HasSuffix(out, "\n"+dockerStoppedAtSudo+"\n") || strings.Contains(out, "Error:") {
+	if !strings.HasSuffix(out, "\n"+goOn(dockerStoppedAtSudo, "cyfr up --no-pull")+"\n") || strings.Contains(out, "Error:") {
 		t.Errorf("the interrupted first run printed:\n%s", out)
 	}
 }

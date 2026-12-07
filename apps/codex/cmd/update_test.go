@@ -3007,6 +3007,40 @@ func (s *updateScenario) onlyReadTheSchema() {
 	s.noBackups()
 }
 
+// An image line whose digest is the same before and after, its tag alone
+// differing, changes no image: the offer does not list it, and where no
+// image changes, it says so in place of the list.
+func TestTheOfferListsNoImageWhoseDigestStays(t *testing.T) {
+	cyfrChanges := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld)
+	sameLocus := "image: ghcr.io/cyfrworks/cyfr-locus:0.8.0@" + digestLocus
+	for name, c := range map[string]struct {
+		compose string
+		says    string
+	}{
+		"the locus image's tag alone": {strings.ReplaceAll(cyfrChanges, "image: ghcr.io/cyfrworks/cyfr-locus:latest", sameLocus),
+			"and starts it. Its images change:\n  ghcr.io/cyfrworks/cyfr: 0.8.0@sha256:" + strings.Repeat("c", 12) + "… → 0.9.0@sha256:" + strings.Repeat("a", 12) + "…\n"},
+		"every image's tag alone": {regexp.MustCompile(`(caddy|tailscale/tailscale):([^@\s]+)@sha256:[0-9a-f]{64}`).ReplaceAllStringFunc(
+			strings.ReplaceAll(strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestCyfr), "image: ghcr.io/cyfrworks/cyfr-locus:latest", sameLocus),
+			func(line string) string {
+				repository, _, _ := strings.Cut(line, ":")
+				return strings.SplitN(line, "@", 2)[0] + "@" + map[string]string{"caddy": digestCaddy, "tailscale/tailscale": digestTailscale}[repository]
+			}),
+			"and starts it. Its images do not change.\nBefore it stops"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newUpdateScenario(t, []byte(c.compose), nil)
+			askWith(t, true, strings.NewReader("no\n"))
+			var out bytes.Buffer
+			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{}); err != nil {
+				t.Fatalf("the update answered %v:\n%s", err, out.String())
+			}
+			if !strings.Contains(out.String(), c.says) || strings.Contains(out.String(), "cyfr-locus: ") {
+				t.Errorf("the offer lacks %q, or lists the locus image:\n%s", c.says, out.String())
+			}
+		})
+	}
+}
+
 // nothingRan fails unless the update made no docker call and no engine
 // call, the lock among them, and changed no file.
 func (s *updateScenario) nothingRan() {

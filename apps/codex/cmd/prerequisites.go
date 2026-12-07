@@ -306,8 +306,8 @@ const rootStepStop = "Ctrl-C at its prompt stops here, and nothing is changed."
 // why (about, the line before the commands), shows the commands, and goes
 // to sudo (unlockSudo), saying, where sudo will ask, that Ctrl-C at its
 // prompt stops with nothing changed. An interrupt there ends as
-// interruption{interrupted}, exit 130; the caller runs the commands and
-// forgets sudo's login.
+// interruptedStep(interrupted, again), exit 130; the caller runs the
+// commands and forgets sudo's login.
 func rootStep(ctx context.Context, out io.Writer, about string, commands []string, again, interrupted string) error {
 	fmt.Fprintln(out, about)
 	for _, c := range commands {
@@ -315,11 +315,18 @@ func rootStep(ctx context.Context, out io.Writer, about string, commands []strin
 	}
 	if err := sudoLogin(out, again, true); err != nil {
 		if ctx.Err() != nil {
-			return interruption{errors.New(interrupted)}
+			return interruptedStep(interrupted, again)
 		}
 		return err
 	}
 	return nil
+}
+
+// interruptedStep is a step the person interrupted, exit 130: sentence,
+// which says what was left as it was, then the command that goes on,
+// again, the one the person gave.
+func interruptedStep(sentence, again string) error {
+	return interruption{fmt.Errorf("%s Run `%s` again to go on.", sentence, again)}
 }
 
 // sudoLogin is unlockSudo, saying rootStepStop after whose password sudo
@@ -389,6 +396,40 @@ func dockerAnswers(ctx context.Context) bool {
 	return err == nil
 }
 
+// dockerNeeded refuses a first run that does not install Docker itself,
+// with no terminal or on a system other than Ubuntu 26.04, where Docker
+// does not answer this account, before anything is asked of Docker or
+// written: why (dockerSentence), and what mends that cause
+// (dockerRemedy). Only a Docker that is absent is to be installed: on
+// Ubuntu 26.04 the command again at a terminal, which installs it, or the
+// commands as root; elsewhere Docker's page. One installed that does not
+// answer is given, on Ubuntu 26.04, the commands it lacks, and elsewhere
+// its cause alone.
+func dockerNeeded(ctx context.Context, again string) error {
+	if machine.reachable(ctx) {
+		return nil
+	}
+	seen := seeDocker(ctx, olderThanGroup(ctx))
+	why, fixable := dockerSentence(seen)
+	if why == "" {
+		return nil
+	}
+	refusal := "CYFR needs Docker on this machine: " + why + ". Nothing was written"
+	if !fixable {
+		return errors.New(refusal)
+	}
+	commands, page := dockerRemedy()
+	switch {
+	case len(commands) > 0 && seen.absent:
+		return fmt.Errorf("%s. Run `%s` at a terminal, which installs it, or run this as root first:\n  sudo sh -c %s", refusal, again, shellQuote([]string{strings.Join(commands, " &&\n    ")}))
+	case len(commands) > 0:
+		return fmt.Errorf("%s. Run `%s` at a terminal, which runs this as root itself, or run it as root first:\n  sudo sh -c %s", refusal, again, shellQuote([]string{strings.Join(commands, " &&\n    ")}))
+	case page != "" && seen.absent:
+		return fmt.Errorf("%s. Install it (%s), then run `%s` again", refusal, page, again)
+	}
+	return errors.New(refusal)
+}
+
 // requirementCommands are the commands that give account what this machine
 // lacks of Docker, each only if needed.
 func requirementCommands(account string) []string {
@@ -412,7 +453,11 @@ func requirementCommands(account string) []string {
 // reach Docker: on Ubuntu 26.04 it says it installs what is missing and
 // installs it through one sudo, asking nothing, since CYFR does not run
 // without Docker (mayAdminister, rootStep); on macOS and Windows it
-// waits for Docker Desktop (awaitDockerDesktop). It answers true when the run
+// waits for Docker Desktop (awaitDockerDesktop). Where it installs nothing,
+// with no terminal or on another system, a Docker that does not answer
+// ends the first run there, saying so and how to get it (dockerNeeded),
+// before one CYFR per computer is asked of Docker (oneCYFR). It answers
+// true when the run
 // ends here, the rest of it run in a process carrying the docker group or
 // Docker Desktop declined, false when this process goes on to prepare
 // the project. Running cyfr up again is the retry.
@@ -423,7 +468,7 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 		return true, fmt.Errorf("%s. Then run `%s` again", loginAgain, commandSaid(again.said))
 	}
 	if !askTerminal() {
-		return false, nil
+		return false, dockerNeeded(ctx, again.typed())
 	}
 	if system := machine.system(); system == "darwin" || system == "windows" {
 		if machine.reachable(ctx) {
@@ -431,8 +476,11 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 		}
 		return awaitDockerDesktop(ctx, system, out)
 	}
-	if !machine.supported() || machine.reachable(ctx) {
+	if machine.reachable(ctx) {
 		return false, nil
+	}
+	if !machine.supported() {
+		return false, dockerNeeded(ctx, again.typed())
 	}
 	account, err := user.Current()
 	if err != nil {
@@ -441,12 +489,12 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 	commands := requirementCommands(account.Username)
 	if len(commands) > 0 {
 		fmt.Fprintln(out, "CYFR needs Docker on this machine.")
-		if err := mayAdminister(commands, out, "cyfr up"); err != nil {
+		if err := mayAdminister(commands, out, again.typed()); err != nil {
 			return false, err
 		}
-		err = rootStep(ctx, out, "Installing what it lacks with these commands, as root:", commands, "cyfr up", "Interrupted; Docker was not installed, so nothing was changed.")
+		err = rootStep(ctx, out, "Installing what it lacks with these commands, as root:", commands, again.typed(), "Interrupted; Docker was not installed, so nothing was changed.")
 		if err == nil && machine.apply(commands) != nil {
-			err = errors.New("Installing the requirements failed. Fix what is shown above, then run `cyfr up` again")
+			err = fmt.Errorf("Installing the requirements failed. Fix what is shown above, then run `%s` again", again.typed())
 		}
 		machine.forget()
 		if err != nil {
@@ -875,6 +923,16 @@ func shellQuote(argv []string) string {
 // credentialFlag stands with credentialPlaceholder for its value and a
 // hidden flag, one only the app passes, is not named at all.
 type continuation struct{ run, said []string }
+
+// typed is the command a sentence gives the person to run again: the one
+// they gave, or cyfr up for a first run no command line started (the
+// app's setup).
+func (c continuation) typed() string {
+	if len(c.said) == 0 {
+		return "cyfr up"
+	}
+	return commandSaid(c.said)
+}
 
 // credentialFlag marks a flag whose value is a credential: no sentence
 // prints its value back (continued).

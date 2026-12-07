@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ const hostingEnv = "CYFR_ENTERPRISE=on\nCYFR_BROWSER=proxy\nCYFR_HOST=localhost\
 // machine and ends on the create command with no setup link, and run again, as ensureEnvFileKeys, adds none of one
 // CYFR's keys.
 func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
-	newFirstRunScenario(t)
+	scenario := newFirstRunScenario(t)
 	askTerminal = func() bool { return true }
 	askInput = noInput{t}
 	text, err := runCommand(t, t.Context(), "up", "--no-pull", "--enterprise")
@@ -67,7 +68,7 @@ func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
 	if boot.Head.Browser != access.BrowserProxy || boot.BrowserAddress != "" || boot.Published == nil || boot.Head.Link() {
 		t.Errorf("the hosting machine boots as %+v at %q, want proxy with no browser address, its listener published, the link off", boot.Head, boot.BrowserAddress)
 	}
-	if strings.Contains(text, "/setup#") || !strings.HasSuffix(text, "  "+hostingCreate+"\n") || !strings.Contains(text, "The hosting machine started: your proxy forwards each CYFR's address to http://"+access.DefaultPublish+".") {
+	if strings.Contains(text, "/setup#") || !strings.HasSuffix(text, "  "+hostingCreate(scenario.project)+"\n") || !strings.Contains(text, "The hosting machine started: your proxy forwards each CYFR's address to http://"+access.DefaultPublish+".") {
 		t.Errorf("up --enterprise printed:\n%s", text)
 	}
 	if changes, err := ensureEnvFileKeys(".env"); err != nil || len(changes) != 0 {
@@ -77,9 +78,11 @@ func TestUpEnterpriseWritesAHostingMachine(t *testing.T) {
 
 // Every cyfr up that starts a hosting machine ends on the command that
 // makes each CYFR, so one whose first run ended before its start (an
-// interrupt) is told its next step when cyfr up goes on.
+// interrupt) is told its next step when cyfr up goes on. The command
+// enters CYFR's folder first, so it runs as printed from anywhere, the
+// home a new login lands in included.
 func TestUpOnAHostingMachineEndsOnTheCreateCommand(t *testing.T) {
-	newFirstRunScenario(t)
+	s := newFirstRunScenario(t)
 	if _, err := runCommand(t, t.Context(), "up", "--no-pull", "--enterprise"); err != nil {
 		t.Fatalf("up --enterprise: %v", err)
 	}
@@ -88,8 +91,21 @@ func TestUpOnAHostingMachineEndsOnTheCreateCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("up on the hosting machine: %v\n%s", err, text)
 	}
-	if !strings.HasSuffix(text, "Next: make each CYFR at the address your proxy serves it; the answer is its setup link:\n  "+hostingCreate+"\n") {
+	if !strings.HasSuffix(text, "Next: make each CYFR at the address your proxy serves it; the answer is its setup link:\n  "+hostingCreate(s.project)+"\n") {
 		t.Errorf("up on the hosting machine printed:\n%s", text)
+	}
+	if !strings.Contains(text, "Starting the hosting machine...\nThe hosting machine started: ") {
+		t.Errorf("up on the hosting machine does not say its start as it begins:\n%s", text)
+	}
+	if want := "\n  cd " + s.project + " && docker compose exec cyfr bin/cyfr rpc "; !strings.Contains(text, want) {
+		t.Errorf("the create command does not enter CYFR's folder, %s:\n%s", s.project, text)
+	}
+}
+
+// A folder a shell would split is quoted in the create command.
+func TestTheCreateCommandQuotesTheFolder(t *testing.T) {
+	if got := hostingCreate("/home/ann/my cyfr"); !strings.HasPrefix(got, "cd '/home/ann/my cyfr' && docker compose exec cyfr ") {
+		t.Errorf("the create command is %s", got)
 	}
 }
 
@@ -113,7 +129,7 @@ func TestUpEnterpriseSaysToLogInAgainWhereItRanThroughTheDockerGroup(t *testing.
 			}
 			text := out.String()
 			said := strings.Index(text, relogin)
-			if through && (said < 0 || said > strings.Index(text, hostingCreate)) {
+			if through && (said < 0 || said > strings.Index(text, "docker compose exec cyfr")) {
 				t.Errorf("up --enterprise through the docker group does not say to log in again before the create command:\n%s", text)
 			}
 			if !through && said >= 0 {
@@ -268,12 +284,54 @@ func TestUpOnAHostingMachinePrintsNoSetupLink(t *testing.T) {
 	if err := runUp(context.Background(), &out, false); err != nil {
 		t.Fatalf("cyfr up: %v\n%s", err, out.String())
 	}
-	if want := "The hosting machine started: your proxy forwards each CYFR's address to http://" + access.DefaultPublish + ".\n"; out.String() != want {
+	if want := "Starting the hosting machine...\nThe hosting machine started: your proxy forwards each CYFR's address to http://" + access.DefaultPublish + ".\n"; out.String() != want {
 		t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
 	}
 	for _, line := range s.log() {
 		if strings.Contains(line, " logs ") {
 			t.Errorf("cyfr up read the boot's log on a hosting machine: %s", line)
 		}
+	}
+}
+
+// A hosting machine has no CYFR of its own to reach or show: each command
+// that changes or prints how this machine's CYFR is reached or shown is
+// refused there in one sentence, before it asks, writes or starts
+// anything, its engine never opened and nothing run as root; cyfr access
+// status still answers.
+func TestAccessOnAHostingMachineIsRefused(t *testing.T) {
+	dir := cyfrHere(t)
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(hostingEnv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := standInMachine(t)
+	askInput = noInput{t}
+	dirs := openedDirs(t)
+	before := folderFiles(t, dir)
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{
+		{"access", "browser", "none", "--yes"},
+		{"access", "browser", "tailnet"},
+		{"access", "browser", "proxy", "--domain", "acme.example.com", "--proxy-hops", "1", "--yes"},
+		{"access", "link", "show"},
+		{"access", "link", "on", "--yes"},
+		{"access", "link", "rotate", "--yes"},
+		{"access", "screen", "on"},
+		{"access", "screen", "off"},
+	} {
+		command := "cyfr " + strings.Join(args[:2], " ")
+		want := "A hosting machine has no CYFR of its own for " + command + " to act on: each CYFR it holds is reached at the address its proxy serves."
+		if err := runCommandLine(t, args...); err == nil || err.Error() != want {
+			t.Errorf("%s answered %v, want %q", strings.Join(args, " "), err, want)
+		}
+	}
+	if len(*dirs) != 0 || s.applied != nil || s.authenticated != 0 {
+		t.Errorf("a refused command opened the engine in %q, applied %q, asked sudo %d times", *dirs, s.applied, s.authenticated)
+	}
+	if after := folderFiles(t, dir); !slices.Equal(after, before) {
+		t.Errorf("a refused command changed the folder:\n%q\nwas\n%q", after, before)
+	}
+	if err := runCommandLine(t, "access", "status"); err != nil && strings.Contains(err.Error(), "A hosting machine") {
+		t.Errorf("cyfr access status was refused: %v", err)
 	}
 }

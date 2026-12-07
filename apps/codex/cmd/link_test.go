@@ -282,7 +282,7 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
 
 	var out bytes.Buffer
-	if err := runLink(context.Background(), "off", true, &out); err != nil {
+	if err := runLink(context.Background(), "off", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link off: %v\n%s", err, out.String())
 	}
 	want := "CYFR will be reached " + reached + ".\n  Link for the CYFR app: on → off\n" +
@@ -300,7 +300,7 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := runLink(context.Background(), "on", true, &out); err != nil {
+	if err := runLink(context.Background(), "on", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link on: %v\n%s", err, out.String())
 	}
 	want = "CYFR will be reached " + reached + ".\n  Link for the CYFR app: off → on\n" +
@@ -331,7 +331,7 @@ func TestAccessLinkOnRefusesAMissingControlKey(t *testing.T) {
 		s.edit(".env", env)
 		for _, yes := range []bool{true, false} {
 			var out bytes.Buffer
-			if err := runLink(context.Background(), "on", yes, &out); err == nil || err.Error() != refused || out.Len() != 0 {
+			if err := runLink(context.Background(), "on", yes, "", &out); err == nil || err.Error() != refused || out.Len() != 0 {
 				t.Errorf("on with --yes %v answered %v after\n%s", yes, err, out.String())
 			}
 		}
@@ -352,20 +352,20 @@ func TestAccessLinkOnRefusesAMissingControlKey(t *testing.T) {
 func TestAccessLinkChangesNothingUnasked(t *testing.T) {
 	s := linkScenario(t, "")
 	before := read(t, ".env")
-	err := runLink(context.Background(), "on", true, &bytes.Buffer{})
+	err := runLink(context.Background(), "on", true, "", &bytes.Buffer{})
 	if err == nil || err.Error() != "The link for the CYFR app is on already. Nothing was changed." {
 		t.Errorf("a link on already answered %v", err)
 	}
 	var shown bytes.Buffer
 	locks := s.engine.locks
-	err = runLink(context.Background(), "off", false, &shown)
+	err = runLink(context.Background(), "off", false, "", &shown)
 	if !errors.Is(err, errNoTerminal) || s.engine.locks != locks || !strings.HasSuffix(shown.String(), "  Link for the CYFR app: on → off\n") {
 		t.Errorf("no terminal answered %v after\n%s", err, shown.String())
 	}
 	askTerminal = func() bool { return true }
 	askInput = strings.NewReader("no\n")
 	var declined bytes.Buffer
-	if err := runLink(context.Background(), "off", false, &declined); err != nil || !strings.HasSuffix(declined.String(), "Make this change? (yes/no) [no]: Nothing changed.\n") {
+	if err := runLink(context.Background(), "off", false, "", &declined); err != nil || !strings.HasSuffix(declined.String(), "Make this change? (yes/no) [no]: Nothing changed.\n") {
 		t.Errorf("a declined change answered %v:\n%s", err, declined.String())
 	}
 	if len(s.engine.switches) != 0 || read(t, ".env") != before {
@@ -383,16 +383,16 @@ func TestAccessLinkShow(t *testing.T) {
 	s.answer("rpc.out", linkText(l))
 	s.answer("logs.out", "booting\n")
 	var out bytes.Buffer
-	if err := runLink(context.Background(), "show", false, &out); err != nil || out.String() != linkSaid(t, reachLine, l.String()) {
+	if err := runLink(context.Background(), "show", false, "", &out); err != nil || out.String() != linkSaid(t, reachLine, l.String()) {
 		t.Errorf("show answered %v:\n%s", err, out.String())
 	}
 	s.answer("logs.out", notSetUp)
 	out.Reset()
-	if err := runLink(context.Background(), "show", false, &out); err != nil || out.String() != linkSaid(t, setupLine, l.String()+"/setup#"+linkSetupToken) {
+	if err := runLink(context.Background(), "show", false, "", &out); err != nil || out.String() != linkSaid(t, setupLine, l.String()+"/setup#"+linkSetupToken) {
 		t.Errorf("show on a CYFR no one is set up on answered %v:\n%s", err, out.String())
 	}
 	s.answer("rpc.out", linkMarker+"\n")
-	err := runLink(context.Background(), "show", false, &bytes.Buffer{})
+	err := runLink(context.Background(), "show", false, "", &bytes.Buffer{})
 	if err == nil || err.Error() != "The link for the CYFR app is not ready yet (the link service has not given the server its link). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped." {
 		t.Errorf("show of a link not ready answered %v", err)
 	}
@@ -400,7 +400,7 @@ func TestAccessLinkShow(t *testing.T) {
 		t.Errorf("show asked the endpoint %d times over three shows, want once each", n)
 	}
 	s.edit(".env", scenarioEnv)
-	err = runLink(context.Background(), "show", false, &bytes.Buffer{})
+	err = runLink(context.Background(), "show", false, "", &bytes.Buffer{})
 	if err == nil || !strings.HasPrefix(err.Error(), "The link for the CYFR app is off") {
 		t.Errorf("show of a link that is off answered %v", err)
 	}
@@ -427,12 +427,12 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	var out bytes.Buffer
 	// With no terminal and no --yes the change is shown, the address it
 	// would take unnamed, and not made.
-	if err := runLink(context.Background(), "rotate", false, &out); !errors.Is(err, errNoTerminal) || read(t, ".env") != before ||
+	if err := runLink(context.Background(), "rotate", false, "", &out); !errors.Is(err, errNoTerminal) || read(t, ".env") != before ||
 		out.String() != "This gives CYFR a new tunnel key. Its private address changes from "+testPrivate+" to a new one, and its link changes, so every installation of the CYFR app must be given the new link; each stays on the device list.\n"+addressBreaks() {
 		t.Errorf("rotate with no terminal answered %v and printed\n%s", err, out.String())
 	}
 	out.Reset()
-	if err := runLink(context.Background(), "rotate", true, &out); err != nil {
+	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v\n%s", err, out.String())
 	}
 	env := envAssignments(".env")
@@ -461,7 +461,7 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	s.engine.status = access.Status{}
 	mark := len(s.log())
 	out.Reset()
-	if err := runLink(context.Background(), "rotate", true, &out); err != nil {
+	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v", err)
 	}
 	if envAssignments(".env")[link.PublicVar] == public {
@@ -507,11 +507,11 @@ func TestAccessLinkRotateSaysWhatAnAddressChangeBreaks(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := runLink(context.Background(), "rotate", false, &out); !errors.Is(err, errNoTerminal) || out.String() != shown("a new one")+breaks {
+	if err := runLink(context.Background(), "rotate", false, "", &out); !errors.Is(err, errNoTerminal) || out.String() != shown("a new one")+breaks {
 		t.Errorf("rotate with no terminal answered %v and printed\n%s", err, out.String())
 	}
 	out.Reset()
-	if err := runLink(context.Background(), "rotate", true, &out); err != nil {
+	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v\n%s", err, out.String())
 	}
 	p, _ := link.ParsePublic(envAssignments(".env")[link.PublicVar])
@@ -522,7 +522,7 @@ func TestAccessLinkRotateSaysWhatAnAddressChangeBreaks(t *testing.T) {
 	// No one set up: nothing is signed in at the old address.
 	s.answer("logs.out", notSetUp)
 	out.Reset()
-	if err := runLink(context.Background(), "rotate", true, &out); err != nil {
+	if err := runLink(context.Background(), "rotate", true, "", &out); err != nil {
 		t.Fatalf("cyfr access link rotate: %v", err)
 	}
 	if strings.Contains(out.String(), "The address changes, so:") {

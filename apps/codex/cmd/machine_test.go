@@ -146,6 +146,12 @@ const stoppedAtSudo = "Interrupted; the AppArmor profile was not loaded, so noth
 // an interrupt stopped at sudo's own prompt.
 const dockerStoppedAtSudo = "Interrupted; Docker was not installed, so nothing was changed."
 
+// goOn is an interrupted step's sentence ending on the command that goes
+// on, again, the one the person gave (interruptedStep).
+func goOn(sentence, again string) string {
+	return sentence + " Run `" + again + "` again to go on."
+}
+
 // interruptAtSudo makes sudo's own prompt on the machine authenticate
 // stands for the place a person presses Ctrl-C: the interrupt ends the
 // context it returns, and sudo, which the same Ctrl-C ends, refuses.
