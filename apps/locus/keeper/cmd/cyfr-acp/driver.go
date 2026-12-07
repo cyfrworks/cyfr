@@ -825,7 +825,10 @@ func (d *driver) event(t string) *brainwire.Event {
 	return brainwire.NewEvent(t).Set("gen", d.gen).SetOptional("work", work)
 }
 
-// said says the message under way whole.
+// said says the message under way whole. A message whose whole text is
+// blank is said of nothing, so no empty line of the turn's is stored: what
+// streamed of it lands no row, and the holder withdraws it at the native
+// turn's end (Aqua.Harness.Program).
 func (d *driver) said() error {
 	if d.message == "" {
 		return nil
@@ -834,6 +837,9 @@ func (d *driver) said() error {
 	d.message = ""
 	d.text.Reset()
 	d.broken = false
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
 	return d.c.EmitText(d.event("said").Set("message", id), "text", text)
 }
 

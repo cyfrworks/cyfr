@@ -51,6 +51,9 @@ import (
 //	          messageId before and after the call; `midblank` says words,
 //	          calls, says a bare line feed, calls again, then says more,
 //	          with no messageId
+//	blankstep says words, then a step whose whole text is a bare line
+//	          feed, then more words, each under a messageId of its own as
+//	          OpenCode names each model step's
 //	around    says words in two chunks, runs a tool of its own, then says more:
 //	          with no messageId, as agy 1.5.16 writes its chunks (F4), and
 //	          for OpenCode under a messageId of each model step's, as 2.4.1
@@ -684,6 +687,11 @@ func fakeACP() int {
 				"title": "Run broken_tool", "rawInput": map[string]any{},
 				"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "it failed"}}}})
 			reply("ran them")
+		case strings.Contains(words, "blankstep"):
+			for _, step := range [][2]string{{"msg_step_1", "Before."}, {"msg_step_2", "\n"}, {"msg_step_3", "After it."}} {
+				update(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": step[0], "content": map[string]any{"type": "text", "text": step[1]}})
+			}
+			finish(map[string]any{"stopReason": "end_turn", "usage": usage})
 		case strings.Contains(words, "midblank"):
 			callFiles := func(n int) {
 				call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": fmt.Sprintf("call_blank_%d", n), "name": "mcp_cyfr_files",

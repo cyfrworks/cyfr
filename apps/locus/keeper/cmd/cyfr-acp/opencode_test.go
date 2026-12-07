@@ -307,6 +307,26 @@ func TestOpenCodesWordsBeforeACallOfCYFRsAreSaidBeforeIt(t *testing.T) {
 	}
 }
 
+// A step of OpenCode's whose whole text is blank is said of nothing: it
+// streamed, and no empty line of Aqua's is stored; the steps around it are
+// said as they were.
+func TestOpenCodesBlankStepIsNotSaid(t *testing.T) {
+	s := startOpenCode(t, "")
+	freshOpenCode(s, map[string]any{})
+	postText(s, "stp_blank", "trn_1", "blankstep")
+	got := s.until("idle")
+	saidHolds(t, got, []string{"Before.", "After it."})
+	streamed := ""
+	for _, e := range ofType(got, "text") {
+		if e["message"] == "msg_step_2" {
+			streamed += e["delta"].(string)
+		}
+	}
+	if streamed != "\n" {
+		t.Fatalf("the blank step streamed as it was written: %q", streamed)
+	}
+}
+
 // A sub-agent's frames, each marked as its child session's, are none of the
 // turn's: its words, reasoning and tool emit nothing, and the call that
 // started it starts and ends (#1237, S3 F5).
