@@ -199,6 +199,7 @@ the verbs the click sent.
 | `policy` | ordinary requests and checks on a canvas open, none framed as an escape (below) |
 | `disconnect` | the phone's or the PC's socket is cut: the canvas is marked disconnected, still drawn, and its frame is inert; regained, the canvas is live and the shell moves to another thread again |
 | `failed_fire` | a feed bound at one minute for this step alone: the fixture claims a seq, the scheduler's own fire at the due minute claims a later one and ends with an error, having run nothing and accepted nothing, and the fixture's claim is then accepted; the step records the seqs, the fires' runs and errors, and whether the accepted seq moved, and the binding is removed. Why a fire failed is not observable: the store keeps no reason for a fire's error |
+| `page_reload` | with `markets` shown at its own address, Settings opened from the shelf's gear and the page reloaded: Settings stands at its own address with `markets`' canvas under it, not the daily thread's, and Settings' close leaves `markets`' address with its canvas shown and no page over it |
 
 The steps run in this order in each browser: the first eleven on the
 daily thread's shipped canvas and the workspace threads' probe and written

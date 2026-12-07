@@ -14,7 +14,7 @@ const steps = [
   "two_canvases", "attention_moves", "switch", "written_canvas", "feed_chart", "app_over_canvas",
   "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
   "validation_failures", "crash_fallback", "activation", "grant_control", "request",
-  "rebound_control", "connection_allowlist", "policy", "disconnect", "failed_fire",
+  "rebound_control", "connection_allowlist", "policy", "disconnect", "failed_fire", "page_reload",
 ];
 
 function record(hostClass) {

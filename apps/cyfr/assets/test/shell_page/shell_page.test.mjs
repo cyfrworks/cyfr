@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, test} from "node:test"
 
-import ShellPage, {desktopKey, focusOf, shellKeyOf, threadOf} from "../../js/hooks/shell_page.js"
+import ShellPage, {desktopKey, focusOf, heldOf, shellKeyOf, threadOf} from "../../js/hooks/shell_page.js"
 
 const ORIGIN = "https://cyfr.example"
 let windowListeners
@@ -18,8 +18,25 @@ function at(href) {
     }
   }
 }
-beforeEach(() => at("/a/@alice"))
-afterEach(() => delete globalThis.window)
+// The tab's history: the current entry's state, replaced in place (the
+// address untouched, as `replaceState(state, "")` leaves it).
+function entry(state) {
+  globalThis.history = {
+    state,
+    replaceState(next, _title, url) {
+      assert.equal(url, undefined, "the address is left as it is")
+      this.state = next
+    }
+  }
+}
+beforeEach(() => {
+  at("/a/@alice")
+  entry(null)
+})
+afterEach(() => {
+  delete globalThis.window
+  delete globalThis.history
+})
 
 // The hook as LiveView mounts it: the shell's pushes it handles, the
 // events it pushes (`page_shown` apart, which `shown` reads), and the page
@@ -333,28 +350,95 @@ describe("the desktop's keys", () => {
   })
 })
 
-describe("a Dashboard page over the desktop", () => {
+// Whether the address is a page's is the shell's to read, as the router
+// does (PrismWeb.DesktopLive.own?/1): the hook tells it the path alone.
+describe("the page's address", () => {
   test("is told to the shell when the hook mounts, and on each move that changes it", () => {
-    at("/a/@alice/settings")
+    at("/a/@alice/settings?section=keys")
     const {shown} = mount()
-    assert.deepEqual(shown, [{desktop: false}])
+    assert.deepEqual(shown, [{path: "/a/@alice/settings"}])
 
-    windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to: ORIGIN + "/a/@alice/vault"}})
-    assert.deepEqual(shown, [{desktop: false}], "a move between two pages changes nothing")
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/settings?section=vault"}})
+    assert.deepEqual(shown, [{path: "/a/@alice/settings"}], "a move to the same path changes nothing")
 
-    windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to: ORIGIN + "/a/@alice"}})
-    assert.deepEqual(shown, [{desktop: false}, {desktop: true}])
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to: ORIGIN + "/a/@alice/workspace/thr_01"}})
+    assert.deepEqual(shown, [{path: "/a/@alice/settings"}, {path: "/a/@alice/workspace/thr_01"}])
   })
 
-  test("a workspace thread's address is its canvas, no page", () => {
+  // A shell that joins again is a new view, told nothing yet.
+  test("is told to the shell again when the shell joins again", () => {
     at("/a/@alice/workspace/thr_01")
-    assert.deepEqual(mount().shown, [{desktop: true}])
+    const {hook, shown} = mount()
+    hook.disconnected()
+    hook.reconnected()
+    assert.deepEqual(shown, [{path: "/a/@alice/workspace/thr_01"}, {path: "/a/@alice/workspace/thr_01"}])
+  })
+})
+
+describe("the thread shown, kept in the page's history entry", () => {
+  test("is the workspace thread the shell says it shows, beside LiveView's own state, and nothing for the daily thread", () => {
+    entry({type: "redirect", id: "phx-1"})
+    const {handlers} = mount()
+    handlers.thread_shown({canvas: "thr_01"})
+    assert.deepEqual(history.state, {type: "redirect", id: "phx-1", canvas: "thr_01"})
+    handlers.thread_shown({canvas: null})
+    assert.deepEqual(history.state, {type: "redirect", id: "phx-1"})
   })
 
-  test("the desktop's own addresses are no page", () => {
-    for (const path of ["/", "/a", "/a/@alice", "/a/@alice/?publisher=p&tincture_name=n"]) {
-      at(path)
-      assert.deepEqual(mount().shown, [{desktop: true}], path)
+  test("is kept in the entry each move of the page lands on", () => {
+    const {handlers} = mount()
+    handlers.thread_shown({canvas: "thr_01"})
+    entry({type: "redirect", id: "phx-2"})
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to: ORIGIN + "/a/@alice/settings"}})
+    assert.deepEqual(history.state, {type: "redirect", id: "phx-2", canvas: "thr_01"})
+  })
+
+  test("is written nowhere before the shell has said which thread it shows", () => {
+    at("/a/@alice/settings")
+    entry({canvas: "thr_09"})
+    mount()
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "initial"}})
+    assert.deepEqual(history.state, {canvas: "thr_09"})
+  })
+
+  // A reload under a page: the shell begins on the daily thread, and the
+  // page's address names none.
+  test("is handed back to the shell as held when the hook mounts on a page's address", () => {
+    at("/a/@alice/settings")
+    entry({type: "redirect", canvas: "thr_01"})
+    const {pushed} = mount()
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true, held: true}}])
+  })
+
+  test("is not handed back on an address that names its thread, or when the entry holds none", () => {
+    at("/a/@alice/workspace/thr_02")
+    entry({canvas: "thr_01"})
+    assert.deepEqual(mount().pushed, [{event: "switch_canvas", payload: {canvas: "thr_02", first: true}}])
+
+    at("/a/@alice/settings")
+    entry({type: "redirect"})
+    assert.deepEqual(mount().pushed, [])
+  })
+
+  // The rejoined shell's own daily thread reaches the entry before the
+  // rejoin is told to the hook.
+  test("is handed back at the shell's rejoin as the entry held it when the socket dropped", () => {
+    at("/a/@alice/settings")
+    entry({canvas: "thr_01"})
+    const {hook, handlers, pushed} = mount()
+    pushed.length = 0
+    hook.disconnected()
+    handlers.thread_shown({canvas: null})
+    hook.reconnected()
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true, held: true}}])
+  })
+})
+
+describe("heldOf", () => {
+  test("reads a workspace thread's id from an entry's state, and nothing else", () => {
+    assert.equal(heldOf({canvas: "thr_01", type: "patch"}), "thr_01")
+    for (const state of [null, undefined, {}, {canvas: ""}, {canvas: "daily"}, {canvas: 42}, {canvas: {id: "x"}}]) {
+      assert.equal(heldOf(state), null, JSON.stringify(state))
     }
   })
 })

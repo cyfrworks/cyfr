@@ -25,10 +25,22 @@
 // picture) fetches the file's address as a download, the page staying
 // where it is.
 //
-// After each move of the page it tells the shell whether a Dashboard page is
-// now drawn over the desktop (`page_shown`, `desktop` true on the desktop's
-// own address), so the prompts the desktop raises on its own wait behind
-// the page rather than stand modal over its asks.
+// After each move of the page, and when the shell joins again, it tells the
+// shell the page's address (`page_shown`, its path), which the shell reads
+// as the router does to know whether a Dashboard page is now drawn over the
+// desktop, so the prompts the desktop raises on its own wait behind the
+// page rather than stand modal over its asks.
+//
+// The shell tells it each thread it comes to show (`thread_shown`: a
+// workspace thread's id, or null for the daily thread), which it keeps in
+// the page's history entry, that id and nothing else, after each move of
+// the page too. When the shell begins (this hook's mount, or the shell's
+// rejoin) on an address that names no thread, the thread the entry held is
+// handed to the shell as `switch_canvas` marked `held`, and the shell takes
+// it only under a Dashboard page: a reload or a reconnect keeps the thread
+// under the page. A rejoin's own `thread_shown` (the new shell's daily
+// thread) can reach the entry before the rejoin is told, so the entry is
+// read when the socket drops.
 //
 // The picker's keys are the desktop's: an arrow, Enter or Escape typed on
 // the desktop is handed to the shell as `keynav`, and one typed into a
@@ -114,8 +126,25 @@ export function focusOf(href, origin) {
   return publisher && name ? {publisher, name} : null
 }
 
+// The workspace thread a history entry's state holds, or null.
+export function heldOf(state) {
+  const canvas = state && state.canvas
+  return typeof canvas === "string" && canvas !== "" && canvas !== "daily" ? canvas : null
+}
+
+// Keeps `canvas` (a workspace thread's id, or null) in the current history
+// entry's state, beside what LiveView keeps there, the address untouched.
+function hold(canvas) {
+  const state = {...(history.state || {})}
+  if (canvas) state.canvas = canvas
+  else delete state.canvas
+  history.replaceState(state, "")
+}
+
 const ShellPage = {
   mounted() {
+    const held = heldOf(history.state)
+
     this.handleEvent("navigate", ({to, replace}) => {
       if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//"))
         this.js().navigate(to, {replace: replace === true})
@@ -158,11 +187,24 @@ const ShellPage = {
       } catch {
         return
       }
-      const desktop = DESKTOP.test(url.pathname) || THREAD.test(url.pathname)
-      if (desktop !== this._desktop) {
-        this._desktop = desktop
-        this.pushEvent("page_shown", {desktop})
+      if (url.pathname !== this._path) {
+        this._path = url.pathname
+        this.pushEvent("page_shown", {path: url.pathname})
       }
+    }
+
+    // The thread the shell told it last, kept in the entry the page is at;
+    // nothing before the shell has told it one.
+    this.handleEvent("thread_shown", ({canvas}) => {
+      this._canvas = typeof canvas === "string" && canvas !== "" ? canvas : null
+      hold(this._canvas)
+    })
+
+    // The thread the entry held, handed to the shell beginning on an
+    // address that names none.
+    this._handBack = (thread) => {
+      if (thread && !threadOf(window.location.href, window.location.origin))
+        this.pushEvent("switch_canvas", {canvas: thread, first: true, held: true})
     }
 
     // A move names where the page went. A join's stop (`initial`) is the
@@ -172,24 +214,34 @@ const ShellPage = {
     this._onMoved = (event) => {
       const detail = event.detail || {}
       const href = (detail.kind !== "initial" && detail.to) || window.location.href
+      if (this._canvas !== undefined) hold(this._canvas)
       shown(href)
       focus(href, false)
     }
     window.addEventListener("phx:page-loading-stop", this._onMoved)
     shown(window.location.href)
     focus(window.location.href, true)
+    this._handBack(held)
 
     // The shell joined again after a reconnect, a new view with no thread
-    // it came from: the address it begins at is its first again.
+    // it came from and no address told: the address it begins at is its
+    // first again, or the thread the entry held when the socket dropped.
     this._begun = () => {
+      this._path = undefined
+      shown(window.location.href)
       const thread = threadOf(window.location.href, window.location.origin)
       if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true})
+      this._handBack(this._held)
     }
 
     this._onKey = (event) => {
       if (desktopKey(event)) this.pushEvent("keynav", {key: event.key})
     }
     window.addEventListener("keydown", this._onKey)
+  },
+
+  disconnected() {
+    this._held = heldOf(history.state)
   },
 
   reconnected() {
