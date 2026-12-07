@@ -673,9 +673,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Link` is the tunnel listener's decision of each peer's reach, its " <>
           "control channel (`CyfrWeb.Ingress.LinkControl`), and the link and a pasted " <>
           "request the console shows and reads. " <>
-          "`Sanctum.Door` is the allowlist's read of the entry a deny's value names, the " <>
-          "account a name names among them, before it asks to confirm the deny " <>
-          "(`entry/3`), which writes no entry; the deny does. " <>
+          "`Sanctum.Door` is the sign-in page's one refusal sentence (`refusal_message/0`) " <>
+          "and the allowlist's read of the entry a deny's value names before it asks to " <>
+          "confirm the deny (`entry/3`), which writes no entry; the deny does. " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
           "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
@@ -2078,8 +2078,8 @@ defmodule Cyfr.Boundaries do
       report_storage: 2,
       slide: 2
     ],
-    # The allowlist's deny reads the entry its value names, as the deny
-    # itself reads it, before it asks to be confirmed.
+    # The sign-in page's one refusal sentence, and the allowlist's read of
+    # the entry a deny's value names before it asks to be confirmed.
     "Sanctum.Door" => [entry: 3, refusal_message: 0],
     "Sanctum.Door.Store" => [requests: 1],
     "Sanctum.Egress" => [pinned_request: 5],

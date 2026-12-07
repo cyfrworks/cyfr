@@ -65,9 +65,9 @@ Each release carries the CYFR app for Apple silicon Macs, and for Windows and Li
 
 The usual way: CYFR runs on a server elsewhere, and you reach it from the CYFR app on your own computer, by its link, with no browser address and no Tailscale account.
 
-1. On the server, run the install line under [Develop with Codex + Prism](#develop-with-codex--prism) (on a Linux other than Ubuntu 26.04 LTS, install Docker first). It ends in `cyfr up`, which starts CYFR with its link on and prints the setup link for the CYFR app, `cyfr://link/…/setup#…`, with its QR code; `cyfr access link show` prints it again.
+1. On the server, install `cyfr` and run `cyfr up` ([Setup](#setup)): it ends on the setup link for the CYFR app.
 2. On your computer, install the CYFR app (above), press **Connect** and paste that link. It opens this CYFR's setup: sign in with your account, or create it, and you are its first person and its administrator, with this installation on your device list.
-3. To let someone else in, send them this CYFR's link and an invitation their app alone can use ([Setup](#setup)). A browser needs a browser address, which [`cyfr access browser`](#how-cyfr-is-reached) adds on the server.
+3. To let someone else in, send them this CYFR's link and an invitation their app alone can use ([Signing in, and what a first sign-in needs](#signing-in-and-what-a-first-sign-in-needs)). A browser needs a browser address, which [`cyfr access browser`](#how-cyfr-is-reached) adds on the server.
 
 ### Deploy it for end users
 
