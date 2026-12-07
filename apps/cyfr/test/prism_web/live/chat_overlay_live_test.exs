@@ -212,6 +212,51 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a person added in the new thread's pane takes back the refusal of their name there, and the others stay said",
+       %{conn: conn, alice: alice} do
+    dave = test_user()
+
+    %{account: %{identifier: identifier}, dir: dir} =
+      Sanctum.Test.DirectoryServer.member!(dave.user_id)
+
+    record_namespace!(dave)
+    # No account holds the name yet.
+    Sanctum.Test.RegistryStub.handles!(%{}, dir.url)
+
+    {view, _feed} = mount_chat(conn)
+    open!(view)
+    view |> element("#new-with-people") |> render_click()
+
+    view
+    |> form("#new-shared-thread", %{
+      "title" => "Garden",
+      "people" => "#{dave.namespace}, nobody-here"
+    })
+    |> render_submit()
+
+    render_async(view, 5_000)
+    {:ok, [garden]} = Sanctum.SharedThreads.list(Arca.Test.SuiteBoot.instance(), alice.user_id)
+    assert has_element?(view, "#chat-error", "Not added: #{dave.namespace} (")
+    assert has_element?(view, "#chat-error", "nobody-here (")
+
+    # The name's account appears, and the person is added from the pane.
+    Sanctum.Test.RegistryStub.handles!(%{dave.namespace => identifier}, dir.url)
+    pane = find_live_child(view, "chat-thread-" <> garden.id)
+    pane |> form("#shared-add", %{"person" => "@#{dave.namespace}"}) |> render_submit()
+    render_async(pane, 5_000)
+    assert has_element?(pane, "#shared-flash-info", "Added.")
+
+    wait_until(
+      fn -> not has_element?(view, "#chat-error", dave.namespace) end,
+      5_000,
+      "the refusal of the name added taken back"
+    )
+
+    assert has_element?(view, "#chat-error", "Not added: nobody-here (")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # A list never read is no empty list: the panel says it could not be
   # read, and never that the person shares no thread. The failed reads log.
   @tag :capture_log

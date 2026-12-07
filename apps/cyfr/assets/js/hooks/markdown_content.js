@@ -16,6 +16,12 @@ import {marked} from "../../vendor/marked.esm.js"
 import DOMPurify from "../../vendor/purify.es.mjs"
 import hljs from "../../vendor/highlight.min.js"
 
+const HTML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}
+
+function escapeHTML(text) {
+  return text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c])
+}
+
 // Configure marked's renderer once, through marked.use.
 let markedConfigured = false
 function ensureMarkedConfig() {
@@ -24,9 +30,13 @@ function ensureMarkedConfig() {
   marked.use({
     breaks: true,
     renderer: {
+      // A fence that names no language is drawn plain: what it holds may be
+      // prose, which a guessed language would colour as code.
       code({ text, lang }) {
         let highlighted
-        if (lang && hljs.getLanguage(lang)) {
+        if (!lang) {
+          highlighted = escapeHTML(text)
+        } else if (hljs.getLanguage(lang)) {
           highlighted = hljs.highlight(text, { language: lang }).value
         } else {
           highlighted = hljs.highlightAuto(text).value
