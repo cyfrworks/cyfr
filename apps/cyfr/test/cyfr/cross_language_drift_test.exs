@@ -366,10 +366,21 @@ defmodule Cyfr.CrossLanguageDriftTest do
     assert type_keys == ~w(id operation expires_at),
            "Sanctum.Consent's confirmation_required type must be exactly id, operation, expires_at"
 
-    for key <- ~w(id operation expires_at) do
+    for key <- ~w(id operation) do
       assert confirmation_go =~ ~s(payload["#{key}"]),
              "payload key #{key} not read by root.go's confirmation_required case"
     end
+
+    # The expiry has one parser, which the case and the terminal's wait
+    # both call.
+    [expiry_go] =
+      Regex.run(~r/\nfunc confirmationExpiry\(.*?\n\}/s, root_go, capture: :first)
+
+    assert confirmation_go =~ "confirmationExpiry(payload)",
+           "root.go's confirmation_required case does not read the expiry"
+
+    assert expiry_go =~ ~s(payload["expires_at"]),
+           "payload key expires_at not read by root.go's confirmationExpiry"
 
     assert confirmation_go =~ "Prism", "root.go does not send the person to Prism to confirm"
   end

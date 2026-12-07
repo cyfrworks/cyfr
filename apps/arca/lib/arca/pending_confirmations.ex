@@ -62,6 +62,10 @@ defmodule Arca.PendingConfirmations do
       still act as one. It runs in its own transaction or nested in a caller's, so
       an action whose effect opens a row consumes in the transaction that
       opens it. `check/3` asks the same question and writes nothing.
+    * `withdraw/3` cancels the open, unexpired record whose secret the
+      asker presents, by the credential that opened it: the asker's own
+      cancel, which narrows and never needs a proof. Any other case,
+      another opener among them, is `:not_open` alike.
     * `void_confirmed_by!/2` voids the open records a revoked paired
       client confirmed, inside the transaction of the standing transition
       or the revocation that revokes it.
@@ -266,6 +270,27 @@ defmodule Arca.PendingConfirmations do
   end
 
   def cancel(%Prima.Actor{}, _ref), do: {:error, :no_athanor}
+
+  @doc """
+  Withdraw the record whose secret is `id` (the store looks it up by
+  `Prima.Confirmation.ref/1` of it), by the credential that opened it,
+  `opener`: cancelled, pending or confirmed, while it is unexpired.
+  Succeeds once. A record ended or expired, one another credential
+  opened, and no record of that secret here are all `:not_open`, so the
+  answer tells a caller nothing of a record it did not open.
+  """
+  @spec withdraw(Prima.Actor.t(), String.t(), String.t()) :: {:ok, row()} | {:error, term()}
+  def withdraw(%Prima.Actor{athanor_id: athanor_id} = actor, id, opener)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_binary(opener) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.withdraw", fn ->
+      Arca.Repo.locking_transaction(fn ->
+        Arca.Repo.committed(withdraw_in(actor, Confirmation.ref(id), opener))
+      end)
+    end)
+    |> Arca.Data.project()
+  end
+
+  def withdraw(%Prima.Actor{}, _id, _opener), do: {:error, :no_athanor}
 
   @doc "The record `ref` in the actor's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
@@ -612,6 +637,21 @@ defmodule Arca.PendingConfirmations do
       if count == 1,
         do: {:ok, Arca.Repo.get!(PendingConfirmation, ref)},
         else: {:error, :not_open}
+    end
+  end
+
+  defp withdraw_in(actor, ref, opener) do
+    now = Arca.ServerMetaStorage.now!()
+
+    with {:ok, record} <- locked(actor, ref),
+         true <- opener?(opener) and record.opener == opener and record.state in @open,
+         :ok <- unexpired(record, now) do
+      case close(actor, ref, "cancelled") do
+        {:ok, row} -> {:ok, row}
+        {:error, _ended} -> {:error, :not_open}
+      end
+    else
+      _not_open -> {:error, :not_open}
     end
   end
 

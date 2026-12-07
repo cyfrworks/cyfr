@@ -54,6 +54,8 @@ defmodule Prima.MCP.WireVectorsTest do
     assert Protocol.meta_client_info_key() == meta["client_info"]
     assert Protocol.meta_client_capabilities_key() == meta["client_capabilities"]
     assert Protocol.meta_server_info_key() == meta["server_info"]
+    assert Protocol.meta_confirmation_id_key() == meta["confirmation_id"]
+    assert Protocol.meta_confirmation_withdraw_key() == meta["confirmation_withdraw"]
 
     request = %{
       "params" => %{"_meta" => %{meta["protocol_version"] => @vectors["protocol_version"]}}

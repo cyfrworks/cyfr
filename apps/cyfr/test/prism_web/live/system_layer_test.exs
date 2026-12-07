@@ -264,6 +264,14 @@ defmodule PrismWeb.SystemLayerTest do
     # The hop names the layer that asks for it: every hook on a page
     # hears every push.
     assert_push_event(view, "system_layer:hop", %{layer: "system-layer", url: url})
+
+    # The prompt says where its passkey step went.
+    assert has_element?(
+             view,
+             ~s([data-test="confirmation-status"]),
+             "its step opened in a new tab"
+           )
+
     [_page, fragment] = String.split(url, "#", parts: 2)
     {:ok, request} = fragment |> Prima.SignIn.parse_fragment() |> elem(1) |> Prima.SignIn.decode()
     ctx = view_context(view)
@@ -5457,6 +5465,69 @@ defmodule PrismWeb.SystemLayerTest do
       assert has_element?(view, ~s([data-test="confirmation-preview"]), name)
       assert has_element?(view, ~s([data-test="confirmation-asker"]), "a browser signed in")
       refute html =~ id
+      end_views()
+    end
+
+    test "is not shown as the layer mounts once it is confirmed: it asks nothing more of the person",
+         %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      other = other_session!(person_context(user, athanor))
+
+      # Asked by a client that then went away, and proven before this page
+      # mounted: only its asker could complete it.
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               PrismWeb.Ops.call_tool(other, "vault/create", %{
+                 "name" => "asked-and-left-#{System.unique_integer([:positive])}",
+                 "kind" => "api_key",
+                 "fields" => %{"KEY" => "sk-left"},
+                 "destination" => %{"hosts" => ["api.example.com"]}
+               })
+
+      ref = Prima.Confirmation.ref(id)
+      Sanctum.TestContext.prove!(other, ref)
+
+      {:ok, view, _html} =
+        live_isolated(conn, Host,
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+        )
+
+      assert open_prompt(view) == nil
+      refute render(view) =~ Prompt.confirmation_id(ref)
+      end_views()
+    end
+  end
+
+  describe "a request its asker withdrew" do
+    test "leaves the page it showed on, and no page that mounts after shows it", %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      other = other_session!(person_context(user, athanor))
+      session = %{"athanor_id" => athanor.id, "test" => self()}
+
+      {:ok, view, _html} = live_isolated(conn, Host, session: view_session(session))
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               PrismWeb.Ops.call_tool(other, "vault/create", %{
+                 "name" => "withdrawn-#{System.unique_integer([:positive])}",
+                 "kind" => "api_key",
+                 "fields" => %{"KEY" => "sk-withdrawn"},
+                 "destination" => %{"hosts" => ["api.example.com"]}
+               })
+
+      prompt_id = Prompt.confirmation_id(Prima.Confirmation.ref(id))
+      wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "the opened fact")
+
+      # The asker leaves its wait, as the terminal's Ctrl-C does.
+      assert {:error, {:conflict, _cancelled}} =
+               Sanctum.Consent.withdraw(%{other | confirmation_id: id})
+
+      wait_until(fn -> open_prompt(view) == nil end, 2_000, "the cancelled fact")
+
+      {:ok, again, _html} = live_isolated(conn, Host, session: view_session(session))
+      assert open_prompt(again) == nil
       end_views()
     end
   end

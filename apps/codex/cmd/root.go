@@ -252,6 +252,8 @@ func clientAt(address string) *mcp.Client {
 		interactive: confirmationTerminal,
 		lines:       confirmationInput,
 		now:         time.Now,
+		interrupts:  nextInterrupt,
+		bound:       withdrawalBound,
 	}).wait
 
 	if flagToken != "" {
@@ -291,8 +293,12 @@ func serverURL(cfg *config.Config) string {
 // Pass an optional prefix string (e.g. "Register failed") for the fallback.
 func handleToolError(err error, prefix ...string) error {
 	// Leaving a wait for a fresh confirmation is the person's own Ctrl-C:
-	// Execute prints nothing for it and main exits 130.
+	// Execute prints the line it left (an interruption) and nothing else,
+	// and main exits 130.
 	if errors.Is(err, prompt.ErrAborted) {
+		if i := (interruption{}); errors.As(err, &i) {
+			return i
+		}
 		return prompt.ErrAborted
 	}
 	if msg, ok := explainConsentError(err); ok {
@@ -399,8 +405,8 @@ func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) stri
 			record = confirmation.Ref(id)
 		}
 		expiry := ""
-		if expiresAt, _ := payload["expires_at"].(string); expiresAt != "" {
-			expiry = fmt.Sprintf(" before %s", expiresAt)
+		if expiresAt, ok := confirmationExpiry(payload); ok {
+			expiry = " before " + expiresAt.Local().Format(localTimeLayout)
 		}
 		return fmt.Sprintf("Confirmation required: %s needs a fresh confirmation; nothing was changed.\n  Confirm %s in Prism or on the box%s, where this key or client is named as the one asking.", operation, record, expiry)
 	}
@@ -489,12 +495,31 @@ var (
 // record's expiry. Off a terminal, or
 // past the expiry, it ends at once with the signal itself, which the
 // command prints before exiting 1: nothing was changed, and the id is
-// dropped with the process. Ctrl-C leaves it (exit 130).
+// dropped with the process. Ctrl-C cancels the request (leave) and exits
+// 130.
 type confirmationWait struct {
 	out         io.Writer
 	interactive func() bool
 	lines       func() <-chan []byte
 	now         func() time.Time
+	// interrupts is the person's next Ctrl-C (or the terminal closing)
+	// while the wait leaves, and its release.
+	interrupts func() (<-chan os.Signal, func())
+	// bound is how long leaving waits for the withdrawal's answer.
+	bound time.Duration
+}
+
+// withdrawalBound is how long a wait the person left gives its request's
+// withdrawal before it leaves without an answer.
+const withdrawalBound = 5 * time.Second
+
+// nextInterrupt is the process's next Ctrl-C, SIGTERM or SIGHUP: Main's
+// context is already cancelled by the first, so a second reaches only
+// this.
+func nextInterrupt() (<-chan os.Signal, func()) {
+	next := make(chan os.Signal, 1)
+	signal.Notify(next, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	return next, func() { signal.Stop(next) }
 }
 
 func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, again bool) error {
@@ -516,11 +541,11 @@ func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, 
 		expired = timer.C
 	}
 
-	fmt.Fprintln(w.out, "  Press Enter once confirmed, Ctrl-C to leave it.")
+	fmt.Fprintln(w.out, "  Press Enter once confirmed, Ctrl-C to cancel it.")
 
 	select {
 	case <-ctx.Done():
-		return prompt.ErrAborted
+		return w.leave(pending, expiresAt, expires)
 	case <-expired:
 		return pending
 	case line, open := <-w.lines():
@@ -531,6 +556,53 @@ func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, 
 		return nil
 	}
 }
+
+// leave is the person's Ctrl-C at the wait: the request is withdrawn
+// (mcp.ConsentError.Withdraw), within w.bound and until a second Ctrl-C,
+// and one line says what became of it. Every way out exits 130, and none
+// claims a cancel the CYFR did not report.
+func (w *confirmationWait) leave(pending *mcp.ConsentError, expiresAt time.Time, expires bool) error {
+	id, _ := pending.Payload["id"].(string)
+	ref := confirmation.Ref(id)
+	until := ""
+	if expires {
+		until = " until " + expiresAt.Local().Format(localTimeLayout)
+	}
+
+	withdrawn := make(chan error, 1)
+	var found mcp.Withdrawal
+	ctx, cancel := context.WithTimeout(context.Background(), w.bound)
+	defer cancel()
+	next, release := w.interrupts()
+	defer release()
+	go func() {
+		var err error
+		found, err = pending.Withdraw(ctx)
+		withdrawn <- err
+	}()
+
+	var line string
+	select {
+	case err := <-withdrawn:
+		switch {
+		case err == nil && found == mcp.Withdrawn:
+			line = fmt.Sprintf("Cancelled %s; nothing was changed.", ref)
+		case err == nil:
+			line = fmt.Sprintf("%s was no longer waiting; nothing was changed.", ref)
+		case errors.Is(err, context.DeadlineExceeded):
+			line = fmt.Sprintf("%s was not cancelled in time: it may still wait in Prism%s, where you can cancel it; nothing was changed.", ref, until)
+		default:
+			line = fmt.Sprintf("%s could not be cancelled: it may still wait in Prism%s, where you can cancel it; nothing was changed.", ref, until)
+		}
+	case <-next:
+		line = fmt.Sprintf("Left without cancelling %s: it may still wait in Prism%s, where you can cancel it; nothing was changed.", ref, until)
+	}
+	return interruption{err: errors.New(line)}
+}
+
+// localTimeLayout is an instant as the person at the terminal reads it,
+// in its own zone, with the zone named.
+const localTimeLayout = "2006-01-02 15:04:05 MST"
 
 // confirmationExpiry is when the pending confirmation expires, if its
 // payload says.
