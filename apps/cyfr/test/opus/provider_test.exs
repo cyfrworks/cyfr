@@ -1559,6 +1559,17 @@ defmodule Opus.ProviderTest do
       refute logs_result.logs =~ "=>"
     end
 
+    test "a run that has not ended reads no duration, as the list's column does",
+         %{ctx: ctx} do
+      record = Opus.Record.new(ctx, "r:local.open:1.0.0", @call, function: "api#run")
+      :ok = Opus.Record.write_started(ctx, record)
+
+      {:ok, %{logs: logs}} =
+        Provider.handle("execution", ctx, %{"action" => "logs", "execution_id" => record.id})
+
+      assert logs =~ "\nCompleted: N/A\nDuration: -\n"
+    end
+
     test "returns error for non-existent execution", %{ctx: ctx} do
       # Typed at the provider; every boundary renders it to one sentence.
       {:error, reason} =

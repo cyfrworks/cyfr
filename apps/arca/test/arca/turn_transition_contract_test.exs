@@ -683,6 +683,34 @@ defmodule Arca.TurnTransitionContractTest do
   # Executions
   # ---------------------------------------------------------------------------
 
+  describe "a turn's root ends with its duration" do
+    test "each end writes the time from the root's admission, as any run's end does",
+         %{actor: actor, thread: thread} do
+      for status <- ["completed", "failed", "cancelled"] do
+        {turn, root} = started!(actor, thread)
+        admitted = DateTime.add(DateTime.utc_now(), -19, :second)
+
+        {1, _} =
+          Arca.Repo.update_all(from(e in Execution, where: e.id == ^root.execution.id),
+            set: [started_at: admitted]
+          )
+
+        {:ok, _} =
+          TurnStorage.finish(
+            actor,
+            turn.id,
+            status,
+            Map.put(@standing, :fence, turn.fence)
+          )
+
+        ended = execution(root.execution.id)
+        assert ended.status == status
+        assert ended.duration_ms == DateTime.diff(ended.completed_at, admitted, :millisecond)
+        assert ended.duration_ms >= 19_000
+      end
+    end
+  end
+
   describe "an execution ends on the attempt that owns it, with an outcome its status allows" do
     test "a row with an attempt is not ended on none, and an outcome off its status is refused",
          %{actor: actor, thread: thread} do
