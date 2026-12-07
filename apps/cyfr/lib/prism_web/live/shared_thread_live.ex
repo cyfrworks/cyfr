@@ -74,8 +74,9 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:renaming?, false)
       # Someone being added by name, until the answer comes.
       |> assign(:adding?, false)
-      |> assign(:invite_link, nil)
-      |> assign(:invite_local, false)
+      # The invitation just made: its link, whether that address opens only
+      # on this computer, and the code of the CYFR app it admits, if any.
+      |> assign(:invite_made, nil)
       |> assign(:inviting?, false)
       # What is typed into the invite form, which the form draws back as
       # its inputs' values, as Settings' invitation form does (its
@@ -186,11 +187,14 @@ defmodule PrismWeb.SharedThreadLive do
       |> Map.put("thread_id", socket.assigns.thread_id)
 
     case call_tool(socket, "invitation/create", args) do
-      {:ok, %{invitation_url: link} = answer} ->
+      {:ok, %{invitation_url: link, invitation: invitation} = answer} ->
         {:noreply,
          socket
-         |> assign(:invite_link, link)
-         |> assign(:invite_local, Map.get(answer, :local_only, false))
+         |> assign(:invite_made, %{
+           link: link,
+           local: Map.get(answer, :local_only, false),
+           app: invitation[:app_code]
+         })
          |> assign(:invite_typed, %{"name" => "", "request" => ""})
          |> assign(:inviting?, false)}
 
@@ -558,13 +562,15 @@ defmodule PrismWeb.SharedThreadLive do
           link you make admits that app alone.<span :if={!@server_link}> This CYFR's link is not connected yet.</span>
         </p>
 
-        <p :if={@invite_link} id="shared-invite-link" class="text-xs text-gray-400">
+        <p :if={@invite_made} id="shared-invite-link" class="text-xs text-gray-400">
           Give this link to the person you invite; it admits one person, once, for seven days,
           and Settings lists it until then, where you can revoke it:
-          <span class="select-all break-all text-gray-200">{@invite_link}</span>
+          <span class="select-all break-all text-gray-200">{@invite_made.link}</span><span :if={
+            @invite_made.app
+          }>. They paste it into their app's <strong>Connect</strong>.</span>
         </p>
         <p
-          :if={@invite_link && @invite_local}
+          :if={@invite_made && @invite_made.local}
           id="shared-invite-local"
           class="text-xs text-yellow-400"
         >

@@ -120,7 +120,8 @@ defmodule PrismWeb.LinkScreensTest do
       refute has_element?(view, ~s([data-test="invitation-check"]))
 
       assert view |> element(~s([data-test="invitation-app"])) |> render() |> words() ==
-               "It admits their CYFR app #{code} alone, whose check is #{check}."
+               "It admits their CYFR app #{code} alone, whose check is #{check}: " <>
+                 "they paste it into their app's Connect."
 
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
       assert String.starts_with?(link, @link <> "/invite#")
@@ -193,6 +194,10 @@ defmodule PrismWeb.LinkScreensTest do
 
       assert has_element?(pane, "#shared-invite-link", @link <> "/invite#")
       refute has_element?(pane, "#shared-invite-local")
+
+      # It says where the link goes, in Settings' own words.
+      assert pane |> element("#shared-invite-link") |> render() |> words() =~
+               ~r/\/invite#\S+\. They paste it into their app's Connect\.$/
 
       assert [%{tunnel_key: ^key}] =
                Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id))

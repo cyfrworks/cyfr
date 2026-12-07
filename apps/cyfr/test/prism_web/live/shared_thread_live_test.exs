@@ -366,6 +366,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane |> element("#shared-invite") |> render_click()
     pane |> form("#shared-invite-form", %{"name" => "uj-wren"}) |> render_submit()
     assert render(pane) =~ "/invite#"
+    # A link for a browser says nothing of the CYFR app's Connect.
+    refute has_element?(pane, "#shared-invite-link", "Connect")
 
     # A test CYFR's address is this computer's loopback: the link says so.
     assert has_element?(pane, "#shared-invite-local", "opens only on this computer")
