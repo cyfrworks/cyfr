@@ -207,7 +207,7 @@ defmodule PrismWeb.ApiKeysLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="space-y-6">
+    <div id="api-keys-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="API Keys">
         <:actions>
           <.button phx-click="toggle_create">
@@ -311,7 +311,9 @@ defmodule PrismWeb.ApiKeysLive do
             <span :if={!key[:scope_unreadable]}>{format_scope(key[:scope], @permissions)}</span>
           </:col>
           <:col :let={key} label="Tools">{format_tools(key[:tools])}</:col>
-          <:col :let={key} label="Created">{key[:created_at] || "-"}</:col>
+          <:col :let={key} label="Created">
+            <.local_time at={key[:created_at]} /><span :if={!key[:created_at]}>-</span>
+          </:col>
           <:col :let={key} label="Actions">
             <div class="flex gap-2">
               <.button

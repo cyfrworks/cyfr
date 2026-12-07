@@ -454,22 +454,25 @@ export function firstFocus(dialog, stops) {
 
 /**
  * Show each `time[data-local]` under `root` in the browser's own time zone
- * and locale, in the one form a person reads a time (`shownTime/2`): the
+ * and locale, in the one form a person reads a time (`shownTime/3`): the
  * server writes the instant as it answers it, in UTC, and writes it again
  * on every update, which this rewrites again. A time marked
  * `data-local="clock"` (a question's deadline) shows the hour and minute
- * alone, with the date only when it is not today.
+ * alone, with the date only when it is not the browser's today; one
+ * marked `data-seconds` shows the second too.
  */
 export function localTimes(root, locale = undefined, now = new Date()) {
   for (const time of root.querySelectorAll("time[data-local]")) {
     const at = new Date(time.getAttribute("datetime"))
     if (Number.isNaN(at.getTime())) continue
-    time.textContent = time.getAttribute("data-local") === "clock" ? clock(at, now, locale) : shownTime(at, locale)
+    const seconds = time.getAttribute("data-seconds") != null
+    time.textContent =
+      time.getAttribute("data-local") === "clock" ? clock(at, now, locale, seconds) : shownTime(at, locale, seconds)
   }
 }
 
-function clock(at, now, locale) {
-  const hours = {hour: "numeric", minute: "2-digit"}
+function clock(at, now, locale, seconds) {
+  const hours = seconds ? {hour: "numeric", minute: "2-digit", second: "2-digit"} : {hour: "numeric", minute: "2-digit"}
   return at.toDateString() === now.toDateString()
     ? at.toLocaleTimeString(locale, hours)
     : at.toLocaleString(locale, {month: "short", day: "numeric", ...hours})

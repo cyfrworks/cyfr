@@ -5,9 +5,13 @@ defmodule PrismWeb.MemoryWords do
   @moduledoc """
   The words the Programs and Settings pages say of who uses what memory
   (`Opus.memory/2`): a machine's heading, what holds its memory now, how
-  fresh that is, and a day's use. Sizes are `Prima.Bytes.format/1`'s;
-  times are said as the Programs page says them.
+  fresh that is, and a day's use. Sizes are `Prima.Bytes.format/1`'s. A
+  sentence with a time in it is `{before, at, after}`, which a page shows
+  with the time in the person's own zone (`PrismWeb.CoreComponents.timed/1`).
   """
+
+  @typedoc "A sentence with one instant in it: the words before it, the instant, the words after."
+  @type timed :: {String.t(), DateTime.t(), String.t()}
 
   @doc """
   A machine's heading, by its name: `Machine <name>` where several
@@ -95,18 +99,18 @@ defmodule PrismWeb.MemoryWords do
   answered; with no machine answering, that none of it can, and when it
   was last counted. Nil when every endpoint answered.
   """
-  @spec stale(%{machines: [map()], unanswered: [map()]}) :: String.t() | nil
+  @spec stale(%{machines: [map()], unanswered: [map()]}) :: timed() | nil
   def stale(%{unanswered: []}), do: nil
 
   def stale(%{machines: machines, unanswered: silent}) do
-    at = silent |> Enum.map(& &1.heard_at) |> Enum.min(DateTime) |> clock()
+    at = silent |> Enum.map(& &1.heard_at) |> Enum.min(DateTime)
 
     case machines do
       [] ->
-        "What uses memory cannot be counted right now. It was last counted at #{at}."
+        {"What uses memory cannot be counted right now. It was last counted at ", at, "."}
 
       _answered ->
-        "Some of it cannot be counted right now; that part was last counted at #{at}."
+        {"Some of it cannot be counted right now; that part was last counted at ", at, "."}
     end
   end
 
@@ -120,26 +124,27 @@ defmodule PrismWeb.MemoryWords do
   carries its id only where this CYFR knows several, configured
   (`Opus.run_services/0`) or silent. Nil when every endpoint answered.
   """
-  @spec silent([%{endpoint: String.t(), heard_at: DateTime.t()}]) :: String.t() | nil
+  @spec silent([%{endpoint: String.t(), heard_at: DateTime.t()}]) :: timed() | nil
   def silent([]), do: nil
 
   def silent(silent) do
-    at = silent |> Enum.map(& &1.heard_at) |> Enum.min(DateTime) |> clock()
+    at = silent |> Enum.map(& &1.heard_at) |> Enum.min(DateTime)
     together = silent |> Enum.map(&minute(&1.heard_at)) |> Enum.uniq() |> length() == 1
     names = Enum.map(silent, & &1.endpoint)
     several = length(Enum.uniq(Opus.run_services() ++ Enum.filter(names, &runs?/1))) > 1
 
     case names |> Enum.sort_by(&{service_place(&1), &1}) |> Enum.map(&service(&1, several)) do
       [one] ->
-        "The service for #{one} has not answered since #{at}, so what it runs is not counted."
+        {"The service for #{one} has not answered since ", at,
+         ", so what it runs is not counted."}
 
       services when together ->
-        "The services for #{joined(services)} have not answered since #{at}, " <>
-          "so what they run is not counted."
+        {"The services for #{joined(services)} have not answered since ", at,
+         ", so what they run is not counted."}
 
       services ->
-        "The services for #{joined(services)} have not answered, the first of them " <>
-          "since #{at}, so what they run is not counted."
+        {"The services for #{joined(services)} have not answered, the first of them since ", at,
+         ", so what they run is not counted."}
     end
   end
 
@@ -163,18 +168,6 @@ defmodule PrismWeb.MemoryWords do
 
   defp joined([one]), do: one
   defp joined(items), do: Enum.join(Enum.drop(items, -1), ", ") <> " and " <> List.last(items)
-
-  @doc """
-  When an endpoint last answered, as both pages say it: a time of today's,
-  in UTC, by the clock alone; an earlier day's with its date as the day
-  table writes one, so no time stands for yesterday's.
-  """
-  @spec clock(DateTime.t()) :: String.t()
-  def clock(at) do
-    if DateTime.to_date(at) == Date.utc_today(),
-      do: Calendar.strftime(at, "%H:%M UTC"),
-      else: Calendar.strftime(at, "%H:%M UTC on ") <> Date.to_iso8601(DateTime.to_date(at))
-  end
 
   defp minute(at), do: %{DateTime.truncate(at, :second) | second: 0}
 

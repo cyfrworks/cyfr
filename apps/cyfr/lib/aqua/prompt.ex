@@ -203,7 +203,7 @@ defmodule Aqua.Prompt do
         requests(Keyword.get(opts, :requests, [])),
         if(cards?, do: cards(Keyword.get(opts, :cards)), else: []),
         this_turn(Keyword.get(opts, :turn_id), ctx.origin),
-        clock()
+        clock(ctx)
       ]
       |> IO.iodata_to_binary()
       |> String.replace_prefix(@section, "")
@@ -395,18 +395,32 @@ defmodule Aqua.Prompt do
 
   # The one line that changes by the minute, kept after everything that
   # does not: placed any earlier it would make every section after it a
-  # new prefix each minute.
-  defp clock do
+  # new prefix each minute. The date and the hour are the person's, in
+  # the zone their day is read in (`Cyfr.Day`), which it names, and then
+  # in UTC, the zone a schedule's cron expression is read in; in UTC alone,
+  # saying so, when their zone is not known.
+  defp clock(%Context{instance: instance, user_id: user_id}) do
     now = DateTime.utc_now()
 
     [
       @section,
-      "## Now\n\nCurrent date: ",
-      Calendar.strftime(now, "%Y-%m-%d"),
-      ", ",
-      Calendar.strftime(now, "%A"),
-      ", ",
-      Calendar.strftime(now, "%H:%M UTC")
+      "## Now\n\nCurrent date: " | now_words(Cyfr.Day.local(instance, user_id, now), now)
+    ]
+  end
+
+  defp now_words(nil, now),
+    do: [
+      Calendar.strftime(now, "%Y-%m-%d, %A, %H:%M UTC"),
+      "; the person's time zone is not known"
+    ]
+
+  defp now_words(local, now) do
+    [
+      Calendar.strftime(local, "%Y-%m-%d, %A, %H:%M"),
+      " in the person's time zone, ",
+      local.time_zone,
+      "; ",
+      Calendar.strftime(now, "%Y-%m-%d %H:%M UTC")
     ]
   end
 

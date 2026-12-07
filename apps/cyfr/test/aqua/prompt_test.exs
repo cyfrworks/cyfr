@@ -284,7 +284,7 @@ defmodule Aqua.PromptTest do
       assert "## Open requests\n\n" <> _ = five.facts
       assert five.facts =~ "- msg_r1 to explorer, asked by the person 5m ago: plan the move\n"
       assert six.facts =~ "- msg_r1 to explorer, asked by the person 6m ago: plan the move\n"
-      assert five.facts =~ ~r/\n\n---\n\n## Now\n\nCurrent date: [^\n]+ UTC\z/
+      assert five.facts =~ ~r/\n\n---\n\n## Now\n\nCurrent date: [^\n]+\z/
       assert five.text == five.instructions <> "\n\n---\n\n" <> five.facts
     end
 
@@ -306,7 +306,7 @@ defmodule Aqua.PromptTest do
         facts = Prompt.compose(%{ctx | origin: origin}, agent: agent(), turn_id: "trn_7").facts
 
         assert facts =~
-                 ~r/\A## This turn\n\nThis turn's id is `trn_7`\.#{Regex.escape(said)}\n\n---\n\n## Now\n\nCurrent date: [^\n]+ UTC\z/
+                 ~r/\A## This turn\n\nThis turn's id is `trn_7`\.#{Regex.escape(said)}\n\n---\n\n## Now\n\nCurrent date: [^\n]+\z/
 
         prompt = Prompt.compose(%{ctx | origin: origin}, agent: agent(), turn_id: "trn_7")
         refute prompt.instructions =~ "trn_7"
@@ -314,11 +314,36 @@ defmodule Aqua.PromptTest do
       end
     end
 
+    # The person here has stored no zone: the clock is UTC's, and says
+    # their zone is not known, so a time of day they name is asked about.
     test "with no open request the turn's facts are the time alone", %{ctx: ctx} do
       prompt = Prompt.compose(ctx, agent: agent(), authority: nil)
 
       assert prompt.facts =~
-               ~r/\A## Now\n\nCurrent date: \d{4}-\d\d-\d\d, [A-Za-z]+, \d\d:\d\d UTC\z/
+               ~r/\A## Now\n\nCurrent date: \d{4}-\d\d-\d\d, [A-Za-z]+, \d\d:\d\d UTC; the person's time zone is not known\z/
+    end
+
+    # A morning the person asks for is theirs: the clock names their date,
+    # hour and zone, the zone their day is read in, then the same minute
+    # in UTC, the zone a cron expression is read in. Kiritimati is UTC+14,
+    # so its date is another than UTC's for most of a day.
+    test "the clock is the person's, in their stored zone, and then in UTC", %{ctx: ctx} do
+      zone = "Pacific/Kiritimati"
+      n = System.unique_integer([:positive])
+      {person, user} = Sanctum.TestContext.person!(%{ctx | user_id: "local|idp|zone-#{n}"})
+      :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => zone})
+
+      facts = Prompt.compose(person, agent: agent(), authority: nil).facts
+
+      [_, local, utc] =
+        Regex.run(
+          ~r/\A## Now\n\nCurrent date: (.+) in the person's time zone, Pacific\/Kiritimati; (\d{4}-\d\d-\d\d \d\d:\d\d) UTC\z/,
+          facts
+        )
+
+      {:ok, at, 0} = DateTime.from_iso8601(String.replace(utc, " ", "T") <> ":00Z")
+      {:ok, there} = DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase)
+      assert local == Calendar.strftime(there, "%Y-%m-%d, %A, %H:%M")
     end
   end
 
@@ -1157,7 +1182,7 @@ defmodule Aqua.PromptTest do
       assert stable =~ "## Runtime Context"
       assert stable =~ "## Notes"
       refute prompt =~ "## Read from a shared thread"
-      assert String.trim(volatile) =~ ~r/\d{2}:\d{2} UTC\z/
+      assert String.trim(volatile) =~ ~r/\d{2}:\d{2} UTC; the person's time zone is not known\z/
     end
 
     test "a long pile is capped, and the model is told how to find the rest", %{home: home} do

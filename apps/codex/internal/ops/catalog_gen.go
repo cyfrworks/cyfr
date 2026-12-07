@@ -4098,7 +4098,7 @@ func (args *RetentionSetArgsSettings) UnmarshalJSON(data []byte) error {
 type ScheduleCreateArgs struct {
 	// Human-readable schedule name, unique within the athanor (create/update)
 	Name string `json:"name"`
-	// Cron expression, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval.
+	// Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
 	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
@@ -4225,7 +4225,7 @@ type ScheduleUpdateArgs struct {
 	ScheduleId string `json:"schedule_id"`
 	// Human-readable schedule name, unique within the athanor (create/update)
 	Name Field[string] `json:"name,omitzero"`
-	// Cron expression, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval.
+	// Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC.
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
 	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`

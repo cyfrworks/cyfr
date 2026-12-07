@@ -219,7 +219,7 @@ defmodule PrismWeb.EnforcementsLive do
     assigns = assign(assigns, :event_types, @event_types)
 
     ~H"""
-    <div class="space-y-6">
+    <div id="enforcements-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Enforcements">
         <:actions>
           <span class="flex items-center gap-1.5 text-xs text-green-400">
@@ -313,11 +313,8 @@ defmodule PrismWeb.EnforcementsLive do
                   if(req_id, do: "cursor-pointer hover:bg-gray-800/40", else: "cursor-default")
                 ]}
               >
-                <td
-                  class="px-4 py-2 text-xs text-gray-400 whitespace-nowrap"
-                  title={f(log, :timestamp)}
-                >
-                  {relative_time(f(log, :timestamp))}
+                <td class="px-4 py-2 text-xs text-gray-400 whitespace-nowrap">
+                  <.ago at={f(log, :timestamp)} exact />
                 </td>
                 <td class="px-4 py-2 text-sm whitespace-nowrap">
                   <span class={[

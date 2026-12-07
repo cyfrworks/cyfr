@@ -121,10 +121,15 @@ defmodule PrismWeb.SettingsLiveTest do
 
       refute has_element?(view, ~s([data-test="invitation-app"]))
 
-      # Its expiry is the browser's to show, in the person's own zone.
+      # Its expiry is the browser's to show, in the person's own zone; UTC
+      # is only the element's text until the page's script runs.
       [expires] = view |> element("#invite-cyfr table") |> render() |> times() |> Enum.take(1)
       assert {:ok, _at, 0} = DateTime.from_iso8601(expires)
-      refute view |> element("#invite-cyfr table") |> render() =~ "UTC"
+
+      refute view
+             |> element("#invite-cyfr table")
+             |> render()
+             |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
       code = link |> String.split("#") |> List.last()
       assert has_element?(view, ~s([data-test="invitation-copy"]))
@@ -970,8 +975,9 @@ defmodule PrismWeb.SettingsLiveTest do
       assert added_at(view, device_kid) == device_added.at
 
       # Every time on the card is the browser's to show, in the one form a
-      # person reads a time, in their own zone: none is written in UTC here.
-      refute card =~ "UTC"
+      # person reads a time, in their own zone: none is written in UTC here
+      # but as an element's text until the page's script runs.
+      refute String.replace(card, ~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
       for time <- view |> element(~s([data-test="keys"])) |> render() |> times(),
           do: assert({:ok, _at, 0} = DateTime.from_iso8601(time))
@@ -2052,7 +2058,6 @@ defmodule PrismWeb.SettingsLiveTest do
       silent = [Opus.Programs.local(), Prima.LocusPool.builds_endpoint(), "wrk_gone"]
       for endpoint <- silent, do: record!([], %{}, endpoint)
       an_hour_ago = DateTime.add(DateTime.utc_now(), -3_600, :second)
-      since = MemoryWords.clock(an_hour_ago)
 
       Arca.Repo.update_all(from(e in Arca.Schemas.MemoryEndpoint, where: e.endpoint in ^silent),
         set: [heard_at: an_hour_ago]
@@ -2064,19 +2069,30 @@ defmodule PrismWeb.SettingsLiveTest do
       refute section =~ "Machine"
       assert section =~ "Counted a few seconds ago."
 
-      # One stop is one sentence, as the shared words say it.
-      said =
+      # One stop is one sentence, as the shared words say it, its time an
+      # element the person's browser shows in their own zone, by the clock
+      # on their today (`PrismWeb.CoreComponents.timed/1`).
+      {before, _at, rest} =
         PrismWeb.MemoryWords.silent(for e <- silent, do: %{endpoint: e, heard_at: an_hour_ago})
 
-      assert said =~ "The services for builds, programs and runs (wrk_gone) have not answered"
-      assert said =~ "since #{since}"
+      assert before =~ "The services for builds, programs and runs (wrk_gone) have not answered"
 
-      assert view
-             |> element(~s(#memory-use [data-test="memory-unanswered"]))
-             |> render()
-             |> LazyHTML.from_fragment()
-             |> LazyHTML.text()
-             |> String.trim() == said
+      said =
+        view
+        |> element(~s(#memory-use [data-test="memory-unanswered"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+
+      assert [iso] =
+               said
+               |> LazyHTML.query(~s(time[data-local="clock"]))
+               |> LazyHTML.attribute("datetime")
+
+      {:ok, at, 0} = DateTime.from_iso8601(iso)
+      assert abs(DateTime.diff(at, an_hour_ago)) <= 1
+
+      assert said |> LazyHTML.text() |> String.trim() ==
+               before <> Calendar.strftime(at, "%Y-%m-%d %H:%M UTC") <> rest
 
       assert section |> String.split(~s(data-test="memory-machine")) |> length() == 2
     end

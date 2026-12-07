@@ -934,18 +934,21 @@ defmodule PrismWeb.ConsentSheetComponent do
   #
   # A binding that reopens with the time its head was granted until, still
   # ahead, shows that time too, pressed: the until it keeps unless the
-  # person chooses again.
+  # person chooses again. A time is the person's own, by the clock alone
+  # on their today and with its date on another day
+  # (`PrismWeb.CoreComponents.timed/1`), so the browser's zone decides
+  # the day, never UTC's.
   defp lifetime_options(choice, session_end, now) do
     session =
       case session_until(session_end, now) do
-        %DateTime{} = at -> [{"session", "This session, until #{time_words(at, now)}"}]
+        %DateTime{} = at -> [{"session", {"This session, until ", at, ""}}]
         nil -> []
       end
 
     kept =
       with %{choice: nil, lifetime: %{"kind" => "until", "until" => until}} <- choice,
            {:ok, at, _offset} <- DateTime.from_iso8601(until) do
-        [{"kept", "Until #{time_words(at, now)}, as granted"}]
+        [{"kept", {"Until ", at, ", as granted"}}]
       else
         _none -> []
       end
@@ -953,16 +956,6 @@ defmodule PrismWeb.ConsentSheetComponent do
     kept ++
       [{"standing", "Until revoked"}, {"5m", "5 minutes"}, {"1h", "1 hour"}] ++
       session ++ [{"once", "Once (one run)"}]
-  end
-
-  defp time_words(%DateTime{} = at, %DateTime{} = now) do
-    clock = Calendar.strftime(at, "%H:%M UTC")
-
-    case Date.diff(DateTime.to_date(at), DateTime.to_date(now)) do
-      0 -> clock
-      1 -> clock <> " tomorrow"
-      _days -> clock <> " on " <> Date.to_iso8601(DateTime.to_date(at))
-    end
   end
 
   defp chosen_lifetime(%{choice: choice}) when is_binary(choice), do: choice
@@ -990,7 +983,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       data-lifetime={value}
       class={choice_class(chosen_lifetime(@choice) == value)}
     >
-      {text}
+      <.timed :if={is_tuple(text)} words={text} />{if is_binary(text), do: text}
     </button>
     """
   end
@@ -1325,7 +1318,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       |> assign(:word, word(assigns.plan[:source_ref] || assigns.ref))
 
     ~H"""
-    <div class="consent-sheet space-y-3 text-sm" id={"consent-sheet-#{@id}"}>
+    <div class="consent-sheet space-y-3 text-sm" id={"consent-sheet-#{@id}"} phx-hook="LocalTimes">
       <header class="consent-sheet__header">
         <h3 class="font-medium">{title(@plan, @word)}</h3>
         <!-- Which furnace the grant lands in: a vault entry is the athanor's,
@@ -2157,7 +2150,7 @@ defmodule PrismWeb.ConsentSheetComponent do
     ~H"""
     <div class="consent-sheet__row" data-row="credential" data-node={@row["node"]}>
       <p class="consent-sheet__sentence">{credential_sentence(@row["node"], @row["values"])}</p>
-      <div>Lifetime: {lifetime_label(@row["values"]["lifetime"])}</div>
+      <div>Lifetime: <.lifetime_label lifetime={@row["values"]["lifetime"]} /></div>
       <div :if={@row["values"]["suggested"] == true}>Suggested</div>
       <div :if={@row["values"]["choice_required"] == true}>Choose which entry to use</div>
       <div>Fields: {field_map_label(@row["values"]["fields"], "none")}</div>
@@ -3004,10 +2997,14 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp disclosure_label(_not_disclosed),
     do: "CYFR attaches the value and the reagent never holds it."
 
-  defp lifetime_label(%{"kind" => "standing"}), do: "until revoked"
-  defp lifetime_label(%{"kind" => "until", "until" => until}), do: "until #{until}"
-  defp lifetime_label(%{"kind" => "once"}), do: "one run"
-  defp lifetime_label(_lifetime), do: ""
+  defp lifetime_label(%{lifetime: %{"kind" => "until", "until" => until}} = assigns) do
+    assigns = assign(assigns, :until, until)
+    ~H"until <.local_time at={@until} />"
+  end
+
+  defp lifetime_label(%{lifetime: %{"kind" => "standing"}} = assigns), do: ~H"until revoked"
+  defp lifetime_label(%{lifetime: %{"kind" => "once"}} = assigns), do: ~H"one run"
+  defp lifetime_label(assigns), do: ~H""
 
   # What a stream reads, as its declaration says it; nothing for a stream
   # the catalogue does not hold or that says nothing, which no canvas reads.

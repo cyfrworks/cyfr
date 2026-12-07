@@ -526,6 +526,7 @@ defmodule PrismWeb.CanvasLive do
           <div
             :if={@programs != []}
             id="canvas-shelf-programs"
+            phx-hook="LocalTimes"
             role="group"
             aria-label="Running programs"
           >
@@ -543,23 +544,28 @@ defmodule PrismWeb.CanvasLive do
                   )
                 }
                 aria-label={program_title(program)}
+                aria-describedby={alike?(program, @programs) && started_id(program)}
                 title={program_title(program)}
                 class="canvas-shelf-app"
               >
                 <span class="canvas-app-icon" aria-hidden="true">{program_icon(program)}</span>
                 <span class="canvas-shelf-app-name truncate">{program.name}</span>
-                <%!-- Beside a chip of the same name, the second it started,
-                     which stays where a narrow shelf hides the name. --%>
+                <%!-- Beside a chip of the same name, the second it started in
+                     the person's own zone, which stays where a narrow shelf
+                     hides the name; the chip and its Close are described by
+                     it, so a screen reader tells the two apart. No attribute
+                     carries a time: the page's script shows one only in it. --%>
                 <span :if={alike?(program, @programs)} class="canvas-shelf-program-time">
-                  {started(program)}
+                  <.local_time id={started_id(program)} at={program.started_at} clock seconds />
                 </span>
               </.link>
               <button
                 type="button"
                 phx-click="close_program"
                 phx-value-session={program.session}
-                aria-label={"Close " <> program_name(program, @programs)}
-                title={"Close " <> program_name(program, @programs)}
+                aria-label={"Close " <> program.name}
+                aria-describedby={alike?(program, @programs) && started_id(program)}
+                title={"Close " <> program.name}
                 class="canvas-shelf-program-close"
               >
                 &times;
@@ -902,14 +908,12 @@ defmodule PrismWeb.CanvasLive do
     end
   end
 
-  # A running program's chip, in the Programs page's words: since when,
-  # who started it, whether its folder is kept, and whether any screen
-  # shows it.
+  # A running program's chip, in the Programs page's words: who started
+  # it, whether its folder is kept, and whether any screen shows it. When
+  # it started is the chip's own time element, never these words.
   defp program_title(program) do
     program.name <>
-      ": running since " <>
-      started(program) <>
-      " UTC" <>
+      ": running" <>
       starter(program.by) <>
       if(program.kept, do: ", kept", else: "") <>
       if(program.attached, do: "", else: ", not open on any screen")
@@ -919,14 +923,7 @@ defmodule PrismWeb.CanvasLive do
   # told apart by the second each started, as the Programs page's lines do.
   defp alike?(%{name: name}, programs), do: Enum.count(programs, &(&1.name == name)) > 1
 
-  defp started(%{started_at: at}), do: Calendar.strftime(at, "%H:%M:%S")
-
-  # What a chip's Close names: the program, with its second where chips are alike.
-  defp program_name(program, programs) do
-    if alike?(program, programs),
-      do: program.name <> " " <> started(program),
-      else: program.name
-  end
+  defp started_id(%{session: session}), do: "canvas-shelf-started-" <> session
 
   # Who started a running program, in the shelf's words; a person's own
   # names nobody.

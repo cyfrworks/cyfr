@@ -5,6 +5,7 @@ defmodule PrismWeb.DisplayHelpersTest do
   use ExUnit.Case, async: true
 
   import PrismWeb.DisplayHelpers
+  import Phoenix.LiveViewTest, only: [render_component: 2]
 
   describe "f/2" do
     test "an atom key that is present answers its value, false and nil among them" do
@@ -35,6 +36,76 @@ defmodule PrismWeb.DisplayHelpersTest do
       assert relative_time(from_now(-(2 * 3600 + 30))) == "2h ago"
       assert relative_time(from_now(-(10 * 60 + 30))) == "10m ago"
       assert relative_time(from_now(-5)) == "just now"
+    end
+
+    # Past seven days either way the span gives way to the instant, which
+    # no zone on the server writes: a page shows it in the person's own
+    # (`PrismWeb.CoreComponents.ago/1`).
+    test "past seven days either way it is the instant itself, never a time in UTC" do
+      long_ago = from_now(-8 * 86_400)
+      assert relative_time(long_ago) == long_ago
+      assert relative_time(DateTime.to_iso8601(long_ago)) == long_ago
+
+      html = render_component(&PrismWeb.CoreComponents.ago/1, at: long_ago)
+
+      assert html ==
+               ~s(<time datetime="#{DateTime.to_iso8601(long_ago)}" data-local>#{Calendar.strftime(long_ago, "%Y-%m-%d %H:%M UTC")}</time>)
+
+      assert render_component(&PrismWeb.CoreComponents.ago/1, at: from_now(-(2 * 3600 + 30))) ==
+               "2h ago"
+    end
+
+    # Where no other place on a page shows the instant (a schedule's next
+    # run, an enforcement's time), `exact` puts it under the span, in the
+    # person's own zone, never in a hover title.
+    test "exact shows the instant under the span; past seven days the instant alone" do
+      at = from_now(-(2 * 3600 + 30))
+
+      assert render_component(&PrismWeb.CoreComponents.ago/1, at: at, exact: true) ==
+               ~s(2h ago<time datetime="#{DateTime.to_iso8601(at)}" data-local class="block">#{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}</time>)
+
+      long_ago = from_now(-8 * 86_400)
+
+      assert render_component(&PrismWeb.CoreComponents.ago/1, at: long_ago, exact: true) ==
+               render_component(&PrismWeb.CoreComponents.ago/1, at: long_ago)
+    end
+
+    # A last-seen the store holds unreadable shows nothing, never the raw text.
+    test "a text that is no instant reads as nothing" do
+      assert relative_time("yesterday-ish") == ""
+      assert render_component(&PrismWeb.CoreComponents.ago/1, at: "yesterday-ish") == ""
+
+      assert render_component(&PrismWeb.CoreComponents.ago/1, at: "yesterday-ish", exact: true) ==
+               ""
+    end
+  end
+
+  describe "the one form of a time a person reads" do
+    @at ~U[2026-12-07 12:21:06Z]
+
+    # The page's script (`assets/js/system_layer/index.js`, `localTimes`)
+    # shows each in the browser's zone: the full form, the clock form and
+    # either to the second; until it runs, and without it, the instant
+    # reads in UTC; nothing for no instant or one that does not parse.
+    test "is an element the page's script shows, as the component is asked" do
+      assert render_component(&PrismWeb.CoreComponents.local_time/1, at: @at) ==
+               ~s(<time datetime="2026-12-07T12:21:06Z" data-local>2026-12-07 12:21 UTC</time>)
+
+      assert render_component(&PrismWeb.CoreComponents.local_time/1,
+               at: "2026-12-07T12:21:06Z",
+               clock: true,
+               seconds: true,
+               id: "t"
+             ) ==
+               ~s(<time datetime="2026-12-07T12:21:06Z" data-local="clock" data-seconds id="t">2026-12-07 12:21:06 UTC</time>)
+
+      assert render_component(&PrismWeb.CoreComponents.local_time/1, at: nil) == ""
+      assert render_component(&PrismWeb.CoreComponents.local_time/1, at: "soon") == ""
+    end
+
+    test "a sentence with a time in it carries the time by the clock" do
+      assert render_component(&PrismWeb.CoreComponents.timed/1, words: {"since ", @at, ", so."}) ==
+               ~s(since <time datetime="2026-12-07T12:21:06Z" data-local="clock">2026-12-07 12:21 UTC</time>, so.)
     end
   end
 

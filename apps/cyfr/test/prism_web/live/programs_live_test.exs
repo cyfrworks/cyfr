@@ -64,6 +64,37 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
 
+  # When a terminal opened, as its frame's heading and its line on the
+  # page write it for the page's script: the instant, which the person's
+  # browser shows in their own zone to the second
+  # (`PrismWeb.TerminalComponent.opened/1`), in UTC until it does.
+  defp opened(at), do: "opened at " <> Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
+
+  # The memory panel's sentence of what has not answered, its time an
+  # element the person's browser shows in their own zone, by the clock on
+  # their today (`PrismWeb.CoreComponents.timed/1`), which is `at` to the
+  # second; the sentence with "<time>" in its place.
+  defp unanswered(view, at) do
+    said =
+      view
+      |> element(~s([data-test="memory-unanswered"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+
+    assert [iso] =
+             said
+             |> LazyHTML.query(~s(time[data-local="clock"]))
+             |> LazyHTML.attribute("datetime")
+
+    {:ok, written, 0} = DateTime.from_iso8601(iso)
+    assert abs(DateTime.diff(written, at)) <= 1
+
+    said
+    |> LazyHTML.text()
+    |> String.trim()
+    |> String.replace(Calendar.strftime(written, "%Y-%m-%d %H:%M UTC"), "<time>")
+  end
+
   # How long a test waits for a call's answer to reach the page.
   @answered_ms 5_000
 
@@ -2781,11 +2812,15 @@ defmodule PrismWeb.ProgramsLiveTest do
         |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
 
       assert lines ==
-               for(
-                 s <- running,
-                 do:
-                   "Terminal opened at #{Calendar.strftime(s.started_at, "%H:%M:%S UTC")} Show Close"
-               )
+               for(s <- running, do: "Terminal #{opened(s.started_at)} Show Close")
+
+      # Each start is the person's own time to the second, which tells the
+      # three apart.
+      assert panel
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s([data-test="memory-session"] time[data-local][data-seconds]))
+             |> LazyHTML.attribute("datetime") ==
+               Enum.map(running, &DateTime.to_iso8601(&1.started_at))
 
       for s <- running do
         assert has_element?(
@@ -2876,8 +2911,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         |> String.split()
         |> Enum.join(" ")
 
-      assert line ==
-               "Terminal opened at #{Calendar.strftime(started_at, "%H:%M:%S UTC")} Show Close"
+      assert line == "Terminal #{opened(started_at)} Show Close"
 
       assert has_element?(view, ~s([data-test="memory-close"][phx-value-session="#{session}"]))
       refute panel =~ "only Disable"
@@ -3102,8 +3136,12 @@ defmodule PrismWeb.ProgramsLiveTest do
       # browser moves to (the test client drops an address's fragment).
       assert has_element?(view, ~s(#terminal [data-test="terminal"]))
 
-      opened = PrismWeb.TerminalComponent.opened_words(second.started_at)
-      assert opened == "opened at " <> Calendar.strftime(second.started_at, "%H:%M:%S UTC")
+      opened = opened(second.started_at)
+
+      assert has_element?(
+               view,
+               ~s([data-test="terminal-name"] time[data-local][data-seconds][datetime="#{DateTime.to_iso8601(second.started_at)}"])
+             )
 
       assert view
              |> element(~s([data-test="terminal-name"]))
@@ -3116,7 +3154,11 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert view
              |> element(~s([data-test="running-session"]), "shown above")
-             |> render() =~ "Terminal " <> opened
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.text()
+             |> String.split()
+             |> Enum.join(" ") =~ "Terminal " <> opened
     end
 
     test "below the medium width the list is a name, its kind and a status",
@@ -3217,9 +3259,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute panel =~ "A build uses"
       refute panel =~ "Nothing of yours uses memory now."
 
-      assert panel =~
-               "What uses memory cannot be counted right now. " <>
-                 "It was last counted at #{PrismWeb.MemoryWords.clock(an_hour_ago)}."
+      assert unanswered(view, an_hour_ago) ==
+               "What uses memory cannot be counted right now. It was last counted at <time>."
 
       refute panel =~ "a few seconds ago"
     end
@@ -3242,9 +3283,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute panel =~ "Machine"
       assert "A build 600.0 MB" in memory_rows(view)
 
-      assert panel =~
-               "Some of it cannot be counted right now; that part was last counted at " <>
-                 "#{PrismWeb.MemoryWords.clock(an_hour_ago)}."
+      assert unanswered(view, an_hour_ago) ==
+               "Some of it cannot be counted right now; that part was last counted at <time>."
     end
 
     test "a line keeps its place when its size passes another's",

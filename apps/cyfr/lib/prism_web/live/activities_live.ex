@@ -413,7 +413,7 @@ defmodule PrismWeb.ActivitiesLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="space-y-6">
+    <div id="activities-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Activities">
         <:actions>
           <span class="flex items-center gap-1.5 text-xs text-green-400">
@@ -508,7 +508,7 @@ defmodule PrismWeb.ActivitiesLive do
                 ]}
               >
                 <td class="px-4 py-2 text-sm whitespace-nowrap">
-                  <span class="text-xs text-gray-400" title={at}>{relative_time(at)}</span>
+                  <span class="text-xs text-gray-400"><.ago at={at} /></span>
                 </td>
                 <td class="px-4 py-2 text-sm text-gray-300 font-mono truncate max-w-0">
                   {operation_label(decision)}
@@ -668,7 +668,9 @@ defmodule PrismWeb.ActivitiesLive do
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">When</dt>
           <dd class="text-white mt-0.5 text-xs truncate">
-            {Prima.Time.iso8601(@decision.inserted_at) || "—"}
+            <.local_time at={Prima.Time.iso8601(@decision.inserted_at)} /><span :if={
+              !@decision.inserted_at
+            }>—</span>
           </dd>
         </div>
       </dl>

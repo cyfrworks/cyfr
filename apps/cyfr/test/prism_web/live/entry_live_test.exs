@@ -940,6 +940,14 @@ defmodule PrismWeb.EntryLiveTest do
       assert DateTime.diff(until, DateTime.utc_now(), :second) in 3500..3600
       assert answers(view, "delete_rows") == [{"allow", "any"}]
 
+      # Its until is the person's own time, which reads in UTC until the
+      # section's script shows it in their zone.
+      assert view
+             |> element(
+               ~s(time[data-test="permission-until"][data-local][datetime="#{DateTime.to_iso8601(until)}"])
+             )
+             |> render() =~ Calendar.strftime(until, ">%Y-%m-%d %H:%M UTC<")
+
       view |> element(~s([data-test="permission-forget"])) |> render_click()
       assert Q.standing(person) == []
       assert answers(view, "delete_rows") == []

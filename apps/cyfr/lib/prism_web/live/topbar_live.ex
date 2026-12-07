@@ -640,12 +640,12 @@ defmodule PrismWeb.TopbarLive do
           >
             <:popover>
               <h4 class="text-xs font-medium text-gray-400 mb-2">Upcoming schedules</h4>
-              <ul class="space-y-1 text-sm">
+              <ul id="topbar-upcoming-schedules" phx-hook="LocalTimes" class="space-y-1 text-sm">
                 <%= for s <- @upcoming_schedules do %>
                   <li class="flex items-center justify-between gap-2">
                     <span class="text-gray-300 truncate">{f(s, :name)}</span>
                     <span class="text-xs text-gray-500 whitespace-nowrap">
-                      {relative_time(f(s, :next_run_at))}
+                      <.ago at={f(s, :next_run_at)} />
                     </span>
                   </li>
                 <% end %>

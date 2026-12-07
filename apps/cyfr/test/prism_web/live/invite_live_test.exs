@@ -42,9 +42,13 @@ defmodule PrismWeb.InviteLiveTest do
 
     assert has_element?(view, ~s([data-test="invite-from"]))
     # Its expiry is a time the page's script shows in the reader's own
-    # zone, never one read in UTC.
+    # zone; UTC is only the element's text until the script runs.
     assert has_element?(view, ~s(#invite-expires[phx-hook="LocalTimes"] time[data-local]))
-    refute view |> element(~s([data-test="invite-expires"])) |> render() =~ "UTC"
+
+    refute view
+           |> element(~s([data-test="invite-expires"]))
+           |> render()
+           |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
              "Your account lives at dir.example. These buttons take you there and bring you back here."

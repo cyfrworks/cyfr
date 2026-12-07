@@ -50,6 +50,14 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
   alias Sanctum.Context
 
+  # The instant a lifetime's words name, as the sheet writes it for the
+  # page's script: the person's own time by the clock
+  # (`PrismWeb.CoreComponents.timed/1`).
+  defp clock_at(node) do
+    [iso] = node |> LazyHTML.query(~s(time[data-local="clock"])) |> LazyHTML.attribute("datetime")
+    iso
+  end
+
   defp session_ctx do
     Context.build(
       instance: Arca.Test.SuiteBoot.instance(),
@@ -1291,12 +1299,13 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     [session] = doc |> LazyHTML.query(~s([data-lifetime="session"])) |> Enum.to_list()
     words = session |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()
 
+    # The time is the person's own, which their browser shows by the
+    # clock on their today and with its date on another: the server writes
+    # the instant in UTC until the script runs, and no day word of UTC's.
     assert words ==
-             "This session, until #{Calendar.strftime(session_end, "%H:%M UTC")}" <>
-               if(Date.diff(DateTime.to_date(session_end), DateTime.to_date(now)) == 1,
-                 do: " tomorrow",
-                 else: ""
-               )
+             "This session, until #{Calendar.strftime(session_end, "%Y-%m-%d %H:%M UTC")}"
+
+    assert clock_at(session) == DateTime.to_iso8601(session_end)
 
     refute String.downcase(html) =~ "sign out"
     refute String.downcase(html) =~ "signing out"
@@ -1322,7 +1331,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       |> LazyHTML.query(~s([data-lifetime="session"]))
       |> Enum.to_list()
 
-    assert LazyHTML.text(session) =~ "tomorrow"
+    {:ok, held, _offset} = DateTime.from_iso8601(clock_at(session))
+    assert DateTime.diff(held, DateTime.add(now, 86_400)) in 0..5
   end
 
   # ---------------------------------------------------------------------------
@@ -1466,11 +1476,10 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       |> LazyHTML.query(~s([data-lifetime="kept"]))
       |> Enum.to_list()
 
-    day =
-      if Date.diff(DateTime.to_date(at), DateTime.to_date(now)) == 1, do: " tomorrow", else: ""
-
     assert kept |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim() ==
-             "Until #{Calendar.strftime(at, "%H:%M UTC")}#{day}, as granted"
+             "Until #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}, as granted"
+
+    assert clock_at(kept) == until
   end
 
   test "a re-grant whose until has passed opens with no lifetime pressed, says why, and " <>

@@ -42,6 +42,8 @@ defmodule PrismWeb.TerminalComponent do
   import Phoenix.LiveView,
     only: [attach_hook: 4, connected?: 1, push_event: 3, put_flash: 3, put_private: 3]
 
+  import PrismWeb.CoreComponents, only: [local_time: 1]
+
   alias Phoenix.LiveView.Socket
 
   @doc """
@@ -338,13 +340,19 @@ defmodule PrismWeb.TerminalComponent do
   def ended_text(:unanswered), do: "The close was not confirmed yet; CYFR ends the program."
   def ended_text(:not_found), do: "This program is not running any more."
 
+  attr :at, DateTime, required: true
+
   @doc """
-  When a terminal was opened, to the second, which tells it from another
-  of its program: the words its frame's heading and its line on a page
-  share.
+  When a terminal was opened, in the person's own zone and to the second,
+  which tells it from another of its program: the words its frame's
+  heading and its line on a page share. The page carries the
+  `LocalTimes` hook (`PrismWeb.CoreComponents.local_time/1`).
   """
-  @spec opened_words(DateTime.t()) :: String.t()
-  def opened_words(at), do: "opened at " <> Calendar.strftime(at, "%H:%M:%S UTC")
+  def opened(assigns) do
+    ~H"""
+    opened at <.local_time at={@at} seconds />
+    """
+  end
 
   attr :terminal, :map,
     required: true,
@@ -366,7 +374,7 @@ defmodule PrismWeb.TerminalComponent do
           — a terminal CYFR runs in the program's own folder<span
             :if={@terminal[:opened_at]}
             class="tabular-nums"
-          >, {opened_words(@terminal.opened_at)}</span>
+          >, <.opened at={@terminal.opened_at} /></span>
         </span>
         <div class="flex items-center gap-3">
           <.link

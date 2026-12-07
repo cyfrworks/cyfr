@@ -368,6 +368,51 @@ defmodule PrismWeb.SchedulesLiveTest do
                Arca.CronSchedule.get(Sanctum.Context.actor(ctx), oldest.id)
     end
 
+    # A cron expression is read in UTC: a preset that names a time of day
+    # says so, and so does the Custom field.
+    test "the form's presets that name a time of day, and Custom, say the cron is read in UTC",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/schedules")
+      render_click(view, "toggle_create")
+
+      labels =
+        view
+        |> element(~s(select[name="cron_preset"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("option")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+      assert "Daily at 9am UTC — 0 9 * * *" in labels
+      assert "Weekdays at 9am UTC — 0 9 * * 1-5" in labels
+      assert "Monthly (1st at midnight UTC) — 0 0 1 * *" in labels
+      assert "Every hour — 0 * * * *" in labels
+
+      render_change(view, "change", %{"cron_preset" => "custom"})
+
+      assert render(view) =~
+               "Format: minute hour day-of-month month day-of-week, read in UTC"
+    end
+
+    # The span ("in 1h") and, under it, the instant in the person's own
+    # zone: no hover holds a time.
+    test "a row's next run shows the instant under its span, in the person's own zone",
+         %{conn: conn, ctx: ctx} do
+      row = line!(ctx, "Timed", %{})
+      {view, _html} = mount_athanor(conn, "/schedules")
+
+      next = row.next_run_at |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+      shown = row_text(view, row)
+
+      assert has_element?(
+               view,
+               ~s(#schedules-page[phx-hook="LocalTimes"] tbody tr time.block[data-local][datetime^="#{String.trim_trailing(next, "Z")}"])
+             )
+
+      assert shown =~ "in 59m" or shown =~ "in 1h"
+      refute shown =~ ~r/title="\d{4}-/
+    end
+
     test "a row shows its time as the form's Frequency does, the cron once",
          %{conn: conn, ctx: ctx} do
       custom = line!(ctx, "Custom", %{cron_expression: "0 7 * * *"})

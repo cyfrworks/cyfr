@@ -120,7 +120,7 @@ defmodule PrismWeb.MyReportsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="space-y-6">
+    <div id="my-reports-page" class="space-y-6" phx-hook="LocalTimes">
       <div class="flex items-start justify-between gap-4">
         <div>
           <h2 class="text-lg font-semibold text-white">My Reports</h2>
@@ -178,15 +178,15 @@ defmodule PrismWeb.MyReportsLive do
                 </span>
               </div>
               <p class="text-xs text-gray-500 mt-1">
-                {r["category"]} · filed {format_time(r["created_at"], :datetime)}
+                {r["category"]} · filed <.local_time at={r["created_at"]} />
               </p>
             </div>
             <div class="text-xs text-gray-500 text-right shrink-0">
               <span :if={r["sla_due_at"] && r["status"] == "open"}>
-                SLA: {format_time(r["sla_due_at"], :datetime)}
+                SLA: <.local_time at={r["sla_due_at"]} />
               </span>
               <span :if={r["resolved_at"]}>
-                closed {format_time(r["resolved_at"], :datetime)}
+                closed <.local_time at={r["resolved_at"]} />
               </span>
             </div>
           </div>

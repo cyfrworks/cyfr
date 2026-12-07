@@ -233,6 +233,23 @@ defmodule Opus.Schedules.ProviderTest do
       assert length(tools) == 1
       assert hd(tools).name == "schedule"
     end
+
+    # A cron expression is read in UTC, and the model writing one is told
+    # so: a "Monday morning" set as 08:30 fired at 16:30 for a person in
+    # GMT+8.
+    test "the cron expression's argument says it is read in UTC" do
+      [tool] = Provider.tools()
+
+      described =
+        for op <- tool.operations, arg <- op.args, arg.name == "cron_expression", do: op.action
+
+      assert Enum.sort(described) == ["create", "update"]
+
+      for op <- tool.operations, arg <- op.args, arg.name == "cron_expression" do
+        assert arg.description =~ "read in UTC"
+        assert arg.description =~ "A time of day a person names is in their own time zone"
+      end
+    end
   end
 
   describe "create action" do
