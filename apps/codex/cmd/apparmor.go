@@ -5,7 +5,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 
@@ -59,7 +58,7 @@ func ensureAppArmor(ctx context.Context, out io.Writer, again string) error {
 // the kernel does not hold it, by its name, which carries its content: an
 // older profile is another name. On Ubuntu 26.04 with AppArmor on, at a
 // terminal, it shows the two commands and runs them through one sudo
-// (unlockSudo) with the profile as their input, answering whether it holds
+// (rootStep) with the profile as their input, answering whether it holds
 // sudo's login, which the caller forgets. It asks nothing: CYFR does not
 // start without the profile, and sudo's own prompt is where a person
 // stops it, an interrupt there changing nothing. Without a terminal it
@@ -86,14 +85,7 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 		fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n  %s\n", account, loadAppArmor)
 		return false, fmt.Errorf("Nothing was changed. Run `%s` again once they have", again)
 	}
-	fmt.Fprintln(out, "These commands load it, as root, the profile built into this cyfr as their input:")
-	for _, c := range appArmorCommands(apparmor.ProfileName) {
-		fmt.Fprintf(out, "  %s\n", c)
-	}
-	if err := unlockSudo(out, again); err != nil {
-		if ctx.Err() != nil {
-			return true, interruption{errors.New("Interrupted; the AppArmor profile was not loaded, so nothing was changed.")}
-		}
+	if err := rootStep(ctx, out, "These commands load it, as root, the profile built into this cyfr as their input:", appArmorCommands(apparmor.ProfileName), again, "Interrupted; the AppArmor profile was not loaded, so nothing was changed."); err != nil {
 		return true, err
 	}
 	if machine.applyInput(appArmorCommands(apparmor.ProfileName), apparmor.Profile) != nil {

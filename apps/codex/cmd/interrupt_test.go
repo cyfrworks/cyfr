@@ -117,27 +117,21 @@ func TestAccessQuestionsEndOnAnInterrupt(t *testing.T) {
 	}
 }
 
-// The process prints an interrupted question's sentence alone, on stderr,
-// and exits 130. The question is the first run's question whether to
-// install the requirements, on a stand-in machine that asks it whatever
-// the host is.
-func TestAnInterruptedQuestionPrintsItsSentence(t *testing.T) {
+// The process prints an interrupted step's sentence alone, on stderr,
+// and exits 130. The step is the first run's install of Docker, stopped at
+// sudo's own prompt, on a stand-in machine that takes it whatever the
+// host is.
+func TestAnInterruptedStepPrintsItsSentence(t *testing.T) {
 	s, _ := initProjectOnScreen(t)
 	s.reachable = false
 	t.Cleanup(func() { _ = upCmd.Flags().Set("no-pull", "false") })
-	in, asked := blockAfter(t)
 	askTerminal = func() bool { return true }
-	askInput = in
-	var out string
-	err := interruptAt(t, asked, func(ctx context.Context) error {
-		var err error
-		out, err = runCommand(t, ctx, "up", "--no-pull")
-		return err
-	})
+	askInput = noInput{t}
+	out, err := runCommand(t, interruptAtSudo(t, &machine.authenticate), "up", "--no-pull")
 	if ExitStatus(err) != exitInterrupted {
 		t.Errorf("the interrupted first run exits %d, want %d", ExitStatus(err), exitInterrupted)
 	}
-	if !strings.HasSuffix(out, "\nInterrupted; nothing was written.\n") || strings.Contains(out, "Error:") {
+	if !strings.HasSuffix(out, "\n"+dockerStoppedAtSudo+"\n") || strings.Contains(out, "Error:") {
 		t.Errorf("the interrupted first run printed:\n%s", out)
 	}
 }

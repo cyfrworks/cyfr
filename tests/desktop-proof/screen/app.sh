@@ -116,7 +116,7 @@ if [ "${1:-}" = --session ]; then
   starts() { local n; n=$(grep -c '^CYFR: ready$' "$OUT/app.log" 2>/dev/null); echo "${n:-0}"; }
   started() { [ "$(starts)" -ge "$1" ]; }
   window() { wlrctl toplevel find title:CYFR; }
-  shells() { pgrep -u proof -c -f -- '^/opt/cyfr/resources/cyfr screen shell$'; }
+  shells() { pgrep -u proof -c -f -- '^/opt/cyfr/resources/cyfr internal screen-shell$'; }
   # The Nth start is locked, with one screen shell: it is ready, its window
   # shows and one screen shell runs. Every start is locked: whatever the
   # chooser opens first, This box or the last one, is a shell's page drawn
@@ -140,7 +140,7 @@ if [ "${1:-}" = --session ]; then
   # it is read then, while it still does, and printed beside the verdict.
   cyfr_killed() {
     local n=$1 why itself end
-    pkill -u proof -f -- '^/opt/cyfr/resources/cyfr screen shell$'
+    pkill -u proof -f -- '^/opt/cyfr/resources/cyfr internal screen-shell$'
     rm -f "$OUT/held"
     within 3 sh -c "[ \$(grep -c '^ended' $OUT/launches) -ge $n ]" || held >"$OUT/held"
     if within 30 sh -c "[ \$(grep -c '^ended' $OUT/launches) -ge $n ]" && within 60 started $((n + 1)) && within 30 window; then
@@ -232,7 +232,7 @@ PY
 
   # The stand-in for the screen's launcher: the app again whenever it ends.
   (while [ ! -e "$OUT/stop" ]; do
-    /opt/cyfr/resources/cyfr screen app "$PROJECT" >>"$OUT/app.log" 2>&1
+    /opt/cyfr/resources/cyfr internal screen-app "$PROJECT" >>"$OUT/app.log" 2>&1
     echo "ended $?" >>"$OUT/launches"
     sleep 1 # sleep-ok: the launcher's pause between starts
   done) &
@@ -308,7 +308,7 @@ PY
 
   cyfr_killed 1
 
-  shell=$(pgrep -u proof -f -- '^/opt/cyfr/resources/cyfr screen shell$')
+  shell=$(pgrep -u proof -f -- '^/opt/cyfr/resources/cyfr internal screen-shell$')
   pkill -KILL -u proof -o -f -- '^/opt/cyfr/CYFR --screen-project='
   if within 5 sh -c "! kill -0 $shell 2>/dev/null" && locked_start 3; then
     verdict PASS "the app killed ends its cyfr within 5 s, and the next start is locked, with one screen shell"

@@ -131,7 +131,8 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 		{[]string{"access", "browser", "proxy", "--domain", "cyfr.example.com", "--proxy-hops", "1", "--proxy-cidrs", "10.0.0.0/8"}, "are set none of the others can be"},
 		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show or rotate; "sideways" is none of them`},
 		{[]string{"restore"}, "accepts 1 arg(s), received 0"},
-		{[]string{"screen", "on"}, "`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
+		{[]string{"access", "screen", "on"}, "`cyfr access screen on` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64"},
+		{[]string{"access", "screen", "sideways"}, `cyfr access screen takes on or off; "sideways" is neither`},
 	} {
 		err := runCommandLine(t, c.args...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {

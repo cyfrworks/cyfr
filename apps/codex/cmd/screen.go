@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
 	"embed"
 	"errors"
@@ -41,8 +40,8 @@ const (
 	// appPackage is the CYFR app's Linux package (desktop/scripts/build.mjs),
 	// the screen's browser, which the launcher runs.
 	appPackage = "cyfr-desktop"
-	// screenAppFile is where `cyfr screen on` keeps the app's package it
-	// fetched, the account's alone, until the command ends.
+	// screenAppFile is where `cyfr access screen on` keeps the app's
+	// package it fetched, the account's alone, until the command ends.
 	screenAppFile = screenDir + "/" + appPackage + ".deb"
 )
 
@@ -64,66 +63,66 @@ var (
 // screenPath is a project path the service's unit can hold as it is.
 var screenPath = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
-var screenCmd = &cobra.Command{
-	Use:   "screen",
-	Short: "Show CYFR on this machine's own screen, or stop showing it",
-	Long:  "Show CYFR full-screen on this machine's own screen at power-on, with no desktop, on Ubuntu 26.04 LTS on amd64 or arm64. The screen sets CYFR up with your name and a PIN (a passphrase on a machine without a TPM chip): it makes your account, with this box its first device, and shows your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR. The CYFR app is what shows it: `cyfr screen on` installs the app's package of this cyfr's release where the app's own cyfr answers no such release: the commands it shows install the package the release's signed checksums name, downloaded only after the yes.",
-}
+var accessScreenCmd = &cobra.Command{
+	Use:   "screen <on|off>",
+	Short: "Show CYFR on this machine's own screen, or give the screen back to its login prompt",
+	Long: `Show CYFR full-screen on this machine's own screen at power-on, with no desktop, on Ubuntu 26.04 LTS on amd64 or arm64. The screen runs the CYFR app on this machine, self-contained: it sets CYFR up with your name and a PIN (a passphrase on a machine without a TPM chip), making your account with this box its first device and showing your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR.
 
-var screenOnCmd = &cobra.Command{
-	Use:         "on",
-	Annotations: map[string]string{folderAnnotation: folderNeeded},
-	Short:       "Show CYFR on this machine's own screen; again, rewrite what shows it",
-	// A machine the screen cannot show CYFR on is refused before CYFR's
-	// folder is looked for (enterFolder): cobra checks Args first.
+  on   shows CYFR on the screen from the next power-on: it says what it does, shows the commands and runs them through one sudo, asking nothing; Ctrl-C at sudo's prompt stops with nothing changed. Where the machine lacks the CYFR app of this cyfr's release, it first downloads the app's package and installs it only as the release's signed checksums name it. Run it again to rewrite what shows CYFR.
+  off  gives the screen back to its login prompt, leaving the packages, the CYFR app among them`,
+	Example: `  cyfr access screen on
+  cyfr access screen off`,
+	// The word, and a machine the screen cannot show CYFR on, are refused
+	// before CYFR's folder is looked for (enterFolder): cobra checks Args
+	// first.
 	Args: func(cmd *cobra.Command, args []string) error {
-		if err := cobra.NoArgs(cmd, args); err != nil {
+		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
 			return err
 		}
-		return screenMachine()
+		switch args[0] {
+		case "on":
+			return screenMachine()
+		case "off":
+			return nil
+		}
+		return fmt.Errorf("cyfr access screen takes on or off; %q is neither", args[0])
 	},
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		return runScreenOn(cmd.Context(), cmd.OutOrStdout())
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if args[0] == "off" {
+			return screenOff(ctx, cmd.OutOrStdout())
+		}
+		return runScreenOn(ctx, cmd.OutOrStdout())
 	},
 }
 
-// runScreenOn is `cyfr screen on`: screenOn, asking first, then the next
-// step; answered no, it says so and ends as no failure.
+// runScreenOn is `cyfr access screen on`: screenOn, then the next step.
 func runScreenOn(ctx context.Context, out io.Writer) error {
-	switch err := screenOn(ctx, out); {
-	case errors.Is(err, errDeclined):
-		return nil
-	case err != nil:
+	if err := screenOn(ctx, out); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "The screen starts at the next boot. Run `cyfr up`, then `sudo reboot`.")
 	return nil
 }
 
-var screenOffCmd = &cobra.Command{
-	Use:   "off",
-	Short: "Give this machine's screen back to its login prompt",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		return screenOff(cmd.OutOrStdout())
-	},
-}
-
+// screenShellCmd and screenAppCmd are the screen's own, which the CYFR app
+// and the screen's launcher run, and no person.
 var screenShellCmd = &cobra.Command{
-	Use:    "shell",
-	Short:  "Run this machine's screen: its pages, keyboard and idle lock, for the CYFR app that started it (the app runs it)",
-	Hidden: true,
-	Args:   cobra.NoArgs,
+	Use:   "screen-shell",
+	Short: "Run this machine's screen: its pages, keyboard and idle lock, for the CYFR app that started it (the app runs it)",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runScreenShell(cmd.Context(), shell.ListenLoopback, os.Stdin, os.Stdout)
 	},
 }
 
 var screenAppCmd = &cobra.Command{
-	Use:    "app DIR",
-	Short:  "Start the CYFR app as this machine's screen for the project in DIR, on the route its CYFR takes (the screen's launcher runs it)",
-	Hidden: true,
-	Args:   cobra.ExactArgs(1),
+	Use:   "screen-app DIR",
+	Short: "Start the CYFR app as this machine's screen for the project in DIR, on the route its CYFR takes (the screen's launcher runs it)",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(_ *cobra.Command, args []string) error {
 		return screenExec(screenAppArgs(args[0]))
 	},
@@ -141,11 +140,11 @@ func screenAppArgs(dir string) []string {
 }
 
 func init() {
-	screenCmd.AddCommand(screenOnCmd, screenOffCmd, screenShellCmd, screenAppCmd)
-	rootCmd.AddCommand(screenCmd)
+	accessCmd.AddCommand(accessScreenCmd)
+	internalCmd.AddCommand(screenShellCmd, screenAppCmd)
 }
 
-// screenPossible is a machine `cyfr screen on` runs on: one the CYFR app
+// screenPossible is a machine `cyfr access screen on` runs on: one the CYFR app
 // is released for.
 func screenPossible() bool {
 	arch := machine.arch()
@@ -156,16 +155,17 @@ func screenPossible() bool {
 func screenMachine() error {
 	switch {
 	case !screenPossible():
-		return errors.New("`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64, as your own account")
+		return errors.New("`cyfr access screen on` runs at a terminal on Ubuntu 26.04 LTS on amd64 or arm64, as your own account")
 	case machine.displayManager():
-		return errors.New("This machine's display manager has the screen. Stop it, then run `cyfr screen on` again")
+		return errors.New("This machine's display manager has the screen. Stop it, then run `cyfr access screen on` again")
 	}
 	return nil
 }
 
-// screenOffered is a screen `cyfr screen on` would ask to show CYFR on
+// screenOffered is a screen `cyfr access screen on` would show CYFR on
 // (screenAllowed) and that does not: its cyfr-screen service neither
-// enabled nor running. cyfr up's ending names `cyfr screen on` there.
+// enabled nor running. cyfr up's ending names `cyfr access screen on`
+// there.
 func screenOffered() bool {
 	if _, _, err := screenAllowed(); err != nil {
 		return false
@@ -174,7 +174,22 @@ func screenOffered() bool {
 	return !enabled && !active
 }
 
-// screenAllowed is what `cyfr screen on` refuses before it asks: a machine
+// screenStatus is cyfr access status's line for this machine's own
+// screen, read from the unit `cyfr access screen on` installs
+// (screenInstalled): it shows CYFR, or on Ubuntu 26.04, where it could, it
+// does not; elsewhere "".
+func screenStatus() string {
+	switch {
+	case screenInstalled():
+		return "This machine's own screen: shows CYFR"
+	case machine.supported():
+		return "This machine's own screen: does not show CYFR"
+	}
+	return ""
+}
+
+// screenAllowed is what `cyfr access screen on` refuses before it says
+// anything: a machine
 // whose screen cannot show CYFR (screenMachine), a folder path the
 // service's unit cannot hold (screenSite) and an account outside the sudo
 // and admin groups (screenAdministrator). Otherwise it is the project
@@ -187,17 +202,17 @@ func screenAllowed() (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if err := screenAdministrator("cyfr screen on"); err != nil {
+	if err := screenAdministrator("cyfr access screen on"); err != nil {
 		return "", "", err
 	}
 	return dir, account, nil
 }
 
-// screenOn writes what shows CYFR into the project, then installs it through
-// one sudo, asking first. It starts nothing, so the terminal it runs in is
-// never taken away, on tty1 included: the screen starts at the next boot.
-// It runs in CYFR's folder: cyfr screen on's entry refused one that holds
-// no CYFR (enterFolder).
+// screenOn writes what shows CYFR into the project, then installs it
+// through one sudo, asking nothing: the person typed the command
+// (rootStep). It starts nothing, so the terminal it runs in is never taken
+// away, on tty1 included: the screen starts at the next boot. It runs in
+// CYFR's folder: its entry refused one that holds no CYFR (enterFolder).
 func screenOn(ctx context.Context, out io.Writer) error {
 	dir, account, err := screenAllowed()
 	if err != nil {
@@ -207,46 +222,40 @@ func screenOn(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	commands := screenCommands(dir, account, sum)
-	fmt.Fprintln(out, "These commands show CYFR on this machine's own screen, as root:")
-	for _, c := range commands {
-		fmt.Fprintf(out, "  %s\n", c)
-	}
-	answer, err := ask(ctx, bufio.NewReader(askInput), out, "Show CYFR on this screen? (yes/no)", "no")
-	if err != nil {
-		return interruption{errQuestionInterrupted}
-	}
-	if !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
-		fmt.Fprintln(out, "Nothing was installed. Run cyfr screen on again when you want to continue.")
-		return errDeclined
-	}
-	// Nothing is downloaded or written before the yes. The package is
-	// fetched before sudo asks, so a slow download outlasts no login, and
-	// removed as the command ends; the files the commands install are
-	// written once sudo has the login, so a refusal leaves the project as
-	// it was.
+	// The package is fetched before sudo asks, so a slow download outlasts
+	// no login, and removed as the command ends; the files the commands
+	// install are written once sudo has the login, so a refusal or an
+	// interrupt leaves the project as it was.
 	if sum != "" {
 		app, err := screenFetchApp(ctx, out, sum)
 		defer app.remove()
+		if ctx.Err() != nil {
+			return interruption{errScreenInterrupted}
+		}
 		if err != nil {
 			return err
 		}
 	}
+	commands := screenCommands(dir, account, sum)
 	defer machine.forget()
-	if err := unlockSudo(out, "cyfr screen on"); err != nil {
+	if err := rootStep(ctx, out, "These commands show CYFR on this machine's own screen from its next power-on, as root:", commands, "cyfr access screen on", errScreenInterrupted.Error()); err != nil {
 		return err
 	}
 	if err := writeScreenFiles(dir, account); err != nil {
-		return fmt.Errorf("cyfr screen could not write %s (%v)", screenDir, err)
+		return fmt.Errorf("cyfr access screen on could not write %s (%v)", screenDir, err)
 	}
 	if machine.apply(commands) != nil {
-		return errors.New("Showing CYFR on this screen failed. Fix what is shown above, then run `cyfr screen on` again")
+		return errors.New("Showing CYFR on this screen failed. Fix what is shown above, then run `cyfr access screen on` again")
 	}
 	return nil
 }
 
+// errScreenInterrupted is `cyfr access screen on` interrupted before root
+// ran anything.
+var errScreenInterrupted = errors.New("Interrupted; CYFR was not put on this machine's screen, so nothing was changed.")
+
 // screenAdministrator refuses an account outside the sudo and admin groups
-// before the screen is asked for or anything is written, in words alone:
+// before anything is said of the screen or written, in words alone:
 // the screen is this account's, so it cannot be set up from another, and
 // CYFR prints no command that grants an account sudo.
 func screenAdministrator(again string) error {
@@ -266,7 +275,7 @@ func screenSite() (string, string, error) {
 		return "", "", err
 	}
 	if !screenPath.MatchString(dir) {
-		return "", "", fmt.Errorf("`cyfr screen` needs CYFR's folder at a path of letters, digits and / . _ - alone, and it is %q", dir)
+		return "", "", fmt.Errorf("`cyfr access screen on` needs CYFR's folder at a path of letters, digits and / . _ - alone, and it is %q", dir)
 	}
 	account, err := user.Current()
 	if err != nil {
@@ -277,7 +286,7 @@ func screenSite() (string, string, error) {
 
 // screenAppSum is the sha256 the signed checksums of this cyfr's release
 // name for the CYFR app's package for this machine, read before anything is
-// asked, downloaded or written, or "" where the machine holds the app of
+// said, downloaded or written, or "" where the machine holds the app of
 // this release already (machine.appRelease). A development build, with no
 // release to read, is refused.
 func screenAppSum(ctx context.Context) (string, error) {
@@ -285,17 +294,17 @@ func screenAppSum(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	if !release.IsVersion(version.Version) {
-		return "", fmt.Errorf("This cyfr is a development build (%s), so there is no release of the CYFR app to download for it, and this machine has none installed at it. Install the CYFR app's package built with this cyfr, then run `cyfr screen on` again", version.Version)
+		return "", fmt.Errorf("This cyfr is a development build (%s), so there is no release of the CYFR app to download for it, and this machine has none installed at it. Install the CYFR app's package built with this cyfr, then run `cyfr access screen on` again", version.Version)
 	}
 	sum, err := appPackageSum(ctx, version.Version, "linux", machine.arch())
 	if err != nil {
-		return "", fmt.Errorf("The signed checksums of release %s could not be read for the CYFR app, so nothing was installed (%v). Run `cyfr screen on` again", version.Version, err)
+		return "", fmt.Errorf("The signed checksums of release %s could not be read for the CYFR app, so nothing was installed (%v). Run `cyfr access screen on` again", version.Version, err)
 	}
 	return sum, nil
 }
 
-// fetchedApp is the CYFR app's package `cyfr screen on` fetched into
-// screenAppFile, once the person said yes; the zero fetchedApp is none.
+// fetchedApp is the CYFR app's package `cyfr access screen on` fetched
+// into screenAppFile; the zero fetchedApp is none.
 type fetchedApp struct {
 	fetched bool
 	// made are the folders the fetch made, removed with the file when the
@@ -312,7 +321,7 @@ func screenFetchApp(ctx context.Context, out io.Writer, sum string) (fetchedApp,
 	for _, d := range []string{filepath.Dir(screenDir), screenDir} {
 		if !fileExists(d) {
 			if err := os.Mkdir(d, 0o700); err != nil {
-				return app, fmt.Errorf("cyfr screen could not make %s (%v)", d, err)
+				return app, fmt.Errorf("cyfr access screen on could not make %s (%v)", d, err)
 			}
 			app.made = append([]string{d}, app.made...)
 		}
@@ -320,10 +329,10 @@ func screenFetchApp(ctx context.Context, out io.Writer, sum string) (fetchedApp,
 	fmt.Fprintf(out, "Downloading the CYFR app, release %s for %s, and checking it against the release's signed checksums.\n", version.Version, machine.arch())
 	data, err := fetchAppPackage(ctx, version.Version, "linux", machine.arch(), sum)
 	if err != nil {
-		return app, fmt.Errorf("The CYFR app could not be downloaded, so nothing was installed (%v). Run `cyfr screen on` again", err)
+		return app, fmt.Errorf("The CYFR app could not be downloaded, so nothing was installed (%v). Run `cyfr access screen on` again", err)
 	}
 	if err := writeFileAtomic(screenAppFile, data, 0o600); err != nil {
-		return app, fmt.Errorf("cyfr screen could not keep the CYFR app's package in %s (%v)", screenAppFile, err)
+		return app, fmt.Errorf("cyfr access screen on could not keep the CYFR app's package in %s (%v)", screenAppFile, err)
 	}
 	return app, nil
 }
@@ -339,7 +348,7 @@ func (a fetchedApp) remove() {
 	}
 }
 
-// screenCommands are the commands `cyfr screen on` runs, the packages'
+// screenCommands are the commands `cyfr access screen on` runs, the packages'
 // only if needed: app is the sha256 of the CYFR app's package fetched into
 // the project, or "" where the machine has it. The package is the
 // account's file, so root takes its bytes from a process of the
@@ -392,7 +401,7 @@ func stageApp(path, sum, account string, options ...string) string {
 }
 
 // screenOffCommands give this machine's screen back to its login prompt,
-// as root: `cyfr screen off` and `cyfr uninstall` run them.
+// as root: `cyfr access screen off` and `cyfr uninstall` run them.
 var screenOffCommands = []string{
 	"{ systemctl disable --now cyfr-screen || true; }",
 	"rm -f " + screenUnit,
@@ -400,31 +409,27 @@ var screenOffCommands = []string{
 	"systemctl enable --now getty@tty1",
 }
 
-// screenOff leaves the packages, the CYFR app's among them, and the project.
-func screenOff(out io.Writer) error {
+// screenOff leaves the packages, the CYFR app's among them, and the
+// project. The person typed it, so it asks nothing (rootStep).
+func screenOff(ctx context.Context, out io.Writer) error {
 	if !askTerminal() || !machine.supported() {
-		return errors.New("`cyfr screen` runs at a terminal on Ubuntu 26.04 LTS, as your own account")
+		return errors.New("`cyfr access screen off` runs at a terminal on Ubuntu 26.04 LTS, as your own account")
 	}
-	if err := screenAdministrator("cyfr screen off"); err != nil {
+	if err := screenAdministrator("cyfr access screen off"); err != nil {
 		return err
-	}
-	commands := screenOffCommands
-	fmt.Fprintln(out, "These commands give this machine's screen back to its login prompt, as root:")
-	for _, c := range commands {
-		fmt.Fprintf(out, "  %s\n", c)
 	}
 	defer machine.forget()
-	if err := unlockSudo(out, "cyfr screen off"); err != nil {
+	if err := rootStep(ctx, out, "These commands give this machine's screen back to its login prompt, as root:", screenOffCommands, "cyfr access screen off", "Interrupted; the screen still shows CYFR, so nothing was changed."); err != nil {
 		return err
 	}
-	if machine.apply(commands) != nil {
-		return errors.New("Giving the screen back failed. Fix what is shown above, then run `cyfr screen off` again")
+	if machine.apply(screenOffCommands) != nil {
+		return errors.New("Giving the screen back failed. Fix what is shown above, then run `cyfr access screen off` again")
 	}
 	return nil
 }
 
 // writeScreenFiles renders the embedded files into the project, naming
-// the directory and the account, which `cyfr screen on` writes. They hold
+// the directory and the account, which `cyfr access screen on` writes. They hold
 // nothing of how CYFR is reached: the shell reads that from the folder
 // each time it starts.
 func writeScreenFiles(dir, account string) error {

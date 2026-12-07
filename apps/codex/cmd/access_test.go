@@ -425,6 +425,37 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 	}
 }
 
+// `cyfr access status` says, in its own line under how CYFR is reached,
+// whether this machine's own screen shows CYFR, as the unit `cyfr access
+// screen on` installs says; on a machine whose screen could not show it,
+// it says nothing of the screen.
+func TestAccessStatusSaysWhetherTheScreenShowsCYFR(t *testing.T) {
+	s := newAccessProject(t)
+	head := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{access.ProfileLink}}
+	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate)}
+	savedInstalled, savedSupported := screenInstalled, machine.supported
+	t.Cleanup(func() { screenInstalled, machine.supported = savedInstalled, savedSupported })
+	for _, c := range []struct {
+		name                 string
+		installed, supported bool
+		want                 string
+	}{
+		{"on", true, true, "\n  This machine's own screen: shows CYFR\n"},
+		{"off", false, true, "\n  This machine's own screen: does not show CYFR\n"},
+		{"another system", false, false, ""},
+	} {
+		screenInstalled = func() bool { return c.installed }
+		machine.supported = func() bool { return c.supported }
+		var out bytes.Buffer
+		if err := runAccessStatus(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if c.want == "" && strings.Contains(out.String(), "own screen") || c.want != "" && !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: the status says:\n%s\nwant %q", c.name, out.String(), c.want)
+		}
+	}
+}
+
 // After a tailnet change, the tailnet machine as it stands now is said, and
 // so is a Docker that did not answer the read of it.
 func TestTailscaleNowSaysDockerDidNotAnswer(t *testing.T) {

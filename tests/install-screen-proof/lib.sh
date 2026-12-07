@@ -550,7 +550,7 @@ candidate_scaffold_load() {
 
 # candidate_app_build: the CYFR app's package around that cyfr, built from
 # this tree and stamped $INSTALL_VERSION, which clean_install puts in the
-# guest beside it, so `cyfr screen on` finds the app of its release
+# guest beside it, so `cyfr access screen on` finds the app of its release
 # installed and fetches none; candidate.txt says so. The build's packages
 # are installed first, into this tree's apps/codex/desktop from its lock
 # file (npm ci --ignore-scripts, as CI's jobs install them): a fresh

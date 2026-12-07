@@ -38,7 +38,7 @@ var uninstallCmd = &cobra.Command{
 
 cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
 - the stack's networks, the tailnet join's among them, and the images its compose file names (one another container still uses stays, and is said);
-- this machine's screen service, when 'cyfr screen on' installed it, giving the screen back to its login prompt, the CYFR app (the package cyfr-desktop), wherever the system's package records hold it and this program is not the app's own, and the link to this program in /usr/local/bin, each as root through sudo;
+- this machine's screen service, when 'cyfr access screen on' installed it, giving the screen back to its login prompt, the CYFR app (the package cyfr-desktop), wherever the system's package records hold it and this program is not the app's own, and the link to this program in /usr/local/bin, each as root through sudo;
 - this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
 The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
 
@@ -59,7 +59,7 @@ Each step is said as it is done; when one fails, the command says what is alread
 }
 
 // usrLocalLink is the link install.sh makes onto PATH, and screenInstalled
-// whether `cyfr screen on` installed the screen service; tests stand in
+// whether `cyfr access screen on` installed the screen service; tests stand in
 // for both.
 var (
 	usrLocalLink    = "/usr/local/bin/cyfr"

@@ -706,7 +706,7 @@ func TestUninstallNamesNoVolumesWhereTheStackHasNone(t *testing.T) {
 // The screen service is given back, one root command at a time; a Homebrew
 // install keeps its program for brew; an image another container uses
 // stays and is said, and one that is not on the machine is no failure.
-// screenGivenBack is how `cyfr screen off` and `cyfr uninstall` give the
+// screenGivenBack is how `cyfr access screen off` and `cyfr uninstall` give the
 // screen back, in order: the unit's stop first, the one path that ends the
 // screen's session and every process in it (session.sh), then its files,
 // and tty1's login prompt last.

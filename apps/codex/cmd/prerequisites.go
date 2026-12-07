@@ -293,6 +293,38 @@ func (p passwordRefused) Error() string {
 // announced and the step refuses at once. The caller forgets sudo's
 // login (machine.forget).
 func unlockSudo(out io.Writer, again string) error {
+	return sudoLogin(out, again, false)
+}
+
+// rootStepStop is the sentence a root step (rootStep) says after whose
+// password sudo asks for.
+const rootStepStop = "Ctrl-C at its prompt stops here, and nothing is changed."
+
+// rootStep is a step that needs root and asks nothing, since CYFR needs it
+// or the person typed the command that takes it: the first run's Docker,
+// the AppArmor profile and the screen. It says what is about to happen and
+// why (about, the line before the commands), shows the commands, and goes
+// to sudo (unlockSudo), saying, where sudo will ask, that Ctrl-C at its
+// prompt stops with nothing changed. An interrupt there ends as
+// interruption{interrupted}, exit 130; the caller runs the commands and
+// forgets sudo's login.
+func rootStep(ctx context.Context, out io.Writer, about string, commands []string, again, interrupted string) error {
+	fmt.Fprintln(out, about)
+	for _, c := range commands {
+		fmt.Fprintf(out, "  %s\n", c)
+	}
+	if err := sudoLogin(out, again, true); err != nil {
+		if ctx.Err() != nil {
+			return interruption{errors.New(interrupted)}
+		}
+		return err
+	}
+	return nil
+}
+
+// sudoLogin is unlockSudo, saying rootStepStop after whose password sudo
+// asks for where stoppable.
+func sudoLogin(out io.Writer, again string, stoppable bool) error {
 	if machine.passwordless() {
 		return nil
 	}
@@ -303,6 +335,9 @@ func unlockSudo(out io.Writer, again string) error {
 		fmt.Fprintln(out, "Ubuntu will now ask for your password: the one you log in to this machine with.")
 	} else {
 		fmt.Fprintln(out, "This machine will now ask for your password: the one you log in to it with.")
+	}
+	if stoppable {
+		fmt.Fprintln(out, rootStepStop)
 	}
 	if machine.authenticate() != nil {
 		return passwordRefused{again}
@@ -374,11 +409,12 @@ func requirementCommands(account string) []string {
 // prepareMachine is the first run's first step. Where only a new login gives
 // this process the docker group (loginIsMissing) it says so and ends the first run,
 // at a terminal or not. Otherwise, at a terminal when this account cannot
-// reach Docker: on Ubuntu 26.04 it shows what is missing,
-// asks, and installs it through one sudo (mayAdminister, unlockSudo); on macOS and Windows it
+// reach Docker: on Ubuntu 26.04 it says it installs what is missing and
+// installs it through one sudo, asking nothing, since CYFR does not run
+// without Docker (mayAdminister, rootStep); on macOS and Windows it
 // waits for Docker Desktop (awaitDockerDesktop). It answers true when the run
 // ends here, the rest of it run in a process carrying the docker group or
-// the installation declined, false when this process goes on to prepare
+// Docker Desktop declined, false when this process goes on to prepare
 // the project. Running cyfr up again is the retry.
 func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writer) (bool, error) {
 	// Only a new login cures this, with a terminal or without, so it is
@@ -408,19 +444,7 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 		if err := mayAdminister(commands, out, "cyfr up"); err != nil {
 			return false, err
 		}
-		fmt.Fprintln(out, "These commands install it, as root:")
-		for _, c := range commands {
-			fmt.Fprintf(out, "  %s\n", c)
-		}
-		answer, err := ask(ctx, bufio.NewReader(askInput), out, "Install these requirements? (yes/no)", "no")
-		if err != nil {
-			return false, interruption{errQuestionInterrupted}
-		}
-		if !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
-			fmt.Fprintln(out, "Nothing was installed. Run cyfr up again when you want to continue.")
-			return true, nil
-		}
-		err = unlockSudo(out, "cyfr up")
+		err = rootStep(ctx, out, "Installing what it lacks with these commands, as root:", commands, "cyfr up", "Interrupted; Docker was not installed, so nothing was changed.")
 		if err == nil && machine.apply(commands) != nil {
 			err = errors.New("Installing the requirements failed. Fix what is shown above, then run `cyfr up` again")
 		}

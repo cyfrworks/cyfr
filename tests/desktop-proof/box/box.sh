@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The box's screen with two CYFRs that answer: the CYFR app from its
-# package as the box's screen (`cyfr screen app`, the launcher's command),
+# package as the box's screen (`cyfr internal screen-app`, the launcher's command),
 # under Ubuntu 26.04's own labwc on a headless output, as the box's
 # account, with the screen's keyboard (wvkbd), its watches (swayidle on a
 # stand-in logind, ../screen/login1.py) and a loop standing in for the
@@ -215,7 +215,7 @@ if [ "${1:-}" = --session ]; then
   wlr-randr --output HEADLESS-1 --custom-mode 1600x900 >>"$OUT/randr.log" 2>&1 || broke "the output's size was not set"
   python3 -I "$FIX/toplevels.py" >"$OUT/toplevels" 2>"$OUT/toplevels.err" &
   (while [ ! -e "$OUT/stop" ]; do
-    /opt/cyfr/resources/cyfr screen app "$BOXDIR" >>"$OUT/app.log" 2>&1
+    /opt/cyfr/resources/cyfr internal screen-app "$BOXDIR" >>"$OUT/app.log" 2>&1
     echo "ended $?" >>"$OUT/launches"
     sleep 1 # sleep-ok: the launcher's pause between starts
   done) &

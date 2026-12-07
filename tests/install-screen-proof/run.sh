@@ -7,11 +7,11 @@
 # verification host installs nothing and joins no group. A person's terminal
 # on the guest's own screen runs the install script as `curl ... | sh` pipes
 # it, with production trust, then `cyfr up`, the first run, which asks
-# nothing but whether to install the requirements, loads the AppArmor
-# profile at sudo's own prompt, writes CYFR's folder and is refused at its
+# nothing, says it installs Docker and does at sudo's own prompt, loads the
+# AppArmor profile at sudo's own prompt, writes CYFR's folder and is refused at its
 # start, before anything starts, for images no registry holds; then `cyfr
 # up` again starts CYFR on this computer, which answers on its port, and
-# ends on the ways in and on `cyfr screen on`, which shows CYFR on the
+# ends on the ways in and on `cyfr access screen on`, which shows CYFR on the
 # screen at the next boot. Before the first run, two of its
 # refusals change nothing and make no folder: a wrong password at sudo's
 # own prompt, and an account outside the sudo group. Before the second
@@ -20,7 +20,7 @@
 # installed CYFR app, whose setup screen, pressed on the display, sets up
 # and starts a second CYFR beside it through sg, taken down again. Before
 # the first run, this tree's CYFR app's package is installed, so its
-# `cyfr screen on` finds the app of its release and fetches none. After a reboot labwc and the CYFR app run
+# `cyfr access screen on` finds the app of its release and fetches none. After a reboot labwc and the CYFR app run
 # on tty1 as the screen and show the screen's own setup page (screen-setup.png): with the guest's isolated swtpm it asks
 # for a six-digit PIN and seals the key in the chip; with --no-tpm it
 # shows its six-word passphrase on the screen alone, never to a local
@@ -260,7 +260,7 @@ screen_tap_unlock() {
 # with its one screen shell, within two minutes; the record is
 # GUEST_DIR/screen.txt.
 APP_MAIN="^/opt/cyfr/CYFR --screen-project="
-APP_SHELL="^/opt/cyfr/resources/cyfr screen shell$"
+APP_SHELL="^/opt/cyfr/resources/cyfr internal screen-shell$"
 # screen_sandboxed: the renderers of the screen's app, under the native
 # smoke's one assertion of their sandbox (tests/desktop-proof/sandbox.sh),
 # read as root in the guest, into GUEST_DIR/sandbox.txt.
@@ -359,7 +359,7 @@ setup_in_the_app_before_the_group() {
     grep -E "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=" ~/cyfr/.env >>.env.example' \
     >"$GUEST_DIR/setup-here-project.txt" 2>&1 || fail "the setup's project was not made ($GUEST_DIR/setup-here-project.txt)"
   # labwc stands in for a person's desktop here: the first run installs no
-  # screen, and cyfr screen on, later, installs it for the screen.
+  # screen, and cyfr access screen on, later, installs it for the screen.
   guest_root 'apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends labwc' ||
     fail "labwc was not installed for the setup ($GUEST_DIR/root.txt)"
   # The guest's virtio display has no 3D, as for the screen's service.
@@ -396,11 +396,24 @@ setup_in_the_app_before_the_group() {
 
 # The one line cyfr says just before sudo's own prompt.
 PASSWORD_SENTENCE='Ubuntu will now ask for your password: the one you log in to this machine with.'
+# The line a root step CYFR asks nothing for says after it, right before
+# sudo's own prompt (rootStep).
+STOP_SENTENCE='Ctrl-C at its prompt stops here, and nothing is changed.'
+
+# says_stop_before_sudo NAME: in the step NAME's transcript, the line before
+# each of sudo's prompts that follows the password sentence is
+# STOP_SENTENCE, and the password sentence comes right before it.
+says_stop_before_sudo() {
+  local said
+  said=$(grep -A2 -xF -- "$PASSWORD_SENTENCE" "$GUEST_DIR/transcript-$1.txt" | sed -n '2,3p')
+  [ "$(sed -n 1p <<<"$said")" = "$STOP_SENTENCE" ] && sed -n 2p <<<"$said" | grep -qE -- "$SUDO_PROMPT"
+}
 
 # requirements_refused: on the machine without Docker, before the first
 # run that installs it, its two refusals. In tty1's terminal sudo's own
-# prompt, after cyfr's line saying whose password it asks, is answered
-# three times with a wrong one. Then an account outside the sudo group, at
+# prompt, after cyfr's notice, the commands and its lines saying whose
+# password it asks and that Ctrl-C there stops, is answered three times
+# with a wrong one. Then an account outside the sudo group, at
 # a terminal of its own (script), is told it is not in the sudo or admin
 # group, with the commands for whoever administers the machine, before
 # anything is asked.
@@ -410,11 +423,12 @@ requirements_refused() {
   local status
   step "cyfr up's first run with a refused password: nothing changes"
   pane_step refused 'sudo -k; CYFR_FOLDER=/home/proof/refused cyfr up' 300 \
-    'Install these requirements\? \(yes/no\)' yes "$SUDO_PROMPT" not-the-password
+    "$SUDO_PROMPT" not-the-password
   check "cyfr up exits 1 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
-  check "sudo's own prompt asked three times (asked ${PANE_ANSWERED[1]})" test "${PANE_ANSWERED[1]}" = 3
-  check "cyfr says whose password on the line before sudo's first prompt" sh -c 'grep -A1 -xF -- "$1" "$2" | sed -n 2p | grep -qE -- "$3"' sh \
-    "$PASSWORD_SENTENCE" "$GUEST_DIR/transcript-refused.txt" "$SUDO_PROMPT"
+  check "sudo's own prompt asked three times (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 3
+  check "it asks no question" sh -c '! grep -q "(yes/no)" "$1"' sh "$GUEST_DIR/transcript-refused.txt"
+  check "it says CYFR needs Docker and installs what it lacks with the commands it shows" sh -c 'grep -A1 -xF "CYFR needs Docker on this machine." "$1" | sed -n 2p | grep -qxF "Installing what it lacks with these commands, as root:" && grep -qx "  apt-get update" "$1"' sh "$GUEST_DIR/transcript-refused.txt"
+  check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo refused
   check "it says the refused password changed nothing" transcript_has refused '^Error: The password was not accepted, so nothing was changed\. Run `cyfr up` again to try again$'
   check "nothing was installed, no group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/refused'
   pane_step_end refused
@@ -430,7 +444,7 @@ requirements_refused() {
   check "it says the account is not in the sudo or admin group" grep -qxF 'Your account, visitor, is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:' "$GUEST_DIR/transcript-visitor.txt"
   check "it gives the commands as one sudo line, joining visitor to the docker group" sh -c 'grep -qx "  sudo sh -c '\''apt-get update &&" "$1" && grep -qx "    usermod -aG docker visitor'\''" "$1"' sh "$GUEST_DIR/transcript-visitor.txt"
   check "it says nothing was changed, and when to run cyfr up again" grep -qxF 'Error: Nothing was changed. Run `cyfr up` again once they have' "$GUEST_DIR/transcript-visitor.txt"
-  check "it asks nothing and sudo never runs" sh -c '! grep -qE -- "Install these requirements|$2" "$1"' sh "$GUEST_DIR/transcript-visitor.txt" "$SUDO_PROMPT"
+  check "it asks nothing and sudo never runs" sh -c '! grep -qE -- "\(yes/no\)|$2" "$1"' sh "$GUEST_DIR/transcript-visitor.txt" "$SUDO_PROMPT"
   check "nothing was installed, no group joined, and no folder made" guest_root '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG visitor | grep -qw docker && ! test -e /home/visitor/try'
   guest_root 'userdel -r visitor 2>/dev/null; rm -f /tmp/cyfr-visitor; ! id visitor' || fail "the second account was not removed ($GUEST_DIR/root.txt)"
 }
@@ -472,7 +486,7 @@ docker_from_that_terminal() {
 # the install script typed into tty1's terminal, cyfr up's first run,
 # refused at its start for images no registry holds, this tree's server in
 # the release's place and the account service named in .env, cyfr up
-# again, which starts CYFR, cyfr screen on, then a reboot: the screen
+# again, which starts CYFR, cyfr access screen on, then a reboot: the screen
 # starts, locked to its own pages, and the account service answers.
 box_install() {
   local code running
@@ -503,7 +517,7 @@ box_install() {
     fail "the candidate app was not installed ($GUEST_DIR/root.txt)"
   requirements_refused
 
-  step "cyfr up's first run on a machine without Docker: it asks only whether to install the requirements, and its start is refused for the scaffold's images, which no registry holds"
+  step "cyfr up's first run on a machine without Docker: it asks nothing, installs Docker at sudo's prompt, and its start is refused for the scaffold's images, which no registry holds"
   # The guest's virtio display has no 3D; the product sets no renderer.
   guest_root 'mkdir -p /etc/systemd/system/cyfr-screen.service.d && printf "[Service]\nEnvironment=WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1\n" >/etc/systemd/system/cyfr-screen.service.d/proof.conf' ||
     fail "the guest's renderer was not set ($GUEST_DIR/root.txt)"
@@ -513,15 +527,13 @@ box_install() {
   # names are on no registry, so the start ends before anything starts,
   # and this tree's images and the run's settings are in place before the
   # first start.
-  pane_step init 'cyfr up' 1500 \
-    'Install these requirements\? \(yes/no\)' yes "$SUDO_PROMPT" @password
+  pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password
   check "the first run exits 1, its start refused (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
-  check "it asks \"Install these requirements?\" once" test "${PANE_ANSWERED[0]}" = 1
-  check "it asks no other question" sh -c '[ "$(grep -c "(yes/no)" "$1")" = 1 ] && ! grep -q "^Choose " "$1"' sh "$GUEST_DIR/transcript-init.txt"
-  check "sudo asks at most two passwords, the requirements' and the AppArmor profile's (asked ${PANE_ANSWERED[1]})" \
-    test "${PANE_ANSWERED[1]}" -le 2
-  check "cyfr says whose password on the line before sudo's first prompt" sh -c 'grep -A1 -xF -- "$1" "$2" | sed -n 2p | grep -qE -- "$3"' sh \
-    "$PASSWORD_SENTENCE" "$GUEST_DIR/transcript-init.txt" "$SUDO_PROMPT"
+  check "it asks no question" sh -c '! grep -q "(yes/no)" "$1" && ! grep -q "^Choose " "$1"' sh "$GUEST_DIR/transcript-init.txt"
+  check "it says CYFR needs Docker and installs what it lacks" sh -c 'grep -A1 -xF "CYFR needs Docker on this machine." "$1" | sed -n 2p | grep -qxF "Installing what it lacks with these commands, as root:"' sh "$GUEST_DIR/transcript-init.txt"
+  check "sudo asks at most two passwords, the requirements' and the AppArmor profile's (asked ${PANE_ANSWERED[0]})" \
+    test "${PANE_ANSWERED[0]}" -le 2
+  check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo init
   check "the first run goes on through the docker group and writes .env, reached from this computer only" guest_ssh 'grep -qx CYFR_BROWSER=none ~/cyfr/.env'
   check "its start is refused before anything starts, saying so" transcript_has init '^Error: CYFR did not start: '
   check "nothing started: no container runs" guest_root '[ -z "$(docker ps -q)" ]'
@@ -535,7 +547,7 @@ box_install() {
 
   setup_in_the_app_before_the_group
 
-  step "cyfr up in the terminal that started before the group: CYFR starts on this computer, ending on the ways in and cyfr screen on"
+  step "cyfr up in the terminal that started before the group: CYFR starts on this computer, ending on the ways in and cyfr access screen on"
   pane_step up 'cyfr up' 900
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it asks nothing" sh -c '! grep -qE "\(yes/no\)|^Choose " "$1"' sh "$GUEST_DIR/transcript-up.txt"
@@ -544,17 +556,19 @@ box_install() {
   for kind in 'tailnet' 'domain --domain <domain>' 'proxy --domain <domain> --proxy-hops <count>'; do
     check "it names cyfr access browser $kind, which adds a browser address" grep -qF -- "  cyfr access browser $kind: " "$GUEST_DIR/transcript-up.txt"
   done
-  check "it ends on cyfr screen on" sh -c 'grep -B1 "^up exit status" "$1" | head -n 1 | grep -qxF "To show CYFR on this machine'"'"'s own screen, run cyfr screen on."' sh "$GUEST_DIR/transcript-up.txt"
+  check "it ends on cyfr access screen on" sh -c 'grep -B1 "^up exit status" "$1" | head -n 1 | grep -qxF "To show CYFR on this machine'"'"'s own screen, run cyfr access screen on."' sh "$GUEST_DIR/transcript-up.txt"
   check "it names no optional next steps" sh -c '! grep -q "Optional next steps" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up
   running=$(guest_root_out "docker inspect -f '{{.Image}}' cyfr")
   check "the cyfr container runs this tree's image ($running)" test "$running" = "$APP_IMAGE_ID"
 
-  step "cyfr screen on: CYFR on this machine's screen from the next boot"
-  pane_step screen-on 'cyfr screen on' 900 'Show CYFR on this screen\? \(yes/no\)' yes "$SUDO_PROMPT" @password
-  check "cyfr screen on exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
-  check "it asks once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
-  check "it shows the screen's commands" transcript_has screen-on '^  systemctl enable cyfr-screen$'
+  step "cyfr access screen on, in the same terminal: CYFR on this machine's screen from the next boot"
+  pane_step screen-on 'cyfr access screen on' 900 "$SUDO_PROMPT" @password
+  check "cyfr access screen on exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
+  check "it asks no question" sh -c '! grep -q "(yes/no)" "$1"' sh "$GUEST_DIR/transcript-screen-on.txt"
+  check "sudo asks once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
+  check "it says what it does and shows the screen's commands" sh -c 'grep -qxF "These commands show CYFR on this machine'"'"'s own screen from its next power-on, as root:" "$1" && grep -qx "  systemctl enable cyfr-screen" "$1"' sh "$GUEST_DIR/transcript-screen-on.txt"
+  check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's prompt" says_stop_before_sudo screen-on
   check "it downloads no CYFR app: this release's is installed already" sh -c '! grep -q "^Downloading" "$1"' sh "$GUEST_DIR/transcript-screen-on.txt"
   check "it says the screen starts at the next boot" transcript_has screen-on '^The screen starts at the next boot\. Run `cyfr up`, then `sudo reboot`\.$'
   check "nothing took the terminal: tty1's getty runs and the screen does not" guest_ssh 'systemctl is-active --quiet getty@tty1 && ! systemctl is-active --quiet cyfr-screen'
@@ -572,7 +586,7 @@ box_install() {
   account_service boot
   if [ "$GUEST_TPM" = swtpm ]; then
     check "the guest has a TPM, its resource manager the tss group's" guest_ssh 'test -c /dev/tpmrm0 && [ "$(stat -c %G /dev/tpmrm0)" = tss ]'
-    check "cyfr screen on joined the screen's account to tss" guest_ssh 'id -nG proof | tr " " "\n" | grep -qx tss'
+    check "cyfr access screen on joined the screen's account to tss" guest_ssh 'id -nG proof | tr " " "\n" | grep -qx tss'
   else
     check "the guest has no TPM" guest_ssh '! test -e /dev/tpmrm0'
   fi
@@ -994,7 +1008,7 @@ screen_stays_stopped() {
       { pgrep -u proof -x labwc
         pgrep -u proof -f "^dbus-daemon --nofork --print-addres[s]"
         pgrep -u proof -f "/\.cyfr/screen/launcher\.s[h]"
-        pgrep -u proof -f "cyfr screen shel[l]"
+        pgrep -u proof -f "cyfr internal screen-shel[l]"
         pgrep -u proof -x wvkbd-mobintl
         pgrep -u proof -x swayidle
         pgrep -u proof -f "^/opt/cyfr/CYF[R]"
@@ -1030,7 +1044,7 @@ screen_stop_watched() {
   screen_stays_stopped "$2" "$3" || status=$?
   check "$1: the screen's processes end by themselves within 20 s and none runs for five seconds in a row ($GUEST_DIR/$3)" test "$status" = 0
   [ "$status" = 0 ] || guest_root '
-    pkill -KILL -u proof -f "/\.cyfr/screen/launcher\.s[h]"; pkill -KILL -u proof -f "cyfr screen shel[l]"
+    pkill -KILL -u proof -f "/\.cyfr/screen/launcher\.s[h]"; pkill -KILL -u proof -f "cyfr internal screen-shel[l]"
     pkill -KILL -u proof -f "^/opt/cyfr/CYF[R]"
     pkill -KILL -u proof -x labwc; pkill -KILL -u proof -x wvkbd-mobintl; pkill -KILL -u proof -x swayidle
     pkill -KILL -u proof -f "^dbus-daemon --nofork --print-addres[s]"; true'

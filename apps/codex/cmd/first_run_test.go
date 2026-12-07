@@ -201,10 +201,10 @@ func TestInitIsAnUnknownCommand(t *testing.T) {
 }
 
 // A first run that ends before it writes anything leaves no folder where
-// there was none: declined at the question that installs Docker, a
+// there was none: an interrupt at sudo's prompt for Docker's install, a
 // refused password, an account outside the sudo group, a folder Docker
 // cannot name a project after, an interrupt at sudo's prompt for the
-// AppArmor profile.
+// AppArmor profile. An interrupt exits 130.
 func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 	for _, c := range []struct {
 		name, folder, input string
@@ -212,8 +212,8 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 		// said is in what the run printed or its error.
 		said string
 	}{
-		{"Docker's install declined", "cyfr", "no\n", func(*standIn) {}, "Nothing was installed. Run cyfr up again when you want to continue."},
-		{"a refused password", "cyfr", "yes\n", func(s *standIn) { s.authErr = errors.New("exit status 1") }, "The password was not accepted, so nothing was changed. Run `cyfr up` again to try again"},
+		{"an interrupt at sudo's prompt for Docker's install", "cyfr", "", func(*standIn) {}, dockerStoppedAtSudo},
+		{"a refused password", "cyfr", "", func(s *standIn) { s.authErr = errors.New("exit status 1") }, "The password was not accepted, so nothing was changed. Run `cyfr up` again to try again"},
 		{"an account outside the sudo group", "cyfr", "", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, "Nothing was changed. Run `cyfr up` again once they have"},
 		{"a folder no project is named after", "__", "", func(s *standIn) { s.reachable, s.supported = true, false }, "Docker names it after the folder"},
 		{"an interrupt at sudo's prompt for the AppArmor profile", "cyfr", "", func(s *standIn) { s.reachable, s.appArmor = true, true }, stoppedAtSudo},
@@ -227,16 +227,20 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 			t.Chdir(t.TempDir())
 			t.Cleanup(func() { _ = upCmd.Flags().Set("no-pull", "false") })
 			askTerminal = func() bool { return true }
-			askInput = strings.NewReader(c.input)
+			askInput = noInput{t}
 			var out string
 			var err error
 			ctx := t.Context()
-			if c.said == stoppedAtSudo {
+			interrupted := c.said == stoppedAtSudo || c.said == dockerStoppedAtSudo
+			if interrupted {
 				ctx = interruptAtSudo(t, &machine.authenticate)
 			}
 			out, err = runCommand(t, ctx, "up", "--no-pull")
 			if said := fmt.Sprint(out, err); !strings.Contains(said, c.said) {
 				t.Errorf("cyfr up printed\n%s\nand answered %v; want it to say %q", out, err, c.said)
+			}
+			if interrupted && ExitStatus(err) != exitInterrupted {
+				t.Errorf("the interrupted first run exits %d, want %d", ExitStatus(err), exitInterrupted)
 			}
 			if _, err := os.Lstat(absent); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("the first run left CYFR's folder %s (%v)", absent, err)

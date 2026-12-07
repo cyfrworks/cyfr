@@ -716,13 +716,14 @@ func init() {
 var accessCmd = &cobra.Command{
 	Use:         "access",
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
-	Short:       "Choose CYFR's browser address and link, see how it is reached, or finish an interrupted change",
+	Short:       "Choose CYFR's browser address, link and this machine's own screen, see how it is reached, or finish an interrupted change",
 	GroupID:     "server",
 	Long: `See and change how CYFR is reached.
 
-'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
+'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access screen <on|off>' shows CYFR on this machine's own screen from its next power-on, or gives the screen back to its login prompt. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
 	Example: `  cyfr access browser tailnet
   cyfr access link show
+  cyfr access screen on
   cyfr access status
   cyfr access --resume`,
 	// The command line is refused before CYFR's folder is looked for
@@ -732,7 +733,7 @@ var accessCmd = &cobra.Command{
 			return err
 		}
 		if resume, _ := cmd.Flags().GetBool("resume"); !resume {
-			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show or rotate sets or prints the link, and cyfr access status shows how CYFR is reached")
+			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show or rotate sets or prints the link, cyfr access screen on or off shows CYFR on this machine's own screen or gives it back, and cyfr access status shows how CYFR is reached")
 		}
 		return nil
 	},
@@ -791,7 +792,7 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 var accessStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show how CYFR is reached and what runs, changing nothing",
-	Long:  "Show how CYFR is reached, as .env says, the stack's containers, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
+	Long:  "Show how CYFR is reached, as .env says, whether this machine's own screen shows CYFR, the stack's containers, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -1175,6 +1176,9 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 	} else {
 		fmt.Fprintln(out, "CYFR is reached as .env says:")
 		printWords(out, st.Words)
+	}
+	if line := screenStatus(); line != "" {
+		fmt.Fprintln(out, "  "+line)
 	}
 	switch {
 	case st.Unobserved != nil:
