@@ -253,18 +253,9 @@ defmodule Aqua.Providers.CardTest do
 
   defp framed(ctx, frame), do: %{ctx | frame_thread: frame, frame_ref: @canvas}
 
-  # The person's dismissal of a card, their post in `thread`.
+  # The dismissal of a card, sent from the canvas of `thread`.
   defp dismiss!(ctx, thread, card_id) do
-    {:ok, _} =
-      TurnStorage.accept_message(actor(ctx), thread.id, %{
-        message: %{
-          author: ctx.user_id,
-          sent_by: "person",
-          content: "dismissed",
-          client_id: "c-#{System.unique_integer([:positive])}"
-        },
-        card: %{"card" => card_id, "act" => "dismiss"}
-      })
+    {:ok, _} = act(framed(ctx, thread.id), [%{"card" => card_id, "act" => "dismiss"}])
   end
 
   # The person's request to the planner in `room`, on the card `card_id`
@@ -306,54 +297,6 @@ defmodule Aqua.Providers.CardTest do
   defp today!(ctx) do
     {:ok, today} = Aqua.Day.current(ctx)
     today
-  end
-
-  # The ids of the athanor's rows of `schema`, or of its messages that
-  # hold `client_id`.
-  defp ids_of(ctx, schema) do
-    Arca.Repo.all(from(r in schema, where: r.athanor_id == ^ctx.athanor_id, select: r.id))
-    |> Enum.sort()
-  end
-
-  defp ids_of(ctx, Arca.Schemas.Message, client_id) do
-    Arca.Repo.all(
-      from(m in Arca.Schemas.Message,
-        where: m.athanor_id == ^ctx.athanor_id and m.client_id == ^client_id,
-        select: m.id
-      )
-    )
-  end
-
-  # The person's answer to a question of `day`'s, accepted in that day's
-  # thread under the client_id "c-yesterday", its turn ended: the entry
-  # that sends it again and the receipt it answers.
-  defp answered_on!(ctx, day) do
-    [%{key: key, id: card_id}] =
-      cards!(ctx, day, [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}])
-
-    %{card: %{question: question}} = card!(ctx, day.id, key)
-
-    entry = %{
-      "card" => card_id,
-      "act" => "answer",
-      "question" => question,
-      "picked" => [1],
-      "client_id" => "c-yesterday"
-    }
-
-    {:ok, %{message: first, turn: turn}} =
-      TurnStorage.accept_message(actor(ctx), day.id, %{
-        message: %{author: ctx.user_id, sent_by: "person", content: "B", client_id: "c-yesterday"},
-        card: entry,
-        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
-      })
-
-    stop!(ctx, turn)
-
-    %{
-      entry: entry,
-      receipt: %{card: card_id, message: first.id, turn: turn.id, replayed: true}
-    }
   end
 
   defp seq(key) do
@@ -775,7 +718,7 @@ defmodule Aqua.Providers.CardTest do
       await_status(ctx, member_turn.id, "completed")
     end
 
-    test "a job keeps the words it was handed after the person changes the card",
+    test "a job keeps the words it was handed after a canvas changes the card",
          %{ctx: ctx, room: room} do
       [%{key: key}] = cards!(ctx, room, [%{"title" => "Menu", "text" => "Pasta"}])
       soul = running!(ctx, room)
@@ -792,15 +735,9 @@ defmodule Aqua.Providers.CardTest do
       %{card: %{id: card_id}} = card!(ctx, room.id, key)
 
       {:ok, _} =
-        TurnStorage.accept_message(actor(ctx), room.id, %{
-          message: %{
-            author: ctx.user_id,
-            sent_by: "person",
-            content: "changed",
-            client_id: "c-change"
-          },
-          card: %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}
-        })
+        act(framed(ctx, room.id), [
+          %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}
+        ])
 
       assert %{card: %{fields: %{"text" => "Soup"}}} = card!(ctx, room.id, key)
 
@@ -882,224 +819,38 @@ defmodule Aqua.Providers.CardTest do
     end
   end
 
-  describe "the person's acts, from no frame" do
-    test "an answer writes their post and opens Aqua's turn, which reads the labels and the words",
-         %{ctx: ctx, room: room} do
-      [%{key: key, id: card_id}] =
-        cards!(ctx, room, [
-          %{"title" => "Where to?", "asks" => "many", "choices" => ["Paris", "Lima", "Rome"]}
-        ])
-
-      %{card: %{question: question}} = card!(ctx, room.id, key)
-      script!([reply("Noted.")])
-
-      assert {:ok, %{acts: [receipt]}} =
-               act(ctx, [
-                 %{
-                   "card" => card_id,
-                   "act" => "answer",
-                   "question" => question,
-                   "picked" => [0, 2],
-                   "words" => "somewhere cheap",
-                   "client_id" => "c-answer"
-                 }
-               ])
-
-      today = today!(ctx)
-      assert %{card: ^card_id, replayed: false, turn: turn} = receipt
-      await_status(ctx, turn, "completed")
-
-      named = "#{Date.to_iso8601(room.day)}/#{key}"
-      post = Enum.find(rows(ctx, today.id), &(&1.id == receipt.message))
-      assert %{sent_by: "person", author: author, card_id: ^card_id} = post
-      assert author == ctx.user_id
-
-      assert %{"card_as_read" => %{"key" => ^named, "title" => "Where to?"}} = Tape.payload(post)
-
-      assert [chat] = chats(ctx, "aqua")
-
-      assert List.last(said(chat)) ==
-               "[The person acted on your card] Card #{named} «Where to?»: chose «Paris», " <>
-                 "«Rome» and wrote «somewhere cheap»"
-
-      assert %{card: %{stands: "open", waits: false, answer: %{picked: [0, 2]}}} =
-               card!(ctx, room.id, key)
-    end
-
-    test "a press, as the chat pane sends it, answers the card", %{ctx: ctx, room: room} do
-      [%{key: key, id: card_id}] =
-        cards!(ctx, room, [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}])
-
-      %{card: %{question: question}} = card!(ctx, room.id, key)
-      script!([reply("Noted.")])
-
-      assert {:ok, %{acts: [%{turn: turn}]}} =
-               act(ctx, [
-                 %{
-                   "card" => card_id,
-                   "act" => "answer",
-                   "question" => question,
-                   "picked" => [1],
-                   "client_id" => "c-press"
-                 }
-               ])
-
-      await_status(ctx, turn, "completed")
-      assert %{card: %{answer: %{labels: ["B"]}}} = card!(ctx, room.id, key)
-    end
-
-    test "a list runs in order; a refused second leaves the first, named by index, and a resend replays it",
-         %{ctx: ctx, room: room} do
-      [%{key: one, id: one_id}, %{key: two, id: two_id}] =
-        cards!(ctx, room, [
-          %{"title" => "One?", "asks" => "one", "choices" => ["Y", "N"]},
-          %{"title" => "Two?", "asks" => "one", "choices" => ["Y", "N"]}
-        ])
-
-      %{card: %{question: q1}} = card!(ctx, room.id, one)
-      %{card: %{question: q2}} = card!(ctx, room.id, two)
-      script!([reply("Noted."), reply("Noted again."), reply("Noted once more.")])
-
-      first = %{
-        "card" => one_id,
-        "act" => "answer",
-        "question" => q1,
-        "picked" => [0],
-        "client_id" => "c-one"
-      }
-
-      stale = %{
-        "card" => two_id,
-        "act" => "answer",
-        "question" => "not-the-question",
-        "picked" => [1],
-        "client_id" => "c-two"
-      }
-
-      assert {:error, {:entry, 1, {:conflict, _}}} = act(ctx, [first, stale])
-
-      today = today!(ctx)
-      assert [landed] = Enum.filter(rows(ctx, today.id), &(&1.client_id == "c-one"))
-      refute Enum.any?(rows(ctx, today.id), &(&1.client_id == "c-two"))
-
-      assert {:ok, %{acts: [again, second]}} =
-               act(ctx, [first, %{stale | "question" => q2}])
-
-      assert %{message: message, replayed: true} = again
-      assert message == landed.id
-      assert %{replayed: false} = second
-      assert [_once] = Enum.filter(rows(ctx, today.id), &(&1.client_id == "c-one"))
-
-      for turn <- Enum.uniq([landed.turn_id, second.turn]),
-          do: await_status(ctx, turn, "completed")
-    end
-
-    test "a retry whose first landed in another day's thread answers it before today's thread is made, and writes, tells and opens nothing",
-         %{ctx: ctx, room: room} do
-      %{entry: entry, receipt: first} = answered_on!(ctx, room)
-      threads = ids_of(ctx, Arca.Schemas.Thread)
-      turns = ids_of(ctx, Arca.Schemas.Turn)
-      :ok = Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
-
-      assert {:ok, %{acts: [^first]}} = act(ctx, [entry])
-
-      assert ids_of(ctx, Arca.Schemas.Thread) == threads
-      assert ids_of(ctx, Arca.Schemas.Turn) == turns
-      assert [_once] = ids_of(ctx, Arca.Schemas.Message, "c-yesterday")
-      refute_receive %Cyfr.Bus.ThreadEvent{}, 500
-    end
-
-    test "a retry is answered its first receipt while execution is unavailable",
-         %{ctx: ctx, room: room} do
-      %{entry: entry, receipt: first} = answered_on!(ctx, room)
-      Prima.Test.Env.put_app_env(:cyfr, :locus_runtime_workers, [])
-      refute Opus.available?()
-
-      assert {:ok, %{acts: [^first]}} = act(ctx, [entry])
-      assert [_once] = ids_of(ctx, Arca.Schemas.Message, "c-yesterday")
-    end
-
-    test "a plain send under the client_id of an accepted act is refused, not answered the act's receipt",
-         %{ctx: ctx, room: room} do
-      workspace = workspace!(ctx, room)
-      [%{id: card_id}] = cards!(ctx, workspace, [%{"title" => "Menu", "text" => "Pasta"}])
-      script!([reply("Noted.")])
-
-      soup = %{
-        "card" => card_id,
-        "act" => "change",
-        "set" => %{"text" => "Soup"},
-        "client_id" => "c-soup"
-      }
-
-      assert {:ok, %{acts: [%{turn: turn, replayed: false}]}} = act(ctx, [soup])
-      await_status(ctx, turn, "completed")
-
-      assert {:error, :client_id_reused} =
-               Runner.send_message(ctx, workspace.id, "Soup", client_id: "c-soup")
-
-      assert [_once] = ids_of(ctx, Arca.Schemas.Message, "c-soup")
-    end
-
-    test "a change stands at once and Aqua reads it; params read as their value; mark is refused",
+  describe "an act from no frame" do
+    test "is refused, an answer, a change and a dismissal alike, with nothing written, told " <>
+           "or opened; a client_id is no argument of an act",
          %{ctx: ctx, room: room} do
       workspace = workspace!(ctx, room)
 
       [%{key: key, id: card_id}] =
-        cards!(ctx, workspace, [%{"title" => "Menu", "text" => "Pasta"}])
+        cards!(ctx, workspace, [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}])
 
-      script!([reply("Noted."), reply("Noted again.")])
-      soup = %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}
+      %{card: %{question: question} = before_card} = card!(ctx, workspace.id, key)
       before = rows(ctx, workspace.id)
+      :ok = Runner.subscribe(Instances.a(), workspace.id, ctx.athanor_id)
 
-      # Without its client_id, or with one of whitespace alone, which no
-      # message keeps, no act of the person's is taken.
-      assert {:error, {:entry, 0, {:invalid_argument, _}}} = act(ctx, [soup])
+      for entry <- [
+            %{"card" => card_id, "act" => "answer", "question" => question, "picked" => [0]},
+            %{"card" => card_id, "act" => "change", "set" => %{"title" => "Mine"}},
+            %{"card" => card_id, "act" => "dismiss"}
+          ] do
+        assert {:error, :card_not_by_canvas} = act(ctx, [entry])
+      end
 
-      assert {:error, {:entry, 0, {:invalid_argument, _}}} =
-               act(ctx, [Map.put(soup, "client_id", " ")])
+      assert {:error, %Prima.Refusal{stage: :admission, class: :invalid_argument} = refusal} =
+               act(ctx, [%{"card" => card_id, "act" => "dismiss", "client_id" => "c-1"}])
+
+      assert refusal.message == "Unknown field: acts[0].client_id"
 
       assert rows(ctx, workspace.id) == before
-
-      assert {:ok, %{acts: [%{message: message, turn: turn}]}} =
-               act(ctx, [Map.put(soup, "client_id", "c-soup")])
-
-      assert Enum.any?(rows(ctx, workspace.id), &(&1.id == message))
-
-      assert %{card: %{fields: %{"text" => "Soup", "title" => "Menu"}}} =
-               card!(ctx, workspace.id, key)
-
-      await_status(ctx, turn, "completed")
-
-      assert [chat] = chats(ctx, "aqua")
-
-      assert List.last(said(chat)) ==
-               "[The person acted on your card] Card #{key} «Menu»: changed it: set its text to «Soup»"
-
-      assert {:ok, %{acts: [%{turn: second}]}} =
-               act(ctx, [
-                 %{
-                   "card" => card_id,
-                   "act" => "change",
-                   "set" => %{"params" => %{"spicy" => true}},
-                   "client_id" => "c-spicy"
-                 }
-               ])
-
-      await_status(ctx, second, "completed")
-
-      assert ScriptedWorker.calls()
-             |> Enum.filter(&(&1.input["function"] == @chat))
-             |> Enum.any?(
-               &(List.last(said(&1)) ==
-                   ~s([The person acted on your card] Card #{key} «Menu»: changed it: set its params to {"spicy":true}))
-             )
-
-      assert {:error, %Prima.Refusal{stage: :admission, class: :invalid_argument} = unknown} =
-               act(ctx, [%{"card" => card_id, "act" => "change", "set" => %{"mark" => "done"}}])
-
-      assert inspect(unknown.reason) =~ "mark"
-      assert %{card: %{stands: "open", revision: 3}} = card!(ctx, workspace.id, key)
+      assert %{card: ^before_card} = card!(ctx, workspace.id, key)
+      assert {:ok, []} = TurnStorage.open_turns(actor(ctx), workspace.id)
+      {:ok, pending} = Arca.Outbox.pending(actor(ctx), "crew_delivery", "card_send")
+      refute Enum.any?(pending, &(&1.source_id == workspace.id))
+      refute_receive %Cyfr.Bus.ThreadEvent{}, 200
     end
 
     test "a standing key is refused card.act, a change and an answer alike",
@@ -1160,7 +911,7 @@ defmodule Aqua.Providers.CardTest do
                  %{"card" => other_id, "act" => "dismiss"}
                ])
 
-      assert {:error, :card_by_unbound_frame} =
+      assert {:error, :card_not_by_canvas} =
                act(framed(ctx, :unbound), [%{"card" => menu_id, "act" => "dismiss"}])
 
       assert rows(ctx, workspace.id) == before

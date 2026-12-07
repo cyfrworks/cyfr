@@ -935,8 +935,6 @@ type CardActArgsActsItem struct {
 	// the card's id: its first row's
 	Card string `json:"card"`
 	Act  string `json:"act"`
-	// the person's own id for this act, so a retry answers the first and writes nothing
-	ClientId Field[string] `json:"client_id,omitzero"`
 	// answer: the identity of the question answered, as the card gives it
 	Question Field[string] `json:"question,omitzero"`
 	// answer: the places of the choices picked, counted from 0

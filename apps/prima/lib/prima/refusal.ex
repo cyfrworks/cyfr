@@ -810,14 +810,11 @@ defmodule Prima.Refusal do
       {:forbidden,
        "Only Aqua writes and reads a thread's cards, in a turn of its own; a crew member, a reagent or a page cannot"}
 
-  # An act on a card from a frame no thread is bound to: an app's, or a
-  # trial of a canvas's version (`Aqua.Providers.Card`). Its class is the
-  # one the shell's dispatcher answers the same frame with before the
-  # operation runs.
-  defp row(:card_by_unbound_frame),
-    do:
-      {:invalid_argument,
-       "Only a thread's canvas or you act on a card; this frame shows no thread"}
+  # An act on a card from anything but a thread's canvas: no frame, an
+  # app's frame, or a trial of a canvas's version (`Aqua.Providers.Card`).
+  # A card is acted on where it is drawn, on its thread's canvas.
+  defp row(:card_not_by_canvas),
+    do: {:forbidden, "Only a thread's canvas acts on its cards; answer them on the canvas"}
 
   # One entry of a list a call writes in order, refused for its own
   # reason: the place it holds in the list, counted from 0, then that

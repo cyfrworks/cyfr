@@ -821,6 +821,69 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A card of Aqua's on today's daily thread that waits on the person, put
+  # by a turn that then ends: its id.
+  defp daily_asks!(me, title) do
+    actor = Sanctum.Context.actor(me)
+    today = today!(me)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, today.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: "ask me"},
+        turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
+      })
+
+    {:ok, [%{id: id}]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => title, "asks" => "words"}]
+      })
+
+    {:ok, current} = Aqua.Tape.turn(me, turn.id)
+    {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
+    id
+  end
+
+  # The daily thread's canvas dismisses the card `id`.
+  defp canvas_dismiss!(me, id) do
+    {:ok, _} =
+      Arca.Cards.send(Sanctum.Context.actor(me), today!(me).id, %{
+        frame: "daily",
+        canvas: "t:local.canvas:0.9.6",
+        acts: [%{"card" => id, "act" => "dismiss"}],
+        person_id: me.user_id,
+        origin: :interactive
+      })
+  end
+
+  test "a daily card that waits reads Needs you beside the day's name, and on Today while " <>
+         "another thread is shown; read as the panel opens, set and cleared as cards move",
+       %{conn: conn, me: me} do
+    first = daily_asks!(me, "Call Ana?")
+    work = workspace!(me, "Trip")
+    {panel, _html} = open_panel(settled_desktop!(conn))
+
+    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    refute has_element?(panel, "#aqua-panel-today-waits")
+
+    canvas_dismiss!(me, first)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-day-waits") end)
+
+    second = daily_asks!(me, "Book the hotel?")
+    wait_until(fn -> has_element?(panel, "#aqua-panel-day-waits", "Needs you") end)
+
+    # On a workspace thread the mark is Today's.
+    panel |> element("#aqua-panel-work-#{work.id} button") |> render_click()
+    on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    refute has_element?(panel, "#aqua-panel-day-waits")
+    assert has_element?(panel, "#aqua-panel-today-waits", "Needs you")
+
+    canvas_dismiss!(me, second)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-today-waits") end)
+    assert has_element?(panel, "#aqua-panel-today", "Today")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the panel's list holds every workspace thread not archived, the oldest of 201 among them",
        %{conn: conn, me: me} do
     now = DateTime.utc_now()

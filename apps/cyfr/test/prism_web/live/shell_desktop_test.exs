@@ -1581,7 +1581,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert today_id == today.id
     end
 
-    test "settings of aqua at a workspace thread shows its canvas, the address names it, and the panel opens on it; at a card in it, the chat opens at the card",
+    test "settings of aqua at a workspace thread shows its canvas, the address names it, and the panel opens on it; a card's id names no thread",
          %{conn: conn, ctx: ctx, user: user} do
       workspace = workspace!(ctx, user, "Moon report")
       [%{id: card}] = workspace_card!(ctx, user, workspace, "Ship it?")
@@ -1609,20 +1609,46 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{id: id} = :sys.get_state(panel.pid).socket.assigns.thread
       assert id == workspace.id
 
-      # From the daily thread's canvas, a card of the workspace thread
-      # shows that thread and opens its chat at the card.
+      # A card's id, from the daily thread's canvas, is no thread: the
+      # screen stays.
       render_hook(view, "switch_canvas", %{"canvas" => "daily"})
       main = canvas(view).id
       verb!(view, main, :settings, %{"page" => "aqua", "ref" => card})
+      _ = render(view)
+      assert Frames.visible_canvas(frames(view)) == "daily"
+    end
+
+    test "a press on the thread shown, from a page over its canvas, moves the page to its " <>
+           "address, and with no page over it moves nothing",
+         %{conn: conn, ctx: ctx, user: user} do
+      workspace = workspace!(ctx, user, "Moon report")
+      view = shell!(conn)
+      panel = find_live_child(view, "aqua-panel")
+      render(panel)
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
+      to =
+        PrismWeb.DesktopLive.thread_path(
+          Sanctum.Tenancy.Athanors.route_slug(athanor),
+          workspace.id
+        )
+
+      render_hook(view, "switch_canvas", %{"canvas" => workspace.id})
+      assert Frames.visible_canvas(frames(view)) == workspace.id
+
+      # No page over the canvas: the thread shown asked again moves nothing.
+      send(view.pid, {:show_thread, workspace.id})
+      _ = render(view)
+      refute_push_event(view, "navigate", %{to: _})
+
+      # Settings over the canvas: the same press closes it on the canvas.
+      render_hook(view, "page_shown", %{"desktop" => false})
+      send(view.pid, {:show_thread, workspace.id})
+      _ = render(view)
       assert_push_event(view, "navigate", %{to: ^to, replace: true})
       assert Frames.visible_canvas(frames(view)) == workspace.id
-      pane = find_live_child(panel, "aqua-panel-pane")
-
-      wait_until(
-        fn -> has_element?(pane, ~s([id$="-opened-#{card}-title"]), "Ship it?") end,
-        2_000,
-        "the chat to open at the card"
-      )
     end
 
     test "the desktop keeps the zone the browser reports as the person's, and one that is no zone leaves it",

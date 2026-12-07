@@ -443,11 +443,11 @@ defmodule Cyfr.Bus do
       match: {:prefix, "bus:cards:"},
       template: "tenant:<athanor_id>:bus:cards:<thread>",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["stream:cards.changes", "PrismWeb.ThreadPaneLive"],
+      consumers: ["stream:cards.changes", "PrismWeb.AquaPanelLive"],
       reason:
         "one thread's cards moved, on that thread's own topic (a workspace thread's id, or " <>
           "daily for every daily thread), so a frame bound to one thread hears no other " <>
-          "thread's cards; the chat pane of that thread reads its cards again"
+          "thread's cards; Aqua's panel reads again whether a daily card waits"
     },
     %{
       key: :threads,

@@ -2724,6 +2724,20 @@ defmodule PrismWeb.ShellLive do
       else: follow_address(socket)
   end
 
+  # A thread asked to be shown (`{:show_thread, subject}`), switched to as
+  # a switch is; asked while a page covers the canvas of that very thread,
+  # the address follows it all the same, so the page closes and its canvas
+  # shows.
+  defp shown_asked(socket, subject) do
+    leaving = Frames.visible_canvas(socket.assigns.frames)
+    socket = switch_followed(socket, %{"canvas" => subject})
+
+    if socket.assigns.covered and leaving == subject and
+         Frames.visible_canvas(socket.assigns.frames) == subject,
+       do: follow_address(socket),
+       else: socket
+  end
+
   # The page moves to the address of the thread shown, in the current
   # address's place, so a reload shows that thread, and a Dashboard page
   # over the canvas closes.
@@ -4166,18 +4180,20 @@ defmodule PrismWeb.ShellLive do
   # Aqua's panel asks to show a thread, `daily` or a workspace thread's
   # id, on the person's press or for Aqua's turn: shown as the lookup
   # admits it, and the page moves to its address. This screen alone moves.
+  # The thread already shown, asked while a page covers its canvas, moves
+  # the page to its address too, which closes the page (`shown_asked/2`).
   # Aqua may also name `previous`, the thread this screen showed before
   # the one it shows, held in this view alone and shown as the lookup
   # still admits it; a screen that showed none stays.
   def handle_info({:show_thread, "previous"}, socket) do
     case socket.assigns.previous do
       nil -> {:noreply, socket}
-      subject -> {:noreply, switch_followed(socket, %{"canvas" => subject})}
+      subject -> {:noreply, shown_asked(socket, subject)}
     end
   end
 
   def handle_info({:show_thread, subject}, socket) when is_binary(subject),
-    do: {:noreply, switch_followed(socket, %{"canvas" => subject})}
+    do: {:noreply, shown_asked(socket, subject)}
 
   # A page a turn of Aqua's opened for the person through the pane and
   # Aqua's panel (`{:open_page, href}`, the Schedules form it filled): it

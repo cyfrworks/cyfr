@@ -152,17 +152,15 @@ defmodule Cyfr.Providers.CardsTest do
     end)
   end
 
-  # The person's act on a card, their post in `thread`.
+  # One act on a card, sent from the canvas of `thread`.
   defp act!(actor, thread, act) do
     {:ok, _} =
-      TurnStorage.accept_message(actor, thread.id, %{
-        message: %{
-          author: actor.user_id,
-          sent_by: "person",
-          content: "an act",
-          client_id: "c-#{System.unique_integer([:positive])}"
-        },
-        card: act
+      Cards.send(actor, thread.id, %{
+        frame: thread.id,
+        canvas: "t:alice.board:1.0.0",
+        acts: [act],
+        person_id: actor.user_id,
+        origin: :interactive
       })
 
     :ok
@@ -578,7 +576,7 @@ defmodule Cyfr.Providers.CardsTest do
       assert own(items, ws.id)["open_more"] == 0
     end
 
-    test "a person's change: the card and the thread's summary as changed; a retitle: the summary's new title",
+    test "a canvas's change: the card and the thread's summary as changed; a retitle: the summary's new title",
          %{ctx: ctx, actor: actor} do
       {_today, ws} = threads!(actor)
       [task] = put!(actor, ws, [%{"title" => "Old words", "kind" => "task"}])
@@ -592,7 +590,7 @@ defmodule Cyfr.Providers.CardsTest do
       act!(actor, ws, %{"card" => task.id, "act" => "change", "set" => %{"title" => "New words"}})
       assert resets() == [ws.id, "daily"]
       assert %{"title" => "New words"} = card(picture(ctx, ws.id), task.id)
-      # The person's row is the thread's newest activity.
+      # The canvas's row is the thread's newest activity.
       assert DateTime.after?(at.(), before)
 
       turn = turn!(actor, ws)
@@ -730,6 +728,57 @@ defmodule Cyfr.Providers.CardsTest do
 
       assert card(picture(ctx, "daily"), old.id)["card_key"] ==
                Date.to_iso8601(yesterday.day) <> "/" <> old.key
+    end
+  end
+
+  describe "a person's act stored as their post" do
+    test "reads in the store's read and the stream's picture as the act it holds",
+         %{ctx: ctx, actor: actor} do
+      {_today, ws} = threads!(actor)
+
+      [q, note] =
+        put!(actor, ws, [
+          %{"title" => "Ship it?", "asks" => "one", "choices" => ["Yes", "No"]},
+          %{"title" => "Old note"}
+        ])
+
+      {:ok, %{cards: cards}} = Cards.read(actor, ws.id)
+      %{card: %{question: question}, key: key} = Enum.find(cards, &(&1.card.id == q.id))
+      %{key: note_key} = Enum.find(cards, &(&1.card.id == note.id))
+
+      Arca.Test.Cards.person_act!(
+        actor,
+        ws,
+        q.id,
+        %{
+          "act" => "answer",
+          "question" => question,
+          "picked" => [1],
+          "labels" => ["No"],
+          "words" => "not yet"
+        },
+        %{"key" => key, "title" => "Ship it?"},
+        "Card #{key} «Ship it?»: chose «No» and wrote «not yet»"
+      )
+
+      Arca.Test.Cards.person_act!(
+        actor,
+        ws,
+        note.id,
+        %{"act" => "dismiss"},
+        %{"key" => note_key, "title" => "Old note"},
+        "Card #{note_key} «Old note»: dismissed it"
+      )
+
+      {:ok, %{cards: cards}} = Cards.read(actor, ws.id)
+      read = Map.new(cards, &{&1.card.id, &1.card})
+      assert %{waits: false, answer: %{labels: ["No"], words: "not yet"}} = read[q.id]
+      assert %{stands: "dismissed"} = read[note.id]
+
+      assert %{"waits" => false, "answer" => %{"picked" => ["No"], "words" => "not yet"}} =
+               card(picture(ctx, ws.id), q.id)
+
+      refute card(picture(ctx, ws.id), note.id)
     end
   end
 

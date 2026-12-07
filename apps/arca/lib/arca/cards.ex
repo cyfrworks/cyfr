@@ -5,9 +5,8 @@ defmodule Arca.Cards do
   @moduledoc """
   A thread's cards as rows of `messages` (`Arca.Schemas.Message`), read
   through the card grammar (`Prima.Card`): Aqua's rows under its turn's
-  fence (`put/3`), the person's act inside a message's acceptance
-  (`Arca.TurnStorage.accept_message/3`'s `:card`, checked by `act!/4`), a
-  canvas's send (`send/3`), the batch of a thread's canvas acts that no
+  fence (`put/3`), a thread's canvas's send of acts on them (`send/3`),
+  the one writer of an act, the batch of a thread's canvas acts that no
   message has told (`batch/2`) and the record that has them told, and a
   thread's cards with their jobs and files, and the jobs that name no
   card (`read/3`).
@@ -41,8 +40,8 @@ defmodule Arca.Cards do
   A workspace thread reaches its own cards. A daily thread reaches the
   cards of every daily thread of its athanor, and a card is named from
   another day by its day (`Prima.Card.key/2`). An act lands in the thread
-  its caller names: a workspace thread's card in that thread, a daily
-  card in today's daily thread.
+  its canvas's send names: a workspace thread's card in that thread, a
+  daily card in today's daily thread.
 
   ## One write at a time
 
@@ -105,10 +104,9 @@ defmodule Arca.Cards do
   # A request to a crew member stands in one of these; a line sent to an
   # agent names it as its addressee too, with no status, and is no request.
   @request_statuses Message.request_statuses()
-  # The keys of an entry of `card.act` beside its act's own fields: the
-  # person's carries its `client_id`, a canvas's none. The acts are
-  # `Prima.Card.acts/0`.
-  @entry_keys %{person: ~w(card act client_id), canvas: ~w(card act)}
+  # The keys of an entry of `card.act` beside its act's own fields. The
+  # acts are `Prima.Card.acts/0`.
+  @entry_keys ~w(card act)
   @act_fields %{"answer" => ~w(question picked words), "change" => ~w(set)}
 
   @typedoc "Why one entry of a call was refused: an atom, or a field and why."
@@ -418,153 +416,10 @@ defmodule Arca.Cards do
   # An act on a card
   # ---------------------------------------------------------------------------
 
-  @doc false
-  # The person's act, a step of the acceptance of their message
-  # (`Arca.TurnStorage.accept_message/3`'s `:card`), under the thread's
-  # row it already holds and before its row is written. `act` is the
-  # act's entry as `card.act` takes it: `card` (the first row's id),
-  # `act` and that act's fields. A retry is judged first, by the
-  # message's `client_id` alone: the row of the athanor that holds it, in
-  # any thread, is the same act only if it is an act on the same card and
-  # the act, the question, the picks, the words and the fields set are
-  # all the same, and rolls back as `{:card_replayed, {thread_id,
-  # client_id}}`, naming where the first landed; any other row as
-  # `:client_id_reused`. Then the card, the question and the act's shape
-  # (`check_act/3`), each refusal rolled back as `{:card, reason}`.
-  # Answers the message with the card's id and the act in
-  # `payload["card"]`, a change's `content` its title and text, and what
-  # its row and its settling take: the card's id, its next revision
-  # (`rev`) and the cards whose insides it settles too (`deep`, a
-  # dismissal's card). An in-transaction helper.
-  @spec act!(Prima.Actor.t(), Thread.t(), map(), map()) ::
-          {map(), %{id: String.t(), rev: pos_integer(), deep: [String.t()]}}
-  # arca:db-raise-ok inside the caller's transaction
-  def act!(%Prima.Actor{} = actor, %Thread{} = thread, message, %{"card" => card_id} = act)
-      when is_map(message) and is_binary(card_id) do
-    Repo.Errors.bound!(actor)
-    retried!(actor, Map.get(message, :client_id), act)
-    if thread.kind not in ["daily", "workspace"], do: Repo.rollback({:card, :not_found})
+  defp unknown_keys(%{"act" => act} = entry) when is_binary(act),
+    do: Map.keys(entry) -- (@entry_keys ++ Map.get(@act_fields, act, []))
 
-    scope = scope!(actor, thread)
-    cards = fold!(scope.rows)
-
-    body =
-      case Map.fetch(cards, card_id) do
-        {:ok, card} ->
-          case check_act(card, act, :person) do
-            {:ok, body} -> body
-            {:error, reason} -> Repo.rollback({:card, reason})
-          end
-
-        :error ->
-          Repo.rollback({:card, :not_found})
-      end
-
-    message =
-      message
-      |> Map.put(:card_id, card_id)
-      |> Map.update(:payload, %{"card" => body}, &Map.put(&1 || %{}, "card", body))
-      |> then(fn m ->
-        if body["act"] == "change", do: Map.put(m, :content, content(body["set"])), else: m
-      end)
-
-    deep = if body["act"] == "dismiss", do: [card_id], else: []
-    {message, %{id: card_id, rev: cards[card_id].revision + 1, deep: deep}}
-  end
-
-  # arca:db-raise-ok inside the caller's transaction
-  def act!(%Prima.Actor{}, %Thread{}, _message, _act), do: Repo.rollback({:card, :invalid_act})
-
-  @doc """
-  Check 1 of a person's act, asked before the act is offered to the
-  acceptance, which asks it again under the thread's lock (`act!/4`):
-  whether `client_id` already names a row of the actor's athanor, in
-  any thread, and whether that row is the same act. `{:ok, nil}` when
-  no row holds it; `{:ok, thread_id}`, where the first landed, when it
-  is the same act on the same card, whose acceptance is that thread's
-  (`Arca.TurnStorage.accepted/3`); `{:error, :client_id_reused}` when
-  it is any other row.
-  """
-  @spec retried(Prima.Actor.t(), String.t(), map()) ::
-          {:ok, String.t() | nil} | {:error, term()}
-  def retried(%Prima.Actor{athanor_id: athanor_id} = actor, client_id, act)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) and is_map(act) do
-    Repo.Errors.on_file(actor, "Arca.Cards.retried", fn ->
-      case first_act(actor, client_id, act) do
-        {:same, first} -> {:ok, first.thread_id}
-        :reused -> {:error, :client_id_reused}
-        :none -> {:ok, nil}
-      end
-    end)
-  end
-
-  def retried(%Prima.Actor{}, _client_id, _act), do: {:error, :no_athanor}
-
-  # The retry of an act the person sent once, judged as `retried/3`
-  # judges it.
-  defp retried!(_actor, nil, _act), do: :ok
-
-  defp retried!(%Prima.Actor{} = actor, client_id, act) do
-    case first_act(actor, client_id, act) do
-      {:same, first} -> Repo.rollback({:card_replayed, {first.thread_id, client_id}})
-      :reused -> Repo.rollback(:client_id_reused)
-      :none -> :ok
-    end
-  end
-
-  # The row of the athanor that holds `client_id`, wherever it landed,
-  # and whether it is the same act.
-  defp first_act(%Prima.Actor{athanor_id: athanor_id}, client_id, act) do
-    from(m in Message,
-      where: m.athanor_id == ^athanor_id and m.client_id == ^client_id,
-      order_by: [asc: m.inserted_at, asc: m.id],
-      limit: 1
-    )
-    |> Repo.one()
-    |> case do
-      nil -> :none
-      %Message{} = first -> if same_act?(first, act), do: {:same, first}, else: :reused
-    end
-  end
-
-  # The same act: on the same card, an entry of no other key, and the
-  # act with its question, picks, words or fields set all the same.
-  defp same_act?(%Message{card_id: card_id} = first, %{"card" => card_id} = act)
-       when is_binary(card_id) do
-    stored = ThreadStorage.payload(first)["card"]
-
-    is_map(stored) and unknown_keys(act, :person) == [] and
-      identity(stored, :stored) == identity(act, :entry)
-  end
-
-  defp same_act?(_first, _act), do: false
-
-  defp identity(%{"act" => "answer"} = stored, :stored),
-    do: {"answer", stored["question"], stored["picked"], stored["words"]}
-
-  defp identity(%{"act" => "answer"} = act, :entry) do
-    case answer_parts(act, :person) do
-      {:ok, question, picked, words} -> {"answer", question, picked, words}
-      {:error, _invalid} -> :invalid
-    end
-  end
-
-  defp identity(%{"act" => "change", "set" => set}, :stored), do: {"change", set}
-
-  defp identity(%{"act" => "change"} = act, :entry) do
-    case Prima.Card.check_set(Map.get(act, "set"), :person) do
-      {:ok, set} -> {"change", set}
-      {:error, _refusal} -> :invalid
-    end
-  end
-
-  defp identity(%{"act" => "dismiss"}, _side), do: {"dismiss"}
-  defp identity(_act, _side), do: :invalid
-
-  defp unknown_keys(%{"act" => act} = entry, who) when is_binary(act),
-    do: Map.keys(entry) -- (@entry_keys[who] ++ Map.get(@act_fields, act, []))
-
-  defp unknown_keys(entry, _who), do: Map.keys(entry)
+  defp unknown_keys(entry), do: Map.keys(entry)
 
   # Checks 2 to 5 of an act, in that order: the card is open, not
   # dismissed and not hidden; then the act is one of the card's acts with
@@ -572,7 +427,7 @@ defmodule Arca.Cards do
   # first, and its shape fits what the card asks; a change sets the
   # person's fields within their bounds. Answers the act as its row holds
   # it.
-  defp check_act(%Prima.Card{} = card, entry, who) do
+  defp check_act(%Prima.Card{} = card, entry) do
     act = Map.get(entry, "act")
 
     cond do
@@ -580,24 +435,24 @@ defmodule Arca.Cards do
       card.hidden -> {:error, :hidden}
       card.stands != "open" -> {:error, :not_open}
       act not in Prima.Card.acts() -> {:error, :invalid_act}
-      unknown_keys(entry, who) != [] -> {:error, :invalid_act}
-      true -> body(act, entry, card, who)
+      unknown_keys(entry) != [] -> {:error, :invalid_act}
+      true -> body(act, entry, card)
     end
   end
 
-  defp body("dismiss", _entry, _card, _who), do: {:ok, %{"act" => "dismiss"}}
+  defp body("dismiss", _entry, _card), do: {:ok, %{"act" => "dismiss"}}
 
-  defp body("change", entry, _card, _who) do
+  defp body("change", entry, _card) do
     case Prima.Card.check_set(Map.get(entry, "set"), :person) do
       {:ok, set} -> {:ok, %{"act" => "change", "set" => set}}
       {:error, refusal} -> {:error, refusal}
     end
   end
 
-  defp body("answer", entry, card, who) do
+  defp body("answer", entry, card) do
     choices = Map.get(card.fields, "choices", [])
 
-    with {:ok, question, picked, words} <- answer_parts(entry, who),
+    with {:ok, question, picked, words} <- answer_parts(entry),
          :ok <- if(Map.has_key?(card.fields, "asks"), do: :ok, else: {:error, :not_asked}),
          :ok <- if(question == card.question, do: :ok, else: {:error, :changed}),
          :ok <- if(card.answer, do: {:error, :answered}, else: :ok),
@@ -616,14 +471,14 @@ defmodule Arca.Cards do
 
   # An answer names its question by `question` and holds `picked`,
   # `words` or both, whose types are judged with its shape, after its
-  # question (`answer_types/2`). The person and a canvas answer alike.
-  defp answer_parts(%{"question" => question} = entry, _who) when is_binary(question) do
+  # question (`answer_types/2`).
+  defp answer_parts(%{"question" => question} = entry) when is_binary(question) do
     words = Map.get(entry, "words")
     words = if is_binary(words) and String.trim(words) == "", do: nil, else: words
     {:ok, question, Map.get(entry, "picked") || [], words}
   end
 
-  defp answer_parts(_entry, _who), do: {:error, :invalid_act}
+  defp answer_parts(_entry), do: {:error, :invalid_act}
 
   defp answer_types(picked, words) do
     cond do
@@ -669,8 +524,8 @@ defmodule Arca.Cards do
   `:origin`, whose session sent it. A frame bound to no thread is
   `{:error, :unbound}`, one bound to another thread than `thread_id`
   `{:error, :frame_mismatch}`, and a list of no act `{:error, :no_acts}`,
-  each with nothing written or announced. An entry carries no
-  `client_id`. Each entry is checked in order under the
+  each with nothing written or announced. Each entry is checked in order
+  under the
   locks, the frame's reach first (`:not_found`), a card named twice
   (`:named_twice`), then the card, the question and the act's shape; a
   refusal writes nothing and is `{:error, {:entry, index, reason}}`
@@ -783,7 +638,7 @@ defmodule Arca.Cards do
              else: :ok
            ),
          current = Map.fetch!(sending.cards, card_id),
-         {:ok, body} <- check_act(current, act, :canvas),
+         {:ok, body} <- check_act(current, act),
          row = %{
            id: Prima.UUID7.generate_id("msg"),
            kind: "card",

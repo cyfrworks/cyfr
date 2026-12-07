@@ -772,9 +772,12 @@ defmodule Aqua.Providers.WorkspaceTest do
       [card] = for %{kind: "card", card_id: nil} = row <- rows(ctx, workspace.id), do: row
 
       {:ok, _} =
-        TurnStorage.accept_message(actor(ctx), workspace.id, %{
-          message: %{author: ctx.user_id, sent_by: "person", content: "not now", client_id: "d-1"},
-          card: %{"card" => card.id, "act" => "dismiss"}
+        Arca.Cards.send(actor(ctx), workspace.id, %{
+          frame: workspace.id,
+          canvas: "t:alice.board:1.0.0",
+          acts: [%{"card" => card.id, "act" => "dismiss"}],
+          person_id: ctx.user_id,
+          origin: :interactive
         })
 
       assert thread(ctx, workspace.id).workspace_state == "open"

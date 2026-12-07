@@ -1582,7 +1582,7 @@ defmodule Aqua.ProgramTest do
     end
 
     test "a card is carried to neither a program's context nor an API brain's request, and " <>
-           "the person's act on it reads as the act",
+           "a person's act on it stored as their post reads as the act",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       actor = Sanctum.Context.actor(ctx)
 
@@ -1608,35 +1608,26 @@ defmodule Aqua.ProgramTest do
       {:ok, current} = Tape.turn(ctx, putting.id)
       {:ok, _} = Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
       {:ok, %{cards: [%{card: card}]}} = Arca.Cards.read(actor, thread.id, card: key)
-      act = "[The person acted on your card] Card #{key} «Which day?»: chose «Sun»"
+      done = "Card #{key} «Which day?»: chose «Sun»"
+      act = "[The person acted on your card] " <> done
 
-      {:ok, %{turn: turn}} =
-        Tape.accept(ctx, thread.id, %{
-          message: %{
-            author: ctx.user_id,
-            sent_by: "person",
-            content: "Card #{key} «Which day?»: chose «Sun»",
-            client_id: "c-act",
-            payload: %{"card_as_read" => %{"key" => key, "title" => "Which day?"}}
-          },
-          card: %{
-            "card" => card_id,
-            "act" => "answer",
-            "question" => card.question,
-            "picked" => [1]
-          },
-          turn: %{agent: "aqua", requested_by: ctx.user_id}
-        })
+      Arca.Test.Cards.person_act!(
+        actor,
+        thread,
+        card_id,
+        %{"act" => "answer", "question" => card.question, "picked" => [1], "labels" => ["Sun"]},
+        %{"key" => key, "title" => "Which day?"},
+        done
+      )
 
-      {:ok, turn} = TurnStorage.pin_program(actor, turn.id, row.id, %{fence: turn.fence})
-
+      turn = accept!(ctx, thread, row, "and now?")
       loop = run(ctx, turn)
       started!(fake, row)
       post = sent()
       [input] = inputs(ctx, turn)
 
-      assert post["content"] == [%{"type" => "text", "text" => act}]
-      refute inspect(post["context"]) =~ "only on the card"
+      assert inspect(post["context"]) =~ done
+      refute inspect(post) =~ "only on the card"
 
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
