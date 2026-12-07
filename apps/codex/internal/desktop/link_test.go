@@ -351,8 +351,9 @@ func TestALinksRequestListsItsCYFROnTheRail(t *testing.T) {
 }
 
 // A link of a higher version says to update the app, and one that is not
-// a whole link says what is wrong without quoting it: neither keeps
-// anything or opens a tunnel.
+// a whole link says to copy it again, whole, quoting nothing of it and
+// naming no reason of the parser's: neither keeps anything or opens a
+// tunnel.
 func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
 	dir := t.TempDir()
 	la := newLinkedApp(t, dir)
@@ -364,7 +365,7 @@ func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
 	}
 	cut := text[:len(text)-3]
 	got := la.post(t, "/bootstrap/connect", map[string]string{"address": cut})
-	if got.Error == "" || strings.Contains(got.Error, cut[len("cyfr://link/1/4000/"):len("cyfr://link/1/4000/")+20]) {
+	if got.Error != "That is not a whole CYFR link. Copy it again, whole." {
 		t.Fatalf("a cut link answered %+v", got)
 	}
 	if list, _ := la.Homes.Load(); len(list.Homes) != 0 || len(la.tunnels) != 0 {

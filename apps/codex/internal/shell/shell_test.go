@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -443,6 +444,43 @@ func TestLocked_SaysWhereALostKeyIsRemoved(t *testing.T) {
 // unescaped (body): their title opens their text, outside the box's label.
 var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
 <details><summary>Terms of Service</summary><p class="terms">` + accounttest.Terms + `</p></details>`
+
+// A lock CYFR's going away made shows no form while CYFR does not answer,
+// and asks again; once CYFR answers, the lock page shows its form, with
+// no sentence that CYFR could not be reached. So it does for the app's
+// pages of a CYFR elsewhere, by its address or its link, which have no
+// Work (desktop's selectRemote).
+func TestLocked_TheUnreachedSentenceGoesOnceCYFRAnswers(t *testing.T) {
+	for _, work := range []bool{true, false} {
+		t.Run(fmt.Sprintf("work %v", work), func(t *testing.T) { theUnreachedSentenceGoes(t, work) })
+	}
+}
+
+func theUnreachedSentenceGoes(t *testing.T, work bool) {
+	home := newFakeHome(t)
+	b := newBox(t, home, t.TempDir())
+	if !work {
+		b.srv = &Server{Shell: b.shell}
+	}
+	setUpAndOpen(t, home, b)
+	home.down.Store(true)
+	home.closeChannels(1011)
+	b.hides("CYFR gone away")
+	if page := b.page(); !strings.Contains(page, "<h1>CYFR could not be reached</h1>") || strings.Contains(page, `action="/unlock"`) ||
+		!strings.Contains(page, `http-equiv="refresh"`) {
+		t.Fatalf("the lock page CYFR's going away made:\n%s", page)
+	}
+	// Two readings asked while CYFR is down: the first one finished.
+	becomesTrue(t, "a reading while CYFR is down", func() bool { b.page(); return home.downAsked.Load() >= 2 })
+	if page := b.page(); !strings.Contains(page, "<h1>CYFR could not be reached</h1>") {
+		t.Fatalf("a reading of CYFR down took the page away:\n%s", page)
+	}
+	home.down.Store(false)
+	becomesTrue(t, "the lock form once CYFR answers", func() bool {
+		page := b.page()
+		return strings.Contains(page, `action="/unlock"`) && !strings.Contains(page, "could not be reached")
+	})
+}
 
 // termsBlip refuses the first request for the terms' text, as a moment's
 // loss of the network would, and passes every other.

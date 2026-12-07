@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,6 +77,10 @@ type fakeHome struct {
 	answering func(op string, args map[string]any)
 	// standing is how many channels stand: a session lives only on one.
 	standing int
+	// down drops every request but the channel's unanswered, as a CYFR
+	// that stopped does, and downAsked counts the requests it dropped.
+	down      atomic.Bool
+	downAsked atomic.Int32
 }
 
 // fakeClient is one device admitted here: its key and the certificate it
@@ -93,6 +98,16 @@ func newFakeHome(t *testing.T) *fakeHome {
 		pending: map[string]map[string]any{}, waiting: map[string]map[string]any{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/device/websocket", h.channel)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		if !h.down.Load() {
+			http.NotFound(w, nil)
+			return
+		}
+		h.downAsked.Add(1)
+		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			conn.Close()
+		}
+	})
 	h.srv = httptest.NewServer(mux)
 	t.Cleanup(h.srv.Close)
 	t.Cleanup(func() {

@@ -117,7 +117,9 @@ func linkOf(address string) (l link.Link, isLink bool, refusal string) {
 	case errors.Is(err, link.ErrNewer):
 		return l, true, "This link is for a newer CYFR app. Update this app, then give it the link again."
 	case err != nil:
-		return l, true, "That is not a whole CYFR link (" + strings.TrimPrefix(err.Error(), "not a CYFR link: ") + "). Copy it again, whole."
+		// The parser's reason is the parser's: a person acts on the link
+		// alone.
+		return l, true, "That is not a whole CYFR link. Copy it again, whole."
 	}
 	return l, true, ""
 }
@@ -209,7 +211,7 @@ func (s *Service) ask(run context.Context, epoch uint64, home string, from shell
 			}
 			return a
 		case !errors.Is(err, link.ErrNotLetIn):
-			return answer{Error: "The link to " + home + " did not answer (" + err.Error() + ")."}
+			return answer{Error: "The link to " + home + " did not answer. Check this computer's connection, then connect again."}
 		}
 		return joinAt(home, t.key)
 	}
