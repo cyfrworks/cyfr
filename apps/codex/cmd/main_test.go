@@ -41,8 +41,9 @@ func (b bounds) set() {
 // watches and the keyboard afresh, and a test that sees tries more often
 // meets the races between them more often. The bounds' own behaviour is
 // held at the product's values by the access engine's and the idle
-// watch's own tests, and by the tests that run real Docker Compose
-// (requireCompose), which keep them.
+// watch's own tests, and by the runs of this binary that the tests of
+// real Docker Compose (requireCompose) start. TestMain sets them once,
+// before any test begins.
 var (
 	productBounds = bounds{access.ReadsApart, workEndsWithin, watchesAgain, idle.CheckEvery, idle.AnswerWithin}
 	testBounds    = bounds{50 * time.Millisecond, 500 * time.Millisecond, 500 * time.Millisecond, 400 * time.Millisecond, time.Second}
