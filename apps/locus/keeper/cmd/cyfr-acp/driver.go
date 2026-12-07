@@ -740,8 +740,9 @@ func (d *driver) update(params json.RawMessage) error {
 			return err
 		}
 		// A program that names no message gives no end to one: the words
-		// it says after a tool call starts stay in the message under way,
-		// a paragraph of their own. An update of a call already started
+		// it says after a tool call of its own starts stay in the message
+		// under way, a paragraph of their own (a call of CYFR's ends the
+		// message, saidBeforeCall). An update of a call already started
 		// breaks nothing.
 		if _, started := d.own[u.CallID]; !started && u.CallID != "" && d.ownMessage(d.message) {
 			d.broken = true
@@ -841,10 +842,11 @@ func (d *driver) said() error {
 // before the call are stored before it. The message's words after the call
 // are a message of their own, said under a new id, of the driver's naming
 // where the program named none, since a message's row settles what
-// streamed under its id (Aqua.Loop.Stream).
+// streamed under its id (Aqua.Loop.Stream). Words that are only blank are
+// said of nothing: they stay with the message under way.
 func (d *driver) saidBeforeCall() error {
 	id := d.message
-	if id == "" {
+	if id == "" || strings.TrimSpace(d.text.String()) == "" {
 		return nil
 	}
 	if err := d.said(); err != nil {

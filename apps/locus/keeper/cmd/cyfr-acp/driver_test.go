@@ -752,6 +752,30 @@ func TestAntigravitysWordsBeforeACallOfCYFRsAreSaidBeforeIt(t *testing.T) {
 	saidBeforeAsk(t, s)
 }
 
+// A bare line feed between two calls of CYFR's is said of nothing: no
+// blank line of Aqua's lands between them, and the words keep their order.
+func TestABlankBetweenCallsOfCYFRsIsNotSaid(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	postText(s, "stp_blank", "trn_1", "midblank")
+	answer := func(events []map[string]any) {
+		ask := events[len(events)-1]
+		s.send(map[string]any{"t": "answer", "id": "ans_" + ask["ask"].(string), "ask": ask["ask"], "content": "ok", "is_error": false})
+	}
+	first := s.until("ask")
+	saidHolds(t, first, []string{"Before."})
+	answer(first)
+	second := s.until("ask")
+	if said := ofType(second, "said"); len(said) != 0 {
+		t.Fatalf("nothing is said between the calls: %v", said)
+	}
+	answer(second)
+	last := ofType(s.until("idle"), "said")
+	if len(last) != 1 || strings.TrimSpace(last[0]["text"].(string)) != "After it." {
+		t.Fatalf("the words after the calls are said once, after them: %v", last)
+	}
+}
+
 func TestAntigravitysActivityIsItsCallsAndOwnWords(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})

@@ -2918,10 +2918,10 @@ defmodule Aqua.ProgramTest do
       refute_received {:session, "send", _wire, _fields}
     end
 
-    # The thread reads in the order the rows were stored, which is the
-    # order of the driver's lines: words the driver says before an ask are
-    # stored above the ask's call and what the call stores, and words it
-    # says after the ask below them.
+    # The contract the program drivers rely on to keep a thread in the
+    # order Aqua spoke and acted (cyfr-acp's saidBeforeCall): the holder
+    # stores a said, an ask's call and result and a later said in the order
+    # of the driver's lines.
     test "a message said before an ask is stored above the ask's call and result, one said " <>
            "after it below them",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
