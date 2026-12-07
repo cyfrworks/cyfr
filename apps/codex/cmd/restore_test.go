@@ -59,22 +59,37 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     esac
   fi
 done
-# ps, not /proc/$$/stat: macOS has no /proc. An empty answer reads as
-# a shared group, so a failed lookup never passes the check.
-pgrp="$(ps -o pgid= -p $$ 2>/dev/null)"
+# The group from /proc/$$/stat where there is one, read by the shell
+# itself, and from ps where there is none (macOS): ps reads every process
+# on the machine, and cost most of a call. An empty answer reads as a
+# shared group, so a failed lookup never passes the check.
+pgrp=
+if [ -r /proc/$$/stat ]; then read -r _ _ _ _ pgrp _ < /proc/$$/stat; else pgrp="$(ps -o pgid= -p $$ 2>/dev/null)"; fi
 pgrp="${pgrp//[[:space:]]/}"
 [ "$pgrp" = "$$" ] || note+=" {shared process group}"
 [ -t 1 ] && note+=" {terminal}"
 printf '%s%s\n' "$*" "$note" >> "$d/log"
-# md5sum where it exists, BSD md5 otherwise: the bare hex digest either way.
-digest() { if command -v md5sum >/dev/null; then md5sum | cut -c1-32; else md5 -q; fi; }
+# digest sets sum to the bare hex digest of the file $1, empty where there
+# is none: md5sum where it exists, BSD md5 otherwise. It and the rest set
+# variables and read files in this shell, so a call begins no program but
+# md5sum.
+digest() {
+  sum=
+  [ -f "$1" ] || return 0
+  if command -v md5sum >/dev/null; then sum="$(md5sum < "$1")"; sum="${sum:0:32}"; else sum="$(md5 -q < "$1")"; fi
+}
+# put writes the file $1 out as cat does, read by this shell.
+put() { local text; IFS= read -r -d '' text < "$1"; printf '%s' "$text"; }
 answer() {
-  printf '%s %s\n' "$1" "$(digest < "$file")" >> "$d/state"
+  digest "$file"
+  printf '%s %s\n' "$1" "$sum" >> "$d/state"
   if [ -f "$d/$1.kill" ]; then kill -KILL "$PPID"; exit 0; fi
   [ -f "$d/$1.signal" ] && kill -TERM "$PPID"
-  [ -f "$d/$1.out" ] && cat "$d/$1.out"
-  [ -f "$d/$1.err" ] && cat "$d/$1.err" >&2
-  exit "$(cat "$d/$1.exit" 2>/dev/null || echo 0)"
+  [ -f "$d/$1.out" ] && put "$d/$1.out"
+  [ -f "$d/$1.err" ] && put "$d/$1.err" >&2
+  status=0
+  [ -f "$d/$1.exit" ] && read -r status < "$d/$1.exit"
+  exit "${status:-0}"
 }
 if [ "$1" = compose ]; then
   shift
@@ -96,7 +111,8 @@ if [ "$1" = compose ]; then
       # needs quoting.
       v="$(sed -n -e "s/^CYFR_RESTORE_INCOMPLETE='\(.*\)'\$/\1/p" -e "t" -e "s/^CYFR_RESTORE_INCOMPLETE=\([^'].*\)\$/\1/p" .env 2>/dev/null | tail -n 1)"
       if [ -n "$v" ] && [ ! -f "$d/config.nobar" ]; then
-        printf 'config %s\n' "$(digest < "$file")" >> "$d/state"
+        digest "$file"
+        printf 'config %s\n' "$sum" >> "$d/state"
         if [ -f "$d/config.kill" ]; then kill -KILL "$PPID"; exit 0; fi
         sed "s|\"environment\":{|\"environment\":{\"CYFR_RESTORE_INCOMPLETE\":\"$v\",|" "$d/config.out"
         [ -f "$d/config.err" ] && cat "$d/config.err" >&2

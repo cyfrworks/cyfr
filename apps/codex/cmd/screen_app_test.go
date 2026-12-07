@@ -136,39 +136,73 @@ func (l *lineSink) Write(p []byte) (int, error) {
 	return l.b.Write(p)
 }
 
+// settledID is the id of the line settled queues, which no test's own
+// message carries.
+const settledID = 4242424242
+
+// settled is everything the shell wrote before a line queued on w now:
+// the Writer writes in the order given, and every say and hide gives its
+// lines before it returns, so once that line is written nothing given
+// before it is still to come.
+func (l *lineSink) settled(t *testing.T, w *desktop.Writer) []string {
+	t.Helper()
+	if err := w.Queue(desktop.Message{Type: desktop.TypeLeft, ID: settledID}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if said, ok := l.lines(); ok {
+			return said
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the shell never wrote what was given after its own lines")
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: polls the writer's own goroutine
+	}
+}
+
 // said is what the shell wrote, once it has written n lines, each as
 // "type" or "type attempt".
 func (l *lineSink) said(t *testing.T, n int) []string {
 	t.Helper()
-	var said []string
 	for deadline := time.Now().Add(5 * time.Second); ; {
-		l.mu.Lock()
-		lines := strings.Split(strings.TrimSuffix(l.b.String(), "\n"), "\n")
-		l.mu.Unlock()
-		said = said[:0]
-		for _, line := range lines {
-			var m struct {
-				Type    string `json:"type"`
-				Attempt uint64 `json:"attempt"`
-				Home    string `json:"home"`
-			}
-			if line == "" || json.Unmarshal([]byte(line), &m) != nil {
-				continue
-			}
-			w := m.Type
-			if m.Attempt > 0 {
-				w += " " + strconv.FormatUint(m.Attempt, 10)
-			}
-			if m.Type == desktop.TypeLocked && m.Home != "" {
-				w += " naming " + m.Home
-			}
-			said = append(said, w)
-		}
+		said, _ := l.lines()
 		if len(said) >= n || time.Now().After(deadline) {
 			return said
 		}
 		time.Sleep(10 * time.Millisecond) // sleep-ok: polls the writer's own goroutine
 	}
+}
+
+// lines is what the shell wrote, up to settled's line where it was
+// written, and whether it was.
+func (l *lineSink) lines() ([]string, bool) {
+	l.mu.Lock()
+	lines := strings.Split(strings.TrimSuffix(l.b.String(), "\n"), "\n")
+	l.mu.Unlock()
+	var said []string
+	for _, line := range lines {
+		var m struct {
+			Type    string `json:"type"`
+			Attempt uint64 `json:"attempt"`
+			Home    string `json:"home"`
+			ID      uint64 `json:"id"`
+		}
+		if line == "" || json.Unmarshal([]byte(line), &m) != nil {
+			continue
+		}
+		if m.Type == desktop.TypeLeft && m.ID == settledID {
+			return said, true
+		}
+		w := m.Type
+		if m.Attempt > 0 {
+			w += " " + strconv.FormatUint(m.Attempt, 10)
+		}
+		if m.Type == desktop.TypeLocked && m.Home != "" {
+			w += " naming " + m.Home
+		}
+		said = append(said, w)
+	}
+	return said, false
 }
 
 // Nothing is said to main before ready, and ready is always first: locks
@@ -187,7 +221,7 @@ func TestScreenApp_ReadyIsTheFirstMessage(t *testing.T) {
 	a.show(readyMessage)
 	a.hide(told(a))
 	want := []string{desktop.TypeReady, desktop.TypeLocked}
-	if said := sink.said(t, len(want)+1); strings.Join(said, ", ") != strings.Join(want, ", ") || marked != 1 {
+	if said := sink.settled(t, a.to); strings.Join(said, ", ") != strings.Join(want, ", ") || marked != 1 {
 		t.Fatalf("the shell said %v, marking %d times, want %v", said, marked, want)
 	}
 }
@@ -201,7 +235,7 @@ func TestScreenApp_ItsLastLockSaysEndingAndNothingFollows(t *testing.T) {
 	a.hide(told(a))
 	a.say(desktop.Message{Type: desktop.TypeLeft, ID: 1})
 	want := []string{desktop.TypeReady, desktop.TypeEnding}
-	if said := sink.said(t, len(want)+1); strings.Join(said, ", ") != strings.Join(want, ", ") {
+	if said := sink.settled(t, a.to); strings.Join(said, ", ") != strings.Join(want, ", ") {
 		t.Fatalf("the shell said %v, want %v", said, want)
 	}
 }
@@ -326,7 +360,7 @@ func TestScreenApp_NothingFollowsEnding(t *testing.T) {
 			for _, m := range c.FromCyfr {
 				want = append(want, m.Type)
 			}
-			if said := sink.said(t, len(want)+1); strings.Join(said, ", ") != strings.Join(want, ", ") {
+			if said := sink.settled(t, a.to); strings.Join(said, ", ") != strings.Join(want, ", ") {
 				t.Fatalf("the shell said %v, want %v", said, want)
 			}
 		})

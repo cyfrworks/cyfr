@@ -297,16 +297,31 @@ said "Got sleep lock: 13"`,
 		t.Run(name, func(t *testing.T) {
 			screenCompositor(t, idletest.Options{})
 			programs := quietScreen()
-			// sleep-ok: the stand-in runs on, answering nothing, until stopped.
-			programs["swayidle"] = swayidleAnswersThen + again + "\nwhile :; do /bin/sleep 0.1; done"
+			// The first swayidle does as the case says; the watches' next
+			// one marks its start and says nothing until stopped.
+			// sleep-ok: the stand-ins run on, answering nothing, until stopped.
+			starts := filepath.Join(t.TempDir(), "starts")
+			programs["swayidle"] = "if [ -e '" + starts + "' ]; then echo again >> '" + starts + "'; exec /bin/sleep 600; fi\n" +
+				"echo first > '" + starts + "'\n" + swayidleAnswersThen + again + "\nwhile :; do /bin/sleep 0.1; done"
 			screenPrograms(t, programs)
 			w := startWatches(t, time.Hour)
 			w.becomes(t, "")
 			w.becomes(t, sleepUnwatched)
 			lockedWith(t, w.locks, suspendLocked)
 			// The question's deadline finds the screen locked for it and
-			// saying so already: it locks, and so hides, nothing more.
-			time.Sleep(idle.AnswerWithin + time.Second) // sleep-ok: past the question's own deadline
+			// saying so already: it locks, and so hides, nothing more. The
+			// watches, lost at that deadline, start again a while after it
+			// (watchesAgain): once the next swayidle has begun, all the
+			// deadline did is in, and that swayidle says nothing to follow.
+			for deadline := time.Now().Add(idle.AnswerWithin + watchesTick + watchesAgain + 5*time.Second); ; {
+				if raw, _ := os.ReadFile(starts); strings.Contains(string(raw), "again") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the watches never started again after the question's deadline")
+				}
+				time.Sleep(20 * time.Millisecond) // sleep-ok: polls an observable condition
+			}
 			select {
 			case why := <-w.changes:
 				t.Fatalf("it became %q on a lock got and no answer", why)
@@ -448,6 +463,10 @@ func startScreen(t *testing.T) *runningScreen {
 		s.ended <- runScreenShell(ctx, listen, in, out)
 	}()
 	t.Cleanup(func() {
+		// A connection the client opened and never sent on is no idle
+		// one to the shell's Shutdown until it is five seconds old: the
+		// client lets its connections go first.
+		http.DefaultClient.CloseIdleConnections()
 		cancel()
 		<-s.done
 	})
@@ -687,7 +706,7 @@ func TestScreenShell_AKeyboardThatEndsLocksAndStartsAgain(t *testing.T) {
 	programs := quietScreen()
 	once := filepath.Join(t.TempDir(), "once")
 	// sleep-ok: the second keyboard runs until the shell ends it
-	programs["wvkbd-mobintl"] = "[ -e " + once + " ] && exec /bin/sleep 600\n: >" + once + "\n/bin/sleep 3\nexit 3"
+	programs["wvkbd-mobintl"] = "[ -e " + once + " ] && exec /bin/sleep 600\n: >" + once + "\n/bin/sleep 1.5\nexit 3"
 	screenPrograms(t, programs)
 	s := startScreen(t)
 	s.shows(watchedPage)

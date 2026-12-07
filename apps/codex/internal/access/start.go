@@ -174,7 +174,7 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 		if !e.now().Before(end) {
 			return fmt.Sprintf("cyfr was not healthy within %s (%s)", limit, last)
 		}
-		if err := e.sleep(ctx, time.Second); err != nil {
+		if err := e.sleep(ctx, ReadsApart); err != nil {
 			return err.Error()
 		}
 	}

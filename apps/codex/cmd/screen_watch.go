@@ -27,14 +27,14 @@ const (
 	keyboardGone    = "This screen stays locked because its on-screen keyboard is not running. It starts the keyboard again."
 )
 
-const (
-	// watchesAgain is how long after losing its watches the screen starts
-	// them again.
-	watchesAgain = time.Second
-	// watchesTick is the interval between their looks at their deadlines
-	// and at whether the machine slept.
-	watchesTick = 250 * time.Millisecond
-)
+// watchesAgain is how long after losing its watches the screen starts
+// them again; a variable the tests shorten.
+var watchesAgain = time.Second
+
+// watchesTick is the interval between their looks at their deadlines and
+// at whether the machine slept: a tick that comes later than this reads as
+// a sleep, so it stays as it is under the tests too.
+const watchesTick = 250 * time.Millisecond
 
 // screenWatches are what lock the screen with nobody asking: after has
 // passed without input (internal/idle), and the device is going to sleep

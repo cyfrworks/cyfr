@@ -55,10 +55,11 @@ const (
 	inputIdleVersion = 2
 )
 
-const (
-	// CheckEvery is how often a watch is asked to show that it works, and
-	// AnswerWithin how long it has to show it: the same for any watch that
-	// locks the screen.
+// CheckEvery is how often a watch is asked to show that it works, and
+// AnswerWithin how long it has to show it: the same for any watch that
+// locks the screen. Variables the cyfr command's tests shorten; nothing
+// else changes them.
+var (
 	CheckEvery   = 2 * time.Second
 	AnswerWithin = 5 * time.Second
 )
@@ -151,10 +152,12 @@ func (w *Watch) ask(after time.Duration) error {
 	return w.until(accepted, w.place)
 }
 
-var (
-	errSilent   = fmt.Errorf("the compositor did not answer within %v", AnswerWithin)
-	errUnplaced = errors.New("the compositor sent an event the watch cannot place")
-)
+var errUnplaced = errors.New("the compositor sent an event the watch cannot place")
+
+// errSilent says the bound it was held to, read when it is said.
+func errSilent() error {
+	return fmt.Errorf("the compositor did not answer within %v", AnswerWithin)
+}
 
 // Run calls idled each time the seat has had no input for the time asked,
 // once for each stretch without any. It returns when the watch is not
@@ -167,7 +170,7 @@ func (w *Watch) Run(idled func()) error {
 	for {
 		if !time.Now().Before(due) {
 			if asking {
-				return errSilent
+				return errSilent()
 			}
 			if err := w.conn.SetWriteDeadline(time.Now().Add(AnswerWithin)); err != nil {
 				return err
@@ -198,7 +201,7 @@ func (w *Watch) Run(idled func()) error {
 		m, err := w.conn.Next()
 		switch {
 		case asking && !time.Now().Before(due):
-			return errSilent
+			return errSilent()
 		case err != nil:
 			return err
 		case m.Object == alive && m.Opcode == wayland.CallbackDone && len(m.Body) == 4 && asking:

@@ -9,12 +9,49 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/idle"
 )
+
+// bounds are the waits a person meets in seconds that the tests wait out
+// in real time: the access engine's time between two reads that must
+// agree, how long a reading's work runs on after it was told to stop, and
+// the screen's wait before it starts its watches again, how often a watch
+// shows it works and how long it has to.
+type bounds struct {
+	readsApart, workEnds, watchesAgain, checkEvery, answerWithin time.Duration
+}
+
+func (b bounds) set() {
+	access.ReadsApart, workEndsWithin, watchesAgain = b.readsApart, b.workEnds, b.watchesAgain
+	idle.CheckEvery, idle.AnswerWithin = b.checkEvery, b.answerWithin
+}
+
+// productBounds are the bounds as cyfr holds them; testBounds the short
+// ones every test waits out, each still a real wait. The screen's wait
+// before it tries again is half its own, not less: each try starts the
+// watches and the keyboard afresh, and a test that sees tries more often
+// meets the races between them more often. The bounds' own behaviour is
+// held at the product's values by the access engine's and the idle
+// watch's own tests, and by the runs of this binary that the tests of
+// real Docker Compose (requireCompose) start. TestMain sets them once,
+// before any test begins.
+var (
+	productBounds = bounds{access.ReadsApart, workEndsWithin, watchesAgain, idle.CheckEvery, idle.AnswerWithin}
+	testBounds    = bounds{50 * time.Millisecond, 500 * time.Millisecond, 500 * time.Millisecond, 400 * time.Millisecond, time.Second}
+)
+
+// realBounds marks a run of this test binary that a test keeping the
+// product's bounds started, so it keeps them too.
+const realBounds = "CYFR_CMD_TEST_REAL_BOUNDS"
 
 // watchdogChild marks a run of this test binary that a test started as the
 // engine's watchdog: one the dispatch below does not take exits at once
@@ -97,6 +134,18 @@ func TestMain(m *testing.M) {
 	// it stands in for a machine of its own (standInMachine).
 	machine = testMachine(cmp.Or(os.Getenv(testSystem), "linux"))
 	keepStandInControls()
+	if os.Getenv(realBounds) == "" {
+		testBounds.set()
+	}
+	// Nor does a test reach a computer beyond this one, the account
+	// service's pages a setup page reads among them: such a request ends
+	// at once, as one from a computer offline does.
+	computersProxy = func(r *http.Request) (*url.URL, error) {
+		if host := r.URL.Hostname(); host == "localhost" || net.ParseIP(host).IsLoopback() {
+			return nil, nil
+		}
+		return nil, errors.New("no test of the cyfr command reaches a computer beyond this one")
+	}
 	// Under the race detector every program this binary begins sleeps a
 	// second at its exit (GORACE atexit_sleep_ms) for reports that come
 	// late; setup's work's stderr goes to no test, and the suite begins

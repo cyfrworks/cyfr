@@ -422,7 +422,7 @@ type workProcess struct {
 // deadline: 30 s for each probe (context, ps, inspect), two minutes for
 // the token's docker logs. A run, setup a person started, and access's
 // change are never ended so.
-const workEndsWithin = 5 * time.Second
+var workEndsWithin = 5 * time.Second
 
 // startWork stands in for the launcher (workLauncher.prepare) in a test;
 // nil is the launcher.

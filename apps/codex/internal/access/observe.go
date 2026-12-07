@@ -173,7 +173,7 @@ func (e *Engine) stopAndVerify(ctx context.Context, services []string) stopped {
 		if err != nil {
 			return stopped{observed: last, why: err.Error()}
 		}
-		if err := e.sleep(ctx, time.Second); err != nil {
+		if err := e.sleep(ctx, ReadsApart); err != nil {
 			return stopped{observed: first, why: err.Error()}
 		}
 		_, second, err := read()
