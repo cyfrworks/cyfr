@@ -69,18 +69,33 @@ pgrp="${pgrp//[[:space:]]/}"
 [ "$pgrp" = "$$" ] || note+=" {shared process group}"
 [ -t 1 ] && note+=" {terminal}"
 printf '%s%s\n' "$*" "$note" >> "$d/log"
-# digest sets sum to the bare hex digest of the file $1, empty where there
-# is none: md5sum where it exists, BSD md5 otherwise. It and the rest set
-# variables in this shell, so a call begins no program but md5sum and the
-# cat of an answer.
-digest() { if command -v md5sum >/dev/null; then sum="$(md5sum 2>/dev/null < "$1")"; sum="${sum:0:32}"; else sum="$(md5 -q 2>/dev/null < "$1")"; fi; }
+# digest sets sum to the bare hex digest of the file $1's bytes, empty
+# where there is none. md5sum, or BSD md5 where it is missing, begins only
+# for bytes other than the last ones digested: $d/digest holds that digest
+# on its first line and those bytes after it, put in place whole by a
+# rename. Reading files and setting variables in this shell, a call begins
+# no program but those, rarely.
+digest() {
+  local text last
+  sum=
+  [ -f "$1" ] || return 0
+  IFS= read -r -d '' text < "$1"
+  if [ -f "$d/digest" ]; then
+    IFS= read -r -d '' last < "$d/digest"
+    if [ "${last#*$'\n'}" = "$text" ]; then sum="${last%%$'\n'*}"; return 0; fi
+  fi
+  if command -v md5sum >/dev/null; then sum="$(md5sum < <(printf '%s' "$text"))"; sum="${sum:0:32}"; else sum="$(md5 -q < <(printf '%s' "$text"))"; fi
+  printf '%s\n%s' "$sum" "$text" > "$d/digest.$$" && mv -f "$d/digest.$$" "$d/digest"
+}
+# put writes the file $1 out as cat does, read by this shell.
+put() { local text; IFS= read -r -d '' text < "$1"; printf '%s' "$text"; }
 answer() {
   digest "$file"
   printf '%s %s\n' "$1" "$sum" >> "$d/state"
   if [ -f "$d/$1.kill" ]; then kill -KILL "$PPID"; exit 0; fi
   [ -f "$d/$1.signal" ] && kill -TERM "$PPID"
-  [ -f "$d/$1.out" ] && cat "$d/$1.out"
-  [ -f "$d/$1.err" ] && cat "$d/$1.err" >&2
+  [ -f "$d/$1.out" ] && put "$d/$1.out"
+  [ -f "$d/$1.err" ] && put "$d/$1.err" >&2
   status=0
   [ -f "$d/$1.exit" ] && read -r status < "$d/$1.exit"
   exit "${status:-0}"
