@@ -341,11 +341,14 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # Whether a card of the daily thread waits on the person, read through
-  # the daily thread the panel holds, today's or the one shown, which
-  # reads every day's cards; with none held, or unread, what was held
-  # stands. A closed panel reads nothing.
+  # a daily thread, since any one reads every day's cards: the one the
+  # panel holds, today's or the one shown, or else the newest before
+  # today; with none, or unread, what was held stands. A closed panel
+  # reads nothing.
   defp read_waits(%{assigns: %{open: true} = assigns} = socket) do
-    daily = assigns.today || if(daily?(assigns.thread), do: assigns.thread)
+    daily =
+      assigns.today || if(daily?(assigns.thread), do: assigns.thread) ||
+        earlier_daily(socket)
 
     case daily && Aqua.cards_counts(socket.assigns.context, daily.id) do
       %{waiting: waiting} -> assign(socket, :daily_waits, waiting > 0)
@@ -354,6 +357,13 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp read_waits(socket), do: socket
+
+  defp earlier_daily(socket) do
+    case Threads.adjacent_day(actor(socket), Aqua.today(socket.assigns.context), :before) do
+      {:ok, daily} -> daily
+      _none -> nil
+    end
+  end
 
   # A thread of the person's reached: shown here, and the canvas of the
   # thread it lives in asked of the shell, on this screen alone: a

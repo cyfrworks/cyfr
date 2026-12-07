@@ -740,9 +740,8 @@ defmodule Aqua.Providers.Card do
 
   defp send_refusal(reason, _frame), do: turn_refusal(reason)
 
-  # An entry's refusal, Arca's or the runner's, in the refusal table's
-  # rows (`Prima.Refusal`); a reason the table holds passes as it is.
-  defp refusal({:card, reason}, card), do: refusal(reason, card)
+  # An entry's refusal, Arca's, in the refusal table's rows
+  # (`Prima.Refusal`); a reason the table holds passes as it is.
   defp refusal(:not_found, card), do: {:not_found, "card", card || "named"}
 
   defp refusal(:dismissed, _card),

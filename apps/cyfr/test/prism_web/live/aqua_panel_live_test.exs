@@ -884,6 +884,57 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "an earlier day's waiting card, with no daily thread of today, reads Needs you on Today " <>
+         "as the panel opens on a workspace thread, and beside the day's name once Today is pressed",
+       %{conn: conn, me: me} do
+    actor = Sanctum.Context.actor(me)
+    {:ok, earlier} = Threads.daily(actor, Date.add(Aqua.today(me), -1))
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, earlier.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: "ask me"},
+        turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
+      })
+
+    {:ok, [_card]} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Call Ana?", "asks" => "words"}]
+      })
+
+    {:ok, current} = Aqua.Tape.turn(me, turn.id)
+    {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
+
+    {:ok, %{message: asked}} =
+      Arca.TurnStorage.accept_message(actor, earlier.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: "please Trip"}
+      })
+
+    {:ok, %{workspace: work_id}} =
+      Aqua.Providers.Workspace.handle("workspace", %{me | origin: :interactive}, %{
+        "action" => "open",
+        "thread" => earlier.id,
+        "refs" => [asked.id],
+        "title" => "Trip",
+        "ask" => "Trip"
+      })
+
+    assert {:error, :not_found} = Threads.day(actor, Aqua.today(me))
+
+    desktop = settled_desktop!(conn)
+    render_hook(desktop, "switch_canvas", %{"canvas" => work_id})
+    {panel, _html} = open_panel(desktop)
+    on_thread!(child!(panel, "aqua-panel-pane"), work_id)
+    assert has_element?(panel, "#aqua-panel-today-waits", "Needs you")
+
+    # Today pressed: today's daily thread is made and shown.
+    panel |> element("#aqua-panel-today") |> render_click()
+    {:ok, today} = Threads.day(actor, Aqua.today(me))
+    on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the panel's list holds every workspace thread not archived, the oldest of 201 among them",
        %{conn: conn, me: me} do
     now = DateTime.utc_now()

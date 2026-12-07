@@ -421,7 +421,7 @@ defmodule Arca.Cards do
 
   defp unknown_keys(entry), do: Map.keys(entry)
 
-  # Checks 2 to 5 of an act, in that order: the card is open, not
+  # The checks of an act, in this order: the card is open, not
   # dismissed and not hidden; then the act is one of the card's acts with
   # no unknown key; an answer names the question as it stands and is its
   # first, and its shape fits what the card asks; a change sets the
@@ -617,8 +617,8 @@ defmodule Arca.Cards do
   end
 
   # One act of a send, checked against the cards as the send's earlier
-  # acts leave them: the frame's reach, the card named once, then checks 2
-  # to 5; its row, folded with its card's own rows, is held to the
+  # acts leave them: the frame's reach, the card named once, then the
+  # act's own checks (`check_act/2`); its row, folded with its card's own rows, is held to the
   # grammar. The reach is folded once for the whole send: each act folds
   # its card again alone, keeping the relations and the hiding that fold
   # stood, as no act sets a relation (`Prima.Card`'s fields a person
