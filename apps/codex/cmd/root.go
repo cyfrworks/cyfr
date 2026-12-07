@@ -592,7 +592,7 @@ func (w *confirmationWait) leave(pending *mcp.ConsentError, expiresAt time.Time,
 		case errors.Is(err, context.DeadlineExceeded):
 			line = fmt.Sprintf("%s was not cancelled in time: it may still wait in Prism%s, where you can cancel it; nothing was changed.", ref, until)
 		default:
-			line = fmt.Sprintf("%s could not be cancelled: it still waits in Prism%s, where you can cancel it; nothing was changed.", ref, until)
+			line = fmt.Sprintf("%s could not be cancelled: it may still wait in Prism%s, where you can cancel it; nothing was changed.", ref, until)
 		}
 	case <-next:
 		line = fmt.Sprintf("Left without cancelling %s: it may still wait in Prism%s, where you can cancel it; nothing was changed.", ref, until)

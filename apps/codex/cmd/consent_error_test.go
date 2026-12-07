@@ -495,7 +495,7 @@ func TestConfirmationWait_EndsAtTheExpiry(t *testing.T) {
 }
 
 // Ctrl-C on an answer it cannot withdraw leaves it: the command exits 130
-// with the one line that it still waits in Prism until its deadline.
+// with the one line that it may still wait in Prism until its deadline.
 func TestConfirmationWait_CtrlCLeavesIt(t *testing.T) {
 	wait, _ := newWait(true, make(chan []byte), time.Now)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -514,7 +514,7 @@ func TestConfirmationWait_CtrlCLeavesIt(t *testing.T) {
 	if !errors.Is(rendered, prompt.ErrAborted) {
 		t.Errorf("the command must exit 130, got %v", rendered)
 	}
-	want := pendingRef + " could not be cancelled: it still waits in Prism until " +
+	want := pendingRef + " could not be cancelled: it may still wait in Prism until " +
 		expiresAt.Local().Format(localTimeLayout) + ", where you can cancel it; nothing was changed."
 	if rendered.Error() != want {
 		t.Errorf("the line:\n%s\nwant:\n%s", rendered, want)
@@ -594,7 +594,7 @@ func TestConfirmationWait_CtrlCWithdrawsTheRequest(t *testing.T) {
 	}{
 		{"withdrawn now", "error:-33101", "Cancelled " + pendingRef + "; nothing was changed."},
 		{"no longer waiting", "error:-32602", pendingRef + " was no longer waiting; nothing was changed."},
-		{"refused otherwise", "error:-33103", pendingRef + " could not be cancelled: it still waits in Prism until "},
+		{"refused otherwise", "error:-33103", pendingRef + " could not be cancelled: it may still wait in Prism until "},
 	} {
 		t.Run(c.why, func(t *testing.T) {
 			out, srv, err := leaveAt(t, c.answer, 5*time.Second, false)

@@ -1369,10 +1369,16 @@ defmodule PrismWeb.LoginLiveTest do
   end
 
   # A passkey tab left over from a request that ended before its answer
-  # came back: cancelled in the box, or confirmed from another tab.
-  for {ended, how} <- [cancelled: "was cancelled", confirmed: "was confirmed in another tab"] do
-    test "a leftover tab whose request #{how} says the request no longer waits and nothing " <>
-           "was changed",
+  # came back: cancelled in the box, confirmed from another tab, past its
+  # deadline, or gone.
+  for {ended, how} <- [
+        cancelled: "was cancelled",
+        confirmed: "was confirmed in another tab",
+        expired: "passed its deadline",
+        gone: "is gone"
+      ] do
+    test "a leftover tab whose request #{how} says the request no longer waits and its " <>
+           "answer changed nothing",
          %{conn: conn, dir: dir} do
       %{account: account, token: token, ctx: ctx, row: row, request: request} =
         asked_to_confirm!(dir)
@@ -1385,7 +1391,7 @@ defmodule PrismWeb.LoginLiveTest do
       render_async(view, @answered_ms)
 
       assert view |> element(~s([data-test="sign-in-error"])) |> render() =~
-               "This request is no longer waiting for a confirmation, so nothing was changed."
+               "This request is no longer waiting for a confirmation, so this answer changed nothing."
 
       refute has_element?(view, ~s([data-test="confirmed"]))
     end
@@ -1393,6 +1399,19 @@ defmodule PrismWeb.LoginLiveTest do
 
   defp end_request!(:cancelled, ctx, row, _account),
     do: {:ok, _} = Arca.PendingConfirmations.cancel(Sanctum.Context.actor(ctx), row.ref)
+
+  defp end_request!(:expired, _ctx, row, _account) do
+    {1, _} =
+      Arca.Repo.update_all(
+        from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^row.ref),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), -60)]
+      )
+  end
+
+  defp end_request!(:gone, _ctx, row, _account) do
+    {1, _} =
+      Arca.Repo.delete_all(from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^row.ref))
+  end
 
   defp end_request!(:confirmed, ctx, row, account) do
     {:ok, %{request: other_tab}} =

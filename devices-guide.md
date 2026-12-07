@@ -127,7 +127,7 @@ Using what was granted and making a grant need only your session. A short list o
 
 A request to the registry that your passkey signs, over the exact operation the account page shows in words, is that operation's own confirmation: **Sync push tokens** and verifying a publisher namespace on the Registry page ask nothing more.
 
-Asking for one opens a pending confirmation of that exact change, shown with a preview CYFR stores: the change, what it concerns, the athanor and the CYFR. It lives `confirmation_seconds` (five minutes by default). The client that asked holds a secret for it that no other client sees, and only that client completes the change; every other client names the request by its public ref. That client may also withdraw its own request while it waits, confirmed or not, with the same secret and the same credential: `cyfr` does when you press Ctrl-C at its wait, and says in one line whether it cancelled the request or found it no longer waiting.
+Asking for one opens a pending confirmation of that exact change, shown with a preview CYFR stores: the change, what it concerns, the athanor and the CYFR. It lives `confirmation_seconds` (five minutes by default). The client that asked holds a secret for it that no other client sees, and only that client completes the change; every other client names the request by its public ref. That client may also withdraw its own request while it waits, confirmed or not, with the same secret and the same credential: `cyfr` does when you press Ctrl-C at its wait, and says in one line what became of the request.
 
 ### On every device of yours
 
