@@ -2566,7 +2566,7 @@ case "$url" in
       conclusion: (.[2] | $null), name: (.[3:] | join(\" \"))}]}" "$GH_PROOF/check-runs" ;;
   "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100")
     jq -Rn "{workflow_runs: [inputs | split(\" \") | {created_at: .[0], id: (.[1] | tonumber),
-      check_suite_id: (.[2] | tonumber), status: .[3], conclusion: (.[4] | $null), path: .[5]}]}" "$GH_PROOF/runs" ;;
+      check_suite_id: (.[2] | tonumber), status: .[3], conclusion: (.[4] | $null), event: .[5], path: .[6]}]}" "$GH_PROOF/runs" ;;
   *) echo "gh: stand-in does not answer $url" >&2; exit 1 ;;
 esac | jq -r "$q"
 GH
@@ -2583,7 +2583,7 @@ proof_case() {
   GH_PROOF="$scratch/proof-$repo_count"
   mkdir -p "$GH_PROOF"
   printf '1 completed success Elixir shard 1\n%s' "$1" > "$GH_PROOF/check-runs"
-  printf '2026-12-07T21:14:32Z 100 1 completed success .github/workflows/test.yml\n%s' "$2" > "$GH_PROOF/runs"
+  printf '2026-12-07T21:14:32Z 100 1 completed success push .github/workflows/test.yml\n%s' "$2" > "$GH_PROOF/runs"
   PATH="$scratch/proof-bin:$PATH" GH_PROOF="$GH_PROOF" run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
 }
 proved() {
@@ -2597,17 +2597,17 @@ not_proved() {
 
 label="release.sh's proof passes a workflow's failed run that a later green run of it superseded"
 proof_case $'2 completed failure The host\'s night\n3 completed success The host\'s night\n' \
-  $'2026-12-07T21:32:02Z 200 2 completed failure .github/workflows/host-nightly.yml\n2026-12-07T22:23:05Z 201 3 completed success .github/workflows/host-nightly.yml\n'
+  $'2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch .github/workflows/host-nightly.yml\n2026-12-07T22:23:05Z 201 3 completed success workflow_dispatch .github/workflows/host-nightly.yml\n'
 check proved
 
 label="release.sh's proof refuses a workflow's latest run that failed after a green run of it"
 proof_case $'2 completed success The host\'s night\n3 completed failure The host\'s night\n' \
-  $'2026-12-07T21:32:02Z 200 2 completed success .github/workflows/host-nightly.yml\n2026-12-07T22:23:05Z 201 3 completed failure .github/workflows/host-nightly.yml\n'
+  $'2026-12-07T21:32:02Z 200 2 completed success workflow_dispatch .github/workflows/host-nightly.yml\n2026-12-07T22:23:05Z 201 3 completed failure workflow_dispatch .github/workflows/host-nightly.yml\n'
 check not_proved "completed failure The host's night"
 
 label="release.sh's proof refuses a workflow's failed job beside a later green job of that name in another workflow"
 proof_case $'2 completed failure build\n3 completed success build\n' \
-  $'2026-12-07T21:32:02Z 200 2 completed failure .github/workflows/a.yml\n2026-12-07T22:23:05Z 201 3 completed success .github/workflows/b.yml\n'
+  $'2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch .github/workflows/a.yml\n2026-12-07T22:23:05Z 201 3 completed success workflow_dispatch .github/workflows/b.yml\n'
 check not_proved "completed failure build"
 
 label="release.sh's proof refuses a failed check run that no workflow run made"
@@ -2616,8 +2616,13 @@ check not_proved "completed failure Another app"
 
 label="release.sh's proof refuses a failed run whose later run of the same workflow has not completed"
 proof_case $'2 completed failure The host\'s night\n' \
-  $'2026-12-07T21:32:02Z 200 2 completed failure .github/workflows/host-nightly.yml\n2026-12-07T22:23:05Z 201 3 queued - .github/workflows/host-nightly.yml\n'
-check not_proved "queued - .github/workflows/host-nightly.yml"
+  $'2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch .github/workflows/host-nightly.yml\n2026-12-07T22:23:05Z 201 3 queued - workflow_dispatch .github/workflows/host-nightly.yml\n'
+check not_proved "queued - workflow_dispatch .github/workflows/host-nightly.yml"
+
+label="release.sh's proof refuses a workflow's failed run beside a later green run of the same file by another event"
+proof_case $'2 completed failure The host\'s night\n3 completed success Watch the host\'s night\n' \
+  $'2026-12-07T20:02:00Z 200 2 completed failure workflow_dispatch .github/workflows/host-nightly.yml\n2026-12-08T02:17:00Z 201 3 completed success schedule .github/workflows/host-nightly.yml\n'
+check not_proved "completed failure The host's night"
 
 # --- scripts/ci/vocabulary.sh ---
 

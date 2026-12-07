@@ -142,7 +142,10 @@ fi
 # runs, and each run of a workflow is a suite of its own, so a workflow run
 # twice on HEAD (a night stopped and run again) lists both runs' jobs: the
 # check runs of a workflow run that a later run of the same workflow file
-# on HEAD superseded are left out, and that later run must have completed.
+# and event on HEAD superseded are left out, and that later run must have
+# completed. The event is in the key because one file can hold checks told
+# apart by it: host-nightly.yml's watchdog, by schedule, lands green on
+# main's head after a night that reported red there by workflow_dispatch.
 # A check run that no workflow run made (another app's) always counts.
 # Another workflow whose path filter kept it from running for HEAD is not
 # among them; it runs on main's head each night (nightly.yml) and at the
@@ -166,22 +169,23 @@ if [ -z "$RUNS" ]; then
   exit 1
 fi
 # HEAD's workflow runs, one line each: created, id, check suite, status,
-# conclusion, workflow file. Newest first, the first line of a workflow
-# file is its latest run and every later line names a superseded suite.
+# conclusion, event, workflow file. Newest first, the first line of a
+# workflow file and event is its latest run and every later line names a
+# superseded suite.
 if ! WORKFLOW_RUNS="$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$HEAD_SHA&per_page=100" --paginate \
-    -q '.workflow_runs[] | "\(.created_at) \(.id) \(.check_suite_id) \(.status) \(.conclusion // "-") \(.path)"' 2>&1)"; then
+    -q '.workflow_runs[] | "\(.created_at) \(.id) \(.check_suite_id) \(.status) \(.conclusion // "-") \(.event) \(.path)"' 2>&1)"; then
   echo "Error: HEAD's workflow runs could not be read: $WORKFLOW_RUNS"
   echo "Sign gh in."
   exit 1
 fi
 NEWEST_FIRST="$(LC_ALL=C sort -k1,1r -k2,2nr <<< "$WORKFLOW_RUNS")"
-LATEST="$(awk 'NF >= 6 && !seen[$6]++' <<< "$NEWEST_FIRST")"
-SUPERSEDED="$(awk 'NF >= 6 && seen[$6]++ { print $3 }' <<< "$NEWEST_FIRST")"
+LATEST="$(awk 'NF >= 7 && !seen[$6, $7]++' <<< "$NEWEST_FIRST")"
+SUPERSEDED="$(awk 'NF >= 7 && seen[$6, $7]++ { print $3 }' <<< "$NEWEST_FIRST")"
 COUNTED="$(awk -v gone="$SUPERSEDED" '
   BEGIN { n = split(gone, g, "\n"); for (i = 1; i <= n; i++) skip[g[i]] }
   !($1 in skip) { sub(/^[^ ]+ /, ""); print }' <<< "$RUNS")"
 NOT_GREEN="$(grep -v -E '^completed (success|skipped|neutral) ' <<< "$COUNTED" || true)"
-STILL_RUNNING="$(awk '$4 != "completed" { print $4, $5, $6 }' <<< "$LATEST")"
+STILL_RUNNING="$(awk '$4 != "completed" { print $4, $5, $6, $7 }' <<< "$LATEST")"
 NOT_GREEN="$(printf '%s\n%s\n' "$NOT_GREEN" "$STILL_RUNNING" | sed '/^$/d')"
 if [ -n "$NOT_GREEN" ]; then
   echo "Error: HEAD $HEAD_SHA is not proved green on GitHub; a release tag never points at a red, running or unchecked commit:"
@@ -191,7 +195,7 @@ if [ -n "$NOT_GREEN" ]; then
 fi
 # The suites are the Test workflow's: its latest run on HEAD, of any
 # event, is the one that must be green.
-TEST_RUN="$(awk '$6 == ".github/workflows/test.yml" { print $4, $5 }' <<< "$LATEST")"
+TEST_RUN="$(awk '$7 == ".github/workflows/test.yml" { print $4, $5; exit }' <<< "$NEWEST_FIRST")"
 if [ "$TEST_RUN" != "completed success" ]; then
   if [ -z "$TEST_RUN" ]; then
     echo "Error: the Test workflow has no run on HEAD $HEAD_SHA (its path filter skipped it): HEAD's suites are unproved."
