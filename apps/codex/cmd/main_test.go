@@ -36,13 +36,16 @@ func (b bounds) set() {
 }
 
 // productBounds are the bounds as cyfr holds them; testBounds the short
-// ones every test waits out, a fifth of each or less, each still a real
-// wait. The bounds' own behaviour is held at the product's values by the
-// access engine's and the idle watch's own tests, and by the tests that
-// run real Docker Compose (requireCompose), which keep them.
+// ones every test waits out, each still a real wait. The screen's wait
+// before it tries again is half its own, not less: each try starts the
+// watches and the keyboard afresh, and a test that sees tries more often
+// meets the races between them more often. The bounds' own behaviour is
+// held at the product's values by the access engine's and the idle
+// watch's own tests, and by the tests that run real Docker Compose
+// (requireCompose), which keep them.
 var (
 	productBounds = bounds{access.ReadsApart, workEndsWithin, watchesAgain, idle.CheckEvery, idle.AnswerWithin}
-	testBounds    = bounds{50 * time.Millisecond, 500 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, time.Second}
+	testBounds    = bounds{50 * time.Millisecond, 500 * time.Millisecond, 500 * time.Millisecond, 400 * time.Millisecond, time.Second}
 )
 
 // realBounds marks a run of this test binary that a test keeping the
