@@ -6215,24 +6215,37 @@ defmodule Arca.TurnStorage do
     unless Enum.all?(from, &Prima.ExecutionState.transition?(:execution, &1, to)),
       do: raise(ArgumentError, "no execution status write moves #{Enum.join(from, "|")} to #{to}")
 
-    sets =
-      if to in Prima.ExecutionState.terminal_statuses(),
-        do: [
-          status: to,
-          completed_at: DateTime.utc_now(),
-          error_message: Keyword.get(opts, :error)
-        ],
-        else: [status: to]
-
-    {count, _} =
+    row =
       from(e in Arca.Schemas.Execution,
         where: e.id == ^execution_id and e.athanor_id == ^athanor_id,
         where: e.status in ^from
       )
-      |> Arca.Repo.update_all(set: sets)
+
+    sets =
+      if to in Prima.ExecutionState.terminal_statuses(),
+        do: terminal_sets(row, to, Keyword.get(opts, :error)),
+        else: [status: to]
+
+    {count, _} = Arca.Repo.update_all(row, set: sets)
 
     if count != 1, do: Arca.Repo.rollback({:execution_not_in, from})
     :ok
+  end
+
+  # A turn's root ends as every run does (`Arca.Execution.record_end/6`):
+  # its duration is its admission to its end. A row the move does not find
+  # writes nothing, and the caller rolls back on the count.
+  # arca:db-raise-ok inside the caller's transaction
+  defp terminal_sets(row, to, error) do
+    now = DateTime.utc_now()
+    started_at = Arca.Repo.one(from(e in row, select: e.started_at))
+
+    [
+      status: to,
+      completed_at: now,
+      duration_ms: started_at && DateTime.diff(now, started_at, :millisecond),
+      error_message: error
+    ]
   end
 
   # The highest seq a turn may read when it starts: its own initiating
