@@ -8,7 +8,7 @@ defmodule Prima.Model do
   interface, and the runner, the registry and publish checks do not read
   it. Aqua's brains, the shipped model reagents, export their own
   interface, `model:chat/chat@1.0.0` (its WIT is in the model crate,
-  `seed/entries/local/r/openai/2.0.1/src/wit/chat.wit`), which Aqua calls
+  `seed/entries/local/r/openai/2.0.2/src/wit/chat.wit`), which Aqua calls
   as any JSON caller would; the JSON-form documents it sends and expects
   are `tests/fixtures/model_chat.json`.
 
