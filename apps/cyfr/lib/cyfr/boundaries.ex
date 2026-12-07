@@ -2002,7 +2002,9 @@ defmodule Cyfr.Boundaries do
     # only by its person at a screen, as the gate reads an interactive
     # caller (`Opus.Programs`); `authorize_interactive_in_chain/1`: or by
     # the turn that started it, whose chain the gate reads as a person's
-    # own there.
+    # own there. `withdraw/1`: the MCP boundary withdraws a pending
+    # confirmation for the client that opened it, by its secret and the
+    # credential that opened it, without running the tool.
     "Sanctum.Consent" => [
       authorize_interactive: 1,
       authorize_interactive_in_chain: 1,
@@ -2017,7 +2019,8 @@ defmodule Cyfr.Boundaries do
       row_binding: 3,
       tincture_grant: 2,
       ungranted: 2,
-      waiting_confirmations: 1
+      waiting_confirmations: 1,
+      withdraw: 1
     ],
     # The assistant reads which named accounts an app's own ingress binds
     # and which entry a name resolves to, never a value, never a write.
