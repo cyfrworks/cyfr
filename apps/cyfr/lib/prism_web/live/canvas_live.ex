@@ -678,9 +678,10 @@ defmodule PrismWeb.CanvasLive do
   # menu is shown and hidden in the page alone, as the drawer is: its
   # `hidden` class, never the attribute (which the stylesheet hides with
   # `!important`), is what `JS.toggle`'s inline display overrides, and a
-  # patch keeps what the toggle set.
+  # patch keeps what the toggle set, More's `aria-expanded` with it. Every
+  # choice from the menu shuts it through `shut_menu/2`.
   defp iframe_capsule(assigns) do
-    assigns = assign(assigns, :menu, "capsule-menu-#{assigns.frame.id}")
+    assigns = assign(assigns, :menu, capsule_menu(assigns.frame.id))
 
     ~H"""
     <div
@@ -730,9 +731,7 @@ defmodule PrismWeb.CanvasLive do
           type="button"
           role="menuitem"
           data-canvas-menu="minimise"
-          phx-click={
-            JS.hide(to: "##{@menu}") |> JS.push("frame_minimise", value: %{frame: @frame.id})
-          }
+          phx-click={shut_menu(@frame.id) |> JS.push("frame_minimise", value: %{frame: @frame.id})}
           class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
         >
           Minimise
@@ -741,7 +740,7 @@ defmodule PrismWeb.CanvasLive do
           type="button"
           role="menuitem"
           data-canvas-menu="close"
-          phx-click={JS.hide(to: "##{@menu}") |> JS.push("close_active_tincture")}
+          phx-click={shut_menu(@frame.id) |> JS.push("close_active_tincture")}
           class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
         >
           Close
@@ -752,7 +751,7 @@ defmodule PrismWeb.CanvasLive do
           type="button"
           role="menuitem"
           data-canvas-menu-app={other.ref}
-          phx-click={JS.hide(other.push, to: "##{@menu}")}
+          phx-click={shut_menu(other.push, @frame.id)}
           class="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
         >
           <span class="canvas-app-icon" aria-hidden="true">{other.icon}</span>
@@ -761,6 +760,19 @@ defmodule PrismWeb.CanvasLive do
       </div>
     </div>
     """
+  end
+
+  defp capsule_menu(frame_id), do: "capsule-menu-#{frame_id}"
+
+  # The capsule's menu of frame `frame_id` shut, after `js`: hidden, and More
+  # told it is collapsed. A patch keeps both, as it keeps what More's own
+  # toggle set, so this is the one way the menu shuts.
+  defp shut_menu(js \\ %JS{}, frame_id) do
+    js
+    |> JS.hide(to: "#" <> capsule_menu(frame_id))
+    |> JS.set_attribute({"aria-expanded", "false"},
+      to: "#capsule-#{frame_id} [data-canvas-action=more]"
+    )
   end
 
   # ============================================================================

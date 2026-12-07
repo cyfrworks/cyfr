@@ -1173,7 +1173,10 @@ async function stepFeedChart(page, name) {
 }
 
 // app_over_canvas: canvas-full opened full from the shipped canvas's
-// launcher tile over the shipped canvas, frozen with it on a switch, shown
+// launcher tile over the shipped canvas, its capsule's menu opened, left by
+// Minimise, the app restored from the shelf and the menu opened and shut
+// again with More saying each time whether it is open (capsuleMenu),
+// frozen with it on a switch, shown
 // again on the way back, and closed. The tile is clicked as a person
 // clicks it (personClick), the frame taking the shell's focus from the
 // click, and the page opens from its click handler. Tapped again at once
@@ -1229,13 +1232,43 @@ async function closePress(page, frameId) {
   }, frameId);
 }
 
+// The full app `frameId`'s menu, as More says it is (`aria-expanded`) and
+// as it is drawn, at each of: More pressed; Minimise chosen from the menu
+// and the app restored from its shelf chip, which draws its capsule again;
+// More pressed again; and More pressed once more, which shuts it.
+async function capsuleMenu(page, frameId) {
+  const wrapper = `[data-canvas-frame="${frameId}"]`;
+  const more = `${wrapper} [data-canvas-action="more"]`;
+  const read = () => page.$eval(wrapper, (w) => {
+    const menu = w.querySelector('[role="menu"]');
+    return { expanded: w.querySelector('[data-canvas-action="more"]').getAttribute("aria-expanded"), shown: !!menu && menu.getClientRects().length > 0 };
+  });
+  const settled = (what, test) => lib.waitFor(async () => { const now = await read(); return test(now) ? now : null; }, { timeoutMs: 5_000, stepMs: 50, what })
+    .catch(read);
+  const attr = (name) => page.$eval(wrapper, (w, name) => w.getAttribute(name), name).catch(() => null);
+  await page.click(more);
+  const opened = await settled("the capsule's menu shown", (m) => m.shown);
+  await page.click(`${wrapper} [data-canvas-menu="minimise"]`);
+  await lib.waitFor(async () => ((await attr("data-canvas-minimised")) === "true" ? true : null), { timeoutMs: 15_000, what: "canvas-full minimised from its menu" });
+  await page.click('#canvas-shelf-apps [data-canvas-shelf-app="t:local.canvas-full"]');
+  await lib.waitFor(async () => ((await attr("data-canvas-minimised")) === "false" && (await attr("data-canvas-shown")) === "true" ? true : null),
+    { timeoutMs: 15_000, what: "canvas-full restored from the shelf" });
+  const restored = await read();
+  await page.click(more);
+  const again = await settled("the capsule's menu shown again", (m) => m.shown);
+  await page.click(more);
+  const shut = await settled("the capsule's menu shut by More", (m) => !m.shown);
+  return { opened, restored, again, shut };
+}
+
 // The Close of the app in frame `frameId` (a full app's capsule's, or a
 // window's or tile's title bar's) pressed and held while a thread named
 // `arrived` is opened for the person, and released once the shell has drawn
 // the app's frame again: the app's place, the event its Close pushes,
-// whether that redraw came (the stream wrote the frame's wrapper), how many
-// of that event the shell's socket pushed, and whether the app closed. The
-// thread is archived after.
+// whether that redraw came after the press (the stream wrote the frame's
+// wrapper), whether the pressed button was still in the page at the
+// release, how many of that event the shell's socket pushed, and whether
+// the app closed. The thread is archived after.
 async function heldClose(page, frameId) {
   const at = await page.evaluate((frameId) => {
     const wrapper = document.getElementById(frameId).closest("[data-canvas-frame]");
@@ -1246,7 +1279,7 @@ async function heldClose(page, frameId) {
     const event = full ? "close_active_tincture" : "frame_close";
     const button = wrapper.querySelector(`${bar} ${close}`);
     if (!button) return null;
-    window.__held = { redrawn: false, pushed: 0 };
+    window.__held = { redrawn: false, pushed: 0, button };
     new MutationObserver(() => { window.__held.redrawn = true; }).observe(wrapper, { attributes: true, attributeFilter: ["data-phx-stream"] });
     window.liveSocket.socket.logger = (kind, _msg, data) => {
       if (kind === "push" && data && data.event === event) window.__held.pushed += 1;
@@ -1257,19 +1290,23 @@ async function heldClose(page, frameId) {
   if (!at) throw new Error("the app's Close could not be measured for the held press");
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
+  // Only a redraw after the press counts.
+  await page.evaluate(() => { window.__held.redrawn = false; });
   let redrawn = false;
+  let connected = null;
   try {
     await makeThread("arrived", "t:local.markets");
     redrawn = await lib.waitFor(() => page.evaluate(() => window.__held.redrawn || null), { timeoutMs: 15_000, what: "the app's frame drawn again" })
       .then(() => true, () => false);
   } finally {
+    connected = await page.evaluate(() => window.__held.button.isConnected).catch(() => null);
     await page.mouse.up();
   }
   const closed = await lib.waitFor(async () => ((await page.$(`iframe[data-frame-id="${frameId}"]`)) ? null : true), { timeoutMs: 15_000, what: "canvas-full closed by the held press" })
     .then(() => true, () => false);
   const pushed = await page.evaluate(() => window.__held.pushed);
   await archiveThread(page, "arrived");
-  return { place: at.place, event: at.event, redrawn, pushed, closed };
+  return { place: at.place, event: at.event, redrawn, button_connected_at_release: connected, pushed, closed };
 }
 
 async function stepAppOverCanvas(page, name) {
@@ -1301,6 +1338,14 @@ async function stepAppOverCanvas(page, name) {
   const fills = !!(b.top_bar && b.frames && b.shelf && b.full) &&
     near(b.full.y, b.top_bar.y + b.top_bar.height, 1) && near(b.full.y + b.full.height, b.shelf.y, 1) &&
     near(b.full.x, b.frames.x, 1) && near(b.full.width, b.frames.width, 1) && within(b.capsule, b.full);
+
+  // Its menu, opened, left by a choice and drawn again: More says what the
+  // menu shows.
+  const menu = await capsuleMenu(page, full.id);
+  const menuHeld = menu.opened.expanded === "true" && menu.opened.shown &&
+    menu.restored.expanded === "false" && !menu.restored.shown &&
+    menu.again.expanded === "true" && menu.again.shown &&
+    menu.shut.expanded === "false" && !menu.shut.shown;
 
   // Moved to markets, the next thread, while the full frame covers the
   // daily thread and no canvas frame is shown: the full app is the active
@@ -1387,7 +1432,7 @@ async function stepAppOverCanvas(page, name) {
   }
 
   note("app_over_canvas", name,
-    focused && opened === 1 && full.state === "live" && startUnder && startUnder.state === "frozen" && fills &&
+    focused && opened === 1 && full.state === "live" && startUnder && startUnder.state === "frozen" && fills && menuHeld &&
       fullFrozen.state === "frozen" && fullFrozen.inert && startFrozen && startFrozen.state === "frozen" &&
       fullAgain.state === "live" && startBack.id === start.id && startBack.state === "live" &&
       soonFocused && soon.received === 1 && soon.dropped === 1 && soon.forwarded === 0 &&
@@ -1398,6 +1443,7 @@ async function stepAppOverCanvas(page, name) {
     {
       opened: { by: "the shipped canvas's launcher tile", frame_focused: focused, open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
       full_area: { fills_from_top_bar_to_shelf: fills, boxes: b },
+      menu,
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
