@@ -237,7 +237,13 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   end
 
   defp expected(_row, "lifetime", %{"kind" => "standing"}), do: ["until revoked"]
-  defp expected(_row, "lifetime", %{"kind" => "until", "until" => until}), do: ["until #{until}"]
+  # An until is a time the person's browser shows in their own zone; the
+  # page writes it in UTC until it does.
+  defp expected(_row, "lifetime", %{"kind" => "until", "until" => until}) do
+    {:ok, at, 0} = DateTime.from_iso8601(until)
+    ["until #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}"]
+  end
+
   defp expected(_row, "lifetime", %{"kind" => "once"}), do: ["one run"]
 
   defp expected(_row, "source", "own"), do: ["an entry of this athanor"]
