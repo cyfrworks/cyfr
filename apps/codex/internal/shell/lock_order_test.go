@@ -5,28 +5,34 @@ package shell
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
 // heldAt is what the shell holds, told and stored at one moment of a lock.
+// recovery is whether the recovery key of the account being made, read
+// before the lock, is still in memory, not erased.
 type heldAt struct {
-	open                           bool
-	key, making, passphrase, proof bool
+	open                             bool
+	key, recovery, passphrase, proof bool
 	// told is how many sessions the CYFR heard locked; certified whether
 	// the stored record still holds its certificate.
 	told      int
 	certified bool
 }
 
-// heldNow reads it; at the hide, the shell is held by the lock reading it.
-func heldNow(b *box) heldAt {
+// heldNow reads it, recovery being that key; at the hide, the shell is
+// held by the lock reading it.
+func heldNow(b *box, recovery []byte) heldAt {
 	b.home.mu.Lock()
 	told := len(b.home.locked)
 	b.home.mu.Unlock()
 	s := b.shell
-	return heldAt{open: s.Unlocked(), key: s.key != nil, making: s.making != nil, passphrase: s.passphrase() != "",
+	kept := slices.ContainsFunc(recovery, func(x byte) bool { return x != 0 })
+	return heldAt{open: s.Unlocked(), key: s.key != nil, recovery: kept, passphrase: s.passphrase() != "",
 		proof: s.proof != nil, told: told, certified: len(b.client().Certificate) > 0}
 }
 
@@ -88,13 +94,17 @@ func TestLock_EveryRoadIsLockedThenHiddenBeforeAnythingElse(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := c.made(t)
-			before := heldNow(b)
+			var recovery []byte
+			if b.shell.making != nil {
+				recovery = b.shell.making.key
+			}
+			before := heldNow(b, recovery)
 			var at heldAt
 			var first sync.Once
 			hid := make(chan struct{})
 			b.shell.cfg.Restart = func() {
 				first.Do(func() {
-					at = heldNow(b)
+					at = heldNow(b, recovery)
 					close(hid)
 				})
 			}
@@ -111,8 +121,8 @@ func TestLock_EveryRoadIsLockedThenHiddenBeforeAnythingElse(t *testing.T) {
 			if at != want {
 				t.Fatalf("at the hide the shell held %+v, want %+v: locked, and nothing else changed", at, want)
 			}
-			after := heldNow(b)
-			if after.key || after.making || after.proof || after.open {
+			after := heldNow(b, recovery)
+			if after.key || after.recovery || b.shell.making != nil || after.proof || after.open {
 				t.Fatalf("after the lock the shell still held %+v", after)
 			}
 			// A setup's passphrase is the run's, kept for the setup come
@@ -125,6 +135,51 @@ func TestLock_EveryRoadIsLockedThenHiddenBeforeAnythingElse(t *testing.T) {
 			}
 			if c.name == "a revoked channel" && after.certified {
 				t.Fatal("the revoked channel's record kept its certificate")
+			}
+		})
+	}
+}
+
+// From the moment a lock publishes its page, which is before it hides the
+// screen, that page is the lock page, whatever the shell showed: the page
+// the screen draws as it restarts is the one the lock leaves, with no
+// recovery code, confirmation or passkey request of the shell unlocked.
+func TestLock_ThePageAtTheHideIsTheLockPage(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		page Page
+		made func(*testing.T) *box
+	}{
+		{"a recovery code shown and not yet saved", PageRecovery, func(t *testing.T) *box {
+			_, b := aBox(t, func(*Config) {})
+			b.setUp("alice")
+			return b
+		}},
+		{"that code shown for a key made before", PageRecovery, func(t *testing.T) *box {
+			_, b, p := withKey(t, func(*Config) {})
+			b.post("/create", map[string][]string{"name": {"alice"}, "secret": {p}})
+			return b
+		}},
+		{"a confirmation drawn", PageConfirm, func(t *testing.T) *box {
+			_, b, _ := confirmDrawn(t, func(*Config) {}, true)
+			return b
+		}},
+		{"a passkey request drawn", PagePasskey, func(t *testing.T) *box {
+			_, b, _, _ := passkeyDrawn(t, func(*Config) {}, true)
+			return b
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := c.made(t)
+			if showing := b.shell.shown.Load().view.Page; showing != c.page {
+				t.Fatalf("the row shows %s, not %s", showing, c.page)
+			}
+			var hidden string
+			var first sync.Once
+			b.shell.cfg.Restart = func() { first.Do(func() { hidden = b.aloud() }) }
+			b.shell.Lock(suspendedHere)
+			if locked := b.aloud(); hidden != locked || strings.Contains(hidden, "Your recovery code") {
+				t.Fatalf("a lock of a shell showing %s drew, as it hid the screen:\n%s\nand left:\n%s", c.page, hidden, locked)
 			}
 		})
 	}

@@ -2194,8 +2194,11 @@ func (s *Shell) current() bool { return s.mu.by != nil && s.mu.by.live() }
 // no peer, so the hide waits for nothing and nothing waits on it; the
 // CYFR is told within 5 s.
 func (s *Shell) lock(why string, unreached bool) {
-	ch := s.ch
-	s.ch, s.confirm, s.passkey = nil, nil, nil
+	// What the shell showed leaves it here, so the page published next is
+	// the lock page; the account being made keeps its key until the
+	// erasing below.
+	ch, making := s.ch, s.making
+	s.ch, s.making, s.confirm, s.passkey = nil, nil, nil, nil
 	s.open.Store(false)
 	if ch != nil && why != "" {
 		s.notice, s.unreached = why, 0
@@ -2221,11 +2224,11 @@ func (s *Shell) lock(why string, unreached bool) {
 	if s.key != nil {
 		s.key.Erase()
 	}
-	if s.making != nil {
-		clear(s.making.key)
+	if making != nil {
+		clear(making.key)
 	}
 	clear(s.proof)
-	s.key, s.locks, s.making, s.confirm, s.passkey, s.proof = nil, nil, nil, nil, nil, nil
+	s.key, s.locks, s.confirm, s.passkey, s.proof = nil, nil, nil, nil, nil
 }
 
 // Unlocked is whether the channel stands: false from the moment a lock
