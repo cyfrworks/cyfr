@@ -1678,6 +1678,11 @@ defmodule PrismWeb.ShellDesktopTest do
       assert_push_event(view, "navigate", %{to: ^here, replace: true})
       assert Frames.visible_canvas(frames(view)) == workspace.id
 
+      # An app named by the desktop's address over the workspace thread's
+      # canvas: the address put in the named one's place is that thread's.
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "nobody"})
+      assert_reply(view, %{desktop: ^here})
+
       # Over the daily thread's canvas, the daily thread's.
       render_hook(view, "page_shown", %{"desktop" => true})
       render_hook(view, "switch_canvas", %{"canvas" => "daily"})

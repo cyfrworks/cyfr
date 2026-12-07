@@ -16,11 +16,23 @@ function mount(open) {
   const focused = []
   const field = {focus: () => focused.push("input")}
   const el = {dataset: {open: open ? "true" : "false"}, querySelector: (sel) => (sel === "input" ? field : null)}
+  const pushed = []
+  const handlers = {}
   const hook = Object.create(CommandPalette)
-  Object.assign(hook, {el, pushEventTo: () => {}})
+  Object.assign(hook, {
+    el,
+    pushEventTo: (target, event, payload) => pushed.push([target, event, payload]),
+    handleEvent: (event, handler) => (handlers[event] = handler)
+  })
   hook.mounted()
-  return {hook, el, focused}
+  return {hook, el, focused, pushed, handlers}
 }
+
+test("the palette's show_canvas is handed to the desktop's own element", () => {
+  const {pushed, handlers} = mount(true)
+  handlers.show_canvas({})
+  assert.deepEqual(pushed, [["#shell-page", "show_canvas", {}]])
+})
 
 test("opening the palette puts the focus in its search field", () => {
   const {hook, el, focused} = mount(false)

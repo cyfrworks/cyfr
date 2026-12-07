@@ -7,7 +7,10 @@
 // "close" events. This hook is a thin keyboard listener that pushes those
 // events to the LiveView, and it puts the focus in the search field each
 // time the palette opens: the field is added by a patch, and LiveView's
-// script honours no `autofocus` on an element a patch adds.
+// script honours no `autofocus` on an element a patch adds. The palette's
+// `show_canvas` (its "Open the canvas") is handed to the desktop's own
+// element, `#shell-page`, whose view moves the page to the address of the
+// thread it shows (PrismWeb.ShellLive).
 //
 // The palette binds Cmd+Shift+K, not plain Cmd+K: nothing in the app claims
 // plain Cmd+K, and the shifted chord stays clear of the browsers' own
@@ -33,6 +36,7 @@ const CommandPalette = {
     }
 
     window.addEventListener("keydown", this._onKeyDown)
+    this.handleEvent("show_canvas", () => this.pushEventTo("#shell-page", "show_canvas", {}))
     this._wasOpen = this.el.dataset.open === "true"
   },
 
