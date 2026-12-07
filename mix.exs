@@ -7,7 +7,7 @@ defmodule Cyfr.MixProject do
     [
       apps_path: "apps",
       apps: [:prima, :arca, :sanctum, :cyfr, :enterprise],
-      version: "0.6.0-alpha.16",
+      version: "0.6.0-alpha.17",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
