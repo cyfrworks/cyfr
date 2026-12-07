@@ -103,7 +103,8 @@ const FROM_APP_PERSON = Object.freeze(["request", "key"])
  * and each verb the bridge forwards. A verb is forwarded only while the
  * document holds activation, the frame is its active element and shown,
  * live and not inert, and the last spend is past the activation's
- * lifespan; one sent within that lifespan is dropped at once, never held,
+ * lifespan; one sent within that lifespan is dropped, never held for the
+ * lifespan to pass,
  * and told to the view as `frame_too_soon` once for each spend, for the
  * shell to say "Tap again in a moment" whichever frame it came from; the
  * verb forwarded carries the ordinal of the input it came with
@@ -125,9 +126,9 @@ const FROM_APP_PERSON = Object.freeze(["request", "key"])
  * verb over the port, straight from the frame's process, and the focus a
  * press in the frame gives it by way of the browser's own process, which
  * can come after the verb when the button's press and release come
- * together (a touchpad's tap does). So a person's verb that finds the page
- * holding activation, the frame shown and live but another element the
- * shell's active element is held, never forwarded meanwhile, and judged
+ * together. So a person's verb that finds the page holding activation,
+ * the frame shown and live but another element the shell's active
+ * element is held, never forwarded meanwhile, and judged
  * again on the shell's clock until the frame is the active element or
  * `FOCUS_WAIT_MS` has passed since it came; then it is forwarded or
  * dropped as above. Moving between two frames, the shell hears no event of
@@ -193,7 +194,6 @@ const IframeBridge = {
     // The person's input: the ordinal of the last verb forwarded and when
     // the activation last was spent.
     this.lifespan = ACTIVATION_LIFESPAN_MS
-    this.focusWait = FOCUS_WAIT_MS
     this._input = 0
     // The timers of the person's verbs held for the frame's focus.
     this._held = new Set()
@@ -382,7 +382,7 @@ const IframeBridge = {
     if (!this._forwards(message.verb, person)) {
       // The shell may not yet know that the input it came with focused the
       // frame: it waits for that a moment, forwarding nothing meanwhile.
-      if (person && now() - since < this.focusWait && this._forwards(message.verb, person, true)) {
+      if (person && now() - since < FOCUS_WAIT_MS && this._forwards(message.verb, person, true)) {
         const held = setTimeout(() => {
           this._held.delete(held)
           this._judge(message, person, answered, since)

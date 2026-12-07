@@ -16,7 +16,7 @@ import {
   installedSignal,
   nextStanding
 } from "../../js/canvas/signals.js"
-import IframeBridge from "../../js/hooks/iframe_bridge.js"
+import IframeBridge, {FOCUS_WAIT_MS} from "../../js/hooks/iframe_bridge.js"
 import {createClient} from "../../js/sdk/client.js"
 import {CREDENTIAL, HANDSHAKE, decodeToFrame} from "../../js/sdk/wire.js"
 // The fixture is tests/fixtures/tincture_wire.json: the bridge reads its
@@ -823,7 +823,7 @@ describe("a canvas frame's bridge", () => {
       const started = Date.now()
       port.postMessage(press(2))
       await eventually(() => bridge.hook.dropped === 1, {tries: 200})
-      assert.ok(Date.now() - started >= bridge.hook.focusWait)
+      assert.ok(Date.now() - started >= FOCUS_WAIT_MS)
       await eventually(() => answered().length === 1)
       assert.deepEqual(answered(), [
         {v: 1, verb: "pressed", frame: CANVAS, args: {control: "pause-digest", call: 2, outcome: "cancelled"}}

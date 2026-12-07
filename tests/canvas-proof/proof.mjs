@@ -305,8 +305,10 @@ async function feedState(feed) {
 // be a person's verb the bridge holds for the frame's focus
 // (`iframe_bridge.js`, FOCUS_WAIT_MS): when the handler drops nothing, its
 // outcome is left open and read again until the frame's data-dropped moves
-// (dropped) or HELD_MS has passed (not dropped), the bound past the
-// bridge's wait. It counts the messages it saw and
+// (dropped) or HELD_MS has passed (not dropped). HELD_MS is the
+// instrument's own second, well past the bridge's wait: the instrument is
+// page source an init script runs before the shell's scripts load, so it
+// reads no constant of theirs. It counts the messages it saw and
 // the ones it handed on, records each load of a frame's iframe (a
 // capture-phase load on the document, since a load's path stops short of
 // the window, seen before the bridge's own handler counts it) with the

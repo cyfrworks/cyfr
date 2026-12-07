@@ -277,7 +277,9 @@ records `performance.now()` with the message's `verb` and `frame`, whether
 the shell holds transient user activation, whether the canvas's iframe is
 the active element, and whether the bridge dropped that message (for one
 the bridge may hold for the frame's focus, read again until it is dropped
-or a second has passed), then calls the handler with the same event. The instrument changes no message and no
+or a second has passed: the instrument's own bound, well past the bridge's
+wait, since it runs before the shell's scripts and reads none of their
+constants), then calls the handler with the same event. The instrument changes no message and no
 file of the shell, and records nothing of a boot, bearer, argument or
 stream payload.
 
