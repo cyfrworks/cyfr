@@ -294,7 +294,7 @@ func TestScreenOnInterruptedChangesNothing(t *testing.T) {
 			}
 			var out bytes.Buffer
 			err := runScreenOn(ctx, &out)
-			wantInterrupted(t, err, "Interrupted; CYFR was not put on this machine's screen, so nothing was changed.")
+			wantInterrupted(t, err, goOn("Interrupted; CYFR was not put on this machine's screen, so nothing was changed.", "cyfr access screen on"))
 			if downloads := map[bool]int{true: 0, false: 1}[at == "the checksums' read"]; *fetched != downloads || s.applied != nil {
 				t.Errorf("downloaded the app %d times, applied %q:\n%s", *fetched, s.applied, out.String())
 			}
@@ -665,7 +665,7 @@ func TestScreenOffInterruptedChangesNothing(t *testing.T) {
 	ctx := interruptAtSudo(t, &machine.authenticate)
 	var out bytes.Buffer
 	err := screenOff(ctx, &out)
-	wantInterrupted(t, err, "Interrupted; nothing was run as root, so nothing was changed.")
+	wantInterrupted(t, err, goOn("Interrupted; nothing was run as root, so nothing was changed.", "cyfr access screen off"))
 	if s.applied != nil {
 		t.Errorf("applied %q:\n%s", s.applied, out.String())
 	}

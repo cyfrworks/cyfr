@@ -141,7 +141,7 @@ func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 		ctx := interruptAtSudo(t, &machine.authenticate)
 		var out bytes.Buffer
 		err := ensureAppArmor(ctx, &out, "cyfr up")
-		wantInterrupted(t, err, stoppedAtSudo)
+		wantInterrupted(t, err, goOn(stoppedAtSudo, "cyfr up"))
 		if s.applied != nil || s.forgotten != 1 {
 			t.Errorf("applied %q, forgot sudo's login %d times, want nothing applied and once\n%s", s.applied, s.forgotten, out.String())
 		}
@@ -239,7 +239,7 @@ func TestInitLoadsBeforeItWritesAnything(t *testing.T) {
 	before, _ := os.ReadDir(dir)
 	var out bytes.Buffer
 	err := initProject(ctx, initOptions{}, nil, &out, &out)
-	wantInterrupted(t, err, stoppedAtSudo)
+	wantInterrupted(t, err, goOn(stoppedAtSudo, "cyfr up"))
 	if after, _ := os.ReadDir(dir); len(after) != len(before) {
 		t.Errorf("init stopped at sudo wrote %v, where the folder held %v", after, before)
 	}
@@ -292,7 +292,7 @@ func TestUpdateLoadsBeforeItStops(t *testing.T) {
 	ctx := interruptAtSudo(t, &machine.authenticate)
 	env, _ := os.ReadFile(".env")
 	_, err := s.run(ctx)
-	wantInterrupted(t, err, stoppedAtSudo)
+	wantInterrupted(t, err, goOn(stoppedAtSudo, "cyfr update"))
 	if s.hasCall("ENGINE hold") || s.hasCall(profiles+"stop") || s.hasCall("SCAFFOLD WRITE") {
 		t.Errorf("update changed the stack before the offer:\n%s", strings.Join(s.log(), "\n"))
 	}

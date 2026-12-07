@@ -720,7 +720,7 @@ var accessCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `See and change how CYFR is reached.
 
-'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access screen <on|off>' shows CYFR on this machine's own screen from its next power-on, or gives the screen back to its login prompt. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
+'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access screen <on|off>' shows CYFR on this machine's own screen from its next power-on, or gives the screen back to its login prompt. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption. A hosting machine (CYFR_ENTERPRISE=on) has no CYFR of its own: there browser, link and screen are refused before they ask or change anything, each CYFR being reached at the address its proxy serves, and status and --resume run.`,
 	Example: `  cyfr access browser tailnet
   cyfr access link show
   cyfr access screen on
@@ -748,7 +748,7 @@ var accessCmd = &cobra.Command{
 
 var accessBrowserCmd = &cobra.Command{
 	Use:         "browser <none|tailnet|domain|proxy>",
-	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes"},
+	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", hostingAnnotation: "yes"},
 	Short:       "Choose CYFR's browser address: none, your tailnet, a domain, or a domain your own proxy serves",
 	Long: `Choose CYFR's browser address, and every setting that follows from it in .env (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL, CYFR_TAILNET_NODE_ID, CADDY_ACME_EMAIL, CYFR_PROXY_PUBLISH).
 

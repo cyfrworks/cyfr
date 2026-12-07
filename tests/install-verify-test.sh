@@ -590,11 +590,84 @@ run_case "has_tty answers no terminal under dash and ends nothing" ok \
     "has_tty && exit 1
      echo after" \
     "after"
-run_case "with no terminal, on Ubuntu 26.04, a missing cosign is refused, naming it" fail \
+# With no terminal, on Ubuntu 26.04, a missing cosign is refused, showing
+# the commands that install it before sigstore's page.
+cosign_install_lines="  sudo apt-get update
+  sudo apt-get install -y cosign"
+run_case "with no terminal, on Ubuntu 26.04, a missing cosign is refused, showing the commands that install it" fail \
     "PATH='/nonexistent'
      ubuntu_2604() { return 0; }
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
-    "cosign is required"
+    "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.
+These commands install it, then run the install again:
+$cosign_install_lines
+Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set"
+run_case "on macOS a missing cosign is refused, showing Homebrew's command" fail \
+    "PATH='/nonexistent'
+     ubuntu_2604() { return 1; }
+     uname() { echo Darwin; }
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "refusing to install.
+These commands install it, then run the install again:
+  brew install cosign
+Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set"
+run_case "elsewhere a missing cosign is refused, naming sigstore's page alone" fail \
+    "PATH='/nonexistent'
+     ubuntu_2604() { return 1; }
+     uname() { echo Linux; }
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "refusing to install.
+Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set"
+
+# On Ubuntu 26.04 at a terminal, a missing cosign is installed with a
+# notice, asking nothing of the script's own: what is installed and why,
+# the commands, then, where sudo asks, whose password and that Ctrl-C at
+# its prompt stops with nothing installed; sudo runs the two commands. A
+# cosign still missing after them is refused as above. Ctrl-C at sudo's
+# prompt ends the install, exit 130, saying nothing was installed.
+runner=tty
+cosign_sudo="sudo() {
+         printf '%s\\n' \"\$*\" >> '$fixture/sudo.runs'
+         [ \"\$1\" = -n ] && return 1
+         [ -f '$fixture/sudo.int' ] && kill -INT \$\$
+         return 0
+     }
+     PATH='/nonexistent'
+     ubuntu_2604() { return 0; }"
+rm -f "$fixture/sudo.runs" "$fixture/sudo.int"
+run_case "at a terminal on Ubuntu 26.04 a missing cosign is installed with a notice, asking nothing" fail \
+    "$cosign_sudo
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "cosign verifies this release, and this machine lacks it. Installing it with these commands, as root:
+$cosign_install_lines
+Ubuntu will now ask for your password: the one you log in to this machine with.
+Ctrl-C at its prompt stops here, and nothing is installed.
+Error: cosign is required"
+case "$output" in
+    *"[y/N]"* | *"Install cosign?"*)
+        printf 'FAIL: the cosign step asks a question:\n%s\n' "$output"
+        failures=$((failures + 1)) ;;
+esac
+if [ "$(cat "$fixture/sudo.runs" 2>/dev/null)" != "-n true
+apt-get update
+apt-get install -y cosign" ]; then
+    printf 'FAIL: installing cosign, sudo ran as\n%s\n' "$(cat "$fixture/sudo.runs" 2>/dev/null)"
+    failures=$((failures + 1))
+fi
+rm -f "$fixture/sudo.runs"
+: >"$fixture/sudo.int"
+run_case "Ctrl-C at sudo's prompt for cosign ends the install with nothing installed" 130 \
+    "$cosign_sudo
+     verify_signature '$fixture' '$bundle_url' 1.2.3
+     echo went on" \
+    "Interrupted; cosign was not installed, and nothing else was."
+case "$output" in
+    *"went on"* | *"Error:"*)
+        printf 'FAIL: after Ctrl-C at sudo'"'"'s prompt for cosign the install went on:\n%s\n' "$output"
+        failures=$((failures + 1)) ;;
+esac
+rm -f "$fixture/sudo.runs" "$fixture/sudo.int"
+runner=notty
 printf 404 >"$fixture/status.code"
 install_case "a version with no release installs nothing" fail \
     "CYFR_VERSION=9.9.9

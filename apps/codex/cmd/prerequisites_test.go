@@ -48,21 +48,26 @@ func prepare(t *testing.T) (bool, string, error) {
 	return continued, out.String(), err
 }
 
-// No terminal, another system, and a Docker this account reaches ask
-// nothing and change nothing.
+// No terminal and another system ask nothing and change nothing: with a
+// Docker this account reaches the first run goes on, and with one it does
+// not it ends saying CYFR needs Docker (dockerNeeded).
 func TestInitLeavesAMachineAlone(t *testing.T) {
 	for name, set := range map[string]func(s *standIn){
 		"no terminal":    func(*standIn) { askTerminal = func() bool { return false } },
 		"another system": func(s *standIn) { s.supported = false },
 	} {
-		t.Run(name, func(t *testing.T) {
-			s := standInMachine(t)
-			set(s)
-			continued, out, err := prepare(t)
-			if continued || err != nil || out != "" || s.applied != nil {
-				t.Fatalf("continued %t, err %v, applied %v, out %q", continued, err, s.applied, out)
-			}
-		})
+		for _, reachable := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, Docker answering %t", name, reachable), func(t *testing.T) {
+				s := standInMachine(t)
+				s.reachable = reachable
+				set(s)
+				continued, out, err := prepare(t)
+				refused := err != nil && strings.HasPrefix(err.Error(), "CYFR needs Docker on this machine: ")
+				if continued || refused == reachable || err != nil && !refused || out != "" || s.applied != nil || s.authenticated != 0 {
+					t.Fatalf("continued %t, err %v, applied %v, out %q", continued, err, s.applied, out)
+				}
+			})
+		}
 	}
 }
 
@@ -226,8 +231,8 @@ func TestInitRunsTheRealSudo(t *testing.T) {
 		verdict, err string
 		ran          bool
 	}{
-		"accepted, the install failing": {"0", "Installing the requirements failed. Fix what is shown above, then run `cyfr up` again", true},
-		"refused":                       {"1", "The password was not accepted, so nothing was changed. Run `cyfr up` again to try again", false},
+		"accepted, the install failing": {"0", "Installing the requirements failed. Fix what is shown above, then run `cyfr up --no-pull` again", true},
+		"refused":                       {"1", "The password was not accepted, so nothing was changed. Run `cyfr up --no-pull` again to try again", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			standInMachine(t)
@@ -492,8 +497,8 @@ func TestInitInterruptedAtSudoChangesNothing(t *testing.T) {
 	askInput = noInput{t}
 	ctx := interruptAtSudo(t, &machine.authenticate)
 	var out bytes.Buffer
-	_, err := prepareMachine(ctx, continuation{run: []string{"up"}, said: []string{"up"}}, &out, &out)
-	wantInterrupted(t, err, dockerStoppedAtSudo)
+	_, err := prepareMachine(ctx, continuation{run: []string{"up", "--enterprise"}, said: []string{"up", "--enterprise"}}, &out, &out)
+	wantInterrupted(t, err, goOn(dockerStoppedAtSudo, "cyfr up --enterprise"))
 	if s.applied != nil || s.forgotten != 1 {
 		t.Errorf("applied %v, forgotten %d:\n%s", s.applied, s.forgotten, out.String())
 	}
@@ -505,7 +510,7 @@ func TestInitInstallFails(t *testing.T) {
 	s := standInMachine(t)
 	s.applyErr = errors.New("exit status 100")
 	continued, _, err := prepare(t)
-	if continued || err == nil || err.Error() != "Installing the requirements failed. Fix what is shown above, then run `cyfr up` again" {
+	if continued || err == nil || err.Error() != "Installing the requirements failed. Fix what is shown above, then run `cyfr up --no-pull` again" {
 		t.Fatalf("continued %t, err %v", continued, err)
 	}
 	if s.forgotten != 1 {

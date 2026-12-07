@@ -65,8 +65,9 @@ var (
 var screenPath = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
 var accessScreenCmd = &cobra.Command{
-	Use:   "screen <on|off>",
-	Short: "Show CYFR on this machine's own screen, or give the screen back to its login prompt",
+	Use:         "screen <on|off>",
+	Annotations: map[string]string{hostingAnnotation: "yes"},
+	Short:       "Show CYFR on this machine's own screen, or give the screen back to its login prompt",
 	Long: `Show CYFR full-screen on this machine's own screen at power-on, alone on it with no login prompt, on Ubuntu 26.04 LTS on amd64 or arm64. The screen runs the CYFR app on this machine, self-contained: it sets CYFR up with your name and a PIN (a passphrase on a machine without a TPM chip), making your account with this box its first device and showing your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR.
 
   on   shows CYFR on the screen from the next power-on: it says what it does, shows the commands and runs them through one sudo, asking nothing; Ctrl-C at sudo's prompt stops with nothing changed. Where the machine lacks the CYFR app of this cyfr's release, it first downloads the app's package and installs it only as the release's signed checksums name it. Run it again to rewrite what shows CYFR.
@@ -227,7 +228,7 @@ func screenOn(ctx context.Context, out io.Writer) error {
 	}
 	sum, err := screenAppSum(ctx)
 	if ctx.Err() != nil {
-		return interruption{errScreenInterrupted}
+		return interruptedStep(screenInterrupted, "cyfr access screen on")
 	}
 	if err != nil {
 		return err
@@ -240,7 +241,7 @@ func screenOn(ctx context.Context, out io.Writer) error {
 		app, err := screenFetchApp(ctx, out, sum)
 		defer app.remove()
 		if ctx.Err() != nil {
-			return interruption{errScreenInterrupted}
+			return interruptedStep(screenInterrupted, "cyfr access screen on")
 		}
 		if err != nil {
 			return err
@@ -248,7 +249,7 @@ func screenOn(ctx context.Context, out io.Writer) error {
 	}
 	commands := screenCommands(dir, account, sum)
 	defer machine.forget()
-	if err := rootStep(ctx, out, "These commands show CYFR on this machine's own screen from its next power-on, as root:", commands, "cyfr access screen on", errScreenInterrupted.Error()); err != nil {
+	if err := rootStep(ctx, out, "These commands show CYFR on this machine's own screen from its next power-on, as root:", commands, "cyfr access screen on", screenInterrupted); err != nil {
 		return err
 	}
 	if _, err := writeScreenFiles(dir, account); err != nil {
@@ -260,9 +261,9 @@ func screenOn(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
-// errScreenInterrupted is `cyfr access screen on` interrupted before root
-// ran anything.
-var errScreenInterrupted = errors.New("Interrupted; CYFR was not put on this machine's screen, so nothing was changed.")
+// screenInterrupted is what `cyfr access screen on` interrupted before
+// root ran anything left (interruptedStep).
+const screenInterrupted = "Interrupted; CYFR was not put on this machine's screen, so nothing was changed."
 
 // screenAdministrator refuses an account outside the sudo and admin groups
 // before anything is said of the screen or written, in words alone:

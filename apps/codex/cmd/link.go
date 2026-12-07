@@ -25,7 +25,7 @@ import (
 
 var accessLinkCmd = &cobra.Command{
 	Use:         "link <on|off|show|rotate>",
-	Annotations: map[string]string{startsAnnotation: "yes"},
+	Annotations: map[string]string{startsAnnotation: "yes", hostingAnnotation: "yes"},
 	Short:       "Turn on or off the link the CYFR app reaches CYFR through, print it, or give it a new one",
 	Long: `The link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. Only the installations on its device list get through; while no one is set up on it, an installation reaches its setup page alone.
 

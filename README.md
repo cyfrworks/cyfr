@@ -77,7 +77,7 @@ Stand up the self-hosted stack on a server (see [Deploy to a Server](#deploy-to-
 
 Run CYFR locally and drive it with the `cyfr` CLI.
 
-On **Ubuntu 26.04 LTS**, at a terminal, nothing needs installing by hand. The install script offers to install cosign, which verifies the release, with `sudo apt-get install -y cosign`, and puts `cyfr` in `~/.local/bin`, or `/usr/local/bin` if you can write it; before each `sudo` that will ask for your password it says so, in the words `cyfr` uses below. From `~/.local/bin` it links `cyfr` into `/usr/local/bin` with `sudo ln -sf` when `~/.local/bin` is not on your `PATH`, so `cyfr` works in the same terminal, and at a terminal it then runs `cyfr up`, which sets CYFR up. When your account cannot reach Docker, `cyfr up` says `CYFR needs Docker on this machine.`, shows the commands that install what is missing (`docker.io`, `docker-compose-v2` and `apparmor`, the running service and your membership of the `docker` group) and runs them through one `sudo`, asking nothing, since CYFR does not run without Docker. CYFR never asks for, reads or keeps a password: when `sudo` will ask, CYFR first says `Ubuntu will now ask for your password: the one you log in to this machine with.`, and `sudo` asks in its own prompt before any command runs, so a refused password changes nothing. An account outside the `sudo` and `admin` groups is told so before `sudo` is asked, with the commands as one `sudo` line for whoever administers the machine, and nothing is changed. Members of the `docker` group control Docker, which is root's power over the machine. Joining the group takes effect in a new login, so every command that reaches Docker (`cyfr up`, `down`, `backup`, `restore`, `update`, `uninstall` and `access`) runs itself through `sg docker` in a terminal older than it. Locus runs under the AppArmor profile `cyfr` carries, whose name carries its content: `cyfr-locus-` and the first 12 hex digits of its text's hash, which `.env`'s `CYFR_LOCUS_APPARMOR` names to the compose file. Where the kernel has not loaded that name, `cyfr up` setting CYFR up, before it writes anything, shows the two commands that install and load it and runs them through one `sudo`, as above, asking nothing, since CYFR does not start without it, root reading the profile from `cyfr` itself; `cyfr update` does the same before it stops anything, and takes the profile it replaced off the machine once the new release runs, and `cyfr up`, `cyfr restore` and `cyfr access` do the same before anything starts. Stopped at `sudo`'s password prompt (Ctrl-C), nothing is changed. Without a terminal they refuse, naming the one command, `cyfr apparmor-profile | sudo sh -c 'cat > /etc/apparmor.d/<name> && apparmor_parser -r -W /etc/apparmor.d/<name>'`, which is also what to run on another Linux. Docker starts the Locus container only under a loaded profile of that name, and its keeper proves at its own start that it runs under its release's, and otherwise refuses to start, naming that command. On a Linux host whose kernel enforces no AppArmor, as on Docker Desktop, the option is ignored and nothing stands in the place of Docker's masks: the keeper starts, says so once in its log, and alone, never a space, may write `/proc/sys`. `cyfr uninstall` leaves the profile, which every CYFR on the machine may share, and names the command that removes it. Ubuntu's universe archive must be enabled (`sudo add-apt-repository universe`).
+On **Ubuntu 26.04 LTS**, at a terminal, nothing needs installing by hand. The install script installs cosign, which verifies the release, from Ubuntu's archive, asking nothing: it says so and shows the commands (`sudo apt-get update` and `sudo apt-get install -y cosign`), says whose password `sudo` asks for and that Ctrl-C at its prompt stops with nothing installed, and runs them; without a terminal it refuses, showing those commands. It puts `cyfr` in `~/.local/bin`, or `/usr/local/bin` if you can write it; before each `sudo` that will ask for your password it says so, in the words `cyfr` uses below. From `~/.local/bin` it links `cyfr` into `/usr/local/bin` with `sudo ln -sf` when `~/.local/bin` is not on your `PATH`, so `cyfr` works in the same terminal, and at a terminal it then runs `cyfr up`, which sets CYFR up. When your account cannot reach Docker, `cyfr up` says `CYFR needs Docker on this machine.`, shows the commands that install what is missing (`docker.io`, `docker-compose-v2` and `apparmor`, the running service and your membership of the `docker` group) and runs them through one `sudo`, asking nothing, since CYFR does not run without Docker. Without a terminal, or on another Linux, a first run whose Docker does not answer ends before it writes anything, saying so (`CYFR needs Docker on this machine: Docker is not installed here, so nothing was written.`) and how to get it: on Ubuntu 26.04 the same command at a terminal, which installs it, or the commands as root; elsewhere Docker's install page. CYFR never asks for, reads or keeps a password: when `sudo` will ask, CYFR first says `Ubuntu will now ask for your password: the one you log in to this machine with.`, and `sudo` asks in its own prompt before any command runs, so a refused password changes nothing. An account outside the `sudo` and `admin` groups is told so before `sudo` is asked, with the commands as one `sudo` line for whoever administers the machine, and nothing is changed. Members of the `docker` group control Docker, which is root's power over the machine. Joining the group takes effect in a new login, so every command that reaches Docker (`cyfr up`, `down`, `backup`, `restore`, `update`, `uninstall` and `access`) runs itself through `sg docker` in a terminal older than it. Locus runs under the AppArmor profile `cyfr` carries, whose name carries its content: `cyfr-locus-` and the first 12 hex digits of its text's hash, which `.env`'s `CYFR_LOCUS_APPARMOR` names to the compose file. Where the kernel has not loaded that name, `cyfr up` setting CYFR up, before it writes anything, shows the two commands that install and load it and runs them through one `sudo`, as above, asking nothing, since CYFR does not start without it, root reading the profile from `cyfr` itself; `cyfr update` does the same before it stops anything, and takes the profile it replaced off the machine once the new release runs, and `cyfr up`, `cyfr restore` and `cyfr access` do the same before anything starts. Stopped at `sudo`'s password prompt (Ctrl-C), nothing is changed, and the sentence names the command to run again. Without a terminal they refuse, naming the one command, `cyfr apparmor-profile | sudo sh -c 'cat > /etc/apparmor.d/<name> && apparmor_parser -r -W /etc/apparmor.d/<name>'`, which is also what to run on another Linux. Docker starts the Locus container only under a loaded profile of that name, and its keeper proves at its own start that it runs under its release's, and otherwise refuses to start, naming that command. On a Linux host whose kernel enforces no AppArmor, as on Docker Desktop, the option is ignored and nothing stands in the place of Docker's masks: the keeper starts, says so once in its log, and alone, never a space, may write `/proc/sys`. `cyfr uninstall` leaves the profile, which every CYFR on the machine may share, and names the command that removes it. Ubuntu's universe archive must be enabled (`sudo add-apt-repository universe`).
 
 On other systems, install Docker first. The install script installs the `cyfr` CLI only, and the Homebrew cask the CYFR app with its `cyfr`; Docker must be running before `cyfr up`:
 
@@ -95,9 +95,9 @@ On other systems, install Docker first. The install script installs the `cyfr` C
 # newest release that is not a pre-release and, while none is published,
 # the newest pre-release, and says which it took; CYFR_VERSION=<version>
 # names an exact one instead. The installer needs cosign to verify the release's signature: on Ubuntu 26.04
-# LTS it offers to install it, elsewhere install it yourself
-# (`brew install cosign`); without it, CYFR_ALLOW_UNVERIFIED=1 verifies the
-# archive's checksum alone.
+# LTS at a terminal it installs it, saying so first; elsewhere it refuses,
+# showing the commands it knows (`brew install cosign` on macOS); without
+# it, CYFR_ALLOW_UNVERIFIED=1 verifies the archive's checksum alone.
 curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 
 # Or via Homebrew (macOS): the CYFR app with its cyfr, at the newest release
@@ -435,8 +435,8 @@ There is **no censorship-circumvention layer** here — Tailscale and Caddy give
 Use the `cyfr` CLI — `cyfr up` downloads `docker-compose.yml` + `Caddyfile`, writes `.env` with the stack's keys minted into it, and brings the stack up:
 
 ```bash
-# Install the CLI (on Ubuntu 26.04 LTS the installer offers to install
-# cosign to verify it; elsewhere it installs the CLI only):
+# Install the CLI (on Ubuntu 26.04 LTS the installer installs cosign to
+# verify it, saying so first; elsewhere it installs the CLI only):
 curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 #   …or, on a Mac, the CYFR app with its cyfr:  brew install --cask cyfrworks/cyfr/cyfr
 
@@ -1214,15 +1214,66 @@ token or tunnel key, which `create` makes for each CYFR. The machine has no
 browser address of its own and no link: `CYFR_BROWSER=proxy` with
 `CYFR_HOST=localhost` and no `CYFR_PUBLIC_URL` or `CYFR_LINK`, and the
 proxy listener published at `CYFR_PROXY_PUBLISH=127.0.0.1:4001`, trusting
-one proxy in front (`CYFR_TRUSTED_PROXY_HOPS=1`). Your own proxy stands in
-front of that listener, serves each CYFR's address with its certificate,
-and passes on, as under [your own proxy](#how-cyfr-is-reached), the
-client's `Host`, which chooses the CYFR, and `X-Forwarded-For` with the
-client's address as the one trusted hop. No operator command is reached
-through the proxy listener: the commands below run inside the `cyfr`
-container. `cyfr up --enterprise` ends with no setup link, naming the
-`create` command that makes the first CYFR, whose answer is that CYFR's
-setup link; a later `cyfr up` prints none.
+one proxy in front (`CYFR_TRUSTED_PROXY_HOPS=1`). So `cyfr access browser`,
+`cyfr access link` and `cyfr access screen` are refused there, before they
+ask or change anything: each CYFR is reached at the address your proxy
+serves; `cyfr access status` shows how the machine is reached. `cyfr up
+--enterprise` says `Starting the hosting machine...` as its start begins,
+and ends with no setup link, naming the `create` command that makes the
+first CYFR, whose answer is that CYFR's setup link; a later `cyfr up`
+prints none.
+
+A CYFR is made in three steps:
+
+1. **A name and your proxy.** Each CYFR has an address of its own,
+   `https://<its name>`. Point each name's DNS at this machine, and have
+   your own proxy serve each name with a certificate for it (one wildcard
+   certificate serves every name under a domain) and forward it to the
+   proxy listener, passing on the client's `Host`, which chooses the CYFR,
+   and `X-Forwarded-For` with the client's address as the one trusted hop.
+   One nginx site serves every name under `example.com`:
+
+   ```nginx
+   map $http_upgrade $connection_upgrade {
+       default upgrade;
+       ''      close;
+   }
+
+   server {
+       listen 443 ssl;
+       server_name *.example.com;
+       ssl_certificate     /etc/ssl/certs/example.com.pem;
+       ssl_certificate_key /etc/ssl/private/example.com.key;
+
+       location / {
+           proxy_pass http://127.0.0.1:4001;
+           proxy_http_version 1.1;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection $connection_upgrade;
+           proxy_buffer_size 32k;
+           proxy_buffers 8 32k;
+           proxy_busy_buffers_size 64k;
+       }
+   }
+   ```
+
+   A name the index holds no CYFR for is answered 404.
+2. **Create.** The operator's commands run inside the running `cyfr`
+   container, from CYFR's folder (`~/cyfr`, or the absolute folder
+   `CYFR_FOLDER` names), where Docker Compose finds the stack; no
+   operator command is reached through the proxy listener. The line
+   `cyfr up --enterprise` ends on enters the folder itself, so it runs
+   from anywhere:
+
+   ```bash
+   cd ~/cyfr && docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}))'
+   ```
+3. **The setup link.** `create` answers the new CYFR's id and its setup
+   link, `https://acme.example.com/setup#<token>`; opened in a browser,
+   it sets up that CYFR's first person.
 
 Under the release's `CYFR_DATA_PATH`, each CYFR lies in `cyfrs/<id>/`:
 `cyfr.db`, `storage/` (or, with `CYFR_STORAGE=s3`, the bucket's prefix
@@ -1233,10 +1284,11 @@ its first request or its next due time and is closed once nobody has used
 it for 15 minutes; an opening that fails is asked again 5 seconds later,
 the wait doubling up to 5 minutes.
 
-The operator's commands run in the running release, each acting on one
-CYFR and leaving the others serving:
+The operator's commands run in the running release, from CYFR's folder,
+each acting on one CYFR and leaving the others serving:
 
 ```bash
+cd ~/cyfr   # or the folder CYFR_FOLDER names
 docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}))'
 # or, in place of the line above, to make it without opening it:
 docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}, open: false))'
@@ -1273,8 +1325,8 @@ docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.re
   operator asks again.
 
 **Seeing and clearing a CYFR that failed.**
-`docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`
-lists every CYFR with its state and, while one is being made or removed,
+`docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`,
+from CYFR's folder, lists every CYFR with its state and, while one is being made or removed,
 its `operation`. A CYFR whose database or description a start's
 recovery found broken is `failed` and answers no request; the log line
 `[Enterprise.Hosting.Recovery] CYFR <id> failed its recovery` names its
@@ -1460,7 +1512,8 @@ The install script verifies the cosign signature over the release's
 (identity exactly `release.yml@refs/tags/<version>`, as `cyfr update` checks
 it in process), then the SHA-256 checksum of the download against it, and
 **fails closed** on any mismatch or missing tooling: without `cosign` on your
-PATH it refuses. Two knobs adjust the policy:
+PATH it refuses, showing the commands that install it on Ubuntu 26.04 and
+macOS (at a terminal on Ubuntu 26.04 it installs it first). Two knobs adjust the policy:
 
 - `CYFR_ALLOW_UNVERIFIED=1` — install without cosign or without the
   signature bundle: the checksum is still verified, the signature is not.

@@ -638,21 +638,34 @@ func recordLocal() error {
 }
 
 // hostingCreate is the operator's command that makes a CYFR on a hosting
-// machine, in the running cyfr container; its answer holds the CYFR's
-// setup link.
-const hostingCreate = `docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://<its address>"}))'`
+// machine whose folder is dir, in the running cyfr container; its answer
+// holds the CYFR's setup link. Docker Compose finds the stack from the
+// folder it runs in, so the command enters dir first and runs as printed
+// from wherever the person stands, a new login's home included.
+func hostingCreate(dir string) string {
+	if !plainWord.MatchString(dir) {
+		dir = shellQuote([]string{dir})
+	}
+	return "cd " + dir + ` && docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://<its address>"}))'`
+}
 
-// hostingEnding is a hosting machine's last word after each start: the
-// next step, which gives no setup link: the machine has none, and each
-// CYFR's is its create's answer. The create command is bare docker, which
-// cyfr does not carry through the docker group: where the run went
-// through it (groupRunning), the terminal is told to log in again first.
-func hostingEnding(out io.Writer) {
+// hostingEnding is a hosting machine's last word after each start, in its
+// folder: the next step, which gives no setup link: the machine has none,
+// and each CYFR's is its create's answer. The create command is bare
+// docker, which cyfr does not carry through the docker group: where the
+// run went through it (groupRunning), the terminal is told to log in again
+// first.
+func hostingEnding(out io.Writer) error {
+	dir, err := cyfrFolder()
+	if err != nil {
+		return err
+	}
 	if groupRunning {
 		fmt.Fprintln(out, "Log in again first: the docker group applies from your next login.")
 	}
 	fmt.Fprintln(out, "Next: make each CYFR at the address your proxy serves it; the answer is its setup link:")
-	fmt.Fprintln(out, "  "+hostingCreate)
+	fmt.Fprintln(out, "  "+hostingCreate(dir))
+	return nil
 }
 
 // initProject is a first run's files, keys and images in the working
@@ -712,7 +725,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 
 	// The profile the Locus services run under is offered before anything
 	// is written, so a person who declines it keeps the folder as it was.
-	if err := ensureAppArmor(ctx, out, "cyfr up"); err != nil {
+	if err := ensureAppArmor(ctx, out, o.continuation.typed()); err != nil {
 		return err
 	}
 
@@ -1281,7 +1294,7 @@ var upCmd = &cobra.Command{
 
 THE FIRST RUN. It makes CYFR's folder when it first writes to it, so a first run declined, refused or interrupted at a question leaves no folder behind. One computer holds one CYFR: where Docker holds another CYFR's stack, running or stopped, by the networks the release's docker-compose.yml fixes, the first run is refused before it writes anything or offers the AppArmor profile, naming that CYFR's folder, or where no container is left to name it the name Docker gives that stopped CYFR after its folder, and how a cyfr command acts on that CYFR (CYFR_FOLDER). It downloads docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json (the seccomp profiles Locus and every other service run under), .env.example, the services' own env examples and the bundled scaffold (` + strings.Join(scaffold.Guides, ", ") + `, wit/ definitions, the aqua/ soul, roles and scrolls) for this CLI's version; generates .gitignore and the data/aqua directories; writes .env from .env.example; and pulls the images the stack starts (--no-pull skips the pulls).
 
-On Ubuntu 26.04 LTS at a terminal, when this account cannot reach Docker, the first run first says CYFR needs Docker, shows the commands that install what is missing (docker.io, docker-compose-v2 and apparmor, the running service and this account's membership of the docker group) and runs them through one sudo, asking nothing: CYFR does not run without Docker, and an interrupt at sudo's password prompt (Ctrl-C) installs and writes nothing and exits 130. CYFR never asks for, reads or keeps a password: when sudo will ask, it first says it asks for the password you log in to this machine with, and sudo asks in its own prompt before any command runs, so a refused password changes nothing. An account outside the sudo and admin groups is told so before sudo is asked, with the commands as one sudo line for whoever administers the machine, and nothing is changed. The rest then runs in a process that has the group, and every later cyfr command gets the group the same way. On macOS and Windows at a terminal, while Docker does not answer, it offers to open Docker's installer page for Docker Desktop and says what the system's prompt will be (a Mac's login password or Touch ID; Windows asking to allow the app to make changes), or, with Docker Desktop installed, says to start it; then it waits, writing nothing, until Docker answers, and goes on. Answered no, it opens and writes nothing and exits 0.
+On Ubuntu 26.04 LTS at a terminal, when this account cannot reach Docker, the first run first says CYFR needs Docker, shows the commands that install what is missing (docker.io, docker-compose-v2 and apparmor, the running service and this account's membership of the docker group) and runs them through one sudo, asking nothing: CYFR does not run without Docker, and an interrupt at sudo's password prompt (Ctrl-C) installs and writes nothing, names the command to run again and exits 130. Without a terminal, or on a Linux other than Ubuntu 26.04, a first run whose Docker does not answer ends before it asks Docker anything more or writes anything, saying CYFR needs Docker and how to get it: on Ubuntu 26.04 the same command at a terminal, which installs it, or the commands as root; elsewhere Docker's install page. CYFR never asks for, reads or keeps a password: when sudo will ask, it first says it asks for the password you log in to this machine with, and sudo asks in its own prompt before any command runs, so a refused password changes nothing. An account outside the sudo and admin groups is told so before sudo is asked, with the commands as one sudo line for whoever administers the machine, and nothing is changed. The rest then runs in a process that has the group, and every later cyfr command gets the group the same way. On macOS and Windows at a terminal, while Docker does not answer, it offers to open Docker's installer page for Docker Desktop and says what the system's prompt will be (a Mac's login password or Touch ID; Windows asking to allow the app to make changes), or, with Docker Desktop installed, says to start it; then it waits, writing nothing, until Docker answers, and goes on. Answered no, it opens and writes nothing and exits 0.
 
 On Ubuntu 26.04 with AppArmor on, before it writes anything, it offers the AppArmor profile built into this cyfr where the kernel has not loaded it by its name, which carries its content (cyfr-locus- and 12 hex digits): at a terminal it shows the two commands that install and load it and runs them through one sudo, giving root the profile from cyfr itself, asking nothing: CYFR does not start without it, and an interrupt at sudo's password prompt writes nothing; without a terminal it refuses, naming the one command. .env's CYFR_LOCUS_APPARMOR, which docker-compose.yml's security_opt reads, names it; the keeper proves at its boot that it runs under it.
 
@@ -1381,8 +1394,7 @@ func startHosting(ctx context.Context, out io.Writer, pull bool) error {
 	if err := runUp(ctx, out, pull); err != nil {
 		return err
 	}
-	hostingEnding(out)
-	return nil
+	return hostingEnding(out)
 }
 
 // runUp is cyfr up's start of the CYFR in the working directory, with
@@ -1474,7 +1486,12 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		}
 	}
 	// A home started on this machine alone runs, and its sentence is the
-	// whole answer; any other failed start may be the boot's refusal.
+	// whole answer; any other failed start may be the boot's refusal. A
+	// hosting machine's start, which waits for cyfr's health, is said as
+	// it begins.
+	if hosting {
+		fmt.Fprintln(out, "Starting the hosting machine...")
+	}
 	startErr := answerFailure(e.Start(context.WithoutCancel(ctx), "up"))
 	if local := (startedLocally{}); startErr != nil && !errors.As(startErr, &local) {
 		startErr = withBootFatal(ctx, e, head, startErr)
