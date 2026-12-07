@@ -78,16 +78,13 @@ var accessScreenCmd = &cobra.Command{
 	// before CYFR's folder is looked for (enterFolder): cobra checks Args
 	// first.
 	Args: func(cmd *cobra.Command, args []string) error {
-		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+		if err := oneWord("cyfr access screen", []string{"on", "off"}, args); err != nil {
 			return err
 		}
-		switch args[0] {
-		case "on":
+		if args[0] == "on" {
 			return screenMachine()
-		case "off":
-			return nil
 		}
-		return fmt.Errorf("cyfr access screen takes on or off; %q is neither", args[0])
+		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()

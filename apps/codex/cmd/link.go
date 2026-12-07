@@ -41,13 +41,7 @@ on, off and rotate show the change first and make it once confirmed, or with --y
 	// The word is refused before CYFR's folder is looked for (enterFolder):
 	// cobra checks Args first.
 	Args: func(cmd *cobra.Command, args []string) error {
-		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
-			return err
-		}
-		if !slices.Contains([]string{access.LinkOn, access.LinkOff, "show", "rotate"}, args[0]) {
-			return fmt.Errorf("cyfr access link takes on, off, show or rotate; %q is none of them", args[0])
-		}
-		return nil
+		return oneWord("cyfr access link", []string{access.LinkOn, access.LinkOff, "show", "rotate"}, args)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
