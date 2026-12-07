@@ -356,13 +356,19 @@ defmodule PrismWeb.SharedThreadLive do
     |> start_async(
       :add,
       fn ->
-        {tag, run_to_end(ctx.instance, fn -> call_tool(ctx, "shared_thread/add", args) end)}
+        {tag,
+         {name, run_to_end(ctx.instance, fn -> call_tool(ctx, "shared_thread/add", args) end)}}
       end,
       supervisor: Prism.TaskSupervisor
     )
   end
 
-  defp added(socket, {:ok, _added}) do
+  # The chat that holds the pane hears who was added (`{:person_added,
+  # thread, name}`), and drops its refusal of them.
+  defp added(socket, {name, {:ok, _added}}) do
+    if pid = socket.parent_pid,
+      do: send(pid, {:person_added, socket.assigns.thread_id, name})
+
     socket
     |> load_people()
     |> put_flash(
@@ -371,7 +377,8 @@ defmodule PrismWeb.SharedThreadLive do
     )
   end
 
-  defp added(socket, {:error, reason}), do: put_flash(socket, :error, error_message(reason))
+  defp added(socket, {_name, {:error, reason}}),
+    do: put_flash(socket, :error, error_message(reason))
 
   # A control's call, and what the pane does when it answers.
   defp tool(socket, tool, args, done) do

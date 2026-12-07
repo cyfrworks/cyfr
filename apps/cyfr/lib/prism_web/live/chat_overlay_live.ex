@@ -63,6 +63,9 @@ defmodule PrismWeb.ChatOverlayLive do
       # A thread with people being made, until its answer comes.
       |> assign(:creating?, false)
       |> assign(:error, nil)
+      # The names a new thread could not add, each with why, until each is
+      # added there or another thread opens.
+      |> assign(:unadded, [])
 
     if connected?(socket) do
       ctx = socket.assigns.context
@@ -146,6 +149,7 @@ defmodule PrismWeb.ChatOverlayLive do
         socket
         |> assign(:shared, %{id: thread.id, kind: thread.kind, label: shared_label(thread)})
         |> assign(:error, nil)
+        |> assign(:unadded, [])
         |> mark_read()
         |> announce()
 
@@ -245,7 +249,8 @@ defmodule PrismWeb.ChatOverlayLive do
     end
   end
 
-  def handle_event("dismiss_error", _params, socket), do: {:noreply, assign(socket, :error, nil)}
+  def handle_event("dismiss_error", _params, socket),
+    do: {:noreply, socket |> assign(:error, nil) |> assign(:unadded, [])}
 
   @impl true
   def handle_async(:create, {:ok, {tag, made}}, socket),
@@ -281,7 +286,7 @@ defmodule PrismWeb.ChatOverlayLive do
         for name <- names,
             {:error, reason} <-
               [call_tool(ctx, "shared_thread/add", %{"thread" => id, "handle" => name})],
-            do: "#{name} (#{error_message(reason)})"
+            do: {name, error_message(reason)}
 
       {:ok, id, unadded}
     end
@@ -294,13 +299,19 @@ defmodule PrismWeb.ChatOverlayLive do
       |> load()
       |> open_shared(id)
 
-    if unadded == [],
-      do: socket,
-      else: assign(socket, :error, "Not added: " <> Enum.join(unadded, "; "))
+    assign(socket, :unadded, unadded)
   end
 
   defp created(socket, {:error, reason}),
     do: assign(socket, :error, "Could not make the thread: #{error_message(reason)}")
+
+  # The names a new thread could not add, each with why.
+  defp not_added([]), do: nil
+
+  defp not_added(unadded),
+    do:
+      "Not added: " <>
+        Enum.map_join(unadded, "; ", fn {name, reason} -> "#{name} (#{reason})" end)
 
   # The names a person typed, by handle, split on commas and spaces. A name
   # is lowercase letters and digits joined by single hyphens.
@@ -353,6 +364,11 @@ defmodule PrismWeb.ChatOverlayLive do
 
     {:noreply, socket}
   end
+
+  # The thread's pane added someone: a refusal of that name there is
+  # answered.
+  def handle_info({:person_added, id, name}, %{assigns: %{shared: %{id: id}}} = socket),
+    do: {:noreply, update(socket, :unadded, &List.keydelete(&1, name, 0))}
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -458,13 +474,13 @@ defmodule PrismWeb.ChatOverlayLive do
         </header>
 
         <p
-          :if={@error}
+          :if={@error || @unadded != []}
           id="chat-error"
           role="alert"
           phx-click="dismiss_error"
           class="shrink-0 cursor-pointer border-b border-border-default bg-red-950/40 px-3 py-1.5 text-xs text-red-200"
         >
-          {@error}
+          {[@error, not_added(@unadded)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
         </p>
 
         <div class="flex min-h-0 flex-1">

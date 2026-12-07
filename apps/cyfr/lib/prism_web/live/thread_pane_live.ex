@@ -338,11 +338,12 @@ defmodule PrismWeb.ThreadPaneLive do
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
   # knew of the last: the tape, the cards, the draft and the turn's state
-  # are the thread's, never carried over.
+  # are the thread's, never carried over, and so is a notice.
   defp open_thread(socket, thread) do
     socket =
       socket
       |> unsubscribe_thread()
+      |> clear_flash()
       |> assign(:thread, thread)
       |> assign(:assistant, nil)
       |> assign(:input, "")
@@ -1031,9 +1032,15 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # The chat overlay opened another shared thread, or none: the thread this
-  # pane reads changed.
-  def handle_info(%Cyfr.Bus.RoomInView{room: room}, socket),
-    do: {:noreply, assign(socket, :room, room)}
+  # pane reads changed. The tick to read it is given for one shared thread,
+  # since other people's words go to the model provider with it: another
+  # one starts unticked, and a notice about the last goes with it.
+  def handle_info(%Cyfr.Bus.RoomInView{room: room}, socket) do
+    if shared_id(room) == shared_id(socket.assigns.room),
+      do: {:noreply, assign(socket, :room, room)},
+      else:
+        {:noreply, socket |> assign(:room, room) |> assign(:read_room?, false) |> clear_flash()}
+  end
 
   # The athanor's row changed. When it was the fill completing, the reads
   # skipped at mount are made now and the pane stops saying "preparing".
@@ -1550,6 +1557,10 @@ defmodule PrismWeb.ThreadPaneLive do
   defp reads_room?(%{"shared_thread_id" => id}) when is_binary(id), do: true
   defp reads_room?(_room), do: false
 
+  # The shared thread a room names, or none.
+  defp shared_id(%{"shared_thread_id" => id}), do: id
+  defp shared_id(_none), do: nil
+
   # A thread verb for the current member, through the tool surface;
   # `assigns` are applied when it answers.
   defp run(socket, fun, assigns \\ []) do
@@ -2022,22 +2033,13 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
 
       <%!-- The pane's own flash: a nested view's shows nowhere else. --%>
-      <div
-        :for={
-          {kind, style} <- [
-            {:error, "border-red-900/60 bg-red-950/40 text-red-200"},
-            {:info, "border-emerald-900/60 bg-emerald-950/40 text-emerald-200"}
-          ]
-        }
+      <.flash
+        :for={kind <- [:info, :error]}
         :if={Phoenix.Flash.get(@flash, kind)}
         id={"#{@dom}-flash-#{kind}"}
-        role="alert"
-        phx-click={JS.push("lv:clear-flash", value: %{key: kind})}
-        title="Dismiss"
-        class={["cursor-pointer border-b px-4 py-1.5 text-xs", style]}
-      >
-        {Phoenix.Flash.get(@flash, kind)}
-      </div>
+        kind={kind}
+        message={Phoenix.Flash.get(@flash, kind)}
+      />
 
       <%!-- What a screen reader hears: a coherent update — Aqua started, Aqua
             replied — never the stream, which would announce every word. --%>
