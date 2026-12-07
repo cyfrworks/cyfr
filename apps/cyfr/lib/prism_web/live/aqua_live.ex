@@ -1480,8 +1480,9 @@ defmodule PrismWeb.AquaLive do
         >
           <h4 class="text-[11px] uppercase tracking-wider text-gray-400">2. Crew</h4>
 
-          <%!-- A member is made only when the person presses Make, under
-                the name they give it; connecting a brain makes none. --%>
+          <%!-- A member is made only when the person presses Make crew
+                member, under the name they give it; connecting a brain
+                makes none. --%>
           <AgentsComponent.member_form
             id="aqua-setup-new-member"
             brains={@crew_brains}

@@ -23,10 +23,10 @@ defmodule PrismWeb.SharedThreadLive do
   pane shows as it is typed (`PrismWeb.CoreComponents.request_check/1`)
   for the person inviting to compare with the app's screen, and the
   invitation link admits that app alone; a request refused stays in its
-  field beside the refusal. On a CYFR with no private address, which can
-  have no link, the form says it has none and offers no app's request. It archives it or leaves it. A pair is a
-  thread of two that gains and loses no one, so its only control is
-  leave.
+  field beside the refusal; on a CYFR with no private address, which can
+  have no link, the form says it has none and offers no app's request.
+  It archives it or leaves it. A pair is a thread of two that gains and
+  loses no one, so its only control is leave.
 
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
   message posted reads the messages after the last one shown; any other

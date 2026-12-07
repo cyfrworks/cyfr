@@ -19,7 +19,7 @@ defmodule Cyfr.DocsDriftTest do
   @readme Path.join(@repo_root, "README.md")
   @configuration_guide Path.join(@repo_root, "configuration-guide.md")
 
-  test "README's crew sentence says a member is made from Set up Aqua's New crew member, the form's own button, and offers none by itself" do
+  test "README's crew sentence says a member is made from Set up Aqua's New crew member and Make crew member, the form's own buttons, and offers none by itself" do
     doc = SourceTree.read(@readme)
 
     form =
@@ -30,6 +30,8 @@ defmodule Cyfr.DocsDriftTest do
     [sentence] = Regex.run(~r/No crew member ships[^\n]*/, doc)
     assert sentence =~ "**New crew member** opens the form that makes one"
     assert form =~ ~r/phx-click="new_member"[^>]*>\s*New crew member\s*</
+    assert sentence =~ "press **Make crew member**"
+    assert form =~ ~r/type="submit"[^>]*>\s*Make crew member\s*</
     refute sentence =~ "offers one for each brain"
     refute sentence =~ "+ New crew member"
   end
