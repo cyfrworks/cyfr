@@ -38,7 +38,9 @@ defmodule PrismWeb.SettingsLive do
       naming no thread (`invitation.create` with no `thread_id`),
       offering an optional name and, for someone who uses the CYFR app,
       this CYFR's link to send them first, with a copy control
-      (`Sanctum.Link.link/1`), and the request their app shows, whose
+      (`Sanctum.Link.link/1`), or on a CYFR with no private address, a
+      hosting machine's, which can have no link, that it has none, and
+      the request their app shows, whose
       code and check the form shows as it is typed
       (`PrismWeb.CoreComponents.request_check/1`, as a shared thread's
       invite form does) for the administrator to compare with the app's
@@ -190,6 +192,9 @@ defmodule PrismWeb.SettingsLive do
       # request's code and check show beside it (`request_check/1`).
       |> assign(:invitation_typed, %{"name" => "", "request" => ""})
       |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
+      # The link reaches a CYFR at its private address, so one with none, a
+      # hosting machine's, has no link and never will.
+      |> assign(:linkable?, Sanctum.private_address(socket.assigns.context.instance) != nil)
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
       |> assign(:host_decision, nil)
@@ -1527,8 +1532,15 @@ defmodule PrismWeb.SettingsLive do
               request={@invitation_typed["request"]}
               class="mt-2 text-xs text-gray-300"
             />
+            <p
+              :if={@context.platform_admin and not @linkable?}
+              class="mt-2 text-xs text-gray-500"
+              data-test="invitation-no-link"
+            >
+              This CYFR has no link: people come in from a browser, at its address.
+            </p>
             <div
-              :if={@context.platform_admin}
+              :if={@context.platform_admin and @linkable?}
               class="mt-2 space-y-1 text-xs text-gray-500"
               data-test="invitation-private"
             >
@@ -1977,6 +1989,9 @@ defmodule PrismWeb.SettingsLive do
             <span class="font-medium">How this CYFR is reached.</span>
             <p class="text-xs text-gray-400 mt-1" data-test="setup-reach-how">
               <%= cond do %>
+                <% is_nil(@private_address) -> %>
+                  People come in from a browser at its browser address, where an invitation
+                  link opens. This CYFR has no link.
                 <% @browser_address && @server_link -> %>
                   People come in from a browser at its browser address, where an invitation
                   link opens, and with the CYFR app by this CYFR's link.

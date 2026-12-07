@@ -81,6 +81,35 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   defp identifier, do: "per_" <> Prima.Digest.sha256_hex("stl-#{System.unique_integer()}")
 
+  test "a copy of Aqua's line pasted into the thread is drawn as shared from Aqua by its poster, as Aqua's pane draws it; a post of their own is theirs alone",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+
+    # As `Aqua.Aloud` posts a copy of the assistant's line.
+    {:ok, copy} =
+      SharedThreads.post(instance, alice.user_id, thread.id, "Ship on Friday.", [], %{
+        "aloud_from" => %{"thread_id" => "thr_source", "message_id" => "msg_source"},
+        "shared_agent" => true
+      })
+
+    {:ok, own} = SharedThreads.post(instance, alice.user_id, thread.id, "And bring the deck.")
+
+    alice_name = Sanctum.Tenancy.Users.display_name(instance, alice.user_id)
+    bob_pane = open!(build_conn(), bob, thread.id)
+    alice_pane = open!(conn, alice, thread.id)
+
+    writer = fn pane, msg ->
+      pane |> element("#shared-m-#{msg.id} span.font-medium") |> render()
+    end
+
+    assert writer.(bob_pane, copy) =~ "shared from Aqua by #{alice_name}"
+    assert writer.(alice_pane, copy) =~ "shared from Aqua by You"
+    refute writer.(bob_pane, own) =~ "shared from Aqua"
+    assert writer.(bob_pane, own) =~ alice_name
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the pane shows what was said, by whom, with its files, and a post reaches another person's open pane",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     {:ok, said} =

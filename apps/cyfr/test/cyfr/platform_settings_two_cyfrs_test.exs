@@ -9,7 +9,9 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
   A's that reached B would read as a change of B's own. An administrator's
   change at A is written, listed and announced at A alone; B's store, its
   listing and its Settings page do not move with it, and each CYFR's own
-  change still reaches its own page.
+  change still reaches its own page. B, whose description names no
+  private address, as a hosting machine's CYFRs, can have no link, and its
+  invitation forms say so where A's tell how to send its link.
   """
 
   use ExUnit.Case, async: false
@@ -102,6 +104,40 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     assert revision!(view_a) == revision + 1
   end
 
+  test "B, which can have no link, says so in its invitation forms and promises none; A's read as today",
+       %{a: a, b: b} do
+    no_link = "This CYFR has no link: people come in from a browser, at its address."
+
+    view_b = settings_page!(:b, b, "?setup=1")
+    assert has_element?(view_b, ~s([data-test="invitation-no-link"]), no_link)
+    refute has_element?(view_b, ~s([data-test="invitation-private"]))
+    refute has_element?(view_b, ~s([data-test="invitation-server-link-none"]))
+    assert has_element?(view_b, ~s([data-test="setup-reach-how"]), "This CYFR has no link.")
+    refute has_element?(view_b, ~s([data-test="setup-reach-how"]), "not connected")
+
+    # A thread's invitation form at B says the same.
+    {:ok, thread} = Sanctum.SharedThreads.create(b, Arca.Test.Actor.owner_id(), "Plans")
+    pane = thread_pane!(:b, b, thread.id)
+    render_click(pane, "toggle_invite", %{})
+    assert has_element?(pane, "#shared-invite-no-link", no_link)
+    refute has_element?(pane, "#shared-invite-private")
+
+    # The control: A, which has a private address, tells how to send its
+    # link, not yet connected here.
+    view_a = settings_page!(:a, a, "?setup=1")
+    assert has_element?(view_a, ~s([data-test="invitation-private"]), "send them this")
+
+    assert has_element?(
+             view_a,
+             ~s([data-test="invitation-server-link-none"]),
+             "This CYFR's link is not connected yet."
+           )
+
+    refute has_element?(view_a, ~s([data-test="invitation-no-link"]))
+    assert has_element?(view_a, ~s([data-test="setup-reach-how"]))
+    refute has_element?(view_a, ~s([data-test="setup-reach-how"]), "This CYFR has no link.")
+  end
+
   # Both stores at one revision, the higher, by writes to the lower that
   # change no setting: B is seeded beside a suite's file that has
   # already been written.
@@ -138,8 +174,35 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
   end
 
   # The seeded athanor's owner, an administrator of `instance` signed in
-  # at its host, on that athanor's Settings page.
-  defp settings_page!(side, instance) do
+  # at its host, on that athanor's Settings page (`query`, its setup open
+  # by "?setup=1").
+  defp settings_page!(side, instance, query \\ "") do
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance, Sanctum.TestContext.athanor_id())
+    path = PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "/settings") <> query
+    {:ok, view, _html} = side |> signed_in!(instance) |> live(path)
+
+    # The page paints, then loads: the listing is read once `:load` is served.
+    PrismWeb.ConnCase.settled_render(view)
+    view
+  end
+
+  # The owner's pane of the shared thread `id` at `instance`, as Chat
+  # holds it: mounted on its own, past the ingress that admits the CYFR.
+  defp thread_pane!(side, instance, id) do
+    {:ok, pane, _html} =
+      side
+      |> signed_in!(instance)
+      |> CyfrWeb.Ingress.put_instance(instance)
+      |> live_isolated(PrismWeb.SharedThreadLive,
+        session: Map.put(CyfrWeb.ContextGuard.view_session(instance), "thread_id", id)
+      )
+
+    pane
+  end
+
+  # A conn at `side`'s host holding the seeded athanor's owner's session,
+  # an administrator of `instance`.
+  defp signed_in!(side, instance) do
     id = Arca.Test.Actor.owner_id()
     person!(instance, id)
 
@@ -154,18 +217,10 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
       )
 
     {:ok, %{token: token}} = Sanctum.TestContext.create_session(ctx, address(side, instance))
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance, Sanctum.TestContext.athanor_id())
-    path = PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "/settings")
 
-    {:ok, view, _html} =
-      side
-      |> conn()
-      |> Plug.Test.init_test_session(%{@session_key => token, instance: instance.id})
-      |> live(path)
-
-    # The page paints, then loads: the listing is read once `:load` is served.
-    PrismWeb.ConnCase.settled_render(view)
-    view
+    side
+    |> conn()
+    |> Plug.Test.init_test_session(%{@session_key => token, instance: instance.id})
   end
 
   # A is the suite's CYFR, which answers on the loopback listener at its

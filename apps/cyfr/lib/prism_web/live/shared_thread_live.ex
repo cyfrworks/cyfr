@@ -18,10 +18,11 @@ defmodule PrismWeb.SharedThreadLive do
   this CYFR naming the thread (`invitation.create`), offering an optional
   name and saying when the link opens only on this computer
   (`local_only`), or a private one for someone using the CYFR app: the
-  pane shows this CYFR's link to send them first (`Sanctum.Link.link/1`)
-  and takes back the request their app shows, whose code and check the
-  pane shows as it is typed (`PrismWeb.CoreComponents.request_check/1`)
-  for the person inviting to compare with the app's screen, and the
+  pane shows this CYFR's link to send them first (`Sanctum.Link.link/1`),
+  or on a CYFR with no private address, which can have no link, that it
+  has none, and takes back the request their app shows, whose code and
+  check the pane shows as it is typed
+  (`PrismWeb.CoreComponents.request_check/1`) for the person inviting to compare with the app's screen, and the
   invitation link admits that app alone; a request refused stays in its
   field beside the refusal. It archives it or leaves it. A pair is a
   thread of two that gains and loses no one, so its only control is
@@ -84,6 +85,7 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:invite_typed, %{"name" => "", "request" => ""})
       |> assign(:may_invite?, false)
       |> assign(:server_link, nil)
+      |> assign(:linkable?, true)
       |> stream_configure(:messages, dom_id: &("shared-m-" <> &1.id))
       |> stream(:messages, [])
       |> allow_upload(:files,
@@ -173,7 +175,10 @@ defmodule PrismWeb.SharedThreadLive do
      |> assign(
        :server_link,
        if(may_invite?, do: Sanctum.Link.link(socket.assigns.context.instance))
-     )}
+     )
+     # The link reaches a CYFR at its private address, so one with none, a
+     # hosting machine's, has no link and never will.
+     |> assign(:linkable?, Sanctum.private_address(socket.assigns.context.instance) != nil)}
   end
 
   # With the request the newcomer's CYFR app shows, the invitation is a
@@ -557,7 +562,14 @@ defmodule PrismWeb.SharedThreadLive do
           class="text-xs text-gray-300"
         />
         <p
-          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone)}
+          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and not @linkable?}
+          id="shared-invite-no-link"
+          class="text-xs text-gray-400"
+        >
+          This CYFR has no link: people come in from a browser, at its address.
+        </p>
+        <p
+          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and @linkable?}
           id="shared-invite-private"
           class="text-xs text-gray-400"
         >
@@ -665,9 +677,13 @@ defmodule PrismWeb.SharedThreadLive do
         <div :for={{dom_id, msg} <- @streams.messages} id={dom_id} class="text-sm">
           <p class="text-xs text-gray-500">
             <span class="font-medium text-gray-300">
-              {if msg.author == @context.user_id,
-                do: "You",
-                else: Map.get(@names, msg.author, "Someone")}
+              {People.credit(
+                if(msg.author == @context.user_id,
+                  do: "You",
+                  else: Map.get(@names, msg.author, "Someone")
+                ),
+                msg.shared_agent
+              )}
             </span>
             <.local_time at={DateTime.to_iso8601(msg.inserted_at)} />
           </p>

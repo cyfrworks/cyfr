@@ -3364,11 +3364,10 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # A copy of an assistant's line is the person's, and says so.
   defp author_label(msg, members, ctx) do
-    label = speaker(msg, members, ctx)
-
-    if Threads.payload(msg)["shared_agent"] == true,
-      do: "shared from Aqua by #{label}",
-      else: label
+    PrismWeb.People.credit(
+      speaker(msg, members, ctx),
+      Threads.payload(msg)["shared_agent"] == true
+    )
   end
 
   # A member from the labels read at mount; anyone since gone by the same
