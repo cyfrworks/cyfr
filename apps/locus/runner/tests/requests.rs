@@ -507,18 +507,10 @@ fn each_pin_cyfr_refuses_answers_the_guest_naming_the_host_and_is_recorded_by_cy
     // CYFR's refusals are its own and recorded already; a pin it could not
     // give (`unavailable`, or its answer lost) is the runner's own refusal,
     // of a type CYFR records none of.
-    const WHYS: [&str; 6] = [
-        "denied",
-        "metadata",
-        "resolution",
-        "malformed",
-        "unavailable",
-        "lost",
-    ];
+    const WHYS: [&str; 5] = ["denied", "metadata", "malformed", "unavailable", "lost"];
     let expected = [
         ("private_ip_blocked", words::pin_denied(HOST)),
         ("private_ip_blocked", words::pin_metadata(HOST)),
-        ("dns_error", words::pin_resolution(HOST)),
         ("invalid_request", words::BAD_URL.to_owned()),
         ("dns_error", words::pin_unavailable(HOST)),
         ("dns_error", words::PIN_NOT_CURRENT.to_owned()),
@@ -545,6 +537,56 @@ fn each_pin_cyfr_refuses_answers_the_guest_naming_the_host_and_is_recorded_by_cy
     }
     assert!(denials(&service).is_empty());
     assert!(service.frames_of("fetch").is_empty());
+}
+
+#[test]
+fn a_host_cyfr_finds_no_address_for_fails_as_the_network_and_is_never_refused() {
+    // The run's grant admitted the host; its name resolves nowhere. CYFR
+    // says so at the runner's ask for the pin, at the relay's own ask as
+    // the request leaves, and in its refusal of an attached request: each
+    // is the network's failure, not a refusal of the grant.
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        get(&at("/resolution")),
+        get(&at("/pin_resolution")),
+        attached(&at("/attached")),
+    ]);
+    let mut pins = pinning();
+    service.assign_fetching(
+        &job,
+        Box::new(move |call: &support::Call, job: &Job| {
+            let url = call.args["url"].as_str().unwrap_or_default();
+            if call.op == "egress_pin" && url.ends_with("/resolution") {
+                Reply::Error("resolution", json!({}))
+            } else {
+                pins(call, job)
+            }
+        }),
+        by_path(|path, fetch, job| {
+            if path == "/attached" {
+                vec![
+                    support::attached_refusal(
+                        job,
+                        call_id(fetch),
+                        "dns_error",
+                        &words::pin_resolution(HOST),
+                    ),
+                    Upstream::End(Some("refused")),
+                ]
+            } else {
+                vec![Upstream::End(Some("pin_resolution"))]
+            }
+        }),
+    );
+    let ran = completed(&service, &job);
+    for index in 0..3 {
+        assert_eq!(
+            *ran.result(index),
+            failed("dns_error", &words::pin_resolution(HOST)),
+            "{index}"
+        );
+    }
+    assert!(denials(&service).is_empty());
 }
 
 #[test]
@@ -919,11 +961,10 @@ fn each_pin_code_the_relay_ends_a_fetch_with_refuses_it_as_that_refused_pin_and_
     // reagent's and recorded by CYFR already; a pin the service could not
     // take (`unavailable`, `lost`, `elsewhere`, `expired`) is the runner's
     // own refusal, of a type CYFR records none of.
-    const CODES: [&str; 10] = [
+    const CODES: [&str; 9] = [
         "pin_domain",
         "pin_denied",
         "pin_metadata",
-        "pin_resolution",
         "pin_redirect_credentials",
         "pin_malformed",
         "pin_unavailable",
@@ -938,7 +979,6 @@ fn each_pin_code_the_relay_ends_a_fetch_with_refuses_it_as_that_refused_pin_and_
         ),
         ("private_ip_blocked", words::pin_denied(HOST)),
         ("private_ip_blocked", words::pin_metadata(HOST)),
-        ("dns_error", words::pin_resolution(HOST)),
         ("redirect_credentials", words::redirect_refused(HOST)),
         ("invalid_request", words::BAD_URL.to_owned()),
         ("dns_error", words::pin_unavailable(HOST)),

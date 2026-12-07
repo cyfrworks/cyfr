@@ -72,9 +72,10 @@ scrubbed, the container's CPU flat).
   host resolves nowhere, pinned to the host gateway, and reaches the
   harness's own listener, the only address there is, through the relay:
   the service took the rate for it (`take_rate`, which the runner never
-  calls itself) and opened the one connection; a pin refused as `denied`,
-  `metadata` or `resolution` reaches the reagent as the runner's refusal,
-  which it answers as its `refused` failure, and opens no connection. A
+  calls itself) and opened the one connection; a pin refused as `denied`
+  or `metadata` reaches the reagent as the runner's refusal, which it
+  answers as its `refused` failure, and one answered `resolution` as the
+  network's failure, its `failed`; none opens a connection. A
   stream and a redirect's next hop across origin are not driven here,
   since no shipped reagent makes either to a URL a test chooses: the runner's own tests cover them
   (`apps/locus/runner/tests/requests.rs`).
@@ -714,14 +715,15 @@ def test_pinned_egress(stack, plane):
     plane.egress(EGRESS_HOSTS["denied"], "denied")
     plane.egress(EGRESS_HOSTS["metadata"], "metadata")
     # The resolution case's host is in no row: the plane resolves it to nothing.
-    # Each refusal as the http reagent answers it: its `refused` failure, the
-    # runner's sentence and its kind (seed/entries/local/r/http/2.0.4/src/src/lib.rs's
+    # Each pin not given as the http reagent answers it: its `refused` failure,
+    # or for a host that resolves nowhere its `failed` one, the runner's
+    # sentence and its kind (seed/entries/local/r/http/2.0.4/src/src/lib.rs's
     # `sentence`; the runner's words.rs pin_denied, pin_metadata and
     # pin_resolution, of the URL's host).
     refusals = {
-        "denied": f"Address of {EGRESS_HOSTS['denied']} blocked: the egress policy refuses it (private_ip_blocked)",
-        "metadata": f"metadata IP blocked (resolved from {EGRESS_HOSTS['metadata']}) (private_ip_blocked)",
-        "resolution": f"DNS resolution failed for {EGRESS_HOSTS['resolution']} (dns_error)",
+        "denied": {"refused": f"Address of {EGRESS_HOSTS['denied']} blocked: the egress policy refuses it (private_ip_blocked)"},
+        "metadata": {"refused": f"metadata IP blocked (resolved from {EGRESS_HOSTS['metadata']}) (private_ip_blocked)"},
+        "resolution": {"failed": f"DNS resolution failed for {EGRESS_HOSTS['resolution']} (dns_error)"},
     }
     try:
         outputs = {}
@@ -759,8 +761,8 @@ def test_pinned_egress(stack, plane):
                "fetch: the service took the request from the attempt's rate before it connected, once", rates)
         expect(all(not plane.seen("take_rate", r["execution_id"]) for r in plane.seen("egress_pin") if r["answered"] != "ok"),
                "a refused pin was never charged: no rate was taken for it", plane.seen("take_rate"))
-        for case, sentence in refusals.items():
-            expect(outputs[case] == {"err": {"refused": sentence}}, f"{case}: the reagent was refused ({sentence})",
+        for case, failure in refusals.items():
+            expect(outputs[case] == {"err": failure}, f"{case}: the reagent's failure is {failure}",
                    outputs[case])
     finally:
         origin.stop()
