@@ -1522,11 +1522,11 @@ defmodule Cyfr.Boundaries do
     %{
       from: "PrismWeb.AquaPanelLive",
       into: "Arca.ThreadStorage",
-      functions: [:adjacent_day, :day, :get, :get_message, :unread],
+      functions: [:adjacent_day, :day, :get, :unread],
       reason:
         "the panel reads today's daily thread without making it, the day a step either " <>
-          "way, the thread or the card's first row a destination names and today's unread " <>
-          "count, all under the caller's actor; the assistant owns every thread write."
+          "way, the thread a destination names and today's unread count, all under the " <>
+          "caller's actor; the assistant owns every thread write."
     },
     %{
       from: "PrismWeb.AttachmentController",
@@ -1653,15 +1653,6 @@ defmodule Cyfr.Boundaries do
           "the pane's actor, and decodes a message's stored payload, and the kinds of row " <>
           "that are posts, with the store's own projections, which read no row; the " <>
           "assistant owns every thread write."
-    },
-    %{
-      from: "PrismWeb.ThreadPaneLive",
-      into: "Arca.Cards",
-      functions: [:read],
-      reason:
-        "the chat draws a thread's cards as they read now, every day's for a daily thread, " <>
-          "from the store's one read of them under the pane's actor, so it keeps no second " <>
-          "gathering or fold of a card's rows; the person's acts go through the gate."
     },
     # --- the MCP surface's web adapters ---
     %{

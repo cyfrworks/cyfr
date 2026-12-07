@@ -179,8 +179,9 @@ defmodule Arca.NudgeStorageTest do
       })
   end
 
-  # The person's dismissal of each card that waits on them in a workspace
-  # thread: their post there, new work, which ends the wait on them.
+  # The person's answer in a workspace thread: their canvas dismisses each
+  # card that waits on them, which ends the wait on them, and their post
+  # there is new work.
   defp answer!(actor, workspace) do
     waiting =
       from(m in Message,
@@ -192,16 +193,19 @@ defmodule Arca.NudgeStorageTest do
 
     for id <- waiting do
       {:ok, _} =
-        TurnStorage.accept_message(actor, workspace.id, %{
-          message: %{
-            author: actor.user_id,
-            sent_by: "person",
-            content: "The first.",
-            client_id: "dismiss-#{id}"
-          },
-          card: %{"card" => id, "act" => "dismiss"}
+        Arca.Cards.send(actor, workspace.id, %{
+          frame: workspace.id,
+          canvas: "t:alice.board:1.0.0",
+          acts: [%{"card" => id, "act" => "dismiss"}],
+          person_id: actor.user_id,
+          origin: :interactive
         })
     end
+
+    {:ok, _} =
+      TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "The first."}
+      })
   end
 
   defp stop!(actor, workspace),

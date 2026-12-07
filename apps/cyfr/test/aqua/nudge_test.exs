@@ -815,21 +815,25 @@ defmodule Aqua.NudgeTest do
     })
   end
 
-  # The person's dismissal of each card of `thread` that waits on them:
-  # their act there, new work, which ends its wait on them.
+  # The person's answer in `thread`: their canvas dismisses each card that
+  # waits on them, which ends its wait on them, and their post there is
+  # new work.
   defp dismissed!(ctx, thread) do
     for %{kind: "card", card_id: nil, status: "pending"} = card <- rows(ctx, thread.id) do
       {:ok, _} =
-        TurnStorage.accept_message(actor(ctx), thread.id, %{
-          message: %{
-            author: ctx.user_id,
-            sent_by: "person",
-            content: "Not now.",
-            client_id: "dismiss-#{card.id}"
-          },
-          card: %{"card" => card.id, "act" => "dismiss"}
+        Arca.Cards.send(actor(ctx), thread.id, %{
+          frame: thread.id,
+          canvas: "t:alice.board:1.0.0",
+          acts: [%{"card" => card.id, "act" => "dismiss"}],
+          person_id: ctx.user_id,
+          origin: :interactive
         })
     end
+
+    {:ok, _} =
+      TurnStorage.accept_message(actor(ctx), thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "Not now."}
+      })
 
     {:ok, %{workspace_state: "open"}} = Threads.get(actor(ctx), thread.id)
     :ok

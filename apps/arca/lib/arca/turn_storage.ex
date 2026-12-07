@@ -97,8 +97,8 @@ defmodule Arca.TurnStorage do
       them), reporting nothing;
     * a person's message there, or a further opening, which is new work:
       how its work ended no longer ends it;
-    * a write of a card's rows there, Aqua's put, the person's act or a
-      canvas's send (`Arca.Cards`), reporting nothing.
+    * a write of a card's rows there, Aqua's put or a canvas's send
+      (`Arca.Cards`), reporting nothing.
 
   A turn of a page's call (`page_call`) is never the thread's work and
   never speaks for it (`work_state!/2`). A crew member's answer to a
@@ -258,19 +258,6 @@ defmodule Arca.TurnStorage do
     server's slot, judged last in the transaction as a receipt's are, so
     a claim or slot lost lands nothing (`{:error, :taken}`, `{:error,
     :lapsed}` or `{:error, :not_owner}`).
-  - `:card` — the person's act on a card, the row being their post: a
-    string-keyed entry, `card` (the card's first row's id), `act`
-    (`answer`, `dismiss` or `change`) and that act's fields, judged
-    under the thread's lock (`Arca.Cards.act!/4`). The row names the
-    card with its next revision and holds the act in `payload["card"]`,
-    and the card and the thread's state are settled in the same
-    transaction. A retry, the row of the athanor that holds the
-    message's `client_id` in any thread, answers that first acceptance
-    with `replayed: true` and writes nothing when it is the same act on
-    the same card, and `{:error, :client_id_reused}` otherwise; a
-    refusal of the act is `{:error, {:card, reason}}`. Without
-    `:card` a message names a card (`:card_id`) only as a post or a
-    request on it, never with a revision.
   - `:batch` — `%{rows, quiet, person_id, origin}`: the row tells a
     canvas's acts, the ids `rows`, of the thread's batch
     (`Arca.Cards.batch/2`). It lands only with `:receipt`, the
@@ -308,8 +295,7 @@ defmodule Arca.TurnStorage do
           {:ok,
            %{
              required(:message) => map(),
-             required(:turn) => map() | nil,
-             optional(:replayed) => true
+             required(:turn) => map() | nil
            }}
           | {:error, term()}
   def accept_message(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs)
@@ -345,12 +331,6 @@ defmodule Arca.TurnStorage do
             batch = Map.get(attrs, :batch)
             if batch, do: Arca.Cards.due!(actor, thread, batch, Map.get(attrs, :receipt))
 
-            {message, card} =
-              case Map.get(attrs, :card) do
-                nil -> {message, nil}
-                act -> Arca.Cards.act!(actor, thread, message, act)
-              end
-
             # What a stopped answer would open or join the person stopped:
             # the steered turn's row, held above, keeps nothing of it.
             stopped = stopped_answer?(athanor_id, thread, attrs)
@@ -373,8 +353,7 @@ defmodule Arca.TurnStorage do
                     message
                     |> with_identity(Map.get(attrs, :request))
                     |> with_wait(Map.get(attrs, :wait))
-                    |> Map.put(:turn_id, steer_id),
-                    card && card.rev
+                    |> Map.put(:turn_id, steer_id)
                   )
 
                 opening_id ->
@@ -387,7 +366,6 @@ defmodule Arca.TurnStorage do
                 %{} = t -> open_turn!(actor, thread, row, t, Map.get(attrs, :reply_address))
               end
 
-            if card, do: Arca.Cards.settle!(actor, [card.id], card.deep)
             if batch, do: Arca.Cards.carried!(actor, thread, row, batch)
             answered!(athanor_id, thread, row, Map.get(attrs, :answers, []))
             requested!(actor, thread, row, Map.get(attrs, :request))
@@ -408,10 +386,6 @@ defmodule Arca.TurnStorage do
               unique?(errors, :thread_id, "message_id") -> {:error, :turn_exists}
               true -> {:error, changeset}
             end
-
-          {:error, {:card_replayed, {first_thread_id, client_id}}} ->
-            with {:ok, first} <- accepted(actor, first_thread_id, client_id),
-                 do: {:ok, Map.put(first, :replayed, true)}
 
           other ->
             other

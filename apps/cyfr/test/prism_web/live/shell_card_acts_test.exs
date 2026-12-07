@@ -644,9 +644,12 @@ defmodule PrismWeb.ShellCardActsTest do
         ])
 
       {:ok, _} =
-        Arca.TurnStorage.accept_message(actor, daily.id, %{
-          message: %{author: actor.user_id, sent_by: "person", content: "hide", client_id: "c-g"},
-          card: %{"card" => group.id, "act" => "dismiss"}
+        Arca.Cards.send(actor, daily.id, %{
+          frame: daily.id,
+          canvas: "t:alice.board:1.0.0",
+          acts: [%{"card" => group.id, "act" => "dismiss"}],
+          person_id: actor.user_id,
+          origin: :interactive
         })
 
       # A card the stream publishes for another thread alone.
@@ -957,15 +960,19 @@ defmodule PrismWeb.ShellCardActsTest do
     end
   end
 
-  describe "the person's own act" do
-    test "from the chat pane, from no frame, runs as before", %{user: user, athanor: athanor} do
+  describe "an act from no frame" do
+    test "the person's own session is refused, and the card stands as it was",
+         %{user: user, athanor: athanor} do
       made = cards!(user, athanor)
       [first, _second] = made.ids
       own = person(user, athanor)
-      act = Map.put(answer(made, first), "client_id", "c-own")
+      before = card(made, first)
 
-      assert {:ok, _} = PrismWeb.Ops.call_tool(own, "card/act", %{"acts" => [act]})
-      assert %{card: %{answer: %{}}} = card(made, first)
+      assert {:error, :card_not_by_canvas} =
+               PrismWeb.Ops.call_tool(own, "card/act", %{"acts" => [answer(made, first)]})
+
+      assert card(made, first) == before
+      assert %{card: %{answer: nil, waits: true}} = before
     end
   end
 end

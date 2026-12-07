@@ -270,7 +270,7 @@ defmodule Prima.RefusalTest do
     {:wait_not_a_turn, :forbidden},
     {:propose_not_a_turn, :forbidden},
     {:cards_not_a_turn, :forbidden},
-    {:card_by_unbound_frame, :invalid_argument},
+    {:card_not_by_canvas, :forbidden},
     {{:entry, 2, {:conflict, "That card's question changed since it was read"}}, :conflict},
     {{:entry, 0, :busy}, :rate_limited},
     {:schedule_changed, :conflict},

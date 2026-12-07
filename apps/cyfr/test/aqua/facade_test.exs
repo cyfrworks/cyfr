@@ -22,6 +22,7 @@ defmodule Aqua.FacadeTest do
     attachments_as_kept: 2,
     brain_options: 2,
     browser_turned_off: 0,
+    cards_counts: 2,
     describe_note_result: 1,
     known_program: 2,
     mark_read: 3,

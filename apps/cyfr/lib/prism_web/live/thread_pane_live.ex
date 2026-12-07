@@ -99,27 +99,12 @@ defmodule PrismWeb.ThreadPaneLive do
   on their `Cyfr.Bus.threads/2` topic); a thread the list says left takes
   its cards with it. A thread that cannot be found any more has no Open.
 
-  A card Aqua wrote (`card.put`) is drawn where its first row stands, as
-  it reads now: what the thread's cards read is the store's one read of
-  them (`Arca.Cards.read/3`, every day's for a daily thread), never a
-  fold of the rows here. A group draws its cards inside it as one block.
-  While a card is open and not hidden it offers Dismiss and Edit, its
-  title and text; while it waits, its choices as buttons, several picked
-  together where it asks `many`, and a box for the person's own words.
-  Each is one `card.act` through the gate, the person's own from no
-  frame, a list of one entry carrying its `client_id`; a press names the
-  question's identity it was drawn with, so an answer to a question that
-  changed meanwhile is refused and the card is drawn as it now reads.
-  Aqua's change of a card is one small line, read apart from the posts'
-  window; the person's act is their post, drawn as what they did; a
-  canvas's act draws nothing of its own, and its message to Aqua is drawn
-  from the acts its payload lists, labelled with the canvas. The cards
-  are read again when the thread opens, as a drawn row lands, as a turn
-  ends, after the person's own act and as a change of the thread's cards
-  is announced (`Cyfr.Bus.cards/2`), whoever made it, a new card standing
-  no earlier than the rows landed before it (`reread_cards/2`). The host
-  opens the chat at a card with `{:open_card, id}`: that card of the thread
-  shown, of any day on a daily thread, is drawn above the composer.
+  The chat draws no card of a thread's: the cards live on its canvas,
+  which alone acts on them. A stored post that holds a person's act on a
+  card is drawn as what they did, from the act its payload holds and the
+  card as it was read then (`card_as_read`); a canvas's message
+  to Aqua, a post in the server's voice, is drawn from the acts its
+  payload lists, labelled with the canvas.
 
   The pane reads a thread's newest posts only, `@window` of them, and has
   no way to earlier ones, which may exist and are shown nowhere here.
@@ -370,12 +355,6 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:cards, %{})
       |> assign(:proposals, %{})
       |> assign(:works, %{})
-      |> assign(:thread_cards, %{})
-      |> assign(:card_items, %{})
-      |> assign(:cards_wait, false)
-      |> assign(:card_from, 0)
-      |> assign(:opened_card, nil)
-      |> assign(:editing, nil)
       |> assign(:at_work, false)
       |> reset_live()
 
@@ -404,13 +383,6 @@ defmodule PrismWeb.ThreadPaneLive do
         rows = with_proposals(rows, ctx, thread.id)
 
         {shown, requests} = file_replies(rows, ctx)
-
-        # Cards are drawn where they were written, among the posts read,
-        # and read apart from them: neither a card nor a change of one
-        # takes a place of the posts' window.
-        from = if length(rows) >= @window, do: rows |> Enum.map(& &1.seq) |> Enum.min(), else: 0
-        socket = socket |> assign(:card_from, from) |> read_cards()
-        shown = Enum.sort_by(shown ++ Map.values(socket.assigns.card_items), & &1.seq)
 
         socket
         |> hold_cards(rows)
@@ -484,215 +456,6 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp hold_card(socket, _row), do: socket
-
-  # The thread's cards as the store reads them now, by their first rows'
-  # ids, and what is drawn of them among the posts: each card whose first
-  # row this thread holds from where the posts read begin, its group's
-  # cards inside it, and each change of Aqua's as one line. A canvas's
-  # act is a card row too, and draws nothing of its own.
-  defp read_cards(%{assigns: %{thread: %{id: thread_id}, context: ctx}} = socket) do
-    cards = cards_of(ctx, thread_id)
-    from = socket.assigns.card_from
-
-    drawn =
-      for {id, %{card: %{thread_id: ^thread_id, seq: seq}}} <- cards,
-          seq >= from,
-          into: MapSet.new(),
-          do: id
-
-    # A card drawn here is drawn on its own only when no group drawn here
-    # holds it, at any depth and whichever day that group was made.
-    children = children_of(cards)
-    held = Enum.reduce(drawn, MapSet.new(), &descend(&1, children, &2))
-
-    items =
-      for id <- drawn, %{card: card} = entry = cards[id], into: %{} do
-        shown =
-          if MapSet.member?(held, id),
-            do: %{view: nil, in_group: true},
-            else: %{view: view(entry, children), in_group: false}
-
-        {id, %{id: id, seq: card.seq, kind: "card", shown_card: shown}}
-      end
-
-    changes =
-      for row <- card_rows(ctx, thread_id),
-          row.seq >= from,
-          is_binary(row.card_id),
-          %{"set" => %{} = set} <- [Threads.payload(row)],
-          into: %{} do
-        {row.id,
-         %{
-           id: row.id,
-           seq: row.seq,
-           kind: "card",
-           shown_change: change_line(cards[row.card_id], set)
-         }}
-      end
-
-    socket
-    |> assign(:thread_cards, cards)
-    |> assign(:card_items, Map.merge(items, changes))
-    |> assign(:opened_card, opened(cards, children, socket.assigns.opened_card))
-  end
-
-  defp read_cards(socket), do: socket
-
-  # The cards read again, and each card, group or line whose drawing moved
-  # drawn again: a new one after the rows drawn, one gone taken away.
-  # Called as a drawn row lands, as a turn ends and after the person's own
-  # act; whatever announces a change of a card calls it too. Called for a
-  # row that lands, or for an announcement, `upto` the newest row landed
-  # here, a new card or line written after that row waits for the read of
-  # a later row's landing (`:cards_wait`), so the rows stand in the order
-  # of their seq whatever order the pane heard of them.
-  defp reread_cards(socket, upto \\ nil) do
-    before = socket.assigns.card_items
-    socket = read_cards(socket)
-
-    later =
-      for {id, item} <- socket.assigns.card_items,
-          not Map.has_key?(before, id),
-          upto && item.seq > upto,
-          do: id
-
-    socket =
-      socket
-      |> assign(:card_items, Map.drop(socket.assigns.card_items, later))
-      |> assign(:cards_wait, later != [])
-
-    now = socket.assigns.card_items
-
-    socket =
-      Enum.reduce(Map.keys(before) -- Map.keys(now), socket, fn id, acc ->
-        stream_delete(acc, :messages, before[id])
-      end)
-
-    now
-    |> Map.values()
-    |> Enum.reject(&(before[&1.id] == &1))
-    |> Enum.sort_by(& &1.seq)
-    |> Enum.reduce(socket, &upsert_message(&2, &1))
-  end
-
-  defp cards_of(ctx, thread_id) do
-    case Arca.Cards.read(Sanctum.Context.actor(ctx), thread_id, per_card: 0) do
-      {:ok, %{cards: entries}} -> Map.new(entries, &{&1.card.id, &1})
-      {:error, _unread} -> %{}
-    end
-  end
-
-  # The thread's card rows, apart from the posts' window and in a window
-  # of their own.
-  defp card_rows(ctx, thread_id) do
-    case Threads.latest_messages(Sanctum.Context.actor(ctx), thread_id, @window, kinds: ["card"]) do
-      rows when is_list(rows) -> rows
-      {:error, _unread} -> []
-    end
-  end
-
-  # The cards inside each card, by the relations that stand (the read
-  # leaves none on a loop), in the order they were made.
-  defp children_of(cards) do
-    cards
-    |> Map.values()
-    |> Enum.filter(&is_binary(&1.card.fields["inside"]))
-    |> Enum.group_by(& &1.card.fields["inside"])
-    |> Map.new(fn {id, entries} -> {id, Enum.sort_by(entries, & &1.card.seq)} end)
-  end
-
-  # Every card inside `id` at any depth, each walked once.
-  defp descend(id, children, held) do
-    for %{card: %{id: child}} <- Map.get(children, id, []),
-        not MapSet.member?(held, child),
-        reduce: held,
-        do: (acc -> descend(child, children, MapSet.put(acc, child)))
-  end
-
-  # A card as drawn: how it reads now, its key as named from the thread
-  # read, and the cards inside it.
-  defp view(%{card: card, key: key}, children) do
-    members = for entry <- Map.get(children, card.id, []), do: view(entry, children)
-    %{card: card, key: key, members: members}
-  end
-
-  defp holds?(%{card: %{id: id}}, id), do: true
-  defp holds?(%{members: members}, id), do: Enum.any?(members, &holds?(&1, id))
-
-  # Aqua's change of a card: its key and its title as it reads now, and
-  # what the change set.
-  defp change_line(entry, set) do
-    named =
-      case entry do
-        %{key: key, card: card} -> "#{key} «#{card.fields["title"]}»"
-        nil -> "a card"
-      end
-
-    said =
-      ~w(title text kind mark asks choices inside after params)
-      |> Enum.filter(&Map.has_key?(set, &1))
-      |> Enum.map_join(", ", fn
-        "mark" -> "marked #{set["mark"]}"
-        field -> field
-      end)
-
-    "Aqua changed #{named}: #{said}"
-  end
-
-  # The card the chat is opened at, as the thread read holds it: a daily
-  # thread reads every day's cards, so a card of another day is among them.
-  defp opened(_cards, _children, nil), do: nil
-
-  defp opened(cards, children, %{id: id}) do
-    case Map.fetch(cards, id) do
-      {:ok, entry} -> %{id: id, view: view(entry, children)}
-      :error -> nil
-    end
-  end
-
-  # The card the person edits, with the title and the text it read when
-  # Edit opened, which a Save is measured against; nil for none. The
-  # drawings that hold the card it left and the one it opens are drawn
-  # again.
-  defp editing(socket, edit) do
-    ids = for %{card: id} <- [socket.assigns.editing, edit], do: id
-    socket = assign(socket, :editing, edit)
-
-    socket.assigns.card_items
-    |> Map.values()
-    |> Enum.filter(fn
-      %{shown_card: %{view: %{} = view}} -> Enum.any?(ids, &holds?(view, &1))
-      _other -> false
-    end)
-    |> Enum.reduce(socket, &stream_insert(&2, :messages, &1))
-  end
-
-  # A form's text as the card keeps it: a browser may send its line
-  # breaks as CR LF.
-  defp lines(value) when is_binary(value), do: String.replace(value, "\r\n", "\n")
-  defp lines(_none), do: ""
-
-  # One act of the person's on a card, theirs from no frame: a list of one
-  # entry, with its own `client_id`. A refusal says why, and the cards are
-  # read again either way, so a question that changed is drawn as it now
-  # reads.
-  defp card_act(socket, entry) do
-    entry = Map.put(entry, "client_id", Prima.UUID7.generate_id("snd"))
-
-    socket =
-      case PrismWeb.Ops.call_tool(socket.assigns.context, "card/act", %{"acts" => [entry]}) do
-        {:ok, _receipt} ->
-          editing(socket, nil)
-
-        {:error, {:entry, 0, reason}} ->
-          put_flash(socket, :error, PrismWeb.Ops.error_message(reason))
-
-        {:error, reason} ->
-          put_flash(socket, :error, PrismWeb.Ops.error_message(reason))
-      end
-
-    {:noreply, reread_cards(socket)}
-  end
 
   # The outcome of the reply that resolved a request, read among the rows
   # shown or, past them, by its id; nil while it is pending, or when that
@@ -840,23 +603,16 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp unsubscribe_thread(socket), do: socket
 
-  # A thread's broadcasts, and the changes of its cards (a daily thread's
-  # are every daily thread's): the bus topics its athanor's actor names.
+  # A thread's broadcasts: the bus topic its athanor's actor names.
   defp follow_thread(instance, thread) do
     actor = Prima.Actor.in_athanor(instance, thread.athanor_id)
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
-    for topic <- cards_topic(actor, thread), do: Cyfr.Bus.subscribe(actor, topic)
   end
 
   defp unfollow_thread(instance, thread) do
     actor = Prima.Actor.in_athanor(instance, thread.athanor_id)
     Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread.id))
-    for topic <- cards_topic(actor, thread), do: Cyfr.Bus.unsubscribe(actor, topic)
   end
-
-  defp cards_topic(actor, %{kind: "daily"}), do: [Cyfr.Bus.cards(actor, "daily")]
-  defp cards_topic(actor, %{kind: "workspace", id: id}), do: [Cyfr.Bus.cards(actor, id)]
-  defp cards_topic(_actor, _thread), do: []
 
   defp reset_live(socket) do
     socket
@@ -986,64 +742,6 @@ defmodule PrismWeb.ThreadPaneLive do
          )}
     end
   end
-
-  # The person's acts on a card (`card_act/2`): one choice by its press,
-  # or several picks and the person's own words, together or either alone,
-  # each under the question's identity it was drawn with.
-  def handle_event("card_answer", %{"card" => card_id, "question" => question} = params, socket) do
-    picked = for at <- List.wrap(params["picked"]), {n, ""} <- [Integer.parse(at)], do: n
-    words = String.trim(params["words"] || "")
-
-    entry =
-      %{"card" => card_id, "act" => "answer", "question" => question}
-      |> then(&if(picked == [], do: &1, else: Map.put(&1, "picked", picked)))
-      |> then(&if(words == "", do: &1, else: Map.put(&1, "words", words)))
-
-    if picked == [] and words == "",
-      do: {:noreply, socket},
-      else: card_act(socket, entry)
-  end
-
-  def handle_event("card_dismiss", %{"card" => card_id}, socket),
-    do: card_act(socket, %{"card" => card_id, "act" => "dismiss"})
-
-  def handle_event("card_edit", %{"card" => card_id}, socket) do
-    case socket.assigns.thread_cards do
-      %{^card_id => %{card: %{fields: fields}}} ->
-        edit = %{card: card_id, title: fields["title"], text: fields["text"] || ""}
-        {:noreply, editing(socket, edit)}
-
-      _unread ->
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("card_edit_cancel", _params, socket), do: {:noreply, editing(socket, nil)}
-
-  # A change of the fields the person changed from what the card read when
-  # Edit opened, and of no other: a field Aqua changed meanwhile and the
-  # person left alone keeps Aqua's words. Only the card being edited is
-  # saved, and a Save that lands closes the edit, so the same form sent
-  # twice writes one change.
-  def handle_event(
-        "card_save",
-        %{"card" => card_id} = params,
-        %{assigns: %{editing: %{card: card_id} = edit}} = socket
-      ) do
-    set =
-      for {field, was} <- [{"title", edit.title}, {"text", edit.text}],
-          Map.has_key?(params, field),
-          now = lines(params[field]),
-          now != was,
-          into: %{},
-          do: {field, now}
-
-    if set == %{},
-      do: {:noreply, editing(socket, nil)},
-      else: card_act(socket, %{"card" => card_id, "act" => "change", "set" => set})
-  end
-
-  def handle_event("card_save", _params, socket), do: {:noreply, socket}
 
   # A member's thread takes no line, so it offers no model for the next
   # one: a pick sent from it is dropped.
@@ -1317,14 +1015,6 @@ defmodule PrismWeb.ThreadPaneLive do
       else: {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
   end
 
-  # The host opens the chat at a card of the thread it shows, a daily
-  # card of any day on a daily thread: it is drawn above the composer, as
-  # it reads now.
-  def handle_info({:open_card, id}, socket) when is_binary(id) do
-    cards = socket.assigns.thread_cards
-    {:noreply, assign(socket, :opened_card, opened(cards, children_of(cards), %{id: id}))}
-  end
-
   # A desktop asked about something it shows: Prism's sentence goes after
   # the person's draft, which it never replaces, and nothing is sent.
   # LiveView leaves a focused textarea's value alone, and the composer takes
@@ -1339,14 +1029,6 @@ defmodule PrismWeb.ThreadPaneLive do
      |> assign(:input, input)
      |> push_event("aqua:composer", %{pane: pane_id(socket), value: input})}
   end
-
-  # A card of the thread, a job or a file on one, moved: the cards read
-  # again, whoever wrote it (Aqua, the person elsewhere, a canvas), up to
-  # the newest row landed here. A write is announced at its commit and
-  # its row told after, so a card already drawn reads the new way at once
-  # and one new waits for the landing of its row or a later one.
-  def handle_info(%Cyfr.Bus.Cards{}, socket),
-    do: {:noreply, reread_cards(socket, socket.assigns.seen || 0)}
 
   # The chat overlay opened another shared thread, or none: the thread this
   # pane reads changed.
@@ -1411,12 +1093,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # A row a turn writes for itself lands as the thread reads it on open:
   # as its steps, never as a post.
   defp handle_thread_event(socket, :message, row) do
-    # The cards are read again up to a post that lands before it is drawn,
-    # so a card its turn wrote before it stands above it, and up to any row
-    # that lands while a card waits: a card's own rows are told by no
-    # event of their own, and its turn's next row follows them.
     socket
-    |> then(&if(drawn?(row) or &1.assigns.cards_wait, do: reread_cards(&1, row.seq), else: &1))
     |> hold_card(row)
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
     |> assign(:partials, Aqua.stream_landed(socket.assigns.partials, row))
@@ -1508,7 +1185,6 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:live_turn_id, nil)
     |> assign(:partials, Aqua.stream_new())
     |> assign(:cancel_requested, false)
-    |> reread_cards()
   end
 
   # Streamed text and the list of calls belong to the running turn alone:
@@ -2520,19 +2196,6 @@ defmodule PrismWeb.ThreadPaneLive do
           <%= for {dom_id, msg} <- @streams.messages do %>
             <div id={dom_id}>
               <%= cond do %>
-                <% Map.has_key?(msg, :shown_card) -> %>
-                  <%!-- A card inside a group drawn here is drawn in its
-                        group's block. --%>
-                  <.thread_card
-                    :if={not msg.shown_card.in_group}
-                    id={@dom <> "-card-" <> msg.id}
-                    view={msg.shown_card.view}
-                    editing={@editing}
-                  />
-                <% Map.has_key?(msg, :shown_change) -> %>
-                  <p id={@dom <> "-change-" <> msg.id} class="px-1 text-xs text-gray-500">
-                    {msg.shown_change}
-                  </p>
                 <% canvas_acts(msg) != [] -> %>
                   <.canvas_send
                     id={@dom <> "-msg-" <> msg.id}
@@ -2776,18 +2439,6 @@ defmodule PrismWeb.ThreadPaneLive do
         class="flex justify-end border-t border-border-default px-3 pt-2.5 pb-3"
       >
         <.stop_button cancel_requested={@cancel_requested} />
-      </div>
-
-      <div
-        :if={@opened_card && not crew?(@thread)}
-        id={@dom <> "-opened"}
-        class="border-t border-border-default px-3 pt-2.5"
-      >
-        <.thread_card
-          id={@dom <> "-opened-" <> @opened_card.id}
-          view={@opened_card.view}
-          editing={@editing}
-        />
       </div>
 
       <form
@@ -3301,188 +2952,8 @@ defmodule PrismWeb.ThreadPaneLive do
     """
   end
 
-  attr :id, :string, required: true
-  attr :view, :map, required: true
-  attr :editing, :any, default: nil
-
-  # A card as it reads now: its key, its title and text, how it stands, a
-  # group's count, its answer; while it is open and not hidden, Edit and
-  # Dismiss; while it waits, its choices and a box for the person's own
-  # words; and the cards inside it. A hidden card offers nothing.
-  defp thread_card(assigns) do
-    card = assigns.view.card
-    open? = card.stands == "open" and not card.hidden
-
-    assigns =
-      assigns
-      |> assign(:card, card)
-      |> assign(:open?, open?)
-      |> assign(:asks, if(card.waits and not card.hidden, do: card.fields["asks"]))
-      |> assign(:choices, Enum.with_index(List.wrap(card.fields["choices"])))
-      |> assign(:edits?, open? and match?(%{card: id} when id == card.id, assigns.editing))
-
-    ~H"""
-    <div
-      id={@id}
-      data-card={@card.id}
-      data-stands={@card.stands}
-      data-hidden={to_string(@card.hidden)}
-      class="space-y-1.5 rounded-lg border border-gray-800 bg-gray-900/60 px-3 py-2 text-sm text-gray-200"
-    >
-      <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-        <span class="font-mono">{@view.key}</span>
-        <span :if={@card.fields["kind"]}>{@card.fields["kind"]}</span>
-        <span :if={@card.stands != "open"} id={@id <> "-stands"}>{stands_word(@card.stands)}</span>
-        <span :if={@card.of > 0} id={@id <> "-count"}>{@card.done} of {@card.of} tasks done</span>
-      </div>
-      <form :if={@edits?} id={@id <> "-edit"} phx-submit="card_save" class="space-y-1.5">
-        <input type="hidden" name="card" value={@card.id} />
-        <input
-          id={@id <> "-edit-title"}
-          type="text"
-          name="title"
-          value={@editing.title}
-          aria-label="Title"
-          class="min-h-6 w-full rounded border border-gray-700 bg-gray-950 px-2 py-1 text-sm text-gray-100"
-        />
-        <textarea
-          id={@id <> "-edit-text"}
-          name="text"
-          rows="3"
-          aria-label="Text"
-          class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1 text-sm text-gray-100"
-        >{@editing.text}</textarea>
-        <div class="flex gap-3 text-xs">
-          <button
-            id={@id <> "-save"}
-            type="submit"
-            class="min-h-6 rounded bg-blue-600 px-3 py-1 font-medium text-white hover:bg-blue-500"
-          >
-            Save
-          </button>
-          <button
-            id={@id <> "-cancel"}
-            type="button"
-            phx-click="card_edit_cancel"
-            class="min-h-6 text-gray-400 hover:text-gray-200"
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
-      <p :if={not @edits?} id={@id <> "-title"} class="font-medium [overflow-wrap:anywhere]">
-        {@card.fields["title"]}
-      </p>
-      <p
-        :if={not @edits? and (@card.fields["text"] || "") != ""}
-        id={@id <> "-text"}
-        class="whitespace-pre-wrap text-gray-300 [overflow-wrap:anywhere]"
-        phx-no-format
-      >{@card.fields["text"]}</p>
-      <p
-        :if={@card.answer}
-        id={@id <> "-answer"}
-        class="whitespace-pre-wrap text-xs text-gray-400 [overflow-wrap:anywhere]"
-        phx-no-format
-      >{answered(@card.answer.labels, @card.answer.words)}</p>
-      <div :if={@asks == "one"} class="flex flex-wrap gap-2">
-        <button
-          :for={{label, at} <- @choices}
-          id={@id <> "-choice-" <> Integer.to_string(at)}
-          type="button"
-          phx-click="card_answer"
-          phx-value-card={@card.id}
-          phx-value-question={@card.question}
-          phx-value-picked={at}
-          phx-disable-with={label}
-          class="min-h-6 rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40 [overflow-wrap:anywhere]"
-        >
-          {label}
-        </button>
-      </div>
-      <%!-- The answer's form is its question's: a question that changes
-            draws a new one, so words typed under the old one are not sent
-            under the new. --%>
-      <form
-        :if={@asks}
-        id={@id <> "-reply-" <> @card.question}
-        phx-submit="card_answer"
-        class="space-y-1.5"
-      >
-        <input type="hidden" name="card" value={@card.id} />
-        <input type="hidden" name="question" value={@card.question} />
-        <label
-          :for={{label, at} <- @choices}
-          :if={@asks == "many"}
-          class="flex min-h-6 items-center gap-2 text-sm [overflow-wrap:anywhere]"
-        >
-          <input
-            id={@id <> "-pick-" <> @card.question <> "-" <> Integer.to_string(at)}
-            type="checkbox"
-            name="picked[]"
-            value={at}
-            class="h-6 w-6 rounded border-gray-700 bg-gray-900"
-          />
-          {label}
-        </label>
-        <textarea
-          id={@id <> "-words-" <> @card.question}
-          name="words"
-          rows="2"
-          aria-label="Your own answer"
-          placeholder="Your own answer"
-          class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1 text-sm text-gray-100"
-        ></textarea>
-        <button
-          id={@id <> "-send"}
-          type="submit"
-          class="min-h-6 rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500"
-        >
-          Send
-        </button>
-      </form>
-      <div :if={@open? and not @edits?} class="flex gap-3 text-xs">
-        <button
-          id={@id <> "-edit-open"}
-          type="button"
-          phx-click="card_edit"
-          phx-value-card={@card.id}
-          class="min-h-6 text-blue-400 hover:text-blue-300"
-        >
-          Edit
-        </button>
-        <button
-          id={@id <> "-dismiss"}
-          type="button"
-          phx-click="card_dismiss"
-          phx-value-card={@card.id}
-          class="min-h-6 text-gray-400 hover:text-gray-200"
-        >
-          Dismiss
-        </button>
-      </div>
-      <div
-        :if={@view.members != []}
-        id={@id <> "-members"}
-        class="space-y-1.5 border-l border-gray-800 pl-2"
-      >
-        <.thread_card
-          :for={member <- @view.members}
-          id={@id <> "-member-" <> member.card.id}
-          view={member}
-          editing={@editing}
-        />
-      </div>
-    </div>
-    """
-  end
-
-  defp stands_word("done"), do: "Done"
-  defp stands_word("dropped"), do: "Dropped"
-  defp stands_word("dismissed"), do: "Dismissed"
-  defp stands_word(other), do: other
-
-  # An answer as a card shows it: the choices picked, then the words.
+  # An answer as a canvas's message shows it: the choices picked, then
+  # the words.
   defp answered(labels, words) do
     picked = if labels in [nil, []], do: nil, else: "Chose " <> quoted(labels)
     Enum.join(Enum.reject([picked, words], &(&1 in [nil, ""])), "\n")

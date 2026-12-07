@@ -59,8 +59,7 @@ defmodule Aqua.Tape do
   and one of `:turn` (`%{agent, requested_by, model, options}`) or
   `:steer_turn_id`, or neither for room content; and the crew members of
   `TurnStorage.accept_message/3` as they stand: `:reply_address`,
-  `:request`, `:answers`, `:receipt`, and `:card`, the person's act on a
-  card. A request recorded wakes the crew's delivery consumer
+  `:request`, `:answers` and `:receipt`. A request recorded wakes the crew's delivery consumer
   (`Cyfr.Bus.crew_deliveries/0`) after the commit.
 
   A turn opened here is recorded with the origin `ctx` carries
@@ -71,15 +70,11 @@ defmodule Aqua.Tape do
 
   A `client_id` this thread already accepted answers the existing
   acceptance as `replayed: true` when it is the same send — the same
-  kind, an act on a card or a send of none, same actor, text,
-  attachments, and the same work: the agent, model and room of the turn
-  it opened, or the turn it steered — and `{:error, :client_id_reused}`
-  when it is not. A message `id` already
+  actor, text, attachments, and the same work: the agent, model and room
+  of the turn it opened, or the turn it steered — and
+  `{:error, :client_id_reused}` when it is not. A message `id` already
   taken is answered the same way through its `client_id`, and refused
-  `{:error, :message_id_reused}` without one or under another's. An act
-  on a card sent again under its `client_id` answers its first
-  acceptance as `replayed: true` wherever it landed, judged by the store
-  as the same act or not (`:card`).
+  `{:error, :message_id_reused}` without one or under another's.
   """
   @spec accept(Context.t(), String.t(), map()) ::
           {:ok, %{message: row(), turn: turn() | nil, replayed: boolean()}} | {:error, term()}
@@ -87,11 +82,6 @@ defmodule Aqua.Tape do
     attrs = with_origin(attrs, ctx)
 
     case TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread_id, attrs) do
-      # A person's act on a card sent again: the store answers the first
-      # acceptance, wherever it landed, and nothing was written to announce.
-      {:ok, %{message: message, turn: turn, replayed: true}} ->
-        {:ok, %{message: message, turn: turn, replayed: true}}
-
       {:ok, %{message: message, turn: turn}} ->
         announce_lists(ctx, thread_id, turn && {:started, turn})
         broadcast(ctx, thread_id, row_kind(message), message)
@@ -1437,16 +1427,14 @@ defmodule Aqua.Tape do
     :ok
   end
 
-  # The same send, as far as the rows can tell: the same kind, an act on
-  # a card or a send of none, then actor, text, attachments, and the work
-  # it asked for. An act's own retry is the store's to judge (`:card`).
+  # The same send, as far as the rows can tell: the same actor, text,
+  # attachments, and the work it asked for.
   defp same_send?(message, turn, attrs) do
     wanted = Map.get(attrs, :message, %{})
     wanted_turn = Map.get(attrs, :turn)
     payload = Threads.payload(message)
 
-    Map.has_key?(payload, "card") == Map.has_key?(attrs, :card) and
-      message.author == Map.get(wanted, :author) and
+    message.author == Map.get(wanted, :author) and
       message.content == (Map.get(wanted, :content) || "") and
       Map.get(payload, "attachments") == attachments_of(Map.get(wanted, :payload)) and
       same_work?(turn, wanted_turn, Map.get(attrs, :steer_turn_id))

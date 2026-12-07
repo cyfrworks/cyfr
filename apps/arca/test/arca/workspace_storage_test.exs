@@ -578,9 +578,12 @@ defmodule Arca.WorkspaceStorageTest do
     assert state(actor, workspace.id) == "needs_you"
 
     {:ok, _} =
-      TurnStorage.accept_message(actor, workspace.id, %{
-        message: %{author: actor.user_id, sent_by: "person", content: "not now"},
-        card: %{"card" => group, "act" => "dismiss"}
+      Arca.Cards.send(actor, workspace.id, %{
+        frame: workspace.id,
+        canvas: "t:alice.board:1.0.0",
+        acts: [%{"card" => group, "act" => "dismiss"}],
+        person_id: actor.user_id,
+        origin: :interactive
       })
 
     assert state(actor, workspace.id) == "open"

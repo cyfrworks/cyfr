@@ -307,6 +307,14 @@ defmodule Aqua do
   @spec workspace(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   defdelegate workspace(ctx, thread_id), to: Aqua.Providers.Workspace, as: :record
 
+  @doc """
+  How many cards a list of `thread_id`'s would show, every day's for a
+  daily thread, and how many of them wait on the person
+  (`Aqua.Providers.Card.counts/2`); nil when they cannot be read.
+  """
+  @spec cards_counts(Context.t(), String.t()) :: Aqua.Prompt.cards() | nil
+  defdelegate cards_counts(ctx, thread_id), to: Aqua.Providers.Card, as: :counts
+
   @doc "What a person reads while their browser setting is off. See `Aqua.Providers.Browser.turned_off/0`."
   @spec browser_turned_off() :: String.t()
   defdelegate browser_turned_off(), to: Aqua.Providers.Browser, as: :turned_off

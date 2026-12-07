@@ -102,14 +102,12 @@ defmodule Compendium.DesktopTest do
     {:ok, %{cards: [%{card: card}]}} = Arca.Cards.read(actor, daily.id)
 
     {:ok, _} =
-      Arca.TurnStorage.accept_message(actor, daily.id, %{
-        message: %{author: ctx.user_id, sent_by: "person", content: "yes", client_id: "c-yes"},
-        card: %{
-          "card" => id,
-          "act" => "answer",
-          "question" => card.question,
-          "picked" => [0]
-        }
+      Arca.Cards.send(actor, daily.id, %{
+        frame: daily.id,
+        canvas: "t:alice.board:1.0.0",
+        acts: [%{"card" => id, "act" => "answer", "question" => card.question, "picked" => [0]}],
+        person_id: ctx.user_id,
+        origin: :interactive
       })
 
     {:ok, declaration} =

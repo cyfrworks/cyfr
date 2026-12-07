@@ -613,8 +613,9 @@ defmodule Aqua.Reader do
     end
   end
 
-  # A person's act on a card (`Aqua.Providers.Card`): the act as the store
-  # judged it, with the card as it was read before the act.
+  # A person's act on a card stored as their post, a row a thread may hold
+  # and no writer makes: the act as the store judged it, with the card as
+  # it was read before the act.
   defp card_act(row) do
     case Tape.payload(row) do
       %{"card" => %{"act" => _} = act, "card_as_read" => %{"key" => _, "title" => _} = card} ->

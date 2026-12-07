@@ -119,17 +119,14 @@ defmodule Arca.CardsTest do
     results
   end
 
-  # The person's act on a card, their post in `thread`.
-  defp act(actor, thread, act, client_id \\ nil) do
-    TurnStorage.accept_message(actor, thread.id, %{
-      message: %{
-        author: actor.user_id,
-        sent_by: "person",
-        content: "an act",
-        client_id: client_id || "c-#{System.unique_integer([:positive])}"
-      },
-      card: act
-    })
+  # One act on a card, sent alone from the canvas of `thread`: the row it
+  # writes, or the refusal of its one entry.
+  defp act(actor, thread, act) do
+    case canvas(actor, thread, [act]) do
+      {:ok, %{rows: [row]}} -> {:ok, row}
+      {:error, {:entry, 0, reason}} -> {:error, reason}
+      refused -> refused
+    end
   end
 
   # A request of Aqua's to the planner in `thread`.
@@ -364,7 +361,7 @@ defmodule Arca.CardsTest do
     end
 
     @tag :own_connections
-    test "the person's change and Aqua's put of params get two revisions, and the later value stands whole" do
+    test "a canvas's change and Aqua's put of params get two revisions, and the later value stands whole" do
       actor = unboxed_athanor!()
 
       {day, turn, id, key} =
@@ -390,7 +387,7 @@ defmodule Arca.CardsTest do
           fn -> put(actor, turn, [%{"card" => key, "params" => %{"zoom" => 3}}]) end
         )
 
-      assert {:ok, %{message: %{card_rev: mine_rev}}} = mine
+      assert {:ok, %{card_rev: mine_rev}} = mine
       assert {:ok, [%{revision: aqua_rev}]} = aquas
       assert Enum.sort([mine_rev, aqua_rev]) == [2, 3]
 
@@ -535,20 +532,19 @@ defmodule Arca.CardsTest do
         %{"card" => id, "act" => "answer", "question" => question, "picked" => [picked]}
       end
 
-      assert {:error, {:card, :changed}} = act(actor, wednesday, answer.(seen.question, 0))
+      assert {:error, :changed} = act(actor, wednesday, answer.(seen.question, 0))
 
       assert length(rows(wednesday.id)) == before
 
       # The question as it now reads takes it.
-      assert {:ok, %{message: %{card_id: ^id, card_rev: 4}}} =
+      assert {:ok, %{card_id: ^id, card_rev: 4}} =
                act(actor, wednesday, answer.(after_it.question, 1))
 
       assert %{answer: %{labels: ["d"], picked: [1]}} = card(actor, wednesday, id)
       assert %{status: "answered"} = first(id)
     end
 
-    test "a second is refused; a retry answers the first receipt from another day's thread; the same id as a dismissal is refused",
-         %{actor: actor} do
+    test "a second is refused, from another day's thread too", %{actor: actor} do
       monday = day!(actor)
       tuesday = day!(actor)
       wednesday = day!(actor)
@@ -556,53 +552,13 @@ defmodule Arca.CardsTest do
       %{question: question} = card(actor, tuesday, id)
       answer = %{"card" => id, "act" => "answer", "question" => question, "words" => "because"}
 
-      assert {:ok, %{message: landed}} = act(actor, tuesday, answer, "c-1")
+      assert {:ok, %{card_id: ^id}} = act(actor, tuesday, answer)
       assert %{status: "answered"} = first(id)
-
-      assert {:error, {:card, :answered}} =
-               act(actor, tuesday, %{answer | "words" => "again"}, "c-2")
-
-      before = length(rows(wednesday.id))
-      assert {:ok, %{message: first_one, replayed: true}} = act(actor, wednesday, answer, "c-1")
-      assert first_one.id == landed.id
-      assert first_one.thread_id == tuesday.id
-      assert length(rows(wednesday.id)) == before
-
-      assert {:error, :client_id_reused} =
-               act(actor, wednesday, %{"card" => id, "act" => "dismiss"}, "c-1")
-
-      # The same id for another card, on another day, or with a field more,
-      # is no retry and no new act.
-      [%{id: other}] = aqua!(actor, wednesday, [%{"title" => "Other", "asks" => "words"}])
-      %{question: other_q} = card(actor, wednesday, other)
       before = length(rows(wednesday.id))
 
-      assert {:error, :client_id_reused} =
-               act(
-                 actor,
-                 wednesday,
-                 %{answer | "card" => other, "question" => other_q},
-                 "c-1"
-               )
-
-      assert {:error, :client_id_reused} =
-               act(actor, wednesday, Map.put(answer, "colour", "red"), "c-1")
-
+      assert {:error, :answered} = act(actor, tuesday, %{answer | "words" => "again"})
+      assert {:error, :answered} = act(actor, wednesday, answer)
       assert length(rows(wednesday.id)) == before
-      assert %{answer: nil} = card(actor, wednesday, other)
-    end
-
-    test "a dismissal's retry is the same act only with nothing more", %{actor: actor} do
-      day = day!(actor)
-      [%{id: id}] = aqua!(actor, day, [%{"title" => "Gone"}])
-      dismiss = %{"card" => id, "act" => "dismiss"}
-
-      assert {:ok, %{message: first_one}} = act(actor, day, dismiss, "d-1")
-      assert {:ok, %{message: again, replayed: true}} = act(actor, day, dismiss, "d-1")
-      assert again.id == first_one.id
-
-      assert {:error, :client_id_reused} =
-               act(actor, day, Map.put(dismiss, "words", "and more"), "d-1")
     end
 
     test "its shape is held to what the card asks", %{actor: actor} do
@@ -621,33 +577,33 @@ defmodule Arca.CardsTest do
         Map.merge(%{"card" => id, "act" => "answer", "question" => q.(id)}, more)
       end
 
-      assert {:error, {:card, :too_many_picks}} =
+      assert {:error, :too_many_picks} =
                act(actor, day, answer.(one, %{"picked" => [0, 1]}))
 
-      assert {:error, {:card, :invalid_pick}} = act(actor, day, answer.(one, %{"picked" => [2]}))
+      assert {:error, :invalid_pick} = act(actor, day, answer.(one, %{"picked" => [2]}))
 
-      assert {:error, {:card, :picks_on_words}} =
+      assert {:error, :picks_on_words} =
                act(actor, day, answer.(words, %{"picked" => [0]}))
 
-      assert {:error, {:card, :empty_answer}} =
+      assert {:error, :empty_answer} =
                act(actor, day, answer.(words, %{"words" => "  "}))
 
-      assert {:error, {:card, :not_asked}} = act(actor, day, answer.(note, %{"words" => "x"}))
+      assert {:error, :not_asked} = act(actor, day, answer.(note, %{"words" => "x"}))
 
       # An answer names its question; a press is no key of it.
-      assert {:error, {:card, :invalid_act}} =
+      assert {:error, :invalid_act} =
                act(actor, day, %{"card" => one, "act" => "answer", "picked" => [0]})
 
-      assert {:error, {:card, :invalid_act}} =
+      assert {:error, :invalid_act} =
                act(actor, day, answer.(one, %{"picked" => [0], "press" => "#{one}:#{q.(one)}:0"}))
 
       # Words are at most 4,096 code points.
-      assert {:error, {:card, {"words", :too_long}}} =
+      assert {:error, {"words", :too_long}} =
                act(actor, day, answer.(words, %{"words" => String.duplicate("é", 4_097)}))
 
       # Counted in code points, not graphemes: 2,049 letters with a
       # combining acute are 2,049 graphemes and 4,098 code points.
-      assert {:error, {:card, {"words", :too_long}}} =
+      assert {:error, {"words", :too_long}} =
                act(actor, day, answer.(words, %{"words" => String.duplicate("e\u0301", 2_049)}))
 
       assert {:ok, _} =
@@ -667,13 +623,13 @@ defmodule Arca.CardsTest do
           %{"title" => "Open", "asks" => "one", "choices" => ["a", "b"]}
         ])
 
-      assert {:error, {:card, :not_open}} =
+      assert {:error, :not_open} =
                act(actor, day, %{"card" => closed, "act" => "dismiss", "colour" => "red"})
 
-      assert {:error, {:card, :not_open}} =
+      assert {:error, :not_open} =
                act(actor, day, %{"card" => closed, "act" => "wave"})
 
-      assert {:error, {:card, :changed}} =
+      assert {:error, :changed} =
                act(actor, day, %{
                  "card" => open,
                  "act" => "answer",
@@ -681,7 +637,7 @@ defmodule Arca.CardsTest do
                  "picked" => ["first"]
                })
 
-      assert {:error, {:card, :invalid_pick}} =
+      assert {:error, :invalid_pick} =
                act(actor, day, %{
                  "card" => open,
                  "act" => "answer",
@@ -691,7 +647,7 @@ defmodule Arca.CardsTest do
     end
   end
 
-  describe "a person's change" do
+  describe "a canvas's change" do
     test "stands at once with the card's next revision, and one to an answered question has it wait again",
          %{actor: actor} do
       workspace = workspace!(actor)
@@ -712,25 +668,14 @@ defmodule Arca.CardsTest do
 
       change = %{"card" => id, "act" => "change", "set" => %{"title" => "Which day?"}}
 
-      assert {:ok, %{message: %{card_rev: 3, kind: "text", content: "Which day?"} = changed}} =
-               act(actor, workspace, change, "c-change")
+      assert {:ok, %{card_rev: 3, kind: "card", content: "Which day?"}} =
+               act(actor, workspace, change)
 
       assert %{fields: %{"title" => "Which day?"}, answer: nil, waits: true} =
                card(actor, workspace, id)
 
       assert %{status: "pending"} = first(id)
       assert state(actor, workspace) == "needs_you"
-
-      # A retry with the same fields answers the first; other fields are refused.
-      assert {:ok, %{message: replayed, replayed: true}} =
-               act(actor, workspace, change, "c-change")
-
-      receipt = &Map.take(&1, [:id, :thread_id, :seq, :card_id, :card_rev, :content, :client_id])
-      assert receipt.(replayed) == receipt.(changed)
-
-      assert {:error, :client_id_reused} =
-               act(actor, workspace, put_in(change, ["set", "title"], "Other"), "c-change")
-
       assert %{revision: 3} = card(actor, workspace, id)
     end
 
@@ -753,11 +698,11 @@ defmodule Arca.CardsTest do
       before = length(rows(day.id))
       change = fn id -> %{"card" => id, "act" => "change", "set" => %{"text" => "x"}} end
 
-      assert {:error, {:card, :dismissed}} = act(actor, day, change.(dismissed))
-      assert {:error, {:card, :hidden}} = act(actor, day, change.(inside))
-      assert {:error, {:card, :not_open}} = act(actor, day, change.(closed))
+      assert {:error, :dismissed} = act(actor, day, change.(dismissed))
+      assert {:error, :hidden} = act(actor, day, change.(inside))
+      assert {:error, :not_open} = act(actor, day, change.(closed))
 
-      assert {:error, {:card, {"kind", :unknown}}} =
+      assert {:error, {"kind", :unknown}} =
                act(actor, day, %{change.(free) | "set" => %{"kind" => "task"}})
 
       assert length(rows(day.id)) == before
@@ -921,8 +866,17 @@ defmodule Arca.CardsTest do
       wednesday = day!(actor)
       aqua!(actor, wednesday, [%{"card" => on_day(q_key, monday), "text" => "more"}])
 
-      {:ok, %{message: changed}} =
-        act(actor, wednesday, %{"card" => q, "act" => "change", "set" => %{"text" => "mine"}})
+      # A person's act stored as their post keeps its words and loses its
+      # link, as a post on the card does.
+      changed =
+        Arca.Test.Cards.person_act!(
+          actor,
+          wednesday,
+          q,
+          %{"act" => "change", "set" => %{"text" => "mine"}},
+          %{"key" => on_day(q_key, monday), "title" => "Q"},
+          "mine"
+        )
 
       assert %{card_id: ^q, card_rev: 3} = changed
 
@@ -1680,7 +1634,7 @@ defmodule Arca.CardsTest do
       assert {:ok, %{cards: []}} = Cards.read(other, theirs.id)
       assert {:error, :not_found} = Cards.batch(other, day.id)
 
-      assert {:error, {:card, :not_found}} =
+      assert {:error, :not_found} =
                act(other, theirs, %{"card" => id, "act" => "dismiss"})
 
       turn = turn!(other, theirs)

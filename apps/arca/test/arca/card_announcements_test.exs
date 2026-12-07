@@ -119,25 +119,6 @@ defmodule Arca.CardAnnouncementsTest do
     results
   end
 
-  defp act(actor, thread, act, attrs \\ %{}) do
-    TurnStorage.accept_message(
-      actor,
-      thread.id,
-      Map.merge(
-        %{
-          message: %{
-            author: actor.user_id,
-            sent_by: "person",
-            content: "an act",
-            client_id: "c-#{System.unique_integer([:positive])}"
-          },
-          card: act
-        },
-        attrs
-      )
-    )
-  end
-
   defp canvas(actor, thread, acts) do
     Cards.send(actor, thread.id, %{
       frame: thread.id,
@@ -233,7 +214,7 @@ defmodule Arca.CardAnnouncementsTest do
   # ---- card rows -----------------------------------------------------------
 
   describe "a card's rows" do
-    test "a put, and a person's answer, change and dismissal, each announce their thread",
+    test "a put, and a canvas's answer, change and dismissal, each announce their thread",
          %{actor: actor, ref: ref} do
       day = day!(actor)
       turn = turn!(actor, day)
@@ -253,30 +234,18 @@ defmodule Arca.CardAnnouncementsTest do
       question = Enum.find_value(cards, &(&1.card.id == q && &1.card.question))
 
       {:ok, _} =
-        act(actor, day, %{"card" => q, "act" => "answer", "question" => question, "words" => "w"})
+        canvas(actor, day, [
+          %{"card" => q, "act" => "answer", "question" => question, "words" => "w"}
+        ])
 
-      assert_told(ref, actor, day)
-
-      {:ok, _} = act(actor, day, %{"card" => id, "act" => "change", "set" => %{"text" => "x"}})
-      assert_told(ref, actor, day)
-
-      {:ok, _} = act(actor, day, %{"card" => id, "act" => "dismiss"})
-      assert_told(ref, actor, day)
-    end
-
-    test "a canvas's send announces its thread", %{actor: actor, ref: ref} do
-      day = day!(actor)
-      [%{id: one}, %{id: two}] = aqua!(actor, day, [%{"title" => "One"}, %{"title" => "Two"}])
-      flush(ref)
-
-      {:ok, _} = canvas(actor, day, [%{"card" => one, "act" => "dismiss"}])
       assert_told(ref, actor, day)
 
       {:ok, _} =
-        canvas(actor, day, [
-          %{"card" => two, "act" => "change", "set" => %{"text" => "x"}}
-        ])
+        canvas(actor, day, [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}}])
 
+      assert_told(ref, actor, day)
+
+      {:ok, _} = canvas(actor, day, [%{"card" => id, "act" => "dismiss"}])
       assert_told(ref, actor, day)
     end
 
@@ -287,7 +256,7 @@ defmodule Arca.CardAnnouncementsTest do
       assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(actor, workspace.id)
       flush(ref)
 
-      {:ok, _} = act(actor, workspace, %{"card" => q, "act" => "dismiss"})
+      {:ok, _} = canvas(actor, workspace, [%{"card" => q, "act" => "dismiss"}])
       assert {:ok, %{workspace_state: "open"}} = Threads.get(actor, workspace.id)
       assert_told(ref, actor, workspace)
     end
@@ -412,17 +381,14 @@ defmodule Arca.CardAnnouncementsTest do
   # ---- refusals ------------------------------------------------------------
 
   describe "nothing is told" do
-    test "for a message rolled back after its request and its act were noted",
+    test "for a message rolled back after its request was noted",
          %{actor: actor, ref: ref} do
       day = day!(actor)
-      [%{id: id}] = aqua!(actor, day, [%{"title" => "Note"}])
+      aqua!(actor, day, [%{"title" => "Note"}])
       flush(ref)
 
       claim = lapsed_claim!(actor)
       assert {:error, :lapsed} = request(actor, day, "planner", "plan it", %{claim: claim})
-
-      assert {:error, :lapsed} =
-               act(actor, day, %{"card" => id, "act" => "dismiss"}, %{claim: claim})
 
       refute_received {^ref, _, _}
     end

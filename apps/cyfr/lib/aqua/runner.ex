@@ -480,13 +480,6 @@ defmodule Aqua.Runner do
   message id), `:client_id`, `:attachments` (refs), `:model`, `:room`
   (the room the sender had open, `%{"athanor_id", "thread_id", ...}`).
 
-  The card tool (`Aqua.Providers.Card`) sends a person's act on a card
-  with `:card` (the act, judged in the acceptance,
-  `Arca.TurnStorage.accept_message/3`), its line the act as Aqua reads
-  it: their post, which opens or steers a turn as any post of theirs
-  does. Sent again under its `:client_id` it answers the first
-  acceptance, wherever that landed, and writes nothing.
-
   The crew's delivery consumer (`Aqua.Crew`) sends with `:sent_by` (the
   sender's name; `"person"` when absent), `:request` (the request row a
   delivery carries into its member's child thread) with `:crew`
@@ -1055,8 +1048,8 @@ defmodule Aqua.Runner do
       {:ok, %{message: row, turn: nil, replayed: replayed}} ->
         {:reply, {:ok, result(row, nil, replayed, :content)}, touch(state)}
 
-      # A replay answers the turn its first acceptance joined, which an
-      # act on a card sent again may have joined in another thread.
+      # A replay answers the turn its first acceptance joined, which may
+      # be a turn that has ended since.
       {:ok, %{message: row, turn: turn, replayed: true}} ->
         {:reply, {:ok, result(row, turn.id, true, :steer)}, touch(acknowledge(state, ctx))}
 
@@ -1235,8 +1228,7 @@ defmodule Aqua.Runner do
   # What a delivery adds to an acceptance: the reply address of the turn a
   # delivered request opens, the requests a reply answers, the consumer's
   # receipt, and for a post of the server's the wait it stands on and the
-  # sending job's claim; the act a person's post on a card makes; and the
-  # canvas acts a canvas's message tells.
+  # sending job's claim, and the canvas acts a canvas's message tells.
   defp crew_attrs(attrs, opts) do
     attrs
     |> put_present(:standing, Keyword.get(opts, :standing))
@@ -1245,7 +1237,6 @@ defmodule Aqua.Runner do
     |> put_present(:claim, Keyword.get(opts, :claim))
     |> put_present(:answers, opts |> Keyword.get(:reply) |> answers())
     |> put_present(:reply_address, opts |> Keyword.get(:request) |> reply_address())
-    |> put_present(:card, Keyword.get(opts, :card))
     |> put_present(:batch, Keyword.get(opts, :batch))
   end
 

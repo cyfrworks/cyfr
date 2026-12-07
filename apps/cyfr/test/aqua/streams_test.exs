@@ -186,7 +186,7 @@ defmodule Aqua.StreamsTest do
     end
 
     test "a workspace thread waits on its person once a card of it asks them, stopped or " <>
-           "not, and no longer once the person dismisses the card",
+           "not, and no longer once its canvas dismisses the card",
          %{ada: ada} do
       work = workspace!(ada.actor, "Book the trip")
       id = work.id
@@ -209,14 +209,12 @@ defmodule Aqua.StreamsTest do
       [card] = for %{kind: "card", card_id: nil} = row <- Threads.messages(ada.actor, id), do: row
 
       {:ok, _} =
-        Tape.accept(ada.ctx, id, %{
-          message: %{
-            author: ada.user.id,
-            sent_by: "person",
-            content: "not now",
-            client_id: "dismiss-1"
-          },
-          card: %{"card" => card.id, "act" => "dismiss"}
+        Tape.send_cards(ada.ctx, id, %{
+          frame: id,
+          canvas: Prima.EntryRef.build("t", "local", "canvas", "0.9.6"),
+          acts: [%{"card" => card.id, "act" => "dismiss"}],
+          person_id: ada.user.id,
+          origin: :interactive
         })
 
       refute match?({:ok, %{workspace_state: "needs_you"}}, Threads.get(ada.actor, id))

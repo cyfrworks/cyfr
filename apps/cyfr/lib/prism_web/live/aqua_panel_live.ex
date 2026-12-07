@@ -90,10 +90,16 @@ defmodule PrismWeb.AquaPanelLive do
   The desktop opens it for a canvas's `settings` of `aqua`, on the thread
   on screen, or at what a `ref` names: any thread of the person's
   athanor, an earlier day's or a crew member's included, reached as a
-  press reaches it; or a card, by its first row's id, whose thread is
-  reached (today's daily thread for a daily card) and whose pane opens at
-  the card (`{:open_card, id}`); and for its page key `threads` without a
-  `ref`, on All threads.
+  press reaches it, any other id on the thread on screen; and for its page
+  key `threads` without a `ref`, on All threads.
+
+  While a card of the daily thread waits on the person, the open panel
+  says Needs you: beside the day's name while a daily thread is shown,
+  and on Today while another thread is. It is read from the daily
+  thread's cards (`Aqua.cards_counts/2`, every day's through the daily
+  thread held, today's or the one shown) when the panel opens, and again
+  as the daily thread's cards move (`Cyfr.Bus.cards/2`'s `daily`); a
+  closed panel reads none.
 
   A page may ask it about something it shows (`Cyfr.Bus.AquaAsk`, on the
   page's own topic the session names, `aqua_ask`): a closed panel opens on
@@ -185,7 +191,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:room_feed, room_feed)
       |> assign(:ui_mode, session["ui_mode"])
       |> assign(:asked, nil)
-      |> assign(:card, nil)
+      |> assign(:daily_waits, false)
       |> assign(:screen, "daily")
       |> assign(:tab, "thread")
       |> assign(:steps, nil)
@@ -217,6 +223,7 @@ defmodule PrismWeb.AquaPanelLive do
       actor = Sanctum.Context.actor(focused)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, focused.user_id))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
 
       refocused
       |> assign(:phase, :ready)
@@ -318,26 +325,43 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The panel opens on what `ref` names in the person's athanor, reading
-  # today's as it stands: a thread, reached as a press reaches it, or a
-  # card by its first row, whose thread is reached and whose pane opens at
-  # it; with no `ref`, or one naming nothing of theirs, on the thread on
-  # screen. The workspace threads are read when it opens and whenever it
-  # turns: closed, the panel costs the page nothing.
+  # today's as it stands: a thread, reached as a press reaches it; with no
+  # `ref`, or one naming no thread of theirs, on the thread on screen. The
+  # workspace threads and whether a daily card waits are read when it
+  # opens, and the workspace threads again whenever it turns: closed, the
+  # panel costs the page nothing.
   defp open_on(socket, ref) do
     socket = assign(socket, :open, true)
 
-    with nil <- own_thread(socket, ref),
-         nil <- own_card(socket, ref) do
-      show_screen(socket)
-    else
-      {card, %{kind: "daily"}} ->
-        socket |> count_today() |> ask_screen("daily") |> show_today() |> open_card(card)
+    case own_thread(socket, ref) do
+      nil -> show_screen(socket)
+      thread -> socket |> count_today() |> reach(thread)
+    end
+    |> read_waits()
+  end
 
-      {card, thread} ->
-        socket |> count_today() |> reach(thread) |> open_card(card)
+  # Whether a card of the daily thread waits on the person, read through
+  # a daily thread, since any one reads every day's cards: the one the
+  # panel holds, today's or the one shown, or else the newest before
+  # today; with none, or unread, what was held stands. A closed panel
+  # reads nothing.
+  defp read_waits(%{assigns: %{open: true} = assigns} = socket) do
+    daily =
+      assigns.today || if(daily?(assigns.thread), do: assigns.thread) ||
+        earlier_daily(socket)
 
-      thread ->
-        socket |> count_today() |> reach(thread)
+    case daily && Aqua.cards_counts(socket.assigns.context, daily.id) do
+      %{waiting: waiting} -> assign(socket, :daily_waits, waiting > 0)
+      _unread -> socket
+    end
+  end
+
+  defp read_waits(socket), do: socket
+
+  defp earlier_daily(socket) do
+    case Threads.adjacent_day(actor(socket), Aqua.today(socket.assigns.context), :before) do
+      {:ok, daily} -> daily
+      _none -> nil
     end
   end
 
@@ -430,33 +454,6 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp read_steps(socket), do: socket
-
-  # A card of the person's athanor by its first row's id, with the thread
-  # it was written in, read under the panel's context. A daily card is
-  # reached on today's daily thread, whose pane draws every day's cards.
-  defp own_card(socket, id) when is_binary(id) and id != "" do
-    with {:ok, %{kind: "card", card_id: nil, thread_id: thread_id}} <-
-           Threads.get_message(actor(socket), id),
-         %{} = thread <- own_thread(socket, thread_id) do
-      {id, thread}
-    else
-      _none -> nil
-    end
-  end
-
-  defp own_card(_socket, _id), do: nil
-
-  # The pane opens at the card once it is live: at once in an open panel
-  # whose pane reported in, and in one just opened when its pane does.
-  defp open_card(socket, card), do: socket |> assign(:card, card) |> pass_card()
-
-  defp pass_card(%{assigns: %{card: card, pane: pid}} = socket)
-       when is_binary(card) and is_pid(pid) do
-    send(pid, {:open_card, card})
-    assign(socket, :card, nil)
-  end
-
-  defp pass_card(socket), do: socket
 
   # The thread shown was deleted, `removed` itself or its room: a crew
   # member's thread whose room stands goes back to that room, and any
@@ -790,7 +787,7 @@ defmodule PrismWeb.AquaPanelLive do
     socket = assign(socket, :pane, pid)
     current = socket.assigns.thread && socket.assigns.thread.id
     socket = if current != thread_id, do: switch_pane(socket, socket.assigns.thread), else: socket
-    {:noreply, socket |> pass_asked() |> pass_card()}
+    {:noreply, pass_asked(socket)}
   end
 
   # The pane asked for a thread of the person's: a crew member's thread or
@@ -872,9 +869,9 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_info(:threads, socket), do: {:noreply, socket}
 
   # The desktop opens the panel at what a `ref` names (a canvas's
-  # `settings` of `aqua`): any thread of the person's athanor, or a card
-  # by its first row, read under their context, or the thread on screen
-  # when the id names none of theirs.
+  # `settings` of `aqua`): any thread of the person's athanor, read under
+  # their context, or the thread on screen when the id names none of
+  # theirs.
   def handle_info({:open, thread_id}, %{assigns: %{phase: :ready}} = socket)
       when is_binary(thread_id) do
     {:noreply, socket |> open_on(thread_id) |> remember()}
@@ -914,6 +911,10 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
+
+  # A card of the daily thread moved: whether one waits is read again
+  # while the panel is open.
+  def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, read_waits(socket)}
 
   # The athanor moved: its seeding ended or it was renamed; read it again.
   def handle_info(
@@ -1075,6 +1076,13 @@ defmodule PrismWeb.AquaPanelLive do
             >
               {thread_name(@thread)}
             </span>
+            <span
+              :if={@daily_waits and daily?(@thread)}
+              id="aqua-panel-day-waits"
+              class="shrink-0 text-xs text-amber-300"
+            >
+              Needs you
+            </span>
             <button
               :if={daily?(@thread)}
               id="aqua-panel-day-after"
@@ -1094,7 +1102,11 @@ defmodule PrismWeb.AquaPanelLive do
               phx-click="today"
               class="ml-0.5 shrink-0 rounded-[7px] border border-border-default px-1.5 py-[2px] text-xs text-text-secondary hover:text-text-primary focus-visible:border-border-focus focus-visible:outline-none"
             >
-              Today
+              Today<span
+                :if={@daily_waits and not daily?(@thread)}
+                id="aqua-panel-today-waits"
+                class="text-amber-300"
+              > · Needs you</span>
             </button>
           </nav>
           <span class="flex-1"></span>

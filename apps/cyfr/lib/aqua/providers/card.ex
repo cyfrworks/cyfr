@@ -65,40 +65,24 @@ defmodule Aqua.Providers.Card do
   the answer withheld with a word to read again; a holder a takeover
   replaced joins nothing and is refused as superseded.
 
-  ## The acts: `act`
+  ## A canvas's acts: `act`
 
   `act` is external and interactive: a signed-in person or a paired
-  device, and no standing key. Its source is the call's context, never an
-  argument (`Sanctum.Context`'s `frame_thread` and `frame_ref`, which only
-  CYFR's own code sets):
-
-    * **From no frame, the person's own.** Each entry is their post, a
-      `text` row accepted as a person's message is, through the thread's
-      runner (`Aqua.Runner.send_message/4`'s `:card`), in an acceptance
-      of its own, so it opens or steers Aqua's turn at once. The entries
-      run in order and the list stops at the first refused,
-      `{:entry, index, reason}`, the entries before it standing. An entry
-      sent again under the `client_id` it was accepted under answers that
-      first receipt (`card`, `message`, `turn`, `replayed: true`) and
-      writes nothing, wherever it landed: that is asked first
-      (`Arca.Cards.retried/3`), before today's daily thread is made and
-      before the runner admits any work. An act on a
-      daily thread's card lands in today's daily thread, one on a
-      workspace thread's card in that thread. Its row keeps the card's
-      key, as named from where it lands, and its title, as read before
-      the act (`payload["card_as_read"]`), which Aqua reads with the act
-      (`Aqua.Reader.act/1`).
-    * **From a frame bound to a thread, that thread's canvas's send.**
-      The whole list is written together or not at all, as card rows in
-      the server's voice naming the canvas, with the one record that has
-      Aqua told (`Aqua.Tape.send_cards/3`); it opens and steers no turn.
-    * **From a frame bound to no thread,** refused
-      `:card_by_unbound_frame`, with nothing written.
+  device, and no standing key, sending from a thread's canvas. Its source
+  is the call's context, never an argument (`Sanctum.Context`'s
+  `frame_thread` and `frame_ref`, which only CYFR's own code sets). From
+  a frame bound to a thread it is that thread's canvas's send: the whole
+  list is written together or not at all, as card rows in the server's
+  voice naming the canvas, with the one record that has Aqua told
+  (`Aqua.Tape.send_cards/3`); it opens and steers no turn. From no frame,
+  or from a frame bound to no thread, it is refused `:card_not_by_canvas`,
+  with nothing written: a thread's canvas is the one place a card is
+  acted on.
   """
 
   @behaviour Prima.Provider
 
-  alias Aqua.{Reader, Runner, Tape}
+  alias Aqua.Tape
   alias Sanctum.Context
 
   # A list's page: at most this many cards, and no card past the bytes the
@@ -174,10 +158,6 @@ defmodule Aqua.Providers.Card do
              description: "the card's id: its first row's"
            ),
            Arg.new("act", :string, required: true, enum: Prima.Card.acts()),
-           Arg.new("client_id", :string,
-             description:
-               "the person's own id for this act, so a retry answers the first and writes nothing"
-           ),
            Arg.new("question", :string,
              description: "answer: the identity of the question answered, as the card gives it"
            ),
@@ -256,7 +236,7 @@ defmodule Aqua.Providers.Card do
         )
       ],
       description:
-        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole; act is the person's answer, dismissal or change of a card, or a canvas's, which Aqua is told.",
+        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole; act is a thread's canvas's answer, dismissal or change of a card, which Aqua is told.",
       title: "Cards"
     )
   end
@@ -687,21 +667,6 @@ defmodule Aqua.Providers.Card do
   # The acts
   # ---------------------------------------------------------------------------
 
-  defp act(%Context{frame_thread: nil} = ctx, acts) when is_list(acts) do
-    acts
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn {entry, index}, {:ok, done} ->
-      case person_act(ctx, entry) do
-        {:ok, receipt} -> {:cont, {:ok, [receipt | done]}}
-        {:error, reason} -> {:halt, {:error, {:entry, index, reason}}}
-      end
-    end)
-    |> case do
-      {:ok, done} -> {:ok, %{acts: Enum.reverse(done)}}
-      refused -> refused
-    end
-  end
-
   defp act(%Context{frame_thread: frame, frame_ref: %{} = ref} = ctx, acts)
        when is_binary(frame) and is_list(acts) do
     canvas = Prima.EntryRef.build("t", ref.publisher, ref.name, ref.version)
@@ -726,7 +691,7 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  defp act(%Context{}, _acts), do: {:error, :card_by_unbound_frame}
+  defp act(%Context{}, _acts), do: {:error, :card_not_by_canvas}
 
   # Where a canvas's send lands: today's daily thread for the daily
   # binding, the bound workspace thread for its own.
@@ -738,115 +703,6 @@ defmodule Aqua.Providers.Card do
   end
 
   defp frame_lands(_ctx, thread_id), do: {:ok, thread_id}
-
-  # One act of the person's: their post where the act lands, handed to
-  # that thread's runner as a person's message, worded as Aqua reads it.
-  # Each carries its `client_id`, which names it when it is sent again:
-  # a retry is answered before anything else is asked or made.
-  defp person_act(ctx, %{"card" => card_id} = entry) do
-    with {:ok, client_id} <- client_id(entry) do
-      case Arca.Cards.retried(Context.actor(ctx), client_id, entry) do
-        {:ok, nil} -> new_act(ctx, card_id, client_id, entry)
-        {:ok, first_thread} -> first_receipt(ctx, card_id, first_thread, client_id)
-        {:error, :client_id_reused} -> {:error, :client_id_reused}
-        {:error, reason} -> {:error, turn_refusal(reason)}
-      end
-    end
-  end
-
-  # The `client_id` an act's row keeps, by which its retry finds it: a
-  # message keeps none of whitespace alone (its cast reads one as empty),
-  # so such an id is no act's.
-  defp client_id(%{"client_id" => id}) when is_binary(id) do
-    if String.trim(id) == "", do: no_client_id(), else: {:ok, id}
-  end
-
-  defp client_id(_entry), do: no_client_id()
-
-  defp no_client_id,
-    do:
-      {:error,
-       {:invalid_argument, "An act of yours carries its client_id, sent again with a retry"}}
-
-  defp new_act(ctx, card_id, client_id, entry) do
-    with {:ok, %{thread_id: thread_id, key: key, card: card}} <- person_card(ctx, card_id) do
-      as_read = %{"key" => key, "title" => card.fields["title"]}
-      text = Reader.act(Map.merge(said(entry, card), as_read))
-      opts = [card: entry, payload: %{"card_as_read" => as_read}, client_id: client_id]
-
-      case Runner.send_message(ctx, thread_id, text, opts) do
-        {:ok, accepted} ->
-          {:ok,
-           %{
-             card: card_id,
-             message: accepted.message_id,
-             turn: accepted.turn_id,
-             replayed: accepted.replayed
-           }}
-
-        {:error, reason} ->
-          {:error, refusal(reason, card_id)}
-      end
-    end
-  end
-
-  # The receipt of the act's first acceptance, wherever it landed.
-  defp first_receipt(ctx, card_id, thread_id, client_id) do
-    case Tape.accepted(ctx, thread_id, client_id) do
-      {:ok, %{message: message, turn: turn}} ->
-        {:ok, %{card: card_id, message: message.id, turn: turn && turn.id, replayed: true}}
-
-      {:error, reason} ->
-        {:error, turn_refusal(reason)}
-    end
-  end
-
-  # The card an act names by its first row, the thread the act lands in,
-  # and the card as named and read from there.
-  defp person_card(ctx, card_id) do
-    with {:ok, %{kind: "card", card_id: nil} = first} <- Tape.message(ctx, card_id),
-         {:ok, %{kind: kind} = made_in} when kind in ["daily", "workspace"] <-
-           Tape.thread(ctx, first.thread_id),
-         {:ok, thread_id} <- act_lands(ctx, made_in),
-         key = named(first, made_in, thread_id),
-         {:ok, %{cards: [%{card: card}]}} <-
-           Arca.Cards.read(Context.actor(ctx), thread_id, card: key, per_card: 0) do
-      {:ok, %{thread_id: thread_id, key: key, card: card}}
-    else
-      {:error, reason} when reason in [:database_error, :instance_closed, :unavailable] ->
-        {:error, turn_refusal(reason)}
-
-      _no_card ->
-        {:error, {:not_found, "card", card_id}}
-    end
-  end
-
-  defp act_lands(ctx, %{kind: "daily"}) do
-    with {:ok, today} <- Aqua.Day.current(ctx), do: {:ok, today.id}
-  end
-
-  defp act_lands(_ctx, %{id: id}), do: {:ok, id}
-
-  # A card's key as named from the thread an act lands in: another day's
-  # carries its day.
-  defp named(first, %{id: id}, id), do: Prima.Card.key(first.seq)
-  defp named(first, %{day: %Date{} = day}, _thread_id), do: Prima.Card.key(first.seq, day)
-
-  # What the act says, as the line of the person's post: an answer's picks
-  # in the card's words as it reads now. The row keeps the act as the
-  # store judged it (`payload["card"]`), which is what Aqua reads.
-  defp said(%{"act" => "answer"} = entry, card) do
-    choices = List.wrap(card.fields["choices"])
-    picked = List.wrap(entry["picked"])
-
-    %{
-      "act" => "answer",
-      "labels" => for(index <- picked, label = Enum.at(choices, index), do: label),
-      "words" => entry["words"]
-    }
-  end
-
-  defp said(entry, _card), do: Map.take(entry, ["act", "set"])
 
   defp entry_card(entries, index) do
     case Enum.at(List.wrap(entries), index) do
@@ -876,7 +732,7 @@ defmodule Aqua.Providers.Card do
 
   # A send's refusal that is no entry's: a frame whose thread holds no
   # cards is no thread a canvas's send reaches.
-  defp send_refusal(:unbound, _frame), do: :card_by_unbound_frame
+  defp send_refusal(:unbound, _frame), do: :card_not_by_canvas
 
   defp send_refusal(reason, frame)
        when reason in [:frame_mismatch, :not_a_room, :thread_not_found],
@@ -884,9 +740,8 @@ defmodule Aqua.Providers.Card do
 
   defp send_refusal(reason, _frame), do: turn_refusal(reason)
 
-  # An entry's refusal, Arca's or the runner's, in the refusal table's
-  # rows (`Prima.Refusal`); a reason the table holds passes as it is.
-  defp refusal({:card, reason}, card), do: refusal(reason, card)
+  # An entry's refusal, Arca's, in the refusal table's rows
+  # (`Prima.Refusal`); a reason the table holds passes as it is.
   defp refusal(:not_found, card), do: {:not_found, "card", card || "named"}
 
   defp refusal(:dismissed, _card),
