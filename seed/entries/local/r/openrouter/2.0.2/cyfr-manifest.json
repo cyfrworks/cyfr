@@ -1,15 +1,15 @@
 {
-  "name": "openai",
-  "version": "2.0.1",
+  "name": "openrouter",
+  "version": "2.0.2",
   "publisher": "local",
-  "description": "OpenAI's models through the interface model:chat/chat@1.0.0: chat, answered whole and streamed on the run's events; describe, what this reagent can do and a model's limits; and models, the models your key reaches",
+  "description": "OpenRouter's models through the interface model:chat/chat@1.0.0: chat, answered whole and streamed on the run's events; describe, what this reagent can do and a model's limits; and models, the models your key reaches",
   "needs": {
     "api_key": {
-      "type": "api_key:openai.com",
-      "reason": "to call the OpenAI API with your key (platform.openai.com/api-keys)",
+      "type": "api_key:openrouter.ai",
+      "reason": "to call the OpenRouter API with your key (openrouter.ai/settings/keys)",
       "required": true,
       "fields": [
-        "OPENAI_API_KEY"
+        "OPENROUTER_API_KEY"
       ],
       "attach": {
         "in": "header",
@@ -17,14 +17,14 @@
         "template": "Bearer {value}"
       },
       "hosts": [
-        "api.openai.com"
+        "openrouter.ai"
       ]
     }
   },
   "caps": {
     "egress": {
       "domains": [
-        "api.openai.com"
+        "openrouter.ai"
       ],
       "methods": [
         "GET",
@@ -43,7 +43,7 @@
     }
   },
   "defaults": {
-    "base_url": "https://api.openai.com"
+    "base_url": "https://openrouter.ai/api/v1"
   },
   "examples": {
     "model:chat/chat@1.0.0#chat": [
@@ -52,7 +52,7 @@
         "description": "One turn: the answer streams on the run's events and returns whole",
         "args": {
           "request": {
-            "model": "gpt-5.2",
+            "model": "openai/gpt-5.2",
             "system": "Answer in one sentence.",
             "messages": [
               {
@@ -77,9 +77,9 @@
       },
       {
         "name": "Describe a model",
-        "description": "One model's context window and output ceiling, from this reagent's own table, without a key",
+        "description": "One model's context window and output ceiling, from OpenRouter's model listing, which takes the key",
         "args": {
-          "model": "gpt-5.2"
+          "model": "openai/gpt-5.2"
         }
       }
     ],

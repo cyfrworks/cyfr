@@ -162,14 +162,14 @@ FIXTURES = {
     "echo": memory.ECHO,
     "stub": os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "step_stub", "step_stub.wasm"),
     "probe": memory.PROBE,
-    "web": os.path.join(ROOT, "seed", "entries", "local", "r", "http", "2.0.3", "reagent.wasm"),
+    "web": os.path.join(ROOT, "seed", "entries", "local", "r", "http", "2.0.4", "reagent.wasm"),
 }
 REFS = {
     "spin": "r:local.spin:0.1.0",
     "echo": memory.ECHO_REF,
     "stub": "r:local.step-stub:0.1.0",
     "probe": memory.PROBE_REF,
-    "web": "r:local.http:2.0.3",
+    "web": "r:local.http:2.0.4",
 }
 # The spinning reagent's call: its `compute` never returns.
 SPIN = {"function": "compute", "args": {"input": "spin"}}
@@ -266,11 +266,11 @@ CREDENTIAL_HEADER_REFUSED = refused("credential_header_refused",
                                     "A request that names a connection carries no credential header.")
 # The shipped model reagents, each run as its seed artifact: the seed refs
 # this suite names.
-SHIPPED_MODELS = {name: "2.0.1" for name in ("openai", "openrouter")}
+SHIPPED_MODELS = {name: "2.0.2" for name in ("openai", "openrouter")}
 SHIPPED = {name: os.path.join(ROOT, "seed", "entries", "local", "r", name, version)
            for name, version in SHIPPED_MODELS.items()}
 SHIPPED_MANIFESTS = {}
-# The interface both export (seed/entries/local/r/openai/2.0.1/src/wit/chat.wit).
+# The interface both export (seed/entries/local/r/openai/2.0.2/src/wit/chat.wit).
 MODEL_CHAT = "model:chat/chat@1.0.0"
 # The model a shipped reagent's chat names, and the paths its `models` and
 # its `chat` ask its provider for.
@@ -715,7 +715,7 @@ def test_pinned_egress(stack, plane):
     plane.egress(EGRESS_HOSTS["metadata"], "metadata")
     # The resolution case's host is in no row: the plane resolves it to nothing.
     # Each refusal as the http reagent answers it: its `refused` failure, the
-    # runner's sentence and its kind (seed/entries/local/r/http/2.0.3/src/src/lib.rs's
+    # runner's sentence and its kind (seed/entries/local/r/http/2.0.4/src/src/lib.rs's
     # `sentence`; the runner's words.rs pin_denied, pin_metadata and
     # pin_resolution, of the URL's host).
     refusals = {

@@ -1154,7 +1154,7 @@ Every CLI command has a tool equivalent that a reagent, an agent or an HTTP clie
 
 ## The Model Reagents: `model:chat`
 
-Aqua's brains are the two model reagents that ship with every installation: `r:local.openai`, for OpenAI's API, and `r:local.openrouter`, for OpenRouter's. Aqua holds them in a fixed list and offers no other reagent as a brain. Both export one interface, `model:chat/chat@1.0.0`, which is theirs, not CYFR's: its WIT lives in the openai entry's crate (`seed/entries/local/r/openai/2.0.1/src/wit/chat.wit`) and is published in that entry's WIT folder, and CYFR's runtime, registry and publish checks read none of it. Aqua calls it by its qualified names, as any caller would, through the same JSON boundary, and so may your own reagent or agent. A reagent of yours that exports `model:chat` is an ordinary reagent: copy `chat.wit` to speak it too.
+Aqua's brains are the two model reagents that ship with every installation: `r:local.openai`, for OpenAI's API, and `r:local.openrouter`, for OpenRouter's. Aqua holds them in a fixed list and offers no other reagent as a brain. Both export one interface, `model:chat/chat@1.0.0`, which is theirs, not CYFR's: its WIT lives in the openai entry's crate (`seed/entries/local/r/openai/2.0.2/src/wit/chat.wit`) and is published in that entry's WIT folder, and CYFR's runtime, registry and publish checks read none of it. Aqua calls it by its qualified names, as any caller would, through the same JSON boundary, and so may your own reagent or agent. A reagent of yours that exports `model:chat` is an ordinary reagent: copy `chat.wit` to speak it too.
 
 The two are one crate with two builds: a Cargo feature picks the provider, and each build is its own entry and its own `reagent.wasm`. Each makes the HTTP call itself, and the key stays in the host: the reagent names its `api_key` connection on the request, and CYFR attaches the key bound on its profile. OpenAI's own models are reached with an OpenAI key; Anthropic's, Google's and xAI's through OpenRouter.
 
@@ -1364,9 +1364,9 @@ athanor starts from: provisioning copies each shipped version into the
 athanor's own `entries/` tree, registers it and mints its baseline
 consent. From then on the copy is the athanor's — served from its tree,
 counted in its storage. The shipped reagents are `r:local.openai` and
-`r:local.openrouter` 2.0.1 (the [model reagents](#the-model-reagents-modelchat)),
-`r:local.http` 2.0.3 (reading the web: a page as Markdown, a raw request,
-a page's links and its metadata) and `r:local.files` 1.0.1 (text, bytes,
+`r:local.openrouter` 2.0.2 (the [model reagents](#the-model-reagents-modelchat)),
+`r:local.http` 2.0.4 (reading the web: a page as Markdown, a raw request,
+a page's links and its metadata) and `r:local.files` 1.0.2 (text, bytes,
 lines, edits, globbing, searching and a tree in the athanor's storage).
 The rules:
 

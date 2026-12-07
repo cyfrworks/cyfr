@@ -5,7 +5,7 @@ defmodule Aqua.ModelChat do
   @moduledoc """
   Aqua's brains as a caller meets them: the model reagents' own
   interface, `model:chat/chat@1.0.0`, which `chat.wit` in the model crate
-  (`seed/entries/local/r/openai/2.0.1/src/wit/chat.wit`) defines and
+  (`seed/entries/local/r/openai/2.0.2/src/wit/chat.wit`) defines and
   nothing in CYFR's runtime, registry or publish checks reads. Aqua calls
   it by its qualified names, as any JSON caller would, through the same
   boundary (`Prima.Call`, `Prima.JsonForm`).
