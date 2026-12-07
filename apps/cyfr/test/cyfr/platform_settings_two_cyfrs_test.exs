@@ -104,15 +104,22 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     assert revision!(view_a) == revision + 1
   end
 
-  test "B, which can have no link, says so in its invitation forms and promises none; A's read as today",
+  test "B, which can have no link, says its invitation links open in a browser and people come in from one; A's read as today",
        %{a: a, b: b} do
-    no_link = "This CYFR has no link: people come in from a browser, at its address."
+    no_link = "An invitation link made here opens in a browser, at this CYFR's address."
 
     view_b = settings_page!(:b, b, "?setup=1")
     assert has_element?(view_b, ~s([data-test="invitation-no-link"]), no_link)
     refute has_element?(view_b, ~s([data-test="invitation-private"]))
     refute has_element?(view_b, ~s([data-test="invitation-server-link-none"]))
-    assert has_element?(view_b, ~s([data-test="setup-reach-how"]), "This CYFR has no link.")
+
+    assert has_element?(
+             view_b,
+             ~s([data-test="setup-reach-how"]),
+             "People come in from a browser at its browser address, where an invitation link opens."
+           )
+
+    refute has_element?(view_b, ~s([data-test="setup-reach-how"]), "by this CYFR's link")
     refute has_element?(view_b, ~s([data-test="setup-reach-how"]), "not connected")
 
     # A thread's invitation form at B says the same.
@@ -135,7 +142,8 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
 
     refute has_element?(view_a, ~s([data-test="invitation-no-link"]))
     assert has_element?(view_a, ~s([data-test="setup-reach-how"]))
-    refute has_element?(view_a, ~s([data-test="setup-reach-how"]), "This CYFR has no link.")
+    assert has_element?(view_a, "#invite-cyfr")
+    refute has_element?(view_a, "#invite-cyfr", no_link)
   end
 
   test "Settings' invitation form at B, which can have no link, asks for no CYFR app's request; A's does",

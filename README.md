@@ -1319,12 +1319,20 @@ A CYFR is made in three steps:
    certificate serves every name under a domain) and forward it to the
    proxy listener, passing on the client's `Host`, which chooses the CYFR,
    and `X-Forwarded-For` with the client's address as the one trusted hop.
-   One nginx site serves every name under `example.com`:
+   CYFR installs no proxy: install one on this machine yourself, since the
+   proxy listener answers on its loopback alone. One nginx site serves
+   every name under `example.com`, and sends plain http to https:
 
    ```nginx
    map $http_upgrade $connection_upgrade {
        default upgrade;
        ''      close;
+   }
+
+   server {
+       listen 80;
+       server_name *.example.com;
+       return 301 https://$host$request_uri;
    }
 
    server {
@@ -1361,7 +1369,11 @@ A CYFR is made in three steps:
    ```
 3. **The setup link.** `create` answers the new CYFR's id and its setup
    link, `https://acme.example.com/setup#<token>`; opened in a browser,
-   it sets up that CYFR's first person.
+   it sets up that CYFR's first person. Everyone else comes in from a
+   browser too, by an invitation link made on that CYFR: a hosted CYFR has
+   no link, so the
+   [Quick Start](#cyfr-on-a-server-the-cyfr-app-on-your-computer)'s
+   invitation for someone's CYFR app cannot be made there.
 
 Under the release's `CYFR_DATA_PATH`, each CYFR lies in `cyfrs/<id>/`:
 `cyfr.db`, `storage/` (or, with `CYFR_STORAGE=s3`, the bucket's prefix

@@ -567,7 +567,7 @@ defmodule PrismWeb.SharedThreadLive do
           id="shared-invite-no-link"
           class="text-xs text-gray-400"
         >
-          This CYFR has no link: people come in from a browser, at its address.
+          {no_link_words()}
         </p>
         <p
           :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and @linkable?}

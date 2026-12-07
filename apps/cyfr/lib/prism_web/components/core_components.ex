@@ -894,6 +894,14 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
+  # What an invitation form says on a CYFR with no link (no private
+  # address: a hosting machine's), where it makes no invitation for a CYFR
+  # app's request: the invitation links it makes work, and open in a
+  # browser.
+  @spec no_link_words() :: String.t()
+  def no_link_words,
+    do: "An invitation link made here opens in a browser, at this CYFR's address."
+
   # ============================================================================
   # Uploads
   # ============================================================================

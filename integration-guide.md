@@ -108,7 +108,7 @@ Or via MCP:
 }
 ```
 
-Making a key asks for the person's fresh confirmation first: the first call answers `-33505` `confirmation_required` ([Error Responses](#error-responses)), and once the person confirms it, the same body repeated with the answer's id beside the protocol fields, `"cyfr/confirmationId": "cnf_…"` in `params._meta`, makes the key. On a terminal, `cyfr key create` waits for the confirmation and repeats it for you; Ctrl-C there withdraws the request.
+Making a key asks for the person's fresh confirmation first: the first call answers `-33505` `confirmation_required` ([Error Responses](#error-responses)), and once the person confirms it, the same body repeated with the answer's id beside the protocol fields, `"cyfr/confirmationId": "cnf_…"` in `params._meta`, makes the key. On a terminal, `cyfr key create` shows the request and waits for Enter: pressed once you have confirmed, it repeats the call for you; Ctrl-C there withdraws the request.
 
 Response (the raw key is shown **only once**):
 
@@ -1300,7 +1300,7 @@ after seven days, and its code is shown only when it is made.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
-| `create` | optional `thread_id`, `name` | Make an invitation. With `thread_id`, a shared thread you sit in while it is active (never a pair), it seats its newcomer there; without, it names no thread, and only the platform administrator makes one (Settings, **Invite to this CYFR**). `name` is the name the new account page fills in. Answers the invitation and `invitation_url`, once, and `local_only: true` while CYFR's address is this computer's alone, so the link opens nowhere else |
+| `create` | optional `thread_id`, `name` | Make an invitation. With `thread_id`, a shared thread you sit in while it is active (never a pair), it seats its newcomer there; without, it names no thread, and only the platform administrator makes one (**Settings**, under **Invitation links**, **Create an invitation link**). `name` is the name the new account page fills in. Answers the invitation and `invitation_url`, once, and `local_only: true` while CYFR's address is this computer's alone, so the link opens nowhere else |
 | `list` | — | The invitations you made, or every one for the platform administrator, newest first: each with its `state` (`pending`, `redeemed`, `revoked`, `expired`), its expiry, the `name` it offers, the `thread_id` and, to a viewer seated there, `thread_title` it names, and, for a private invitation, the `app_code` the CYFR app it admits shows |
 | `revoke` | `invitation_id` | Close a pending invitation, as its issuer or the platform administrator |
 

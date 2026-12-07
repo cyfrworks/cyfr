@@ -40,8 +40,10 @@ defmodule PrismWeb.ChatOverlayLive do
   `room_feed`), by its id and title only, and `nil` once the overlay is
   closed or shows none. No frame is opened here and no message body
   leaves CYFR's code: the overlay is the desktop's own page code, given no
-  frame port and no bridge hook. Escape from inside the sheet and its ×
-  close it; a click elsewhere leaves it open.
+  frame port and no bridge hook. Escape from inside the sheet (its hook,
+  `ChatSheet`, hears it from any field or button in it) and its × close
+  it, the focus going back to Chat's button; a click elsewhere, or Escape
+  with the focus outside the sheet, leaves it open.
   """
 
   use PrismWeb, :live_view
@@ -437,8 +439,7 @@ defmodule PrismWeb.ChatOverlayLive do
         role="dialog"
         aria-label="Chat"
         tabindex="-1"
-        phx-keydown="close"
-        phx-key="Escape"
+        phx-hook="ChatSheet"
         data-showing={if @shared, do: "thread", else: "list"}
         class="chat-sheet z-[70] flex flex-col text-text-primary focus:outline-none"
       >

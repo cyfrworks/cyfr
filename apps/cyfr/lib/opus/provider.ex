@@ -224,6 +224,11 @@ defmodule Opus.Provider do
     {:error, "Execution not found in this chain: #{execution_id}"}
   end
 
+  # A run with no duration yet, one still open, reads "-" as the
+  # Executions list's column does, never "0ms".
+  defp duration(ms) when is_integer(ms), do: "#{ms}ms"
+  defp duration(nil), do: "-"
+
   # Format execution record as human-readable logs
   defp format_execution_logs(record) do
     lines = [
@@ -233,7 +238,7 @@ defmodule Opus.Provider do
       "Digest: #{record.reference_digest || "unknown"}",
       "Started: #{Prima.Time.iso8601(record.started_at)}",
       "Completed: #{Prima.Time.iso8601(record.completed_at) || "N/A"}",
-      "Duration: #{record.duration_ms || 0}ms",
+      "Duration: #{duration(record.duration_ms)}",
       "",
       "Reference: #{record.reference}",
       "",
