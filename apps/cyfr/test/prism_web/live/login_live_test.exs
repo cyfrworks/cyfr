@@ -1349,6 +1349,74 @@ defmodule PrismWeb.LoginLiveTest do
 
   test "a confirmation that names no page to return to says it is done and closes its tab",
        %{conn: conn, dir: dir} do
+    %{account: account, token: token, ctx: ctx, row: row, request: request} =
+      asked_to_confirm!(dir)
+
+    {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
+
+    render_hook(view, "account_answer", %{"answer" => answer_of(request, account)})
+    html = render_async(view, @answered_ms)
+    assert_push_event(view, "account:close", %{})
+
+    assert view |> element(~s([data-test="confirmed"])) |> render() =~
+             "This tab closes by itself."
+
+    refute has_element?(view, ~s([data-test="sign-in"]))
+    refute_vocabulary(html)
+
+    assert {:ok, %{state: "confirmed"}} =
+             Arca.PendingConfirmations.get(Sanctum.Context.actor(ctx), row.ref)
+  end
+
+  # A passkey tab left over from a request that ended before its answer
+  # came back: cancelled in the box, or confirmed from another tab.
+  for {ended, how} <- [cancelled: "was cancelled", confirmed: "was confirmed in another tab"] do
+    test "a leftover tab whose request #{how} says the request no longer waits and nothing " <>
+           "was changed",
+         %{conn: conn, dir: dir} do
+      %{account: account, token: token, ctx: ctx, row: row, request: request} =
+        asked_to_confirm!(dir)
+
+      end_request!(unquote(ended), ctx, row, account)
+
+      {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
+
+      render_hook(view, "account_answer", %{"answer" => answer_of(request, account)})
+      render_async(view, @answered_ms)
+
+      assert view |> element(~s([data-test="sign-in-error"])) |> render() =~
+               "This request is no longer waiting for a confirmation, so nothing was changed."
+
+      refute has_element?(view, ~s([data-test="confirmed"]))
+    end
+  end
+
+  defp end_request!(:cancelled, ctx, row, _account),
+    do: {:ok, _} = Arca.PendingConfirmations.cancel(Sanctum.Context.actor(ctx), row.ref)
+
+  defp end_request!(:confirmed, ctx, row, account) do
+    {:ok, %{request: other_tab}} =
+      Sanctum.SignIn.request(
+        Arca.Test.SuiteBoot.instance(),
+        :confirm,
+        {:session, ctx.session_token_hash},
+        ctx: ctx,
+        ref: row.ref,
+        entry: :loopback
+      )
+
+    assert {:ok, %{purpose: :confirm}} =
+             Sanctum.SignIn.answer(
+               Arca.Test.SuiteBoot.instance(),
+               answer_of(other_tab, account),
+               {:session, ctx.session_token_hash},
+               entry: :loopback
+             )
+  end
+
+  # The first person's pending confirmation of a credential entry, and the
+  # `confirm` request a passkey tab of their browser holds for it.
+  defp asked_to_confirm!(dir) do
     %{account: account, user: user, session_token: token} = first!(dir)
 
     {:ok, %{id: athanor_id}} =
@@ -1401,19 +1469,6 @@ defmodule PrismWeb.LoginLiveTest do
         entry: :loopback
       )
 
-    {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
-
-    render_hook(view, "account_answer", %{"answer" => answer_of(request, account)})
-    html = render_async(view, @answered_ms)
-    assert_push_event(view, "account:close", %{})
-
-    assert view |> element(~s([data-test="confirmed"])) |> render() =~
-             "This tab closes by itself."
-
-    refute has_element?(view, ~s([data-test="sign-in"]))
-    refute_vocabulary(html)
-
-    assert {:ok, %{state: "confirmed"}} =
-             Arca.PendingConfirmations.get(Sanctum.Context.actor(ctx), row.ref)
+    %{account: account, token: token, ctx: ctx, row: row, request: request}
   end
 end

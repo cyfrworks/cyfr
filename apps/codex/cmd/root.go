@@ -399,8 +399,8 @@ func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) stri
 			record = confirmation.Ref(id)
 		}
 		expiry := ""
-		if expiresAt, _ := payload["expires_at"].(string); expiresAt != "" {
-			expiry = fmt.Sprintf(" before %s", expiresAt)
+		if expiresAt, ok := confirmationExpiry(payload); ok {
+			expiry = " before " + expiresAt.Local().Format(localTimeLayout)
 		}
 		return fmt.Sprintf("Confirmation required: %s needs a fresh confirmation; nothing was changed.\n  Confirm %s in Prism or on the box%s, where this key or client is named as the one asking.", operation, record, expiry)
 	}
@@ -531,6 +531,10 @@ func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, 
 		return nil
 	}
 }
+
+// localTimeLayout is an instant as the person at the terminal reads it,
+// in its own zone, with the zone named.
+const localTimeLayout = "2006-01-02 15:04:05 MST"
 
 // confirmationExpiry is when the pending confirmation expires, if its
 // payload says.

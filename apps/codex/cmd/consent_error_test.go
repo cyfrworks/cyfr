@@ -272,7 +272,8 @@ func TestConfirmationRequired_RendersTheRefNeverTheSecret(t *testing.T) {
 	srv := newCLIServer(t, "", pendingSecret)
 	_, payload := loadSignal(t).value(t)
 	operation, _ := payload["operation"].(string)
-	expiresAt, _ := payload["expires_at"].(string)
+	expiresAt, _ := time.Parse(time.RFC3339, payload["expires_at"].(string))
+	deadline := expiresAt.Local().Format(localTimeLayout)
 
 	result, err := mcp.NewClient(srv.URL).CallTool(t.Context(), "vault", map[string]any{"action": "create"})
 	if err == nil {
@@ -292,7 +293,7 @@ func TestConfirmationRequired_RendersTheRefNeverTheSecret(t *testing.T) {
 	}
 
 	text := rendered.Error()
-	for _, want := range []string{pendingRef, "nothing was changed", "Prism", operation, "before " + expiresAt, "asking"} {
+	for _, want := range []string{pendingRef, "nothing was changed", "Prism", operation, "before " + deadline, "asking"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("rendered output lacks %q:\n%s", want, text)
 		}
@@ -340,13 +341,17 @@ func TestConfirmationRequired_WithoutDataStillSendsThePersonToPrism(t *testing.T
 }
 
 // The formatter alone, over the vector's payload: the operation, the ref of
-// the payload's id and the expiry, as the wire carries them.
+// the payload's id and the expiry, in the terminal's own zone, named.
 func TestFormatConsentError_ConfirmationRequired(t *testing.T) {
+	local := time.Local
+	time.Local = time.FixedZone("ACST", 9*3600+1800)
+	t.Cleanup(func() { time.Local = local })
+
 	tag, payload := loadSignal(t).value(t)
 	text := formatConsentError(&mcp.ConsentError{Tag: tag, Payload: payload}, nil)
 
 	want := "Confirmation required: vault.create needs a fresh confirmation; nothing was changed.\n" +
-		"  Confirm " + pendingRef + " in Prism or on the box before 2026-09-21T14:18:20.000000Z, where this key or client is named as the one asking."
+		"  Confirm " + pendingRef + " in Prism or on the box before 2026-09-21 23:48:20 ACST, where this key or client is named as the one asking."
 	if text != want {
 		t.Errorf("got:\n%s\nwant:\n%s", text, want)
 	}

@@ -359,6 +359,7 @@ defmodule Prima.RefusalTest do
     {{:door, :not_allowed}, :forbidden},
     {{:door, :unavailable}, :unavailable},
     {:answer_refused, :unauthenticated},
+    {:not_pending, :conflict},
     {:stale_head, :conflict},
     {:setup_closed, :forbidden},
     {:removed_here, :forbidden},
