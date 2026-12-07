@@ -34,7 +34,12 @@ defmodule PrismWeb.LoginLive do
   signature, answered in the tab the system layer opened, sends the
   browser back where its request named; one that named nowhere says it is
   done and closes its tab (`account:close`), since the page that asked
-  goes on by itself.
+  goes on by itself. A confirmation's answer that changed nothing, its
+  request no longer waiting (a tab left over after the request was
+  answered, cancelled or ended), sends a browser whose session still
+  stands, as `session_caller/4` reads it, to CYFR with that sentence as
+  its notice; a browser whose session ended is told it here, on the
+  sign-in page.
   A registry signature is completed here first, under the session it was
   bound to (`Compendium.complete_registry/2`): the signed request sent to
   the registry and what its success does done, as the `registry` tool
@@ -251,6 +256,9 @@ defmodule PrismWeb.LoginLive do
 
   defp answered(socket, {:ok, _done}), do: redirect(socket, to: ~p"/")
 
+  defp answered(socket, {:changed_nothing, reason}),
+    do: socket |> put_flash(:info, sentence(reason)) |> redirect(to: ~p"/")
+
   defp answered(socket, {:error, :signed_in_already}),
     do: socket |> assign(:signed_in_already, true) |> assign(:error, @signed_in_already)
 
@@ -322,6 +330,15 @@ defmodule PrismWeb.LoginLive do
       {:error, :answer_refused} = refused ->
         if match?({:ok, _}, session_caller(instance, bindings, entry, peer)),
           do: {:error, :signed_in_already},
+          else: refused
+
+      # A confirmation's answer that changed nothing (`answer/4` refuses
+      # only a `:confirm` request held here `:not_pending`), come back to
+      # a browser whose session still stands: the person is signed in and
+      # was not signing in, so they go to CYFR with the sentence.
+      {:error, :not_pending} = refused ->
+        if match?({:ok, _}, session_caller(instance, bindings, entry, peer)),
+          do: {:changed_nothing, :not_pending},
           else: refused
 
       outcome ->

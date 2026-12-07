@@ -1368,17 +1368,21 @@ defmodule PrismWeb.LoginLiveTest do
              Arca.PendingConfirmations.get(Sanctum.Context.actor(ctx), row.ref)
   end
 
+  @changed_nothing "This request is no longer waiting for a confirmation, so this answer " <>
+                     "changed nothing."
+
   # A passkey tab left over from a request that ended before its answer
   # came back: cancelled in the box, confirmed from another tab, past its
-  # deadline, or gone.
+  # deadline, or gone. The person is signed in and was not signing in, so
+  # the tab goes to CYFR with the sentence, never to the sign-in.
   for {ended, how} <- [
         cancelled: "was cancelled",
         confirmed: "was confirmed in another tab",
         expired: "passed its deadline",
         gone: "is gone"
       ] do
-    test "a leftover tab whose request #{how} says the request no longer waits and its " <>
-           "answer changed nothing",
+    test "a leftover tab whose request #{how} goes to CYFR saying the request no longer " <>
+           "waits and its answer changed nothing",
          %{conn: conn, dir: dir} do
       %{account: account, token: token, ctx: ctx, row: row, request: request} =
         asked_to_confirm!(dir)
@@ -1388,13 +1392,50 @@ defmodule PrismWeb.LoginLiveTest do
       {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
 
       render_hook(view, "account_answer", %{"answer" => answer_of(request, account)})
-      render_async(view, @answered_ms)
 
-      assert view |> element(~s([data-test="sign-in-error"])) |> render() =~
-               "This request is no longer waiting for a confirmation, so this answer changed nothing."
-
-      refute has_element?(view, ~s([data-test="confirmed"]))
+      assert {"/", %{"info" => @changed_nothing} = flash} = assert_redirect(view, @answered_ms)
+      assert map_size(flash) == 1
     end
+  end
+
+  test "a leftover tab whose session ended meanwhile is told on the sign-in page",
+       %{conn: conn, dir: dir} do
+    %{account: account, token: token, ctx: ctx, row: row, request: request} =
+      asked_to_confirm!(dir)
+
+    end_request!(:cancelled, ctx, row, account)
+    {:ok, :removed} = Sanctum.Session.destroy(Arca.Test.SuiteBoot.instance(), token, :loopback)
+
+    {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
+
+    render_hook(view, "account_answer", %{"answer" => answer_of(request, account)})
+    render_async(view, @answered_ms)
+
+    assert view |> element(~s([data-test="sign-in-error"])) |> render() =~ @changed_nothing
+    assert has_element?(view, ~s([data-test="sign-in"]))
+  end
+
+  # The store no longer holds the request the answer names, so nothing
+  # says it was a confirmation's: it takes a refused answer's way.
+  test "a confirmation's answer handed back twice is refused as an answer this browser " <>
+         "no longer holds",
+       %{conn: conn, dir: dir} do
+    %{account: account, token: token, request: request} = asked_to_confirm!(dir)
+    answer = answer_of(request, account)
+
+    {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
+    render_hook(view, "account_answer", %{"answer" => answer})
+    render_async(view, @answered_ms)
+    assert_push_event(view, "account:close", %{})
+
+    {:ok, again, _html} = conn |> with_session(token) |> live(~p"/login")
+    render_hook(again, "account_answer", %{"answer" => answer})
+    render_async(again, @answered_ms)
+
+    assert again |> element(~s([data-test="sign-in-error"])) |> render() =~
+             "This browser is signed in already, from another tab."
+
+    refute_redirected(again)
   end
 
   defp end_request!(:cancelled, ctx, row, _account),

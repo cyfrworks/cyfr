@@ -615,7 +615,9 @@ defmodule Sanctum.SignIn do
   `:setup_closed`, `:not_set_up`, `:not_standing`, the newcomer's own
   refusals (`Sanctum.Newcomer.admit/3`), a `:confirm`'s `:not_pending`
   (its record no longer waits: ended, expired or gone) and `:revoked`,
-  `:unavailable`.
+  `:unavailable`. `:not_pending` is a confirmation's alone: it is answered
+  only for a `:confirm` request held here, bound to what delivered the
+  answer and signed by its person (steps 1 to 5).
   """
   @spec answer(
           Prima.Instance.t(),
