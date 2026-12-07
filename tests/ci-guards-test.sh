@@ -11,7 +11,8 @@
 # stand-in gh, the last with the workflow that runs it),
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
-# scripts/release.sh's use of the seed guard, for test.yml's jobs divided
+# scripts/release.sh's use of the seed guard and its proof that HEAD is
+# green (against a stand-in gh, through jq), for test.yml's jobs divided
 # between runners: the partition runner test's groups, the Elixir shards, the browser shards' viewports and the app
 # image's groups and a person's machine's jobs (it reads test.yml through
 # PyYAML), for what lets a check
@@ -2537,6 +2538,120 @@ printf 'changed\n' > "$v1/a.txt"
 commit modify
 run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
 if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null; then pass "$label"; else fail "$label"; fi
+
+# --- scripts/release.sh's proof that HEAD is green on GitHub ---
+
+# A stand-in gh answers HEAD's check runs and workflow runs from
+# $GH_PROOF/check-runs (id, suite, completed, status, conclusion, name) and
+# $GH_PROOF/runs (created, id, suite, status, conclusion, event, file), one
+# line per run, through the script's own -q expression, as gh applies it to
+# each page. A stand-in mix stops the script at the first step after the
+# proof, so a passing proof makes nothing. The seed repository's main is
+# pushed to an origin of its own, so HEAD is main's head there.
+mkdir -p "$scratch/proof-bin"
+cat > "$scratch/proof-bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1" = api ] || exit 1
+url=$2
+shift 2
+q=
+while [ $# -gt 0 ]; do
+  case "$1" in -q) q=$2; shift 2 ;; *) shift ;; esac
+done
+head=$(git rev-parse HEAD)
+null='if . == "-" then null else . end'
+case "$url" in
+  "repos/{owner}/{repo}/commits/$head/check-runs?per_page=100")
+    jq -Rn "{check_runs: [inputs | split(\" \") | {id: (.[0] | tonumber), check_suite: {id: (.[1] | tonumber)},
+      completed_at: (.[2] | $null), status: .[3], conclusion: (.[4] | $null), name: (.[5:] | join(\" \"))}]}" "$GH_PROOF/check-runs" ;;
+  "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100")
+    jq -Rn "{workflow_runs: [inputs | split(\" \") | {created_at: .[0], id: (.[1] | tonumber),
+      check_suite_id: (.[2] | tonumber), status: .[3], conclusion: (.[4] | $null), event: .[5], path: .[6]}]}" "$GH_PROOF/runs" ;;
+  *) echo "gh: stand-in does not answer $url" >&2; exit 1 ;;
+esac | jq -r "$q"
+GH
+printf '#!/usr/bin/env bash\necho "mix: reached after the proof" >&2\nexit 1\n' > "$scratch/proof-bin/mix"
+chmod +x "$scratch/proof-bin/gh" "$scratch/proof-bin/mix"
+
+# Every case's HEAD holds a green Test run (suite 1); $1 and $2 are the
+# case's further check runs and workflow runs.
+proof_case() {
+  release_repo
+  git init -q --bare "$repo.origin"
+  git remote add origin "$repo.origin"
+  git push -q origin main
+  GH_PROOF="$scratch/proof-$repo_count"
+  mkdir -p "$GH_PROOF"
+  printf '1001 1 2026-12-07T21:40:00Z completed success Elixir shard 1\n%s' "$1" > "$GH_PROOF/check-runs"
+  printf '2026-12-07T21:14:32Z 100 1 completed success push .github/workflows/test.yml\n%s' "$2" > "$GH_PROOF/runs"
+  PATH="$scratch/proof-bin:$PATH" GH_PROOF="$GH_PROOF" run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
+}
+proved() {
+  [ "$code" -eq 1 ] && grep -qF "HEAD's tree is proved green on GitHub" "$scratch/out" &&
+    has_err "mix: reached after the proof" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null
+}
+not_proved() {
+  [ "$code" -eq 1 ] && grep -qF "is not proved green on GitHub" "$scratch/out" && grep -qxF "  $1" "$scratch/out" &&
+    ! has_err "mix: reached" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null
+}
+night=.github/workflows/host-nightly.yml
+nightly=.github/workflows/nightly.yml
+
+label="release.sh's proof passes a check whose failed run a later green run of it followed"
+proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The host\'s night\n2002 3 2026-12-07T22:28:00Z completed success The host\'s night\n' \
+  "2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch $night
+2026-12-07T22:23:05Z 201 3 completed success workflow_dispatch $night
+"
+check proved
+
+label="release.sh's proof refuses a check whose green run a later failed run of it followed"
+proof_case $'2001 2 2026-12-07T21:37:00Z completed success The host\'s night\n2002 3 2026-12-07T22:28:00Z completed failure The host\'s night\n' \
+  "2026-12-07T21:32:02Z 200 2 completed success workflow_dispatch $night
+2026-12-07T22:23:05Z 201 3 completed failure workflow_dispatch $night
+"
+check not_proved "completed failure The host's night"
+
+label="release.sh's proof refuses a workflow's failed job beside a later green job of that name in another workflow"
+proof_case $'2001 2 2026-12-07T21:37:00Z completed failure build\n2002 3 2026-12-07T22:28:00Z completed success build\n' \
+  "2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch .github/workflows/a.yml
+2026-12-07T22:23:05Z 201 3 completed success workflow_dispatch .github/workflows/b.yml
+"
+check not_proved "completed failure build"
+
+label="release.sh's proof refuses a failed check run of no workflow run beside a later green one of that name"
+proof_case $'2001 9 2026-12-07T21:37:00Z completed failure Another app\n2002 10 2026-12-07T22:28:00Z completed success Another app\n' ""
+check not_proved "completed failure Another app"
+
+label="release.sh's proof refuses a night's failed run beside a later run of the same file by another event"
+proof_case $'2001 2 2026-12-07T20:07:00Z completed failure The host\'s night\n2002 3 2026-12-08T02:17:30Z completed skipped The host\'s night\n2003 3 2026-12-08T02:18:00Z completed success Watch the host\'s night\n' \
+  "2026-12-07T20:02:00Z 200 2 completed failure workflow_dispatch $night
+2026-12-08T02:17:00Z 201 3 completed success schedule $night
+"
+check not_proved "completed failure The host's night"
+
+label="release.sh's proof refuses a failed run beside a later run of it that ended with no job"
+proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The host\'s night\n' \
+  "2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch $night
+2026-12-07T22:23:05Z 201 3 completed startup_failure workflow_dispatch $night
+"
+check not_proved "completed failure The host's night"
+
+# A run's later attempt keeps its run's id, suite and created_at; its
+# check runs are new ones, and the listing shows them in the suite's place.
+label="release.sh's proof refuses an earlier run's later attempt still running beside a later green run"
+proof_case $'3001 2 - in_progress - Nightly\n2001 3 2026-12-07T19:40:00Z completed success Nightly\n' \
+  "2026-12-06T18:37:00Z 200 2 in_progress - schedule $nightly
+2026-12-07T18:37:00Z 201 3 completed success schedule $nightly
+"
+check not_proved "in_progress - Nightly"
+
+label="release.sh's proof refuses an earlier run's later attempt that failed after a later green run"
+proof_case $'3001 2 2026-12-08T03:40:00Z completed failure Nightly\n2001 3 2026-12-07T19:40:00Z completed success Nightly\n' \
+  "2026-12-06T18:37:00Z 200 2 completed failure schedule $nightly
+2026-12-07T18:37:00Z 201 3 completed success schedule $nightly
+"
+check not_proved "completed failure Nightly"
 
 # --- scripts/ci/vocabulary.sh ---
 
