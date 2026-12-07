@@ -1529,7 +1529,7 @@ defmodule PrismWeb.SettingsLive do
               class="mt-2 text-xs text-gray-500"
               data-test="invitation-no-link"
             >
-              This CYFR has no link: people come in from a browser, at its address.
+              {no_link_words()}
             </p>
             <div
               :if={@context.platform_admin and @linkable?}
@@ -1982,8 +1982,7 @@ defmodule PrismWeb.SettingsLive do
             <p class="text-xs text-gray-400 mt-1" data-test="setup-reach-how">
               <%= cond do %>
                 <% is_nil(@private_address) -> %>
-                  People come in from a browser at its browser address, where an invitation
-                  link opens. This CYFR has no link.
+                  {no_link_words()}
                 <% @browser_address && @server_link -> %>
                   People come in from a browser at its browser address, where an invitation
                   link opens, and with the CYFR app by this CYFR's link.

@@ -109,7 +109,7 @@ A change that needs a fresh confirmation, such as making an API key, is confirme
 
 ### Joining by an invitation link
 
-An invitation link admits someone to a CYFR without opening it to everyone. The platform administrator creates one on **Settings** (**Invite to this CYFR**); anyone in a shared thread creates one that also seats the newcomer there, from the thread's header. The link is `<CYFR address>/invite#<code>`: it is shown once, works once, expires after seven days, and the CYFR keeps only the code's hash.
+An invitation link admits someone to a CYFR without opening it to everyone. The platform administrator creates one on **Settings**, under **Invitation links** (**Create an invitation link**); anyone in a shared thread creates one that also seats the newcomer there, from the thread's header. The link is `<CYFR address>/invite#<code>`: it is shown once, works once, expires after seven days, and the CYFR keeps only the code's hash.
 
 The page names who invited you, and to which thread. **Sign in with your account** signs you in with the account you have; **Create your account** makes one first, with any name the invitation offers filled in, which you may change. Either redeems the invitation: it makes you a person there, with your own athanor, if you are not one yet, seats you in the thread, and lets your identifier in from then on, so you sign in later without the link. That entry shows in the CYFR's allowlist, where its administrator can remove it. A deny always wins: an account the CYFR denies is refused, and the invitation stays unspent.
 
