@@ -184,7 +184,7 @@ VERDICTS="$(awk -v suites="$SUITES" '
     for (i = 1; i <= n; i++) { w = s[i]; id = w; sub(/ .*/, "", id); sub(/^[^ ]+ /, "", w); workflow[id] = w }
   }
   NF >= 6 {
-    name = $0; sub(/^([^ ]+ ){5}/, "", name)
+    name = $0; for (i = 0; i < 5; i++) sub(/^[^ ]+ /, "", name)
     check = ($2 in workflow) ? workflow[$2] " " name : "run " $1
     line = $4 " " $5 " " name
     if ($4 != "completed") { running[check] = running[check] line "\n"; next }
