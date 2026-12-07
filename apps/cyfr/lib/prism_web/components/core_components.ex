@@ -791,7 +791,9 @@ defmodule PrismWeb.CoreComponents do
   An instant as the server answers it (ISO 8601, or a `DateTime`), which
   the page's script shows in the one form a person reads a time, in their
   own zone: the `LocalTimes` hook on an element around it, or the system
-  layer's prompts (`time[data-local]`); nothing for no instant (nil). `clock` shows the hour and minute
+  layer's prompts (`time[data-local]`). Until the script runs, and without
+  it, the instant reads in UTC ("2026-12-07 15:06 UTC"); nothing for no
+  instant or one that does not parse. `clock` shows the hour and minute
   alone, with the date only when it is not the person's today; `seconds`
   adds the second, where it tells one thing from another.
   """
@@ -801,21 +803,29 @@ defmodule PrismWeb.CoreComponents do
   attr :rest, :global
 
   def local_time(assigns) do
-    assigns = update(assigns, :at, &iso8601/1)
+    assigns = update(assigns, :at, &instant/1)
 
     ~H"""
     <time
       :if={@at}
-      datetime={@at}
+      datetime={DateTime.to_iso8601(@at)}
       data-local={if(@clock, do: "clock", else: true)}
       data-seconds={@seconds}
       {@rest}
-    >{@at}</time>
+    >{Calendar.strftime(@at, if(@seconds, do: "%Y-%m-%d %H:%M:%S UTC", else: "%Y-%m-%d %H:%M UTC"))}</time>
     """
   end
 
-  defp iso8601(%DateTime{} = at), do: DateTime.to_iso8601(at)
-  defp iso8601(at), do: at
+  defp instant(%DateTime{} = at), do: DateTime.shift_zone!(at, "Etc/UTC")
+
+  defp instant(at) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, at, _offset} -> at
+      _ -> nil
+    end
+  end
+
+  defp instant(_at), do: nil
 
   @doc """
   A sentence with one instant in it, `{before, at, after}`, the instant in
@@ -833,16 +843,18 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   How long ago, or how far ahead, `at` is (`PrismWeb.DisplayHelpers.relative_time/1`):
   "2h ago", "in 3d"; past seven days either way, the instant itself, in
-  the person's own zone (`local_time/1`).
+  the person's own zone (`local_time/1`). `exact` puts the instant on a
+  line under the span, where no other place on the page shows it.
   """
   attr :at, :any, required: true
+  attr :exact, :boolean, default: false
 
   def ago(assigns) do
     assigns = assign(assigns, :span, PrismWeb.DisplayHelpers.relative_time(assigns.at))
 
     ~H"""
     <.local_time :if={match?(%DateTime{}, @span)} at={@span} />{if !match?(%DateTime{}, @span),
-      do: @span}
+      do: @span}<.local_time :if={@exact and !match?(%DateTime{}, @span)} at={@at} class="block" />
     """
   end
 

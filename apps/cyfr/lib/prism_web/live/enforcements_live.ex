@@ -313,11 +313,8 @@ defmodule PrismWeb.EnforcementsLive do
                   if(req_id, do: "cursor-pointer hover:bg-gray-800/40", else: "cursor-default")
                 ]}
               >
-                <td
-                  class="px-4 py-2 text-xs text-gray-400 whitespace-nowrap"
-                  title={f(log, :timestamp)}
-                >
-                  <.ago at={f(log, :timestamp)} />
+                <td class="px-4 py-2 text-xs text-gray-400 whitespace-nowrap">
+                  <.ago at={f(log, :timestamp)} exact />
                 </td>
                 <td class="px-4 py-2 text-sm whitespace-nowrap">
                   <span class={[

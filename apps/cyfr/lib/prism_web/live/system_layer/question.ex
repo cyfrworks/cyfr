@@ -53,6 +53,8 @@ defmodule PrismWeb.SystemLayer.Question do
 
   use Phoenix.Component
 
+  import PrismWeb.CoreComponents, only: [local_time: 1]
+
   alias Phoenix.LiveView.JS
   alias Prima.Question.Caller
 
@@ -316,14 +318,12 @@ defmodule PrismWeb.SystemLayer.Question do
               </dd>
               <dt class="text-gray-400">Waits until</dt>
               <dd>
-                <time
-                  datetime={DateTime.to_iso8601(@subject.deadline)}
-                  data-local="clock"
+                <.local_time
+                  at={@subject.deadline}
+                  clock
                   data-test="question-deadline"
                   class="whitespace-nowrap"
-                >
-                  {DateTime.to_iso8601(@subject.deadline)}
-                </time>
+                />
               </dd>
             </dl>
             <p

@@ -88,6 +88,8 @@ defmodule PrismWeb.SchedulesLive do
   @page 25
   @tool_page 1000
 
+  # A cron expression is read in UTC; a preset that names a time of day
+  # says so.
   @cron_presets [
     {"Every minute", "* * * * *"},
     {"Every 5 minutes", "*/5 * * * *"},
@@ -96,11 +98,11 @@ defmodule PrismWeb.SchedulesLive do
     {"Every hour", "0 * * * *"},
     {"Every 6 hours", "0 */6 * * *"},
     {"Every 12 hours", "0 */12 * * *"},
-    {"Daily at midnight", "0 0 * * *"},
-    {"Daily at 9am", "0 9 * * *"},
-    {"Weekdays at 9am", "0 9 * * 1-5"},
-    {"Weekly (Sunday midnight)", "0 0 * * 0"},
-    {"Monthly (1st at midnight)", "0 0 1 * *"},
+    {"Daily at midnight UTC", "0 0 * * *"},
+    {"Daily at 9am UTC", "0 9 * * *"},
+    {"Weekdays at 9am UTC", "0 9 * * 1-5"},
+    {"Weekly (Sunday midnight UTC)", "0 0 * * 0"},
+    {"Monthly (1st at midnight UTC)", "0 0 1 * *"},
     {"Custom", "custom"}
   ]
 
@@ -811,7 +813,7 @@ defmodule PrismWeb.SchedulesLive do
                   class="font-mono"
                 />
                 <p class="mt-1 text-xs text-gray-500">
-                  Format: minute hour day-of-month month day-of-week
+                  Format: minute hour day-of-month month day-of-week, read in UTC
                 </p>
               </div>
               <div>
@@ -1058,13 +1060,13 @@ defmodule PrismWeb.SchedulesLive do
                     </.badge>
                   </td>
                   <td class="px-4 py-3 text-sm whitespace-nowrap">
-                    <span class="text-xs text-gray-400" title={f(sched, :next_run_at)}>
-                      <.ago at={f(sched, :next_run_at)} />
+                    <span class="text-xs text-gray-400">
+                      <.ago at={f(sched, :next_run_at)} exact />
                     </span>
                   </td>
                   <td class="px-4 py-3 text-sm whitespace-nowrap">
-                    <span class="text-xs text-gray-400" title={f(sched, :last_run_at)}>
-                      <.ago at={f(sched, :last_run_at)} />
+                    <span class="text-xs text-gray-400">
+                      <.ago at={f(sched, :last_run_at)} exact />
                     </span>
                   </td>
                   <td class="px-4 py-3 text-sm text-gray-300">
@@ -1192,8 +1194,8 @@ defmodule PrismWeb.SchedulesLive do
                       {interval_label(f(feed, :interval_minutes))}
                     </td>
                     <td class="px-4 py-3 text-sm whitespace-nowrap">
-                      <span class="text-xs text-gray-400" title={f(feed, :at)}>
-                        <.ago at={f(feed, :at)} />
+                      <span class="text-xs text-gray-400">
+                        <.ago at={f(feed, :at)} exact />
                       </span>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-300 truncate">

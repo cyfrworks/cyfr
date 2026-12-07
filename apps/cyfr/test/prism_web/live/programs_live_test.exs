@@ -67,8 +67,8 @@ defmodule PrismWeb.ProgramsLiveTest do
   # When a terminal opened, as its frame's heading and its line on the
   # page write it for the page's script: the instant, which the person's
   # browser shows in their own zone to the second
-  # (`PrismWeb.TerminalComponent.opened/1`).
-  defp opened(at), do: "opened at " <> DateTime.to_iso8601(at)
+  # (`PrismWeb.TerminalComponent.opened/1`), in UTC until it does.
+  defp opened(at), do: "opened at " <> Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
 
   # The memory panel's sentence of what has not answered, its time an
   # element the person's browser shows in their own zone, by the clock on
@@ -88,7 +88,11 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     {:ok, written, 0} = DateTime.from_iso8601(iso)
     assert abs(DateTime.diff(written, at)) <= 1
-    said |> LazyHTML.text() |> String.trim() |> String.replace(iso, "<time>")
+
+    said
+    |> LazyHTML.text()
+    |> String.trim()
+    |> String.replace(Calendar.strftime(written, "%Y-%m-%d %H:%M UTC"), "<time>")
   end
 
   # How long a test waits for a call's answer to reach the page.

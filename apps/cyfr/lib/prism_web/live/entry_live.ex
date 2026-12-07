@@ -669,8 +669,8 @@ defmodule PrismWeb.EntryLive do
 
   # A standing answer as the person reads it: "Never allowed" only for a
   # denial that lasts always, as the card's "Never" is; a time it
-  # lasts until is shown in the person's own time zone (`time[data-local]`,
-  # which the section's hook rewrites), and reads in UTC until it is.
+  # lasts until is shown in the person's own time zone (`local_time/1`,
+  # which the section's hook rewrites).
   attr :answer, :map, required: true
 
   defp answer_words(%{answer: %{effect: "deny", until: nil}} = assigns) do
@@ -678,18 +678,12 @@ defmodule PrismWeb.EntryLive do
   end
 
   defp answer_words(assigns) do
-    until = assigns.answer.until
-
     assigns =
-      assign(assigns,
-        verb: if(assigns.answer.effect == "allow", do: "Allowed", else: "Denied"),
-        until: until && DateTime.to_iso8601(until),
-        utc: until && Calendar.strftime(until, "%Y-%m-%d %H:%M UTC")
-      )
+      assign(assigns, :verb, if(assigns.answer.effect == "allow", do: "Allowed", else: "Denied"))
 
     ~H"""
-    {@verb} {when_words(@answer.caller)}, {if @until, do: "until", else: "always"}
-    <time :if={@until} datetime={@until} data-local data-test="permission-until">{@utc}</time>
+    {@verb} {when_words(@answer.caller)}, {if @answer.until, do: "until", else: "always"}
+    <.local_time at={@answer.until} data-test="permission-until" />
     """
   end
 

@@ -270,7 +270,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           |> String.split()
           |> Enum.join(" ")
 
-        assert frame =~ ~r/^Started by you Reagent local\.tables Waits until \S+/
+        assert frame =~
+                 ~r/^Started by you Reagent local\.tables Waits until ?\d{4}-\d\d-\d\d \d\d:\d\d UTC/
 
         assert has_element?(
                  view,
@@ -287,10 +288,12 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                  ~s([data-test="question-words"] + [data-test="question-frame"])
                )
 
-        # In the person's own time zone, as the layer's script writes it.
+        # In the person's own time zone, as the layer's script writes it,
+        # and in UTC until it does.
         assert has_element?(
                  view,
-                 ~s(time[data-test="question-deadline"][data-local][datetime$="Z"])
+                 ~s(time[data-test="question-deadline"][data-local][datetime$="Z"]),
+                 ~r/\A\s*\d{4}-\d\d-\d\d \d\d:\d\d UTC\s*\z/
                )
 
         assert has_element?(

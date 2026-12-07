@@ -521,7 +521,7 @@ defmodule PrismWeb.ExecutionsLive do
                       <span class="text-blue-400 font-mono text-xs" title={eid}>{short(eid)}</span>
                     </td>
                     <td class="px-4 py-2 text-sm whitespace-nowrap">
-                      <span class="text-xs text-gray-400" title={f(exec, :started_at)}>
+                      <span class="text-xs text-gray-400">
                         <.ago at={f(exec, :started_at)} />
                       </span>
                     </td>
@@ -611,11 +611,16 @@ defmodule PrismWeb.ExecutionsLive do
         </div>
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Started</dt>
-          <dd class="text-white mt-0.5 text-xs truncate">{f(@detail, :started_at)}</dd>
+          <dd class="text-white mt-0.5 text-xs truncate">
+            <.local_time at={f(@detail, :started_at)} seconds />
+          </dd>
         </div>
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Completed</dt>
-          <dd class="text-white mt-0.5 text-xs truncate">{f(@detail, :completed_at) || "—"}</dd>
+          <dd class="text-white mt-0.5 text-xs truncate">
+            <.local_time at={f(@detail, :completed_at)} seconds />{if !f(@detail, :completed_at),
+              do: "—"}
+          </dd>
         </div>
       </dl>
 

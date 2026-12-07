@@ -2150,7 +2150,7 @@ defmodule PrismWeb.ConsentSheetComponent do
     ~H"""
     <div class="consent-sheet__row" data-row="credential" data-node={@row["node"]}>
       <p class="consent-sheet__sentence">{credential_sentence(@row["node"], @row["values"])}</p>
-      <div>Lifetime: {lifetime_label(@row["values"]["lifetime"])}</div>
+      <div>Lifetime: <.lifetime_label lifetime={@row["values"]["lifetime"]} /></div>
       <div :if={@row["values"]["suggested"] == true}>Suggested</div>
       <div :if={@row["values"]["choice_required"] == true}>Choose which entry to use</div>
       <div>Fields: {field_map_label(@row["values"]["fields"], "none")}</div>
@@ -2997,10 +2997,14 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp disclosure_label(_not_disclosed),
     do: "CYFR attaches the value and the reagent never holds it."
 
-  defp lifetime_label(%{"kind" => "standing"}), do: "until revoked"
-  defp lifetime_label(%{"kind" => "until", "until" => until}), do: "until #{until}"
-  defp lifetime_label(%{"kind" => "once"}), do: "one run"
-  defp lifetime_label(_lifetime), do: ""
+  defp lifetime_label(%{lifetime: %{"kind" => "until", "until" => until}} = assigns) do
+    assigns = assign(assigns, :until, until)
+    ~H"until <.local_time at={@until} />"
+  end
+
+  defp lifetime_label(%{lifetime: %{"kind" => "standing"}} = assigns), do: ~H"until revoked"
+  defp lifetime_label(%{lifetime: %{"kind" => "once"}} = assigns), do: ~H"one run"
+  defp lifetime_label(assigns), do: ~H""
 
   # What a stream reads, as its declaration says it; nothing for a stream
   # the catalogue does not hold or that says nothing, which no canvas reads.

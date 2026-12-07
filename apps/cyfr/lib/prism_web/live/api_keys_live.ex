@@ -312,7 +312,7 @@ defmodule PrismWeb.ApiKeysLive do
           </:col>
           <:col :let={key} label="Tools">{format_tools(key[:tools])}</:col>
           <:col :let={key} label="Created">
-            <.local_time :if={key[:created_at]} at={key[:created_at]} /><span :if={!key[:created_at]}>-</span>
+            <.local_time at={key[:created_at]} /><span :if={!key[:created_at]}>-</span>
           </:col>
           <:col :let={key} label="Actions">
             <div class="flex gap-2">

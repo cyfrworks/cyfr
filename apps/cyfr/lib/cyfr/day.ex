@@ -26,8 +26,6 @@ defmodule Cyfr.Day do
 
   alias Sanctum.Tenancy.Users
 
-  @utc "UTC"
-
   @doc "The date now for `user_id`, a person of `instance`."
   @spec today(Prima.Instance.t(), String.t() | nil) :: Date.t()
   def today(instance, user_id), do: date(instance, user_id, DateTime.utc_now())
@@ -35,17 +33,20 @@ defmodule Cyfr.Day do
   @doc "The date `at` falls on for `user_id`, a person of `instance`."
   @spec date(Prima.Instance.t(), String.t() | nil, DateTime.t()) :: Date.t()
   def date(instance, user_id, %DateTime{} = at),
-    do: instance |> local(user_id, at) |> DateTime.to_date()
+    do: (local(instance, user_id, at) || at) |> DateTime.to_date()
 
   @doc """
-  `at` on the clock of `user_id`, a person of `instance`: in their zone,
-  which the result names (`time_zone`), or in UTC as `date/3` reads it.
+  `at` on the clock of `user_id`, a person of `instance`, in their zone,
+  which the result names (`time_zone`); nil when their zone is not known,
+  where `date/3` reads UTC.
   """
-  @spec local(Prima.Instance.t(), String.t() | nil, DateTime.t()) :: DateTime.t()
+  @spec local(Prima.Instance.t(), String.t() | nil, DateTime.t()) :: DateTime.t() | nil
   def local(instance, user_id, %DateTime{} = at) do
-    case DateTime.shift_zone(at, zone_of(instance, user_id), Tz.TimeZoneDatabase) do
-      {:ok, local} -> local
-      {:error, _unknown} -> at
+    with zone when is_binary(zone) <- zone_of(instance, user_id),
+         {:ok, local} <- DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase) do
+      local
+    else
+      _unknown -> nil
     end
   end
 
@@ -54,9 +55,9 @@ defmodule Cyfr.Day do
          zone when is_binary(zone) <- Users.prefs(user)["time_zone"] do
       zone
     else
-      _none -> @utc
+      _none -> nil
     end
   end
 
-  defp zone_of(_instance, _no_person), do: @utc
+  defp zone_of(_instance, _no_person), do: nil
 end

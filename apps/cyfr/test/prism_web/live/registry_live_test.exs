@@ -574,8 +574,21 @@ defmodule PrismWeb.RegistryLiveTest do
       html = render(view)
       assert html =~ "Manage <span class=\"font-mono\">acme.dev</span>"
       assert html =~ "build server"
-      assert html =~ "made by alice · issued 2026-11-01T10:00:00Z · never used"
-      assert html =~ "revoked 2026-10-20T10:00:00Z"
+
+      lines =
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#registry-page[phx-hook=LocalTimes] li p")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
+
+      assert "made by alice · issued 2026-11-01 10:00 UTC · never used" in lines
+      assert "issued 2026-10-01 10:00 UTC · never used · revoked 2026-10-20 10:00 UTC" in lines
+      # Each instant is a time the page shows in the person's own zone.
+      assert has_element?(
+               view,
+               ~s(#registry-page li p time[data-local][datetime="2026-10-20T10:00:00Z"])
+             )
+
       # Only a standing token offers Revoke.
       assert has_element?(
                view,

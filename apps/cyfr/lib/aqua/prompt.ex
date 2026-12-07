@@ -397,14 +397,25 @@ defmodule Aqua.Prompt do
   # does not: placed any earlier it would make every section after it a
   # new prefix each minute. The date and the hour are the person's, in
   # the zone their day is read in (`Cyfr.Day`), which it names, and then
-  # in UTC, the zone a schedule's cron expression is read in.
+  # in UTC, the zone a schedule's cron expression is read in; in UTC alone,
+  # saying so, when their zone is not known.
   defp clock(%Context{instance: instance, user_id: user_id}) do
     now = DateTime.utc_now()
-    local = Cyfr.Day.local(instance, user_id, now)
 
     [
       @section,
-      "## Now\n\nCurrent date: ",
+      "## Now\n\nCurrent date: " | now_words(Cyfr.Day.local(instance, user_id, now), now)
+    ]
+  end
+
+  defp now_words(nil, now),
+    do: [
+      Calendar.strftime(now, "%Y-%m-%d, %A, %H:%M UTC"),
+      "; the person's time zone is not known"
+    ]
+
+  defp now_words(local, now) do
+    [
       Calendar.strftime(local, "%Y-%m-%d, %A, %H:%M"),
       " in the person's time zone, ",
       local.time_zone,

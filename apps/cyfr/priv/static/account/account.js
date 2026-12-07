@@ -826,9 +826,10 @@
 
   // js/local_time.js
   var FORM = { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" };
-  function shownTime(at, locale = void 0) {
+  function shownTime(at, locale = void 0, seconds = false) {
     const date = at instanceof Date ? at : new Date(at);
-    return Number.isNaN(date.getTime()) ? null : date.toLocaleString(locale, FORM);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleString(locale, seconds ? { ...FORM, second: "2-digit" } : FORM);
   }
 
   // account/pages/common.js

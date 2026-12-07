@@ -660,7 +660,7 @@ defmodule PrismWeb.RegistryLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="space-y-6">
+    <div id="registry-page" class="space-y-6" phx-hook="LocalTimes">
       <div class="flex items-start justify-between gap-4">
         <div>
           <h2 class="text-lg font-semibold text-white">My Registry</h2>
@@ -887,7 +887,7 @@ defmodule PrismWeb.RegistryLive do
               <div>
                 <span class="text-gray-200">{token["label"]}</span>
                 <p class="text-xs text-gray-500">
-                  {token_line(token)}
+                  <.token_line token={token} />
                 </p>
               </div>
               <button
@@ -1283,22 +1283,33 @@ defmodule PrismWeb.RegistryLive do
 
   defp member_rows({:ok, rows}), do: Enum.filter(rows, &is_binary(&1["handle"]))
 
-  defp token_line(token) do
-    [
-      {"made by ", token["handle"]},
-      {"issued ", token["created_at"]},
-      if(token["last_used_at"],
-        do: {"last used ", token["last_used_at"]},
-        else: {"never used", ""}
-      ),
-      {"revoked ", token["revoked_at"]}
-    ]
-    |> Enum.flat_map(fn
-      {"never used", ""} -> ["never used"]
-      {words, value} when is_binary(value) and value != "" -> [words <> value]
-      _absent -> []
-    end)
-    |> Enum.join(" · ")
+  # Who made a push token, when it was issued, last used and revoked,
+  # each instant in the person's own zone.
+  defp token_line(assigns) do
+    token = assigns.token
+
+    parts =
+      Enum.filter(
+        [
+          token["handle"] && {"made by " <> token["handle"], nil},
+          token["created_at"] && {"issued ", token["created_at"]},
+          if(token["last_used_at"],
+            do: {"last used ", token["last_used_at"]},
+            else: {"never used", nil}
+          ),
+          token["revoked_at"] && {"revoked ", token["revoked_at"]}
+        ],
+        & &1
+      )
+
+    assigns = assign(assigns, :parts, Enum.with_index(parts))
+
+    ~H"""
+    <span :for={{{words, at}, i} <- @parts}>{if i > 0, do: " · "}{words}<.local_time
+      :if={at}
+      at={at}
+    /></span>
+    """
   end
 
   defp role_label("admin"), do: "Administrator"

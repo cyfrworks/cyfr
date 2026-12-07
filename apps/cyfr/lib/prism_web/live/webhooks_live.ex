@@ -629,9 +629,7 @@ defmodule PrismWeb.WebhooksLive do
             </div>
           </:col>
           <:col :let={hook} label="Created">
-            <.local_time :if={hook[:created_at]} at={hook[:created_at]} /><span :if={
-              !hook[:created_at]
-            }>-</span>
+            <.local_time at={hook[:created_at]} /><span :if={!hook[:created_at]}>-</span>
           </:col>
           <:col :let={hook} label="Actions">
             <div class="flex flex-col items-start gap-2 sm:flex-row" data-test="webhook-actions">

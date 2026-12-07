@@ -607,7 +607,12 @@ function sheet(page) {
     const credentials = [...root.querySelectorAll('[data-row="credential"]')].map((r) => {
       const lines = [...r.children].map(text);
       const binding = (lines.find((l) => l && l.startsWith("Binding: ")) || "").slice("Binding: ".length);
-      const lifetime = (lines.find((l) => l && l.startsWith("Lifetime: ")) || "").slice("Lifetime: ".length);
+      // An until is a time the page shows in her own zone; the proof reads
+      // the instant it holds.
+      const lifetimeLine = [...r.children].find((c) => (text(c) || "").startsWith("Lifetime: "));
+      const until = lifetimeLine && lifetimeLine.querySelector("time[datetime]");
+      const lifetime = until ? `until ${until.getAttribute("datetime")}`
+        : (lines.find((l) => l && l.startsWith("Lifetime: ")) || "").slice("Lifetime: ".length);
       const fields = (lines.find((l) => l && l.startsWith("Fields: ")) || "").slice("Fields: ".length);
       const controls = r.querySelector('[data-test="grant-lifetime"]');
       return {

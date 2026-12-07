@@ -121,10 +121,15 @@ defmodule PrismWeb.SettingsLiveTest do
 
       refute has_element?(view, ~s([data-test="invitation-app"]))
 
-      # Its expiry is the browser's to show, in the person's own zone.
+      # Its expiry is the browser's to show, in the person's own zone; UTC
+      # is only the element's text until the page's script runs.
       [expires] = view |> element("#invite-cyfr table") |> render() |> times() |> Enum.take(1)
       assert {:ok, _at, 0} = DateTime.from_iso8601(expires)
-      refute view |> element("#invite-cyfr table") |> render() =~ "UTC"
+
+      refute view
+             |> element("#invite-cyfr table")
+             |> render()
+             |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
       code = link |> String.split("#") |> List.last()
       assert has_element?(view, ~s([data-test="invitation-copy"]))
@@ -970,8 +975,9 @@ defmodule PrismWeb.SettingsLiveTest do
       assert added_at(view, device_kid) == device_added.at
 
       # Every time on the card is the browser's to show, in the one form a
-      # person reads a time, in their own zone: none is written in UTC here.
-      refute card =~ "UTC"
+      # person reads a time, in their own zone: none is written in UTC here
+      # but as an element's text until the page's script runs.
+      refute String.replace(card, ~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
       for time <- view |> element(~s([data-test="keys"])) |> render() |> times(),
           do: assert({:ok, _at, 0} = DateTime.from_iso8601(time))
@@ -2084,7 +2090,9 @@ defmodule PrismWeb.SettingsLiveTest do
 
       {:ok, at, 0} = DateTime.from_iso8601(iso)
       assert abs(DateTime.diff(at, an_hour_ago)) <= 1
-      assert said |> LazyHTML.text() |> String.trim() == before <> iso <> rest
+
+      assert said |> LazyHTML.text() |> String.trim() ==
+               before <> Calendar.strftime(at, "%Y-%m-%d %H:%M UTC") <> rest
 
       assert section |> String.split(~s(data-test="memory-machine")) |> length() == 2
     end

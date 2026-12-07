@@ -1285,6 +1285,12 @@ defmodule PrismWeb.SystemLayerTest do
       assert [%{"values" => %{"lifetime" => %{"kind" => "until", "until" => ^until}}}] =
                credential_rows(preview)
 
+      # Its Lifetime line shows that until in the person's own zone.
+      assert has_element?(
+               view,
+               ~s([data-row="credential"] div time[data-local][datetime="#{until}"])
+             )
+
       assert has_element?(view, ~s([data-lifetime="1h"][aria-pressed="true"]))
 
       click(view, ~s([data-lifetime="session"]))
@@ -5883,7 +5889,10 @@ defmodule PrismWeb.SystemLayerTest do
                ~s([data-test="confirmation-asker"] time[data-local][datetime="2026-12-07T01:25:00Z"])
              )
 
-      refute view |> element(~s([data-test="confirmation-asker"])) |> render() =~ "UTC"
+      refute view
+             |> element(~s([data-test="confirmation-asker"]))
+             |> render()
+             |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
       assert view
              |> element(~s([data-test="confirmation-asker"]))
@@ -5892,7 +5901,7 @@ defmodule PrismWeb.SystemLayerTest do
              |> LazyHTML.text()
              |> String.replace(~r/\s+/, " ")
              |> String.trim() ==
-               "Asked by a browser signed in with passkey since 2026-12-07T01:25:00Z."
+               "Asked by a browser signed in with passkey since 2026-12-07 01:25 UTC."
     end
   end
 
@@ -6678,7 +6687,7 @@ defmodule PrismWeb.SystemLayerTest do
                      "only if a browser in front of you shows this same code. If you did not ask " <>
                      "for it, leave it: it is forgotten five minutes after it was asked, and " <>
                      "nothing is added. Asked " <>
-                     "2026-11-14T09:00:00Z Approve"
+                     "2026-11-14 09:00 UTC Approve"
         else
           assert Enum.empty?(approve)
 
@@ -6687,7 +6696,7 @@ defmodule PrismWeb.SystemLayerTest do
                      "only if a browser in front of you shows this same code. If you did not ask " <>
                      "for it, leave it: it is forgotten five minutes after it was asked, and " <>
                      "nothing is added. Asked " <>
-                     "2026-11-14T09:00:00Z Approve it in Your devices, in the CYFR app or on " <>
+                     "2026-11-14 09:00 UTC Approve it in Your devices, in the CYFR app or on " <>
                      "your CYFR box's screen."
         end
 
@@ -6738,7 +6747,7 @@ defmodule PrismWeb.SystemLayerTest do
         Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"])))
 
       assert passkey_row |> LazyHTML.text() |> String.replace(~r/\s+/, " ") =~
-               "First signed in here 2026-11-06T22:15:00Z"
+               "First signed in here 2026-11-06 22:15 UTC"
 
       [storage] = Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-storage"])))
 

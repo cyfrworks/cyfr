@@ -248,9 +248,12 @@ defmodule PrismWeb.ShellProgramsTest do
 
       # The time stands outside the name, which a narrow shelf hides: the
       # second it started, which the person's browser shows in their own
-      # zone, by the clock on their today (the server writes the instant).
+      # zone, by the clock on their today (the server writes it in UTC).
       assert shown.(session, ".canvas-shelf-app-name") == "claude"
-      assert shown.(session, ".canvas-shelf-program-time") == DateTime.to_iso8601(at)
+
+      assert shown.(session, ".canvas-shelf-program-time") ==
+               Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
+
       assert shown.(session, ".canvas-shelf-app-name .canvas-shelf-program-time") == ""
 
       assert link.(session)

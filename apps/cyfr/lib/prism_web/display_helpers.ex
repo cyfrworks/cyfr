@@ -148,6 +148,7 @@ defmodule PrismWeb.DisplayHelpers do
   - < 7d: "3d ago", or "in 3d"
   - >= 7d either way: the `DateTime` itself, which the component shows in
     the person's own zone (`PrismWeb.CoreComponents.local_time/1`)
+  - a text that is no ISO 8601 instant: nothing ("")
   """
   def relative_time(nil), do: "-"
   def relative_time("-"), do: "-"
@@ -155,7 +156,7 @@ defmodule PrismWeb.DisplayHelpers do
   def relative_time(timestamp) when is_binary(timestamp) do
     case DateTime.from_iso8601(timestamp) do
       {:ok, dt, _} -> relative_time_from_dt(dt)
-      _ -> timestamp
+      _unreadable -> ""
     end
   end
 

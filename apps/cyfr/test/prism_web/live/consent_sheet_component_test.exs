@@ -1301,8 +1301,10 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     # The time is the person's own, which their browser shows by the
     # clock on their today and with its date on another: the server writes
-    # the instant, and no day word of UTC's.
-    assert words == "This session, until #{DateTime.to_iso8601(session_end)}"
+    # the instant in UTC until the script runs, and no day word of UTC's.
+    assert words ==
+             "This session, until #{Calendar.strftime(session_end, "%Y-%m-%d %H:%M UTC")}"
+
     assert clock_at(session) == DateTime.to_iso8601(session_end)
 
     refute String.downcase(html) =~ "sign out"
@@ -1475,7 +1477,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       |> Enum.to_list()
 
     assert kept |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim() ==
-             "Until #{until}, as granted"
+             "Until #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}, as granted"
 
     assert clock_at(kept) == until
   end
