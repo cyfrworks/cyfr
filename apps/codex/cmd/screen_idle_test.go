@@ -305,8 +305,10 @@ said "Got sleep lock: 13"`,
 			w.becomes(t, sleepUnwatched)
 			lockedWith(t, w.locks, suspendLocked)
 			// The question's deadline finds the screen locked for it and
-			// saying so already: it locks, and so hides, nothing more.
-			time.Sleep(idle.AnswerWithin + time.Second) // sleep-ok: past the question's own deadline
+			// saying so already: it locks, and so hides, nothing more. The
+			// look ends before the watches, lost at that deadline, start
+			// again and a new swayidle takes its own lock.
+			time.Sleep(idle.AnswerWithin + watchesAgain/2) // sleep-ok: past the question's own deadline, before the watches start again
 			select {
 			case why := <-w.changes:
 				t.Fatalf("it became %q on a lock got and no answer", why)

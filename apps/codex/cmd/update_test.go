@@ -2865,6 +2865,11 @@ func requireCompose(t *testing.T) {
 	if out, err := exec.Command("docker", "compose", "version").CombinedOutput(); err != nil {
 		t.Skipf("needs real Docker Compose, and `docker compose version` failed: %v\n%s", err, out)
 	}
+	// Real Docker keeps the product's bounds, here and in the runs of
+	// this binary the test starts.
+	t.Setenv(realBounds, "1")
+	productBounds.set()
+	t.Cleanup(testBounds.set)
 }
 
 // The tests that call requireCompose are exactly the ones codex-ci.yml's

@@ -1118,7 +1118,7 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 					time.Sleep(50 * time.Millisecond) // sleep-ok: polls an observable condition
 				}
 			}
-			if took := time.Since(ended); took < workEndsWithin-time.Second {
+			if took := time.Since(ended); took < workEndsWithin*4/5 {
 				t.Fatalf("the work was ended after %v, before its bound", took)
 			}
 		})
@@ -1200,7 +1200,7 @@ func TestAWorkThatClosedItsStdoutAndLivesOnIsKilledAtTheBound(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ended before it finished") {
 		t.Fatalf("it answered %v", err)
 	}
-	if took < workEndsWithin-500*time.Millisecond || took > workEndsWithin+5*time.Second {
+	if took < workEndsWithin*9/10 || took > workEndsWithin+5*time.Second {
 		t.Fatalf("its work ended after %v, not at the bound", took)
 	}
 }

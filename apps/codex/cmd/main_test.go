@@ -12,9 +12,39 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/idle"
 )
+
+// bounds are the waits a person meets in seconds that the tests wait out
+// in real time: the access engine's time between two reads that must
+// agree, how long a reading's work runs on after it was told to stop, and
+// the screen's wait before it starts its watches again, how often a watch
+// shows it works and how long it has to.
+type bounds struct {
+	readsApart, workEnds, watchesAgain, checkEvery, answerWithin time.Duration
+}
+
+func (b bounds) set() {
+	access.ReadsApart, workEndsWithin, watchesAgain = b.readsApart, b.workEnds, b.watchesAgain
+	idle.CheckEvery, idle.AnswerWithin = b.checkEvery, b.answerWithin
+}
+
+// productBounds are the bounds as cyfr holds them; testBounds the short
+// ones every test waits out, a fifth of each or less, each still a real
+// wait. The bounds' own behaviour is held at the product's values by the
+// access engine's and the idle watch's own tests, and by the tests that
+// run real Docker Compose (requireCompose), which keep them.
+var (
+	productBounds = bounds{access.ReadsApart, workEndsWithin, watchesAgain, idle.CheckEvery, idle.AnswerWithin}
+	testBounds    = bounds{50 * time.Millisecond, time.Second, 200 * time.Millisecond, 400 * time.Millisecond, time.Second}
+)
+
+// realBounds marks a run of this test binary that a test keeping the
+// product's bounds started, so it keeps them too.
+const realBounds = "CYFR_CMD_TEST_REAL_BOUNDS"
 
 // watchdogChild marks a run of this test binary that a test started as the
 // engine's watchdog: one the dispatch below does not take exits at once
@@ -97,6 +127,9 @@ func TestMain(m *testing.M) {
 	// it stands in for a machine of its own (standInMachine).
 	machine = testMachine(cmp.Or(os.Getenv(testSystem), "linux"))
 	keepStandInControls()
+	if os.Getenv(realBounds) == "" {
+		testBounds.set()
+	}
 	// Under the race detector every program this binary begins sleeps a
 	// second at its exit (GORACE atexit_sleep_ms) for reports that come
 	// late; setup's work's stderr goes to no test, and the suite begins

@@ -24,6 +24,13 @@ const (
 	HealthDeadline = 180 * time.Second
 )
 
+// ReadsApart is the time between two reads of the stack that must agree
+// before the engine takes what they show as settled (a stop verified, a
+// tailscale status, a joined machine), and between the tries of a wait
+// for health or a join. A variable so the cyfr command's tests can wait
+// it out briefly; the engine never changes it.
+var ReadsApart = time.Second
+
 // Call is one docker command: its arguments after `docker`, the deadline
 // the watchdog holds it to, and its standard streams. A nil Stdout or
 // Stderr is captured into the Result. RemoveOnEnd names a container the

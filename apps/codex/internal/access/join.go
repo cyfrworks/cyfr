@@ -291,7 +291,7 @@ func (e *Engine) runJoin(ctx context.Context, j *journal, key []byte, onAuthURL 
 		if err == nil {
 			stopKey()
 			if s.BackendState == "Running" {
-				if err := e.sleep(bg, time.Second); err != nil {
+				if err := e.sleep(bg, ReadsApart); err != nil {
 					return e.outcomeUnknown(j, err)
 				}
 				if again, err := e.readStatus(bg, status); err == nil && again.agrees(s) {
@@ -312,7 +312,7 @@ func (e *Engine) runJoin(ctx context.Context, j *journal, key []byte, onAuthURL 
 		if !e.now().Before(a.Deadline.Add(joinGrace)) {
 			return e.expireJoin(bg, j)
 		}
-		if err := e.sleep(ctx, time.Second); err != nil && ctx.Err() == nil {
+		if err := e.sleep(ctx, ReadsApart); err != nil && ctx.Err() == nil {
 			return e.outcomeUnknown(j, err)
 		}
 	}

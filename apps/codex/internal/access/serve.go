@@ -110,7 +110,7 @@ func (e *Engine) agreedStatus(ctx context.Context, args []string, limit time.Dur
 	for {
 		a, err := e.readStatus(ctx, args)
 		if err == nil {
-			if err := e.sleep(ctx, time.Second); err != nil {
+			if err := e.sleep(ctx, ReadsApart); err != nil {
 				return tsStatus{}, err
 			}
 			var b tsStatus
@@ -125,7 +125,7 @@ func (e *Engine) agreedStatus(ctx context.Context, args []string, limit time.Dur
 			}
 			return tsStatus{}, fmt.Errorf("the tailscale service did not report this machine within %s: %w", limit, lastErr)
 		}
-		if err := e.sleep(ctx, time.Second); err != nil {
+		if err := e.sleep(ctx, ReadsApart); err != nil {
 			return tsStatus{}, err
 		}
 	}
@@ -135,7 +135,7 @@ func (e *Engine) agreedStatus(ctx context.Context, args []string, limit time.Dur
 // look at a machine that may not be up, where nothing waits for it.
 func (e *Engine) statusOnce(ctx context.Context, args []string) (tsStatus, bool) {
 	a, err := e.readStatus(ctx, args)
-	if err != nil || e.sleep(ctx, time.Second) != nil {
+	if err != nil || e.sleep(ctx, ReadsApart) != nil {
 		return tsStatus{}, false
 	}
 	b, err := e.readStatus(ctx, args)
