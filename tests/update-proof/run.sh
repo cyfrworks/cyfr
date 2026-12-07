@@ -14,9 +14,8 @@
 # there is no upgrade path between schemas and every install on this
 # schema was made at or after that commit. The log's first line names the
 # old side and why. A published release is installed by its own install
-# script (cosign-verified) and its own first command (`cyfr init`, or
-# `cyfr up` for a release that carries the first run), which pull its published
-# images; the base by its own command line (a development build, as the
+# script (cosign-verified) and its own first run (`cyfr up`), which pulls
+# its published images; the base by its own command line (a development build, as the
 # Compose proof's old side is) from its own scaffold, its images built by
 # its own scripts/image.sh and tagged as a release under the next patch's
 # pre-release <run>.1. The new side is this tree's images and scaffold
@@ -27,8 +26,9 @@
 # from the image store (the containerd store), every other pull reaching
 # its registry.
 #
-# The install is the shipped stack as that first command lays it down, nothing
-# overlaid, with no browser address, with what a person sets in .env: a port of the
+# The install is the shipped stack as that first run lays it down, nothing
+# overlaid, its start refused by the run's docker so nothing starts before
+# .env holds what a person sets there: no browser address, a port of the
 # run's own (CYFR_PORT, never 4000), builds on, a host of their own added
 # to the private egress list, the account directory and both registries
 # at an address nothing answers, and the link off, so nothing of the run
@@ -73,12 +73,12 @@
 # containers (cyfr, cyfr-locus, ...) and fixes its networks' subnets, and
 # an overlay cannot follow the update's switch of the file, so the run
 # holds them, as a person's install does. Before the old release's first
-# `cyfr up` it looks: another project's container of a name either
+# run it looks: another project's container of a name either
 # release's file fixes, or a network whose subnet overlaps one either
 # fixes (Docker refuses an overlapping pool), ends the run with 69 (not
 # run), naming what holds it, before anything starts; and a start that
 # fails later is looked at once more, ending 69 when a holder is there
-# then and red when none is. It holds them from that `cyfr up` until its
+# then and red when none is. It holds them from that look until its
 # teardown and prints how long as `held: <n>s`.
 # Everything else is the run's own: the project, its networks and volumes
 # (named from the project, which its folder names), the folder
@@ -262,7 +262,9 @@ cli_ok() {
 
 # The run's docker, first on the command line's PATH: a `docker pull REF`
 # whose REF is a line of $PROOF/candidate-pulls (the candidate's images by
-# digest, on no registry) answers from the image store; every other call
+# digest, on no registry) answers from the image store; while
+# $PROOF/refuse-start exists, a `docker compose ... up` is refused before
+# it reaches Docker, which $PROOF/start-refused records; every other call
 # is the real docker's.
 shim_install() {
   mkdir -p "$PROOF/shim"
@@ -272,6 +274,14 @@ if [ "\$#" -eq 2 ] && [ "\$1" = pull ] && grep -qxF -- "\$2" "$PROOF/candidate-p
   "$REAL_DOCKER" image inspect "\$2" >/dev/null || exit 1
   echo "docker (the proof's): \$2 is in the image store by that digest"
   exit 0
+fi
+if [ "\${1:-}" = compose ] && [ -e "$PROOF/refuse-start" ]; then
+  for arg in "\$@"; do
+    if [ "\$arg" = up ]; then
+      : >"$PROOF/start-refused"
+      exit 1
+    fi
+  done
 fi
 exec "$REAL_DOCKER" "\$@"
 SH
@@ -727,31 +737,33 @@ cp "$ROOT/docker-compose.yml" "$PROOF/new-compose.yml"
 fixed_names "$PROOF/old-compose.yml" >"$PROOF/fixed-old"
 fixed_names "$PROOF/new-compose.yml" >"$PROOF/fixed-new"
 grep -q '^name ' "$PROOF/fixed-new" || fail "no container name read from the new release's compose file"
+# Before the first run, whose one-CYFR check refuses another project's
+# fixed networks with a sentence of its own, and before the run has a
+# project of its own: every holder is another's.
+names_free "$PROOF/fixed-old" "$PROOF/fixed-new"
+HELD_AT=$SECONDS
 
-step "the install, made by the old release's own first command, as a person makes it"
+step "the install, made by the old release's own first run, as a person makes it"
 # The base's images are in the image store alone, under its release tags.
 no_pull=()
 [ "$OLD_KIND" = release ] || no_pull=(--no-pull)
-# The old program is asked what it has: a release before the first run
-# sets CYFR up with cyfr init; one that carries it, with cyfr up asking
-# nothing, stopped again before .env is edited. The second branch runs
-# once an old side carries the first run, and the first goes once every
-# old side does.
-if "$OLD_CYFR" --help 2>/dev/null | grep -qE '^ +init +'; then
-  cli_ok "$OLD_CYFR" init init --no-interactive "${no_pull[@]}"
-else
-  cli_ok "$OLD_CYFR" up up --no-interactive "${no_pull[@]}"
-  cli_ok "$OLD_CYFR" down down
-fi
+# The first run, cyfr up asking nothing, writes the folder and .env with
+# the link on, then starts; the run's docker refuses that start
+# (shim_install), so nothing starts before .env is edited: the link, which
+# reaches Tailscale's relays, an outside service, never runs, and nothing
+# takes the default port.
+: >"$PROOF/refuse-start"
+status=0
+cli "$OLD_CYFR" up up --no-interactive "${no_pull[@]}" || status=$?
+rm -f "$PROOF/refuse-start"
+[ "$status" -eq 1 ] && [ -e "$PROOF/start-refused" ] ||
+  fail "the first run did not end at its refused start (it exited $status): $(tail -n 30 "$PROOF/logs/up.log")"
 port="$(run_names_free_port)" || fail "no free port for the install"
 env_set CYFR_PORT "$port"
 env_set CYFR_REGISTRY_URL 127.0.0.1:9
 env_set CYFR_OCI_REGISTRY_URL 127.0.0.1:9
 env_set CYFR_DIRECTORY_URL http://127.0.0.1:9
-# The link reaches Tailscale's relays, an outside service: an init that
-# turned it on (CYFR_LINK=on) has it turned off here, and an older
-# release's init wrote no CYFR_LINK.
-[ "$(env_value CYFR_LINK)" != on ] || env_set CYFR_LINK ""
+env_set CYFR_LINK ""
 [ -n "$(env_value CYFR_LOCUS_BUILDS_KEY)" ] || env_set CYFR_LOCUS_BUILDS_KEY "$(openssl rand -hex 32)"
 egress="$(env_value CYFR_PRIVATE_EGRESS_TARGETS)"
 env_set CYFR_PRIVATE_EGRESS_TARGETS "${egress:+$egress,}fixture.test"
@@ -766,8 +778,6 @@ EGRESS_WANT="$(expected_egress "$EGRESS_BEFORE" "$retired" "$shipped")"
 PROJECT="$(compose config --format json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["name"])')"
 ok "the install's .env: port $port, builds on, the egress list the person's own ($EGRESS_BEFORE, which the update's advice must make $EGRESS_WANT); the project $PROJECT"
 
-names_free "$PROOF/fixed-old" "$PROOF/fixed-new"
-HELD_AT=$SECONDS
 step "the old release up, holding the person's data"
 start "$OLD_CYFR" up-old up
 stack_healthy "$PROOF/old-compose.yml"
