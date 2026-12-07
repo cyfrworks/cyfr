@@ -489,6 +489,66 @@ func TestServer_APlainReadShowsNoPassphrase(t *testing.T) {
 	}
 }
 
+// The passphrase a setup showed is the run's (Config.Passphrase): the
+// setup left, its shell locked and another made for the same run, shows
+// it no more, asks for it as the one shown, and takes it; the answer that
+// shows one says that any shown before no longer works, the truth in a
+// new run too, which keeps nothing of one shown before.
+func TestServer_ASetupLeftAndComeBackToKeepsItsPassphrase(t *testing.T) {
+	run := &Passphrase{}
+	shared := func(c *Config) { c.Passphrase = run }
+	home := newFakeHome(t)
+	dir := t.TempDir()
+	first := newBoxAt(t, home, dir, home.accounts.URL(), shared)
+	drew := first.post("/passphrase", nil)
+	p := codeShape.FindStringSubmatch(body(drew))[1]
+	if !strings.Contains(body(drew), "this device shows it this once, and a passphrase it showed before no longer works.") {
+		t.Fatalf("the passphrase shown says:\n%s", body(drew))
+	}
+	first.shell.Lock("")
+
+	back := newBoxAt(t, home, dir, home.accounts.URL(), shared)
+	page := back.do(http.MethodGet, "/", "", nil).Body.String()
+	if strings.Contains(page, p) || passphraseShape.MatchString(page) || !strings.Contains(page, "Type the passphrase this device showed you.") ||
+		!strings.Contains(page, ">Show a new passphrase</button>") {
+		t.Fatalf("the setup come back to:\n%s", page)
+	}
+	if w := back.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}}); w.Code != http.StatusOK || proofIn(w) == "" {
+		t.Fatalf("the passphrase shown before the setup was left did not set up: %d\n%s", w.Code, back.page())
+	}
+	if run.get() != "" {
+		t.Fatal("the run still holds the passphrase its setup took")
+	}
+}
+
+// Every required field of the pages carries an empty title, so a browser
+// shows no "Please fill out this field." where the pointer rests on one
+// left empty: on the page answering a wrong passphrase, the refusal stands
+// alone.
+func TestServer_RequiredFieldsCarryAnEmptyTitle(t *testing.T) {
+	_, b, p := certifiedLocked(t, func(*Config) {})
+	b.post("/unlock", url.Values{"secret": {p + "x"}})
+	locked := b.page()
+	if !strings.Contains(locked, "That is not this device's PIN or passphrase.") {
+		t.Fatalf("a wrong passphrase answered:\n%s", locked)
+	}
+	_, enroll, _ := withKey(t, func(*Config) {})
+	setUp := newBox(t, newFakeHome(t), t.TempDir())
+	setUp.post("/passphrase", nil)
+	required := regexp.MustCompile(`<input[^>]*\srequired\b[^>]*>`)
+	for name, page := range map[string]string{"locked": locked, "enroll": enroll.page(), "setup": setUp.page()} {
+		fields := required.FindAllString(page, -1)
+		if len(fields) == 0 {
+			t.Fatalf("the %s page has no required field:\n%s", name, page)
+		}
+		for _, f := range fields {
+			if !strings.Contains(f, ` title=""`) {
+				t.Errorf("the %s page's field %s has a title of the browser's", name, f)
+			}
+		}
+	}
+}
+
 // A box whose chip keeps the PIN draws no passphrase for anyone: a draw
 // answers the page, which still asks the six-digit PIN.
 func TestServer_AChipBoxDrawsNoPassphrase(t *testing.T) {
@@ -497,7 +557,7 @@ func TestServer_AChipBoxDrawsNoPassphrase(t *testing.T) {
 	b.shell.cfg.Chip = func() bool { return true }
 	w := b.do(http.MethodPost, "/passphrase", Origin, url.Values{"x": {"y"}})
 	page := b.page()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || w.Body.Len() != 0 || b.shell.passphrase != "" ||
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || w.Body.Len() != 0 || b.shell.passphrase() != "" ||
 		!strings.Contains(page, "Choose a six-digit PIN") || strings.Contains(page, `action="/passphrase"`) {
 		t.Fatalf("a draw on a chip box answered %d %q:\n%s", w.Code, w.Header().Get("Location"), page)
 	}

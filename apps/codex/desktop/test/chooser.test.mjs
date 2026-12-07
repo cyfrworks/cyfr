@@ -934,7 +934,8 @@ test("a link's CYFR not letting this computer in shows its request and asks agai
   $("copy").fire("click")
   await settled()
   assert.deepEqual(went.copied, [join.join.request], "Copy copies the request")
-  assert.equal($("notice").textContent, "Copied.")
+  assert.equal($("copied").textContent, "Copied.", "said beside Copy")
+  assert.equal($("notice").textContent, "", "not in the notice below the request")
   const [svg] = $("qr").children
   assert.equal(svg.attributes.viewBox, "0 0 29 29")
   assert.deepEqual(svg.children.map((c) => [c.tag, c.attributes.d ?? c.attributes.width]), [["rect", "29"], ["path", "M4 4h1v1h-1z"]])
@@ -973,7 +974,7 @@ test("a request the clipboard refuses says so, to copy it by hand", async () => 
   $("copy").fire("click")
   await settled()
   assert.deepEqual(went.copied, [])
-  assert.equal($("notice").textContent, "The request could not be copied: select it and copy it.")
+  assert.equal($("copied").textContent, "The request could not be copied: select it and copy it.")
 })
 
 // The page's elements are found by id, the first of an id alone: an id

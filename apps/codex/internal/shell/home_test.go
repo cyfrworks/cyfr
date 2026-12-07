@@ -49,6 +49,9 @@ type fakeHome struct {
 	invitationUsed bool
 	// invitationPause answers an invitation's hello with a pause.
 	invitationPause bool
+	// doorTells tells a hello the door refuses its refusal before the
+	// close, as the CYFR's door does (Prima.Refusal's {:door, :denied}).
+	doorTells bool
 	// openDoor admits anyone.
 	openDoor  bool
 	members   map[string]bool
@@ -91,6 +94,10 @@ type fakeClient struct {
 	cert                    map[string]any
 	revoked                 bool
 }
+
+// doorRefusal is the sentence the CYFR's door refuses one it has not let
+// in with (apps/prima/lib/prima/refusal.ex).
+const doorRefusal = "This CYFR has not let you in. Whoever runs it can let you in."
 
 func newFakeHome(t *testing.T) *fakeHome {
 	h := &fakeHome{t: t, accounts: accounttest.New(t), setupToken: strings.Repeat("ab", 32), members: map[string]bool{},
@@ -484,6 +491,9 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 		}
 		h.invitationUsed = true
 	case !h.members[identifier] && !h.openDoor:
+		if h.doorTells {
+			send(map[string]any{"type": "refused", "error": map[string]any{"class": "forbidden", "message": doorRefusal}})
+		}
 		return 4403
 	}
 	h.members[identifier] = true

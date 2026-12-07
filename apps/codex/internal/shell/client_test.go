@@ -79,7 +79,7 @@ func device(t *testing.T, home *fakeHome, dir string, clients *memoryClients, se
 }
 
 // invitedDevice is device given an invitation's code as well.
-func invitedDevice(t *testing.T, home *fakeHome, dir string, clients *memoryClients, setup, invitation string) *Shell {
+func invitedDevice(t *testing.T, home *fakeHome, dir string, clients ClientStore, setup, invitation string) *Shell {
 	t.Helper()
 	sh, err := New(Config{
 		Address: home.address(), Client: home.srv.Client(), Record: filepath.Join(dir, "key.json"), DataDir: dir,
@@ -307,6 +307,89 @@ func TestAnInvitationsCodeGoesInTheFirstHelloAndIsDroppedOnceAdmitted(t *testing
 	}
 	if sh.cfg.Invitation != "" {
 		t.Fatal("the shell still holds the invitation's code after its hello was admitted")
+	}
+}
+
+// The invitation's code the CYFR's entry keeps (Homes.Join) goes from
+// the list's file once the device's first hello brought it and was
+// admitted, or refused for good; after a pause it stays, as the shell's
+// copy does.
+func TestAnInvitationsCodeTheEntryKeepsIsSpentByTheFirstHello(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		used, pause   bool
+		in, keptAfter bool
+	}{
+		{name: "admitted", in: true},
+		{name: "refused for good", used: true},
+		{name: "after a pause", pause: true, keptAfter: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := newFakeHome(t)
+			home.invitation = randomB64(32)
+			home.invitationUsed, home.invitationPause = c.used, c.pause
+			dir := t.TempDir()
+			f := Homes(filepath.Join(dir, "homes.json"))
+			reach := linkOf(t, "")
+			at := reach.Public().Address(reach.Port)
+			invite := invitationOf(reach, home.invitation)
+			if _, code, _, err := f.Join(invite); err != nil || code != home.invitation {
+				t.Fatal(code, err)
+			}
+			sel, err := f.Select(at, home.accounts.URL(), true, Typed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sel.Commit(""); err != nil {
+				t.Fatal(err)
+			}
+			sh := invitedDevice(t, home, dir, sel, "", home.invitation)
+			p := keyed(t, home, sh)
+			sh.Unlock(t.Context(), []byte(string(p)))
+			hellos := home.hellosSeen()
+			if sh.Unlocked() != c.in || len(hellos) != 1 ||
+				!reflect.DeepEqual(hellos[0]["admission"], map[string]any{"invitation": home.invitation}) {
+				t.Fatalf("unlocked %v, hellos %v: %s", sh.Unlocked(), hellos, sh.View().Notice)
+			}
+			list, err := f.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := reach.String()
+			if c.keptAfter {
+				want = invite.String()
+			}
+			if got := list.Homes[at].Link; got != want {
+				t.Fatalf("the file keeps the link %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A device's first hello that brought no setup token and no invitation,
+// refused by the CYFR's door, says what a newcomer does: paste the
+// invitation link they were sent. A hello an invitation's code came in,
+// refused, says the CYFR's sentence alone.
+func TestAFirstHelloTheDoorRefusesSaysToPasteTheInvitation(t *testing.T) {
+	home := newFakeHome(t)
+	home.doorTells = true
+	sh := device(t, home, t.TempDir(), &memoryClients{}, "")
+	p := keyed(t, home, sh)
+	home.mu.Lock()
+	home.members = map[string]bool{}
+	home.mu.Unlock()
+	sh.Unlock(t.Context(), []byte(string(p)))
+	if want := doorRefusal + " " + Uninvited; sh.Unlocked() || sh.View().Notice != want {
+		t.Fatalf("unlocked %v, the page says %q, want %q", sh.Unlocked(), sh.View().Notice, want)
+	}
+
+	home = newFakeHome(t)
+	home.invitation, home.invitationUsed = randomB64(32), true
+	sh = invitedDevice(t, home, t.TempDir(), &memoryClients{}, "", home.invitation)
+	p = keyed(t, home, sh)
+	sh.Unlock(t.Context(), []byte(string(p)))
+	if notice := sh.View().Notice; sh.Unlocked() || strings.Contains(notice, Uninvited) || notice == "" {
+		t.Fatalf("unlocked %v, the page says %q", sh.Unlocked(), notice)
 	}
 }
 

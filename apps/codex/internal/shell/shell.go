@@ -84,10 +84,16 @@ type Config struct {
 	// Invitation is the code of the invitation's link this device was
 	// given to reach the CYFR by, or "": a first hello that brings no
 	// setup token brings it, and the CYFR lets the person in by the
-	// invitation made for this installation's request. It is held only
-	// here, in memory, and dropped with the setup token once a hello is
-	// admitted, or once the hello it came in is refused for good.
+	// invitation made for this installation's request. It is dropped with
+	// the setup token once a hello is admitted, or once the hello it came
+	// in is refused for good, and spent then from the entry that keeps it
+	// (Clients, ClientRecord.Link).
 	Invitation string
+	// Passphrase holds the passphrase a software setup showed for every
+	// shell of one run of the program (the CYFR app's or a box's screen),
+	// so a setup left and come back to keeps the one it showed; nil holds
+	// it for this shell alone.
+	Passphrase *Passphrase
 	// Restart hides what is on the screen and shows a fresh lock page, as
 	// every lock begins: it returns at once, waiting on nothing.
 	Restart func()
@@ -242,7 +248,6 @@ type Shell struct {
 	// only for the lock it was begun after (reached). Each such lock takes
 	// the next mark, from losses.
 	unreached, losses uint64
-	passphrase        string
 	making            *making
 	// unfinished is an account being made that a run before this one
 	// saved.
@@ -449,6 +454,9 @@ func New(cfg Config) (*Shell, error) {
 	}
 	if cfg.Opened == nil {
 		cfg.Opened = func() {}
+	}
+	if cfg.Passphrase == nil {
+		cfg.Passphrase = &Passphrase{}
 	}
 	if cfg.Unwatched == nil {
 		cfg.Unwatched = func() string { return "" }
@@ -784,13 +792,13 @@ func (s *Shell) drawPassphrase(ctx context.Context) string {
 	}
 	defer give()
 	s.refresh()
-	if s.rec != nil || (s.cfg.Chip() && s.passphrase == "") || s.keyElsewhere() {
+	if s.rec != nil || (s.cfg.Chip() && s.passphrase() == "") || s.keyElsewhere() {
 		return ""
 	}
 	if !s.current() {
 		return ""
 	}
-	s.passphrase = ""
+	s.cfg.Passphrase.set("")
 	return s.newPassphrase()
 }
 
@@ -837,7 +845,8 @@ func (s *Shell) known() View {
 	switch m := s.making; {
 	case s.rec == nil:
 		v.Page = PageSetup
-		v.Passphrase, v.Drawn = s.passphrase, s.passphrase != ""
+		v.Passphrase = s.passphrase()
+		v.Drawn = v.Passphrase != ""
 	case m != nil && !m.saved:
 		v.Page, v.RecoveryCode, v.Name = PageRecovery, m.code, m.attempt.Name
 	case m != nil && m.taken:
@@ -866,15 +875,42 @@ func (s *Shell) known() View {
 }
 
 // newPassphrase is the passphrase a software setup takes, drawn when none
-// is and kept in memory until the setup takes it.
+// is and kept in memory until the setup takes it (Config.Passphrase).
 func (s *Shell) newPassphrase() string {
-	if s.passphrase == "" {
-		p, err := holder.GeneratePassphrase()
-		if err == nil {
-			s.passphrase = p
-		}
+	if p := s.passphrase(); p != "" {
+		return p
 	}
-	return s.passphrase
+	p, err := holder.GeneratePassphrase()
+	if err != nil {
+		return ""
+	}
+	s.cfg.Passphrase.set(p)
+	return p
+}
+
+// passphrase is the passphrase the setup showed, or "".
+func (s *Shell) passphrase() string { return s.cfg.Passphrase.get() }
+
+// Passphrase is the passphrase a software setup showed, in memory alone,
+// held from its drawing until a setup makes the key with it or another is
+// drawn in its place, and with it the program's run: a lock leaves it,
+// since no key is made of it yet, and the setup page shows it no more.
+// Its zero value holds none.
+type Passphrase struct {
+	mu sync.Mutex
+	p  string
+}
+
+func (h *Passphrase) get() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.p
+}
+
+func (h *Passphrase) set(p string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.p = p
 }
 
 // Begin clears the last notice as an action starts, and is whether it
@@ -984,7 +1020,7 @@ func (s *Shell) checkSecret(secret, again []byte) (bool, error) {
 		s.say("The two entries differ. Enter the same one twice.")
 		return false, errors.New("differ")
 	}
-	if s.cfg.Chip() && s.passphrase == "" {
+	if s.cfg.Chip() && s.passphrase() == "" {
 		if err := holder.CheckPIN(secret); err != nil {
 			s.say("A PIN is six digits.")
 			return false, err
@@ -995,7 +1031,7 @@ func (s *Shell) checkSecret(secret, again []byte) (bool, error) {
 		s.say("Without a chip, this device needs the six-word passphrase shown, not a short PIN.")
 		return false, err
 	}
-	if string(secret) != s.passphrase {
+	if string(secret) != s.passphrase() {
 		s.say("That is not the passphrase shown last. Enter it exactly as shown.")
 		return false, errors.New("not the shown passphrase")
 	}
@@ -1017,7 +1053,7 @@ func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (drawn string
 		return
 	}
 	defer give()
-	defer s.drawnSince(s.passphrase, &drawn)
+	defer s.drawnSince(s.passphrase(), &drawn)
 	s.refresh()
 	if s.rec != nil {
 		s.madeElsewhere()
@@ -1034,8 +1070,8 @@ func (s *Shell) makeKey(ctx context.Context, secret, again []byte) (drawn string
 // when one was: a chip that cannot keep the PIN draws one mid-request.
 // The caller holds the shell.
 func (s *Shell) drawnSince(before string, drawn *string) {
-	if s.passphrase != before {
-		*drawn = s.passphrase
+	if p := s.passphrase(); p != before {
+		*drawn = p
 	}
 }
 
@@ -1072,7 +1108,7 @@ func (s *Shell) newRecord(secret, again []byte) (*holder.Record, error) {
 		s.say("This device could not save its key (%v). Nothing was sent anywhere.", err)
 		return nil, err
 	}
-	s.passphrase = ""
+	s.cfg.Passphrase.set("")
 	s.rec = rec
 	return rec, nil
 }
@@ -1096,7 +1132,7 @@ func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again 
 		return
 	}
 	defer give()
-	defer s.drawnSince(s.passphrase, &drawn)
+	defer s.drawnSince(s.passphrase(), &drawn)
 	s.refresh()
 	if s.rec != nil {
 		s.madeElsewhere()
@@ -1804,12 +1840,20 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			DisplayName: s.cfg.DisplayName, Admission: admission}
 		ch, err = d.Hello(ctx, h, key, s.admitted, s.report, renewed)
 		var refused *RefusedError
-		if admission["invitation"] != nil && errors.As(err, &refused) && !refused.Pause() {
+		switch {
+		case !errors.As(err, &refused):
+		case admission["invitation"] != nil && !refused.Pause():
 			// The CYFR answered the hello its invitation came in with a
 			// refusal that does not pass (the invitation no longer good,
 			// among them): the code is dropped now, never sent again. After
 			// a pause it is kept, as the setup token is.
+			code := s.cfg.Invitation
 			s.cfg.Invitation = ""
+			_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
+		case admission == nil && s.here.ClientID == "" && refused.Class == "forbidden":
+			// A first hello that brought nothing, refused by the CYFR's
+			// door: a newcomer's way in is the invitation they were sent.
+			err = &RefusedError{Class: refused.Class, Message: refused.Message + " " + Uninvited}
 		}
 	}
 	// The handshake's last write can be out as a lock ends the generation.
@@ -1833,6 +1877,10 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	go s.watch(ch, began)
 	return nil
 }
+
+// Uninvited follows the CYFR's refusal of a device's first hello that
+// brought no setup token and no invitation: what a newcomer does next.
+const Uninvited = "If you were sent an invitation link, paste it in Connect, then unlock again."
 
 // admission is the capability a first hello brings and the transport it
 // goes by: none once this CYFR admitted this device (the door decides),
@@ -1865,9 +1913,11 @@ func (s *Shell) admitted(a Admitted) error {
 	// brings it, until one is admitted or the shell ends; the code only
 	// after a pause (connect).
 	s.cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return "", nil }
+	code := s.cfg.Invitation
 	s.cfg.Invitation = ""
 	return s.cfg.Clients.Update(func(c *ClientRecord) bool {
 		c.ClientID, c.Certificate = a.ClientID, a.Certificate
+		c.spend(code)
 		return true
 	})
 }
@@ -2132,7 +2182,8 @@ func (s *Shell) current() bool { return s.mu.by != nil && s.mu.by.live() }
 // form may hold what a person typed. Only then does anything else happen:
 // each held session's lock proof is submitted, the channel closed and the
 // key and every secret the shell held erased, an account's recovery key
-// among them, in that order; a revoked channel's record is written after
+// among them, in that order (a setup's passphrase is the run's, and stays:
+// Config.Passphrase); a revoked channel's record is written after
 // (watch). What is on the screen is what a person at it can see and use,
 // so it goes first; a session without its channel lasts a minute at most,
 // and is ended a moment later anyway. Restart returns at once, waiting on
@@ -2170,7 +2221,7 @@ func (s *Shell) lock(why string, unreached bool) {
 		clear(s.making.key)
 	}
 	clear(s.proof)
-	s.key, s.locks, s.making, s.confirm, s.passkey, s.passphrase, s.proof = nil, nil, nil, nil, nil, "", nil
+	s.key, s.locks, s.making, s.confirm, s.passkey, s.proof = nil, nil, nil, nil, nil, nil
 }
 
 // Unlocked is whether the channel stands: false from the moment a lock

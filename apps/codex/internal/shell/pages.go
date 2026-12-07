@@ -17,6 +17,10 @@ button.quiet{background:#33444a}.notice{background:#3b2a12;padding:.6rem;border-
 .qr svg{width:16rem;height:16rem}dl{display:grid;grid-template-columns:auto 1fr;gap:.3rem 1rem}dt{color:#9fb3b8}
 @media print{body{background:#fff;color:#000}button,form,.notice,.warn{display:none}}`
 
+// Every required field carries an empty title: a browser shows a required
+// field's own refusal, "Please fill out this field.", as the tooltip of
+// one without a title wherever the pointer rests on it empty, as it does
+// on a page answering a refused PIN or passphrase typed with Return.
 var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 {{if or .Waiting .Unwatched .Unreached}}<meta http-equiv="refresh" content="2">{{end}}
@@ -45,14 +49,14 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{else if eq .Page "setup"}}
 {{range .Warn}}<p class="warn">{{.}}</p>{{end}}
 <h1>Set up CYFR</h1>
-{{if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once.</p>
+{{if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once, and a passphrase it showed before no longer works.</p>
 <p class="code">{{.Passphrase}}</p>
 {{else if not .Digits}}{{if .Drawn}}<p>Type the passphrase this device showed you. If you did not write it down, show a new one: the one shown before stops working.</p>
 {{else}}<p>This device has no chip it can use to keep a short PIN safe, so it uses a passphrase, which this device shows once. Have something to write it down on.</p>{{end}}
 <form method="post" action="/passphrase">{{template "proof"}}<button{{if not .Drawn}} autofocus{{end}}>Show {{if .Drawn}}a new{{else}}the{{end}} passphrase</button></form>
 {{end}}
 {{if or .Digits .Drawn}}<form method="post" action="/setup">{{template "proof"}}
-<label>Your name, yours for life<input name="name" autocomplete="off" autofocus required></label>
+<label>Your name, yours for life<input name="name" autocomplete="off" autofocus required title=""></label>
 {{template "secret" .}}
 {{template "terms" .}}
 <button>Set up</button>
@@ -68,10 +72,10 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p>On another device of yours, scan this code or open the address below. Approve only if that device shows <b>{{.Code}}</b> at the account service <b>{{.Service}}</b>.</p>
 <div class="qr">{{.QR}}</div>
 <p class="code">{{.AddURL}}</p>
-<form method="post" action="/enroll">{{template "proof"}}<label>Your name: @<input name="name" autocomplete="off" required></label><button>I approved it</button></form>
+<form method="post" action="/enroll">{{template "proof"}}<label>Your name: @<input name="name" autocomplete="off" required title=""></label><button>I approved it</button></form>
 <h1>No account yet?</h1>
 <form method="post" action="/create">{{template "proof"}}
-<label>Your name, yours for life<input name="name" autocomplete="off" required></label>
+<label>Your name, yours for life<input name="name" autocomplete="off" required title=""></label>
 {{template "typed" .}}
 {{template "terms" .}}
 <button class="quiet">Make my account</button></form>
@@ -91,7 +95,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{else if eq .Page "resume"}}
 <h1>Finish your account</h1>
 <p>This device began making the account @{{.Name}}. Type its recovery code to finish it.</p>
-<form method="post" action="/resume">{{template "proof"}}<label>Recovery code<input name="code" type="password" autocomplete="off" autofocus required></label><button>Finish</button></form>
+<form method="post" action="/resume">{{template "proof"}}<label>Recovery code<input name="code" type="password" autocomplete="off" autofocus required title=""></label><button>Finish</button></form>
 {{else if eq .Page "locked"}}
 <h1>CYFR is locked</h1>
 <form id="unlock" method="post" action="/unlock">{{template "proof"}}
@@ -101,7 +105,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{range .Warn}}<p class="warn">{{.}}</p>{{end}}<script>{{.Unlocking}}</script>
 {{else if eq .Page "name"}}
 <h1>Your name</h1>
-<form method="post" action="/name">{{template "proof"}}<label>A name for life<input name="name" value="{{.Name}}" autocomplete="off" required></label><button>Take it</button></form>
+<form method="post" action="/name">{{template "proof"}}<label>A name for life<input name="name" value="{{.Name}}" autocomplete="off" required title=""></label><button>Take it</button></form>
 {{else if and (eq .Page "confirm") (not .Confirm)}}
 <h1>A confirmation is open</h1>
 <p>It is shown in the window that asked for it.</p>
@@ -136,15 +140,15 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{end}}
 </main><script>{{.Keep}}</script></html>
 {{define "secret"}}{{if .Digits}}
-<label>Choose a six-digit PIN<input name="secret" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label>
-<label>The same PIN again<input name="again" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required></label>
+<label>Choose a six-digit PIN<input name="secret" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required title=""></label>
+<label>The same PIN again<input name="again" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required title=""></label>
 <p>The chip in this device keeps your PIN; it allows eight wrong tries, then one every ten minutes.</p>
 {{else}}
-<label>The passphrase<input name="secret" type="password" autocomplete="off" required></label>
-<label>The passphrase again<input name="again" type="password" autocomplete="off" required></label>
+<label>The passphrase<input name="secret" type="password" autocomplete="off" required title=""></label>
+<label>The passphrase again<input name="again" type="password" autocomplete="off" required title=""></label>
 {{end}}{{end}}
 {{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off"></label>{{end}}
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
-{{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required></label>{{end}}
+{{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required title=""></label>{{end}}
 {{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
 {{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><p class="terms">{{.TermsText}}</p></details>{{else}}<p>The terms are at <span class="code">{{.Terms}}</span></p>{{end}}{{end}}{{end}}`))
