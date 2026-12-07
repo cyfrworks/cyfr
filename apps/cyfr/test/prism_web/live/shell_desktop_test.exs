@@ -1643,12 +1643,58 @@ defmodule PrismWeb.ShellDesktopTest do
       _ = render(view)
       refute_push_event(view, "navigate", %{to: _})
 
-      # Settings over the canvas: the same press closes it on the canvas.
+      # Settings over the canvas: the same press closes it on the canvas,
+      # a new entry in the history, so Back opens Settings again.
       render_hook(view, "page_shown", %{"desktop" => false})
       send(view.pid, {:show_thread, workspace.id})
       _ = render(view)
-      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      assert_push_event(view, "navigate", move)
+      assert move == %{to: to}
       assert Frames.visible_canvas(frames(view)) == workspace.id
+    end
+
+    test "a page's close or the brand, over a workspace thread's canvas, moves the page to " <>
+           "that thread's address, the daily thread's to its own, and with no page moves nothing",
+         %{conn: conn, ctx: ctx, user: user} do
+      workspace = workspace!(ctx, user, "Moon report")
+      view = shell!(conn)
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      here = PrismWeb.DesktopLive.thread_path(route, workspace.id)
+      today = PrismWeb.DesktopLive.thread_path(route, "daily")
+
+      render_hook(view, "switch_canvas", %{"canvas" => workspace.id})
+      assert Frames.visible_canvas(frames(view)) == workspace.id
+
+      # No page over the canvas: the brand moves nothing.
+      render_hook(view, "show_canvas", %{})
+      refute_push_event(view, "navigate", %{to: _})
+
+      # Settings over the workspace thread's canvas: its close lands on that
+      # thread's address, so a reload shows it, as a new entry in the
+      # history, so Back opens Settings again.
+      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "show_canvas", %{})
+      assert_push_event(view, "navigate", move)
+      assert move == %{to: here}
+      assert Frames.visible_canvas(frames(view)) == workspace.id
+
+      # An app named by the desktop's address over the workspace thread's
+      # canvas: the address put in the named one's place is that thread's.
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "nobody"})
+      assert_reply(view, %{desktop: ^here})
+
+      # Over the daily thread's canvas, the daily thread's.
+      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "show_canvas", %{})
+      assert_push_event(view, "navigate", move)
+      assert move == %{to: today}
+      assert Frames.visible_canvas(frames(view)) == "daily"
     end
 
     test "the desktop keeps the zone the browser reports as the person's, and one that is no zone leaves it",

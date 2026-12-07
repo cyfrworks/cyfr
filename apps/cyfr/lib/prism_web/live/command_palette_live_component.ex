@@ -76,7 +76,13 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end)
   end
 
-  # Every target is a page path; `Nav.href/2` decides whether the focus
+  # `canvas` is the canvas the desktop shows, asked of the desktop as a
+  # page's close asks it (`PrismWeb.ShellLive`'s `show_canvas`), through
+  # the palette's hook, so the page lands on that thread's address.
+  def handle_event("pick", %{"to" => "canvas"}, socket),
+    do: {:noreply, socket |> close() |> push_event("show_canvas", %{})}
+
+  # Every other target is a page path; `Nav.href/2` decides whether the focus
   # prefix goes on it. `@athanor_route` is already in assigns —
   # `Focus.route_of/1` re-read it from the DB on every pick.
   def handle_event("pick", %{"to" => path}, socket) when is_binary(path) do
@@ -307,7 +313,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         kind: :action,
         label: "Open the canvas",
         hint: id,
-        to: "/",
+        to: "canvas",
         icon: "palette",
         keywords: "open tincture #{id}"
       }

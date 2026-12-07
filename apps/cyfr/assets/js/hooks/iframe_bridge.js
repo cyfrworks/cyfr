@@ -103,7 +103,8 @@ const FROM_APP_PERSON = Object.freeze(["request", "key"])
  * and each verb the bridge forwards. A verb is forwarded only while the
  * document holds activation, the frame is its active element and shown,
  * live and not inert, and the last spend is past the activation's
- * lifespan; one sent within that lifespan is dropped at once, never held,
+ * lifespan; one sent within that lifespan is dropped, never held for the
+ * lifespan to pass,
  * and told to the view as `frame_too_soon` once for each spend, for the
  * shell to say "Tap again in a moment" whichever frame it came from; the
  * verb forwarded carries the ordinal of the input it came with
@@ -120,6 +121,19 @@ const FROM_APP_PERSON = Object.freeze(["request", "key"])
  * last verb is dropped, `too_soon`, for the person to press again. What
  * stays open: an input in another frame followed by this frame taking
  * focus within that input's activation counts as this frame's.
+ *
+ * The frame's verb and the frame's focus reach the shell by two ways: the
+ * verb over the port, straight from the frame's process, and the focus a
+ * press in the frame gives it by way of the browser's own process, which
+ * can come after the verb when the button's press and release come
+ * together. So a person's verb that finds the page holding activation,
+ * the frame shown and live but another element the shell's active
+ * element is held, never forwarded meanwhile, and judged
+ * again on the shell's clock until the frame is the active element or
+ * `FOCUS_WAIT_MS` has passed since it came; then it is forwarded or
+ * dropped as above. Moving between two frames, the shell hears no event of
+ * its own, so the hold reads the active element again rather than waiting
+ * for one.
  *
  * A later load (a reload, or the frame navigating itself) gets no second
  * handshake: the port is closed and the frame is spent until the person
@@ -181,6 +195,8 @@ const IframeBridge = {
     // the activation last was spent.
     this.lifespan = ACTIVATION_LIFESPAN_MS
     this._input = 0
+    // The timers of the person's verbs held for the frame's focus.
+    this._held = new Set()
     // A frame opens on an input of the chrome's (a switch, an open) or with
     // the page: activation the page holds as the bridge mounts was given by
     // no input in this frame, so it starts spent.
@@ -357,7 +373,23 @@ const IframeBridge = {
       this._lastCall = message.args.call
     }
 
+    this._judge(message, person, answered, now())
+  },
+
+  // What the bridge does with a verb that came at `since`: held while it
+  // waits for the frame's focus, forwarded or dropped.
+  _judge(message, person, answered, since) {
     if (!this._forwards(message.verb, person)) {
+      // The shell may not yet know that the input it came with focused the
+      // frame: it waits for that a moment, forwarding nothing meanwhile.
+      if (person && now() - since < FOCUS_WAIT_MS && this._forwards(message.verb, person, true)) {
+        const held = setTimeout(() => {
+          this._held.delete(held)
+          this._judge(message, person, answered, since)
+        }, FOCUS_POLL_MS)
+        this._held.add(held)
+        return
+      }
       this._drop()
       if (answered) this._cancelled(message)
       return
@@ -408,12 +440,13 @@ const IframeBridge = {
   // `ready` and `failed` whether it is shown or hidden, a send only on the
   // shown, live frame with no input asked; and a person's verb, `person`,
   // only for an input of the person's in it, on the shown, live frame.
-  _forwards(verb, person) {
+  // `focused` is whether the frame is the shell's active element.
+  _forwards(verb, person, focused = this._focused()) {
     if (!this._standing.connected) return false
     if (this._canvas && !(FROM_CANVAS[this._mode] || []).includes(verb)) return false
     if (verb === "card") return this._canvas && acting(this._standing) && this._shown()
     if (!person) return this._canvas || acting(this._standing)
-    return acting(this._standing) && this._shown() && this._personActed()
+    return acting(this._standing) && this._shown() && activated() && focused
   },
 
   // The frame is drawn for the person: its wrapper shown, and neither it
@@ -425,12 +458,11 @@ const IframeBridge = {
     return wrapper !== null && wrapper.dataset.canvasShown === "true" && el.closest("[inert]") === null
   },
 
-  // The person gave input: the shell document holds transient user
-  // activation, which no script can give it, and the frame is its active
-  // element. Whether that activation is the frame's own is `_receive`'s.
-  // Reading the activation consumes nothing.
-  _personActed() {
-    if (!activated()) return false
+  // The frame is the shell document's active element. With the document
+  // holding transient user activation, which no script can give it, the
+  // person gave input in the frame; whether that activation is the
+  // frame's own is `_receive`'s. Reading the activation consumes nothing.
+  _focused() {
     const doc = typeof window === "undefined" ? null : window.document
     return Boolean(doc) && doc.activeElement === this.el
   },
@@ -444,7 +476,10 @@ const IframeBridge = {
     if (this.dropped > 0) this.el.dataset.dropped = String(this.dropped)
   },
 
+  // A closed port ends the frame's verbs, the ones held for its focus too.
   _closePort() {
+    for (const held of this._held) clearTimeout(held)
+    this._held.clear()
     if (this._port) {
       this._port.onmessage = null
       this._port.close()
@@ -472,6 +507,13 @@ const IframeBridge = {
 // spend is dropped `too_soon`. The canvas proof waits it out before a
 // person's click in a frame (tests/canvas-proof/proof.mjs).
 export const ACTIVATION_LIFESPAN_MS = 5000 + 150
+
+// How long a person's verb waits for the shell to learn that the input it
+// came with focused its frame, and how often it looks. The focus comes a
+// moment after the verb, a millisecond or two on an idle Chromium; the
+// wait covers a loaded host.
+export const FOCUS_WAIT_MS = 300
+const FOCUS_POLL_MS = 10
 
 // The shell page's own inputs that give it activation: a press, a touch's
 // end, a key. Each spends the activation it gives.

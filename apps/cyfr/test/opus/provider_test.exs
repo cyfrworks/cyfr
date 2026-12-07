@@ -1621,7 +1621,8 @@ defmodule Opus.ProviderTest do
                class: :forbidden,
                message:
                  "Unauthorized: missing required permission 'storage_read' " <>
-                   "(API key does not include this scope — recreate with --scope storage_read)"
+                   "(\"Read files, runs and logs\" on the API Keys form; " <>
+                   "API key does not include this scope — recreate with --scope storage_read)"
              } = Sanctum.Refusals.classify({:missing_permission, :storage_read}, :api_key)
 
       assert ["running", "running"] =

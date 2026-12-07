@@ -197,7 +197,7 @@ defmodule Sanctum.Providers.Confirmation do
           {:ok, %{ref: row.ref, state: row.state}}
 
         {:error, :not_open} ->
-          {:error, refusal(:not_pending)}
+          {:error, :not_pending}
 
         {:error, _unanswered} ->
           {:error, refusal(:unavailable)}
@@ -308,12 +308,6 @@ defmodule Sanctum.Providers.Confirmation do
         :answer_refused,
         "That answer does not confirm this change here: confirm it again"
       )
-
-  defp refusal(:not_pending),
-    do: refused(:conflict, :not_pending, "This confirmation is no longer waiting for a proof")
-
-  defp refusal(:expired),
-    do: refused(:forbidden, :expired, "This confirmation expired; ask for the change again")
 
   defp refusal(:revoked),
     do:

@@ -976,9 +976,12 @@ defmodule PrismWeb.SystemLayer do
 
   defp listen(socket), do: socket
 
-  # The person's records already open, each shown as an opened fact would
-  # show it: those the layer holds no panel for yet, and none in a layer
-  # that hears only its own.
+  # The person's records still waiting for a proof, each shown as an
+  # opened fact would show it: those the layer holds no panel for yet, and
+  # none in a layer that hears only its own. A record already confirmed
+  # asks nothing more of the person, so a page that mounts after the proof
+  # opens no prompt for it, though its asker may never come back to
+  # complete it.
   defp refresh(%{assigns: %{listen: :own}} = socket), do: socket
 
   defp refresh(socket) do
@@ -986,9 +989,10 @@ defmodule PrismWeb.SystemLayer do
       case pending_entries(socket) do
         {:ok, entries} ->
           Enum.reduce(entries, socket, fn entry, socket ->
-            if Map.has_key?(socket.assigns.panels, entry.ref) or not shows_others?(socket),
-              do: socket,
-              else: open_entry(socket, entry)
+            if Map.has_key?(socket.assigns.panels, entry.ref) or not shows_others?(socket) or
+                 Map.get(entry, :state) == "confirmed",
+               do: socket,
+               else: open_entry(socket, entry)
           end)
 
         {:error, _unread} ->
@@ -1340,7 +1344,8 @@ defmodule PrismWeb.SystemLayer do
         %{
           status: :pending,
           form: nil,
-          entry: nil
+          entry: nil,
+          tab: false
         },
         panel
       )
@@ -2455,17 +2460,27 @@ defmodule PrismWeb.SystemLayer do
   # ---------------------------------------------------------------------------
 
   # The record's `confirm` request, and the account pages opened with it
-  # in a new tab.
+  # in a new tab, which the prompt then says it waits on.
   defp hop(socket, ref) do
     case Ops.call_tool(socket, "confirmation/request", %{"ref" => ref}) do
       {:ok, %{url: url}} when is_binary(url) ->
-        socket |> assign(:error, nil) |> push_layer("system_layer:hop", %{url: url})
+        socket
+        |> assign(:error, nil)
+        |> mark_tab(ref)
+        |> push_layer("system_layer:hop", %{url: url})
 
       {:ok, _no_page} ->
         socket
 
       {:error, reason} ->
         assign(socket, :error, Ops.error_message(reason))
+    end
+  end
+
+  defp mark_tab(socket, ref) do
+    case Map.get(socket.assigns.panels, ref) do
+      nil -> socket
+      panel -> put_panel(socket, ref, %{panel | tab: true})
     end
   end
 
@@ -3904,6 +3919,9 @@ defmodule PrismWeb.SystemLayer do
   defp status_name({:uncertain, _reason}), do: "uncertain"
   defp status_name({:ended, kind}), do: Atom.to_string(kind)
   defp status_name(status) when is_atom(status), do: Atom.to_string(status)
+
+  defp status(%{status: status, tab: true}) when status in [:pending, :waiting],
+    do: "Waiting for your passkey: its step opened in a new tab."
 
   defp status(%{status: :pending}), do: "Waiting for a proof."
   defp status(%{status: :confirmed}), do: "Confirmed. The client that asked completes the change."

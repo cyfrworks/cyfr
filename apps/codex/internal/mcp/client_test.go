@@ -535,6 +535,15 @@ func newScriptedServer(t *testing.T, answers ...string) *scriptedServer {
 		case answer == "auth":
 			w.WriteHeader(http.StatusUnauthorized)
 			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-33001,"message":"Not signed in"}}`)
+		case answer == "withdrawn":
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-33101,"message":"The change was cancelled while it waited for confirmation, so nothing was changed"}}`)
+		case answer == "gone":
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"confirmation not found: cnr_x"}}`)
+		case answer == "down":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-33103,"message":"Your standing could not be checked; try again"}}`)
 		default:
 			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"entry\":\"created\"}"}]}}`)
 		}
@@ -745,16 +754,72 @@ func TestCallTool_NoWaitOrNoIdRepeatsNothing(t *testing.T) {
 
 // Only a repeat names a confirmation: a first call and a listing carry none.
 func TestWithMeta_CarriesAConfirmationIdOnlyWhenGiven(t *testing.T) {
-	meta := withMeta(map[string]any{}, "", "")["_meta"].(map[string]any)
+	meta := withMeta(map[string]any{}, "", "", false)["_meta"].(map[string]any)
 	if _, ok := meta[ConfirmationIDKey]; ok {
 		t.Errorf("a request with no confirmation carries the key: %v", meta)
 	}
 
-	meta = withMeta(map[string]any{}, "", secretA)["_meta"].(map[string]any)
+	meta = withMeta(map[string]any{}, "", secretA, false)["_meta"].(map[string]any)
 	if meta[ConfirmationIDKey] != secretA {
 		t.Errorf("a repeat carries its id under %s: %v", ConfirmationIDKey, meta)
 	}
 	if meta["io.modelcontextprotocol/protocolVersion"] != protocolVersion {
 		t.Errorf("a repeat still declares its version: %v", meta)
+	}
+}
+
+// A wait the person leaves withdraws its request: the same call once more,
+// the secret in _meta with the withdrawal true beside it, and what the
+// server found is read from the answer's code. A failure is no finding.
+func TestConfirmationRequired_WithdrawSendsTheSameCallAndReadsItsAnswer(t *testing.T) {
+	for _, c := range []struct {
+		answer string
+		want   Withdrawal
+		failed bool
+	}{
+		{answer: "withdrawn", want: Withdrawn},
+		{answer: "gone", want: NotWaiting},
+		{answer: "down", failed: true},
+	} {
+		t.Run(c.answer, func(t *testing.T) {
+			srv := newScriptedServer(t, secretA, c.answer)
+			left := errors.New("left the wait")
+			var found Withdrawal
+			var withdrawErr error
+			client := NewClient(srv.URL)
+			client.Confirm = func(ctx context.Context, pending *ConsentError, _ bool) error {
+				found, withdrawErr = pending.Withdraw(ctx)
+				return left
+			}
+
+			if _, err := client.CallTool(t.Context(), "vault", map[string]any{"action": "create", "name": "prod"}); !errors.Is(err, left) {
+				t.Fatalf("expected the wait's own error, got %v", err)
+			}
+			if c.failed {
+				if withdrawErr == nil || found != 0 {
+					t.Errorf("a failed withdrawal found %v, %v", found, withdrawErr)
+				}
+			} else if withdrawErr != nil || found != c.want {
+				t.Errorf("found %v, %v; want %v", found, withdrawErr, c.want)
+			}
+
+			if got := srv.sent(t); !equal(got, []string{"", secretA}) {
+				t.Fatalf("the withdrawal names the one secret, got %q", got)
+			}
+			srv.mu.Lock()
+			first, _ := srv.requests[0]["_meta"].(map[string]any)
+			second, _ := srv.requests[1]["_meta"].(map[string]any)
+			srv.mu.Unlock()
+			if first[ConfirmationWithdrawKey] != nil || second[ConfirmationWithdrawKey] != true {
+				t.Errorf("only the withdrawal carries the flag: %v, %v", first, second)
+			}
+		})
+	}
+}
+
+// An answer no wait was asked about names no request to withdraw.
+func TestConfirmationRequired_WithdrawNeedsAWait(t *testing.T) {
+	if _, err := (&ConsentError{Tag: "confirmation_required"}).Withdraw(t.Context()); err == nil {
+		t.Error("an answer outside a wait withdrew something")
 	}
 }

@@ -613,7 +613,9 @@ defmodule Sanctum.SignIn do
   `max_waiting/0`), `:identity_stale`, `:identity_gone`,
   `:stale_head`, `{:door, reason}`, `:invitation_invalid`,
   `:setup_closed`, `:not_set_up`, `:not_standing`, the newcomer's own
-  refusals (`Sanctum.Newcomer.admit/3`), `:unavailable`.
+  refusals (`Sanctum.Newcomer.admit/3`), a `:confirm`'s `:not_pending`
+  (its record no longer waits: ended, expired or gone) and `:revoked`,
+  `:unavailable`.
   """
   @spec answer(
           Prima.Instance.t(),
@@ -1064,8 +1066,12 @@ defmodule Sanctum.SignIn do
           Sanctum.Consent.Authz.announce(instance, :confirmed, row)
           {:ok, %{purpose: :confirm, ref: row.ref, back: held.back}}
 
-        {:error, reason}
-        when reason in [:not_pending, :expired, :not_found, :revoked, :stale_head] ->
+        # A record that ended, expired or went before its proof: the one
+        # refusal its person reads, wherever the answer came back.
+        {:error, reason} when reason in [:not_pending, :expired, :not_found] ->
+          {:error, :not_pending}
+
+        {:error, reason} when reason in [:revoked, :stale_head] ->
           {:error, reason}
 
         {:error, reason} ->

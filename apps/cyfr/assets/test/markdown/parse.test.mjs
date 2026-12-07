@@ -60,6 +60,11 @@ describe("the markdown hook's parse step", () => {
       "<details><summary>s</summary><p>body</p>\n</details>"
     ],
     [
+      "a fence that names no language, drawn plain",
+      "```\nfor the people <b>&</b>\n```",
+      '<pre><code class="hljs">for the people &lt;b&gt;&amp;&lt;/b&gt;</code></pre>'
+    ],
+    [
       "a link, which opens apart",
       '[t](http://e.com "title")',
       '<p><a href="http://e.com" title="title" target="_blank" rel="noopener noreferrer">t</a></p>\n'

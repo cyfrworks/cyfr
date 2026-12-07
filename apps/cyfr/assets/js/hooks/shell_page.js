@@ -13,8 +13,8 @@
 // own move to the address of the thread it shows does. The desktop's own
 // address with `?publisher=&tincture_name=` (the palette's and Aqua's focus
 // on a tincture, PrismWeb.DesktopLive) is handed to the shell as
-// `focus_named`, once: the shell's answer names the desktop's plain address,
-// which replaces the named one, and with `?shell=threads&ref=<id>` (the
+// `focus_named`, once: the shell's answer names the address of the thread
+// it shows, which replaces the named one, and with `?shell=threads&ref=<id>` (the
 // palette's threads, the ref optional) as the shell's key `shell_key`. A
 // workspace thread's address, `/a/<athanor>/workspace/<id>`, is a desktop
 // address too, handed to the shell as `switch_canvas` naming that thread,
@@ -129,8 +129,8 @@ const ShellPage = {
       link.click()
     })
 
-    // The named address is used once: the shell answers with the
-    // desktop's plain address, which takes its place in the history, so a
+    // The named address is used once: the shell answers with the address
+    // of the thread it shows, which takes its place in the history, so a
     // reconnect, a reload or Back does not open the app again.
     // `first`: the address the shell itself begins at, at this hook's
     // mount or the shell's rejoin, whose thread is the screen's first and

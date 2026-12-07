@@ -50,17 +50,19 @@
 //! of an attached request, or by the relay before it connects, of its rule
 //! or its pin (`nothing_done`). One done or begun that did not succeed is
 //! answered `failed`: its timeout, the transport's failure, CYFR's `error`
-//! frame, an answer past its size. The body is a stream whose producer
-//! writes no more than each of the guest's reads asks for, taking it from
-//! the relay's inbox and granting it back as credit, so a guest that reads
-//! slowly holds the service's connection waiting and the runner at most
-//! one credit of the body. A body past the node's `max_response_size` ends
-//! there, and its end says so. Dropping the body ends the guest's reading:
-//! the fetch drains in the relay and keeps its permits until it ends
-//! (`crate::relay::Fetch`). A redirecting answer (`3xx` with a `Location`)
-//! is answered as it is: the guest's next request to where it points, its
-//! scheme and host in any case, is the redirect's next hop from this
-//! request's pin, and the run keeps its latest `MAX_HOPS`.
+//! frame, an answer past its size, and a host CYFR looked up and found no
+//! address for, wherever CYFR says so (`Refusal::answered`). The body is a
+//! stream whose producer writes no more than each of the guest's reads asks
+//! for, taking it from the relay's inbox and granting it back as credit, so
+//! a guest that reads slowly holds the service's connection waiting and the
+//! runner at most one credit of the body. A body past the node's
+//! `max_response_size` ends there, and its end says so. Dropping the body
+//! ends the guest's reading: the fetch drains in the relay and keeps its
+//! permits until it ends (`crate::relay::Fetch`). A redirecting answer
+//! (`3xx` with a `Location`) is answered as it is: the guest's next request
+//! to where it points, its scheme and host in any case, is the redirect's
+//! next hop from this request's pin, and the run keeps its latest
+//! `MAX_HOPS`.
 //!
 //! What an answer means for its attempt is recorded when it arrives,
 //! whether or not its guest reads it (`Watcher`): its `http.request`
@@ -272,6 +274,23 @@ impl Refusal {
     /// Whether it is of `kind` and the runner's own.
     pub fn is(&self, kind: Kind) -> bool {
         !self.by_cyfr && self.kind == kind.name()
+    }
+
+    /// Whether CYFR looked the host up and found no address for it: the
+    /// network's failure, not the grant's refusal. The runner's own
+    /// refusals of a pin it could not take share the type and are not.
+    fn unresolved(&self) -> bool {
+        self.by_cyfr && self.kind == Kind::DnsError.name()
+    }
+
+    /// The guest's error for it: `refused` when `nothing_done` and the
+    /// host was not looked up in vain, `failed` otherwise.
+    pub fn answered(self, nothing_done: bool) -> Error {
+        if nothing_done && !self.unresolved() {
+            super::refused(&self.kind, self.message)
+        } else {
+            super::failed(&self.kind, self.message)
+        }
     }
 }
 
@@ -1138,11 +1157,12 @@ pub const UNSENT_CODES: [&str; 7] = [
 ];
 
 /// Whether a fetch that ended with `end` before its head was refused
-/// before anything was done (`cyfr:host/types.error`'s `refused`): CYFR
-/// refused the attached request, or the relay refused the request before
-/// it connected, by its rule (`UNSENT_CODES`) or by its pin, which CYFR or
-/// the service refused at the service's own ask. Any other end was of a
-/// request done or begun.
+/// before anything was done: CYFR refused the attached request, or the
+/// relay refused the request before it connected, by its rule
+/// (`UNSENT_CODES`) or by its pin, which CYFR or the service refused at
+/// the service's own ask. Any other end was of a request done or begun.
+/// Such an end is `cyfr:host/types.error`'s `refused` unless CYFR found no
+/// address for the host, which fails (`Refusal::answered`).
 pub fn nothing_done(end: &Ended) -> bool {
     match end {
         Ended::Refused { .. } => true,
@@ -1243,7 +1263,8 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
 
 /// The head of `fetch`'s answer, waited for at most the node's timeout and
 /// the relay's grace: its status and headers, or how it ended without one,
-/// refused when nothing was done (`nothing_done`) and failed otherwise.
+/// refused when nothing was done (`nothing_done`) and failed otherwise, a
+/// host CYFR found no address for failing too (`Refusal::answered`).
 /// No body arrives before its head.
 async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Error> {
     let wait = Duration::from_millis(run.limits.timeout_ms()) + RELAY_GRACE;
@@ -1257,11 +1278,7 @@ async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Heade
         Some(Taken::End(end)) => {
             let ended = ended_as(&end, &asked.host, &run.limits)
                 .unwrap_or_else(|| refusal(Kind::HttpError, words::HTTP_FAILED));
-            Err(if nothing_done(&end) {
-                super::refused(&ended.kind, ended.message)
-            } else {
-                super::failed(&ended.kind, ended.message)
-            })
+            Err(ended.answered(nothing_done(&end)))
         }
     }
 }
@@ -1449,7 +1466,8 @@ fn redirected(
 /// it is one CYFR records and did not decide itself: under the request's
 /// own `ticket` once it holds one, else under a ticket of its own, which a
 /// run at its posts goes without, the report with it. It is made before
-/// the request was sent, so nothing was done: refused.
+/// the request was sent, so nothing was done: refused, unless CYFR found
+/// no address for the host.
 async fn answer(run: &Run, refused: Refusal, ticket: Option<&Ticket>) -> wasmtime::Result<Error> {
     if refused.recorded() {
         let own;
@@ -1464,7 +1482,7 @@ async fn answer(run: &Run, refused: Refusal, ticket: Option<&Ticket>) -> wasmtim
             record(&run.host, &refused, ticket).await?;
         }
     }
-    Ok(super::refused(&refused.kind, refused.message))
+    Ok(refused.answered(true))
 }
 
 /// Report `refused` to CYFR for its record under `ticket`, when CYFR

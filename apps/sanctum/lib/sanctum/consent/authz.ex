@@ -81,6 +81,12 @@ defmodule Sanctum.Consent.Authz do
       nothing is opened: a cancel is never turned into a fresh ask by the
       asking client's next repeat. A record of another change or another
       opener is no match, whatever its state, and is answered as below;
+    * the asking request may withdraw its own record instead of repeating
+      (`withdraw/1`): the secret and the opening credential together
+      cancel it while it is open, pending or confirmed, which is no more
+      than either may already do, and it is then answered as its repeat
+      would be, `cancelled/0`. Any other case is one answer that says
+      nothing of a record this pair did not open;
     * otherwise, or when the record named does not answer, a new record
       is opened, whatever stands for the same change, and the answer is
       the consent signal `{:error, {:confirmation_required, %{id,
@@ -200,6 +206,37 @@ defmodule Sanctum.Consent.Authz do
     do:
       {:conflict,
        "The change was cancelled while it waited for confirmation, so nothing was changed"}
+
+  @doc """
+  Withdraw the request whose secret `ctx.confirmation_id` holds, by the
+  credential that opened it (the module doc): its asker leaving the wait
+  (`Emissary.Web.MCPController`). The record is cancelled while it is
+  open and unexpired, pending or confirmed, so nothing it asked for is
+  made, and announced as any cancel is; the answer is then what a repeat
+  of it meets now, `cancelled/0`. A record ended or expired, one another
+  credential opened, and no record of that secret are all
+  `{:not_found, "confirmation", ref}`, the ref the caller derives from its
+  own secret: no cancel is claimed, and nothing is said of a record this
+  pair did not open. It runs no change and opens nothing.
+  """
+  @spec withdraw(Context.t()) :: {:error, refusal() | {:not_found, String.t(), String.t()}}
+  def withdraw(%Context{confirmation_id: id} = ctx) when is_binary(id) and id != "" do
+    with :ok <- confirmer(ctx) do
+      case PendingConfirmations.withdraw(Context.actor(ctx), id, opener(ctx)) do
+        {:ok, row} ->
+          announce(ctx.instance, :cancelled, row)
+          {:error, cancelled()}
+
+        {:error, :not_open} ->
+          {:error, {:not_found, "confirmation", Prima.Confirmation.ref(id)}}
+
+        {:error, _unanswered} ->
+          {:error, :unavailable}
+      end
+    end
+  end
+
+  def withdraw(%Context{}), do: {:error, :invalid_request}
 
   @doc """
   Decide whether this caller may commit this consent.
@@ -415,6 +452,15 @@ defmodule Sanctum.Consent.Authz do
   fork per surface.
   """
   @spec message(refusal() | term()) :: String.t()
+  # An API key reaches every tool but the interactive-only actions, so its
+  # refusal names where such a change is made instead: CYFR, signed in. A
+  # paired device is no way forward here: inside a run a key started, the
+  # in-chain gate admits a session alone.
+  def message({:surface_not_permitted, :api_key}),
+    do:
+      "Consent needs an interactive sign-in, which an API key cannot give: " <>
+        "make this change in CYFR signed in (a vault entry's value on the Vault page)"
+
   def message({:surface_not_permitted, method}),
     do: "Consent needs an interactive sign-in; this surface (#{method}) cannot consent"
 

@@ -36,7 +36,8 @@ type wireVectors struct {
 		Headers map[string]*string `json:"headers"`
 	} `json:"named_subject"`
 	ErrorCodes struct {
-		CYFR map[string]int `json:"cyfr"`
+		JSONRPC map[string]int `json:"jsonrpc"`
+		CYFR    map[string]int `json:"cyfr"`
 	} `json:"error_codes"`
 	ConsentTags   []string `json:"consent_tags"`
 	ConsentErrors []struct {
@@ -76,7 +77,7 @@ func TestWireVectors_RevisionAndMeta(t *testing.T) {
 		t.Errorf("the vectors' server supports %v, not the client's %q", vectors.Supported, protocolVersion)
 	}
 
-	meta, ok := withMeta(map[string]any{"name": "weather.get"}, "", "")["_meta"].(map[string]any)
+	meta, ok := withMeta(map[string]any{"name": "weather.get"}, "", "", false)["_meta"].(map[string]any)
 	if !ok {
 		t.Fatal("a request carries no _meta object")
 	}
@@ -93,6 +94,25 @@ func TestWireVectors_RevisionAndMeta(t *testing.T) {
 	}
 	if meta[vectors.Meta["protocol_version"]] != vectors.ProtocolVersion {
 		t.Errorf("_meta declares %v, the vector says %q", meta[vectors.Meta["protocol_version"]], vectors.ProtocolVersion)
+	}
+
+	// A confirmation's own keys: its secret on a repeat, and the
+	// withdrawal true beside it, which a withdrawal's two answers name by
+	// their codes.
+	if ConfirmationIDKey != vectors.Meta["confirmation_id"] || ConfirmationWithdrawKey != vectors.Meta["confirmation_withdraw"] {
+		t.Errorf("confirmation keys: Go %q and %q, the vectors say %q and %q", ConfirmationIDKey, ConfirmationWithdrawKey,
+			vectors.Meta["confirmation_id"], vectors.Meta["confirmation_withdraw"])
+	}
+	withdrawal := withMeta(map[string]any{"name": "vault"}, "", "cnf_secret", true)["_meta"].(map[string]any)
+	if withdrawal[vectors.Meta["confirmation_id"]] != "cnf_secret" || withdrawal[vectors.Meta["confirmation_withdraw"]] != true {
+		t.Errorf("a withdrawal's _meta: %v", withdrawal)
+	}
+	if repeat := withMeta(map[string]any{"name": "vault"}, "", "cnf_secret", false)["_meta"].(map[string]any); repeat[vectors.Meta["confirmation_withdraw"]] != nil {
+		t.Errorf("a repeat carries the withdrawal: %v", repeat)
+	}
+	if codeConflict != vectors.ErrorCodes.CYFR["conflict"] || codeInvalidParams != vectors.ErrorCodes.JSONRPC["invalid_params"] {
+		t.Errorf("a withdrawal's codes: Go %d and %d, the vectors say %d and %d", codeConflict, codeInvalidParams,
+			vectors.ErrorCodes.CYFR["conflict"], vectors.ErrorCodes.JSONRPC["invalid_params"])
 	}
 }
 

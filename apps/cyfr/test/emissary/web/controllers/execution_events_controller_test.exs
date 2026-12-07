@@ -104,7 +104,8 @@ defmodule Emissary.Web.ExecutionEventsControllerTest do
                  "code" => "forbidden",
                  "message" =>
                    "Unauthorized: missing required permission 'storage_read' " <>
-                     "(API key does not include this scope — recreate with --scope storage_read)"
+                     "(\"Read files, runs and logs\" on the API Keys form; " <>
+                     "API key does not include this scope — recreate with --scope storage_read)"
                },
                id
       end

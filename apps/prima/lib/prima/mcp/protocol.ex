@@ -30,6 +30,13 @@ defmodule Prima.MCP.Protocol do
   @meta_client_capabilities "io.modelcontextprotocol/clientCapabilities"
   @meta_server_info "io.modelcontextprotocol/serverInfo"
 
+  # CYFR's own `_meta` keys on a `tools/call` that names a pending
+  # confirmation: the secret its `confirmation_required` signal answered,
+  # which the call repeats under (`Emissary.Web.Plugs.MCPRequestMetadata`),
+  # and `true` beside it to withdraw that request instead of repeating it.
+  @meta_confirmation_id "cyfr/confirmationId"
+  @meta_confirmation_withdraw "cyfr/confirmationWithdraw"
+
   # Every result declares its type so a client can tell a finished answer from
   # one that is asking for more input. `:input_required` is the multi-round-trip
   # half and has no producer yet; it is named here so the vocabulary is complete
@@ -50,6 +57,17 @@ defmodule Prima.MCP.Protocol do
   @doc "The `_meta` key carrying the calling client's capabilities."
   @spec meta_client_capabilities_key() :: String.t()
   def meta_client_capabilities_key, do: @meta_client_capabilities
+
+  @doc "The `_meta` key carrying the secret of the confirmation a `tools/call` names."
+  @spec meta_confirmation_id_key() :: String.t()
+  def meta_confirmation_id_key, do: @meta_confirmation_id
+
+  @doc """
+  The `_meta` key that, `true` beside `meta_confirmation_id_key/0`, makes a
+  `tools/call` withdraw the request that secret names rather than repeat it.
+  """
+  @spec meta_confirmation_withdraw_key() :: String.t()
+  def meta_confirmation_withdraw_key, do: @meta_confirmation_withdraw
 
   # Headers a conforming client sends on every request, lower-cased because
   # `Plug.Conn` down-cases and RFC 9110 makes field names case-insensitive.

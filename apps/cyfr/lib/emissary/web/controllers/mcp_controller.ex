@@ -20,6 +20,15 @@ defmodule Emissary.Web.MCPController do
   secret id in `params._meta["cyfr/confirmationId"]`; the call runs with it
   as its context's `confirmation_id`, and no other method reads it.
 
+  With `params._meta["cyfr/confirmationWithdraw"]` `true` beside it, the
+  call does not run: its asker leaves the wait, and the request that
+  secret names is withdrawn by the credential that opened it
+  (`Sanctum.Consent.withdraw/1`). No operation runs, so the gate records
+  no decision for it; the record's cancel is announced as any cancel is.
+  The answer is a JSON-RPC error either way: the cancelled refusal
+  (`-33101`) when the request was withdrawn now, and `-32602`, the
+  confirmation not found, when nothing of this pair's was waiting.
+
   ## Response
 
   Two shapes:
@@ -175,6 +184,15 @@ defmodule Emissary.Web.MCPController do
        do: %{context | confirmation_id: id}
 
   defp confirming(context, _conn, _params), do: %{context | confirmation_id: nil}
+
+  # The asker's withdrawal of the request its secret names, answered as
+  # the error its refusal is, by the refusal's class.
+  defp withdrawal(context, params) do
+    {:error, reason} = Sanctum.Consent.withdraw(context)
+    refusal = Sanctum.Refusals.classify(reason, context.auth_method)
+    code = Message.refusal_code(refusal, :tools_call, Sanctum.Refusals.code_override(refusal))
+    {:error, code, refusal.message, params["id"]}
+  end
 
   defp handle_message(conn, context, params, request_id, start_time) do
     method = params["method"]
@@ -483,6 +501,14 @@ defmodule Emissary.Web.MCPController do
 
   # Run the request and return `{conn, outcome}` — `MCP.handle_message/2`'s
   # result, or `:cancelled` when the caller hung up while it was still running.
+  defp dispatch(
+         %Plug.Conn{assigns: %{mcp_confirmation_withdraw: true}} = conn,
+         context,
+         %{"method" => "tools/call"} = params,
+         _request_id
+       ),
+       do: {conn, withdrawal(context, params)}
+
   defp dispatch(conn, context, params, request_id) do
     case progress_token(params) do
       nil -> {conn, MCP.handle_message(context, params)}

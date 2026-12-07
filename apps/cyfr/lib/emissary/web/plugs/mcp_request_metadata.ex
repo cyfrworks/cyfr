@@ -35,13 +35,24 @@ defmodule Emissary.Web.Plugs.MCPRequestMetadata do
   new record; the refusal never echoes the value. A well-spelled value is
   assigned as `:mcp_confirmation_id`, which
   `Emissary.Web.MCPController` carries into a `tools/call`'s context alone.
+
+  ## A confirmation's withdrawal
+
+  `params._meta["cyfr/confirmationWithdraw"]`, `true` beside a
+  well-spelled `cyfr/confirmationId`, asks for the request that secret
+  names to be withdrawn rather than repeated: it is assigned as
+  `:mcp_confirmation_withdraw`, and the controller withdraws instead of
+  calling (`Sanctum.Consent.withdraw/1`). Any other value, or `true` with
+  no confirmation named, is refused `-32602` at `400` before any handler
+  runs, so a malformed withdrawal never runs the call it names.
   """
 
   import Plug.Conn
 
   alias Prima.MCP.Protocol
 
-  @confirmation_id_key "cyfr/confirmationId"
+  @confirmation_id_key Protocol.meta_confirmation_id_key()
+  @confirmation_withdraw_key Protocol.meta_confirmation_withdraw_key()
 
   def init(opts), do: opts
 
@@ -71,13 +82,13 @@ defmodule Emissary.Web.Plugs.MCPRequestMetadata do
   # names a record of this caller's is the deciding site's question
   # (`Sanctum.Consent.Authz`). The value is never written into the refusal.
   defp check_confirmation_id(conn, body) do
-    case confirmation_id(body) do
+    case meta_value(body, @confirmation_id_key) do
       :none ->
-        conn
+        check_withdraw(conn, body)
 
       {:ok, id} when is_binary(id) ->
         if Prima.CredentialShape.match?(:confirmation_secret, id),
-          do: assign(conn, :mcp_confirmation_id, id),
+          do: conn |> assign(:mcp_confirmation_id, id) |> check_withdraw(body),
           else: refuse_confirmation_id(conn)
 
       {:ok, _not_a_string} ->
@@ -85,14 +96,33 @@ defmodule Emissary.Web.Plugs.MCPRequestMetadata do
     end
   end
 
-  defp confirmation_id(%{"params" => %{"_meta" => %{} = meta}}) do
-    case Map.fetch(meta, @confirmation_id_key) do
+  # A withdrawal is `true`, beside the secret of the request it withdraws.
+  defp check_withdraw(conn, body) do
+    case meta_value(body, @confirmation_withdraw_key) do
+      :none ->
+        conn
+
+      {:ok, true} when is_map_key(conn.assigns, :mcp_confirmation_id) ->
+        assign(conn, :mcp_confirmation_withdraw, true)
+
+      {:ok, _other} ->
+        reject(
+          conn,
+          :invalid_params,
+          "#{@confirmation_withdraw_key} in params._meta must be true, beside the " <>
+            "#{@confirmation_id_key} of the request it withdraws."
+        )
+    end
+  end
+
+  defp meta_value(%{"params" => %{"_meta" => %{} = meta}}, key) do
+    case Map.fetch(meta, key) do
       {:ok, value} -> {:ok, value}
       :error -> :none
     end
   end
 
-  defp confirmation_id(_body), do: :none
+  defp meta_value(_body, _key), do: :none
 
   defp refuse_confirmation_id(conn),
     do:

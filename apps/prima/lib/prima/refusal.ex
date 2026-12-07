@@ -1514,6 +1514,15 @@ defmodule Prima.Refusal do
   defp row(:answer_refused),
     do: {:unauthenticated, "That sign-in answer was not accepted. Sign in again."}
 
+  # A pending confirmation a proof or a cancel came too late for: already
+  # confirmed, consumed, cancelled, withdrawn or expired, or gone. Its
+  # change may have been made by its asker's repeat, so the sentence says
+  # only that this answer changed nothing, which is true of every end.
+  defp row(:not_pending),
+    do:
+      {:conflict,
+       "This request is no longer waiting for a confirmation, so this answer changed nothing."}
+
   # A setup token that is not the CYFR's current one, or one spent: it
   # opens nothing, whoever presents it.
   defp row(:setup_closed),

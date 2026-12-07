@@ -20,6 +20,7 @@ defmodule PrismWeb.TipsLive do
   # linked through `PrismWeb.Nav.href/2`.
   @show_me [
     {"canvases", "/aqua?canvases=1"},
+    {"cards", "/"},
     {"modes", "/settings"},
     {"people", "/settings"},
     {"keys", "/api-keys"},
@@ -62,6 +63,19 @@ defmodule PrismWeb.TipsLive do
           changes either choice,
           names another canvas for one workspace thread, or writes a new version of a canvas,
           which is checked to start before it shows.
+        </p>
+      </.tip>
+
+      <.tip id="cards" title="Cards and workspace threads" athanor_route={@athanor_route}>
+        <p>
+          Aqua writes its work on the thread's canvas as cards: tasks, notes and the questions it
+          asks you. Answer a question on its card, or dismiss a card you do not need;
+          <strong>Edit</strong>
+          changes a card's title and text. An answer once sent stands: to change it, ask Aqua to
+          ask again.
+        </p>
+        <p>
+          A longer job gets a workspace thread of its own, which Aqua opens on a canvas of its own.
         </p>
       </.tip>
 
@@ -117,6 +131,12 @@ defmodule PrismWeb.TipsLive do
           <strong>Duration</strong>
           and when each <strong>Started</strong>. Open a failed one to
           read its <strong>Error</strong>, what went wrong in the run's own words.
+        </p>
+        <p>
+          A run fails only when CYFR itself could not run it. A reagent's own refusal or error answer,
+          such as a fetch that finds no page, completes its run: open the run and its
+          <strong>Output</strong>
+          says what the reagent answered.
         </p>
         <p>Executions is in dev's side menu, and "Show me" opens it in lite too.</p>
       </.tip>

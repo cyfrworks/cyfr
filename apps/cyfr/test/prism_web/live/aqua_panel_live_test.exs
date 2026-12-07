@@ -378,6 +378,49 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "the tick to read a shared thread is given for that thread alone: the chat on another starts it unticked, and a send there reads nothing of it",
+       %{conn: conn, me: me, team: team, user: user} do
+    {:ok, second} =
+      Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Second thread")
+
+    {:ok, _} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        user.user_id,
+        second.id,
+        "the second thread's words"
+      )
+
+    view = desktop!(conn)
+    overlay = beside!(view, team)
+    {panel, _html} = open_panel(view)
+    pane = child!(panel, "aqua-panel-pane")
+
+    pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
+    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+
+    overlay |> element("#shared-thread-#{second.id} button") |> render_click()
+
+    wait_until(
+      fn -> render(pane) =~ "Read Second thread with each message" end,
+      5_000,
+      "the box naming the second thread"
+    )
+
+    refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+
+    Cyfr.Test.ScriptedWorker.script([model_reply("Hello.")])
+    pane |> form("form", %{"message" => "hello"}) |> render_submit()
+    settled_today!(me)
+
+    [request] = model_requests()
+    text = request_text(request)
+    refute text =~ "the second thread's words"
+    refute text =~ "Read from a shared thread"
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "an answer in the panel pastes onto the shared thread, attributed, and that thread's pane shows it",
        %{conn: conn, user: user, me: me, team: team} do
     view = desktop!(conn)
@@ -881,6 +924,24 @@ defmodule PrismWeb.AquaPanelLiveTest do
     canvas_dismiss!(me, second)
     wait_until(fn -> not has_element?(panel, "#aqua-panel-today-waits") end)
     assert has_element?(panel, "#aqua-panel-today", "Today")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "Needs you beside the day's name, pressed while a page covers the daily thread's canvas, " <>
+         "closes the page onto that canvas at its address",
+       %{conn: conn, mine: mine, me: me} do
+    _card = daily_asks!(me, "Call Ana?")
+    desktop = settled_desktop!(conn)
+    {panel, _html} = open_panel(desktop)
+    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    assert screen(desktop) == "daily"
+
+    render_hook(desktop, "page_shown", %{"desktop" => false})
+    panel |> element("#aqua-panel-day-waits") |> render_click()
+    assert_push_event(desktop, "navigate", move)
+    assert move == %{to: PrismWeb.DesktopLive.thread_path(route(mine), "daily")}
+    assert screen(desktop) == "daily"
+    on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
     Cyfr.Test.Sandbox.end_views()
   end
 
