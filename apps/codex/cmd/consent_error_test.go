@@ -283,7 +283,7 @@ func TestConfirmationRequired_RendersTheRefNeverTheSecret(t *testing.T) {
 	_, payload := loadSignal(t).value(t)
 	operation, _ := payload["operation"].(string)
 	expiresAt, _ := time.Parse(time.RFC3339, payload["expires_at"].(string))
-	deadline := expiresAt.Local().Format(localTimeLayout)
+	deadline := localTime(expiresAt)
 
 	result, err := mcp.NewClient(srv.URL).CallTool(t.Context(), "vault", map[string]any{"action": "create"})
 	if err == nil {
@@ -350,6 +350,30 @@ func TestConfirmationRequired_WithoutDataStillSendsThePersonToPrism(t *testing.T
 	}
 }
 
+// A local time names its zone by offset, as the browser's pages do: the
+// two zones called CST, Taipei's and US Central's, read apart.
+func TestLocalTime_NamesTheZoneByOffset(t *testing.T) {
+	local := time.Local
+	t.Cleanup(func() { time.Local = local })
+	instant := time.Date(2026, 12, 7, 16, 22, 59, 0, time.UTC)
+
+	for _, c := range []struct {
+		zone *time.Location
+		want string
+	}{
+		{time.FixedZone("CST", 8*3600), "2026-12-08 00:22:59 GMT+8"},
+		{time.FixedZone("CST", -6*3600), "2026-12-07 10:22:59 GMT-6"},
+		{time.FixedZone("IST", 5*3600+1800), "2026-12-07 21:52:59 GMT+5:30"},
+		{time.FixedZone("NDT", -(2*3600 + 1800)), "2026-12-07 13:52:59 GMT-2:30"},
+		{time.UTC, "2026-12-07 16:22:59 GMT"},
+	} {
+		time.Local = c.zone
+		if got := localTime(instant); got != c.want {
+			t.Errorf("in %v: got %q, want %q", c.zone, got, c.want)
+		}
+	}
+}
+
 // The formatter alone, over the vector's payload: the operation, the ref of
 // the payload's id and the expiry, in the terminal's own zone, named.
 func TestFormatConsentError_ConfirmationRequired(t *testing.T) {
@@ -361,7 +385,7 @@ func TestFormatConsentError_ConfirmationRequired(t *testing.T) {
 	text := formatConsentError(&mcp.ConsentError{Tag: tag, Payload: payload}, nil)
 
 	want := "Confirmation required: vault.create needs a fresh confirmation; nothing was changed.\n" +
-		"  Confirm " + pendingRef + " in Prism or on the box before 2026-09-21 23:48:20 ACST, where this key or client is named as the one asking."
+		"  Confirm " + pendingRef + " in Prism or on the box before 2026-09-21 23:48:20 GMT+9:30, where this key or client is named as the one asking."
 	if text != want {
 		t.Errorf("got:\n%s\nwant:\n%s", text, want)
 	}
@@ -515,7 +539,7 @@ func TestConfirmationWait_CtrlCLeavesIt(t *testing.T) {
 		t.Errorf("the command must exit 130, got %v", rendered)
 	}
 	want := pendingRef + " could not be cancelled: it may still wait in Prism until " +
-		expiresAt.Local().Format(localTimeLayout) + ", where you can cancel it; nothing was changed."
+		localTime(expiresAt) + ", where you can cancel it; nothing was changed."
 	if rendered.Error() != want {
 		t.Errorf("the line:\n%s\nwant:\n%s", rendered, want)
 	}

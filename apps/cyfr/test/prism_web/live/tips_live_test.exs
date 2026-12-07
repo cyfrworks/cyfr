@@ -20,7 +20,7 @@ defmodule PrismWeb.TipsLiveTest do
     {view, html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
     assert Enum.map(TipsLive.show_me(), &elem(&1, 0)) ==
-             ~w(canvases cards modes people keys failures)
+             ~w(aqua canvases cards modes people keys failures)
 
     for {id, _path} <- TipsLive.show_me() do
       assert has_element?(view, "#tip-#{id} h3")
@@ -31,6 +31,40 @@ defmodule PrismWeb.TipsLiveTest do
              length(TipsLive.show_me())
 
     PrismWeb.Vocabulary.refute_vocabulary(html)
+  end
+
+  # The route to a first answer that needs no key and no sign-in is the one
+  # program whose sign-in is optional (`Opus.Programs.Definition.brains/0`).
+  test "the Aqua tip shows Aqua's setup and names the program that answers with no key and no sign-in",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+
+    assert List.keyfind(TipsLive.show_me(), "aqua", 0) == {"aqua", "/aqua?setup=1"}
+    assert has_element?(view, "#tip-aqua strong", "Set up Aqua")
+
+    [free] =
+      for %{sign_in: :optional, title: title} <- Opus.Programs.Definition.brains(), do: title
+
+    assert has_element?(
+             view,
+             "#tip-aqua",
+             "tick #{free}: its own free models need no key and no sign-in"
+           )
+  end
+
+  test "the people tip says a link opens only here while CYFR is reached only here, and the keys tip says each key needs a confirmation and the terminal waits for Enter",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+
+    assert has_element?(
+             view,
+             "#tip-people",
+             "While CYFR is reached only on this computer, an invitation link opens only here"
+           )
+
+    assert has_element?(view, "#tip-people code", "cyfr access")
+    assert has_element?(view, "#tip-keys", "Each new key needs your fresh confirmation")
+    assert has_element?(view, "#tip-keys", "then press Enter at the terminal")
   end
 
   test "the canvases tip shows Aqua's page at the canvas settings, meets tincture and canvas each with its plain sentence, and says Aqua names one workspace thread's canvas",
