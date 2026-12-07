@@ -300,7 +300,15 @@ async function feedState(feed) {
 // the message's verb and frame, whether the shell document holds transient
 // user activation, whether the canvas's iframe is the document's active
 // element, and whether the bridge dropped that message (its frame's
-// data-dropped moved as the handler ran). It counts the messages it saw and
+// data-dropped moved as the handler ran). A message received with the
+// document holding activation and another element its active element may
+// be a person's verb the bridge holds for the frame's focus
+// (`iframe_bridge.js`, FOCUS_WAIT_MS): when the handler drops nothing, its
+// outcome is left open and read again until the frame's data-dropped moves
+// (dropped) or HELD_MS has passed (not dropped). HELD_MS is the
+// instrument's own second, well past the bridge's wait: the instrument is
+// page source an init script runs before the shell's scripts load, so it
+// reads no constant of theirs. It counts the messages it saw and
 // the ones it handed on, records each load of a frame's iframe (a
 // capture-phase load on the document, since a load's path stops short of
 // the window, seen before the bridge's own handler counts it) with the
@@ -310,6 +318,7 @@ async function feedState(feed) {
 // is `covered`): nothing else.
 const INSTRUMENT = `(() => {
   if (window.top !== window) return;
+  const HELD_MS = 1000;
   const marks = { moves: [], receipts: [], loads: [], seen: 0, handed: 0, covered: [] };
   Object.defineProperty(window, "__canvasInstrument", { value: marks, configurable: true });
   const frameEl = (id) => {
@@ -367,8 +376,23 @@ const INSTRUMENT = `(() => {
             if (receipt) {
               const after = droppedOf(frameEl(data.frame));
               receipt.dropped_after = after;
-              receipt.dropped = before !== null && after !== null ? after > before : null;
-              console.debug("cyfr-proof:handled " + data.verb + " " + data.frame);
+              const dropped = before !== null && after !== null ? after > before : null;
+              if (dropped === false && receipt.active && !receipt.activeElementIsFrame) {
+                receipt.held = true;
+                const until = performance.now() + HELD_MS;
+                const look = () => {
+                  const now = droppedOf(frameEl(data.frame));
+                  if (now !== null && now > before) receipt.dropped = true;
+                  else if (performance.now() >= until) receipt.dropped = false;
+                  else return setTimeout(look, 20);
+                  receipt.dropped_after = now;
+                  console.debug("cyfr-proof:handled " + data.verb + " " + data.frame);
+                };
+                setTimeout(look, 20);
+              } else {
+                receipt.dropped = dropped;
+                console.debug("cyfr-proof:handled " + data.verb + " " + data.frame);
+              }
             }
           }
         };
@@ -418,10 +442,12 @@ function receiptFacts(receipts) {
 // element, or after 2 s, as a person's click comes up a moment after it
 // lands. Playwright's own click sends the button's down and up at once. In
 // Chromium the canvas's frame runs in a process of its own, and the shell
-// learns that the click focused it by way of the browser process, which on
-// a loaded host can come after the verb the page sends over its port from
-// the click handler; the bridge forwards an `open` or a `press` only from
-// the frame that is the shell's active element, so it drops that verb. Only
+// learns that the click focused it by way of the browser process, which
+// can come after the verb the page sends over its port from the click
+// handler; the bridge then holds that verb a moment for the focus
+// (`iframe_bridge.js`, FOCUS_WAIT_MS). Holding the button until the focus
+// has come makes each receipt find the frame focused, so the instrument
+// reads its outcome as the handler returns. Only
 // the shell's document is read while the button is down; nothing is
 // evaluated on the frame, and the page sends its verb from its own click
 // handler. The click waits out the bridge's activation lifespan first
@@ -1162,8 +1188,9 @@ async function stepFeedChart(page, name) {
 // nothing: the bridge measures the lifespan on the browser's own clock,
 // from the shell's input to the verb's receipt. Tapped once more past the
 // lifespan, the shell's focus moved off the frame while the button is down
-// (unfocusedClick), the open is dropped as one from a frame the shell
-// does not hold focused and the tile says so ("Not opened: tap again", the
+// (unfocusedClick), the open is held for the frame's focus, which does not
+// come back, and dropped once that wait is over as one from a frame the
+// shell does not hold focused, and the tile says so ("Not opened: tap again", the
 // shipped canvas's NOT_OPENED): that drop is not silent either. Its verdict
 // too is what the browser showed: the shell holding the frame focused as
 // the button went down and not as it came up, the open received and
@@ -1947,7 +1974,8 @@ async function stepActivation(page, name) {
       await sleep(350);
       const m0 = (await readMarks()).receipts.length;
       await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-      await sleep(900);
+      // Past the instrument's HELD_MS, so a press held for the focus is read settled.
+      await sleep(1400);
       const r = await since(m0);
       const one = r.receipts[r.receipts.length - 1] || null;
       recorded[`${target}_${focus}`] = {
