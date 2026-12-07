@@ -6,14 +6,13 @@
 // closes it and gives the focus back to Chat's button on the shelf, as its
 // × does. LiveView's `phx-keydown` hears only a key whose target is the
 // element carrying it, never one from inside, so the sheet listens itself.
-// A key a control inside has already taken (its default prevented), or one
-// typed while composing, stays there. Escape with the focus outside the
-// sheet is not its own.
+// A key typed while composing stays with the composition. Escape with the
+// focus outside the sheet is not its own.
 
 const ChatSheet = {
   mounted() {
     this.onKey = (event) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+      if (event.key !== "Escape" || event.isComposing) return
       event.preventDefault()
       globalThis.document?.getElementById("chat-button")?.focus()
       this.pushEvent("close", {})
