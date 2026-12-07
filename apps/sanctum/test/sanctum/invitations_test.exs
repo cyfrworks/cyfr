@@ -195,6 +195,22 @@ defmodule Sanctum.InvitationsTest do
       assert row(invitation.id).thread_id == nil
     end
 
+    test "a private invitation shows the code its installation shows; one without a request shows none" do
+      admin = admin!()
+      peer = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
+      %{code: code} = Sanctum.Link.code(peer)
+
+      assert {:ok, %{invitation: %{id: id, app_code: ^code}}} =
+               Invitations.create(ctx(admin), nil, nil, Sanctum.Link.request(peer))
+
+      assert {:ok, %{invitation: open}} = Invitations.create(ctx(admin), nil)
+      refute Map.has_key?(open, :app_code)
+
+      assert {:ok, listed} = Invitations.list(ctx(admin))
+      assert %{app_code: ^code} = Enum.find(listed, &(&1.id == id))
+      refute listed |> Enum.find(&(&1.id == open.id)) |> Map.has_key?(:app_code)
+    end
+
     test "offers the newcomer a name the invitation page reads, and refuses one that is no name" do
       alice = person!()
       thread = thread!(alice)

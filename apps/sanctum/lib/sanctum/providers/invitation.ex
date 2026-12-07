@@ -24,7 +24,8 @@ defmodule Sanctum.Providers.Invitation do
   this computer alone: the answer carries `local_only: true`, since the
   link opens nowhere else; otherwise it has no such key. `revoke` closes one still open, as its
   issuer or the administrator; `list` answers every invitation to the
-  administrator and the caller's own to anyone else. Each is a person's
+  administrator and the caller's own to anyone else, a private one with the
+  `app_code` its installation shows. Each is a person's
   act: an API-key context is refused. An answer carries no null: an
   invitation that names no thread has no thread keys.
   """

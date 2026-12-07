@@ -36,10 +36,14 @@ defmodule PrismWeb.SystemLayer.Pairing do
   shell reads the passkey from this CYFR itself, draws its code, asks for
   the PIN again and adds it with the box's key. Anywhere else the person
   is told to approve it on the box. Times show in the browser's own time
-  zone (`time[data-local]`, which the layer's script rewrites).
+  zone, in the one form a person reads a time (`time[data-local]`, which
+  the layer's script rewrites). A passkey's time is its first sign-in
+  here, and says so.
   """
 
   use Phoenix.Component
+
+  import PrismWeb.CoreComponents, only: [local_time: 1]
 
   attr :prompt_id, :string, required: true
   attr :pairing, :map, default: nil
@@ -237,16 +241,6 @@ defmodule PrismWeb.SystemLayer.Pairing do
     """
   end
 
-  attr :at, :string, required: true
-
-  # An ISO 8601 instant, as the server answers it until the layer's script
-  # shows it in the browser's own time zone.
-  defp local_time(assigns) do
-    ~H"""
-    <time datetime={@at} data-local>{@at}</time>
-    """
-  end
-
   defp clients(%{clients: clients}), do: clients
   defp clients(_pairing), do: {:ok, []}
 
@@ -270,7 +264,9 @@ defmodule PrismWeb.SystemLayer.Pairing do
   defp name(%{source: "install", code: code}), do: "CYFR app #{code}"
   defp name(client), do: client[:display_name] || "Paired device"
 
-  defp added(%{source: "passkey"}), do: "Signed in"
+  # A passkey's row is written at its first sign-in here and never again
+  # (`Arca.PairedClients.record_passkey/3`), so its time is that one's.
+  defp added(%{source: "passkey"}), do: "First signed in here"
   defp added(%{source: "install"}), do: "Allowed"
   defp added(_client), do: "Paired"
 
@@ -320,15 +316,15 @@ defmodule PrismWeb.SystemLayer.Pairing do
 
     cond do
       unencrypted != [] ->
-        "This box keeps its data unencrypted, whoever takes it reads everything " <>
-          "(#{Enum.join(unencrypted, " and ")} disk). Keep the box where only people you " <>
+        "This device keeps its data unencrypted, whoever takes it reads everything " <>
+          "(#{Enum.join(unencrypted, " and ")} disk). Keep the device where only people you " <>
           "trust can reach it, or install Ubuntu again with disk encryption turned on."
 
       "unknown" in [root, data] ->
-        "Whether this box's disks are encrypted could not be determined."
+        "Whether this device's disks are encrypted could not be determined."
 
       true ->
-        "This box's system and data disks are encrypted."
+        "This device's system and data disks are encrypted."
     end
   end
 

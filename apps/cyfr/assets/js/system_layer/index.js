@@ -3,6 +3,7 @@
 
 import {nextStop, tabOrder} from "./focus.js"
 import {initial, transition} from "./state.js"
+import {shownTime} from "../local_time.js"
 
 /**
  * SystemLayer hook — the browser half of the layer Prism alone draws above
@@ -60,8 +61,10 @@ import {initial, transition} from "./state.js"
  *   * The setup and invitation pages, an element with `data-account`
  *     `"setup"` or `"invite"`, hand their page the setup token or the
  *     invitation code the address carries in its fragment
- *     (`account_token`, `{token}`), on mount and on every reconnect, since a
- *     new page process holds none.
+ *     (`account_token`, `{token}`), on mount, on every reconnect, since a
+ *     new page process holds none, and whenever the fragment changes, as
+ *     it does when another link is pasted into the tab, which loads no
+ *     new page.
  *
  * A change that waits on a fresh confirmation repeats once its record is
  * confirmed. A typed value is never held by the server meanwhile: the
@@ -229,7 +232,10 @@ export default {
   },
 
   destroyed() {
-    if (this.el.dataset.account) return
+    if (this.el.dataset.account) {
+      if (this.onHash) globalThis.removeEventListener("hashchange", this.onHash)
+      return
+    }
 
     // A layer that goes covers nothing and does nothing more: its state
     // machine ends, and a fullscreen exit still settling finds it gone.
@@ -272,6 +278,10 @@ export default {
     }
     if (mode === "return") return this.pushAnswer()
     this.pushToken()
+    if (typeof globalThis.addEventListener === "function") {
+      this.onHash = () => this.pushToken()
+      globalThis.addEventListener("hashchange", this.onHash)
+    }
   },
 
   // The answer the account pages returned, taken from the address once and
@@ -444,16 +454,17 @@ export function firstFocus(dialog, stops) {
 
 /**
  * Show each `time[data-local]` under `root` in the browser's own time zone
- * and locale: the server writes the instant as it answers it, in UTC, and
- * writes it again on every update, which this rewrites again. A time
- * marked `data-local="clock"` (a question's deadline) shows the hour and
- * minute alone, with the date only when it is not today.
+ * and locale, in the one form a person reads a time (`shownTime/2`): the
+ * server writes the instant as it answers it, in UTC, and writes it again
+ * on every update, which this rewrites again. A time marked
+ * `data-local="clock"` (a question's deadline) shows the hour and minute
+ * alone, with the date only when it is not today.
  */
 export function localTimes(root, locale = undefined, now = new Date()) {
   for (const time of root.querySelectorAll("time[data-local]")) {
     const at = new Date(time.getAttribute("datetime"))
     if (Number.isNaN(at.getTime())) continue
-    time.textContent = time.getAttribute("data-local") === "clock" ? clock(at, now, locale) : at.toLocaleString(locale)
+    time.textContent = time.getAttribute("data-local") === "clock" ? clock(at, now, locale) : shownTime(at, locale)
   }
 }
 

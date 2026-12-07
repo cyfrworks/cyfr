@@ -784,6 +784,60 @@ defmodule PrismWeb.CoreComponents do
   end
 
   # ============================================================================
+  # Times
+  # ============================================================================
+
+  @doc """
+  An instant as the server answers it (ISO 8601), which the page's script
+  shows in the one form a person reads a time, in their own zone: the
+  `LocalTimes` hook on an element around it, or the system layer's
+  prompts (`time[data-local]`).
+  """
+  attr :at, :string, required: true
+
+  def local_time(assigns) do
+    ~H"""
+    <time datetime={@at} data-local>{@at}</time>
+    """
+  end
+
+  # ============================================================================
+  # Invitations
+  # ============================================================================
+
+  @doc """
+  The code and check of a CYFR app's request (`cyfr-join/1/<key>`), as
+  the app shows them beside it (`Sanctum.Link.code/1`); `nil` for text
+  that is no request.
+  """
+  @spec request_code(term()) :: %{code: String.t(), check: String.t()} | nil
+  def request_code(request) do
+    case Sanctum.Link.request_key(request) do
+      {:ok, peer} -> Sanctum.Link.code(peer)
+      :error -> nil
+    end
+  end
+
+  # What an invitation form shows of the request typed into it, before a
+  # link is made for it: the code and check its CYFR app shows, for the
+  # person inviting to compare with the newcomer's screen. Text that is no
+  # request shows nothing.
+  attr :request, :any, default: nil
+  attr :rest, :global
+
+  def request_check(assigns) do
+    assigns = assign(assigns, :shown, request_code(assigns.request))
+
+    ~H"""
+    <p :if={@shown} data-test="invitation-check" {@rest}>
+      That request is CYFR app <span class="font-mono">{@shown.code}</span>. Its
+      check is <span class="font-mono" data-test="invitation-check-value">{@shown.check}</span>.
+      Make the link only if their CYFR app shows this same check.
+    </p>
+    """
+  end
+
+  # ============================================================================
   # Uploads
   # ============================================================================
 

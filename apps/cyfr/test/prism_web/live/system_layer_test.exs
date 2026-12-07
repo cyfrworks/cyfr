@@ -6525,7 +6525,8 @@ defmodule PrismWeb.SystemLayerTest do
       end
     end
 
-    test "the times are the browser's to show in its own time zone, and an unencrypted box is told what to do" do
+    test "the times are the browser's to show in its own time zone, a passkey's says it is its first " <>
+           "sign-in, and an unencrypted device is told what to do" do
       device = %{
         client_id: "pcl_box",
         standing: "active",
@@ -6537,10 +6538,19 @@ defmodule PrismWeb.SystemLayerTest do
         storage: %{root: "unencrypted", data: "encrypted"}
       }
 
+      # A passkey's row is written at its first sign-in here and never
+      # again, so its time is that sign-in's, and the row says so.
+      passkey = %{
+        client_id: "pcl_passkey",
+        standing: "active",
+        source: "passkey",
+        paired_at: "2026-11-06T22:15:00Z"
+      }
+
       html =
         render_component(&PrismWeb.SystemLayer.Pairing.devices/1,
           prompt_id: "pairing-1",
-          pairing: %{clients: {:ok, [device]}, waiting: {:ok, []}},
+          pairing: %{clients: {:ok, [device, passkey]}, waiting: {:ok, []}},
           myself: nil,
           button_class: ""
         )
@@ -6550,14 +6560,21 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert LazyHTML.attribute(times, "datetime") == [
                "2026-11-07T09:00:00Z",
-               "2026-11-08T09:00:00Z"
+               "2026-11-08T09:00:00Z",
+               "2026-11-06T22:15:00Z"
              ]
+
+      [_device, passkey_row] =
+        Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"])))
+
+      assert passkey_row |> LazyHTML.text() |> String.replace(~r/\s+/, " ") =~
+               "First signed in here 2026-11-06T22:15:00Z"
 
       [storage] = Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-storage"])))
 
       assert storage |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim() ==
-               "This box keeps its data unencrypted, whoever takes it reads everything " <>
-                 "(system disk). Keep the box where only people you trust can reach it, or " <>
+               "This device keeps its data unencrypted, whoever takes it reads everything " <>
+                 "(system disk). Keep the device where only people you trust can reach it, or " <>
                  "install Ubuntu again with disk encryption turned on."
 
       assert Enum.empty?(LazyHTML.query(doc, ~s([data-test="pairing-waiting"])))

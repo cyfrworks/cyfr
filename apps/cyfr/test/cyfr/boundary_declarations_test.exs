@@ -181,6 +181,9 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Consent.Accounts),
        "the assistant's read of which named accounts an app's own ingress binds and " <>
          "which entry a name resolves to, never a value, never a write"},
+      {~w(Handle),
+       "the allowlist's read of the account a name names before it asks to confirm a " <>
+         "deny, which writes no entry, rostered for it in `Cyfr.Boundaries`' surface rows"},
       {~w(Invitations),
        "the invitation page's read of who invited and to which athanor, before any " <>
          "ceremony, rostered for it in `Cyfr.Boundaries`' surface rows"},

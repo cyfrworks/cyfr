@@ -8,7 +8,9 @@ defmodule PrismWeb.InviteLiveTest do
   your account" each send the browser to the account pages with a sign-in
   request holding the code's hash, never the code; the new page is
   offered the name the invitation carries. A code that admits no one is
-  one sentence. The page says none of the words the vocabulary rule keeps
+  one sentence. Each code handed over is read anew, and one that cannot
+  be read now leaves no earlier invitation standing. Its expiry is shown
+  in the reader's own zone. The page says none of the words the vocabulary rule keeps
   from a person.
   """
   use PrismWeb.ConnCase, async: false
@@ -39,7 +41,10 @@ defmodule PrismWeb.InviteLiveTest do
     html = render_hook(view, "account_token", %{"token" => code})
 
     assert has_element?(view, ~s([data-test="invite-from"]))
-    assert has_element?(view, ~s([data-test="invite-expires"]))
+    # Its expiry is a time the page's script shows in the reader's own
+    # zone, never one read in UTC.
+    assert has_element?(view, ~s(#invite-expires[phx-hook="LocalTimes"] time[data-local]))
+    refute view |> element(~s([data-test="invite-expires"])) |> render() =~ "UTC"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
              "Your account lives at dir.example. These buttons take you there and bring you back here."
@@ -134,6 +139,45 @@ defmodule PrismWeb.InviteLiveTest do
                  Arca.Test.SuiteBoot.instance(),
                  account.identifier
                )
+    end
+  end
+
+  # Another link pasted into the tab changes only the address's fragment,
+  # which the page's script hands over again: the page answers for it.
+  test "a code handed over after another is read anew, a valid one after a refused one and back",
+       %{conn: conn, code: code} do
+    {:ok, view, _html} = live(conn, ~p"/invite")
+    render_hook(view, "account_token", %{"token" => "unknown"})
+    assert has_element?(view, ~s([data-test="invite-refused"]))
+
+    render_hook(view, "account_token", %{"token" => code})
+    refute has_element?(view, ~s([data-test="invite-refused"]))
+    assert has_element?(view, ~s([data-test="invite-from"]))
+    assert has_element?(view, ~s([data-test="invite-sign-in"]))
+
+    render_hook(view, "account_token", %{"token" => "unknown"})
+    assert has_element?(view, ~s([data-test="invite-refused"]))
+    refute has_element?(view, ~s([data-test="invite-sign-in"]))
+  end
+
+  # A later code the page cannot read now leaves the earlier one's
+  # invitation off the page: it says why, and offers nothing.
+  test "a code that cannot be read now leaves no earlier invitation standing",
+       %{conn: conn, code: code} do
+    {:ok, view, _html} = live(conn, ~p"/invite")
+    render_hook(view, "account_token", %{"token" => code})
+    assert has_element?(view, ~s([data-test="invite-sign-in"]))
+
+    Arca.Repo.query!("ALTER TABLE invitations RENAME TO invitations_unavailable")
+
+    try do
+      render_hook(view, "account_token", %{"token" => code})
+      assert has_element?(view, ~s([data-test="invite-error"]))
+      refute has_element?(view, ~s([data-test="invite-from"]))
+      refute has_element?(view, ~s([data-test="invite-sign-in"]))
+      refute has_element?(view, ~s([data-test="invite-create"]))
+    after
+      Arca.Repo.query!("ALTER TABLE invitations_unavailable RENAME TO invitations")
     end
   end
 

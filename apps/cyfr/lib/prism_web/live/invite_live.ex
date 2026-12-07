@@ -10,11 +10,13 @@ defmodule PrismWeb.InviteLive do
   It is sessionless. The code travels in the address's fragment, which no
   server log records; the page's script hands it over
   (`system_layer/index.js`, the `SystemLayer` hook with
-  `data-account="invite"`), and the page reads the invitation
-  (`Sanctum.Invitations.lookup/2`) before it offers anything. A code that
+  `data-account="invite"`), again whenever the fragment changes, and the
+  page reads the invitation (`Sanctum.Invitations.lookup/2`) before it
+  offers anything, anew for each code it is handed. A code that
   admits no one, expired, used, revoked or issued by someone who has since
   lost the standing to invite, is one answer, `Prima.Refusal`'s
-  `invitation_invalid` sentence.
+  `invitation_invalid` sentence. Its expiry shows in the one form a person
+  reads a time, in their own zone (`PrismWeb.CoreComponents.local_time/1`).
 
   Otherwise the newcomer signs in with their account, or creates it, the
   new page offered the name the invitation carries: this CYFR mints a
@@ -64,17 +66,29 @@ defmodule PrismWeb.InviteLive do
   end
 
   # The invitation read: who invited, to which thread, and the name the
-  # inviter offered. Only its hash is kept.
+  # inviter offered. Only its hash is kept. The page answers for each code
+  # it is handed, the address's whenever that changes, so a link pasted
+  # into a tab showing another is read anew.
   @impl true
-  def handle_event("account_token", %{"token" => code}, %{assigns: %{step: :reading}} = socket)
-      when is_binary(code) do
+  def handle_event("account_token", %{"token" => code}, socket) when is_binary(code) do
     with {:ok, invitation} <-
            Sanctum.Invitations.lookup(socket.assigns.instance, code, socket.assigns.peer),
          {:ok, hash} <- Sanctum.Invitations.code_hash(code) do
-      {:noreply, assign(socket, step: :invited, hash: hash, invitation: invitation)}
+      {:noreply, assign(socket, step: :invited, hash: hash, invitation: invitation, error: nil)}
     else
-      {:error, :invitation_invalid} -> {:noreply, assign(socket, :step, :refused)}
-      {:error, reason} -> {:noreply, assign(socket, :error, PrismWeb.Ops.error_message(reason))}
+      {:error, :invitation_invalid} ->
+        {:noreply, assign(socket, step: :refused, hash: nil, invitation: nil, error: nil)}
+
+      # A code that could not be read now leaves no earlier one's
+      # invitation standing under its address.
+      {:error, reason} ->
+        {:noreply,
+         assign(socket,
+           step: :reading,
+           hash: nil,
+           invitation: nil,
+           error: PrismWeb.Ops.error_message(reason)
+         )}
     end
   end
 
@@ -157,11 +171,14 @@ defmodule PrismWeb.InviteLive do
               </span>
               {if @invitation[:thread], do: "on this CYFR.", else: "this CYFR."}
             </p>
-            <p data-test="invite-expires" class="text-xs text-gray-500">
-              The invitation can be used once, until {Calendar.strftime(
-                @invitation.expires_at,
-                "%-d %B %Y, %H:%M UTC"
-              )}.
+            <p
+              id="invite-expires"
+              phx-hook="LocalTimes"
+              data-test="invite-expires"
+              class="text-xs text-gray-500"
+            >
+              The invitation can be used once, until
+              <.local_time at={DateTime.to_iso8601(@invitation.expires_at)} />.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
               Your account lives at {@directory_host}. These buttons take you there and bring you back here.

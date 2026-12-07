@@ -48,7 +48,8 @@ defmodule PrismWeb.LegalLiveTest do
     assert html =~ "Policy text published by the registry."
   end
 
-  test "a page renders as fetched, its element naming the registry's address as its links' base",
+  test "a page renders as fetched, as prose that flows, its element naming the registry's " <>
+         "address as its links' base",
        %{conn: conn} do
     registry!()
     base = Sanctum.registry_base_url(Sanctum.registry_url())
@@ -61,6 +62,10 @@ defmodule PrismWeb.LegalLiveTest do
            ]
 
     assert LazyHTML.attribute(element, "data-link-base") == [base]
+
+    # The text is wrapped at its source: its single line breaks are spaces,
+    # so it flows to a phone's width (`MarkdownContent`'s `data-flow`).
+    assert LazyHTML.attribute(element, "data-flow") == [""]
   end
 
   test "Privacy opens with who can read what on this CYFR, and no other tab does", %{conn: conn} do

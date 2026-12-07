@@ -9,6 +9,7 @@ import {Refusal, b64, jcs, refuse} from "../encoding.js"
 import {attach, challenge, passkeyAdded, userId} from "../identity.js"
 import {directory, readConfig, registry} from "../network.js"
 import {isHandle} from "../registry.js"
+import {shownTime} from "../../js/local_time.js"
 
 /**
  * This page's configuration, directory and registry. A configuration
@@ -98,8 +99,11 @@ export function addedAt(entries) {
 
 const KINDS = {passkey: "Passkey", device: "Device"}
 
-/** How the pages list one key: its kind, short code and the date it was added. */
-export function keyLabel({kind, code, added, current}) {
-  const date = added === undefined ? "" : `, added ${new Date(added).toLocaleDateString()}`
-  return `${KINDS[kind]} ${code}${current ? " (the passkey in use)" : ""}${date}`
+/**
+ * How the pages list one key: its kind, short code and when it was added,
+ * in the one form a person reads a time (`shownTime/2`).
+ */
+export function keyLabel({kind, code, added, current}, locale = undefined) {
+  const at = added === undefined ? null : shownTime(added, locale)
+  return `${KINDS[kind]} ${code}${current ? " (the passkey in use)" : ""}${at === null ? "" : `, added ${at}`}`
 }

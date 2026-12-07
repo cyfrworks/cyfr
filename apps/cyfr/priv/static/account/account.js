@@ -824,6 +824,13 @@
     };
   }
 
+  // js/local_time.js
+  var FORM = { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" };
+  function shownTime(at, locale = void 0) {
+    const date = at instanceof Date ? at : new Date(at);
+    return Number.isNaN(date.getTime()) ? null : date.toLocaleString(locale, FORM);
+  }
+
   // account/pages/common.js
   async function here(env2) {
     const config = await readConfig(env2.origin, env2.fetch);
@@ -875,9 +882,9 @@
     return at;
   }
   var KINDS2 = { passkey: "Passkey", device: "Device" };
-  function keyLabel({ kind, code, added, current }) {
-    const date = added === void 0 ? "" : `, added ${new Date(added).toLocaleDateString()}`;
-    return `${KINDS2[kind]} ${code}${current ? " (the passkey in use)" : ""}${date}`;
+  function keyLabel({ kind, code, added, current }, locale = void 0) {
+    const at = added === void 0 ? null : shownTime(added, locale);
+    return `${KINDS2[kind]} ${code}${current ? " (the passkey in use)" : ""}${at === null ? "" : `, added ${at}`}`;
   }
 
   // account/view.js
