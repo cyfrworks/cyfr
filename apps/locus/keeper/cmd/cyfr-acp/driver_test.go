@@ -724,6 +724,34 @@ func TestAntigravitysWordsAroundItsToolAreOneMessageWithABreak(t *testing.T) {
 	saidHolds(t, s.until("idle"), []string{"Before the tool.\n\nAfter it."})
 }
 
+// saidBeforeAsk holds a turn whose words come before a call of CYFR's and
+// after it: the words before it are said before the call is asked, so the
+// row they store comes before what the call stores, and the words after it
+// are a later message under an id of their own, each streamed as it is
+// said.
+func saidBeforeAsk(t *testing.T, s *wireSession) {
+	t.Helper()
+	before := s.until("ask")
+	saidHolds(t, before, []string{"Before the post."})
+	ask := before[len(before)-1]
+	s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": ask["ask"], "content": "posted", "is_error": false})
+	after := s.until("idle")
+	saidHolds(t, after, []string{"After it."})
+	first, second := ofType(before, "said")[0]["message"], ofType(after, "said")[0]["message"]
+	if first == second {
+		t.Fatalf("the words after the call are a message of their own: both said under %v", first)
+	}
+}
+
+// Antigravity names no message: its words before a call of CYFR's are said
+// before the call, and those after it are a message of their own.
+func TestAntigravitysWordsBeforeACallOfCYFRsAreSaidBeforeIt(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	postText(s, "stp_mid", "trn_1", "midpost")
+	saidBeforeAsk(t, s)
+}
+
 func TestAntigravitysActivityIsItsCallsAndOwnWords(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -1271,9 +1299,9 @@ func TestACallCYFRCannotShowIsAnsweredAnErrorAtOnce(t *testing.T) {
 }
 
 // A steer written before a call of CYFR's reaches the socket, and confirmed
-// only after: the ask is on the wire at once, before the post's answer, so
-// neither waits on the other; the confirmation then comes, and the ask's
-// answer reaches the program.
+// only after: the ask is on the wire at once, after the words said before
+// it and before the post's answer, so neither waits on the other; the
+// confirmation then comes, and the ask's answer reaches the program.
 func TestAnAskAfterASteerIsShownBeforeTheSteersAnswer(t *testing.T) {
 	t.Setenv("FAKE_CONFIRM_LATE", "1")
 	s := startDriver(t)
@@ -1281,6 +1309,9 @@ func TestAnAskAfterASteerIsShownBeforeTheSteersAnswer(t *testing.T) {
 	postText(s, "stp_first", "trn_1", "callsteer")
 	s.expect("text")
 	s.send(map[string]any{"t": "post", "id": "stp_steer", "work": "trn_1", "content": []any{map[string]any{"type": "text", "text": "the steer"}}})
+	if said := s.expect("said"); said["text"] != "Starting. " {
+		t.Fatalf("the words before the call are said before it: %v", said)
+	}
 	ask := s.expect("ask")
 	if e := s.expect("accepted"); e["id"] != "stp_steer" {
 		t.Fatalf("the steer is confirmed after the ask: %v", e)
@@ -1288,7 +1319,7 @@ func TestAnAskAfterASteerIsShownBeforeTheSteersAnswer(t *testing.T) {
 	s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": ask["ask"], "content": "for a", "is_error": false})
 	s.expect("accepted")
 	got := s.until("idle")
-	if saidOf(got) != `Starting. Read the steer: the steer; the tool answered "for a"` || fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first stp_steer]" {
+	if saidOf(got) != `Read the steer: the steer; the tool answered "for a"` || fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first stp_steer]" {
 		t.Fatalf("the answer reaches the program and the turn names both posts: %v", got)
 	}
 }
@@ -1322,8 +1353,8 @@ func TestASteerWhileACallIsOpenCountsTheEarlierPrompt(t *testing.T) {
 	got := s.until("idle")
 	later := ofType(got, "usage")
 	if len(later) != 1 || later[0]["result"] == usages[0]["result"] || fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first stp_steer]" ||
-		saidOf(got) != `Starting. Read the steer: the steer; the tool answered "for a"` {
-		t.Fatalf("the turn goes on to the later prompt's own counts: %v", got)
+		saidOf(before) != "Starting. " || saidOf(got) != `Read the steer: the steer; the tool answered "for a"` {
+		t.Fatalf("the turn goes on to the later prompt's own counts, its words before the call said before it: %v %v", before, got)
 	}
 }
 

@@ -41,7 +41,10 @@
 // (own.go), each run under its tool call's id with what its input runs and
 // the diffs its end shows. Its message chunks are said whole under the message id it gives them; where
 // it gives none (Cursor, Antigravity), the turn's words are one message,
-// and what it says after a tool call starts begins a paragraph. A
+// and what it says after a tool call starts begins a paragraph. A call of
+// CYFR's says the message under way before it is asked, since what the
+// call does is stored at once, and the words after it are a message of
+// their own (driver.go's saidBeforeCall). A
 // sub-agent's frames are none of the member's: OpenCode's, each marked
 // `_meta["opencode/child-session"]`, are dropped, and Cursor and
 // Antigravity put none on the stream, so only the call that started it is

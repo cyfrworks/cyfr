@@ -126,9 +126,13 @@ func (d *driver) socketRequest(s *toolSocket, conn net.Conn, r toolsock.Request)
 	}
 	s.held[ask] = conn
 	if d.turn != nil {
-		// A call of CYFR's is something the turn did.
+		// A call of CYFR's is something the turn did, and what it does
+		// comes after what the turn said before it.
 		d.output++
 		if err := d.release(); err != nil {
+			return err
+		}
+		if err := d.saidBeforeCall(); err != nil {
 			return err
 		}
 		d.claim(arguments)

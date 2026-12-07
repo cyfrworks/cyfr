@@ -293,6 +293,20 @@ func TestOpenCodesWordsAroundItsToolAreItsTwoMessages(t *testing.T) {
 	saidHolds(t, s.until("idle"), []string{"Before the tool.", "After it."})
 }
 
+// OpenCode's words before a call of CYFR's are said before the call,
+// whether its words after the call come under the next model step's id or
+// under the same one.
+func TestOpenCodesWordsBeforeACallOfCYFRsAreSaidBeforeIt(t *testing.T) {
+	for _, words := range []string{"midpost", "midpost same"} {
+		t.Run(words, func(t *testing.T) {
+			s := startOpenCode(t, "")
+			freshOpenCode(s, map[string]any{})
+			postText(s, "stp_mid", "trn_1", words)
+			saidBeforeAsk(t, s)
+		})
+	}
+}
+
 // A sub-agent's frames, each marked as its child session's, are none of the
 // turn's: its words, reasoning and tool emit nothing, and the call that
 // started it starts and ends (#1237, S3 F5).

@@ -141,6 +141,10 @@ type driver struct {
 	// said anything, in a message the driver named (the program named
 	// none): its next text begins a paragraph (chunk).
 	broken bool
+	// parts maps the id of a message said at a call of CYFR's to the id its
+	// words after the call are said under, in the native turn under way
+	// (saidBeforeCall).
+	parts map[string]string
 	// output counts what the native turn said or called, and held is its
 	// first message chunk while it may be the program's report of a failed
 	// turn (profile's failure), with its message id: shown once anything
@@ -779,12 +783,20 @@ func (d *driver) ownMessage(id string) bool {
 	return id == d.c.Boot || strings.HasPrefix(id, d.c.Boot+"-")
 }
 
-// chunk is one message chunk's text, said under the message id: a new id
+// chunk is one message chunk's text, said under the message id, or under
+// the id its words after a call of CYFR's take (saidBeforeCall): a new id
 // says the message under way whole first. Text after a tool call that
 // broke the message begins with the line feeds that make one blank line
 // between it and what came before, in the delta itself, so what streams
 // is what is said.
 func (d *driver) chunk(id, text string) error {
+	for {
+		next, ok := d.parts[id]
+		if !ok {
+			break
+		}
+		id = next
+	}
 	if d.message != "" && id != d.message {
 		if err := d.said(); err != nil {
 			return err
@@ -822,6 +834,31 @@ func (d *driver) said() error {
 	d.text.Reset()
 	d.broken = false
 	return d.c.EmitText(d.event("said").Set("message", id), "text", text)
+}
+
+// saidBeforeCall says the message under way whole before a call of CYFR's
+// is asked, since what the call does is stored at once: the words said
+// before the call are stored before it. The message's words after the call
+// are a message of their own, said under a new id, of the driver's naming
+// where the program named none, since a message's row settles what
+// streamed under its id (Aqua.Loop.Stream).
+func (d *driver) saidBeforeCall() error {
+	id := d.message
+	if id == "" {
+		return nil
+	}
+	if err := d.said(); err != nil {
+		return err
+	}
+	next := brainwire.NewUUID()
+	if d.ownMessage(id) {
+		next = d.c.Boot + "-" + next
+	}
+	if d.parts == nil {
+		d.parts = map[string]string{}
+	}
+	d.parts[id] = next
+	return nil
 }
 
 // answered is a prompt's answer. A steer waits on it: the earlier prompt's
@@ -986,6 +1023,7 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	idle := d.event("idle").Set("answered", t.posts).Set("stop", stop)
 	d.turn = nil
 	d.output = 0
+	d.parts = nil
 	d.own = map[string]*ownCall{}
 	d.unclaimed = nil
 	return d.c.Emit(idle)
@@ -1036,6 +1074,7 @@ func (d *driver) Close() {
 	d.message = ""
 	d.text.Reset()
 	d.broken = false
+	d.parts = nil
 	d.output = 0
 	d.held, d.heldMessage = "", ""
 	d.own = map[string]*ownCall{}
