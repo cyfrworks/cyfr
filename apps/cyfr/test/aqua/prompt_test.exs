@@ -318,7 +318,30 @@ defmodule Aqua.PromptTest do
       prompt = Prompt.compose(ctx, agent: agent(), authority: nil)
 
       assert prompt.facts =~
-               ~r/\A## Now\n\nCurrent date: \d{4}-\d\d-\d\d, [A-Za-z]+, \d\d:\d\d UTC\z/
+               ~r/\A## Now\n\nCurrent date: \d{4}-\d\d-\d\d, [A-Za-z]+, \d\d:\d\d in the person's time zone, UTC; \d{4}-\d\d-\d\d \d\d:\d\d UTC\z/
+    end
+
+    # A morning the person asks for is theirs: the clock names their date,
+    # hour and zone, the zone their day is read in, then the same minute
+    # in UTC, the zone a cron expression is read in. Kiritimati is UTC+14,
+    # so its date is another than UTC's for most of a day.
+    test "the clock is the person's, in their stored zone, and then in UTC", %{ctx: ctx} do
+      zone = "Pacific/Kiritimati"
+      n = System.unique_integer([:positive])
+      {person, user} = Sanctum.TestContext.person!(%{ctx | user_id: "local|idp|zone-#{n}"})
+      :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => zone})
+
+      facts = Prompt.compose(person, agent: agent(), authority: nil).facts
+
+      [_, local, utc] =
+        Regex.run(
+          ~r/\A## Now\n\nCurrent date: (.+) in the person's time zone, Pacific\/Kiritimati; (\d{4}-\d\d-\d\d \d\d:\d\d) UTC\z/,
+          facts
+        )
+
+      {:ok, at, 0} = DateTime.from_iso8601(String.replace(utc, " ", "T") <> ":00Z")
+      {:ok, there} = DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase)
+      assert local == Calendar.strftime(there, "%Y-%m-%d, %A, %H:%M")
     end
   end
 

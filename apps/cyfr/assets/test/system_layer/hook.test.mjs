@@ -1026,6 +1026,18 @@ describe("times", () => {
     assert.match(tomorrow.textContent, /^Nov 20, 12:05\s?AM$/u)
   })
 
+  // Two terminals of one program are told apart by the second each opened.
+  test("a time marked for its second shows it, in either form", () => {
+    const at = "2026-11-14T09:00:07Z"
+    const make = (attrs) => ({attrs: {datetime: at, ...attrs}, textContent: "", getAttribute(name) { return this.attrs[name] }})
+    const full = make({"data-seconds": ""})
+    const clock = make({"data-local": "clock", "data-seconds": ""})
+    const now = new Date("2026-11-14T10:00:00Z")
+    inZone("Asia/Singapore", () => localTimes({querySelectorAll: () => [full, clock]}, "en-GB", now))
+    assert.match(full.textContent, /^14 Nov 2026, 17:00:07 GMT\+8$/u)
+    assert.equal(clock.textContent, "17:00:07")
+  })
+
   test("a question's countdown reads the time left until its deadline, and stays at zero past it", () => {
     const deadline = Date.UTC(2026, 10, 19, 10, 0, 0)
     for (const [secondsBefore, text] of [

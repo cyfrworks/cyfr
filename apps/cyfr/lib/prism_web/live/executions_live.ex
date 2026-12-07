@@ -377,7 +377,7 @@ defmodule PrismWeb.ExecutionsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="space-y-6">
+    <div id="executions-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Executions">
         <:actions>
           <span class="flex items-center gap-1.5 text-xs text-green-400">
@@ -470,7 +470,7 @@ defmodule PrismWeb.ExecutionsLive do
                       <span :if={group.total_duration_ms > 0}>
                         {format_duration(group.total_duration_ms)}
                       </span>
-                      <span>{relative_time(group.latest_started_at)}</span>
+                      <span><.ago at={group.latest_started_at} /></span>
                     </div>
                   </div>
                 </td>
@@ -522,7 +522,7 @@ defmodule PrismWeb.ExecutionsLive do
                     </td>
                     <td class="px-4 py-2 text-sm whitespace-nowrap">
                       <span class="text-xs text-gray-400" title={f(exec, :started_at)}>
-                        {relative_time(f(exec, :started_at))}
+                        <.ago at={f(exec, :started_at)} />
                       </span>
                     </td>
                   </tr>

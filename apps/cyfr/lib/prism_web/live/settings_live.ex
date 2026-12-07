@@ -1037,13 +1037,6 @@ defmodule PrismWeb.SettingsLive do
   defp session_title(%{system: system}) when is_binary(system), do: system
   defp session_title(_session), do: "A session"
 
-  defp seen(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, at, _offset} -> PrismWeb.DisplayHelpers.relative_time(at)
-      _unreadable -> ""
-    end
-  end
-
   # How this page's session signed in, in words: every console session
   # is an account's sign-in, a passkey's or a device's approval, in a
   # browser or in the CYFR app (`Sanctum.Session`).
@@ -1742,7 +1735,7 @@ defmodule PrismWeb.SettingsLive do
               class="text-xs text-gray-500 mb-4"
               data-test="memory-unanswered"
             >
-              {MemoryWords.silent(@memory.unanswered)}
+              <.timed words={MemoryWords.silent(@memory.unanswered)} />
             </p>
             <div
               :if={is_map(@memory) and @memory.days != []}
@@ -2077,8 +2070,8 @@ defmodule PrismWeb.SettingsLive do
                 <span>
                   <span class="text-gray-200">{session_title(session)}</span>
                   <span :if={session.current} class="text-gray-200">(this session)</span>
-                  · signed in <.local_time at={session.signed_in_at} />
-                  · last seen {seen(session.last_seen_at)}
+                  · signed in <.local_time at={session.signed_in_at} /> · last seen
+                  <.ago at={session.last_seen_at} />
                 </span>
                 <.button
                   variant="ghost"

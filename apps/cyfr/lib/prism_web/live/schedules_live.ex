@@ -754,7 +754,7 @@ defmodule PrismWeb.SchedulesLive do
     assigns = assign(assigns, cron_presets: @cron_presets, aqua_line: @aqua_line)
 
     ~H"""
-    <div class="space-y-6">
+    <div id="schedules-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Cron Schedules">
         <:actions>
           <.button variant="secondary" size="sm" phx-click="refresh">Refresh</.button>
@@ -1059,12 +1059,12 @@ defmodule PrismWeb.SchedulesLive do
                   </td>
                   <td class="px-4 py-3 text-sm whitespace-nowrap">
                     <span class="text-xs text-gray-400" title={f(sched, :next_run_at)}>
-                      {relative_time(f(sched, :next_run_at))}
+                      <.ago at={f(sched, :next_run_at)} />
                     </span>
                   </td>
                   <td class="px-4 py-3 text-sm whitespace-nowrap">
                     <span class="text-xs text-gray-400" title={f(sched, :last_run_at)}>
-                      {relative_time(f(sched, :last_run_at))}
+                      <.ago at={f(sched, :last_run_at)} />
                     </span>
                   </td>
                   <td class="px-4 py-3 text-sm text-gray-300">
@@ -1193,7 +1193,7 @@ defmodule PrismWeb.SchedulesLive do
                     </td>
                     <td class="px-4 py-3 text-sm whitespace-nowrap">
                       <span class="text-xs text-gray-400" title={f(feed, :at)}>
-                        {relative_time(f(feed, :at))}
+                        <.ago at={f(feed, :at)} />
                       </span>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-300 truncate">

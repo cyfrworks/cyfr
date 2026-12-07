@@ -179,7 +179,7 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("cron_expression", :string,
                 description:
-                  "Cron expression, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval."
+                  "Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC."
               ),
               Arg.new("at", :string,
                 description:
@@ -265,7 +265,7 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("cron_expression", :string,
                 description:
-                  "Cron expression, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval."
+                  "Cron expression, read in UTC, e.g. '*/5 * * * *' (create/update): a cron_expression or an at. Minimum 1-minute interval. A time of day a person names is in their own time zone: write it in UTC."
               ),
               Arg.new("at", :string,
                 description:

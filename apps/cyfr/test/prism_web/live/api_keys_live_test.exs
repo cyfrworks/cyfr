@@ -112,6 +112,30 @@ defmodule PrismWeb.ApiKeysLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A key's Created is the person's own time, as Settings and Chat show
+  # one: an element the page's `LocalTimes` hook shows in the browser's
+  # zone, never the stored instant printed raw.
+  test "a key's Created is shown in the person's own zone", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+
+    {:ok, _} =
+      Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{name: "dated"})
+
+    {:ok, %{created_at: created_at}} = Sanctum.ApiKey.get(ctx, "dated")
+
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "dated" end, 2_000, "the key's row")
+
+    assert has_element?(
+             view,
+             ~s(#api-keys-page[phx-hook="LocalTimes"] table time[data-local][datetime="#{created_at}"])
+           )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the confirmation names its request by the start of the ref a terminal prints",
        %{conn: conn} do
     user = test_user()

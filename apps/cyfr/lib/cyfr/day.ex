@@ -6,8 +6,9 @@ defmodule Cyfr.Day do
   A person's date: the date of an instant in their time zone, the
   `time_zone` of their preferences (`Aqua.Reading` stores it). `UTC` for
   a person with none stored, for a stored zone the zone database does not
-  know, and for no person. Aqua's day (`Aqua.Day.today/1`) and the stream
-  of a thread's cards (`Cyfr.Providers.Cards`) read it here.
+  know, and for no person. Aqua's day (`Aqua.Day.today/1`), the clock
+  Aqua's prompt names (`Aqua.Prompt`) and the stream of a thread's cards
+  (`Cyfr.Providers.Cards`) read it here.
 
   ## The zone database
 
@@ -33,10 +34,18 @@ defmodule Cyfr.Day do
 
   @doc "The date `at` falls on for `user_id`, a person of `instance`."
   @spec date(Prima.Instance.t(), String.t() | nil, DateTime.t()) :: Date.t()
-  def date(instance, user_id, %DateTime{} = at) do
+  def date(instance, user_id, %DateTime{} = at),
+    do: instance |> local(user_id, at) |> DateTime.to_date()
+
+  @doc """
+  `at` on the clock of `user_id`, a person of `instance`: in their zone,
+  which the result names (`time_zone`), or in UTC as `date/3` reads it.
+  """
+  @spec local(Prima.Instance.t(), String.t() | nil, DateTime.t()) :: DateTime.t()
+  def local(instance, user_id, %DateTime{} = at) do
     case DateTime.shift_zone(at, zone_of(instance, user_id), Tz.TimeZoneDatabase) do
-      {:ok, local} -> DateTime.to_date(local)
-      {:error, _unknown} -> DateTime.to_date(at)
+      {:ok, local} -> local
+      {:error, _unknown} -> at
     end
   end
 

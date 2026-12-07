@@ -232,9 +232,10 @@ defmodule PrismWeb.ShellProgramsTest do
       link.(session) |> LazyHTML.query(selector) |> LazyHTML.text() |> String.trim()
     end
 
-    # One alone shows its name and no time.
+    # One alone shows its name and no time, and is described by none.
     assert shown.(first, ".canvas-shelf-app-name") == "claude"
     assert shown.(first, ".canvas-shelf-program-time") == ""
+    assert link.(first) |> LazyHTML.query("a") |> LazyHTML.attribute("aria-describedby") == []
 
     second = start!(user, athanor, row)
     assert eventually(fn -> has_element?(desktop, chip(second)) end)
@@ -243,24 +244,37 @@ defmodule PrismWeb.ShellProgramsTest do
     assert Enum.sort(Enum.map(running, & &1.session)) == Enum.sort([first, second])
 
     for %{session: session, started_at: at} <- running do
-      second_of_day = Calendar.strftime(at, "%H:%M:%S")
+      started = "canvas-shelf-started-" <> session
 
-      # The time stands outside the name, which a narrow shelf hides.
+      # The time stands outside the name, which a narrow shelf hides: the
+      # second it started, which the person's browser shows in their own
+      # zone, by the clock on their today (the server writes the instant).
       assert shown.(session, ".canvas-shelf-app-name") == "claude"
-      assert shown.(session, ".canvas-shelf-program-time") == second_of_day
+      assert shown.(session, ".canvas-shelf-program-time") == DateTime.to_iso8601(at)
       assert shown.(session, ".canvas-shelf-app-name .canvas-shelf-program-time") == ""
 
-      # What the chip is called, hovered or read aloud, carries the second.
+      assert link.(session)
+             |> LazyHTML.query(
+               ~s(.canvas-shelf-program-time time##{started}[data-local="clock"][data-seconds][datetime="#{DateTime.to_iso8601(at)}"])
+             )
+             |> Enum.count() == 1
+
+      # No attribute carries a time: what the chip is called, hovered or
+      # read aloud, is its words, and a screen reader tells the two apart
+      # by the time that describes the chip and its Close.
       for attribute <- ["title", "aria-label"] do
         assert [named] = link.(session) |> LazyHTML.query("a") |> LazyHTML.attribute(attribute)
-        assert String.starts_with?(named, "claude: running since #{second_of_day} UTC")
+        assert String.starts_with?(named, "claude: running")
+        refute named =~ ~r/\d:\d\d/
       end
 
-      # Its Close says which it closes.
+      assert link.(session) |> LazyHTML.query("a") |> LazyHTML.attribute("aria-describedby") ==
+               [started]
+
       assert has_element?(
                desktop,
                chip(session) <>
-                 ~s( button.canvas-shelf-program-close[title="Close claude #{second_of_day}"])
+                 ~s( button.canvas-shelf-program-close[title="Close claude"][aria-label="Close claude"][aria-describedby="#{started}"])
              )
     end
 

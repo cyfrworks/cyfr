@@ -752,7 +752,7 @@ defmodule PrismWeb.FilesLive do
     assigns = assign(assigns, :crumbs, crumbs(assigns.path))
 
     ~H"""
-    <div class="space-y-6" id="files-page">
+    <div class="space-y-6" id="files-page" phx-hook="LocalTimes">
       <.page_header title="Files" />
 
       <nav id="files-crumbs" class="flex items-center gap-1 text-sm text-gray-400 flex-wrap">
@@ -1151,7 +1151,7 @@ defmodule PrismWeb.FilesLive do
               <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span class="text-gray-200">From {person(@people, offer.sender)}</span>
                 <span class="text-xs text-gray-500">
-                  until {format_time(offer.expires_at, :datetime)}
+                  until <.local_time at={offer.expires_at} />
                 </span>
               </div>
               <ul class="space-y-0.5 text-xs text-gray-400">

@@ -934,18 +934,21 @@ defmodule PrismWeb.ConsentSheetComponent do
   #
   # A binding that reopens with the time its head was granted until, still
   # ahead, shows that time too, pressed: the until it keeps unless the
-  # person chooses again.
+  # person chooses again. A time is the person's own, by the clock alone
+  # on their today and with its date on another day
+  # (`PrismWeb.CoreComponents.timed/1`), so the browser's zone decides
+  # the day, never UTC's.
   defp lifetime_options(choice, session_end, now) do
     session =
       case session_until(session_end, now) do
-        %DateTime{} = at -> [{"session", "This session, until #{time_words(at, now)}"}]
+        %DateTime{} = at -> [{"session", {"This session, until ", at, ""}}]
         nil -> []
       end
 
     kept =
       with %{choice: nil, lifetime: %{"kind" => "until", "until" => until}} <- choice,
            {:ok, at, _offset} <- DateTime.from_iso8601(until) do
-        [{"kept", "Until #{time_words(at, now)}, as granted"}]
+        [{"kept", {"Until ", at, ", as granted"}}]
       else
         _none -> []
       end
@@ -953,16 +956,6 @@ defmodule PrismWeb.ConsentSheetComponent do
     kept ++
       [{"standing", "Until revoked"}, {"5m", "5 minutes"}, {"1h", "1 hour"}] ++
       session ++ [{"once", "Once (one run)"}]
-  end
-
-  defp time_words(%DateTime{} = at, %DateTime{} = now) do
-    clock = Calendar.strftime(at, "%H:%M UTC")
-
-    case Date.diff(DateTime.to_date(at), DateTime.to_date(now)) do
-      0 -> clock
-      1 -> clock <> " tomorrow"
-      _days -> clock <> " on " <> Date.to_iso8601(DateTime.to_date(at))
-    end
   end
 
   defp chosen_lifetime(%{choice: choice}) when is_binary(choice), do: choice
@@ -990,7 +983,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       data-lifetime={value}
       class={choice_class(chosen_lifetime(@choice) == value)}
     >
-      {text}
+      <.timed :if={is_tuple(text)} words={text} />{if is_binary(text), do: text}
     </button>
     """
   end
@@ -1325,7 +1318,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       |> assign(:word, word(assigns.plan[:source_ref] || assigns.ref))
 
     ~H"""
-    <div class="consent-sheet space-y-3 text-sm" id={"consent-sheet-#{@id}"}>
+    <div class="consent-sheet space-y-3 text-sm" id={"consent-sheet-#{@id}"} phx-hook="LocalTimes">
       <header class="consent-sheet__header">
         <h3 class="font-medium">{title(@plan, @word)}</h3>
         <!-- Which furnace the grant lands in: a vault entry is the athanor's,

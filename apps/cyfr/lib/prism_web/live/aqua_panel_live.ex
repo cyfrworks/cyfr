@@ -1403,7 +1403,12 @@ defmodule PrismWeb.AquaPanelLive do
           <p :if={@steps in [nil, []]} id="aqua-panel-no-steps" class="text-xs text-text-muted">
             Nothing done yet.
           </p>
-          <ol :if={@steps not in [nil, []]} class="space-y-1">
+          <ol
+            :if={@steps not in [nil, []]}
+            id="aqua-panel-step-list"
+            phx-hook="LocalTimes"
+            class="space-y-1"
+          >
             <li
               :for={step <- @steps}
               id={"aqua-panel-step-" <> step.id}
@@ -1414,7 +1419,7 @@ defmodule PrismWeb.AquaPanelLive do
               <span :if={words = step_words(step.status)} class="shrink-0 text-text-secondary">
                 {words}
               </span>
-              <span class="shrink-0 text-text-muted">{format_time(step.at, :time)}</span>
+              <span class="shrink-0 text-text-muted"><.local_time at={step.at} clock /></span>
             </li>
           </ol>
         </section>

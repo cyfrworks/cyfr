@@ -85,26 +85,6 @@ defmodule PrismWeb.DisplayHelpers do
   def work_state(_state), do: nil
 
   @doc """
-  Format a timestamp for display. `:time` gives "14:03" for inline,
-  same-day surfaces; `:datetime` gives "2026-08-27 14:03 UTC". Accepts a
-  `DateTime` or an ISO8601 string; nil and unparseable values pass
-  through as "" and the original string respectively.
-  """
-  def format_time(value, style)
-  def format_time(nil, _style), do: ""
-  def format_time(%DateTime{} = dt, :time), do: Calendar.strftime(dt, "%H:%M")
-  def format_time(%DateTime{} = dt, :datetime), do: Calendar.strftime(dt, "%Y-%m-%d %H:%M UTC")
-
-  def format_time(iso, style) when is_binary(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, dt, _} -> format_time(dt, style)
-      _ -> iso
-    end
-  end
-
-  def format_time(_, _style), do: ""
-
-  @doc """
   Format an execution reference for display. Non-binary values render via
   `inspect/1` as a defensive fallback.
   """
@@ -157,14 +137,17 @@ defmodule PrismWeb.DisplayHelpers do
   def format_json(data), do: inspect(data, pretty: true)
 
   @doc """
-  Returns a human-readable relative time string from an ISO8601 timestamp.
+  How long ago, or how far ahead, a timestamp (a `DateTime` or ISO 8601)
+  is, as `PrismWeb.CoreComponents.ago/1` shows it. The spans are elapsed
+  time, never the clock's days, so no zone decides them:
 
   - < 60s past: "just now"; < 60s ahead: "in a moment", so a time ahead
     never reads as past
   - < 60m: "2m ago", or "in 2m" for a time ahead
   - < 24h: "1h ago", or "in 1h"
   - < 7d: "3d ago", or "in 3d"
-  - >= 7d either way: the date string directly
+  - >= 7d either way: the `DateTime` itself, which the component shows in
+    the person's own zone (`PrismWeb.CoreComponents.local_time/1`)
   """
   def relative_time(nil), do: "-"
   def relative_time("-"), do: "-"
@@ -186,7 +169,7 @@ defmodule PrismWeb.DisplayHelpers do
     cond do
       diff in -59..0 and DateTime.after?(dt, now) -> "in a moment"
       abs(diff) < 60 -> "just now"
-      abs(diff) >= 604_800 -> Calendar.strftime(dt, "%Y-%m-%d %H:%M")
+      abs(diff) >= 604_800 -> dt
       diff > 0 -> span(diff) <> " ago"
       true -> "in " <> span(-diff)
     end

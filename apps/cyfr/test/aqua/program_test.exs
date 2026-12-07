@@ -1865,7 +1865,8 @@ defmodule Aqua.ProgramTest do
             "type" => "text",
             "text" =>
               "## This turn\n\nThis turn's id is `#{turn.id}`.\n\n---\n\n" <>
-                "## Now\n\nCurrent date: 2026-11-25, Wednesday, 02:14 UTC"
+                "## Now\n\nCurrent date: 2026-11-25, Wednesday, 02:14 in the person's time zone, " <>
+                "UTC; 2026-11-25 02:14 UTC"
           }
         ])
         |> Jason.encode!()
@@ -10814,7 +10815,7 @@ defmodule Aqua.ProgramTest do
   end
 
   defp timeless(%{"context" => blocks} = command) do
-    clock = ~r/Current date: \d{4}-\d\d-\d\d, [A-Za-z]+, \d\d:\d\d UTC\z/
+    clock = ~r/Current date: [^\n]+ UTC\z/
 
     blocks =
       Enum.map(

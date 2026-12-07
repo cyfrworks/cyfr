@@ -10,10 +10,13 @@ const FORM = {day: "numeric", month: "short", year: "numeric", hour: "numeric", 
 
 /**
  * `at` (a Date, or anything `new Date` reads) as a person reads it, in
- * `locale` (the browser's own when undefined) and the browser's time zone;
- * `null` for a value that names no time.
+ * `locale` (the browser's own when undefined) and the browser's time zone,
+ * to the second when `seconds` (where the second tells one thing from
+ * another, as two terminals of one program); `null` for a value that names
+ * no time.
  */
-export function shownTime(at, locale = undefined) {
+export function shownTime(at, locale = undefined, seconds = false) {
   const date = at instanceof Date ? at : new Date(at)
-  return Number.isNaN(date.getTime()) ? null : date.toLocaleString(locale, FORM)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toLocaleString(locale, seconds ? {...FORM, second: "2-digit"} : FORM)
 }

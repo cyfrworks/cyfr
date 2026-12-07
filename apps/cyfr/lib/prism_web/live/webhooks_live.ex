@@ -417,7 +417,7 @@ defmodule PrismWeb.WebhooksLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="space-y-6">
+    <div id="webhooks-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Webhooks">
         <:actions>
           <.button phx-click="toggle_create">
@@ -443,10 +443,7 @@ defmodule PrismWeb.WebhooksLive do
             class="text-sm text-gray-300"
             data-test="old-secret"
           >
-            The old secret keeps working until {format_time(
-              @new_secret[:previous_expires_at],
-              :datetime
-            )}.
+            The old secret keeps working until <.local_time at={@new_secret[:previous_expires_at]} />.
             To end it now, revoke the webhook.
           </p>
           <label class="block text-xs text-gray-500 uppercase mb-1 mt-2">Secret</label>
@@ -631,7 +628,11 @@ defmodule PrismWeb.WebhooksLive do
               </div>
             </div>
           </:col>
-          <:col :let={hook} label="Created">{hook[:created_at] || "-"}</:col>
+          <:col :let={hook} label="Created">
+            <.local_time :if={hook[:created_at]} at={hook[:created_at]} /><span :if={
+              !hook[:created_at]
+            }>-</span>
+          </:col>
           <:col :let={hook} label="Actions">
             <div class="flex flex-col items-start gap-2 sm:flex-row" data-test="webhook-actions">
               <.button variant="ghost" phx-click="edit" phx-value-id={hook[:name]}>

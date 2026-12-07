@@ -67,7 +67,7 @@ defmodule PrismWeb.ProgramsLive do
   `Cyfr.Bus.programs/2` topic. Show's address ends in `#terminal`, the
   element the frame stands in, so the browser moves to it, and the frame's
   heading carries the second the session started in its line's own words
-  (`PrismWeb.TerminalComponent.opened_words/1`). No address starts, closes or changes
+  (`PrismWeb.TerminalComponent.opened/1`). No address starts, closes or changes
   anything: `?terminal=` only attaches to one of the person's own running
   sessions, and `&from=aqua` adds the way back to the Aqua page, which
   sent the person here to install it.
@@ -1183,7 +1183,7 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:brains, Opus.Programs.Definition.brains())
 
     ~H"""
-    <div class="space-y-6">
+    <div id="programs-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Programs">
         <:actions>
           <.button variant="ghost" phx-click="toggle_add" phx-value-form="program">
@@ -1833,7 +1833,13 @@ defmodule PrismWeb.ProgramsLive do
       class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400"
       data-test={@test <> "-session"}
     >
-      <span class="tabular-nums">{session_words(@session, @shown)}</span>
+      <span class="tabular-nums">
+        Terminal
+        <TerminalComponent.opened at={@session.started_at} />{session_words(
+          @session,
+          @shown
+        )}
+      </span>
       <span class="flex items-center gap-1">
         <.button
           :if={@session.by == :person and @session.session != @shown}
@@ -1957,7 +1963,7 @@ defmodule PrismWeb.ProgramsLive do
           class="text-xs text-gray-500"
           data-test="memory-unanswered"
         >
-          {MemoryWords.stale(@memory)}
+          <.timed words={MemoryWords.stale(@memory)} />
         </p>
       </section>
     </.card>
@@ -1971,9 +1977,9 @@ defmodule PrismWeb.ProgramsLive do
   defp disabling(servers, name),
     do: Enum.filter(servers, &(&1[:name] == name and &1[:enabled] == true))
 
+  # What a session's line says after when it opened.
   defp session_words(session, shown) do
     [
-      "Terminal " <> TerminalComponent.opened_words(session.started_at),
       starter(session.by),
       if(session.kept, do: ", kept"),
       if(session.session == shown, do: ", shown above")
