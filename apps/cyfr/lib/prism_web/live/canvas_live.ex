@@ -150,6 +150,13 @@ defmodule PrismWeb.CanvasLive do
   then is removed from the document but kept in the copy, which the reply
   puts back, and the discarded frame would load again. The chrome's
   controls are inside a wrapper, never around one.
+
+  A full app's capsule carries an id of its own. A stream's item is drawn
+  afresh at every update, which gives a function component's single root
+  a new key, and the page replaces such a root with no id of its own
+  rather than patching it: the Close under a person's pressed pointer
+  would be replaced with it, and the release, ending on another element,
+  would click nothing.
   """
 
   use PrismWeb, :live_component
@@ -677,6 +684,7 @@ defmodule PrismWeb.CanvasLive do
 
     ~H"""
     <div
+      id={"capsule-#{@frame.id}"}
       class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
       role="toolbar"
       aria-label="Tincture controls"

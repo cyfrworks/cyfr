@@ -1195,7 +1195,11 @@ async function stepFeedChart(page, name) {
 // too is what the browser showed: the shell holding the frame focused as
 // the button went down and not as it came up, the open received and
 // dropped with the shell holding activation and the frame not its active
-// element, the tile's words, nothing opened.
+// element, the tile's words, nothing opened. Opened once more (full in
+// the hand, a window on the desk), its Close is pressed and held while a
+// thread arrives and the shell draws the app's frame again, and released
+// after: the press closes the app with one push of its Close's event
+// (heldClose).
 // The close press of app_over_canvas as the page has it: the capsule's
 // buttons, whether the one shown is enabled and is the element at its centre
 // (where a click lands), and the shell's socket. From then on the socket's
@@ -1223,6 +1227,49 @@ async function closePress(page, frameId) {
     const what = (el) => el && `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${el.getAttribute("aria-label") ? `[${el.getAttribute("aria-label")}]` : ""}`;
     return { ...facts, disabled: button.disabled, inert: button.closest("[inert]") !== null, at_centre: at === button || button.contains(at) ? "the button" : what(at) };
   }, frameId);
+}
+
+// The Close of the app in frame `frameId` (a full app's capsule's, or a
+// window's or tile's title bar's) pressed and held while a thread named
+// `arrived` is opened for the person, and released once the shell has drawn
+// the app's frame again: the app's place, the event its Close pushes,
+// whether that redraw came (the stream wrote the frame's wrapper), how many
+// of that event the shell's socket pushed, and whether the app closed. The
+// thread is archived after.
+async function heldClose(page, frameId) {
+  const at = await page.evaluate((frameId) => {
+    const wrapper = document.getElementById(frameId).closest("[data-canvas-frame]");
+    const place = wrapper.dataset.canvasPlace;
+    const full = place === "full";
+    const bar = full ? '[role="toolbar"][aria-label="Tincture controls"]' : ".canvas-titlebar";
+    const close = full ? 'button[phx-click="close_active_tincture"]' : 'button[data-canvas-action="close"]';
+    const event = full ? "close_active_tincture" : "frame_close";
+    const button = wrapper.querySelector(`${bar} ${close}`);
+    if (!button) return null;
+    window.__held = { redrawn: false, pushed: 0 };
+    new MutationObserver(() => { window.__held.redrawn = true; }).observe(wrapper, { attributes: true, attributeFilter: ["data-phx-stream"] });
+    window.liveSocket.socket.logger = (kind, _msg, data) => {
+      if (kind === "push" && data && data.event === event) window.__held.pushed += 1;
+    };
+    const r = button.getBoundingClientRect();
+    return { place, event, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  }, frameId);
+  if (!at) throw new Error("the app's Close could not be measured for the held press");
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  let redrawn = false;
+  try {
+    await makeThread("arrived", "t:local.markets");
+    redrawn = await lib.waitFor(() => page.evaluate(() => window.__held.redrawn || null), { timeoutMs: 15_000, what: "the app's frame drawn again" })
+      .then(() => true, () => false);
+  } finally {
+    await page.mouse.up();
+  }
+  const closed = await lib.waitFor(async () => ((await page.$(`iframe[data-frame-id="${frameId}"]`)) ? null : true), { timeoutMs: 15_000, what: "canvas-full closed by the held press" })
+    .then(() => true, () => false);
+  const pushed = await page.evaluate(() => window.__held.pushed);
+  await archiveThread(page, "arrived");
+  return { place: at.place, event: at.event, redrawn, pushed, closed };
 }
 
 async function stepAppOverCanvas(page, name) {
@@ -1320,6 +1367,25 @@ async function stepAppOverCanvas(page, name) {
   const dropped = receiptFacts(await handled(page, unfocusedFrom, startBack.id, "open", 1));
   const openedUnfocused = (await page.$('[data-canvas-place="full"] iframe')) !== null;
 
+  // Opened once more past the lifespan, its Close pressed and held while a
+  // thread arrives that the person did not open, so the shell draws the
+  // app's frame again under the pointer: released after that redraw, the
+  // press still closes the app.
+  const tileHeld = await centerOf(launcher(startBack.frame));
+  if (!tileHeld) throw new Error("the canvas-full launcher could not be measured for the held press");
+  const before = new Set((await heldFrames(page)).map((f) => f.id));
+  await personClick(page, startBack.id, tileHeld.x, tileHeld.y);
+  const heldApp = await lib.waitFor(async () => {
+    const opened = await page.$$eval('[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]', (els) => els.map((e) => e.dataset.frameId));
+    return opened.find((id) => !before.has(id)) || null;
+  }, { timeoutMs: 20_000, what: "canvas-full opened for the held press" });
+  const held = await heldClose(page, heldApp);
+  if (!held.closed) {
+    const error = new Error("a Close press held across the shell's redraw did not close canvas-full");
+    error.facts = { held };
+    throw error;
+  }
+
   note("app_over_canvas", name,
     focused && opened === 1 && full.state === "live" && startUnder && startUnder.state === "frozen" && fills &&
       fullFrozen.state === "frozen" && fullFrozen.inert && startFrozen && startFrozen.state === "frozen" &&
@@ -1327,7 +1393,8 @@ async function stepAppOverCanvas(page, name) {
       soonFocused && soon.received === 1 && soon.dropped === 1 && soon.forwarded === 0 &&
       soon.active === true && soon.active_element_is_frame === true && said === "Tap again in a moment" && tileSaid === "" && !reopened &&
       unfocused.focused && unfocused.moved_off && dropped.received === 1 && dropped.dropped === 1 && dropped.forwarded === 0 &&
-      dropped.active === true && dropped.active_element_is_frame === false && unfocusedSaid === "Not opened: tap again" && !openedUnfocused,
+      dropped.active === true && dropped.active_element_is_frame === false && unfocusedSaid === "Not opened: tap again" && !openedUnfocused &&
+      held.redrawn && held.pushed === 1 && held.closed,
     {
       opened: { by: "the shipped canvas's launcher tile", frame_focused: focused, open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
       full_area: { fills_from_top_bar_to_shelf: fills, boxes: b },
@@ -1336,6 +1403,7 @@ async function stepAppOverCanvas(page, name) {
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
       tapped_too_soon: { since_close_ms: sinceClose, frame_focused: soonFocused, open: soon, shell_said: said, tile_said: tileSaid, opened: reopened },
       tapped_unfocused: { frame_focused_at_press: unfocused.focused, focus_moved_off: unfocused.moved_off, open: dropped, tile_said: unfocusedSaid, opened: openedUnfocused },
+      held_close: held,
     });
 }
 
