@@ -75,6 +75,12 @@ defmodule Sanctum.Consent.Authz do
       and still pending, the repeat came before the proof: it waits on
       that record, answered the consent signal again with the same `id`
       and the record's expiry, and nothing is opened;
+    * when the record named is this change's, opened by this credential,
+      and was cancelled, wherever the person cancelled it, the answer is
+      the refusal `{:conflict, sentence}` saying so (`cancelled/0`), and
+      nothing is opened: a cancel is never turned into a fresh ask by the
+      asking client's next repeat. A record of another change or another
+      opener is no match, whatever its state, and is answered as below;
     * otherwise, or when the record named does not answer, a new record
       is opened, whatever stands for the same change, and the answer is
       the consent signal `{:error, {:confirmation_required, %{id,
@@ -186,6 +192,16 @@ defmodule Sanctum.Consent.Authz do
           | {:conflict, String.t()}
 
   @doc """
+  The refusal a repeat meets when the record it names was cancelled while
+  it waited: the change is not made, and no record is opened for it.
+  """
+  @spec cancelled() :: {:conflict, String.t()}
+  def cancelled,
+    do:
+      {:conflict,
+       "The change was cancelled while it waited for confirmation, so nothing was changed"}
+
+  @doc """
   Decide whether this caller may commit this consent.
 
   `now` is injectable so expiry is testable without sleeping.
@@ -221,9 +237,11 @@ defmodule Sanctum.Consent.Authz do
 
   `:ok` when the action needs no fresh confirmation, or when the
   confirmation whose secret `ctx.confirmation_id` holds is consumed for
-  exactly this change. Otherwise a new record is opened for this change
-  and answered as the consent signal `{:error, {:confirmation_required,
-  %{id, operation, expires_at}}}`, its `id` the record's secret.
+  exactly this change. A repeat whose record, this change's by this
+  opener, was cancelled is refused with `cancelled/0` and opens nothing.
+  Otherwise a new record is opened for this change and answered as the
+  consent signal `{:error, {:confirmation_required, %{id, operation,
+  expires_at}}}`, its `id` the record's secret.
   `{:error, :invalid_request}` names an action outside the table or a
   malformed change.
   """
@@ -648,8 +666,8 @@ defmodule Sanctum.Consent.Authz do
   # person can still act as one, read from the store in the transaction
   # that consumes it (`Arca.PendingConfirmations.consume/4`), never from
   # a mark the context carried in, whatever kind of context it is. A
-  # record that does not answer is asked for again, except inside a
-  # caller's transaction.
+  # record that does not answer is asked for again, except a cancelled
+  # one, which is refused, and except inside a caller's transaction.
   defp named(ctx, {action, _change, _preview} = asked, expected, id, mode) do
     actor = Context.actor(ctx)
     consuming = [administrator: Sanctum.Pairing.administrators_only?(action)]
@@ -712,20 +730,26 @@ defmodule Sanctum.Consent.Authz do
     end
   end
 
-  # A record found past its expiry is announced as expired; any record
-  # that does not answer is asked for again. A store that could not answer
-  # is no verdict. A repeat before the proof (`:not_confirmed`, which the
-  # store answers only for this exact change's unexpired pending record,
-  # opened by this same credential) waits on that record: the asker is
-  # answered the secret it presented and the record's expiry again, and
-  # nothing is opened, so repeating early never mints a new secret or, at
-  # the opener's bound, voids the record the person is proving.
+  # A record found past its expiry is announced as expired; a cancelled
+  # one is refused; any other record that does not answer is asked for
+  # again. A store that could not answer is no verdict. A repeat before
+  # the proof (`:not_confirmed`, which the store answers only for this
+  # exact change's unexpired pending record, opened by this same
+  # credential) waits on that record: the asker is answered the secret it
+  # presented and the record's expiry again, and nothing is opened, so
+  # repeating early never mints a new secret or, at the opener's bound,
+  # voids the record the person is proving.
   defp reask(_ctx, _asked, _id, :database_error), do: {:error, :unavailable}
 
   defp reask(ctx, asked, id, :not_confirmed) do
     case PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(id)) do
       {:ok, %{state: state} = row} when state in ["pending", "confirmed"] ->
         {:error, {:confirmation_required, signal(id, row)}}
+
+      # Cancelled since the first read, which already matched this id to
+      # this change and opener: refused as the `:cancelled` answer is.
+      {:ok, %{state: "cancelled"}} ->
+        {:error, cancelled()}
 
       {:error, :database_error} ->
         {:error, :unavailable}
@@ -734,6 +758,11 @@ defmodule Sanctum.Consent.Authz do
         ask(ctx, asked, :check)
     end
   end
+
+  # The store answers `:cancelled` only for this exact change's record,
+  # opened by this credential (the change and opener are compared before
+  # the state), so the refusal tells a repeat nothing about another's.
+  defp reask(_ctx, _asked, _id, :cancelled), do: {:error, cancelled()}
 
   defp reask(ctx, asked, id, :expired) do
     case PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(id)) do

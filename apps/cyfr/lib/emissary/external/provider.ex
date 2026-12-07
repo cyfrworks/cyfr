@@ -1390,7 +1390,7 @@ defmodule Emissary.External.Provider do
       {:conflict,
        "Only an archived athanor's disk can be removed, and #{whose(name, :mid)} athanor is open."}
 
-  defp disk_refusal({:conflict, name}),
+  defp disk_refusal({:busy, name}),
     do:
       {:conflict,
        "Nothing was removed: something of #{whose(name, :mid)} is still starting or changing, " <>

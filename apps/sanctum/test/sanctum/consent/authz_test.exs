@@ -867,7 +867,7 @@ defmodule Sanctum.Consent.AuthzTest do
       assert record(session_ctx, id).state == "consumed"
     end
 
-    test "a repeat before the proof for another change, or once its record ended, asks anew",
+    test "a repeat before the proof for another change asks anew",
          %{session_ctx: session_ctx} do
       id = opened!(session_ctx)
       repeat = %{session_ctx | confirmation_id: id}
@@ -877,13 +877,113 @@ defmodule Sanctum.Consent.AuthzTest do
                Authz.check(repeat, :credential_entry, other)
 
       refute for_other == id
+    end
 
+    test "a repeat of a cancelled record is refused as cancelled, and nothing is opened",
+         %{session_ctx: session_ctx, user: user} do
+      capture([[:cyfr, :sanctum, :confirmation, :opened]], user.id)
+      id = opened!(session_ctx)
+      assert_receive {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      repeat = %{session_ctx | confirmation_id: id}
       {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(session_ctx), ref(id))
 
-      assert {:error, {:confirmation_required, %{id: after_cancel}}} =
-               Authz.check(repeat, :credential_entry, change())
+      for decide <- [
+            &Authz.check(&1, :credential_entry, change()),
+            &Authz.confirm(&1, :credential_entry, change())
+          ] do
+        assert {:error, Authz.cancelled()} == decide.(repeat)
+      end
 
-      refute after_cancel in [id, for_other]
+      assert Authz.message(Authz.cancelled()) ==
+               "The change was cancelled while it waited for confirmation, so nothing was changed"
+
+      refute_received {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+
+      assert {:ok, []} =
+               Arca.PendingConfirmations.list_open(
+                 Context.actor(session_ctx),
+                 session_ctx.user_id
+               )
+
+      assert record(session_ctx, id).state == "cancelled"
+    end
+
+    test "a cancel that lands between a repeat's two reads of its record is refused as cancelled, " <>
+           "and nothing is opened",
+         %{session_ctx: session_ctx, user: user} do
+      capture([[:cyfr, :sanctum, :confirmation, :opened]], user.id)
+      id = opened!(session_ctx)
+      assert_receive {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      actor = Context.actor(session_ctx)
+      test = self()
+      handler = {__MODULE__, make_ref()}
+
+      # The person's cancel commits right after the repeat's first read of
+      # the record, which finds it still pending, and before the next.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, _config ->
+            if self() == test and metadata[:source] == "pending_confirmations" and
+                 Process.get(:cancel_after_first_read) == :armed do
+              Process.put(:cancel_after_first_read, :done)
+              {:ok, _} = Arca.PendingConfirmations.cancel(actor, ref(id))
+            end
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      Process.put(:cancel_after_first_read, :armed)
+
+      assert {:error, Authz.cancelled()} ==
+               Authz.check(%{session_ctx | confirmation_id: id}, :credential_entry, change())
+
+      assert Process.get(:cancel_after_first_read) == :done
+      refute_received {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor, session_ctx.user_id)
+    end
+
+    test "a cancelled record named for another change, or by another opener, is no match: " <>
+           "a record is opened, and nothing says it was cancelled",
+         %{session_ctx: asking, user: user, athanor: athanor} do
+      id = opened!(asking)
+      {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(asking), ref(id))
+      other = %{change() | arguments: %{name: "other-key"}, resource: "other-key"}
+
+      assert {:error, {:confirmation_required, %{id: for_other}}} =
+               Authz.check(%{asking | confirmation_id: id}, :credential_entry, other)
+
+      refute for_other == id
+
+      built =
+        Context.build(
+          instance: SuiteBoot.instance(),
+          user_id: user.id,
+          email: user.email,
+          provider: "github",
+          athanor_id: athanor.id,
+          permissions: [:*],
+          auth_method: :session,
+          authenticated: true
+        )
+
+      {:ok, session} = Sanctum.TestContext.create_session(built)
+
+      {:ok, another} =
+        Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
+          focus: athanor.id,
+          refresh: false,
+          entry: :loopback
+        )
+
+      assert {:error, {:confirmation_required, %{id: own}}} =
+               Authz.check(%{another | confirmation_id: id}, :credential_entry, change())
+
+      refute own in [id, for_other]
+      assert record(asking, for_other).state == "pending"
+      assert record(asking, own).state == "pending"
     end
 
     test "under another opener, the same secret opens a record for that opener",

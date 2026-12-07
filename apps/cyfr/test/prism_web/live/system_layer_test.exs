@@ -4645,6 +4645,34 @@ defmodule PrismWeb.SystemLayerTest do
       end_views()
     end
 
+    test "a request cancelled where this layer never heard of it is refused as cancelled on " <>
+           "the next submit, and nothing new waits",
+         %{view: view, ctx: ctx} do
+      prompt(view, credential("c5", "system-layer-unheard-#{System.unique_integer([:positive])}"))
+
+      submit = fn ->
+        view
+        |> form("#system-layer-credential", %{
+          "secret" => "sk-unheard",
+          "destination_hosts" => "api.example.com"
+        })
+        |> render_submit()
+      end
+
+      submit.()
+      ref = Prima.Confirmation.ref(held_secret(view))
+
+      # Cancelled in the store alone: no fact reaches this layer.
+      {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(ctx), ref)
+      submit.()
+
+      cancelled = Sanctum.Consent.Authz.cancelled()
+      assert {:refused, ^cancelled} = outcome("c5")
+      assert render(view) =~ escaped(Sanctum.Consent.Authz.message(cancelled))
+      refute page_state(view) =~ "cnf_"
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(Context.actor(ctx), ctx.user_id)
+    end
+
     test "an empty value is asked for again and dispatches nothing", %{view: view} do
       prompt(view, credential("c2", "empty-entry"))
 
@@ -4931,6 +4959,37 @@ defmodule PrismWeb.SystemLayerTest do
       refute html =~ "could not be withdrawn"
       refute html =~ "Approved. Completing the change."
       refute html =~ "Cancelled. Nothing was changed."
+    end
+
+    test "a held request cancelled where the page never heard of it: the next ask is refused " <>
+           "as cancelled, the secret leaves the page, and nothing new waits",
+         %{view: view, ctx: ctx} do
+      %{share: share, first: first, tag: tag, ref: ref} = asked_widening!(view, ctx)
+
+      # Cancelled in the store alone: no fact reaches the page's layer, so
+      # the page still holds the request's secret.
+      {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(ctx), ref)
+
+      send(
+        view.pid,
+        {:ask, tag, "share/set_audience",
+         %{
+           "share_id" => share.id,
+           "audience" => "everyone",
+           "expected" => %{"audience" => "thread", "thread_id" => first.id}
+         }}
+      )
+
+      assert_receive {:asker, ^tag, {:error, reason}}, 3_000
+      sentence = Sanctum.Consent.Authz.message(Sanctum.Consent.Authz.cancelled())
+      assert PrismWeb.Ops.error_message(reason) =~ sentence
+      assert open_records(ctx) == []
+      refute page_state(view) =~ "cnf_"
+
+      render(view)
+      html = render(view)
+      assert html =~ "Refused: " <> escaped(sentence)
+      refute html =~ "could not be withdrawn"
     end
 
     test "a cancel answered not_pending, the record spent before the refusal, shows the " <>

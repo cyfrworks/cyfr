@@ -452,7 +452,7 @@ defmodule Opus.Programs do
   `{:unavailable, _}` for a store that did not answer, the
   confirmation's own, `{:not_archived, name}`, and from the box
   `:backends_not_configured`, `:control_plane_lost` and `:athanor_unread`;
-  then `{:conflict, name}`, the service busy with something of that
+  then `{:busy, name}`, the service busy with something of that
   athanor's, another removal among them, nothing changed; and
   `{:unanswered, name}`, sent with no answer that says what became of
   the disk: its outcome unknown.
@@ -492,8 +492,11 @@ defmodule Opus.Programs do
         {:error, :unanswered} ->
           {:error, {:unanswered, name}}
 
-        {:error, reason} when reason in [:conflict, :not_archived] ->
-          {:error, {reason, name}}
+        {:error, :conflict} ->
+          {:error, {:busy, name}}
+
+        {:error, :not_archived} ->
+          {:error, {:not_archived, name}}
 
         {:error, _refused} = refused ->
           refused
