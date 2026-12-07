@@ -76,17 +76,22 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     esac
   fi
 done
-# ps, not /proc/$$/stat: macOS has no /proc. An empty answer reads as
-# a shared group, so a failed lookup never passes the check.
-pgrp="$(ps -o pgid= -p $$ 2>/dev/null)"
+# The group from /proc/$$/stat where there is one, read by the shell
+# itself, and from ps where there is none (macOS): ps reads every process
+# on the machine, and cost most of a call. An empty answer reads as a
+# shared group, so a failed lookup never passes the check.
+pgrp=
+if [ -r /proc/$$/stat ]; then read -r _ _ _ _ pgrp _ < /proc/$$/stat; else pgrp="$(ps -o pgid= -p $$ 2>/dev/null)"; fi
 pgrp="${pgrp//[[:space:]]/}"
 [ "$pgrp" = "$$" ] || note+=" {shared process group}"
 [ -t 1 ] && note+=" {terminal}"
 printf '%s%s\n' "$*" "$note" >> "$d/log"
 # md5sum where it exists, BSD md5 otherwise: the bare hex digest either way.
-digest() { if command -v md5sum >/dev/null; then md5sum | cut -c1-32; else md5 -q; fi; }
+digest() { if command -v md5sum >/dev/null; then local sum; sum="$(md5sum)"; printf %s "${sum:0:32}"; else md5 -q; fi; }
+# The count of complete snapshots, globbed by the shell itself.
+snapshots() { local s; shopt -s nullglob; s=(backups/*/snapshot.json); echo "${#s[@]}"; }
 answer() {
-  printf '%s %s %s\n' "$1" "$({ digest < docker-compose.yml; } 2>/dev/null)" "$(ls backups/*/snapshot.json 2>/dev/null | wc -l)" >> "$d/state"
+  printf '%s %s %s\n' "$1" "$({ digest < docker-compose.yml; } 2>/dev/null)" "$(snapshots)" >> "$d/state"
   [ -f "$d/$1.edit" ] && cat "$d/$1.edit" >> docker-compose.yml
   [ -f "$d/$1.signal" ] && kill -TERM "$PPID"
   if [ -f "$d/$1.block" ]; then while [ ! -f "$d/$1.release" ]; do sleep 0.02; done; fi
