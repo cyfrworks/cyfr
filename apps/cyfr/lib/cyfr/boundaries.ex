@@ -2207,8 +2207,6 @@ defmodule Cyfr.Boundaries do
       display_name: 2,
       get: 2,
       identifier: 2,
-      # The setup page's display read of whether the CYFR has people yet.
-      list: 2,
       list_by_id: 2,
       own_athanor?: 3,
       prefs: 1,

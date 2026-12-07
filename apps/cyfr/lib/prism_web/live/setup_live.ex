@@ -137,9 +137,16 @@ defmodule PrismWeb.SetupLive do
 
   defp hop(socket, _page), do: socket
 
-  # Whether the CYFR already has people: a display read, which an outage
-  # reads as none and so as a first setup.
-  defp set_up?(instance), do: Sanctum.Tenancy.Users.list(instance, limit: 1) != []
+  # Whether the CYFR already has people (`Sanctum.Link` asks the same).
+  # The answer only chooses the page's words and decides nothing, so a
+  # refusal from the store reads as a first setup, as the page did before
+  # it asked.
+  defp set_up?(instance) do
+    case Sanctum.Tenancy.Users.list_by_id(instance, limit: 1) do
+      {:ok, [_person | _]} -> true
+      _none_or_refused -> false
+    end
+  end
 
   @impl true
   def render(assigns) do
