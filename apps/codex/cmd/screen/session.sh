@@ -6,11 +6,11 @@
 # under a D-Bus of its own, which starts launcher.sh. PAMName=login puts
 # this process and everything it starts in its login session's scope,
 # outside the service's cgroup, and labwc starts the launcher apart from
-# it, so the service's stop (systemctl stop, `cyfr screen off`, `cyfr
-# uninstall`) signals this process alone. Whenever it ends, at that stop's
+# it, so the service's stop (systemctl stop, `cyfr access screen
+# off`, `cyfr uninstall`) signals this process alone. Whenever it ends, at that stop's
 # SIGTERM or because labwc ended by itself, it ends its login session, and
 # logind stops every process in it: labwc, its D-Bus, the launcher, `cyfr
-# screen shell` and the CYFR app. After a stop the service stays stopped; after
+# internal screen-shell` and the CYFR app. After a stop the service stays stopped; after
 # labwc's own end Restart= starts the screen again, in a new session. A
 # refused end is said in the journal, through logger alone, so what the
 # session's programs print stays where it was, and this process exits 1,

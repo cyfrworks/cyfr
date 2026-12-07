@@ -223,7 +223,7 @@ func TestFetchBinaryRefusesWhatDoesNotVerify(t *testing.T) {
 	}
 }
 
-// signedPackage is the installer as cyfr screen on and cyfr update read
+// signedPackage is the installer as cyfr access screen on and cyfr update read
 // it: the sum the signed checksums.txt names first (PackageChecksum), then
 // the installer that has it (FetchPackage).
 func signedPackage(version, goos, goarch string) ([]byte, error) {

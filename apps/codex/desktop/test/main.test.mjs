@@ -2285,7 +2285,7 @@ async function screenStarted(project = SCREEN) {
 
 test("as the box's screen the app runs the screen shell in that project, in one frameless maximized window with no menu, the rail beside the chooser", ON_LINUX, async () => {
   await screenStarted()
-  assert.deepEqual(world.spawned, [["screen", "shell"]])
+  assert.deepEqual(world.spawned, [["internal", "screen-shell"]])
   assert.deepEqual(world.spawnedIn, [SCREEN])
   assert.deepEqual(world.menus, [null], "no menu")
   const w = content()
@@ -2575,7 +2575,7 @@ test("on the screen the shell's ending ends the app's process once cyfr is told"
 // its input ended, the sentence, then the process's own end, in the turn
 // the cause came in; none reaches the engine's quit, exit or relaunch. A
 // route other than the one the app started on is its launcher's to start
-// it on (cmd/screen.go, cyfr screen app), never the app's own.
+// it on (cmd/screen.go, cyfr internal screen-app), never the app's own.
 test("on the screen every end of the app is its one end, and none is the engine's quit, exit or relaunch", ON_LINUX, async () => {
   const roads = {
     "cyfr's exit": [() => child.emit("exit", 1, null), "cyfr ended: it exited (1)"],

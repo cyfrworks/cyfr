@@ -135,7 +135,7 @@ func (w *screenWatches) keep(ctx context.Context) {
 		}
 		if said := lost.Error(); said != told {
 			told = said
-			fmt.Fprintln(os.Stderr, "cyfr screen: "+said)
+			fmt.Fprintln(os.Stderr, "cyfr's screen: "+said)
 		}
 		select {
 		case <-ctx.Done():

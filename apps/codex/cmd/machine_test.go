@@ -79,7 +79,7 @@ func standInMachine(t *testing.T) *standIn {
 		}
 	}
 	// The CYFR app of this cyfr's version is installed, unless a test says
-	// otherwise, so `cyfr screen on` fetches nothing.
+	// otherwise, so `cyfr access screen on` fetches nothing.
 	s := &standIn{supported: true, arch: "amd64", system: "linux", administrator: []string{"sudo"},
 		installed: []string{appPackage}, app: version.Version}
 	saved, savedTerminal, savedInput, savedSg := machine, askTerminal, askInput, sgProgram
@@ -141,6 +141,10 @@ func standInMachine(t *testing.T) *standIn {
 // stoppedAtSudo is how a load ends that an interrupt stopped at sudo's
 // own prompt.
 const stoppedAtSudo = "Interrupted; the AppArmor profile was not loaded, so nothing was changed."
+
+// dockerStoppedAtSudo is how the first run's install of Docker ends that
+// an interrupt stopped at sudo's own prompt.
+const dockerStoppedAtSudo = "Interrupted; Docker was not installed, so nothing was changed."
 
 // interruptAtSudo makes sudo's own prompt on the machine authenticate
 // stands for the place a person presses Ctrl-C: the interrupt ends the

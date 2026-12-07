@@ -43,7 +43,7 @@ func TestScreenSessionEndsItsLoginSession(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			screenProject(t)
-			if err := writeScreenFiles("/home/alice/cyfr", "alice"); err != nil {
+			if _, err := writeScreenFiles("/home/alice/cyfr", "alice"); err != nil {
 				t.Fatal(err)
 			}
 			bin := t.TempDir()

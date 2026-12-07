@@ -66,11 +66,12 @@ func TestInitLeavesAMachineAlone(t *testing.T) {
 	}
 }
 
-// A fresh machine shows the plain commands, asks once, runs them all
-// through one sudo, forgets the login and goes on through sg docker with
-// the flags given.
+// A fresh machine says CYFR needs Docker and installs what it lacks,
+// shows the plain commands, reads nothing, runs them all through one sudo,
+// forgets the login and goes on through sg docker with the flags given.
 func TestInitInstallsThroughOneSudoAndContinues(t *testing.T) {
 	s := standInMachine(t)
+	askInput = noInput{t}
 	record := sgStandIn(t, "0")
 	u, err := user.Current()
 	if err != nil {
@@ -97,8 +98,8 @@ func TestInitInstallsThroughOneSudoAndContinues(t *testing.T) {
 			t.Errorf("the preview lacks %q:\n%s", c, out)
 		}
 	}
-	if !strings.Contains(out, "Install these requirements? (yes/no)") {
-		t.Errorf("output:\n%s", out)
+	if notice := "CYFR needs Docker on this machine.\nInstalling what it lacks with these commands, as root:\n  " + strings.Join(want, "\n  ") + "\n" + passwordSentence + rootStepStop + "\n"; !strings.HasPrefix(out, notice) {
+		t.Errorf("output:\n%s\nwant it to begin:\n%s", out, notice)
 	}
 	if got := sgRan(t, record); !slices.Equal(got, []string{"up", "--no-pull"}) {
 		t.Errorf("sg ran cyfr up again as %q", got)
@@ -237,7 +238,7 @@ func TestInitRunsTheRealSudo(t *testing.T) {
 			if continued || err == nil || err.Error() != c.err {
 				t.Fatalf("continued = %t, err = %v", continued, err)
 			}
-			if !strings.HasSuffix(out, "Install these requirements? (yes/no) [no]: "+passwordSentence) {
+			if !strings.HasSuffix(out, "  usermod -aG docker "+currentAccount(t)+"\n"+passwordSentence+rootStepStop+"\n") {
 				t.Errorf("no sentence before sudo's prompt:\n%s", out)
 			}
 			got, err := os.ReadFile(record)
@@ -269,7 +270,7 @@ func TestInitSaysWhosePasswordBeforeSudoAsks(t *testing.T) {
 			if _, err := prepareMachine(context.Background(), continuation{run: []string{"up"}, said: []string{"up"}}, &out, &out); err != nil {
 				t.Fatalf("%v\n%s", err, out.String())
 			}
-			if !strings.Contains(out.String(), "Install these requirements? (yes/no) [no]: "+passwordSentence+"[sudo's prompt]\n") {
+			if !strings.Contains(out.String(), "  usermod -aG docker "+currentAccount(t)+"\n"+passwordSentence+rootStepStop+"\n[sudo's prompt]\n") {
 				t.Errorf("the sentence is not right before sudo's prompt:\n%s", out.String())
 			}
 			if strings.Count(out.String(), passwordSentence) != 1 || s.authenticated != 1 || len(s.applied) != 1 || s.forgotten != 1 {
@@ -280,13 +281,14 @@ func TestInitSaysWhosePasswordBeforeSudoAsks(t *testing.T) {
 }
 
 // A sudo that will not ask (a rule that asks no password, or a login it
-// still keeps) gets no sentence and no prompt of its own.
+// still keeps) gets no sentence and no prompt of its own, and no word of
+// Ctrl-C at one.
 func TestInitSaysNothingWhenSudoWillNotAsk(t *testing.T) {
 	s := standInMachine(t)
 	s.passwordless = true
 	sgStandIn(t, "0")
 	_, out, err := prepare(t)
-	if err != nil || strings.Contains(out, "password") || s.authenticated != 0 || len(s.applied) != 1 {
+	if err != nil || strings.Contains(out, "password") || strings.Contains(out, rootStepStop) || s.authenticated != 0 || len(s.applied) != 1 {
 		t.Fatalf("err %v, authenticated %d, applied %q:\n%s", err, s.authenticated, s.applied, out)
 	}
 }
@@ -311,7 +313,7 @@ func TestInitRefusedPasswordChangesNothing(t *testing.T) {
 	if err == nil || err.Error() != "The password was not accepted, so nothing was changed. Run `cyfr up` again to try again" {
 		t.Fatalf("err = %v\n%s", err, out.String())
 	}
-	if !strings.HasSuffix(out.String(), passwordSentence) || s.authenticated != 1 || s.applied != nil || s.forgotten != 1 {
+	if !strings.HasSuffix(out.String(), passwordSentence+rootStepStop+"\n") || s.authenticated != 1 || s.applied != nil || s.forgotten != 1 {
 		t.Errorf("authenticated %d, applied %q, forgotten %d:\n%s", s.authenticated, s.applied, s.forgotten, out.String())
 	}
 	emptyDir(t)
@@ -482,17 +484,18 @@ func TestInitDockerDesktopWaitEnds(t *testing.T) {
 	})
 }
 
-// Declining changes nothing, says so with the next step, and ends init as
-// no failure.
-func TestInitDeclined(t *testing.T) {
+// An interrupt at sudo's prompt for Docker's install runs nothing as root,
+// forgets the login and ends the first run as an interrupt, exit 130,
+// saying nothing was changed; it read nothing before.
+func TestInitInterruptedAtSudoChangesNothing(t *testing.T) {
 	s := standInMachine(t)
-	askInput = strings.NewReader("no\n")
-	ended, out, err := prepare(t)
-	if !ended || err != nil || !strings.HasSuffix(out, "[no]: Nothing was installed. Run cyfr up again when you want to continue.\n") {
-		t.Fatalf("ended %t, err = %v:\n%s", ended, err, out)
-	}
-	if s.applied != nil || s.forgotten != 0 {
-		t.Errorf("applied %v, forgotten %d", s.applied, s.forgotten)
+	askInput = noInput{t}
+	ctx := interruptAtSudo(t, &machine.authenticate)
+	var out bytes.Buffer
+	_, err := prepareMachine(ctx, continuation{run: []string{"up"}, said: []string{"up"}}, &out, &out)
+	wantInterrupted(t, err, dockerStoppedAtSudo)
+	if s.applied != nil || s.forgotten != 1 {
+		t.Errorf("applied %v, forgotten %d:\n%s", s.applied, s.forgotten, out.String())
 	}
 }
 

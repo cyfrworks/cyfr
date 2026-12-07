@@ -112,7 +112,7 @@ func TestAppArmorLoadsThroughOneSudo(t *testing.T) {
 			if s.authenticated != 1 || s.forgotten != 1 {
 				t.Errorf("sudo asked %d times and forgot %d times, want once each", s.authenticated, s.forgotten)
 			}
-			shown := notHeld + "These commands load it, as root, the profile built into this cyfr as their input:\n  " + want[0] + "\n  " + want[1] + "\n" + passwordSentence
+			shown := notHeld + "These commands load it, as root, the profile built into this cyfr as their input:\n  " + want[0] + "\n  " + want[1] + "\n" + passwordSentence + rootStepStop + "\n"
 			if out != shown {
 				t.Errorf("printed:\n%s\nwant\n%s", out, shown)
 			}
