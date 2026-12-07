@@ -363,35 +363,11 @@ defmodule PrismWeb.ThreadPaneLive do
       {true, %{} = thread} ->
         follow_thread(socket.assigns.context.instance, thread)
         live = Aqua.thread_state(socket.assigns.context.instance, thread.id, thread.athanor_id)
-
-        # Newest window only: unbounded, this read loaded every row of a
-        # long-lived thread into every viewer's socket. The runner's
-        # own turn assembly stays windowed separately.
-        ctx = socket.assigns.context
-
-        # What the thread drew live is what it draws opened again: the
-        # newest rows it draws (`drawn_kinds/0`), however many of a turn's
-        # own rows stand between them. Its cards are posts
-        # too, read with them.
-        rows =
-          case Threads.latest_messages(Sanctum.Context.actor(ctx), thread.id, @window,
-                 kinds: drawn_kinds()
-               ) do
-            rows when is_list(rows) -> Enum.map(rows, &files_kept(&1, ctx))
-            {:error, _} -> []
-          end
-
-        rows = with_proposals(rows, ctx, thread.id)
-
-        {shown, requests} = file_replies(rows, ctx)
+        {socket, rows} = draw_rows(socket, thread)
 
         socket
-        |> hold_cards(rows)
-        |> stream(:messages, shown, reset: true)
-        |> assign(:requests, requests)
-        |> assign(:any_messages, rows != [])
         |> apply_live(live)
-        |> assign(:at_work, at_work(ctx, thread))
+        |> assign(:at_work, at_work(socket.assigns.context, thread))
         |> relatives(thread)
         |> seen(rows |> Enum.map(& &1.seq) |> Enum.max(fn -> nil end))
 
@@ -399,6 +375,45 @@ defmodule PrismWeb.ThreadPaneLive do
         socket
     end
   end
+
+  # The thread's rows as the pane draws them, replacing what it drew.
+  # Newest window only: unbounded, this read loaded every row of a
+  # long-lived thread into every viewer's socket. The runner's own turn
+  # assembly stays windowed separately. What the thread drew live is what
+  # it draws opened again: the newest rows it draws (`drawn_kinds/0`),
+  # however many of a turn's own rows stand between them. Its cards are
+  # posts too, read with them.
+  defp draw_rows(socket, thread) do
+    ctx = socket.assigns.context
+
+    rows =
+      case Threads.latest_messages(Sanctum.Context.actor(ctx), thread.id, @window,
+             kinds: drawn_kinds()
+           ) do
+        rows when is_list(rows) -> Enum.map(rows, &files_kept(&1, ctx))
+        {:error, _} -> []
+      end
+
+    rows = with_proposals(rows, ctx, thread.id)
+    {shown, requests} = file_replies(rows, ctx)
+
+    socket =
+      socket
+      |> hold_cards(rows)
+      |> stream(:messages, shown, reset: true)
+      |> assign(:requests, requests)
+      |> assign(:any_messages, rows != [])
+
+    {socket, rows}
+  end
+
+  # The rows drawn again: each line's paste names the shared thread beside
+  # the pane, where it goes, and the stream draws a row only when it is put.
+  defp redraw_rows(%{assigns: %{thread: %{} = thread}} = socket) do
+    if connected?(socket), do: socket |> draw_rows(thread) |> elem(0), else: socket
+  end
+
+  defp redraw_rows(socket), do: socket
 
   # The scrolls the thread's turns proposed (`proposal?/1`), read as such
   # (`proposed`), each from where the posts drawn begin, and drawn in its
@@ -1034,12 +1049,18 @@ defmodule PrismWeb.ThreadPaneLive do
   # The chat overlay opened another shared thread, or none: the thread this
   # pane reads changed. The tick to read it is given for one shared thread,
   # since other people's words go to the model provider with it: another
-  # one starts unticked, and a notice about the last goes with it.
+  # one starts unticked, a notice about the last goes with it, and each
+  # line's paste names the new one, where a press now posts it.
   def handle_info(%Cyfr.Bus.RoomInView{room: room}, socket) do
     if shared_id(room) == shared_id(socket.assigns.room),
       do: {:noreply, assign(socket, :room, room)},
       else:
-        {:noreply, socket |> assign(:room, room) |> assign(:read_room?, false) |> clear_flash()}
+        {:noreply,
+         socket
+         |> assign(:room, room)
+         |> assign(:read_room?, false)
+         |> clear_flash()
+         |> redraw_rows()}
   end
 
   # The athanor's row changed. When it was the fill completing, the reads

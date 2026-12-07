@@ -226,6 +226,22 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert has_element?(pane, ~s(button[phx-click="paste"]), "Paste to Plans")
   end
 
+  test "each line's paste names the shared thread beside the pane, where a press posts it, after Chat moves to another and once it closes",
+       %{conn: conn, athanor: athanor, thread: thread} do
+    pane =
+      open_pane(conn, athanor, thread, %{"room" => PrismWeb.RoomFeed.room("sthr_beside", "Plans")})
+
+    paste = ~s(button[phx-click="paste"])
+    assert has_element?(pane, paste, "Paste to Plans")
+
+    send(pane.pid, PrismWeb.RoomFeed.room("sthr_other", "Other") |> Cyfr.Bus.RoomInView.new())
+    assert has_element?(pane, paste, "Paste to Other")
+    refute has_element?(pane, paste, "Paste to Plans")
+
+    send(pane.pid, Cyfr.Bus.RoomInView.new(nil))
+    refute has_element?(pane, paste)
+  end
+
   test "the pane's notice fades as Prism's notices do, and goes when the shared thread beside it or the thread it shows changes",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     pane =
@@ -240,7 +256,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     send(pane.pid, PrismWeb.RoomFeed.room("sthr_other", "Other") |> Cyfr.Bus.RoomInView.new())
     refute has_element?(pane, notice)
 
-    pane |> element(~s(button[phx-click="paste"])) |> render_click()
+    pane |> element(~s(button[phx-click="paste"]), "Paste to Other") |> render_click()
     assert has_element?(pane, notice, "Could not paste")
 
     {:ok, other} = Arca.Test.Days.thread(Sanctum.Context.actor(here))
