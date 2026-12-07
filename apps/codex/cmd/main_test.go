@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"testing"
@@ -129,6 +132,15 @@ func TestMain(m *testing.M) {
 	keepStandInControls()
 	if os.Getenv(realBounds) == "" {
 		testBounds.set()
+	}
+	// Nor does a test reach a computer beyond this one, the account
+	// service's pages a setup page reads among them: such a request ends
+	// at once, as one from a computer offline does.
+	computersProxy = func(r *http.Request) (*url.URL, error) {
+		if host := r.URL.Hostname(); host == "localhost" || net.ParseIP(host).IsLoopback() {
+			return nil, nil
+		}
+		return nil, errors.New("no test of the cyfr command reaches a computer beyond this one")
 	}
 	// Under the race detector every program this binary begins sleeps a
 	// second at its exit (GORACE atexit_sleep_ms) for reports that come
