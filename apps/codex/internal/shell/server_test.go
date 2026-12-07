@@ -492,8 +492,8 @@ func TestServer_APlainReadShowsNoPassphrase(t *testing.T) {
 // The passphrase a setup showed is the run's (Config.Passphrase): the
 // setup left, its shell locked and another made for the same run, shows
 // it no more, asks for it as the one shown, and takes it; the answer that
-// shows one says that any shown before no longer works, the truth in a
-// new run too, which keeps nothing of one shown before.
+// shows one says that only the one shown last works, the truth at a first
+// showing and in a new run, which keeps nothing of one shown before.
 func TestServer_ASetupLeftAndComeBackToKeepsItsPassphrase(t *testing.T) {
 	run := &Passphrase{}
 	shared := func(c *Config) { c.Passphrase = run }
@@ -502,7 +502,7 @@ func TestServer_ASetupLeftAndComeBackToKeepsItsPassphrase(t *testing.T) {
 	first := newBoxAt(t, home, dir, home.accounts.URL(), shared)
 	drew := first.post("/passphrase", nil)
 	p := codeShape.FindStringSubmatch(body(drew))[1]
-	if !strings.Contains(body(drew), "this device shows it this once, and a passphrase it showed before no longer works.") {
+	if !strings.Contains(body(drew), "this device shows it this once, and only the passphrase it showed last works.") {
 		t.Fatalf("the passphrase shown says:\n%s", body(drew))
 	}
 	first.shell.Lock("")
