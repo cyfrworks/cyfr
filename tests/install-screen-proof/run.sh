@@ -926,12 +926,12 @@ sys.exit(0 if all(got.get(k) == v for k, v in want.items()) else 1)' "$1" "$2" 2
 screen_killed() {
   local old new took
   step "the shell killed: the launcher starts it again, locked, and its session ends"
-  old=$(guest_ssh 'pgrep -f "cyfr [s]creen shell"')
-  guest_ssh 'pkill -KILL -f "cyfr [s]creen shell"' || fail "the shell was not killed"
+  old=$(guest_ssh 'pgrep -f "cyfr internal [s]creen-shell"')
+  guest_ssh 'pkill -KILL -f "cyfr internal [s]creen-shell"' || fail "the shell was not killed"
   took=$(cookie_out_within unsilenced 75)
   check "the killed shell's session ended within 60 s ($(took_said unsilenced "$took" 75))" sh -c '[ -n "$1" ] && [ "$1" -le 60 ]' sh "$took"
   shell_page_until killed 'CYFR is locked' 30
-  new=$(guest_ssh 'pgrep -f "cyfr [s]creen shell"')
+  new=$(guest_ssh 'pgrep -f "cyfr internal [s]creen-shell"')
   check "the launcher started the shell again (pid $old, then ${new:-none})" sh -c '[ -n "$2" ] && [ "$1" != "$2" ]' sh "$old" "$new"
   check "the shell started again locked" grep -q 'CYFR is locked' "$GUEST_DIR/shell-killed.html"
   screen_ready
