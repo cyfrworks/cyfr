@@ -30,7 +30,8 @@
 #     x.test holds no session of the box's account any more
 #   4 the six words open x.test again, and x.test stopped while its Prism
 #     shows: the end of its channel locks the box with no press, the
-#     window shown closing and the lock page shown again
+#     window shown closing and the page saying CYFR could not be reached
+#     shown, which asks for the six words once x.test answers again
 #   5 x.test stopped, This box pressed on the rail shows This box's lock
 #     page, and the six words open This box's Prism there, its Lock read
 #     in its top bar: This box holds a session of the box's key again
@@ -318,8 +319,8 @@ if [ "${1:-}" = --session ]; then
     stop_x || { failed 4 "x.test could not be stopped"; return; }
     within 30 closed "$was" || { failed 4 "the window shown ($was) did not close once x.test stopped"; return; }
     took=$(ms "$(closedAt "$was")" "$since")
-    within 30 sees "CYFR is locked" || { failed 4 "no lock page showed after x.test stopped"; return; }
-    verdict PASS "row 4: x.test stopped while its Prism showed: the end of its channel locked the box with no press, the window shown closing $took ms after the stop was asked, and the lock page shows again"
+    within 30 sees "CYFR could not be reached" || { failed 4 "no page said CYFR could not be reached after x.test stopped"; return; }
+    verdict PASS "row 4: x.test stopped while its Prism showed: the end of its channel locked the box with no press, the window shown closing $took ms after the stop was asked, and the page says CYFR could not be reached"
   }
   # ---- 5: x.test stopped, This box opens and unlocks ----
   row5() {
