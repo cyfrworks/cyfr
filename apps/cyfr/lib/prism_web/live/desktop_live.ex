@@ -7,8 +7,10 @@ defmodule PrismWeb.DesktopLive do
   nothing over the person's desktop, so sign-in lands there. The desktop
   itself is `PrismWeb.ShellLive`, which the session's root layout renders
   beside every page of the session; this page is what stands in the
-  page's place while no Dashboard page is open over it, and the address a
-  Dashboard page's close returns to (`path/1`).
+  page's place while no Dashboard page is open over it. A Dashboard page's
+  close asks the desktop for the canvas it shows, and the page moves to
+  that thread's address (`thread_path/2`; `PrismWeb.ShellLive`,
+  `show_canvas`).
 
   A workspace thread's address, `/a/<athanor>/workspace/<id>`
   (`thread_path/2`), is this page too: the desktop's own hook reads the
@@ -20,9 +22,9 @@ defmodule PrismWeb.DesktopLive do
   desktop's own hook reads it from this page's address and hands it to
   the shell (`PrismWeb.ShellLive`, `focus_named`), so the page does
   nothing with it. Once the shell has acted on it, the hook patches this
-  page to its plain address in the named one's place, which is why the
-  page takes params at all. A person with no athanor of their own is sent to sign
-  in again.
+  page to the address of the thread the desktop shows in the named one's
+  place (`thread_path/2`), which is why the page takes params at all. A
+  person with no athanor of their own is sent to sign in again.
 
   It holds the page's system layer (`PrismWeb.SystemLayer`), as every
   page that asks does: on the desktop it is the one that draws the

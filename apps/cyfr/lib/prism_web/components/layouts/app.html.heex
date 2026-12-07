@@ -68,18 +68,21 @@
     />
     <div class="relative flex min-w-0 flex-1 flex-col">
       <%!-- The close stands in a row of its own, so it covers none of the
-            page's controls. --%>
+            page's controls. It asks the desktop for the canvas it shows,
+            whose thread's address the page moves to (`PrismWeb.ShellLive`,
+            `show_canvas`). --%>
       <div class="flex h-8 shrink-0 items-center justify-end border-b border-gray-800/60 px-2"
       >
-        <.link
+        <button
           id="settings-close"
-          navigate={PrismWeb.DesktopLive.path(@athanor_route)}
+          type="button"
+          phx-click={JS.push("show_canvas", target: "#shell-page")}
           class="rounded-md px-2 py-0.5 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           aria-label="Back to the canvas"
           title="Back to the canvas"
         >
           ×
-        </.link>
+        </button>
       </div>
       <main class="relative flex min-h-0 flex-1 flex-col overflow-y-auto p-4 lg:p-8">
         <div

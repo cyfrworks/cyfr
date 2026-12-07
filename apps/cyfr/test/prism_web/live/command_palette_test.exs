@@ -426,6 +426,27 @@ defmodule PrismWeb.CommandPaletteTest do
     assert view |> element(tool) |> render() =~ ~r{>\s*Entry\s*</span>}
   end
 
+  test "Dev mode's Open the canvas, on an address that names a tincture, closes the palette and " <>
+         "asks the desktop for the canvas it shows",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
+    {view, _html} = mount_athanor(conn, "/?publisher=local&tincture_name=palette-x")
+    view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+    view
+    |> element(~s(#command-palette [phx-value-to="canvas"]), "Open the canvas")
+    |> render_click()
+
+    assert_push_event(view, "show_canvas", %{})
+    refute has_element?(view, ~s(#command-palette [phx-value-to]))
+  end
+
   test "a canvas is offered as Aqua's page at the canvas settings", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)

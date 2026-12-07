@@ -131,6 +131,10 @@ defmodule PrismWeb.ShellLive do
   screen. After a move by a direction or the panel the page's address
   names the thread then shown, in place of the one before it; Aqua's
   panel is told each thread shown (`{:shown, subject}`) and follows it.
+  A Dashboard page's close and the brand in the top bar push
+  `show_canvas` to this view: the thread shown is asked as a press in
+  Aqua's panel asks it, so the page closes onto its canvas at its
+  address, and a reload shows that thread.
   A page a turn of Aqua's opens for the person, the Schedules form it
   filled, reaches this view from Aqua's panel (`{:open_page, href}`) and
   opens over the canvas as any of Prism's pages does.
@@ -619,17 +623,30 @@ defmodule PrismWeb.ShellLive do
 
   @impl true
   # The named address is used once: whatever it opened, or nothing, the
-  # answer names the desktop's plain address, which the hook puts in its
-  # place, so a reconnect, a reload or Back finds nothing to open again.
+  # answer names the address of the thread shown (`shown_path/1`), which
+  # the hook puts in its place, so a reconnect, a reload or Back finds
+  # nothing to open again and a reload shows that thread.
   def handle_event("focus_named", %{"publisher" => publisher, "name" => name}, socket) do
-    desktop = PrismWeb.DesktopLive.path(socket.assigns.athanor_route)
-    {:reply, %{desktop: desktop}, focus_named(socket, publisher, name)}
+    socket = focus_named(socket, publisher, name)
+    {:reply, %{desktop: shown_path(socket)}, socket}
   end
 
   # Whether a Dashboard page is drawn over the desktop now, as the
   # desktop's own hook reads the page's address after each move.
   def handle_event("page_shown", %{"desktop" => desktop?}, socket) when is_boolean(desktop?),
     do: {:noreply, assign(socket, :covered, not desktop?)}
+
+  # The canvas this screen shows, asked by a page's close or the brand:
+  # the thread shown asked as a press in Aqua's panel asks it
+  # (`shown_asked/2`), so a page over it moves to its address, as a new
+  # entry, and closes.
+  # A screen that shows no canvas yet sends the page to the desktop's.
+  def handle_event("show_canvas", _params, socket) do
+    case Frames.visible_canvas(socket.assigns.frames) do
+      nil -> {:noreply, push_event(socket, "navigate", %{to: shown_path(socket)})}
+      subject -> {:noreply, shown_asked(socket, subject)}
+    end
+  end
 
   def handle_event("focus_tincture", %{"index" => idx_str}, socket) do
     case Integer.parse(to_string(idx_str)) do
@@ -2726,15 +2743,17 @@ defmodule PrismWeb.ShellLive do
 
   # A thread asked to be shown (`{:show_thread, subject}`), switched to as
   # a switch is; asked while a page covers the canvas of that very thread,
-  # the address follows it all the same, so the page closes and its canvas
-  # shows.
+  # the page moves to that thread's address as a new entry, so the page
+  # closes, its canvas shows and Back opens the page again. A replace
+  # would leave the entry under the page, that same address, twice, and
+  # LiveView takes no Back to the address it is at.
   defp shown_asked(socket, subject) do
     leaving = Frames.visible_canvas(socket.assigns.frames)
     socket = switch_followed(socket, %{"canvas" => subject})
 
     if socket.assigns.covered and leaving == subject and
          Frames.visible_canvas(socket.assigns.frames) == subject,
-       do: follow_address(socket),
+       do: push_event(socket, "navigate", %{to: shown_path(socket)}),
        else: socket
   end
 
@@ -2743,14 +2762,17 @@ defmodule PrismWeb.ShellLive do
   # over the canvas closes.
   defp follow_address(socket) do
     case Frames.visible_canvas(socket.assigns.frames) do
-      nil ->
-        socket
+      nil -> socket
+      _subject -> push_event(socket, "navigate", %{to: shown_path(socket), replace: true})
+    end
+  end
 
-      subject ->
-        push_event(socket, "navigate", %{
-          to: PrismWeb.DesktopLive.thread_path(socket.assigns.athanor_route, subject),
-          replace: true
-        })
+  # The address of the thread this screen shows (`PrismWeb.DesktopLive`'s
+  # `thread_path/2`), the desktop's own before it shows one.
+  defp shown_path(socket) do
+    case Frames.visible_canvas(socket.assigns.frames) do
+      nil -> PrismWeb.DesktopLive.path(socket.assigns.athanor_route)
+      subject -> PrismWeb.DesktopLive.thread_path(socket.assigns.athanor_route, subject)
     end
   end
 

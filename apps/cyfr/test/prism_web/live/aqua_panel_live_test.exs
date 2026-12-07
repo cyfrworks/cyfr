@@ -927,6 +927,24 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "Needs you beside the day's name, pressed while a page covers the daily thread's canvas, " <>
+         "closes the page onto that canvas at its address",
+       %{conn: conn, mine: mine, me: me} do
+    _card = daily_asks!(me, "Call Ana?")
+    desktop = settled_desktop!(conn)
+    {panel, _html} = open_panel(desktop)
+    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    assert screen(desktop) == "daily"
+
+    render_hook(desktop, "page_shown", %{"desktop" => false})
+    panel |> element("#aqua-panel-day-waits") |> render_click()
+    assert_push_event(desktop, "navigate", move)
+    assert move == %{to: PrismWeb.DesktopLive.thread_path(route(mine), "daily")}
+    assert screen(desktop) == "daily"
+    on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "an earlier day's waiting card, with no daily thread of today, reads Needs you on Today " <>
          "as the panel opens on a workspace thread, and beside the day's name once Today is pressed",
        %{conn: conn, me: me} do
