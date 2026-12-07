@@ -19,7 +19,8 @@ defmodule Sanctum.Door do
 
   The server allowlist (`Sanctum.Door.Store`) holds allows of an
   identifier or `*`, and denies of a person (their `usr_…` id) or an
-  identifier. A deny wins over every allow, so a public door still has an
+  identifier, each read from its value by `entry/3`, the one reader of an
+  entry's value. A deny wins over every allow, so a public door still has an
   eject; allowing that person again is an explicit operator act. A deny
   naming a platform administrator is refused where it is written
   (`Sanctum.Door.Store.deny/5`).
@@ -210,6 +211,29 @@ defmodule Sanctum.Door do
     end
   end
 
+  @doc """
+  The allowlist entry `value` names for `effect` (`"allow"` or `"deny"`),
+  as `{:ok, kind, value, label}`, read as the `door` tool writes it
+  (`Sanctum.Providers.Door`): `*` is the wildcard, a person identifier's
+  shape (`per_` and 64 hexadecimal digits) an identifier, a person's own
+  id (`usr_…`) a person, and a handle (`@name`) the identifier the
+  registry answers for it (`Sanctum.Handle.identifier/2`), labelled with
+  the handle. An allow names an identifier or `*`; a deny a person or an
+  identifier. Any other value, or a kind the effect does not take, is
+  refused in the door's own words (`{:invalid_argument, sentence}`). It
+  writes nothing, so a page asks it before it asks a person to confirm.
+  """
+  @spec entry(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, String.t(), String.t(), String.t() | nil} | {:error, term()}
+  def entry(instance, "@" <> handle, _effect) do
+    with {:ok, identifier} <- Sanctum.Handle.identifier(instance, handle),
+         do: {:ok, "identifier", identifier, handle}
+  end
+
+  def entry(_instance, value, effect) when is_binary(value) do
+    with {:ok, kind} <- kind_for(value, effect), do: {:ok, kind, value, nil}
+  end
+
   @doc "The one refusal a stranger sees, whichever branch refused (`Prima.Refusal`'s)."
   @spec refusal_message() :: String.t()
   def refusal_message, do: Prima.Refusal.message({:door, :denied})
@@ -271,4 +295,37 @@ defmodule Sanctum.Door do
   end
 
   defp record_request(_instance, _reason, _identifier, _name), do: :ok
+
+  # The kind a value names, and whether `effect` takes it (`entry/3`).
+  defp kind_for(value, effect) do
+    kind =
+      cond do
+        value == "*" -> "wildcard"
+        Prima.Identity.Encoding.identifier?(value) -> "identifier"
+        Prima.PersonId.person?(value) -> "person"
+        true -> nil
+      end
+
+    cond do
+      kind in Arca.Doors.kinds(effect) -> {:ok, kind}
+      is_nil(kind) -> {:error, {:invalid_argument, unread(effect)}}
+      true -> {:error, {:invalid_argument, refused_kind(kind, effect)}}
+    end
+  end
+
+  defp unread("allow"),
+    do: "Allow names a person identifier (per_ and 64 hexadecimal digits), a handle (@name) or *"
+
+  defp unread("deny"),
+    do:
+      "Deny names a person's id (usr_…), a person identifier (per_ and 64 hexadecimal digits) " <>
+        "or a handle (@name)"
+
+  defp refused_kind("person", "allow"),
+    do:
+      "An allow names an account by its identifier (per_…) or name (@name), or *, never a " <>
+        "person's own id (usr_…); removing a deny lets a person back in"
+
+  defp refused_kind("wildcard", "deny"),
+    do: "Remove the * entry instead of denying it"
 end

@@ -5725,6 +5725,45 @@ defmodule PrismWeb.SystemLayerTest do
       assert has_element?(view, ~s([data-test="confirmation-preview"]), "vault.create")
       refute has_element?(view, ~s([data-test="confirm-passkey"]))
     end
+
+    # Since when the browser that asked is signed in is an instant the
+    # dialog's script shows in the reader's own zone, as every time is.
+    test "says since when the browser that asked is signed in, in the reader's own zone",
+         %{view: view} do
+      ref = Prima.Confirmation.ref("cnf_" <> String.duplicate("B", 43))
+
+      {:ok, confirmation} =
+        Prompt.confirmation(
+          %{
+            ref: ref,
+            operation: "vault.create",
+            action: "credential_entry",
+            preview: %{"operation" => "vault.create"},
+            asker: %{"kind" => "session", "name" => "passkey", "since" => "2026-12-07T01:25:00Z"},
+            expires_at: DateTime.add(DateTime.utc_now(), 300),
+            methods: ["passkey"]
+          },
+          false
+        )
+
+      prompt(view, confirmation)
+
+      assert has_element?(
+               view,
+               ~s([data-test="confirmation-asker"] time[data-local][datetime="2026-12-07T01:25:00Z"])
+             )
+
+      refute view |> element(~s([data-test="confirmation-asker"])) |> render() =~ "UTC"
+
+      assert view
+             |> element(~s([data-test="confirmation-asker"]))
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.text()
+             |> String.replace(~r/\s+/, " ")
+             |> String.trim() ==
+               "Asked by a browser signed in with passkey since 2026-12-07T01:25:00Z."
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -6469,7 +6508,8 @@ defmodule PrismWeb.SystemLayerTest do
     # A passkey a browser offered for the account asks to be added with its
     # code. The box's own screen approves it on its shell's page, which it
     # opens with the request's public ref alone; any other surface says to
-    # approve it on the box.
+    # approve it in Your devices, in the CYFR app or on the box, in the
+    # sign-in page's words.
     test "a passkey a browser offered asks to be added, approved on the box's shell by its ref" do
       waiting = %{
         ref: "ref-1",
@@ -6517,8 +6557,8 @@ defmodule PrismWeb.SystemLayerTest do
                      "only if a browser in front of you shows this same code. If you did not ask " <>
                      "for it, leave it: it is forgotten five minutes after it was asked, and " <>
                      "nothing is added. Asked " <>
-                     "2026-11-14T09:00:00Z Approve it on your CYFR box's own screen, in Your " <>
-                     "devices there."
+                     "2026-11-14T09:00:00Z Approve it in Your devices, in the CYFR app or on " <>
+                     "your CYFR box's screen."
         end
 
         PrismWeb.Vocabulary.refute_vocabulary(html)

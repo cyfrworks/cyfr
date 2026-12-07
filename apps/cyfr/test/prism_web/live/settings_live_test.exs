@@ -514,12 +514,23 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@alice")
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), alice)
 
-    # A deny is asked to be confirmed once its name is found, and done on
-    # the yes; a name no account holds is refused before anything is asked.
+    # A deny is asked to be confirmed once the door reads its value and its
+    # name is found, and done on the yes; a name no account holds is
+    # refused before anything is asked.
     door_entry(view, "door_deny", "@nobody")
 
     assert render(view) =~
              "No account with that name yet: check the spelling, or ask them to make one."
+
+    refute has_element?(view, ~s([data-test="door-deny-ask"]))
+
+    # A value of no kind a deny takes, a bare name among them, is refused
+    # at once in the door's own words, with nothing asked.
+    door_entry(view, "door_deny", "bob")
+
+    assert render(view) =~
+             "Deny names a person&#39;s id (usr_…), a person identifier (per_ and 64 " <>
+               "hexadecimal digits) or a handle (@name)"
 
     refute has_element?(view, ~s([data-test="door-deny-ask"]))
 
@@ -1081,12 +1092,50 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, ~s([data-test="setup-reach"] button))
       refute has_element?(view, ~s([data-test="setup-reach"] form))
 
+      assert texts(view, ~s([data-test="setup-reach-how"])) == [
+               "People come in from a browser at its browser address, where an invitation " <>
+                 "link opens. This CYFR's link, the CYFR app's way in, is not connected. On the " <>
+                 "machine that runs CYFR, the CYFR app's Ways in, or cyfr access, changes how it " <>
+                 "is reached."
+             ]
+
       # With no browser address the kind is none and the address says so.
       Cyfr.Test.SanctumValues.browser!(nil)
       {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
                ["none", Sanctum.private_address(Arca.Test.SuiteBoot.instance()), "None"]
+
+      assert texts(view, ~s([data-test="setup-reach-how"])) == [
+               "No one on another computer can come in yet: this CYFR has no browser address, " <>
+                 "and its link is not connected. A browser needs a browser address: cyfr access " <>
+                 "browser gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or " <>
+                 "cyfr access, changes how it is reached."
+             ]
+
+      PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
+
+      # With the link connected, the usual case since the first run turns
+      # it on, people come in with the CYFR app by it, from anywhere.
+      :ok = Sanctum.Link.channel_open(Arca.Test.SuiteBoot.instance(), "cyfr://link/1/4000/setup")
+      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+
+      assert texts(view, ~s([data-test="setup-reach-how"])) == [
+               "People come in with the CYFR app by this CYFR's link: their app shows a " <>
+                 "request, which you paste into the invitation form, and the link it makes " <>
+                 "admits that app alone. A browser needs a browser address: cyfr access browser " <>
+                 "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or cyfr " <>
+                 "access, changes how it is reached."
+             ]
+
+      Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
+      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+
+      assert texts(view, ~s([data-test="setup-reach-how"])) == [
+               "People come in from a browser at its browser address, where an invitation " <>
+                 "link opens, and with the CYFR app by this CYFR's link. On the machine that " <>
+                 "runs CYFR, the CYFR app's Ways in, or cyfr access, changes how it is reached."
+             ]
 
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
     end
@@ -1116,7 +1165,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert let_in =~ "allowlist"
       assert reach =~ "cyfr access"
       assert reach =~ "Ways in"
-      assert reach =~ "opens only on this computer"
+      assert reach =~ "A browser needs a browser address"
       assert administrators =~ "second administrator"
       assert administrators =~ "cyfr backup"
       assert administrators =~ "the database, the files stored on that machine"

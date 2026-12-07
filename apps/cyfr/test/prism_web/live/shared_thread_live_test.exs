@@ -107,6 +107,18 @@ defmodule PrismWeb.SharedThreadLiveTest do
              "a.txt"
            )
 
+    # Its time is an instant the pane's LocalTimes hook shows in the
+    # reader's own zone, as every time is.
+    {:ok, [%{inserted_at: at}]} =
+      SharedThreads.messages(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id)
+
+    assert has_element?(alice_pane, ~s(#shared-thread[phx-hook="LocalTimes"]))
+
+    assert has_element?(
+             alice_pane,
+             ~s(#shared-m-#{said.id} time[data-local][datetime="#{DateTime.to_iso8601(at)}"])
+           )
+
     listen!(bob)
     bob_id = bob.user_id
     thread_id = thread.id

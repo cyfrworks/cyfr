@@ -5,8 +5,9 @@ defmodule PrismWeb.SharedThreadLive do
   @moduledoc """
   A shared thread, opened in the chat overlay (`PrismWeb.ChatOverlayLive`)
   as a nested LiveView of its own: what its people said, with their
-  names and files, a composer that posts words and files, and a header
-  with the thread's people and invitations.
+  names, files and times in the reader's own zone
+  (`PrismWeb.CoreComponents.local_time/1`), a composer that posts words
+  and files, and a header with the thread's people and invitations.
 
   Nothing runs in a shared thread: there is no agent to pick, no grant
   and no follow — being in the thread is the follow. Every control goes
@@ -21,8 +22,10 @@ defmodule PrismWeb.SharedThreadLive do
   and takes back the request their app shows, whose code and check the
   pane shows as it is typed (`PrismWeb.CoreComponents.request_check/1`)
   for the person inviting to compare with the app's screen, and the
-  invitation link admits that app alone. It archives it or leaves it. A pair is a thread of two that gains and loses no one, so
-  its only control is leave.
+  invitation link admits that app alone; a request refused stays in its
+  field beside the refusal. It archives it or leaves it. A pair is a
+  thread of two that gains and loses no one, so its only control is
+  leave.
 
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
   message posted reads the messages after the last one shown; any other
@@ -74,9 +77,10 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:invite_link, nil)
       |> assign(:invite_local, false)
       |> assign(:inviting?, false)
-      # The request typed into the invite form, whose code and check the
-      # pane shows.
-      |> assign(:invite_request, nil)
+      # What is typed into the invite form, which the form draws back as
+      # its inputs' values, as Settings' invitation form does (its
+      # `:invitation_typed`); the request's code and check show beside it.
+      |> assign(:invite_typed, %{"name" => "", "request" => ""})
       |> assign(:may_invite?, false)
       |> assign(:server_link, nil)
       |> stream_configure(:messages, dom_id: &("shared-m-" <> &1.id))
@@ -163,7 +167,7 @@ defmodule PrismWeb.SharedThreadLive do
      |> update(:inviting?, &(not &1))
      # The form opens and closes empty, so no check stands for a request
      # no longer in it.
-     |> assign(:invite_request, nil)
+     |> assign(:invite_typed, %{"name" => "", "request" => ""})
      |> assign(:may_invite?, may_invite?)
      |> assign(
        :server_link,
@@ -187,17 +191,21 @@ defmodule PrismWeb.SharedThreadLive do
          socket
          |> assign(:invite_link, link)
          |> assign(:invite_local, Map.get(answer, :local_only, false))
-         |> assign(:invite_request, nil)
+         |> assign(:invite_typed, %{"name" => "", "request" => ""})
          |> assign(:inviting?, false)}
 
+      # The refused request stays in its field beside the refusal.
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "No link was made: #{error_message(reason)}")}
+        {:noreply,
+         socket
+         |> assign(:invite_typed, Map.take(params, ["name", "request"]))
+         |> put_flash(:error, "No link was made: #{error_message(reason)}")}
     end
   end
 
-  # The request typed into the invite form, read as it is typed.
+  # What is typed into the invite form, read as it is typed.
   def handle_event("invite_form_changed", params, socket),
-    do: {:noreply, assign(socket, :invite_request, params["request"])}
+    do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name", "request"]))}
 
   def handle_event("toggle_rename", _params, socket),
     do: {:noreply, update(socket, :renaming?, &(not &1))}
@@ -427,7 +435,7 @@ defmodule PrismWeb.SharedThreadLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="shared-thread" class="flex h-full min-h-0 flex-1 flex-col">
+    <div id="shared-thread" phx-hook="LocalTimes" class="flex h-full min-h-0 flex-1 flex-col">
       <header
         id="shared-header"
         class="space-y-2 border-b border-gray-800 px-4 py-2"
@@ -513,7 +521,7 @@ defmodule PrismWeb.SharedThreadLive do
           <input
             type="text"
             name="name"
-            value=""
+            value={@invite_typed["name"]}
             maxlength="39"
             placeholder="Their name (optional)"
             aria-label="Their name (optional)"
@@ -522,7 +530,7 @@ defmodule PrismWeb.SharedThreadLive do
           <input
             type="text"
             name="request"
-            value=""
+            value={@invite_typed["request"]}
             placeholder="Their CYFR app's request (optional)"
             aria-label="Their CYFR app's request (optional)"
             class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
@@ -534,7 +542,7 @@ defmodule PrismWeb.SharedThreadLive do
         <.request_check
           :if={@inviting? and @thread != nil and is_nil(@gone)}
           id="shared-invite-check"
-          request={@invite_request}
+          request={@invite_typed["request"]}
           class="text-xs text-gray-300"
         />
         <p
@@ -648,7 +656,7 @@ defmodule PrismWeb.SharedThreadLive do
                 do: "You",
                 else: Map.get(@names, msg.author, "Someone")}
             </span>
-            <span>{Calendar.strftime(msg.inserted_at, "%b %d %H:%M")}</span>
+            <.local_time at={DateTime.to_iso8601(msg.inserted_at)} />
           </p>
           <p :if={msg.content != ""} class="whitespace-pre-wrap text-gray-200">{msg.content}</p>
           <ul :if={msg.attachments != []} class="mt-1 flex flex-wrap gap-1">
