@@ -602,9 +602,9 @@ func (w *confirmationWait) leave(pending *mcp.ConsentError, expiresAt time.Time,
 }
 
 // localTime is an instant as the person at the terminal reads it, in its
-// own zone, named by its offset as the browser's pages name it (GMT+8,
-// GMT-5, GMT+5:30, GMT): an abbreviation is ambiguous, CST being both
-// Taipei's and US Central's.
+// own zone, named by its UTC offset (GMT+8, GMT-6, GMT+5:30, GMT), never by
+// an abbreviation, which is ambiguous: CST is both Taipei's and US
+// Central's.
 func localTime(t time.Time) string {
 	t = t.Local()
 	_, offset := t.Zone()

@@ -58,7 +58,7 @@ defmodule PrismWeb.TipsLive do
         </p>
         <p>
           With no key and no plan of your own, tick OpenCode: its own free models need no key and
-          no sign-in, and OpenCode's service answers them under its own terms.
+          no sign-in, and what Aqua sends on one goes to OpenCode under its terms.
         </p>
       </.tip>
 
@@ -121,8 +121,10 @@ defmodule PrismWeb.TipsLive do
           for someone who is not here yet.
         </p>
         <p>
-          While CYFR is reached only on this computer, an invitation link opens only here: to
-          invite someone on another computer, make CYFR reachable there first with <code>cyfr access</code>.
+          While CYFR has no browser address, an invitation link for a browser opens only on this
+          computer: <code>cyfr access browser</code>
+          gives it one. Someone who uses the CYFR app comes in by this CYFR's link, with the
+          request their app shows.
         </p>
       </.tip>
 

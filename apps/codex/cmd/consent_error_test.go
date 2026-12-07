@@ -350,8 +350,8 @@ func TestConfirmationRequired_WithoutDataStillSendsThePersonToPrism(t *testing.T
 	}
 }
 
-// A local time names its zone by offset, as the browser's pages do: the
-// two zones called CST, Taipei's and US Central's, read apart.
+// A local time names its zone by its UTC offset, never by an abbreviation:
+// the two zones called CST, Taipei's and US Central's, read apart.
 func TestLocalTime_NamesTheZoneByOffset(t *testing.T) {
 	local := time.Local
 	t.Cleanup(func() { time.Local = local })
