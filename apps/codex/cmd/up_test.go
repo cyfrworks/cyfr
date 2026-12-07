@@ -529,6 +529,18 @@ func TestEveryDockerCallRunsThroughTheEngine(t *testing.T) {
 	}
 }
 
+// imagesHere puts the docker stand-in first on PATH (dockerStandIn),
+// logging into a folder of its own and answering every call 0, so every
+// image a start names is on this machine and nothing is pulled: a run of
+// cyfr over the fake engine reaches no registry.
+func imagesHere(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_DOCKER_DIR", t.TempDir())
+	dockerStandIn(t, bin)
+}
+
 // runAsCyfr runs this test binary as the cyfr process (TestMain) for the
 // CYFR in dir, its folder (CYFR_FOLDER), started in another directory,
 // args its command line and scenario how the fake engine answers each
@@ -596,6 +608,7 @@ func TestStartedOnThisMachineOnlyExitsThree(t *testing.T) {
 	})
 	t.Run("access", func(t *testing.T) {
 		newAccessProject(t)
+		imagesHere(t)
 		dir, err := os.Getwd()
 		if err != nil {
 			t.Fatal(err)
@@ -623,6 +636,7 @@ func TestAHangupCancelsAWaitingJoin(t *testing.T) {
 		t.Skip("Windows sends no SIGHUP")
 	}
 	newAccessProject(t)
+	imagesHere(t)
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

@@ -21,7 +21,7 @@ import (
 // is ended before the answer too.
 func TestRunWithinEndsTheWholeTreeAtItsBound(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "finished")
-	c := exec.Command("/bin/sh", "-c", "(trap '' TERM; /bin/sleep 2; printf finished > \"$1\") & wait", "probe", marker)
+	c := exec.Command("/bin/sh", "-c", "(trap '' TERM; /bin/sleep 0.6; printf finished > \"$1\") & wait", "probe", marker)
 	start := time.Now()
 	err := runWithin(200*time.Millisecond, c)
 	if !errors.Is(err, errOverran) || err.Error() != "it did not finish within 200ms" {
@@ -30,17 +30,17 @@ func TestRunWithinEndsTheWholeTreeAtItsBound(t *testing.T) {
 	if took := time.Since(start); took > 2*boundGrace {
 		t.Errorf("the bounded run took %v", took)
 	}
-	time.Sleep(3 * time.Second) // sleep-ok: longer than the child's own work, which a bound that ended it never finishes
+	time.Sleep(time.Second) // sleep-ok: longer than the child's own work, which a bound that ended it never finishes
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("a child finished its work after the bound answered")
 	}
 
 	left := filepath.Join(t.TempDir(), "left")
 	var exit *exec.ExitError
-	if err := runWithin(time.Minute, exec.Command("/bin/sh", "-c", "(/bin/sleep 2; printf left > \"$1\") & exit 7", "probe", left)); !errors.As(err, &exit) || exit.ExitCode() != 7 {
+	if err := runWithin(time.Minute, exec.Command("/bin/sh", "-c", "(/bin/sleep 0.6; printf left > \"$1\") & exit 7", "probe", left)); !errors.As(err, &exit) || exit.ExitCode() != 7 {
 		t.Errorf("a run within its bound answered %v, want its status 7", err)
 	}
-	time.Sleep(3 * time.Second) // sleep-ok: longer than the work the run left behind, which its end ended
+	time.Sleep(time.Second) // sleep-ok: longer than the work the run left behind, which its end ended
 	if _, err := os.Stat(left); err == nil {
 		t.Error("what a run left running in its group finished after it answered")
 	}
