@@ -48,7 +48,12 @@ import (
 // or the tunnel closes, whichever is first; the CYFR committed keeps
 // neither (selectHome), and the shell drops either once the hello it
 // brought is admitted (shell.Shell.admitted), the code also once that
-// hello is refused for good (shell.Shell.connect).
+// hello is refused for good (shell.Shell.connect). The CYFR's entry keeps
+// an invitation's code too, from its paste until that hello spends it
+// (shell.Homes.Join): a Connect at that CYFR, its row pressed after a
+// quit among them, hands the code the entry keeps to the device's shell
+// alone, never to main, which opens the invitation's page only for the
+// link pasted.
 
 // Tunnel is a tunnel to one CYFR through its link (link.Tunnel): Ask is
 // nil once that CYFR lets this computer in, and DialContext reaches its
@@ -61,7 +66,9 @@ type Tunnel interface {
 
 // through is the tunnel to the CYFR at home, opened for its link under
 // key: the one a link was given for and that has not opened (joining), or
-// the one open (linked). client reaches that CYFR through it.
+// the one open (linked). client reaches that CYFR through it. kept is the
+// invitation's code that CYFR's entry keeps (shell.Homes.Join), for the
+// device's shell alone, under mu as role and secret are.
 type through struct {
 	home, text, key string
 	host            string
@@ -76,6 +83,7 @@ type through struct {
 	mu     sync.Mutex
 	role   link.Role
 	secret string
+	kept   string
 	route  *link.SOCKS
 	closed bool
 }
@@ -88,6 +96,13 @@ func (t *through) give(l link.Link) {
 	t.role, t.secret = l.Role, l.Secret
 }
 
+// keep is the invitation's code t's CYFR's entry keeps now.
+func (t *through) keep(code string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.kept = code
+}
+
 // close ends what t holds: its route, its tunnel, and a role's secret not
 // yet handed on.
 func (t *through) close() {
@@ -96,7 +111,7 @@ func (t *through) close() {
 	}
 	t.mu.Lock()
 	route := t.route
-	t.route, t.role, t.secret, t.closed = nil, link.Reach, "", true
+	t.route, t.role, t.secret, t.kept, t.closed = nil, link.Reach, "", "", true
 	t.mu.Unlock()
 	if route != nil {
 		route.Close()
@@ -162,7 +177,8 @@ func joinOf(key string) (*joinAnswer, error) {
 // so for a link that only reaches its request is answered at once,
 // unasked; a setup link's CYFR, with no person yet, lets every
 // installation in, and an invitation's lets in the installation it was
-// made for, so either asks first. The chooser's next ask (again) asks
+// made for, so either asks first, as a link whose CYFR's entry keeps an
+// invitation's code does. The chooser's next ask (again) asks
 // through the tunnel kept for it and opens none, so once that tunnel has
 // closed nothing is asked.
 func (s *Service) connectLink(run context.Context, epoch uint64, home string, l link.Link, from shell.Row, again bool) answer {
@@ -176,7 +192,7 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		}
 		return s.ask(run, epoch, home, from, t)
 	}
-	key, opened, err := s.Homes.Join(l)
+	key, code, opened, err := s.Homes.Join(l)
 	if err != nil {
 		return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
 	}
@@ -189,7 +205,8 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if err != nil {
 		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
 	}
-	if !opened && l.Role == link.Reach {
+	t.keep(code)
+	if !opened && l.Role == link.Reach && code == "" {
 		return joinAt(home, key)
 	}
 	return s.ask(run, epoch, home, from, t)
@@ -372,7 +389,8 @@ func hostPort(u *url.URL) string {
 // routed is what proposal and cfg carry of a CYFR reached by its link t:
 // the engine's route to it, served now and named in proposal, and a setup
 // link's token or an invitation's code, handed to the first hello and to
-// main. Handed on, neither is held in t any more. With no t it
+// main, and the code its entry keeps, to the first hello alone. Handed
+// on, none is held in t any more. With no t it
 // changes nothing; a t closed serves no route.
 func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 	if t == nil {
@@ -396,8 +414,8 @@ func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 		cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return token, nil }
 	case link.Invite:
 		proposal.Invite = t.secret
-		cfg.Invitation = t.secret
 	}
-	t.role, t.secret = link.Reach, ""
+	cfg.Invitation = t.kept
+	t.role, t.secret, t.kept = link.Reach, "", ""
 	return nil
 }

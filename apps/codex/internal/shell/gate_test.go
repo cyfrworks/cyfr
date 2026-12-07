@@ -81,7 +81,7 @@ func wholeState(t *testing.T, b *box) string {
 	add("open", s.open.Load())
 	add("lock proofs", asJSON(s.locks))
 	add("notice", s.notice)
-	add("passphrase", s.passphrase)
+	add("passphrase", s.passphrase())
 	if m := s.making; m != nil {
 		add("making", asJSON(m.attempt))
 		add("making's key", fmt.Sprintf("%x", []byte(m.key)))

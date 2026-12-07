@@ -377,9 +377,11 @@ func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
 // the proposal and to the device's first hello, at its first
 // Connect, which asks first: a CYFR with no person lets every
 // installation in, and an invitation lets in the one it was made for. The
-// list keeps the link that only reaches, never a token or a code, and once
-// handed on neither is held with the tunnel or the CYFR committed.
-func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
+// list keeps the setup link's token never, and the invitation's link whole
+// until the device's first hello spends its code (shell.Homes.Join), in
+// the list's own file, private to its owner; once handed on neither is
+// held with the tunnel or the CYFR committed.
+func TestALinksRoleGoesWithItsProposal(t *testing.T) {
 	for _, role := range []string{"setup", "invite"} {
 		t.Run(role, func(t *testing.T) {
 			dir := t.TempDir()
@@ -416,17 +418,64 @@ func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 			if linked == nil || linked.held() != "" || committed.Setup != "" || committed.Invite != "" || committed.Home != want.Home {
 				t.Fatalf("the CYFR open still holds the link's secret: %+v", committed)
 			}
-			raw, _ := os.ReadFile(filepath.Join(dir, "homes.json"))
-			if strings.Contains(string(raw), l.Secret) {
-				t.Fatalf("the list keeps the link's secret: %s", raw)
+			file := filepath.Join(dir, "homes.json")
+			raw, _ := os.ReadFile(file)
+			if strings.Contains(string(raw), l.Secret) != (role == "invite") {
+				t.Fatalf("the list keeps the link's secret %v: %s", role == "invite", raw)
+			}
+			if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("the list's file is %v, %v", info.Mode(), err)
 			}
 			list, _ := la.Homes.Load()
-			reach := l
-			reach.Role, reach.Secret = link.Reach, ""
-			if list.Homes[want.Home].Link != reach.String() {
+			kept := l
+			if role == "setup" {
+				kept.Role, kept.Secret = link.Reach, ""
+			}
+			if list.Homes[want.Home].Link != kept.String() {
 				t.Fatalf("the list keeps %+v", list.Homes[want.Home])
 			}
 		})
+	}
+}
+
+// A newcomer who pasted an invitation's link and quit before the device's
+// first hello brought its code finds it kept: in a new run of the app,
+// the CYFR's row pressed hands the code its entry keeps to the device's
+// shell, whose first hello brings it, and never to main, which opens no
+// invitation's page for it; a row whose CYFR has not let this computer in
+// yet asks first, as the invitation's paste did.
+func TestAnInvitationsCodeKeptOverAQuitGoesToTheFirstHelloAlone(t *testing.T) {
+	dir := t.TempDir()
+	la := newLinkedApp(t, dir)
+	text, l := linkVector(t, "invite")
+	home := l.Public().Address(l.Port)
+	if first := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); first.Join == nil || la.tunnels[0].asks != 1 {
+		t.Fatalf("an invitation not let in yet answered %+v, asking %d times", first, la.tunnels[0].asks)
+	}
+
+	// A new run: the CYFR has not let this computer in yet.
+	waiting := newLinkedApp(t, dir)
+	if got := waiting.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"}); got.Join == nil ||
+		waiting.tunnels[0].asks != 1 {
+		t.Fatalf("the row answered %+v, asking %d times", got, waiting.tunnels[0].asks)
+	}
+
+	// Another run, once it has.
+	again := newLinkedApp(t, dir)
+	again.in.Store(true)
+	var invitation string
+	again.Shell = func(c *shell.Config) { invitation = c.Invitation }
+	done := again.connect(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
+	m := again.next(t)
+	if m.Type != TypeHome || m.Home != home || m.Invite != "" || invitation != l.Secret {
+		t.Fatalf("main heard %+v, and the first hello brings %q", m, invitation)
+	}
+	again.ready(home)
+	if got := answered(t, done); got.Next != "/" {
+		t.Fatalf("the row answered %+v", got)
+	}
+	if list, _ := again.Homes.Load(); list.Homes[home].Link != text {
+		t.Fatalf("the list keeps %+v", list.Homes[home])
 	}
 }
 
@@ -794,5 +843,49 @@ func TestAnAskWhoseListCannotBeReadClosesItsTunnel(t *testing.T) {
 	la.mu.Unlock()
 	if joining != nil || !la.tunnels[0].isClosed() {
 		t.Fatalf("after the error: joining %v, tunnel closed %v", joining, la.tunnels[0].isClosed())
+	}
+}
+
+// The passphrase a setup showed is the run's: the CYFR left, a lock, and
+// opened again in the same run shows the setup the same one, and a new
+// run of the app keeps nothing of it.
+func TestASetupLeftAndComeBackToInOneRunKeepsItsPassphrase(t *testing.T) {
+	dir := t.TempDir()
+	open := func(la *linkedApp, body map[string]string) string {
+		t.Helper()
+		la.Shell = func(c *shell.Config) { c.Chip = func() bool { return false } }
+		done := la.connect(t, "/bootstrap/connect", body)
+		m := la.next(t)
+		for m.Type != TypeHome {
+			m = la.next(t)
+		}
+		la.ready(m.Home)
+		if got := answered(t, done); got.Next != "/" {
+			t.Fatalf("Connect answered %+v", got)
+		}
+		la.mu.Lock()
+		sh := la.sh
+		la.mu.Unlock()
+		return sh.View().Passphrase
+	}
+	la := newLinkedApp(t, dir)
+	la.in.Store(true)
+	text, l := linkVector(t, "")
+	home := l.Public().Address(l.Port)
+	if first := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); first.Join == nil {
+		t.Fatalf("answered %+v", first)
+	}
+	p := open(la, map[string]string{"address": text, "again": "true"})
+	if p == "" {
+		t.Fatal("the setup shows no passphrase")
+	}
+	la.Leave(1)
+	if again := open(la, map[string]string{"address": home, "kept": "true"}); again != p {
+		t.Fatalf("the setup come back to in the same run shows %q, not %q", again, p)
+	}
+	other := newLinkedApp(t, dir)
+	other.in.Store(true)
+	if next := open(other, map[string]string{"address": home, "kept": "true"}); next == p || next == "" {
+		t.Fatalf("a new run shows %q", next)
 	}
 }

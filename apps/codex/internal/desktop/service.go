@@ -173,6 +173,11 @@ type Service struct {
 	UpdateRecord string
 	UpdateRuns   func(project string) bool
 
+	// passphrase is the passphrase a setup on this machine showed, for
+	// every device's shell of this run (shell.Config.Passphrase): a setup
+	// left and come back to, at any CYFR, keeps it.
+	passphrase shell.Passphrase
+
 	mu sync.Mutex
 	// epoch counts locks. A chooser request belongs to the epoch it
 	// arrived in, taken before a byte of its body is read, and publishes
@@ -702,11 +707,14 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 	}
 	if !isLink && rec.Link != "" {
 		// A CYFR this computer reaches by its link, pressed or typed by its
-		// private address: the link its entry keeps.
+		// private address: the link its entry keeps, alone, so an
+		// invitation's code it keeps goes to the device's shell alone
+		// (connectLink).
 		l, err := link.ParseLink(rec.Link)
 		if err != nil {
 			return answer{Error: "This computer cannot read the link it keeps for " + home + "."}
 		}
+		l.Role, l.Secret = link.Reach, ""
 		return s.connectLink(run, epoch, home, l, from, req.Again)
 	}
 	if isLink {
@@ -983,6 +991,7 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 	// Lock page, its channel ending), reaches the one lock step.
 	var mine atomic.Pointer[shell.Shell]
 	cfg.DisplayName, cfg.Record, cfg.Clients, cfg.Restart = s.DisplayName, s.Record, sel, func() { s.lockStep(mine.Load()) }
+	cfg.Passphrase = &s.passphrase
 	if s.Box != "" {
 		// The rail offers Forget only while the box is unlocked (railNow).
 		cfg.Opened = func() {

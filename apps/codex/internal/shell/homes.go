@@ -58,12 +58,21 @@ func DeviceFolder() (string, error) {
 // account services' origins the app was let keep a ceremony's storage for
 // at this CYFR, every one of which a Forget erases; Forgetting marks an
 // entry being forgotten, which nothing opens, adds again or renews until
-// it is gone. Link is the link of a CYFR reached through it, the link
-// alone (link.Reach), whose private address is the entry's, and
-// InstallKey the installation key this computer is let onto that CYFR's
-// device list by (link.NewInstallKey): both are kept from the link's
-// paste on, before that CYFR lets this computer in, so the request this
-// computer shows stays the same until the entry is forgotten.
+// it is gone. Link is the link of a CYFR reached through it, whose
+// private address is the entry's, and InstallKey the installation key
+// this computer is let onto that CYFR's device list by
+// (link.NewInstallKey): both are kept from the link's paste on, before
+// that CYFR lets this computer in, so the request this computer shows
+// stays the same until the entry is forgotten. Link is the link alone
+// (link.Reach), or an invitation's link whole (link.Invite), its code
+// kept from its paste, while this device is not admitted there, so that a
+// quit before the device's first hello brought it loses nothing (Join);
+// the code goes once that hello is admitted or refused for good (spend),
+// or with the entry. On the passkey road, where this computer's key is
+// offered beside the passkey, a code the browser spent on the CYFR's
+// invitation page goes the same way: at that key's first admitted hello,
+// or with the entry. It is never shown or logged: the list's file is this
+// user's alone (Homes).
 type ClientRecord struct {
 	Project     string          `json:"project,omitempty"`
 	Directory   string          `json:"directory,omitempty"`
@@ -186,29 +195,36 @@ func (f Homes) Load() (HomeList, error) {
 }
 
 // linked is whether rec's link and installation key are an entry's at
-// home: none of either, or a link alone whose private address is home,
-// with an installation key, on an entry that is no folder's.
+// home: none of either, or a link alone or an invitation's link whose
+// private address is home, with an installation key, on an entry that is
+// no folder's.
 func linked(home string, rec ClientRecord) bool {
 	if rec.Link == "" {
 		return rec.InstallKey == ""
 	}
 	l, err := link.ParseLink(rec.Link)
 	_, bad := link.ParseInstallKey(rec.InstallKey)
-	return err == nil && bad == nil && l.Role == link.Reach && rec.Project == "" && l.Public().Address(l.Port) == home
+	return err == nil && bad == nil && (l.Role == link.Reach || l.Role == link.Invite) && rec.Project == "" &&
+		l.Public().Address(l.Port) == home
 }
 
 // Join is the installation key this computer is let into the CYFR l
 // reaches by, at its private address: the one its entry there keeps, or,
 // where the list holds none there, a new one kept in a new entry with the
-// link, which moves the list's count; and whether that CYFR opened here
-// before, its entry naming an account service it kept a ceremony's
-// storage for, as every opening of a CYFR elsewhere adds and nothing but
-// a Forget removes, once that CYFR let this installation in (opened).
-// A link the entry holds is replaced by l, which names the same server
-// and port, so a link given anew (its relay region chosen again) is the
-// one kept. An entry being forgotten or a folder's is refused.
-func (f Homes) Join(l link.Link) (key string, opened bool, err error) {
-	l.Role, l.Secret = link.Reach, ""
+// link, which moves the list's count; the invitation's code the entry
+// keeps (code, or ""); and whether that CYFR opened here before, its
+// entry naming an account service it kept a ceremony's storage for, as
+// every opening of a CYFR elsewhere adds and nothing but a Forget
+// removes, once that CYFR let this installation in (opened). A link the
+// entry holds is replaced by l, which names the same server and port, so
+// a link given anew (its relay region chosen again) is the one kept: an
+// invitation's whole, a newer invitation's code replacing one kept, while
+// this device is not admitted there; any other alone, keeping a code the
+// entry holds. An entry being forgotten or a folder's is refused.
+func (f Homes) Join(l link.Link) (key, code string, opened bool, err error) {
+	if l.Role != link.Invite {
+		l.Role, l.Secret = link.Reach, ""
+	}
 	home := l.Public().Address(l.Port)
 	var refused error
 	err = f.Update(func(list *HomeList) bool {
@@ -222,6 +238,13 @@ func (f Homes) Join(l link.Link) (key string, opened bool, err error) {
 			return false
 		case held && rec.InstallKey != "":
 			key, opened = rec.InstallKey, len(rec.Ceremonies) > 0
+			// An admitted device brings no invitation again (Shell.admission).
+			if was, _ := link.ParseLink(rec.Link); rec.ClientID != "" {
+				l.Role, l.Secret = link.Reach, ""
+			} else if l.Role == link.Reach && was.Role == link.Invite {
+				l.Role, l.Secret = link.Invite, was.Secret
+			}
+			code = l.Secret
 			if rec.Link == l.String() {
 				return false
 			}
@@ -232,14 +255,30 @@ func (f Homes) Join(l link.Link) (key string, opened bool, err error) {
 			refused = fmt.Errorf("this computer lists %s as a CYFR it reaches without a link", home)
 			return false
 		}
-		key = link.NewInstallKey()
+		key, code = link.NewInstallKey(), l.Secret
 		list.add(home, ClientRecord{Link: l.String(), InstallKey: key})
 		return true
 	})
 	if err := errors.Join(err, refused); err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
-	return key, opened, nil
+	return key, code, opened, nil
+}
+
+// spend drops code, an invitation's, from rec's link where that link
+// keeps it, and is whether it did: the device's first hello brought it
+// and was admitted or refused for good, so nothing brings it again.
+func (rec *ClientRecord) spend(code string) bool {
+	if code == "" || rec.Link == "" {
+		return false
+	}
+	l, err := link.ParseLink(rec.Link)
+	if err != nil || l.Role != link.Invite || l.Secret != code {
+		return false
+	}
+	l.Role, l.Secret = link.Reach, ""
+	rec.Link = l.String()
+	return true
 }
 
 // homesLocks holds one lock a list's path: every writer of a list in this

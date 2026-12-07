@@ -26,15 +26,16 @@ func heldNow(b *box) heldAt {
 	told := len(b.home.locked)
 	b.home.mu.Unlock()
 	s := b.shell
-	return heldAt{open: s.Unlocked(), key: s.key != nil, making: s.making != nil, passphrase: s.passphrase != "",
+	return heldAt{open: s.Unlocked(), key: s.key != nil, making: s.making != nil, passphrase: s.passphrase() != "",
 		proof: s.proof != nil, told: told, certified: len(b.client().Certificate) > 0}
 }
 
 // Every way a lock begins goes through its one entry, whose first two acts
 // are locked and the hide: at the hide the shell says locked, and nothing
 // it held is erased, no session is told and no record is written yet. Only
-// then are the sessions told, the key and every secret erased, and a
-// revoked channel's record written. Every lock hides, whatever the screen
+// then are the sessions told, the key and every secret erased but a
+// setup's passphrase, which is the run's, and a revoked channel's record
+// written. Every lock hides, whatever the screen
 // showed: the lock page's form may hold what a person typed there.
 func TestLock_EveryRoadIsLockedThenHiddenBeforeAnythingElse(t *testing.T) {
 	open := func(t *testing.T) *box {
@@ -111,8 +112,13 @@ func TestLock_EveryRoadIsLockedThenHiddenBeforeAnythingElse(t *testing.T) {
 				t.Fatalf("at the hide the shell held %+v, want %+v: locked, and nothing else changed", at, want)
 			}
 			after := heldNow(b)
-			if after.key || after.making || after.passphrase || after.proof || after.open {
+			if after.key || after.making || after.proof || after.open {
 				t.Fatalf("after the lock the shell still held %+v", after)
+			}
+			// A setup's passphrase is the run's, kept for the setup come
+			// back to (Config.Passphrase): no key is made of it yet.
+			if after.passphrase != before.passphrase {
+				t.Fatalf("the lock changed the setup's passphrase: %+v, before %+v", after, before)
 			}
 			if c.tells && after.told == before.told {
 				t.Fatal("the lock told the CYFR no session")

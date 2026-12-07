@@ -199,7 +199,7 @@ func TestExit_LocksInEveryState(t *testing.T) {
 			}
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if s.key != nil || s.ch != nil || s.making != nil || s.proof != nil || s.passphrase != "" ||
+			if s.key != nil || s.ch != nil || s.making != nil || s.proof != nil ||
 				s.confirm != nil || s.passkey != nil || s.locks != nil || s.open.Load() {
 				t.Fatalf("the exit left what a lock ends:\n%s", wholeState(t, b))
 			}
