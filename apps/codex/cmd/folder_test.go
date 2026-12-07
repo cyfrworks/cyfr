@@ -139,6 +139,23 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 			t.Errorf("%s answered %v, want %q", strings.Join(c.args, " "), err, c.want)
 		}
 	}
+	// Typed bare or with more than one word, a command that takes one word
+	// answers with these words alone.
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"access", "browser"}, "cyfr access browser takes none, tailnet, domain or proxy"},
+		{[]string{"access", "link"}, "cyfr access link takes on, off, show or rotate"},
+		{[]string{"access", "screen"}, "cyfr access screen takes on or off"},
+		{[]string{"access", "browser", "none", "tailnet"}, `cyfr access browser takes none, tailnet, domain or proxy; "none tailnet" is more than one word`},
+		{[]string{"access", "link", "show", "rotate"}, `cyfr access link takes on, off, show or rotate; "show rotate" is more than one word`},
+		{[]string{"access", "screen", "on", "off"}, `cyfr access screen takes on or off; "on off" is more than one word`},
+	} {
+		if err := runCommandLine(t, c.args...); err == nil || err.Error() != c.want {
+			t.Errorf("%s answered %v, want %q", strings.Join(c.args, " "), err, c.want)
+		}
+	}
 	if len(*dirs) != 0 {
 		t.Errorf("the engine was opened in %q", *dirs)
 	}

@@ -772,11 +772,8 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 	// The word and the tailnet options are refused before CYFR's folder is
 	// looked for (enterFolder): cobra checks Args first.
 	Args: func(cmd *cobra.Command, args []string) error {
-		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+		if err := oneWord("cyfr access browser", access.Browsers, args); err != nil {
 			return err
-		}
-		if !slices.Contains(access.Browsers, args[0]) {
-			return fmt.Errorf("cyfr access browser takes none, tailnet, domain or proxy; %q is none of them", args[0])
 		}
 		return checkTailnetOptions(args[0], accessFlags(cmd))
 	},
@@ -790,6 +787,24 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 		o.pull, o.again = true, continued(cmd, args).typed()
 		return runAccess(ctx, args[0], o, yes, cmd.OutOrStdout())
 	},
+}
+
+// oneWord refuses the command line of name, which takes one of words:
+// typed bare, with a wrong word or with more than one, it is answered by
+// one sentence naming the words, so the three cannot drift apart.
+func oneWord(name string, words, args []string) error {
+	takes := name + " takes " + strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
+	switch {
+	case len(args) == 0:
+		return errors.New(takes)
+	case len(args) > 1:
+		return fmt.Errorf("%s; %q is more than one word", takes, strings.Join(args, " "))
+	case slices.Contains(words, args[0]):
+		return nil
+	case len(words) == 2:
+		return fmt.Errorf("%s; %q is neither", takes, args[0])
+	}
+	return fmt.Errorf("%s; %q is none of them", takes, args[0])
 }
 
 var accessStatusCmd = &cobra.Command{
