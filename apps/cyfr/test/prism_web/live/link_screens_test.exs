@@ -67,6 +67,19 @@ defmodule PrismWeb.LinkScreensTest do
   # test's process as the open channel, so it ends with the test.
   defp link!(text), do: :ok = Link.channel_open(Arca.Test.SuiteBoot.instance(), text)
 
+  # The value a form's input carries as the page draws it.
+  defp field(view, form, name) do
+    [value] =
+      view
+      |> element(form)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(input[name="#{name}"]))
+      |> LazyHTML.attribute("value")
+
+    value
+  end
+
   defp invitation_of(code) do
     {:ok, hash} = Sanctum.Invitations.code_hash(code)
     Arca.Repo.get_by!(Invitation, code_hash: hash)
@@ -185,6 +198,84 @@ defmodule PrismWeb.LinkScreensTest do
                Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id))
 
       assert Link.reach(Arca.Test.SuiteBoot.instance(), hex(key)) == {:standing, nil}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # LiveView puts an input it locked for a change back as the page drew
+    # it once the input has lost focus, so each form draws back what is
+    # typed into it: text typed just before focus leaves stays whole, and
+    # a refused request stays in its field beside the refusal.
+    test "the invitation forms draw back what is typed, and a refused request stays in its field",
+         %{conn: conn} do
+      link!(@link)
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      request = Link.request(hex(key()))
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+
+      for typed <- ["cyfr-jo", "cyfr-joi", "cyfr-join", request] do
+        view
+        |> form("#invitation-form", %{"name" => "nora", "request" => typed})
+        |> render_change()
+
+        assert field(view, "#invitation-form", "request") == typed
+        assert field(view, "#invitation-form", "name") == "nora"
+      end
+
+      view
+      |> form("#invitation-form", %{"name" => "nora", "request" => "cyfr-join/1/nope"})
+      |> render_submit()
+
+      assert render(view) =~ "Could not create the link"
+      assert field(view, "#invitation-form", "request") == "cyfr-join/1/nope"
+      assert field(view, "#invitation-form", "name") == "nora"
+
+      # This CYFR's link has the same Copy as the invitation link.
+      [copy] =
+        view
+        |> element(~s([data-test="invitation-server-link-copy"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-click")
+
+      assert copy =~ "phx:clipboard"
+      assert copy =~ @link
+
+      alice = test_user()
+
+      {:ok, thread} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          alice.user_id,
+          "Link #{alice.namespace}"
+        )
+
+      {:ok, pane, _html} =
+        build_conn()
+        |> log_in_user(alice)
+        |> live_isolated(PrismWeb.SharedThreadLive,
+          session: view_session(%{"thread_id" => thread.id})
+        )
+
+      pane |> element("#shared-invite") |> render_click()
+
+      for typed <- ["cyfr-jo", "cyfr-joi", request] do
+        pane
+        |> form("#shared-invite-form", %{"name" => "nora", "request" => typed})
+        |> render_change()
+
+        assert field(pane, "#shared-invite-form", "request") == typed
+        assert field(pane, "#shared-invite-form", "name") == "nora"
+      end
+
+      pane
+      |> form("#shared-invite-form", %{"name" => "nora", "request" => "cyfr-join/1/nope"})
+      |> render_submit()
+
+      assert has_element?(pane, "#shared-flash-error", "No link was made")
+      assert field(pane, "#shared-invite-form", "request") == "cyfr-join/1/nope"
+      assert field(pane, "#shared-invite-form", "name") == "nora"
       Cyfr.Test.Sandbox.end_views()
     end
 

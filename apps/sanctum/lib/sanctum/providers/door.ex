@@ -6,7 +6,7 @@ defmodule Sanctum.Providers.Door do
   The `door` tool: the server allowlist — who may sign in here. Platform
   admins only (`scope: :platform` on every action).
 
-  The entry's kind is read from its value (`entry_for/2`): `*` is the
+  The entry's kind is read from its value (`Sanctum.Door.entry/3`): `*` is the
   wildcard, a person identifier (`per_…`) an identifier, a person's own
   id (`usr_…`) a person, and a handle (`@name`) the identifier the
   registry answers for it (`Sanctum.Handle.identifier/2`), resolved
@@ -191,7 +191,7 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "allow", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- entry_for(ctx.instance, value, "allow") do
+    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "allow") do
       case Store.allow(ctx.instance, kind, value, ctx.user_id,
              note: Map.get(args, "note"),
              label: label
@@ -229,7 +229,7 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "deny", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- entry_for(ctx.instance, value, "deny") do
+    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "deny") do
       case Store.deny(ctx.instance, kind, value, ctx.user_id,
              note: Map.get(args, "note"),
              label: label
@@ -454,55 +454,6 @@ defmodule Sanctum.Providers.Door do
     with {:ok, people} <- known_users(instance, kind, value),
          do: {:ok, Enum.filter(people, &(&1.status == "denied"))}
   end
-
-  # The entry a value names, as `{kind, value, label}`. A handle is asked
-  # of the registry first, and only its answer's identifier is written:
-  # the resolution writes nothing, so a call stopped before the write
-  # leaves no entry.
-  defp entry_for(instance, "@" <> handle, _effect) do
-    with {:ok, identifier} <- Sanctum.Handle.identifier(instance, handle),
-         do: {:ok, "identifier", identifier, handle}
-  end
-
-  defp entry_for(_instance, value, effect) do
-    with {:ok, kind} <- kind_for(value, effect), do: {:ok, kind, value, nil}
-  end
-
-  # The value decides the kind: `*` is the wildcard, a person identifier's
-  # shape (`per_` and 64 hexadecimal digits) an identifier, and a person's
-  # own id a person. An allow names an identifier or `*`; a deny a person
-  # or an identifier.
-  defp kind_for(value, effect) do
-    kind =
-      cond do
-        value == "*" -> "wildcard"
-        Prima.Identity.Encoding.identifier?(value) -> "identifier"
-        Prima.PersonId.person?(value) -> "person"
-        true -> nil
-      end
-
-    cond do
-      kind in Arca.Doors.kinds(effect) -> {:ok, kind}
-      is_nil(kind) -> {:error, {:invalid_argument, unread(effect)}}
-      true -> {:error, {:invalid_argument, refused_kind(kind, effect)}}
-    end
-  end
-
-  defp unread("allow"),
-    do: "Allow names a person identifier (per_ and 64 hexadecimal digits), a handle (@name) or *"
-
-  defp unread("deny"),
-    do:
-      "Deny names a person's id (usr_…), a person identifier (per_ and 64 hexadecimal digits) " <>
-        "or a handle (@name)"
-
-  defp refused_kind("person", "allow"),
-    do:
-      "An allow names an account by its identifier (per_…) or name (@name), or *, never a " <>
-        "person's own id (usr_…); removing a deny lets a person back in"
-
-  defp refused_kind("wildcard", "deny"),
-    do: "Remove the * entry instead of denying it"
 
   # A person of this CYFR, by their id, their account's identifier or the
   # name they hold here.

@@ -3521,7 +3521,7 @@ defmodule PrismWeb.SystemLayer do
       </p>
 
       <p :if={@entry && @entry[:asker]} class="text-sm" data-test="confirmation-asker">
-        Asked by {asker(@entry.asker)}{if @panel.own, do: " (this page)", else: ""}.
+        Asked by {asker(@entry.asker)}<.asked_since asker={@entry.asker} />{this_page(@panel)}.
       </p>
 
       <p class="text-xs text-gray-400" data-test="confirmation-ref">
@@ -3870,17 +3870,32 @@ defmodule PrismWeb.SystemLayer do
   defp asker(%{"kind" => "unbound"}), do: "this CYFR"
 
   defp asker(%{"kind" => "session"} = asker),
-    do:
-      "a browser signed in#{if asker["name"], do: " with #{asker["name"]}", else: ""}#{since(asker)}"
+    do: "a browser signed in#{if asker["name"], do: " with #{asker["name"]}", else: ""}"
 
   defp asker(_asker), do: "a client of yours"
 
-  defp since(asker) do
-    case asker["since"] && DateTime.from_iso8601(asker["since"]) do
-      {:ok, at, _offset} -> " since #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}"
-      _none -> ""
+  # Since when a browser that asked has been signed in, an instant the
+  # dialog shows in the reader's own zone (`local_time/1`); nothing for
+  # any other asker, or a time that cannot be read.
+  attr :asker, :map, required: true
+
+  defp asked_since(assigns) do
+    assigns = assign(assigns, :at, signed_in_since(assigns.asker))
+
+    ~H"<span :if={@at}> since <.local_time at={@at} /></span>"
+  end
+
+  defp signed_in_since(%{"kind" => "session", "since" => since}) when is_binary(since) do
+    case DateTime.from_iso8601(since) do
+      {:ok, _at, _offset} -> since
+      _unread -> nil
     end
   end
+
+  defp signed_in_since(_asker), do: nil
+
+  defp this_page(%{own: true}), do: " (this page)"
+  defp this_page(_panel), do: ""
 
   defp named(%{"name" => name}) when is_binary(name) and name != "", do: " named #{name}"
   defp named(_asker), do: ""

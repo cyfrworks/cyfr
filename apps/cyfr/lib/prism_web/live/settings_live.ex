@@ -37,17 +37,21 @@ defmodule PrismWeb.SettingsLive do
       revoked (`invitation.revoke`). The administrator also makes one
       naming no thread (`invitation.create` with no `thread_id`),
       offering an optional name and, for someone who uses the CYFR app,
-      the request their app shows, whose code and check the form shows as
-      it is typed (`PrismWeb.CoreComponents.request_check/1`, as a shared
-      thread's invite form does) for the administrator to compare
-      with the app's screen: the link is shown once with a copy control,
-      naming whom it is for and the installation it admits, and with a
-      sentence when it opens only on this computer (`local_only`), until
-      that invitation is revoked.
+      this CYFR's link to send them first, with a copy control
+      (`Sanctum.Link.link/1`), and the request their app shows, whose
+      code and check the form shows as it is typed
+      (`PrismWeb.CoreComponents.request_check/1`, as a shared thread's
+      invite form does) for the administrator to compare with the app's
+      screen: the link is shown once with a copy control, naming whom it
+      is for and the installation it admits, and with a sentence when it
+      opens only on this computer (`local_only`), until that invitation is
+      revoked.
     * **Server allowlist** — for the platform administrator: each entry,
       with **Remove** on all but an administrator's own allow, which the
       door never removes; an allow or a deny by name, a deny asked to be
-      confirmed only once its name names an account.
+      confirmed only once the door reads its value as an entry
+      (`Sanctum.Door.entry/3`) and its name names an account, else refused
+      at once in the door's words.
     * **Installations of the CYFR app** — for the platform administrator,
       every installation on this CYFR's device list, whoever's
       (`pairing.installs`), each by its person, its code and the path its
@@ -104,7 +108,9 @@ defmodule PrismWeb.SettingsLive do
       (`vault.list`, `share.list`), and opens the system layer's sharing
       sheet for one at the setup's preset (`PrismWeb.SystemLayer.Share`);
       the others link to the invitations, the allowlist and the
-      administrators and say what `cyfr access` and `cyfr backup` do. It
+      administrators, say how people come in by what this CYFR has now (a
+      browser address, its link connected) and what `cyfr access` and
+      `cyfr backup` do. It
       is closed and opened again from the page.
 
   The refusals each change can meet are shown as the refusal's own
@@ -116,13 +122,13 @@ defmodule PrismWeb.SettingsLive do
   page's `keys`, `keys-scope`, `keys-account`, `key` (with `data-kid`),
   `session` (with `data-id`), `session-end`; `invite-cyfr`, `invitation-create`, `invitation-new`,
   `invitation-local`, `invitation-link`, `invitation-copy`, `invitation-for`, `invitation-app`,
-  `invitation-check`, `invitation-check-value`, `invitation-name`, `invitation-bound` and
-  `invitation-revoke`;
+  `invitation-check`, `invitation-check-value`, `invitation-name`, `invitation-bound`,
+  `invitation-server-link`, `invitation-server-link-copy` and `invitation-revoke`;
   `door-remove`, `door-deny-ask`, `door-deny-confirm` and `door-deny-cancel`;
   `installs`, `installs-none`, `installs-unread`, `install-person`, `install-code` and
   `install-path` (with `data-path`);
   `setup`, `setup-open`, `setup-close`, `setup-key`, `setup-key-share`, `setup-no-key`,
-  `setup-not-own` and `setup-unread`.
+  `setup-not-own`, `setup-unread` and `setup-reach-how`.
   """
 
   use PrismWeb, :live_view
@@ -177,9 +183,12 @@ defmodule PrismWeb.SettingsLive do
       # opens only on this computer, the name it offers and the
       # installation it is bound to.
       |> assign(:new_invitation, nil)
-      # The request typed into the invitation form, whose code and check
-      # the form shows (`request_check/1`).
-      |> assign(:invitation_request, nil)
+      # What is typed into the invitation form, which the form draws back
+      # as its inputs' values: LiveView puts a changed input it had locked
+      # back as the page drew it once the input has lost focus, so an
+      # input drawn empty would take back text typed just before. The
+      # request's code and check show beside it (`request_check/1`).
+      |> assign(:invitation_typed, %{"name" => "", "request" => ""})
       |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
@@ -291,14 +300,15 @@ defmodule PrismWeb.SettingsLive do
     door_call(socket, "door/allow", %{"value" => value, "note" => params["note"]}, "Allowed.")
   end
 
-  # A deny is asked to be confirmed only once its name names an account,
-  # as the deny itself resolves it (`Sanctum.Handle.identifier/2`); a name
-  # that names none is refused before anything is asked.
+  # A deny is asked to be confirmed only once the door reads its value as
+  # an entry, as the deny itself reads it (`Sanctum.Door.entry/3`): a
+  # value of no kind a deny takes, or a name that names no account, is
+  # refused at once in the door's words, before anything is asked.
   def handle_event("door_deny", %{"door" => value} = params, socket) do
     asked = %{value: value, note: params["note"]}
 
-    case named(socket, value) do
-      :ok ->
+    case Sanctum.Door.entry(socket.assigns.context.instance, value, "deny") do
+      {:ok, _kind, _value, _label} ->
         {:noreply, assign(socket, :deny_asked, asked)}
 
       {:error, reason} ->
@@ -380,20 +390,22 @@ defmodule PrismWeb.SettingsLive do
            name: invitation[:name],
            app: request_code(args["request"])
          })
-         |> assign(:invitation_request, nil)
+         |> assign(:invitation_typed, %{"name" => "", "request" => ""})
          |> update(:invitation_form, &(&1 + 1))
          |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
          |> load_invitations()}
 
       {:error, reason} ->
         {:noreply,
-         put_flash(socket, :error, "Could not create the link: #{error_message(reason)}")}
+         socket
+         |> assign(:invitation_typed, Map.take(params, ["name", "request"]))
+         |> put_flash(:error, "Could not create the link: #{error_message(reason)}")}
     end
   end
 
-  # The request typed into the invitation form, read as it is typed.
+  # What is typed into the invitation form, read as it is typed.
   def handle_event("invitation_form_changed", params, socket),
-    do: {:noreply, assign(socket, :invitation_request, params["request"])}
+    do: {:noreply, assign(socket, :invitation_typed, Map.take(params, ["name", "request"]))}
 
   # A revoked invitation's link, shown since it was made, goes with it.
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
@@ -818,17 +830,6 @@ defmodule PrismWeb.SettingsLive do
     do: not MapSet.member?(administrators, value)
 
   defp removable?(_entry, _administrators), do: true
-
-  # Whether a deny's value names an account: a name (@name) is resolved as
-  # the deny resolves it; any other value is the door's to read.
-  defp named(socket, "@" <> handle) do
-    case Sanctum.Handle.identifier(socket.assigns.context.instance, handle) do
-      {:ok, _identifier} -> :ok
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp named(_socket, _value), do: :ok
 
   # The invitations the person may see, newest first: every one to the
   # administrator, their own to anyone else, a thread's among them.
@@ -1502,7 +1503,7 @@ defmodule PrismWeb.SettingsLive do
                 Their name (optional)
                 <.input
                   name="name"
-                  value=""
+                  value={@invitation_typed["name"]}
                   id={"invitation-name-#{@invitation_form}"}
                   placeholder="filled in on their new account page"
                 />
@@ -1511,7 +1512,7 @@ defmodule PrismWeb.SettingsLive do
                 Their CYFR app's request (optional)
                 <.input
                   name="request"
-                  value=""
+                  value={@invitation_typed["request"]}
                   id={"invitation-request-#{@invitation_form}"}
                   placeholder="cyfr-join/1/…"
                 />
@@ -1522,7 +1523,7 @@ defmodule PrismWeb.SettingsLive do
             </form>
             <.request_check
               :if={@context.platform_admin}
-              request={@invitation_request}
+              request={@invitation_typed["request"]}
               class="mt-2 text-xs text-gray-300"
             />
             <div
@@ -1535,13 +1536,21 @@ defmodule PrismWeb.SettingsLive do
                 CYFR's link first. Their app shows a request; paste it above, and the invitation
                 link you get admits that app alone.
               </p>
-              <code
-                :if={@server_link}
-                data-test="invitation-server-link"
-                class="block text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
-              >
-                {@server_link}
-              </code>
+              <div :if={@server_link} class="flex gap-2 items-center">
+                <code
+                  data-test="invitation-server-link"
+                  class="flex-1 text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
+                >
+                  {@server_link}
+                </code>
+                <.button
+                  variant="ghost"
+                  data-test="invitation-server-link-copy"
+                  phx-click={JS.dispatch("phx:clipboard", detail: %{text: @server_link})}
+                >
+                  Copy
+                </.button>
+              </div>
               <p :if={!@server_link} data-test="invitation-server-link-none">
                 This CYFR's link is not connected yet.
               </p>
@@ -1876,13 +1885,16 @@ defmodule PrismWeb.SettingsLive do
 
   # The administrator's setup: a guided order over controls that exist,
   # each step saying what it does and opening its control. How this CYFR
-  # is reached shows its addresses and changes none of them.
+  # is reached says how people come in by what it has now (a browser
+  # address, the link connected), shows its addresses and changes none of
+  # them.
   defp setup_panel(assigns) do
     assigns =
       assign(assigns,
         browser_kind: Sanctum.browser(assigns.instance),
         private_address: Sanctum.private_address(assigns.instance),
-        browser_address: Sanctum.browser_address(assigns.instance)
+        browser_address: Sanctum.browser_address(assigns.instance),
+        server_link: Sanctum.Link.link(assigns.instance)
       )
 
     ~H"""
@@ -1962,10 +1974,30 @@ defmodule PrismWeb.SettingsLive do
 
           <li data-test="setup-reach">
             <span class="font-medium">How this CYFR is reached.</span>
-            <p class="text-xs text-gray-400 mt-1">
-              A link works only where this CYFR's address does: one that opens only on this
-              computer is no use to anyone else. On the machine that runs CYFR, the CYFR app's
-              Ways in, or <code>cyfr access</code>, changes how it is reached.
+            <p class="text-xs text-gray-400 mt-1" data-test="setup-reach-how">
+              <%= cond do %>
+                <% @browser_address && @server_link -> %>
+                  People come in from a browser at its browser address, where an invitation
+                  link opens, and with the CYFR app by this CYFR's link.
+                <% @browser_address -> %>
+                  People come in from a browser at its browser address, where an invitation
+                  link opens. This CYFR's link, the CYFR app's way in, is not connected.
+                <% @server_link -> %>
+                  People come in with the CYFR app by this CYFR's link: their app shows a
+                  request, which you paste into the <a
+                    href="#invite-cyfr"
+                    class="text-blue-400 hover:underline"
+                  >invitation form</a>, and the link it makes admits that app alone.
+                  A browser needs a browser address: <code>cyfr access browser</code>
+                  gives it one.
+                <% true -> %>
+                  No one on another computer can come in yet: this CYFR has no browser address,
+                  and its link is not connected. A browser needs a browser address:
+                  <code>cyfr access browser</code>
+                  gives it one.
+              <% end %>
+              On the machine that runs CYFR, the CYFR app's Ways in, or <code>cyfr access</code>,
+              changes how it is reached.
             </p>
             <dl class="mt-2 space-y-1 text-xs" data-test="setup-reach-now">
               <div class="flex gap-2">

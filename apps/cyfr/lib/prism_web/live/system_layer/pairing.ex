@@ -35,7 +35,8 @@ defmodule PrismWeb.SystemLayer.Pairing do
   opens the shell's own page with the request's public ref alone: the
   shell reads the passkey from this CYFR itself, draws its code, asks for
   the PIN again and adds it with the box's key. Anywhere else the person
-  is told to approve it on the box. Times show in the browser's own time
+  is told to approve it in Your devices, in the CYFR app or on the box's
+  screen, as the sign-in page tells them. Times show in the browser's own time
   zone, in the one form a person reads a time (`time[data-local]`, which
   the layer's script rewrites). A passkey's time is its first sign-in
   here, and says so.
@@ -147,7 +148,7 @@ defmodule PrismWeb.SystemLayer.Pairing do
               Approve
             </a>
             <p :if={!@shell} class="text-xs text-gray-300" data-test="pairing-approve-on-box">
-              Approve it on your CYFR box's own screen, in Your devices there.
+              Approve it in Your devices, in the CYFR app or on your CYFR box's screen.
             </p>
           </div>
         <% {:error, sentence} -> %>

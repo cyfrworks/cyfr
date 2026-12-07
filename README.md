@@ -44,7 +44,7 @@ The **CYFR app** shows Prism in a window of its own on Linux, macOS and Windows,
 
 ## Quick Start
 
-There are two ways to use CYFR; pick the one that fits.
+Pick the way that fits.
 
 ### Install the CYFR app
 
@@ -60,6 +60,14 @@ Each release carries the CYFR app for Apple silicon Macs, and for Windows and Li
 
 - **Windows**: download `cyfr-desktop_<version>_windows_amd64.msi` (Intel and AMD) or `cyfr-desktop_<version>_windows_arm64.msi` (Arm) from the [release](https://github.com/cyfrworks/cyfr/releases) and open it. It installs CYFR for your account alone, with no administrator, and puts its `cyfr` on your `PATH` for every terminal opened afterwards; **Installed apps** in Settings removes it. The installer is not signed yet, so Windows may say **Windows protected your PC**: choose **More info**, then **Run anyway**. A work computer's policy may refuse it.
 - **Linux** (Ubuntu): download `cyfr-desktop_<version>_linux_amd64.deb` or `cyfr-desktop_<version>_linux_arm64.deb` and install it with `sudo apt install ./<file>`, which links its `cyfr` as `/usr/bin/cyfr`.
+
+### CYFR on a server, the CYFR app on your computer
+
+The usual way: CYFR runs on a server elsewhere, and you reach it from the CYFR app on your own computer, by its link, with no browser address and no Tailscale account.
+
+1. On the server, run the install line under [Develop with Codex + Prism](#develop-with-codex--prism) (on a Linux other than Ubuntu 26.04 LTS, install Docker first). It ends in `cyfr up`, which starts CYFR with its link on and prints the setup link for the CYFR app, `cyfr://link/…/setup#…`, with its QR code; `cyfr access link show` prints it again.
+2. On your computer, install the CYFR app (above), press **Connect** and paste that link. It opens this CYFR's setup: sign in with your account, or create it, and you are its first person and its administrator, with this installation on your device list.
+3. To let someone else in, send them this CYFR's link and an invitation their app alone can use ([Setup](#setup)). A browser needs a browser address, which [`cyfr access browser`](#how-cyfr-is-reached) adds on the server.
 
 ### Deploy it for end users
 
@@ -742,7 +750,7 @@ that set it up.
 
 An invitation admits someone without opening sign-in to everyone. The
 platform administrator creates an invitation link to this CYFR on
-**Settings** (**Invite to this CYFR**); anyone in a shared thread creates
+**Settings**, under **Invitation links** (**Create an invitation link**); anyone in a shared thread creates
 one that also seats the newcomer there, from the thread's header (or `cyfr
 call invitation '{"action":"create","thread_id":"sth_…"}'`, with an
 optional `"name"`, which the new account page fills in). The link is `<CYFR address>/invite#<code>`:
@@ -759,6 +767,14 @@ administrator's, which stays. The issuer or the
 administrator revokes a link; a link whose issuer has since left the thread
 or been denied, or whose issuer's standing has changed since it was made (a
 restore from backup changes everyone's), admits no one.
+
+Someone who uses the CYFR app is invited from the same forms. Send them
+this CYFR's link, which the form shows; once they paste it into their
+app's **Connect** (after **Check the account service** when this CYFR
+names an account service other than cyfr.run), their app shows a request.
+Paste it into the form, make the link only if the check the form shows is
+the one on their screen, and send them the invitation link you get, which
+only that app can use ([devices-guide.md](devices-guide.md#the-link)).
 
 The first person of a CYFR is made by its setup, and is its platform
 administrator. An administrator makes another person of this CYFR an
