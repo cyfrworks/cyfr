@@ -415,6 +415,15 @@ defmodule Sanctum.Consent.Authz do
   fork per surface.
   """
   @spec message(refusal() | term()) :: String.t()
+  # An API key reaches every tool but the interactive-only actions, so its
+  # refusal names where such a change is made instead: CYFR in a signed-in
+  # browser or app, or a paired device, both of which this gate admits.
+  def message({:surface_not_permitted, :api_key}),
+    do:
+      "Consent needs an interactive sign-in, which an API key cannot give: " <>
+        "make this change in CYFR signed in (a vault entry's value on the Vault page) " <>
+        "or from a paired device"
+
   def message({:surface_not_permitted, method}),
     do: "Consent needs an interactive sign-in; this surface (#{method}) cannot consent"
 

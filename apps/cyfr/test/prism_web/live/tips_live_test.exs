@@ -20,7 +20,7 @@ defmodule PrismWeb.TipsLiveTest do
     {view, html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
     assert Enum.map(TipsLive.show_me(), &elem(&1, 0)) ==
-             ~w(canvases modes people keys failures)
+             ~w(canvases cards modes people keys failures)
 
     for {id, _path} <- TipsLive.show_me() do
       assert has_element?(view, "#tip-#{id} h3")
@@ -48,6 +48,39 @@ defmodule PrismWeb.TipsLiveTest do
     end
 
     assert has_element?(view, "#tip-canvases", "names another canvas for one workspace thread")
+  end
+
+  test "the cards tip says where Aqua asks, what a card takes and where a longer job goes",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+
+    assert List.keyfind(TipsLive.show_me(), "cards", 0) == {"cards", "/"}
+
+    for words <- [
+          "Aqua writes its work on the thread's canvas as cards",
+          "Answer a question on its card, or dismiss a card you do not need",
+          "changes a card's title and text",
+          "An answer once sent stands: to change it, ask Aqua to ask again",
+          "A longer job gets a workspace thread of its own"
+        ] do
+      assert has_element?(view, "#tip-cards", words), words
+    end
+  end
+
+  # Executions marks failed only the runs CYFR itself could not run: a
+  # reagent's own `err` completes its run (reagent-guide.md, "A reagent's
+  # result completes its run").
+  test "the failures tip says a reagent's own failure is in its run's Output", %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+
+    assert has_element?(
+             view,
+             "#tip-failures",
+             "A run fails only when CYFR itself could not run it"
+           )
+
+    assert has_element?(view, "#tip-failures", "A reagent's own refusal or failure")
+    assert has_element?(view, "#tip-failures strong", "Output")
   end
 
   test "the modes tip names the Compendium with its plain sentence", %{conn: conn} do
