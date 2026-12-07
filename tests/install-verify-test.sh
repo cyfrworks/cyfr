@@ -796,10 +796,11 @@ ln -sf $bin/cyfr /usr/local/bin/cyfr" ]; then
     printf 'FAIL: announcing the link'"'"'s password, sudo ran as\n%s\n' "$(runs sudo)"
     failures=$((failures + 1))
 fi
-install_case "Ctrl-C at the link's password says cyfr is installed and where" 130 \
+script_args="--enterprise --no-pull" install_case "Ctrl-C at the link's password says cyfr is installed and where, and names the cyfr up that sets CYFR up" 130 \
     ": >'$fixture/sudo.int'
      $link_refused" \
-    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH."
+    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH.
+CYFR is not set up yet: run $bin/cyfr up --enterprise --no-pull to set it up and start it."
 if [ "$(runs cyfr)" != "" ]; then
     printf 'FAIL: after Ctrl-C at the password cyfr ran as\n%s\n' "$(runs cyfr)"
     failures=$((failures + 1))

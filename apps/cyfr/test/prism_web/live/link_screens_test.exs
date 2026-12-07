@@ -120,7 +120,8 @@ defmodule PrismWeb.LinkScreensTest do
       refute has_element?(view, ~s([data-test="invitation-check"]))
 
       assert view |> element(~s([data-test="invitation-app"])) |> render() |> words() ==
-               "It admits their CYFR app #{code} alone, whose check is #{check}."
+               "It admits their CYFR app #{code} alone, whose check is #{check}: " <>
+                 "they paste it into their app's Connect."
 
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
       assert String.starts_with?(link, @link <> "/invite#")

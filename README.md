@@ -771,11 +771,13 @@ restore from backup changes everyone's), admits no one.
 
 Someone who uses the CYFR app is invited from the same forms. Send them
 this CYFR's link, which the form shows; once they paste it into their
-app's **Connect** (after **Check the account service** when this CYFR
-names an account service other than cyfr.run), their app shows a request.
-Paste it into the form, make the link only if the check the form shows is
-the one on their screen, and send them the invitation link you get, which
-only that app can use ([devices-guide.md](devices-guide.md#the-link)).
+app's **Connect**, their app shows a request. Paste it into the form, make
+the link only if the check the form shows is the one on their screen, and
+send them the invitation link you get, which only that app can use. They
+paste it into their app's **Connect** too; when this CYFR names an account
+service other than cyfr.run, the app then asks them to **Check the account
+service** before they sign in
+([devices-guide.md](devices-guide.md#the-link)).
 
 The first person of a CYFR is made by its setup, and is its platform
 administrator. An administrator makes another person of this CYFR an

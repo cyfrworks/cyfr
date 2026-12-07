@@ -1433,7 +1433,8 @@ defmodule PrismWeb.SettingsLive do
                   else: "the person you invite"}. It is shown only now.
               </p>
               <p :if={@new_invitation.app} class="text-xs text-gray-400" data-test="invitation-app">
-                It admits their CYFR app {@new_invitation.app.code} alone, whose check is {@new_invitation.app.check}.
+                It admits their CYFR app {@new_invitation.app.code} alone, whose check is {@new_invitation.app.check}:
+                they paste it into their app's <b>Connect</b>.
               </p>
               <p
                 :if={@new_invitation.local}

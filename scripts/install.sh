@@ -86,6 +86,7 @@ main() {
     printf "\ncyfr v%s installed successfully to %s/%s\n" "$version" "$install_dir" "$binary"
 
     cyfr="cyfr"
+    up_words="$(words "$@")"
     check_path "$install_dir" || cyfr="$install_dir/$binary"
 
     if [ "$os" = "darwin" ]; then
@@ -655,9 +656,10 @@ link_onto_path() {
     command -v sudo >/dev/null 2>&1 || return 1
     has_tty || return 1
     printf "\nLinking cyfr into /usr/local/bin, which is on your PATH, with sudo:\n  sudo ln -sf %s/cyfr /usr/local/bin/cyfr\n" "$1"
-    # Ctrl-C at sudo's prompt ends the install, which has installed cyfr.
+    # Ctrl-C at sudo's prompt ends the install, which has installed cyfr
+    # and not yet set CYFR up: the ending names the cyfr up that goes on.
     linking="$1/cyfr"
-    trap 'printf "\n\nInterrupted. cyfr is installed as %s, and is not on your PATH.\n" "$linking"; exit 130' INT
+    trap 'printf "\n\nInterrupted. cyfr is installed as %s, and is not on your PATH.\nCYFR is not set up yet: run %s up%s to set it up and start it.\n" "$linking" "$linking" "$up_words"; exit 130' INT
     linked=0
     say_password
     sudo ln -sf "$1/cyfr" /usr/local/bin/cyfr </dev/tty || linked=1
