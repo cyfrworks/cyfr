@@ -653,13 +653,16 @@ link_onto_path() {
         *":/usr/local/bin:"*) ;;
         *) return 1 ;;
     esac
+    # A link an earlier install made already leads to the installed file.
+    [ "$(readlink /usr/local/bin/cyfr 2>/dev/null)" != "$1/cyfr" ] || return 0
     command -v sudo >/dev/null 2>&1 || return 1
     has_tty || return 1
     printf "\nLinking cyfr into /usr/local/bin, which is on your PATH, with sudo:\n  sudo ln -sf %s/cyfr /usr/local/bin/cyfr\n" "$1"
     # Ctrl-C at sudo's prompt ends the install, which has installed cyfr
-    # and not yet set CYFR up: the ending names the cyfr up that goes on.
+    # and done nothing else: the ending names the cyfr up that goes on,
+    # whether CYFR's folder holds a CYFR or not.
     linking="$1/cyfr"
-    trap 'printf "\n\nInterrupted. cyfr is installed as %s, and is not on your PATH.\nCYFR is not set up yet: run %s up%s to set it up and start it.\n" "$linking" "$linking" "$up_words"; exit 130' INT
+    trap 'printf "\n\nInterrupted. cyfr is installed as %s, and is not on your PATH; nothing else was done.\nNext: run %s up%s to set CYFR up or start it.\n" "$linking" "$linking" "$up_words"; exit 130' INT
     linked=0
     say_password
     sudo ln -sf "$1/cyfr" /usr/local/bin/cyfr </dev/tty || linked=1

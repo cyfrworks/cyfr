@@ -753,6 +753,18 @@ if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ]; then
     failures=$((failures + 1))
 fi
 
+# Where /usr/local/bin/cyfr already leads to the installed file, as an
+# earlier install linked it, nothing is asked and cyfr goes by its name.
+install_case "a link already in place is not asked for again" ok \
+    "readlink() { [ \"\$1\" = /usr/local/bin/cyfr ] && echo \"\$HOME/.local/bin/cyfr\"; }" \
+    "cyfr v1.2.3 installed successfully to $bin/cyfr
+
+Setting CYFR up: cyfr up"
+if [ -n "$(runs sudo)" ]; then
+    printf 'FAIL: with the link in place sudo ran as\n%s\n' "$(runs sudo)"
+    failures=$((failures + 1))
+fi
+
 # A refused password for the link leaves cyfr off PATH, said so, with its
 # full path, and where a login puts ~/.local/bin on PATH, that a new login
 # finds it; Ctrl-C at the password ends the install, saying cyfr is
@@ -796,11 +808,22 @@ ln -sf $bin/cyfr /usr/local/bin/cyfr" ]; then
     printf 'FAIL: announcing the link'"'"'s password, sudo ran as\n%s\n' "$(runs sudo)"
     failures=$((failures + 1))
 fi
-script_args="--enterprise --no-pull" install_case "Ctrl-C at the link's password says cyfr is installed and where, and names the cyfr up that sets CYFR up" 130 \
+script_args="--enterprise --no-pull" install_case "Ctrl-C at the link's password says cyfr is installed and where, and names the cyfr up that goes on" 130 \
     ": >'$fixture/sudo.int'
      $link_refused" \
-    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH.
-CYFR is not set up yet: run $bin/cyfr up --enterprise --no-pull to set it up and start it."
+    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH; nothing else was done.
+Next: run $bin/cyfr up --enterprise --no-pull to set CYFR up or start it."
+holds=yes install_case "Ctrl-C at the link's password where CYFR's folder holds a CYFR says nothing of setting it up" 130 \
+    ": >'$fixture/sudo.int'
+     $link_refused" \
+    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH; nothing else was done.
+Next: run $bin/cyfr up to set CYFR up or start it."
+case "$output" in
+    *"not set up"*)
+        printf 'FAIL: over a CYFR, Ctrl-C at the link'"'"'s password said\n%s\n' "$output"
+        failures=$((failures + 1))
+        ;;
+esac
 if [ "$(runs cyfr)" != "" ]; then
     printf 'FAIL: after Ctrl-C at the password cyfr ran as\n%s\n' "$(runs cyfr)"
     failures=$((failures + 1))

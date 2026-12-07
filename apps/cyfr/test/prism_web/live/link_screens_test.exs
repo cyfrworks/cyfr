@@ -195,6 +195,10 @@ defmodule PrismWeb.LinkScreensTest do
       assert has_element?(pane, "#shared-invite-link", @link <> "/invite#")
       refute has_element?(pane, "#shared-invite-local")
 
+      # It says where the link goes, in Settings' own words.
+      assert pane |> element("#shared-invite-link") |> render() |> words() =~
+               ~r/\/invite#\S+\. They paste it into their app's Connect\.$/
+
       assert [%{tunnel_key: ^key}] =
                Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id))
 
