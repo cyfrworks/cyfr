@@ -2918,6 +2918,43 @@ defmodule Aqua.ProgramTest do
       refute_received {:session, "send", _wire, _fields}
     end
 
+    # The contract the program drivers rely on to keep a thread in the
+    # order Aqua spoke and acted (cyfr-acp's saidBeforeCall): the holder
+    # stores a said, an ask's call and result and a later said in the order
+    # of the driver's lines.
+    test "a message said before an ask is stored above the ask's call and result, one said " <>
+           "after it below them",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "list the programs")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+
+      say(fake, row, said(turn, "msg_1", "Before the call."))
+      say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
+      _answer = sent()
+      [_post, answered] = inputs(ctx, turn)
+      say(fake, row, accepted(answered))
+      say(fake, row, said(turn, "msg_2", "After it."))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      listed = step_by_key(ctx, turn, TurnStorage.brain_ask_key(turn.id, "ask-1"))
+
+      ids =
+        Sanctum.Context.actor(ctx)
+        |> Arca.ThreadStorage.messages(thread.id)
+        |> Enum.filter(&(&1.turn_id == turn.id and &1.id != turn.message_id))
+        |> Enum.map(&if(&1.kind == "text", do: &1.content, else: &1.id))
+        # The turn's own rows before its words, its start's, are not this
+        # test's.
+        |> Enum.drop_while(&(&1 != "Before the call."))
+
+      assert ids == ["Before the call.", listed.message_id, listed.result_message_id, "After it."]
+    end
+
     test "an ask of other work, or of none, writes no step and cannot be answered here, so the " <>
            "session closes and the turn ends saying why",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do

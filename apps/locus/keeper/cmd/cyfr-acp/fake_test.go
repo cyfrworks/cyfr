@@ -43,6 +43,17 @@ import (
 //	params    replies with what the session, its config options and the prompt were given
 //	own       runs its own tools, a person's server's, and two of CYFR's that are not asks
 //	twice     replies in two messages, each with its own messageId
+//	midpost   says words, calls CYFR's `files` through the socket once its
+//	          permission question is answered (so the driver has read the
+//	          words before the call comes), then says more: with no
+//	          messageId, as agy writes its chunks, and for OpenCode under a
+//	          messageId of each model step's, or with `same` under the one
+//	          messageId before and after the call; `midblank` says words,
+//	          calls, says a bare line feed, calls again, then says more,
+//	          with no messageId
+//	blankstep says words, then a step whose whole text is a bare line
+//	          feed, then more words, each under a messageId of its own as
+//	          OpenCode names each model step's
 //	around    says words in two chunks, runs a tool of its own, then says more:
 //	          with no messageId, as agy 1.5.16 writes its chunks (F4), and
 //	          for OpenCode under a messageId of each model step's, as 2.4.1
@@ -676,6 +687,56 @@ func fakeACP() int {
 				"title": "Run broken_tool", "rawInput": map[string]any{},
 				"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "it failed"}}}})
 			reply("ran them")
+		case strings.Contains(words, "blankstep"):
+			for _, step := range [][2]string{{"msg_step_1", "Before."}, {"msg_step_2", "\n"}, {"msg_step_3", "After it."}} {
+				update(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": step[0], "content": map[string]any{"type": "text", "text": step[1]}})
+			}
+			finish(map[string]any{"stopReason": "end_turn", "usage": usage})
+		case strings.Contains(words, "midblank"):
+			callFiles := func(n int) {
+				call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": fmt.Sprintf("call_blank_%d", n), "name": "mcp_cyfr_files",
+					"status": "pending", "kind": "other", "title": "Run mcp_cyfr_files", "rawInput": json.RawMessage(fmt.Sprintf(`{"n":%d}`, n))}
+				update(call)
+				ask(fmt.Sprintf("b%d", n), "session/request_permission", map[string]any{"sessionId": state.session, "toolCall": call,
+					"options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}}})
+				var result toolsock.Result
+				_ = toolsock.Ask(state.socket, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(fmt.Sprintf(`{"n":%d}`, n))}, &result)
+				call["sessionUpdate"], call["status"] = "tool_call_update", "completed"
+				update(call)
+			}
+			chunk("Before.")
+			callFiles(1)
+			chunk("\n")
+			callFiles(2)
+			chunk("After it.")
+			finish(map[string]any{"stopReason": "end_turn", "usage": usage})
+		case strings.Contains(words, "midpost"):
+			say := func(step, text string) {
+				u := map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}
+				if oc {
+					u["messageId"] = step
+				}
+				update(u)
+			}
+			say("msg_step_1", "Before ")
+			say("msg_step_1", "the post.")
+			call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_post", "name": "mcp_cyfr_files", "status": "pending",
+				"kind": "other", "title": "Run mcp_cyfr_files", "rawInput": json.RawMessage(`{"post":"mid"}`)}
+			update(call)
+			ask("1", "session/request_permission", map[string]any{"sessionId": state.session, "toolCall": call,
+				"options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}}})
+			var result toolsock.Result
+			if err := toolsock.Ask(state.socket, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(`{"post":"mid"}`)}, &result); err != nil {
+				result.Text = "unreachable"
+			}
+			call["sessionUpdate"], call["status"] = "tool_call_update", "completed"
+			update(call)
+			next := "msg_step_2"
+			if strings.Contains(words, "same") {
+				next = "msg_step_1"
+			}
+			say(next, "After it.")
+			finish(map[string]any{"stopReason": "end_turn", "usage": usage})
 		case strings.Contains(words, "around"):
 			say := func(step, text string) {
 				u := map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}
