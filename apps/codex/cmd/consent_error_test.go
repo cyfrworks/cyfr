@@ -125,8 +125,9 @@ func soon() string { return time.Now().Add(5 * time.Minute).UTC().Format(time.RF
 
 // cliServer stands in for the home: each tools/call is answered with the
 // next of its answers (a cnf_ secret answers the shared vector's -33505
-// naming it, anything else is a result's JSON text), and each request's
-// params are kept.
+// naming it, "error:<code>" a JSON-RPC error of that code, "hang" nothing
+// until the request goes, anything else is a result's JSON text), and
+// each request's params are kept.
 type cliServer struct {
 	*httptest.Server
 	mu        sync.Mutex
@@ -163,6 +164,15 @@ func newCLIServer(t *testing.T, expiresAt string, answers ...string) *cliServer 
 		s.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
+		if answer == "hang" {
+			<-r.Context().Done()
+			return
+		}
+		if code, ok := strings.CutPrefix(answer, "error:"); ok {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":`+code+`,"message":"answered `+code+`"}}`)
+			return
+		}
 		if strings.HasPrefix(answer, "cnf_") {
 			pending, err := s.signal.answer(answer, s.expiresAt)
 			if err != nil {
@@ -364,7 +374,8 @@ func TestFormatConsentError_ConfirmationRequired(t *testing.T) {
 // The wait
 // ---------------------------------------------------------------------------
 
-// A wait over a fake terminal: its output and the lines it reads.
+// A wait over a fake terminal: its output and the lines it reads. No
+// second Ctrl-C comes, and leaving gives the withdrawal a second.
 func newWait(interactive bool, lines chan []byte, now func() time.Time) (*confirmationWait, *bytes.Buffer) {
 	out := &bytes.Buffer{}
 	return &confirmationWait{
@@ -372,6 +383,8 @@ func newWait(interactive bool, lines chan []byte, now func() time.Time) (*confir
 		interactive: func() bool { return interactive },
 		lines:       func() <-chan []byte { return lines },
 		now:         now,
+		interrupts:  func() (<-chan os.Signal, func()) { return make(chan os.Signal), func() {} },
+		bound:       time.Second,
 	}, out
 }
 
@@ -434,7 +447,7 @@ func TestConfirmationWait_EnterRepeats(t *testing.T) {
 	}
 
 	text := out.String()
-	for _, want := range []string{pendingRef, "Prism", "Press Enter once confirmed, Ctrl-C to leave it"} {
+	for _, want := range []string{pendingRef, "Prism", "Press Enter once confirmed, Ctrl-C to cancel it"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the wait's output lacks %q:\n%s", want, text)
 		}
@@ -481,11 +494,13 @@ func TestConfirmationWait_EndsAtTheExpiry(t *testing.T) {
 	}
 }
 
-// Ctrl-C leaves it: the command exits 130 and prints nothing more.
+// Ctrl-C on an answer it cannot withdraw leaves it: the command exits 130
+// with the one line that it still waits in Prism until its deadline.
 func TestConfirmationWait_CtrlCLeavesIt(t *testing.T) {
 	wait, _ := newWait(true, make(chan []byte), time.Now)
 	ctx, cancel := context.WithCancel(t.Context())
-	pending := pendingAt(t, pendingSecret, time.Now().Add(time.Minute))
+	expiresAt := time.Now().Add(time.Minute)
+	pending := pendingAt(t, pendingSecret, expiresAt)
 
 	done := make(chan error, 1)
 	go func() { done <- wait.wait(ctx, pending, false) }()
@@ -495,8 +510,132 @@ func TestConfirmationWait_CtrlCLeavesIt(t *testing.T) {
 	if !errors.Is(err, prompt.ErrAborted) {
 		t.Fatalf("expected the abort, got %v", err)
 	}
-	if rendered := handleToolError(err); !errors.Is(rendered, prompt.ErrAborted) {
-		t.Errorf("the command must exit 130 silently, got %v", rendered)
+	rendered := handleToolError(err)
+	if !errors.Is(rendered, prompt.ErrAborted) {
+		t.Errorf("the command must exit 130, got %v", rendered)
+	}
+	want := pendingRef + " could not be cancelled: it still waits in Prism until " +
+		expiresAt.Local().Format(localTimeLayout) + ", where you can cancel it; nothing was changed."
+	if rendered.Error() != want {
+		t.Errorf("the line:\n%s\nwant:\n%s", rendered, want)
+	}
+}
+
+// signalling is a wait's output that tells when the wait asks for Enter.
+type signalling struct {
+	mu      sync.Mutex
+	text    bytes.Buffer
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (s *signalling) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := s.text.Write(p)
+	if strings.Contains(s.text.String(), "Press Enter") {
+		s.once.Do(func() { close(s.waiting) })
+	}
+	return n, err
+}
+
+// leaveAt runs a change through a client against a server whose second
+// answer, to the withdrawal, is answer; the person presses Ctrl-C at the
+// wait, and again when second is set. It answers the wait's output, the
+// server and the command's error.
+func leaveAt(t *testing.T, answer string, bound time.Duration, second bool) (string, *cliServer, error) {
+	t.Helper()
+	expiresAt := soon()
+	srv := newCLIServer(t, expiresAt, pendingSecret, answer)
+	out := &signalling{waiting: make(chan struct{})}
+	again := make(chan os.Signal, 1)
+	client := mcp.NewClient(srv.URL)
+	client.Confirm = (&confirmationWait{
+		out:         out,
+		interactive: func() bool { return true },
+		lines:       func() <-chan []byte { return make(chan []byte) },
+		now:         time.Now,
+		interrupts:  func() (<-chan os.Signal, func()) { return again, func() {} },
+		bound:       bound,
+	}).wait
+
+	ctx, ctrlC := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.CallTool(ctx, "key", map[string]any{"action": "create", "name": "ci"})
+		done <- handleToolError(err, "Create failed")
+	}()
+	<-out.waiting
+	ctrlC()
+	if second {
+		again <- os.Interrupt
+	}
+
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait did not leave")
+	}
+	if !errors.Is(err, prompt.ErrAborted) {
+		t.Errorf("leaving must exit 130, got %v", err)
+	}
+	out.mu.Lock()
+	defer out.mu.Unlock()
+	return out.text.String(), srv, err
+}
+
+// Ctrl-C withdraws the request by the same call, its secret and the
+// withdrawal in _meta, and the one line says what the CYFR found: a
+// cancel only when it made one.
+func TestConfirmationWait_CtrlCWithdrawsTheRequest(t *testing.T) {
+	for _, c := range []struct {
+		why, answer, want string
+	}{
+		{"withdrawn now", "error:-33101", "Cancelled " + pendingRef + "; nothing was changed."},
+		{"no longer waiting", "error:-32602", pendingRef + " was no longer waiting; nothing was changed."},
+		{"refused otherwise", "error:-33103", pendingRef + " could not be cancelled: it still waits in Prism until "},
+	} {
+		t.Run(c.why, func(t *testing.T) {
+			out, srv, err := leaveAt(t, c.answer, 5*time.Second, false)
+			if !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("the line:\n%s\nwant it to begin:\n%s", err, c.want)
+			}
+			if !strings.Contains(out, "Ctrl-C to cancel it") {
+				t.Errorf("the wait does not say what Ctrl-C does:\n%s", out)
+			}
+			if got := srv.repeats(); !sameIDs(got, []string{"", pendingSecret}) {
+				t.Fatalf("the withdrawal names the one secret, got %q", got)
+			}
+			srv.mu.Lock()
+			meta, _ := srv.requests[1]["_meta"].(map[string]any)
+			srv.mu.Unlock()
+			if meta[mcp.ConfirmationWithdrawKey] != true {
+				t.Errorf("the second request is no withdrawal: %v", meta)
+			}
+			if strings.Contains(err.Error()+out, "cnf_") {
+				t.Errorf("the terminal shows the secret")
+			}
+		})
+	}
+}
+
+// A withdrawal that does not answer in time, or a second Ctrl-C, leaves at
+// once: the line says the request may still wait in Prism until its
+// deadline, and claims no cancel.
+func TestConfirmationWait_CtrlCLeavesAWithdrawalThatDoesNotAnswer(t *testing.T) {
+	_, _, err := leaveAt(t, "hang", 200*time.Millisecond, false)
+	if !strings.HasPrefix(err.Error(), pendingRef+" was not cancelled in time: it may still wait in Prism until ") {
+		t.Errorf("a withdrawal past its bound: %s", err)
+	}
+
+	start := time.Now()
+	_, _, err = leaveAt(t, "hang", time.Minute, true)
+	if !strings.HasPrefix(err.Error(), "Left without cancelling "+pendingRef+": it may still wait in Prism until ") {
+		t.Errorf("a second Ctrl-C: %s", err)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("a second Ctrl-C waited %v", elapsed)
 	}
 }
 

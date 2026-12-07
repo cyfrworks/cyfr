@@ -29,6 +29,9 @@ type JSONRPCError struct {
 	Data    any    `json:"data,omitempty"`
 }
 
+// Error is the error's message, as the server wrote it.
+func (e *JSONRPCError) Error() string { return e.Message }
+
 // ToolCallParams are the parameters for tools/call.
 type ToolCallParams struct {
 	Name      string          `json:"name"`

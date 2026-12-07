@@ -473,4 +473,134 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
       assert %{"error" => %{"code" => -32_602}} = json_response(conn, 400)
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # The withdrawal
+  # ---------------------------------------------------------------------------
+
+  describe "a tools/call that withdraws under _meta" do
+    defp withdraw(id), do: %{@key => id, Protocol.meta_confirmation_withdraw_key() => true}
+
+    defp record(ctx, id) do
+      {:ok, row} = Arca.PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(id))
+      row
+    end
+
+    defp cancels_seen(ctx) do
+      handler = {__MODULE__, make_ref()}
+      test = self()
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :sanctum, :confirmation, :cancelled],
+          &__MODULE__.handle_telemetry/4,
+          test
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      ctx
+    end
+
+    # Nothing was waiting for this pair: one answer, whatever the reason,
+    # naming only the ref the caller derives from its own secret.
+    defp nothing_waited!(conn, id) do
+      assert %{"error" => %{"code" => -32_602, "message" => message}} = json_response(conn, 400)
+      assert message == "confirmation not found: " <> Prima.Confirmation.ref(id)
+      refute conn.resp_body =~ id
+    end
+
+    test "by the request's own secret and credential cancels its pending record, says so, " <>
+           "and makes nothing",
+         %{token: token, ctx: ctx, user: user} do
+      cancels_seen(ctx)
+      {id, _expires_at} = signal!(tools_call(token, "vault", entry("withdrawn-key")))
+
+      conn = tools_call(token, "vault", entry("withdrawn-key"), withdraw(id))
+
+      assert %{"error" => %{"code" => -33_101, "message" => message}} = json_response(conn, 400)
+
+      assert message ==
+               "The change was cancelled while it waited for confirmation, so nothing was changed"
+
+      refute conn.resp_body =~ id
+      assert record(ctx, id).state == "cancelled"
+      assert open_records(ctx, user) == []
+      assert entries(ctx, "withdrawn-key") == []
+
+      ref = Prima.Confirmation.ref(id)
+
+      assert_receive {:telemetry_seen, [:cyfr, :sanctum, :confirmation, :cancelled], _,
+                      %{ref: ^ref}}
+
+      # A second withdrawal claims no cancel it did not make.
+      nothing_waited!(tools_call(token, "vault", entry("withdrawn-key"), withdraw(id)), id)
+    end
+
+    test "of a request the person already confirmed cancels it the same way, and its repeat " <>
+           "makes nothing",
+         %{token: token, ctx: ctx, user: user} do
+      TestContext.passkey!(user.id)
+      {id, _expires_at} = signal!(tools_call(token, "vault", entry("confirmed-key")))
+      TestContext.prove!(ctx, id)
+      assert record(ctx, id).state == "confirmed"
+
+      conn = tools_call(token, "vault", entry("confirmed-key"), withdraw(id))
+      assert %{"error" => %{"code" => -33_101}} = json_response(conn, 400)
+      assert record(ctx, id).state == "cancelled"
+
+      conn = tools_call(token, "vault", entry("confirmed-key"), repeat(id))
+      assert %{"result" => %{"isError" => true}} = json_response(conn, 200)
+      assert entries(ctx, "confirmed-key") == []
+    end
+
+    test "by the right secret under another credential of the same person changes nothing",
+         %{token: token, ctx: ctx} do
+      {id, _expires_at} = signal!(tools_call(token, "vault", entry("theirs-key")))
+      {:ok, other} = TestContext.create_session(ctx)
+
+      nothing_waited!(tools_call(other.token, "vault", entry("theirs-key"), withdraw(id)), id)
+      assert record(ctx, id).state == "pending"
+    end
+
+    test "by the opener with another secret changes nothing", %{token: token, ctx: ctx} do
+      {id, _expires_at} = signal!(tools_call(token, "vault", entry("wrong-secret-key")))
+      wrong = Prima.CredentialShape.mint(:confirmation_secret)
+
+      nothing_waited!(
+        tools_call(token, "vault", entry("wrong-secret-key"), withdraw(wrong)),
+        wrong
+      )
+
+      assert record(ctx, id).state == "pending"
+    end
+
+    test "of a request the person cancelled claims no cancel", %{token: token, ctx: ctx} do
+      {id, _expires_at} = signal!(tools_call(token, "vault", entry("cancelled-first-key")))
+      {:ok, _} = Arca.PendingConfirmations.cancel(Context.actor(ctx), Prima.Confirmation.ref(id))
+
+      nothing_waited!(tools_call(token, "vault", entry("cancelled-first-key"), withdraw(id)), id)
+    end
+
+    test "with no confirmation named, or a value other than true, is refused -32602 at 400 " <>
+           "and runs nothing",
+         %{token: token, ctx: ctx, user: user} do
+      {id, _expires_at} = signal!(tools_call(token, "vault", entry("unflagged-key")))
+      key = Protocol.meta_confirmation_withdraw_key()
+
+      for meta <- [%{key => true}, %{@key => id, key => "true"}, %{@key => id, key => false}] do
+        conn = tools_call(token, "vault", entry("unflagged-key"), meta)
+
+        assert %{"error" => %{"code" => -32_602, "message" => message}} =
+                 json_response(conn, 400),
+               "#{inspect(meta)} was not refused"
+
+        assert message =~ key
+        refute conn.resp_body =~ id
+      end
+
+      assert [%{state: "pending"}] = open_records(ctx, user)
+      assert entries(ctx, "unflagged-key") == []
+    end
+  end
 end

@@ -354,6 +354,16 @@ defmodule Sanctum.Consent do
   defdelegate authorize_interactive_in_chain(ctx), to: Sanctum.Consent.Authz
 
   @doc """
+  Withdraw the request whose secret `ctx.confirmation_id` holds, by the
+  credential that opened it (`Sanctum.Consent.Authz.withdraw/1`): always
+  an error, `{:conflict, _}` (the cancelled answer) when it was cancelled
+  now and `{:not_found, "confirmation", ref}` when nothing of this pair's
+  was waiting.
+  """
+  @spec withdraw(Sanctum.Context.t()) :: {:error, term()}
+  defdelegate withdraw(ctx), to: Sanctum.Consent.Authz
+
+  @doc """
   Decide `change`, a change to a program row's definition
   (`program_definition`, `Sanctum.Pairing`): its operation, its exact
   arguments and its preview (`Sanctum.Consent.Authz.confirm/3`). Every

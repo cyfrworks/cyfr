@@ -58,6 +58,30 @@ func (e *UnreachableError) Unwrap() error { return e.Err }
 // request-log row records, and never the tool's arguments.
 const ConfirmationIDKey = "cyfr/confirmationId"
 
+// ConfirmationWithdrawKey is the request metadata key that, true beside
+// ConfirmationIDKey, makes a tools/call withdraw the request that secret
+// names rather than repeat it: the asker leaving its wait.
+const ConfirmationWithdrawKey = "cyfr/confirmationWithdraw"
+
+// The JSON-RPC codes a withdrawal is answered with: the cancelled refusal
+// when the request was withdrawn now, and the confirmation not found when
+// nothing of this caller's was waiting under its secret.
+const (
+	codeConflict      = -33101
+	codeInvalidParams = -32602
+)
+
+// Withdrawal is what withdrawing a pending confirmation found.
+type Withdrawal int
+
+const (
+	// Withdrawn is a request that waited and was cancelled now.
+	Withdrawn Withdrawal = iota + 1
+	// NotWaiting is a request that no longer waited: ended, expired or
+	// gone, so no cancel was made.
+	NotWaiting
+)
+
 // ConfirmFunc is asked, each time a tool call is answered
 // confirmation_required, whether to repeat the call. `pending` is that
 // answer; `again` is true when it answered a repeat with the same id, so the
@@ -183,7 +207,7 @@ func encodeHeaderValue(v string) string {
 // as written (UseNumber), so an integer past 2^53 is sent exactly. A repeat of a
 // sensitive change also carries the confirmation's secret id under
 // ConfirmationIDKey; every other request carries none.
-func withMeta(params any, progressToken, confirmationID string) map[string]any {
+func withMeta(params any, progressToken, confirmationID string, withdraw bool) map[string]any {
 	m := map[string]any{}
 	if params != nil {
 		if b, err := json.Marshal(params); err == nil {
@@ -208,6 +232,9 @@ func withMeta(params any, progressToken, confirmationID string) map[string]any {
 	}
 	if confirmationID != "" {
 		meta[ConfirmationIDKey] = confirmationID
+		if withdraw {
+			meta[ConfirmationWithdrawKey] = true
+		}
 	}
 	m["_meta"] = meta
 	return m
@@ -259,6 +286,7 @@ func (c *Client) repeatConfirmed(ctx context.Context, name string, encoded json.
 
 	again := false
 	for {
+		pending.withdraw = c.withdrawer(name, encoded, id)
 		if waitErr := c.Confirm(ctx, pending, again); waitErr != nil {
 			return nil, waitErr
 		}
@@ -270,6 +298,37 @@ func (c *Client) repeatConfirmed(ctx context.Context, name string, encoded json.
 			return result, err
 		}
 		pending, again = next, true
+	}
+}
+
+// withdrawer withdraws the request the secret id names, as the same call
+// with ConfirmationWithdrawKey beside it: the server runs no change, and
+// answers what it found (Withdrawal) as an error by its code.
+func (c *Client) withdrawer(name string, encoded json.RawMessage, id string) func(context.Context) (Withdrawal, error) {
+	return func(ctx context.Context) (Withdrawal, error) {
+		req := JSONRPCRequest{
+			JSONRPC: "2.0",
+			ID:      int(c.nextID.Add(1)),
+			Method:  "tools/call",
+			Params:  ToolCallParams{Name: name, Arguments: encoded},
+		}
+		resp, err := c.doRequestOnce(ctx, req, "", id, true, nil)
+		if err == nil && resp.Error != nil {
+			err = rpcError(resp.Error)
+		}
+		var answered *JSONRPCError
+		if errors.As(err, &answered) {
+			switch answered.Code {
+			case codeConflict:
+				return Withdrawn, nil
+			case codeInvalidParams:
+				return NotWaiting, nil
+			}
+		}
+		if err == nil {
+			err = errors.New("the withdrawal was answered as a success")
+		}
+		return 0, err
 	}
 }
 
@@ -340,7 +399,7 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 		progressToken = fmt.Sprintf("prog-%d", req.ID)
 	}
 
-	resp, err := c.doRequestOnce(ctx, req, progressToken, confirmationID, onProgress)
+	resp, err := c.doRequestOnce(ctx, req, progressToken, confirmationID, false, onProgress)
 	if err != nil {
 		return nil, err
 	}
@@ -409,6 +468,22 @@ type ConsentError struct {
 	// The client that was refused and the context of its call, for Read.
 	asked *Client
 	ctx   context.Context
+
+	// withdraw withdraws a pending confirmation's request, set on the
+	// answer a wait is asked about (Client.Confirm).
+	withdraw func(context.Context) (Withdrawal, error)
+}
+
+// Withdraw withdraws the request a pending confirmation waits on, by the
+// secret and the credential that asked: a wait the person leaves. It
+// answers what the CYFR found, or the error that kept it from answering,
+// when the request may still wait. Only a confirmation_required answer a
+// wait was asked about can be withdrawn.
+func (e *ConsentError) Withdraw(ctx context.Context) (Withdrawal, error) {
+	if e.withdraw == nil {
+		return 0, errors.New("this answer names no request to withdraw")
+	}
+	return e.withdraw(ctx)
 }
 
 // Address is the address of the CYFR that answered e, "" when no call did.
@@ -465,7 +540,7 @@ func rpcError(e *JSONRPCError) error {
 	if _, ok := consentTagByCode[e.Code]; ok {
 		return consentError(e)
 	}
-	return fmt.Errorf("%s", e.Message)
+	return e
 }
 
 // ProgressFunc receives the params of a notifications/progress sent while a
@@ -490,8 +565,8 @@ func withRequestID(err error, requestID string) error {
 	return fmt.Errorf("%w (request id %s)", err, requestID)
 }
 
-func (c *Client) doRequestOnce(ctx context.Context, req JSONRPCRequest, progressToken, confirmationID string, onProgress ProgressFunc) (*JSONRPCResponse, error) {
-	req.Params = withMeta(req.Params, progressToken, confirmationID)
+func (c *Client) doRequestOnce(ctx context.Context, req JSONRPCRequest, progressToken, confirmationID string, withdraw bool, onProgress ProgressFunc) (*JSONRPCResponse, error) {
+	req.Params = withMeta(req.Params, progressToken, confirmationID, withdraw)
 
 	body, err := json.Marshal(req)
 	if err != nil {

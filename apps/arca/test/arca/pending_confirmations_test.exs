@@ -690,6 +690,62 @@ defmodule Arca.PendingConfirmationsTest do
     end
   end
 
+  describe "withdraw/3" do
+    test "the opener with the secret cancels its open record, pending or confirmed, once",
+         %{actor: actor} do
+      pending_secret = secret()
+      pending = record(actor, secret: pending_secret)
+      {:ok, _} = open(actor, pending)
+
+      assert {:ok, %{state: "cancelled"}} =
+               PendingConfirmations.withdraw(actor, pending_secret, @opener)
+
+      assert {:error, :not_open} = PendingConfirmations.withdraw(actor, pending_secret, @opener)
+
+      confirmed_secret = secret()
+      confirmed = record(actor, secret: confirmed_secret)
+      confirmed!(actor, confirmed)
+
+      assert {:ok, %{state: "cancelled"}} =
+               PendingConfirmations.withdraw(actor, confirmed_secret, @opener)
+
+      assert {:error, :cancelled} =
+               PendingConfirmations.consume(actor, confirmed_secret, expected(confirmed))
+    end
+
+    test "another credential, another secret, the ref, an expired or ended record, or another " <>
+           "athanor withdraw nothing, alike",
+         %{actor: actor} do
+      held = secret()
+      rec = record(actor, secret: held)
+      {:ok, _} = open(actor, rec)
+
+      for {why, actor_, id, opener} <- [
+            {"another credential", actor, held, @other_opener},
+            {"another secret", actor, secret(), @opener},
+            {"the ref presented as the secret", actor, rec.id, @opener},
+            {"another athanor", %{actor | athanor_id: "ath_cnf_other"}, held, @opener}
+          ] do
+        assert {:error, :not_open} = PendingConfirmations.withdraw(actor_, id, opener), why
+      end
+
+      assert {:ok, %{state: "pending"}} = PendingConfirmations.get(actor, rec.id)
+
+      expired_secret = secret()
+      expired = record(actor, secret: expired_secret)
+      {:ok, _} = open(actor, expired)
+      expire!(expired.id)
+      assert {:error, :not_open} = PendingConfirmations.withdraw(actor, expired_secret, @opener)
+      assert {:ok, %{state: "pending"}} = PendingConfirmations.get(actor, expired.id)
+
+      ended_secret = secret()
+      ended = record(actor, secret: ended_secret)
+      {:ok, _} = open(actor, ended)
+      {:ok, _} = PendingConfirmations.cancel(actor, ended.id)
+      assert {:error, :not_open} = PendingConfirmations.withdraw(actor, ended_secret, @opener)
+    end
+  end
+
   describe "voiding" do
     test "a record whose confirming client is revoked is voided and refused", %{actor: actor} do
       client = client!(actor)

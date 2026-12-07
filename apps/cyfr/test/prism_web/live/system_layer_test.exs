@@ -5499,6 +5499,39 @@ defmodule PrismWeb.SystemLayerTest do
     end
   end
 
+  describe "a request its asker withdrew" do
+    test "leaves the page it showed on, and no page that mounts after shows it", %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      other = other_session!(person_context(user, athanor))
+      session = %{"athanor_id" => athanor.id, "test" => self()}
+
+      {:ok, view, _html} = live_isolated(conn, Host, session: view_session(session))
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               PrismWeb.Ops.call_tool(other, "vault/create", %{
+                 "name" => "withdrawn-#{System.unique_integer([:positive])}",
+                 "kind" => "api_key",
+                 "fields" => %{"KEY" => "sk-withdrawn"},
+                 "destination" => %{"hosts" => ["api.example.com"]}
+               })
+
+      prompt_id = Prompt.confirmation_id(Prima.Confirmation.ref(id))
+      wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "the opened fact")
+
+      # The asker leaves its wait, as the terminal's Ctrl-C does.
+      assert {:error, {:conflict, _cancelled}} =
+               Sanctum.Consent.withdraw(%{other | confirmation_id: id})
+
+      wait_until(fn -> open_prompt(view) == nil end, 2_000, "the cancelled fact")
+
+      {:ok, again, _html} = live_isolated(conn, Host, session: view_session(session))
+      assert open_prompt(again) == nil
+      end_views()
+    end
+  end
+
   describe "a fact that races the layer's read of what waits" do
     # The page mounts while its layer's first read of the pending records
     # is held in the page's own process, before the read (`:admitted`, the
