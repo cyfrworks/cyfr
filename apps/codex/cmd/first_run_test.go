@@ -350,6 +350,7 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 			t.Cleanup(func() { fetchScaffold = saved })
 			fetchScaffold = func(string) (scaffoldRelease, error) { return nil, c.err }
 			askTerminal = func() bool { return false }
+			t.Cleanup(func() { _ = upCmd.Flags().Set("no-pull", "false") })
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err == nil || ExitStatus(err) != exitFailure || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("the first run answered %v (exit %d), want it to say %q", err, ExitStatus(err), c.says)
