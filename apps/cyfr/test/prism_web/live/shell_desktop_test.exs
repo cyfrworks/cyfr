@@ -1643,11 +1643,13 @@ defmodule PrismWeb.ShellDesktopTest do
       _ = render(view)
       refute_push_event(view, "navigate", %{to: _})
 
-      # Settings over the canvas: the same press closes it on the canvas.
+      # Settings over the canvas: the same press closes it on the canvas,
+      # a new entry in the history, so Back opens Settings again.
       render_hook(view, "page_shown", %{"desktop" => false})
       send(view.pid, {:show_thread, workspace.id})
       _ = render(view)
-      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      assert_push_event(view, "navigate", move)
+      assert move == %{to: to}
       assert Frames.visible_canvas(frames(view)) == workspace.id
     end
 
@@ -1672,10 +1674,12 @@ defmodule PrismWeb.ShellDesktopTest do
       refute_push_event(view, "navigate", %{to: _})
 
       # Settings over the workspace thread's canvas: its close lands on that
-      # thread's address, so a reload shows it.
+      # thread's address, so a reload shows it, as a new entry in the
+      # history, so Back opens Settings again.
       render_hook(view, "page_shown", %{"desktop" => false})
       render_hook(view, "show_canvas", %{})
-      assert_push_event(view, "navigate", %{to: ^here, replace: true})
+      assert_push_event(view, "navigate", move)
+      assert move == %{to: here}
       assert Frames.visible_canvas(frames(view)) == workspace.id
 
       # An app named by the desktop's address over the workspace thread's
@@ -1688,7 +1692,8 @@ defmodule PrismWeb.ShellDesktopTest do
       render_hook(view, "switch_canvas", %{"canvas" => "daily"})
       render_hook(view, "page_shown", %{"desktop" => false})
       render_hook(view, "show_canvas", %{})
-      assert_push_event(view, "navigate", %{to: ^today, replace: true})
+      assert_push_event(view, "navigate", move)
+      assert move == %{to: today}
       assert Frames.visible_canvas(frames(view)) == "daily"
     end
 

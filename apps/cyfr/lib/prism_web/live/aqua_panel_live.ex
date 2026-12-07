@@ -1086,6 +1086,7 @@ defmodule PrismWeb.AquaPanelLive do
               type="button"
               phx-click="show_thread"
               phx-value-id={@thread.id}
+              title="Show the daily thread's canvas, where the card waits"
               class="shrink-0 text-xs text-amber-300 hover:underline"
             >
               Needs you

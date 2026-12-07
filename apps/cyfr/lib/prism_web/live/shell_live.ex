@@ -638,7 +638,8 @@ defmodule PrismWeb.ShellLive do
 
   # The canvas this screen shows, asked by a page's close or the brand:
   # the thread shown asked as a press in Aqua's panel asks it
-  # (`shown_asked/2`), so a page over it moves to its address and closes.
+  # (`shown_asked/2`), so a page over it moves to its address, as a new
+  # entry, and closes.
   # A screen that shows no canvas yet sends the page to the desktop's.
   def handle_event("show_canvas", _params, socket) do
     case Frames.visible_canvas(socket.assigns.frames) do
@@ -2742,15 +2743,17 @@ defmodule PrismWeb.ShellLive do
 
   # A thread asked to be shown (`{:show_thread, subject}`), switched to as
   # a switch is; asked while a page covers the canvas of that very thread,
-  # the address follows it all the same, so the page closes and its canvas
-  # shows.
+  # the page moves to that thread's address as a new entry, so the page
+  # closes, its canvas shows and Back opens the page again. A replace
+  # would leave the entry under the page, that same address, twice, and
+  # LiveView takes no Back to the address it is at.
   defp shown_asked(socket, subject) do
     leaving = Frames.visible_canvas(socket.assigns.frames)
     socket = switch_followed(socket, %{"canvas" => subject})
 
     if socket.assigns.covered and leaving == subject and
          Frames.visible_canvas(socket.assigns.frames) == subject,
-       do: follow_address(socket),
+       do: push_event(socket, "navigate", %{to: shown_path(socket)}),
        else: socket
   end
 
