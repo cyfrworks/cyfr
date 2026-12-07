@@ -68,10 +68,11 @@ func DeviceFolder() (string, error) {
 // kept from its paste, while this device is not admitted there, so that a
 // quit before the device's first hello brought it loses nothing (Join);
 // the code goes once that hello is admitted or refused for good (spend),
-// or with the entry; where the browser redeems it on the CYFR's
-// invitation page instead (the passkey road, which cyfr does not know),
-// it stays until the entry goes. It is never shown or logged: the list's
-// file is this user's alone (Homes).
+// or with the entry. On the passkey road, where this computer's key is
+// offered beside the passkey, a code the browser spent on the CYFR's
+// invitation page goes the same way: at that key's first admitted hello,
+// or with the entry. It is never shown or logged: the list's file is this
+// user's alone (Homes).
 type ClientRecord struct {
 	Project     string          `json:"project,omitempty"`
 	Directory   string          `json:"directory,omitempty"`
