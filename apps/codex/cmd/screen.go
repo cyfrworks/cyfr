@@ -67,7 +67,7 @@ var screenPath = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 var accessScreenCmd = &cobra.Command{
 	Use:   "screen <on|off>",
 	Short: "Show CYFR on this machine's own screen, or give the screen back to its login prompt",
-	Long: `Show CYFR full-screen on this machine's own screen at power-on, with no desktop, on Ubuntu 26.04 LTS on amd64 or arm64. The screen runs the CYFR app on this machine, self-contained: it sets CYFR up with your name and a PIN (a passphrase on a machine without a TPM chip), making your account with this box its first device and showing your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR.
+	Long: `Show CYFR full-screen on this machine's own screen at power-on, alone on it with no login prompt, on Ubuntu 26.04 LTS on amd64 or arm64. The screen runs the CYFR app on this machine, self-contained: it sets CYFR up with your name and a PIN (a passphrase on a machine without a TPM chip), making your account with this box its first device and showing your recovery code, or adds the box to the account you have once a device of yours approves it; then it opens Prism. It locks after five minutes without input, whatever is playing on it, at a suspend and from its Lock, and unlocks with the PIN. It never starts or stops CYFR.
 
   on   shows CYFR on the screen from the next power-on: it says what it does, shows the commands and runs them through one sudo, asking nothing; Ctrl-C at sudo's prompt stops with nothing changed. Where the machine lacks the CYFR app of this cyfr's release, it first downloads the app's package and installs it only as the release's signed checksums name it. Run it again to rewrite what shows CYFR.
   off  gives the screen back to its login prompt, leaving the packages, the CYFR app among them`,
@@ -112,18 +112,20 @@ func runScreenOn(ctx context.Context, out io.Writer) error {
 // screenShellCmd and screenAppCmd are the screen's own, which the CYFR app
 // and the screen's launcher run, and no person.
 var screenShellCmd = &cobra.Command{
-	Use:   "screen-shell",
-	Short: "Run this machine's screen: its pages, keyboard and idle lock, for the CYFR app that started it (the app runs it)",
-	Args:  cobra.NoArgs,
+	Use:    "screen-shell",
+	Hidden: true,
+	Short:  "Run this machine's screen: its pages, keyboard and idle lock, for the CYFR app that started it (the app runs it)",
+	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runScreenShell(cmd.Context(), shell.ListenLoopback, os.Stdin, os.Stdout)
 	},
 }
 
 var screenAppCmd = &cobra.Command{
-	Use:   "screen-app DIR",
-	Short: "Start the CYFR app as this machine's screen for the project in DIR, on the route its CYFR takes (the screen's launcher runs it)",
-	Args:  cobra.ExactArgs(1),
+	Use:    "screen-app DIR",
+	Hidden: true,
+	Short:  "Start the CYFR app as this machine's screen for the project in DIR, on the route its CYFR takes (the screen's launcher runs it)",
+	Args:   cobra.ExactArgs(1),
 	RunE: func(_ *cobra.Command, args []string) error {
 		return screenExec(screenAppArgs(args[0]))
 	},
@@ -176,13 +178,17 @@ func screenOffered() bool {
 }
 
 // screenStatus is cyfr access status's line for this machine's own
-// screen, read from the unit `cyfr access screen on` installs
-// (screenInstalled): it shows CYFR, or on Ubuntu 26.04, where it could, it
-// does not; elsewhere "".
+// screen, read from its cyfr-screen service as cyfr up's ending reads it
+// (machine.screenService): it shows CYFR where the service runs, from the
+// next power-on where it is enabled and has not started, and on Ubuntu
+// 26.04, where it could, it does not; elsewhere "".
 func screenStatus() string {
+	enabled, active, _ := machine.screenService()
 	switch {
-	case screenInstalled():
+	case active:
 		return "This machine's own screen: shows CYFR"
+	case enabled:
+		return "This machine's own screen: shows CYFR from the next power-on"
 	case machine.supported():
 		return "This machine's own screen: does not show CYFR"
 	}
@@ -220,6 +226,9 @@ func screenOn(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	sum, err := screenAppSum(ctx)
+	if ctx.Err() != nil {
+		return interruption{errScreenInterrupted}
+	}
 	if err != nil {
 		return err
 	}
@@ -420,7 +429,7 @@ func screenOff(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	defer machine.forget()
-	if err := rootStep(ctx, out, "These commands give this machine's screen back to its login prompt, as root:", screenOffCommands, "cyfr access screen off", "Interrupted; the screen still shows CYFR, so nothing was changed."); err != nil {
+	if err := rootStep(ctx, out, "These commands give this machine's screen back to its login prompt, as root:", screenOffCommands, "cyfr access screen off", "Interrupted; nothing was run as root, so nothing was changed."); err != nil {
 		return err
 	}
 	if machine.apply(screenOffCommands) != nil {

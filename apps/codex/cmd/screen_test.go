@@ -256,9 +256,10 @@ func TestScreenOnInstallsOnlyAVerifiedApp(t *testing.T) {
 // interrupt, exit 130, saying nothing was changed: the package it fetched
 // is gone, no folder it made stays, nothing ran as root, and the commands
 // shown were the ones that install the package the checksums name. An
-// interrupt during the download ends it the same way.
+// interrupt during the download, or during the read of the release's
+// checksums, ends it the same way.
 func TestScreenOnInterruptedChangesNothing(t *testing.T) {
-	for _, at := range []string{"sudo's prompt", "the download"} {
+	for _, at := range []string{"sudo's prompt", "the download", "the checksums' read"} {
 		t.Run(at, func(t *testing.T) {
 			s := screenProject(t)
 			s.installed, s.app = []string{"labwc", "wvkbd", "swayidle"}, ""
@@ -267,7 +268,16 @@ func TestScreenOnInterruptedChangesNothing(t *testing.T) {
 			dir, _ := os.Getwd()
 			before := listing(t, ".")
 			var ctx context.Context
-			if at == "the download" {
+			switch at {
+			case "the checksums' read":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				appPackageSum = func(c context.Context, _, _, _ string) (string, error) {
+					cancel()
+					return "", c.Err()
+				}
+			case "the download":
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(context.Background())
 				t.Cleanup(cancel)
@@ -279,13 +289,13 @@ func TestScreenOnInterruptedChangesNothing(t *testing.T) {
 					}
 					return nil, c.Err()
 				}
-			} else {
+			default:
 				ctx = interruptAtSudo(t, &machine.authenticate)
 			}
 			var out bytes.Buffer
 			err := runScreenOn(ctx, &out)
 			wantInterrupted(t, err, "Interrupted; CYFR was not put on this machine's screen, so nothing was changed.")
-			if *fetched != 1 || s.applied != nil {
+			if downloads := map[bool]int{true: 0, false: 1}[at == "the checksums' read"]; *fetched != downloads || s.applied != nil {
 				t.Errorf("downloaded the app %d times, applied %q:\n%s", *fetched, s.applied, out.String())
 			}
 			if after := listing(t, "."); !maps.Equal(before, after) {
@@ -643,6 +653,21 @@ func TestScreenOffRunsTheCommandsThroughOneSudo(t *testing.T) {
 	}
 	if len(s.applied) != 2 || !slices.Equal(s.applied[0], screenGivenBack) || s.forgotten != 2 {
 		t.Fatalf("applied %q, forgotten %d", s.applied, s.forgotten)
+	}
+}
+
+// An interrupt at sudo's prompt ends `cyfr access screen off` as an
+// interrupt, exit 130, in a sentence true whatever the screen shows: it
+// never looks, and here screen on never ran. Nothing ran as root.
+func TestScreenOffInterruptedChangesNothing(t *testing.T) {
+	s := screenProject(t)
+	askInput = noInput{t}
+	ctx := interruptAtSudo(t, &machine.authenticate)
+	var out bytes.Buffer
+	err := screenOff(ctx, &out)
+	wantInterrupted(t, err, "Interrupted; nothing was run as root, so nothing was changed.")
+	if s.applied != nil {
+		t.Errorf("applied %q:\n%s", s.applied, out.String())
 	}
 }
 

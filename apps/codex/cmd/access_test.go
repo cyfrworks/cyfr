@@ -426,25 +426,31 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 }
 
 // `cyfr access status` says, in its own line under how CYFR is reached,
-// whether this machine's own screen shows CYFR, as the unit `cyfr access
-// screen on` installs says; on a machine whose screen could not show it,
-// it says nothing of the screen.
+// whether this machine's own screen shows CYFR, now or from the next
+// power-on, as its cyfr-screen service says; on a machine whose screen
+// could not show it, it says nothing of the screen.
 func TestAccessStatusSaysWhetherTheScreenShowsCYFR(t *testing.T) {
 	s := newAccessProject(t)
 	head := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{access.ProfileLink}}
 	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate)}
-	savedInstalled, savedSupported := screenInstalled, machine.supported
-	t.Cleanup(func() { screenInstalled, machine.supported = savedInstalled, savedSupported })
+	savedInstalled, savedService, savedSupported := screenInstalled, machine.screenService, machine.supported
+	t.Cleanup(func() {
+		screenInstalled, machine.screenService, machine.supported = savedInstalled, savedService, savedSupported
+	})
+	// The unit is present wherever the service is enabled: screen on
+	// installs and enables it and starts it at the next power-on.
 	for _, c := range []struct {
-		name                 string
-		installed, supported bool
-		want                 string
+		name                       string
+		enabled, active, supported bool
+		want                       string
 	}{
-		{"on", true, true, "\n  This machine's own screen: shows CYFR\n"},
-		{"off", false, true, "\n  This machine's own screen: does not show CYFR\n"},
-		{"another system", false, false, ""},
+		{"running", true, true, true, "\n  This machine's own screen: shows CYFR\n"},
+		{"before the reboot", true, false, true, "\n  This machine's own screen: shows CYFR from the next power-on\n"},
+		{"off", false, false, true, "\n  This machine's own screen: does not show CYFR\n"},
+		{"another system", false, false, false, ""},
 	} {
-		screenInstalled = func() bool { return c.installed }
+		screenInstalled = func() bool { return c.enabled }
+		machine.screenService = func() (bool, bool, error) { return c.enabled, c.active, nil }
 		machine.supported = func() bool { return c.supported }
 		var out bytes.Buffer
 		if err := runAccessStatus(context.Background(), &out); err != nil {
