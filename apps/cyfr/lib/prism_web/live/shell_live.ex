@@ -135,6 +135,15 @@ defmodule PrismWeb.ShellLive do
   `show_canvas` to this view: the thread shown is asked as a press in
   Aqua's panel asks it, so the page closes onto its canvas at its
   address, and a reload shows that thread.
+  Which thread is shown is this view's alone. Its hook keeps a mirror in
+  the page's history entry, the workspace thread's id and nothing else,
+  written only from what this view tells it (`thread_shown`), and hands
+  it back as `switch_canvas` marked `held` when the shell begins, at a
+  reload or a rejoin, on a Dashboard page's address, which names no
+  thread: decided as any switch is, so the page stays over the thread it
+  was opened over and its close returns there. A page opened into a new
+  tab has no entry of its own to read, so the daily thread's canvas is
+  under it.
   A page a turn of Aqua's opens for the person, the Schedules form it
   filled, reaches this view from Aqua's panel (`{:open_page, href}`) and
   opens over the canvas as any of Prism's pages does.
@@ -631,10 +640,11 @@ defmodule PrismWeb.ShellLive do
     {:reply, %{desktop: shown_path(socket)}, socket}
   end
 
-  # Whether a Dashboard page is drawn over the desktop now, as the
-  # desktop's own hook reads the page's address after each move.
-  def handle_event("page_shown", %{"desktop" => desktop?}, socket) when is_boolean(desktop?),
-    do: {:noreply, assign(socket, :covered, not desktop?)}
+  # Whether a Dashboard page is drawn over the desktop now: the page's
+  # address, as the desktop's own hook reads it after each move and at a
+  # rejoin, read as the join's is (`covered_at?/1`).
+  def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path),
+    do: {:noreply, assign(socket, :covered, covered_at?(path))}
 
   # The canvas this screen shows, asked by a page's close or the brand:
   # the thread shown asked as a press in Aqua's panel asks it
@@ -904,8 +914,20 @@ defmodule PrismWeb.ShellLive do
   # follows the thread still shown. The address the page opened at
   # (`first`) names the screen's first thread, no move from the daily
   # thread its mount placed, so it leaves no `previous`.
+  #
+  # The thread the page's history entry held (`held`), handed back as the
+  # shell begins under a page, is taken only while a page covers the
+  # canvas: an address of the canvas's own names its thread itself. A
+  # thread refused while a page covers the canvas changes nothing and says
+  # nothing: the page stays over the canvas shown.
+  def handle_event("switch_canvas", %{"held" => true}, %{assigns: %{covered: false}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("switch_canvas", %{"canvas" => _named} = params, socket) do
     case switch_target(socket, params) do
+      {%{assigns: %{covered: true}} = socket, nil} ->
+        {:noreply, socket}
+
       {%{assigns: %{arrangement: [_ | _]}} = socket, nil} ->
         {:noreply,
          socket |> put_flash(:error, "This workspace thread is not here.") |> follow_address()}
@@ -2715,15 +2737,23 @@ defmodule PrismWeb.ShellLive do
   # screen comes to show, and the one shown when it reports in. The thread
   # left is this screen's `previous`, kept nowhere but here, so a reload
   # starts with none.
+  # The page's history entry is told too (`thread_shown`, the workspace
+  # thread's id, nil for the daily thread), which the hook keeps there as
+  # a mirror of this view's own.
   defp tell_panel(%{assigns: %{shown: subject}} = socket, subject), do: socket
 
   defp tell_panel(%{assigns: %{aqua_panel: pid}} = socket, subject) when is_pid(pid) do
     send(pid, {:shown, subject})
-    assign(socket, shown: subject, previous: socket.assigns.shown)
+    now_shown(socket, subject)
   end
 
-  defp tell_panel(socket, subject),
-    do: assign(socket, shown: subject, previous: socket.assigns.shown)
+  defp tell_panel(socket, subject), do: now_shown(socket, subject)
+
+  defp now_shown(socket, subject) do
+    socket
+    |> assign(shown: subject, previous: socket.assigns.shown)
+    |> push_event("thread_shown", %{canvas: if(subject != "daily", do: subject)})
+  end
 
   # A switch the page's address did not ask for.
   defp switch_followed(socket, params),
@@ -3693,11 +3723,11 @@ defmodule PrismWeb.ShellLive do
   # without the person's input, so the rule is the layer's, and none of
   # the desktop's handlers decides it. The devices' prompt, which only the
   # person's press raises, is drawn over the page, which stays as it is.
-  # Whether the page's address at the desktop's join is a Dashboard page's:
-  # anything but the desktop's own addresses, `/`, `/a` and `/a/<athanor>`.
-  # A join that names none, as a test's, is the desktop's own.
-  defp covered_at?(path) when is_binary(path),
-    do: not Regex.match?(~r{\A/(a(/[^/]+)?)?/?\z}, path)
+  # Whether the page's address, at the desktop's join and after each move,
+  # is a Dashboard page's: anything but the desktop's own addresses
+  # (`PrismWeb.DesktopLive.own?/1`, the router's answer). A join that names
+  # none, as a test's, is the desktop's own.
+  defp covered_at?(path) when is_binary(path), do: not PrismWeb.DesktopLive.own?(path)
 
   defp covered_at?(_path), do: false
 

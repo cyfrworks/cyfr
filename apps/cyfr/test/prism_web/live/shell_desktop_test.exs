@@ -1645,7 +1645,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       # Settings over the canvas: the same press closes it on the canvas,
       # a new entry in the history, so Back opens Settings again.
-      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       send(view.pid, {:show_thread, workspace.id})
       _ = render(view)
       assert_push_event(view, "navigate", move)
@@ -1676,7 +1676,7 @@ defmodule PrismWeb.ShellDesktopTest do
       # Settings over the workspace thread's canvas: its close lands on that
       # thread's address, so a reload shows it, as a new entry in the
       # history, so Back opens Settings again.
-      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       render_hook(view, "show_canvas", %{})
       assert_push_event(view, "navigate", move)
       assert move == %{to: here}
@@ -1688,13 +1688,69 @@ defmodule PrismWeb.ShellDesktopTest do
       assert_reply(view, %{desktop: ^here})
 
       # Over the daily thread's canvas, the daily thread's.
-      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
       render_hook(view, "switch_canvas", %{"canvas" => "daily"})
-      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       render_hook(view, "show_canvas", %{})
       assert_push_event(view, "navigate", move)
       assert move == %{to: today}
       assert Frames.visible_canvas(frames(view)) == "daily"
+    end
+
+    # The page's history entry keeps the workspace thread shown, as this
+    # view tells its hook (`thread_shown`), and the hook hands it back,
+    # `held`, when the shell begins under a page, at a reload or a rejoin.
+    test "a shell begun under a page shows the thread the page's entry held, tells its hook " <>
+           "each thread shown, and the page's close leaves that thread's address",
+         %{conn: conn, ctx: ctx, user: user} do
+      workspace = workspace!(ctx, user, "Moon report")
+      id = workspace.id
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      settings = PrismWeb.Focus.path(route, "/settings")
+      here = PrismWeb.DesktopLive.thread_path(route, id)
+
+      view = shell!(put_connect_params(conn, %{"_path" => settings}))
+      assert Frames.visible_canvas(frames(view)) == "daily"
+      assert_push_event(view, "thread_shown", %{canvas: nil})
+
+      render_hook(view, "switch_canvas", %{"canvas" => id, "first" => true, "held" => true})
+      assert Frames.visible_canvas(frames(view)) == id
+      assert_push_event(view, "thread_shown", %{canvas: ^id})
+      refute_push_event(view, "navigate", %{to: _})
+
+      render_hook(view, "show_canvas", %{})
+      assert_push_event(view, "navigate", move)
+      assert move == %{to: here}
+    end
+
+    test "a held thread is taken under a page alone, and one refused there changes nothing " <>
+           "and says nothing",
+         %{conn: conn, ctx: ctx, user: user} do
+      workspace = workspace!(ctx, user, "Moon report")
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      # On the desktop's own address, which names its own thread: nothing.
+      view = shell!(put_connect_params(conn, %{"_path" => PrismWeb.DesktopLive.path(route)}))
+      held = %{"canvas" => workspace.id, "first" => true, "held" => true}
+      render_hook(view, "switch_canvas", held)
+      assert Frames.visible_canvas(frames(view)) == "daily"
+
+      # Under a page, a thread the lookup refuses (none of the person's):
+      # the page stays over the daily canvas, with no word and no move.
+      view = shell!(put_connect_params(conn, %{"_path" => PrismWeb.Focus.path(route, "/files")}))
+      missing = Prima.UUID7.generate_id("thread")
+      html = render_hook(view, "switch_canvas", %{held | "canvas" => missing})
+      assert Frames.visible_canvas(frames(view)) == "daily"
+      refute html =~ "This workspace thread is not here."
+      refute_push_event(view, "navigate", %{to: _})
     end
 
     test "the desktop keeps the zone the browser reports as the person's, and one that is no zone leaves it",

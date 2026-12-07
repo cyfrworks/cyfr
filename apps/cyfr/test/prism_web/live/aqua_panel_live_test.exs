@@ -936,7 +936,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
     assert screen(desktop) == "daily"
 
-    render_hook(desktop, "page_shown", %{"desktop" => false})
+    render_hook(desktop, "page_shown", %{"path" => "/a/@me/settings"})
     panel |> element("#aqua-panel-day-waits") |> render_click()
     assert_push_event(desktop, "navigate", move)
     assert move == %{to: PrismWeb.DesktopLive.thread_path(route(mine), "daily")}

@@ -94,17 +94,18 @@ const STEPS = [
   ["policy", ALL],
   ["disconnect", ["chromium"]],
   ["failed_fire", ["chromium"]],
+  ["page_reload", ["chromium"]],
 ];
 
 // The order a browser runs its steps in. The browser-behaviour steps run on
 // the canvases held steady (markets, the probe); the steps on canvas-broken,
-// one of which ends in the fallback, and the socket cut and the scheduler's
-// fire come last.
+// one of which ends in the fallback, the socket cut and the scheduler's
+// fire, and the reload under a page come last.
 const ORDER = [
   "two_canvases", "attention_moves", "switch", "written_canvas", "feed_chart", "app_over_canvas",
   "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
   "activation", "grant_control", "request", "rebound_control", "connection_allowlist", "policy",
-  "validation_failures", "crash_fallback", "disconnect", "failed_fire",
+  "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
 ];
 
 const VIEWPORTS = {
@@ -2632,6 +2633,49 @@ async function stepDisconnect(page, name, proxy, viewport) {
   await showCanvas(page, "start");
 }
 
+// page_reload: Settings opened from the shelf's gear over a workspace
+// thread's canvas and the page reloaded: the same thread's canvas is under
+// the page, and the page's close leaves that thread's address.
+async function stepPageReload(page, name) {
+  const shownName = () => shownThread(page).then((t) => t && t.name).catch(() => null);
+  // Addresses compared decoded: the browser shows the athanor's `@` as it
+  // is, where SHELL_URL encodes it.
+  const pathOf = (href) => decodeURIComponent(new URL(href).pathname);
+  const path = () => pathOf(page.url());
+  const atPath = (want, what) =>
+    lib.waitFor(async () => (path() === want ? true : null), { timeoutMs: 15_000, stepMs: 50, what }).then(() => true, () => false);
+  const daily = pathOf(SHELL_URL);
+  const thread = `${daily}/workspace/${threads.get("markets")}`;
+  const settings = `${daily}/settings`;
+
+  await showCanvas(page, "markets");
+  const atThread = await atPath(thread, "the address of markets");
+  await page.click("#shelf-gear");
+  const opened = await atPath(settings, "the Settings page's address");
+  await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
+
+  await page.reload();
+  await page.waitForSelector("#settings-overlay", { timeout: 30_000 });
+  await page.waitForSelector(".phx-connected", { timeout: 30_000 });
+  const under = await lib.waitFor(async () => ((await shownName()) === "markets" ? true : null),
+    { timeoutMs: 20_000, stepMs: 100, what: "markets under the reloaded page" }).then(() => true, () => false);
+  const underName = await shownName();
+  const reloadedAt = path();
+
+  await page.click("#settings-close");
+  const closedAt = await atPath(thread, "the close leaving the address of markets");
+  const after = await lib.waitFor(async () => ((await shownName()) === "markets" ? true : null),
+    { timeoutMs: 15_000, stepMs: 100, what: "markets shown after the close" }).then(() => true, () => false);
+  const overlay = await page.$("#settings-overlay").then((el) => el !== null).catch(() => null);
+
+  note("page_reload", name, atThread && opened && reloadedAt === settings && under && closedAt && after && overlay === false,
+    {
+      before: { thread: "markets", at_its_address: atThread, settings_opened: opened },
+      reloaded: { at_settings: reloadedAt === settings, canvas_under: underName },
+      closed: { at_markets_address: closedAt, address_is: closedAt ? "markets" : path() === daily ? "the daily thread's" : "another", shows: after ? "markets" : await shownName(), page_gone: overlay === false },
+    });
+}
+
 // failed_fire: the scheduler's own failed fire leaves the fixture's claim
 // acceptable (fixture.exs `failed_fire`).
 async function stepFailedFire(page, name) {
@@ -2887,6 +2931,7 @@ const STEP_FNS = {
   crash_fallback: (page, name, { viewport }) => stepCrashFallback(page, name, viewport),
   disconnect: (page, name, { proxy, viewport }) => stepDisconnect(page, name, proxy, viewport),
   failed_fire: (page, name) => stepFailedFire(page, name),
+  page_reload: (page, name) => stepPageReload(page, name),
 };
 
 let BASE = null;

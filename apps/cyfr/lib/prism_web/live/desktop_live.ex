@@ -69,6 +69,20 @@ defmodule PrismWeb.DesktopLive do
   def path(route), do: PrismWeb.Focus.path(route, "")
 
   @doc """
+  Whether `path` is one of this page's own addresses, the canvas's: the
+  router serves it with this view. Every other address of the session is
+  a Dashboard page drawn over the canvas (`PrismWeb.ShellLive`'s
+  `covered`).
+  """
+  @spec own?(String.t()) :: boolean()
+  def own?(path) when is_binary(path) do
+    case Phoenix.Router.route_info(CyfrWeb.Router, "GET", path, "") do
+      %{phoenix_live_view: live} when is_tuple(live) -> elem(live, 0) == __MODULE__
+      _other -> false
+    end
+  end
+
+  @doc """
   The address of thread `subject` in the athanor `route` names: a
   workspace thread's own, `/a/<route>/workspace/<id>`, and the daily
   thread's, the desktop's (`path/1`).

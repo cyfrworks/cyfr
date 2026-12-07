@@ -606,7 +606,7 @@ defmodule PrismWeb.ShellPromptsTest do
       page |> element(~s(button[phx-click="show_add"][phx-value-mode="fields"])) |> render_click()
       assert has_element?(page, "#vault-create-form")
 
-      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       assert assigns(view).covered
 
       view |> element("#shell-devices") |> render_click()
@@ -711,7 +711,7 @@ defmodule PrismWeb.ShellPromptsTest do
       open!(view, "blocked-dash")
       assert render(view) =~ ~s(data-kind="grant")
 
-      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       html = view |> element("#system-layer-desktop") |> render()
       refute html =~ ~s(data-kind="grant")
       refute html =~ ~s(data-open="true")
@@ -723,7 +723,7 @@ defmodule PrismWeb.ShellPromptsTest do
       assert has_element?(page, "#settings-overlay")
       refute page |> element("#system-layer") |> render() =~ ~s(data-open="true")
 
-      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
       assert render(view) =~ ~s(data-kind="grant")
 
       view
@@ -749,7 +749,22 @@ defmodule PrismWeb.ShellPromptsTest do
       refute render(view) =~ ~s(data-kind="grant")
       assert map_size(assigns(view).grant_prompts) == 1
 
-      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
+      assert render(view) =~ ~s(data-kind="grant")
+    end
+
+    # Which addresses are the canvas's own is the router's answer
+    # (`PrismWeb.DesktopLive.own?/1`): a workspace thread's is one, at a
+    # rejoin as at the first join.
+    test "a desktop that joins on a workspace thread's address draws its own prompts",
+         %{conn: conn, ctx: ctx} do
+      tincture!(ctx, "blocked-dash")
+      blocked!(ctx)
+
+      thread = athanor_path("/workspace/" <> Prima.UUID7.generate_id("thread"))
+      view = shell!(Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => thread}))
+      open!(view, "blocked-dash")
+
       assert render(view) =~ ~s(data-kind="grant")
     end
 
@@ -810,7 +825,7 @@ defmodule PrismWeb.ShellPromptsTest do
     defp layer(view), do: view |> element("#system-layer-desktop") |> render()
 
     defp covered!(view) do
-      render_hook(view, "page_shown", %{"desktop" => false})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       assert assigns(view).covered
     end
 
@@ -863,7 +878,7 @@ defmodule PrismWeb.ShellPromptsTest do
       refute_push_event(view, "navigate", _payload, 50)
 
       # On the desktop the app's prompt is drawn first, the devices' behind it.
-      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
       refute has_element?(view, ~s([data-test="held-back"]))
       assert layer(view) =~ ~s(data-kind="credential_entry")
 
@@ -887,7 +902,7 @@ defmodule PrismWeb.ShellPromptsTest do
       refute layer(view) =~ ~s(data-kind="credential_entry")
       [{prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
 
-      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
       assert layer(view) =~ ~s(data-open="true")
       assert layer(view) =~ ~s(data-kind="credential_entry")
       assert layer(view) =~ "under-page"
@@ -939,7 +954,7 @@ defmodule PrismWeb.ShellPromptsTest do
         2_000
       )
 
-      render_hook(view, "page_shown", %{"desktop" => true})
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
       assert layer(view) =~ ~s(data-open="true")
       assert layer(view) =~ ~s(data-ref="#{ref}")
       assert has_element?(view, "#system-layer-desktop-credential")
