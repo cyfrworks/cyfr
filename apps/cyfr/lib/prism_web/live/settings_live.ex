@@ -1982,7 +1982,8 @@ defmodule PrismWeb.SettingsLive do
             <p class="text-xs text-gray-400 mt-1" data-test="setup-reach-how">
               <%= cond do %>
                 <% is_nil(@private_address) -> %>
-                  {no_link_words()}
+                  People come in from a browser at its browser address, where an invitation
+                  link opens.
                 <% @browser_address && @server_link -> %>
                   People come in from a browser at its browser address, where an invitation
                   link opens, and with the CYFR app by this CYFR's link.

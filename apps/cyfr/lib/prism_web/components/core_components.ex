@@ -894,15 +894,13 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
-  # What an invitation form, and the setup list's way this CYFR is reached,
-  # say on a CYFR with no link (no private address: a hosting machine's).
-  # "No link" alone reads as invitation links not working: they do, in a
-  # browser; the CYFR app is what has no way in.
+  # What an invitation form says on a CYFR with no link (no private
+  # address: a hosting machine's), where it makes no invitation for a CYFR
+  # app's request: the invitation links it makes work, and open in a
+  # browser.
   @spec no_link_words() :: String.t()
-  def no_link_words do
-    "An invitation link made here opens in a browser, at this CYFR's address. " <>
-      "The CYFR app has no way in here."
-  end
+  def no_link_words,
+    do: "An invitation link made here opens in a browser, at this CYFR's address."
 
   # ============================================================================
   # Uploads

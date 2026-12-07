@@ -1371,9 +1371,9 @@ A CYFR is made in three steps:
    link, `https://acme.example.com/setup#<token>`; opened in a browser,
    it sets up that CYFR's first person. Everyone else comes in from a
    browser too, by an invitation link made on that CYFR: a hosted CYFR has
-   no link, so the CYFR app has no way in, and the
+   no link, so the
    [Quick Start](#cyfr-on-a-server-the-cyfr-app-on-your-computer)'s
-   invitation for someone who uses the CYFR app cannot be made there.
+   invitation for someone's CYFR app cannot be made there.
 
 Under the release's `CYFR_DATA_PATH`, each CYFR lies in `cyfrs/<id>/`:
 `cyfr.db`, `storage/` (or, with `CYFR_STORAGE=s3`, the bucket's prefix
