@@ -50,6 +50,7 @@ import {
   canvas,
   causes,
   covered,
+  delivered,
   deliveryNote,
   dismissCard,
   entryName,
@@ -101,6 +102,14 @@ const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
 const page = () => readFileSync(new URL("src/Canvas.tsx", VERSION), "utf8")
 const model = () => readFileSync(new URL("src/model.ts", VERSION), "utf8")
+// One component of the page's source: from its `function` to the next top-level one.
+const component = (name) => {
+  const source = page()
+  const from = source.indexOf(`\nfunction ${name}(`)
+  assert.ok(from >= 0, name)
+  const to = source.indexOf("\nfunction ", from + 1)
+  return source.slice(from, to < 0 ? undefined : to)
+}
 const sources = () => files(new URL("src/", VERSION)).map((file) => readFileSync(file, "utf8"))
 
 // Every pending reaction runs: a promise's handlers, then theirs.
@@ -598,7 +607,7 @@ describe("the installed tinctures", () => {
     assert.deepEqual(frame.state().tinctures, [])
     frame.stop()
     assert.match(
-      page(),
+      component("Tinctures"),
       /\{state\.tinctures === null \? null : state\.tinctures\.length === 0 \? \(\s*<p className="empty">No tinctures are installed yet\./
     )
   })
@@ -832,20 +841,26 @@ describe("the delivery contract", () => {
       assert.equal(today(p.state(), new Date()).sentence, "No runs yet.")
       p.tell("runs.changes", "resync")
       assert.equal(told(p.state(), "runs.changes"), true)
+      // A list no longer granted is no longer told: its section says so, and nothing says it is empty.
+      p.tell("runs.changes", "denied", {class: "consent_required", message: "x", stage: "admission"})
+      assert.equal(told(p.state(), "runs.changes"), false)
+      assert.equal(today(p.state(), new Date()).sentence, "")
     } finally {
       p.stop()
     }
-    // Each empty sentence, and each count that would say none, waits for its stream.
-    const source = page()
-    assert.match(source, /const known = told\(state, CARDS\);/)
-    assert.match(source, /count=\{known \? `\$\{view\.openCount\} open` : undefined\}/)
-    assert.match(source, /\? \(\s*known && <p className="empty">No cards yet\./)
-    assert.match(source, /count=\{known \? String\(view\.threads\.length \+ view\.threadsMore\) : undefined\}/)
-    assert.match(source, /\? \(\s*known && <p className="empty">No workspace threads\./)
-    assert.match(source, /\? \(\s*told\(state, "runs\.changes"\) && \(\s*<p className="empty">No runs yet\./)
-    assert.match(source, /const known = told\(state, "schedules\.changes"\);/)
-    assert.match(source, /count=\{rows\.length > 0 \? String\(rows\.length\) : known \? "none yet" : undefined\}/)
-    assert.match(source, /\? \(\s*known && \(\s*<p className="empty">\s*Nothing is scheduled\./)
+    // Each empty sentence, and each count that would say none, waits for its
+    // stream, read in the component that draws it.
+    const thread = component("Thread")
+    assert.match(thread, /const known = told\(state, CARDS\);/)
+    assert.match(thread, /count=\{known \? `\$\{view\.openCount\} open` : undefined\}/)
+    assert.match(thread, /\? \(\s*known && <p className="empty">No cards yet\./)
+    assert.match(thread, /count=\{known \? String\(view\.threads\.length \+ view\.threadsMore\) : undefined\}/)
+    assert.match(thread, /\? \(\s*known && <p className="empty">No workspace threads\./)
+    assert.match(component("Runs"), /\? \(\s*told\(state, "runs\.changes"\) && \(\s*<p className="empty">No runs yet\./)
+    const schedules = component("Schedules")
+    assert.match(schedules, /const known = told\(state, "schedules\.changes"\);/)
+    assert.match(schedules, /count=\{rows\.length > 0 \? String\(rows\.length\) : known \? "none yet" : undefined\}/)
+    assert.match(schedules, /\? \(\s*known && \(\s*<p className="empty">\s*Nothing is scheduled\./)
   })
 
   test("a delivery event's data is no item: unavailable's time and denied's refusal fold into nothing", async () => {
@@ -1753,17 +1768,20 @@ describe("the thread's cards", () => {
 describe("the first steps", () => {
   // The schedules stream's first picture heard whole, as after its snapshot.
   const heard = (state = EMPTY) => snapshotted(resynced(state, "schedules.changes"), "schedules.changes")
+  // The open named the daily thread and the status was heard whole, no model connected.
+  const daily = {kind: "daily", id: "daily", title: "2026-12-05"}
+  const ready = snapshotted(bound(EMPTY, daily), "system.changes")
 
   test("are offered at first, both, in order, whatever the canvas holds", () => {
     const [aqua, canvases] = STEPS
     assert.deepEqual([aqua.page, aqua.title, canvases.page, canvases.title], ["aqua_setup", "Set up Aqua", "canvases", "Choose a canvas"])
     assert.equal(aqua.text, "Aqua makes tinctures and reagents for you and runs them.")
     assert.equal(canvases.text, "Pick the canvas your threads are drawn on, on Aqua's page, or ask Aqua to change it.")
-    assert.deepEqual(firstSteps(EMPTY), {offered: [aqua, canvases], hidden: []})
+    assert.deepEqual(firstSteps(ready), {offered: [aqua, canvases], hidden: []})
 
     // Tinctures, runs and a schedule change nothing: only the person hides a step.
     const busy = fold(
-      fold(installed(heard(), [{ref: "t:local.vault", name: "Vault"}]), "runs.changes", run("models", "completed", {origin: "interactive"}), 1),
+      fold(installed(heard(ready), [{ref: "t:local.vault", name: "Vault"}]), "runs.changes", run("models", "completed", {origin: "interactive"}), 1),
       "schedules.changes",
       {kind: "changed", schedule_id: "s1", name: "Morning", status: "active"},
       1
@@ -1774,8 +1792,14 @@ describe("the first steps", () => {
   test("Aqua's setup stays offered while no model is connected, ready members and no seat among it, and leaves once one is connected, hidden or not", async () => {
     const [aqua, canvases] = STEPS
     const status = (fields) => ({kind: "changed", health: "ok", crew_ready: 2, crew_total: 2, ...fields})
-    const unseated = fold(EMPTY, "system.changes", status({model_connected: false}))
+    // Until the status is told, Aqua's setup is neither offered nor kept hidden.
+    assert.deepEqual(firstSteps(EMPTY), {offered: [], hidden: []})
+    const hiddenUntold = canvas(bound(EMPTY, daily), {prefs: {document: {canvas: {hide_aqua_setup: true}}, revision: 1}})
+    assert.deepEqual(firstSteps(hiddenUntold), {offered: [canvases], hidden: []})
+    const unseated = snapshotted(fold(bound(EMPTY, daily), "system.changes", status({model_connected: false})), "system.changes")
     assert.deepEqual(firstSteps(unseated), {offered: [aqua, canvases], hidden: []})
+    // A status no longer granted is no longer told.
+    assert.deepEqual(firstSteps(delivered(unseated, "system.changes", "denied", null)), {offered: [canvases], hidden: []})
 
     const connected = fold(unseated, "system.changes", status({model_connected: true}))
     assert.deepEqual(firstSteps(connected), {offered: [canvases], hidden: []})
@@ -1794,13 +1818,16 @@ describe("the first steps", () => {
 
   test("Choose a canvas is the daily thread's: a workspace thread's canvas does not offer it", () => {
     const [aqua, canvases] = STEPS
-    assert.deepEqual(firstSteps(bound(EMPTY, {kind: "workspace", id: "thr_1", title: "Move the blog"})), {offered: [aqua], hidden: []})
-    assert.deepEqual(firstSteps(bound(EMPTY, {kind: "daily", id: "daily", title: "2026-12-05"})), {offered: [aqua, canvases], hidden: []})
+    const status = snapshotted(EMPTY, "system.changes")
+    assert.deepEqual(firstSteps(bound(status, {kind: "workspace", id: "thr_1", title: "Move the blog"})), {offered: [aqua], hidden: []})
+    assert.deepEqual(firstSteps(bound(status, daily)), {offered: [aqua, canvases], hidden: []})
+    // Before the open names the thread, it is not offered.
+    assert.deepEqual(firstSteps(status), {offered: [aqua], hidden: []})
   })
 
   test("opening a step opens its page and hides nothing: the tap carries one verb", () => {
     const {cyfr, calls} = shell()
-    const state = canvas(EMPTY, {prefs: {document: {canvas: {}}, revision: 1}})
+    const state = canvas(ready, {prefs: {document: {canvas: {}}, revision: 1}})
     for (const step of firstSteps(state).offered) takeStep(cyfr, step)
     assert.deepEqual(calls.settings, [["aqua_setup", null], ["canvases", null]])
     assert.deepEqual(calls.prefs, [])
@@ -1809,7 +1836,7 @@ describe("the first steps", () => {
 
   test("a hidden step is kept in the preferences' canvas, stays hidden when the page opens again, and Getting started offers it again", async () => {
     const {cyfr, calls, answers} = shell()
-    const told = (document, revision) => canvas(EMPTY, {prefs: {document, revision}})
+    const told = (document, revision) => canvas(ready, {prefs: {document, revision}})
     let state = told({widgets: {runs: {on: false}}, canvas: {}}, 1)
     const [aqua, canvases] = STEPS
 
@@ -1828,9 +1855,11 @@ describe("the first steps", () => {
     // The page opened again, its open carrying that document, keeps both hidden.
     const reload = {
       canvas: {prefs: {document: both, revision: 3}},
+      thread: daily,
       on: () => () => {},
       ready() {},
-      stream() {
+      stream(name, _subject, onEvent) {
+        if (name === "system.changes") onEvent({id: null, event: "snapshot", data: null, revision: null})
         return Promise.resolve({close() {}, closed: new Promise(() => {}), state: "live"})
       }
     }

@@ -384,16 +384,17 @@ export const STEPS: Step[] = [
     field: "hide_aqua_setup",
     title: "Set up Aqua",
     text: "Aqua makes tinctures and reagents for you and runs them.",
-    done: (state) => state.system?.model_connected === true,
+    // Done, so neither offered nor hidden, until the status is told.
+    done: (state) => !told(state, "system.changes") || state.system?.model_connected === true,
   },
   {
     page: "canvases",
     field: "hide_canvases",
     title: "Choose a canvas",
     text: "Pick the canvas your threads are drawn on, on Aqua's page, or ask Aqua to change it.",
-    // The daily thread's step: a workspace thread's canvas is the one its
-    // Aqua set or the default.
-    done: (state) => state.thread?.kind === "workspace",
+    // The daily thread's step, offered once the open names the daily thread:
+    // a workspace thread's canvas is the one its Aqua set or the default.
+    done: (state) => state.thread?.kind !== "daily",
   },
 ];
 
@@ -553,11 +554,17 @@ export function told(state: State, stream: string): boolean {
 }
 
 // `stream` turned stale, unavailable or denied. Denied ends it: what it
-// held goes, and the section says it is no longer granted.
+// held goes, the list is no longer told, and the section says it is no
+// longer granted.
 export function delivered(state: State, stream: string, kind: Delivery["state"], at: string | null): State {
   const next = { ...state, delivery: { ...state.delivery, [stream]: { state: kind, at } } };
   if (kind !== "denied") return next;
-  const cleared = { ...next, revisions: { ...next.revisions, [stream]: {} }, pictures: { ...next.pictures, [stream]: null } };
+  const cleared = {
+    ...next,
+    revisions: { ...next.revisions, [stream]: {} },
+    pictures: { ...next.pictures, [stream]: null },
+    told: next.told.filter((name) => name !== stream),
+  };
   if (stream === "runs.changes") return { ...cleared, runs: [] };
   if (stream === "schedules.changes") return { ...cleared, schedules: new Map() };
   if (stream === "schedule_runs.changes") return { ...cleared, scheduleRuns: [] };
