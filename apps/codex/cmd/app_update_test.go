@@ -213,7 +213,7 @@ func TestUpdateBringsTheInstalledAppByItsRoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr update answered %v:\n%s", err, out)
 	}
-	a.steps("fetch 1.1.0", "elevate cyfr update", "quit", "replace installer 1.1.0", "finish", "reopen")
+	a.steps("fetch 1.1.0", "elevate cyfr update --yes", "quit", "replace installer 1.1.0", "finish", "reopen")
 	self := resolvedPath(t, a.self)
 	if want := []string{self, self, "update", "--continue-as", "1.1.0", "--yes"}; len(a.handed) != 1 || !slices.Equal(a.handed[0], want) {
 		t.Errorf("cyfr update handed over %v, want once as %v", a.handed, want)
@@ -269,30 +269,30 @@ func TestUpdateOfTheAppRefusesAtEachStep(t *testing.T) {
 			[]string{"the program 1.1.0", "fetch 1.1.0"}, "interrupted before the CYFR app was closed; nothing was changed"},
 		{"the elevation is refused", func(a *appScenario) {
 			a.road.elevateErr = errors.New("The password was not accepted, so nothing was changed and CYFR runs as it did")
-		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update"}, "The password was not accepted"},
+		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update --yes"}, "The password was not accepted"},
 		{"the app does not close", func(a *appScenario) { a.road.quitErr = errors.New("it was still running") },
-			[]string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update", "quit"}, "The CYFR app could not be closed (it was still running); nothing was replaced"},
+			[]string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update --yes", "quit"}, "The CYFR app could not be closed (it was still running); nothing was replaced"},
 		{"the installer fails", func(a *appScenario) {
 			a.road.ran, a.road.replaceErr = true, errors.New("apt could not install the CYFR app's package (exit status 100)")
-		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update", "quit", "replace installer 1.1.0", "go back", "reopen"},
-			"apt could not install the CYFR app's package (exit status 100); the CYFR app is release 1.0.0; your CYFR was not touched. Run 'cyfr update' again"},
+		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update --yes", "quit", "replace installer 1.1.0", "go back", "reopen"},
+			"apt could not install the CYFR app's package (exit status 100); the CYFR app is release 1.0.0; your CYFR was not touched. Run 'cyfr update --yes' again"},
 		{"another release installed", func(a *appScenario) { a.road.becomes = "1.0.5" },
-			[]string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update", "quit", "replace installer 1.1.0", "go back"},
+			[]string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update --yes", "quit", "replace installer 1.1.0", "go back"},
 			"The installer finished, but the installed app's own cyfr answered 1.0.5, not 1.1.0; the CYFR app is release 1.0.0; your CYFR was not touched"},
 		{"no release answered", func(a *appScenario) { a.road.becomes = "" },
-			[]string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update", "quit", "replace installer 1.1.0", "go back"},
+			[]string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update --yes", "quit", "replace installer 1.1.0", "go back"},
 			"The installer finished, but the installed app's own cyfr answered no release, not 1.1.0; the CYFR app is release 1.0.0; your CYFR was not touched"},
 		{"the app that cannot be put back", func(a *appScenario) {
 			a.road.becomes, a.road.backTo, a.road.finishErr = "", "", errors.New("the swap was refused")
-		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update", "quit", "replace installer 1.1.0", "go back"},
+		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update --yes", "quit", "replace installer 1.1.0", "go back"},
 			"; the CYFR app's own cyfr answers no release, and the CYFR app before it could not be put back (the swap was refused); your CYFR was not touched. Install release 1.1.0 from "},
 		{"whether the box's screen runs goes unread", func(a *appScenario) {
 			a.road.box = true
 			machine.screenService = func() (bool, bool, error) {
 				return true, false, errors.New("systemctl is-active cyfr-screen gave no answer (it ran past its bound)")
 			}
-		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update"},
-			"cyfr update could not tell whether this machine's screen runs (systemctl is-active cyfr-screen gave no answer (it ran past its bound)); nothing was changed and CYFR runs as it did. Run 'cyfr update' again"},
+		}, []string{"the program 1.1.0", "fetch 1.1.0", "elevate cyfr update --yes"},
+			"cyfr update could not tell whether this machine's screen runs (systemctl is-active cyfr-screen gave no answer (it ran past its bound)); nothing was changed and CYFR runs as it did. Run 'cyfr update --yes' again"},
 		{"another update runs", func(a *appScenario) {
 			unlock, err := lockUpdate()
 			if err != nil {
@@ -371,7 +371,7 @@ func TestUpdateOfTheAppToAnExactRelease(t *testing.T) {
 	if _, err := a.run(updateOptions{version: "1.0.0"}); err != nil && !strings.Contains(err.Error(), "the stack's update began") {
 		t.Fatalf("cyfr update answered %v", err)
 	}
-	a.steps("fetch 1.0.0", "elevate cyfr update --version 1.0.0", "quit", "replace installer 1.0.0 older", "finish")
+	a.steps("fetch 1.0.0", "elevate cyfr update --version=1.0.0", "quit", "replace installer 1.0.0 older", "finish")
 
 	a = newAppScenario(t, "0.6.0-alpha.1", "0.6.0-alpha.1", "0.6.0-alpha.1")
 	a.theAppsOwn()
@@ -379,7 +379,7 @@ func TestUpdateOfTheAppToAnExactRelease(t *testing.T) {
 	if _, err := a.run(updateOptions{version: "0.6.0-alpha.2"}); err != nil {
 		t.Fatalf("cyfr update answered %v", err)
 	}
-	a.steps("fetch 0.6.0-alpha.2", "elevate cyfr update --version 0.6.0-alpha.2", "quit", "replace installer 0.6.0-alpha.2", "finish")
+	a.steps("fetch 0.6.0-alpha.2", "elevate cyfr update --version=0.6.0-alpha.2", "quit", "replace installer 0.6.0-alpha.2", "finish")
 }
 
 // On the box's own screen the launcher would start the old app again as
@@ -396,9 +396,9 @@ func TestUpdateOnTheBoxStopsItsScreenAroundTheInstaller(t *testing.T) {
 		replaceErr error
 		steps      []string
 	}{
-		{"a working installer", nil, nil, []string{"fetch 1.1.0", "elevate cyfr update", "root: stop the screen", "replace installer 1.1.0", "finish", "root: start the screen"}},
-		{"a failing installer", nil, errors.New("apt could not install"), []string{"fetch 1.1.0", "elevate cyfr update", "root: stop the screen", "replace installer 1.1.0", "go back", "root: start the screen"}},
-		{"a stop that fails", errors.New("refused"), nil, []string{"fetch 1.1.0", "elevate cyfr update", "root: stop the screen", "root: start the screen"}},
+		{"a working installer", nil, nil, []string{"fetch 1.1.0", "elevate cyfr update --yes", "root: stop the screen", "replace installer 1.1.0", "finish", "root: start the screen"}},
+		{"a failing installer", nil, errors.New("apt could not install"), []string{"fetch 1.1.0", "elevate cyfr update --yes", "root: stop the screen", "replace installer 1.1.0", "go back", "root: start the screen"}},
+		{"a stop that fails", errors.New("refused"), nil, []string{"fetch 1.1.0", "elevate cyfr update --yes", "root: stop the screen", "root: start the screen"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
@@ -449,9 +449,9 @@ func TestUpdateStopsBeforeTheStackWhenTheAppDoesNotComeBack(t *testing.T) {
 		box  bool
 		says string
 	}{
-		{"a desktop", false, "The CYFR app is release 1.1.0, but the CYFR app could not be opened again (refused): open CYFR, then run 'cyfr update' again to update CYFR here; your CYFR was not touched"},
-		{"the box", true, "The CYFR app is release 1.1.0, but the screen could not be started again (refused): start it with 'sudo systemctl start cyfr-screen', then run 'cyfr update' again to update CYFR here; your CYFR was not touched"},
-		{"a session with no display", false, "The CYFR app is release 1.1.0, but the CYFR app was closed and cannot be opened from a session with no display: open CYFR on this computer's desktop, then run 'cyfr update' again to update CYFR here; your CYFR was not touched"},
+		{"a desktop", false, "The CYFR app is release 1.1.0, but the CYFR app could not be opened again (refused): open CYFR, then run 'cyfr update --yes' again to update CYFR here; your CYFR was not touched"},
+		{"the box", true, "The CYFR app is release 1.1.0, but the screen could not be started again (refused): start it with 'sudo systemctl start cyfr-screen', then run 'cyfr update --yes' again to update CYFR here; your CYFR was not touched"},
+		{"a session with no display", false, "The CYFR app is release 1.1.0, but the CYFR app was closed and cannot be opened from a session with no display: open CYFR on this computer's desktop, then run 'cyfr update --yes' again to update CYFR here; your CYFR was not touched"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")

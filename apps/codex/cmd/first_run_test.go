@@ -250,38 +250,54 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 }
 
 // A first run that installs no Docker itself, with no terminal or on a
-// system other than Ubuntu 26.04, on a machine without Docker, an ordinary
-// one and a hosting machine's alike, ends at once saying CYFR needs Docker
-// and how to get it, naming the command as given: on Ubuntu 26.04 that
+// system other than Ubuntu 26.04, where Docker does not answer, an
+// ordinary one and a hosting machine's alike, ends at once saying CYFR
+// needs Docker, why, and what mends that cause, naming the command as
+// given. A Docker that is absent is to be installed: on Ubuntu 26.04 that
 // command at a terminal, which installs it, or the commands as root;
-// elsewhere Docker's page. It asks Docker nothing more, of another CYFR
+// elsewhere Docker's page. One installed that does not answer is never
+// told to install it: on Ubuntu 26.04 it is given the commands it lacks,
+// elsewhere its cause alone. It asks Docker nothing more, of another CYFR
 // included, and leaves no folder.
 func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
-	const needs = "CYFR needs Docker on this machine: Docker is not installed here, so nothing was written. "
+	const needs = "CYFR needs Docker on this machine: Docker is not installed here. Nothing was written. "
+	absent := func(*standIn) {
+		machine.dockerHere = func(context.Context) (bool, error) {
+			return false, errors.New(`exec: "docker": executable file not found in $PATH`)
+		}
+		machine.refusal = func(context.Context) (access.DockerRefusal, string, bool) { return access.RefusalUnsaid, "", true }
+	}
 	for _, c := range []struct {
 		name      string
 		args      []string
 		terminal  bool
 		supported bool
+		docker    func(*standIn)
 		want      string
 	}{
-		{"ordinary, no terminal", []string{"up", "--no-pull"}, false, true,
+		{"ordinary, no terminal", []string{"up", "--no-pull"}, false, true, absent,
 			needs + "Run `cyfr up --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y"},
-		{"hosting, no terminal", []string{"up", "--no-pull", "--enterprise"}, false, true,
+		{"hosting, no terminal", []string{"up", "--no-pull", "--enterprise"}, false, true, absent,
 			needs + "Run `cyfr up --enterprise --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y"},
-		{"hosting, another Linux at a terminal", []string{"up", "--no-pull", "--enterprise"}, true, false,
+		{"hosting, another Linux at a terminal", []string{"up", "--no-pull", "--enterprise"}, true, false, absent,
 			needs + "Install it (" + dockerEnginePage + "), then run `cyfr up --enterprise --no-pull` again"},
+		{"installed and stopped, no terminal", []string{"up", "--no-pull"}, false, true, func(s *standIn) {
+			s.installed = append(s.installed, dockerPackages...)
+			s.member, s.process = []string{dockerGroup}, []string{dockerGroup}
+			s.refused = "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+		}, "CYFR needs Docker on this machine: Docker does not answer this account: the Docker daemon is not reachable. Nothing was written. " +
+			"Run `cyfr up --no-pull` at a terminal, which runs this as root itself, or run it as root first:\n  sudo sh -c 'systemctl enable --now docker'"},
+		{"installed, outside the group, another Linux", []string{"up", "--no-pull"}, true, false, func(s *standIn) {
+			s.refused = "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock"
+		}, "CYFR needs Docker on this machine: Docker does not answer this account: this user may not use the Docker daemon. Nothing was written"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			useFakeEngine(t)
 			s := standInMachine(t)
 			s.supported = c.supported
-			machine.dockerHere = func(context.Context) (bool, error) {
-				return false, errors.New(`exec: "docker": executable file not found in $PATH`)
-			}
-			machine.refusal = func(context.Context) (access.DockerRefusal, string, bool) { return access.RefusalUnsaid, "", true }
-			absent := filepath.Join(t.TempDir(), "cyfr")
-			t.Setenv(folderVar, absent)
+			c.docker(s)
+			folder := filepath.Join(t.TempDir(), "cyfr")
+			t.Setenv(folderVar, folder)
 			t.Chdir(t.TempDir())
 			t.Cleanup(func() {
 				_ = upCmd.Flags().Set("no-pull", "false")
@@ -293,11 +309,14 @@ func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 				t.Errorf("cyfr %s printed\n%s\nand answered %v; want %q", strings.Join(c.args, " "), out, err, c.want)
 			}
+			if err != nil && strings.Contains(err.Error(), "install") && !strings.Contains(c.want, "install") {
+				t.Errorf("an installed Docker was told to install it: %v", err)
+			}
 			if s.applied != nil || s.authenticated != 0 {
 				t.Errorf("applied %q, asked sudo %d times", s.applied, s.authenticated)
 			}
-			if _, err := os.Lstat(absent); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the first run left CYFR's folder %s (%v)", absent, err)
+			if _, err := os.Lstat(folder); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the first run left CYFR's folder %s (%v)", folder, err)
 			}
 		})
 	}

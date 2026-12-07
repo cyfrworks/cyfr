@@ -399,25 +399,32 @@ func dockerAnswers(ctx context.Context) bool {
 // dockerNeeded refuses a first run that does not install Docker itself,
 // with no terminal or on a system other than Ubuntu 26.04, where Docker
 // does not answer this account, before anything is asked of Docker or
-// written: why (dockerSentence), and how to get it (dockerRemedy): on
+// written: why (dockerSentence), and what mends that cause
+// (dockerRemedy). Only a Docker that is absent is to be installed: on
 // Ubuntu 26.04 the command again at a terminal, which installs it, or the
-// commands as root; elsewhere Docker's page.
+// commands as root; elsewhere Docker's page. One installed that does not
+// answer is given, on Ubuntu 26.04, the commands it lacks, and elsewhere
+// its cause alone.
 func dockerNeeded(ctx context.Context, again string) error {
 	if machine.reachable(ctx) {
 		return nil
 	}
-	ready, why, fixable := dockerReady(ctx)
-	if ready {
+	seen := seeDocker(ctx, olderThanGroup(ctx))
+	why, fixable := dockerSentence(seen)
+	if why == "" {
 		return nil
 	}
-	refusal := "CYFR needs Docker on this machine: " + why + ", so nothing was written"
+	refusal := "CYFR needs Docker on this machine: " + why + ". Nothing was written"
 	if !fixable {
 		return errors.New(refusal)
 	}
-	switch commands, page := dockerRemedy(); {
-	case len(commands) > 0:
+	commands, page := dockerRemedy()
+	switch {
+	case len(commands) > 0 && seen.absent:
 		return fmt.Errorf("%s. Run `%s` at a terminal, which installs it, or run this as root first:\n  sudo sh -c %s", refusal, again, shellQuote([]string{strings.Join(commands, " &&\n    ")}))
-	case page != "":
+	case len(commands) > 0:
+		return fmt.Errorf("%s. Run `%s` at a terminal, which runs this as root itself, or run it as root first:\n  sudo sh -c %s", refusal, again, shellQuote([]string{strings.Join(commands, " &&\n    ")}))
+	case page != "" && seen.absent:
 		return fmt.Errorf("%s. Install it (%s), then run `%s` again", refusal, page, again)
 	}
 	return errors.New(refusal)

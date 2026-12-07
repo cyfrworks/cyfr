@@ -324,6 +324,9 @@ type accessOptions struct {
 	// that this machine lacks: cyfr access browser's change, and the first
 	// run's unless --no-pull.
 	pull bool
+	// again is the command as the person typed it (continued), which a
+	// root step's sentence says to run again.
+	again string
 }
 
 // addAccessFlags adds the flags of the browser address a command applies.
@@ -784,7 +787,7 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
 		o := accessFlags(cmd)
-		o.pull = true
+		o.pull, o.again = true, continued(cmd, args).typed()
 		return runAccess(ctx, args[0], o, yes, cmd.OutOrStdout())
 	},
 }
@@ -831,7 +834,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if !yes {
 		choice.confirm = askJoin(ctx, in, out, o)
 	}
-	err = confirmedChange(ctx, "access browser "+browser, id, out, false, func(e stackEngine) (accessChange, error) {
+	err = confirmedChange(ctx, "access browser "+browser, o.again, id, out, false, func(e stackEngine) (accessChange, error) {
 		p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
 		if err != nil {
 			return accessChange{}, err
@@ -919,7 +922,8 @@ func setUpAt(ctx context.Context, e stackEngine, p access.Preview) (fresh bool, 
 
 // confirmedChange is the confirmed path of a change of how CYFR is reached,
 // `cyfr <command>`'s and the CYFR app's alike, in the working directory:
-// the AppArmor check; the lock with recovery; confirm, which works the
+// the AppArmor check, whose sentences name again, the command to run
+// again; the lock with recovery; confirm, which works the
 // change out under the lock, shows it and answers whether to make it (an
 // error, errDeclined among them, makes none); the switch to its target,
 // request id id, which runs to its end once it begins: an interrupt then
@@ -929,9 +933,9 @@ func setUpAt(ctx context.Context, e stackEngine, p access.Preview) (fresh bool, 
 // app's change (app) heeds ctx only until it holds the lock: a quit before
 // then changes nothing, and from recovery on, the first step that may
 // write, nothing stops it.
-func confirmedChange(ctx context.Context, command, id string, out io.Writer, app bool, confirm func(stackEngine) (accessChange, error), finish func(e stackEngine, c accessChange, done bool)) error {
+func confirmedChange(ctx context.Context, command, again, id string, out io.Writer, app bool, confirm func(stackEngine) (accessChange, error), finish func(e stackEngine, c accessChange, done bool)) error {
 	// The switch starts the stack.
-	if err := ensureAppArmor(ctx, out, "cyfr "+command); err != nil {
+	if err := ensureAppArmor(ctx, out, again); err != nil {
 		return err
 	}
 	if app {
@@ -1288,7 +1292,7 @@ func changeInFolder(ctx context.Context, target access.Target, way desktop.WaysA
 	if err != nil {
 		return err
 	}
-	return confirmedChange(ctx, "access browser "+target.Browser, id, out, true, func(e stackEngine) (accessChange, error) {
+	return confirmedChange(ctx, "access browser "+target.Browser, "cyfr access browser "+target.Browser, id, out, true, func(e stackEngine) (accessChange, error) {
 		var now, listed bytes.Buffer
 		c, err := showChange(ctx, e, target, &now)
 		if err != nil {

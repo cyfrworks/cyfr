@@ -415,13 +415,16 @@ cosign_commands() {
 # once, asking nothing: the install needs it, and sudo's own prompt is where
 # a person stops it, as at cyfr's own root steps (apps/codex/cmd/
 # prerequisites.go, rootStep). Ctrl-C there ends the install with nothing
-# installed. The script itself may be on a pipe, so sudo reads the terminal.
+# installed; one while apt installs says whether cosign is there after it.
+# Without sudo it installs nothing, and the refusal shows the commands. The
+# script itself may be on a pipe, so sudo reads the terminal.
 install_cosign() {
     ubuntu_2604 || return 0
     has_tty || return 0
+    command -v sudo >/dev/null 2>&1 || return 0
     printf 'cosign verifies this release, and this machine lacks it. Installing it with these commands, as root:\n'
     cosign_commands
-    trap 'printf "\n\nInterrupted; cosign was not installed, and nothing else was.\n"; exit 130' INT
+    trap 'not=" not"; command -v cosign >/dev/null 2>&1 && not=""; printf "\n\nInterrupted; cosign was%s installed, and nothing else was.\n" "$not"; exit 130' INT
     say_password 'Ctrl-C at its prompt stops here, and nothing is installed.'
     sudo apt-get update </dev/tty && sudo apt-get install -y cosign </dev/tty
     trap - INT
@@ -483,9 +486,12 @@ verify_signature() {
         if [ "$cosign_lacks" = " is not installed" ]; then
             printf "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.\n" >&2
             commands="$(cosign_commands)"
-            if [ -n "$commands" ]; then
-                printf "These commands install it, then run the install again:\n%s\n" "$commands" >&2
-            fi
+            case "$commands" in
+                "") ;;
+                *"
+"*) printf "These commands install it, then run the install again:\n%s\n" "$commands" >&2 ;;
+                *) printf "This command installs it, then run the install again:\n%s\n" "$commands" >&2 ;;
+            esac
             printf "Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
         else
             printf "Error: cosign%s, so it cannot verify that checksums.txt is the release workflow's — refusing to install.\n" "$cosign_lacks" >&2

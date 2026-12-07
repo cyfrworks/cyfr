@@ -608,7 +608,7 @@ run_case "on macOS a missing cosign is refused, showing Homebrew's command" fail
      uname() { echo Darwin; }
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "refusing to install.
-These commands install it, then run the install again:
+This command installs it, then run the install again:
   brew install cosign
 Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set"
 run_case "elsewhere a missing cosign is refused, naming sigstore's page alone" fail \
@@ -667,6 +667,36 @@ case "$output" in
         failures=$((failures + 1)) ;;
 esac
 rm -f "$fixture/sudo.runs" "$fixture/sudo.int"
+# Ctrl-C while apt installs, cosign then there, says it was installed.
+mkdir -p "$fixture/cosign-late"
+printf '#!/bin/sh\n' > "$fixture/cosign-late/cosign"
+chmod +x "$fixture/cosign-late/cosign"
+run_case "Ctrl-C while apt installs cosign says what is so after it" 130 \
+    "sudo() {
+         [ \"\$1\" = -n ] && return 1
+         [ \"\$2\" = install ] || return 0
+         PATH='$fixture/cosign-late'
+         kill -INT \$\$
+     }
+     PATH='/nonexistent'
+     ubuntu_2604() { return 0; }
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "Interrupted; cosign was installed, and nothing else was."
+rm -rf "$fixture/cosign-late"
+# Without sudo, at a terminal on Ubuntu 26.04, nothing is said of a
+# password: the refusal shows the commands.
+run_case "without sudo a missing cosign is refused at once, showing the commands" fail \
+    "PATH='/nonexistent'
+     ubuntu_2604() { return 0; }
+     verify_signature '$fixture' '$bundle_url' 1.2.3" \
+    "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.
+These commands install it, then run the install again:
+$cosign_install_lines"
+case "$output" in
+    *"password"* | *"Installing it"*)
+        printf 'FAIL: without sudo the cosign step spoke of installing it:\n%s\n' "$output"
+        failures=$((failures + 1)) ;;
+esac
 runner=notty
 printf 404 >"$fixture/status.code"
 install_case "a version with no release installs nothing" fail \

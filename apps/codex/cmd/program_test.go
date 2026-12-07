@@ -115,8 +115,22 @@ func (s *programScenario) run(o updateOptions) (string, error) {
 
 func (s *programScenario) runContext(ctx context.Context, o updateOptions) (string, error) {
 	var out bytes.Buffer
+	o.again = typedUpdate(o)
 	err := runUpdate(ctx, &out, &out, o)
 	return out.String(), err
+}
+
+// typedUpdate is the command line o stands for as cyfr update's reads it
+// (continued): the release it names and --yes, the hidden flags left out.
+func typedUpdate(o updateOptions) string {
+	said := []string{"update"}
+	if o.version != "" {
+		said = append(said, "--version="+o.version)
+	}
+	if o.yes {
+		said = append(said, "--yes")
+	}
+	return commandSaid(said)
 }
 
 // unchanged fails unless the program is the old one, nothing else lies in
@@ -216,7 +230,9 @@ func TestUpdateInstallsOnlyANewerRelease(t *testing.T) {
 
 // --version installs exactly the release it names, a pre-release and an
 // older release included, without looking up the newest, and says when it
-// is older; the release this program is already installs nothing.
+// is older; the release this program is already installs nothing. The
+// handover names the release too, so the new program names the command as
+// typed.
 func TestUpdateVersionInstallsExactlyThatRelease(t *testing.T) {
 	for _, c := range []struct {
 		current, version string
@@ -242,7 +258,7 @@ func TestUpdateVersionInstallsExactlyThatRelease(t *testing.T) {
 				s.unchanged()
 				return
 			}
-			s.installed(c.version, "--yes")
+			s.installed(c.version, "--version", c.version, "--yes")
 		})
 	}
 }

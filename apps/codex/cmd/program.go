@@ -77,6 +77,9 @@ type updateOptions struct {
 	// shown; neither takes the program step.
 	offer     bool
 	confirmed string
+	// again is the command as the person typed it (continued), which a
+	// root step's sentence says to run again.
+	again string
 }
 
 // handedOver is the status of the new program the program step ran to
@@ -152,10 +155,6 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	if none != 0 || err != nil {
 		return false, err
 	}
-	again := "cyfr update"
-	if o.version != "" {
-		again += " --version " + target
-	}
 	if current != target && !inApp {
 		if release.IsNewer(current, target) {
 			fmt.Fprintf(out, "Installing cyfr %s, older than this cyfr's %s, as --version asks...\n", target, current)
@@ -180,7 +179,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		binary = b
 	}
 	if !settled(target) {
-		if err := updateApp(ctx, out, road, app, target, again); err != nil {
+		if err := updateApp(ctx, out, road, app, target, o.again); err != nil {
 			return false, err
 		}
 	}
@@ -215,7 +214,12 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, fmt.Errorf("cyfr update was interrupted once cyfr %s was installed, before CYFR was updated; run 'cyfr update' again to update it", target)
 	}
 
+	// The release named is handed over too, so the new program's sentences
+	// name the command as typed.
 	args := []string{path, "update", "--continue-as", target}
+	if o.version != "" {
+		args = append(args, "--version", o.version)
+	}
 	if o.yes {
 		args = append(args, "--yes")
 	}

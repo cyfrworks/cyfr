@@ -55,20 +55,21 @@ on, off and rotate show the change first and make it once confirmed, or with --y
 			ctx = context.Background()
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
-		return runLink(ctx, args[0], yes, cmd.OutOrStdout())
+		return runLink(ctx, args[0], yes, continued(cmd, args).typed(), cmd.OutOrStdout())
 	},
 }
 
 // runLink is `cyfr access link <verb>`, verb one its command line
-// (Args) lets through.
-func runLink(ctx context.Context, verb string, yes bool, out io.Writer) error {
+// (Args) lets through; again is the command as the person typed it, which
+// a root step's sentence says to run again.
+func runLink(ctx context.Context, verb string, yes bool, again string, out io.Writer) error {
 	switch verb {
 	case access.LinkOn, access.LinkOff:
-		return runLinkSwitch(ctx, verb, yes, out)
+		return runLinkSwitch(ctx, verb, yes, again, out)
 	case "show":
 		return runLinkShow(ctx, out)
 	default:
-		return runLinkRotate(ctx, yes, out)
+		return runLinkRotate(ctx, yes, again, out)
 	}
 }
 
@@ -95,7 +96,7 @@ func askConfirmed(ctx context.Context, in *bufio.Reader, out io.Writer) error {
 // (linkChange), shown, confirmed and made on the confirmed path of every
 // change of how CYFR is reached (confirmedChange), ending on the link once
 // it is on and CYFR runs.
-func runLinkSwitch(ctx context.Context, value string, yes bool, out io.Writer) error {
+func runLinkSwitch(ctx context.Context, value string, yes bool, again string, out io.Writer) error {
 	id, err := newRequestID()
 	if err != nil {
 		return err
@@ -113,7 +114,7 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, out io.Writer) e
 		return errNoTerminal
 	}
 	in := bufio.NewReader(askInput)
-	err = confirmedChange(ctx, "access link "+value, id, out, false, func(e stackEngine) (accessChange, error) {
+	err = confirmedChange(ctx, "access link "+value, again, id, out, false, func(e stackEngine) (accessChange, error) {
 		c, err := linkChange(ctx, e, value)
 		if err != nil {
 			return accessChange{}, err
@@ -219,7 +220,7 @@ const rotateCause = "access link rotate"
 // cyfr and the link service, the two that read the key; a rotate
 // interrupted between the two leaves that start to the next command's
 // recovery. It ends on the new link once the link is on and CYFR runs.
-func runLinkRotate(ctx context.Context, yes bool, out io.Writer) error {
+func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) error {
 	key, public, err := link.Mint()
 	if err != nil {
 		return fmt.Errorf("generate %s: %w", link.KeyVar, err)
@@ -264,7 +265,7 @@ func runLinkRotate(ctx context.Context, yes bool, out io.Writer) error {
 		}
 		return errNoTerminal
 	}
-	if err := ensureAppArmor(ctx, out, "cyfr "+rotateCause); err != nil {
+	if err := ensureAppArmor(ctx, out, again); err != nil {
 		return err
 	}
 	e, unlock, receipts, err := openLocked(ctx, rotateCause, out)
@@ -566,7 +567,7 @@ func linkChangeInFolder(ctx context.Context, way desktop.WaysAsk, out io.Writer)
 	if err != nil {
 		return err
 	}
-	return confirmedChange(ctx, "access link "+way.Link, id, out, true, func(e stackEngine) (accessChange, error) {
+	return confirmedChange(ctx, "access link "+way.Link, "cyfr access link "+way.Link, id, out, true, func(e stackEngine) (accessChange, error) {
 		c, err := linkChange(ctx, e, way.Link)
 		if err != nil {
 			return accessChange{}, err
