@@ -72,13 +72,13 @@
 # The stack's fixed names and subnets: the shipped file names its
 # containers (cyfr, cyfr-locus, ...) and fixes its networks' subnets, and
 # an overlay cannot follow the update's switch of the file, so the run
-# holds them, as a person's install does. Before the old release's stack
-# first starts it looks: another project's container of a name either
+# holds them, as a person's install does. Before the old release's first
+# run it looks: another project's container of a name either
 # release's file fixes, or a network whose subnet overlaps one either
 # fixes (Docker refuses an overlapping pool), ends the run with 69 (not
 # run), naming what holds it, before anything starts; and a start that
 # fails later is looked at once more, ending 69 when a holder is there
-# then and red when none is. It holds them from that start until its
+# then and red when none is. It holds them from that look until its
 # teardown and prints how long as `held: <n>s`.
 # Everything else is the run's own: the project, its networks and volumes
 # (named from the project, which its folder names), the folder
@@ -737,6 +737,11 @@ cp "$ROOT/docker-compose.yml" "$PROOF/new-compose.yml"
 fixed_names "$PROOF/old-compose.yml" >"$PROOF/fixed-old"
 fixed_names "$PROOF/new-compose.yml" >"$PROOF/fixed-new"
 grep -q '^name ' "$PROOF/fixed-new" || fail "no container name read from the new release's compose file"
+# Before the first run, whose one-CYFR check refuses another project's
+# fixed networks with a sentence of its own, and before the run has a
+# project of its own: every holder is another's.
+names_free "$PROOF/fixed-old" "$PROOF/fixed-new"
+HELD_AT=$SECONDS
 
 step "the install, made by the old release's own first run, as a person makes it"
 # The base's images are in the image store alone, under its release tags.
@@ -746,7 +751,7 @@ no_pull=()
 # the link on, then starts; the run's docker refuses that start
 # (shim_install), so nothing starts before .env is edited: the link, which
 # reaches Tailscale's relays, an outside service, never runs, and nothing
-# takes a fixed name, subnet or the default port before names_free looks.
+# takes the default port.
 : >"$PROOF/refuse-start"
 status=0
 cli "$OLD_CYFR" up up --no-interactive "${no_pull[@]}" || status=$?
@@ -773,8 +778,6 @@ EGRESS_WANT="$(expected_egress "$EGRESS_BEFORE" "$retired" "$shipped")"
 PROJECT="$(compose config --format json | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["name"])')"
 ok "the install's .env: port $port, builds on, the egress list the person's own ($EGRESS_BEFORE, which the update's advice must make $EGRESS_WANT); the project $PROJECT"
 
-names_free "$PROOF/fixed-old" "$PROOF/fixed-new"
-HELD_AT=$SECONDS
 step "the old release up, holding the person's data"
 start "$OLD_CYFR" up-old up
 stack_healthy "$PROOF/old-compose.yml"

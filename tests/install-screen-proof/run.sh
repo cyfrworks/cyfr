@@ -8,8 +8,8 @@
 # on the guest's own screen runs the install script as `curl ... | sh` pipes
 # it, with production trust, under CYFR_FOLDER a name that is not a full
 # path: the installed release cannot say whether that folder holds a CYFR,
-# so the script ends on its line naming cyfr up and the machine is as clean
-# as before it. The proof therefore does not show the script going on into
+# so the script ends on its line naming cyfr up, with no Docker installed,
+# no docker group joined and no folder made. The proof therefore does not show the script going on into
 # cyfr up, which tests/install-verify-test.sh holds with stand-ins. Then
 # `cyfr up`, the first run, which asks nothing, says it installs Docker and
 # does at sudo's own prompt, loads the AppArmor profile at sudo's own
@@ -520,7 +520,7 @@ box_install() {
   check "the install script linked cyfr onto PATH" transcript_has script 'sudo ln -sf /home/proof/.local/bin/cyfr /usr/local/bin/cyfr'
   check "it says it linked cyfr" transcript_has script '^Linked /usr/local/bin/cyfr to /home/proof/\.local/bin/cyfr, so cyfr is on your PATH\.'
   check "its last line names cyfr up" sh -c '[ "$(awk "/^script exit status [0-9]+/ { print last; exit } NF { last = \$0 }" "$1")" = "Next: at a terminal, run cyfr up to set CYFR up and start it." ]' sh "$GUEST_DIR/transcript-script.txt"
-  check "nothing was installed, no group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
+  check "no Docker installed, no docker group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
   pane_step_end script
 
   guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not copied into the guest"
