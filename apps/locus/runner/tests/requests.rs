@@ -586,6 +586,10 @@ fn a_host_cyfr_finds_no_address_for_fails_as_the_network_and_is_never_refused() 
             "{index}"
         );
     }
+    // The pin refused at the runner's ask opened no fetch.
+    let mut fetched: Vec<String> = service.frames_of("fetch").iter().map(path_of).collect();
+    fetched.sort();
+    assert_eq!(fetched, ["/attached", "/pin_resolution"]);
     assert!(denials(&service).is_empty());
 }
 

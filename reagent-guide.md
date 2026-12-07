@@ -690,7 +690,7 @@ send: async func(request: request) -> result<response, error>;
 
 Host enforces: domain allowlist, rate limits, SSRF prevention, private IP blocking, size limits.
 
-The engine resolves no name: CYFR resolves each request's host and pins the address it connects to under the run's consent, deciding every request again as it is sent, and a pin it refuses reaches the reagent as `domain_blocked` (a host outside the consent's domains, refused before it is resolved), `private_ip_blocked` (a metadata address, or a private one the consent does not grant), `dns_error` (a host that resolves to nothing) or `redirect_credentials`. The host follows no redirect: a `3xx` answer is the reagent's, and its next request to the `location` is the redirect's next hop, pinned from the request it came from; a run keeps its latest 8 redirects. A hop to another scheme or host is refused as `redirect_credentials`, since it would carry the request's credentials to another origin, and the engine never sends `Authorization` or `Cookie` across origins.
+The engine resolves no name: CYFR resolves each request's host and pins the address it connects to under the run's consent, deciding every request again as it is sent, and a pin it refuses reaches the reagent as `domain_blocked` (a host outside the consent's domains, refused before it is resolved), `private_ip_blocked` (a metadata address, or a private one the consent does not grant) or `redirect_credentials`, each as `refused`; a host that resolves to nothing fails as `dns_error`, the network's failure. The host follows no redirect: a `3xx` answer is the reagent's, and its next request to the `location` is the redirect's next hop, pinned from the request it came from; a run keeps its latest 8 redirects. A hop to another scheme or host is refused as `redirect_credentials`, since it would carry the request's credentials to another origin, and the engine never sends `Authorization` or `Cookie` across origins.
 
 `connection` optionally names a need the running reagent's consent binds.
 CYFR performs that request in the host, attaches the bound value within
@@ -714,7 +714,7 @@ as its `Host`.
 | `credential_header_refused` | A request naming a `connection` carries a credential header of its own |
 | `domain_blocked`, `method_blocked`, `scheme_blocked` | The host, method or scheme is outside the grant |
 | `private_ip_blocked` | A metadata address, or a private one the grant does not allow |
-| `dns_error` | The host resolves to nothing |
+| `dns_error` | Failed: the host resolves to nothing. Refused: the host's pinned address could not be taken or kept |
 | `redirect_credentials` | A redirect's next hop goes to another scheme or host |
 | `rate_limited` | Past the grant's `rate_limit` |
 | `timeout` | No answer, or no more of it, within the run's time |

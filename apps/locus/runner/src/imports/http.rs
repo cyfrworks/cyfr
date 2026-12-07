@@ -51,17 +51,18 @@
 //! or its pin (`nothing_done`). One done or begun that did not succeed is
 //! answered `failed`: its timeout, the transport's failure, CYFR's `error`
 //! frame, an answer past its size, and a host CYFR looked up and found no
-//! address for, wherever CYFR says so (`Refusal::unresolved`). The body is a stream whose producer
-//! writes no more than each of the guest's reads asks for, taking it from
-//! the relay's inbox and granting it back as credit, so a guest that reads
-//! slowly holds the service's connection waiting and the runner at most
-//! one credit of the body. A body past the node's `max_response_size` ends
-//! there, and its end says so. Dropping the body ends the guest's reading:
-//! the fetch drains in the relay and keeps its permits until it ends
-//! (`crate::relay::Fetch`). A redirecting answer (`3xx` with a `Location`)
-//! is answered as it is: the guest's next request to where it points, its
-//! scheme and host in any case, is the redirect's next hop from this
-//! request's pin, and the run keeps its latest `MAX_HOPS`.
+//! address for, wherever CYFR says so (`Refusal::answered`). The body is a
+//! stream whose producer writes no more than each of the guest's reads asks
+//! for, taking it from the relay's inbox and granting it back as credit, so
+//! a guest that reads slowly holds the service's connection waiting and the
+//! runner at most one credit of the body. A body past the node's
+//! `max_response_size` ends there, and its end says so. Dropping the body
+//! ends the guest's reading: the fetch drains in the relay and keeps its
+//! permits until it ends (`crate::relay::Fetch`). A redirecting answer
+//! (`3xx` with a `Location`) is answered as it is: the guest's next request
+//! to where it points, its scheme and host in any case, is the redirect's
+//! next hop from this request's pin, and the run keeps its latest
+//! `MAX_HOPS`.
 //!
 //! What an answer means for its attempt is recorded when it arrives,
 //! whether or not its guest reads it (`Watcher`): its `http.request`
@@ -278,7 +279,7 @@ impl Refusal {
     /// Whether CYFR looked the host up and found no address for it: the
     /// network's failure, not the grant's refusal. The runner's own
     /// refusals of a pin it could not take share the type and are not.
-    pub fn unresolved(&self) -> bool {
+    fn unresolved(&self) -> bool {
         self.by_cyfr && self.kind == Kind::DnsError.name()
     }
 
@@ -1156,11 +1157,12 @@ pub const UNSENT_CODES: [&str; 7] = [
 ];
 
 /// Whether a fetch that ended with `end` before its head was refused
-/// before anything was done (`cyfr:host/types.error`'s `refused`): CYFR
-/// refused the attached request, or the relay refused the request before
-/// it connected, by its rule (`UNSENT_CODES`) or by its pin, which CYFR or
-/// the service refused at the service's own ask. Any other end was of a
-/// request done or begun.
+/// before anything was done: CYFR refused the attached request, or the
+/// relay refused the request before it connected, by its rule
+/// (`UNSENT_CODES`) or by its pin, which CYFR or the service refused at
+/// the service's own ask. Any other end was of a request done or begun.
+/// Such an end is `cyfr:host/types.error`'s `refused` unless CYFR found no
+/// address for the host, which fails (`Refusal::answered`).
 pub fn nothing_done(end: &Ended) -> bool {
     match end {
         Ended::Refused { .. } => true,
@@ -1261,7 +1263,8 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
 
 /// The head of `fetch`'s answer, waited for at most the node's timeout and
 /// the relay's grace: its status and headers, or how it ended without one,
-/// refused when nothing was done (`nothing_done`) and failed otherwise.
+/// refused when nothing was done (`nothing_done`) and failed otherwise, a
+/// host CYFR found no address for failing too (`Refusal::answered`).
 /// No body arrives before its head.
 async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Error> {
     let wait = Duration::from_millis(run.limits.timeout_ms()) + RELAY_GRACE;
