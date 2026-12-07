@@ -450,6 +450,10 @@ func startScreen(t *testing.T) *runningScreen {
 		s.ended <- runScreenShell(ctx, listen, in, out)
 	}()
 	t.Cleanup(func() {
+		// A connection the client opened and never sent on is no idle
+		// one to the shell's Shutdown until it is five seconds old: the
+		// client lets its connections go first.
+		http.DefaultClient.CloseIdleConnections()
 		cancel()
 		<-s.done
 	})

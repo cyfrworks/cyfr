@@ -86,18 +86,25 @@ pgrp="${pgrp//[[:space:]]/}"
 [ "$pgrp" = "$$" ] || note+=" {shared process group}"
 [ -t 1 ] && note+=" {terminal}"
 printf '%s%s\n' "$*" "$note" >> "$d/log"
-# md5sum where it exists, BSD md5 otherwise: the bare hex digest either way.
-digest() { if command -v md5sum >/dev/null; then local sum; sum="$(md5sum)"; printf %s "${sum:0:32}"; else md5 -q; fi; }
-# The count of complete snapshots, globbed by the shell itself.
-snapshots() { local s; shopt -s nullglob; s=(backups/*/snapshot.json); echo "${#s[@]}"; }
+# digest sets sum to the bare hex digest of the file $1, empty where there
+# is none: md5sum where it exists, BSD md5 otherwise. It and the rest set
+# variables in this shell, so a call begins no program but md5sum and the
+# cat of an answer.
+digest() { if command -v md5sum >/dev/null; then sum="$(md5sum 2>/dev/null < "$1")"; sum="${sum:0:32}"; else sum="$(md5 -q 2>/dev/null < "$1")"; fi; }
 answer() {
-  printf '%s %s %s\n' "$1" "$({ digest < docker-compose.yml; } 2>/dev/null)" "$(snapshots)" >> "$d/state"
+  digest docker-compose.yml
+  shopt -s nullglob
+  snapshots=(backups/*/snapshot.json)
+  shopt -u nullglob
+  printf '%s %s %s\n' "$1" "$sum" "${#snapshots[@]}" >> "$d/state"
   [ -f "$d/$1.edit" ] && cat "$d/$1.edit" >> docker-compose.yml
   [ -f "$d/$1.signal" ] && kill -TERM "$PPID"
   if [ -f "$d/$1.block" ]; then while [ ! -f "$d/$1.release" ]; do sleep 0.02; done; fi
   [ -f "$d/$1.out" ] && cat "$d/$1.out"
   [ -f "$d/$1.err" ] && cat "$d/$1.err" >&2
-  exit "$(cat "$d/$1.exit" 2>/dev/null || echo 0)"
+  status=0
+  [ -f "$d/$1.exit" ] && read -r status < "$d/$1.exit"
+  exit "${status:-0}"
 }
 if [ "$1" = compose ]; then
   shift
