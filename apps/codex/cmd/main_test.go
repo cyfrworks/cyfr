@@ -42,7 +42,7 @@ func (b bounds) set() {
 // run real Docker Compose (requireCompose), which keep them.
 var (
 	productBounds = bounds{access.ReadsApart, workEndsWithin, watchesAgain, idle.CheckEvery, idle.AnswerWithin}
-	testBounds    = bounds{50 * time.Millisecond, time.Second, 200 * time.Millisecond, 400 * time.Millisecond, time.Second}
+	testBounds    = bounds{50 * time.Millisecond, 500 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, time.Second}
 )
 
 // realBounds marks a run of this test binary that a test keeping the

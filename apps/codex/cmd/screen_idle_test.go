@@ -693,7 +693,7 @@ func TestScreenShell_AKeyboardThatEndsLocksAndStartsAgain(t *testing.T) {
 	programs := quietScreen()
 	once := filepath.Join(t.TempDir(), "once")
 	// sleep-ok: the second keyboard runs until the shell ends it
-	programs["wvkbd-mobintl"] = "[ -e " + once + " ] && exec /bin/sleep 600\n: >" + once + "\n/bin/sleep 3\nexit 3"
+	programs["wvkbd-mobintl"] = "[ -e " + once + " ] && exec /bin/sleep 600\n: >" + once + "\n/bin/sleep 1.5\nexit 3"
 	screenPrograms(t, programs)
 	s := startScreen(t)
 	s.shows(watchedPage)

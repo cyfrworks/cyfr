@@ -32,7 +32,6 @@ import (
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/disk"
-	"github.com/cyfr/codex/internal/idle"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -1349,7 +1348,7 @@ func TestALockWaitsForNoWorkStarting(t *testing.T) {
 	}()
 	select {
 	case <-locked:
-	case <-time.After(idle.AnswerWithin):
+	case <-time.After(productBounds.answerWithin):
 		letGo()
 		t.Fatal("the lock waited for the work to start")
 	}

@@ -29,7 +29,6 @@ import (
 
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/holder"
-	"github.com/cyfr/codex/internal/idle"
 	"github.com/cyfr/codex/internal/idle/idletest"
 	"github.com/cyfr/codex/internal/version"
 )
@@ -208,7 +207,7 @@ func (h *hungScreen) soon(what string, f func()) {
 	h.t.Helper()
 	began := time.Now()
 	f()
-	if took := time.Since(began); took > idle.AnswerWithin {
+	if took := time.Since(began); took > productBounds.answerWithin {
 		h.t.Errorf("%s took %v", what, took)
 	}
 }
