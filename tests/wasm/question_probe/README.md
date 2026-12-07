@@ -52,6 +52,6 @@ which says how.
 
 ```
 src/lib.rs          sha256:1964b86cd4d7b7c1f7ac9b522e52507d03418b7792108c9e039f5fe5262261af
-Cargo.lock          sha256:d55bd21f9f9a3fc8d379d0036020d50684a90242abf614210a7c37dae93645e5
-question_probe.wasm sha256:1ab5fc73338a0e75c63fdd70de7059d70cca1726b9bcd2d76159cecc031ef577
+Cargo.lock          sha256:674f06b5033f3c930c8c884b9ace9a64799e6b456be276d2bf6a5f474dbabe1c
+question_probe.wasm sha256:b8b2ac14fe5ca8a59ead84e5bebbab08a33f577d9ec1ae19963c51ac322b8f3a
 ```
