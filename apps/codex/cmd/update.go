@@ -560,8 +560,9 @@ func (u *updater) run() error {
 	}
 
 	// The release's profile is offered before anything is changed, so a
-	// person who declines it keeps the running stack and its release; sudo's
-	// login, once asked, is kept for the removal of the profile it replaces.
+	// person who stops it at sudo's prompt keeps the running stack and its
+	// release; sudo's login, once asked, is kept for the removal of the
+	// profile it replaces.
 	held, err := offerAppArmor(u.ctx, u.out, u.again)
 	if held {
 		defer machine.forget()
