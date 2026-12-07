@@ -96,11 +96,11 @@ defmodule PrismWeb.AquaPanelLive do
   While a card of the daily thread waits on the person, the open panel
   says Needs you: beside the day's name while a daily thread is shown,
   and on Today while another thread is. Either, pressed, shows the daily
-  thread's canvas, where the card waits, as a press on a thread does. It is read from the daily
-  thread's cards (`Aqua.cards_counts/2`, every day's through the daily
-  thread held, today's or the one shown) when the panel opens, and again
-  as the daily thread's cards move (`Cyfr.Bus.cards/2`'s `daily`); a
-  closed panel reads none.
+  thread's canvas, where the card waits, as a press on a thread does. It
+  is read from the daily thread's cards (`Aqua.cards_counts/2`, every
+  day's through the daily thread held, today's or the one shown) when the
+  panel opens, and again as the daily thread's cards move
+  (`Cyfr.Bus.cards/2`'s `daily`); a closed panel reads none.
 
   A page may ask it about something it shows (`Cyfr.Bus.AquaAsk`, on the
   page's own topic the session names, `aqua_ask`): a closed panel opens on
@@ -640,7 +640,8 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_event("tab", _params, socket), do: {:noreply, assign(socket, :tab, "thread")}
 
-  # A workspace thread of the list, shown here and on screen.
+  # A workspace thread of the list, or the daily thread shown (its Needs
+  # you), shown here and on screen.
   def handle_event("show_thread", %{"id" => id}, socket) do
     case own_thread(socket, id) do
       %{} = thread -> {:noreply, reach(socket, thread)}
