@@ -1850,9 +1850,12 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			code := s.cfg.Invitation
 			s.cfg.Invitation = ""
 			_ = s.cfg.Clients.Update(func(c *ClientRecord) bool { return c.spend(code) })
-		case admission == nil && s.here.ClientID == "" && refused.Class == "forbidden":
-			// A first hello that brought nothing, refused by the CYFR's
-			// door: a newcomer's way in is the invitation they were sent.
+		case admission == nil && s.here.ClientID == "" && s.here.Link != "" && refused.Class == "forbidden":
+			// A first hello that brought nothing, refused by the door of a
+			// CYFR this computer reaches by its link: a newcomer's way in
+			// is the invitation's link they were sent, which Connect takes.
+			// At one reached by its address an invitation is an https link
+			// Connect refuses, so the door's sentence stands alone.
 			err = &RefusedError{Class: refused.Class, Message: refused.Message + " " + Uninvited}
 		}
 	}
@@ -1878,8 +1881,9 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	return nil
 }
 
-// Uninvited follows the CYFR's refusal of a device's first hello that
-// brought no setup token and no invitation: what a newcomer does next.
+// Uninvited follows the refusal of a device's first hello that brought
+// no setup token and no invitation, at a CYFR reached by its link: what a
+// newcomer does next.
 const Uninvited = "If you were sent an invitation link, paste it in Connect, then unlock again."
 
 // admission is the capability a first hello brings and the transport it

@@ -524,28 +524,33 @@ func TestServer_ASetupLeftAndComeBackToKeepsItsPassphrase(t *testing.T) {
 // Every required field of the pages carries an empty title, so a browser
 // shows no "Please fill out this field." where the pointer rests on one
 // left empty: on the page answering a wrong passphrase, the refusal stands
-// alone.
+// alone. Every field is held at the pages' one source, each page and
+// template of it; the locked page is read as it answers a wrong one.
 func TestServer_RequiredFieldsCarryAnEmptyTitle(t *testing.T) {
+	required := regexp.MustCompile(`<input[^>]*\srequired\b[^>]*>`)
+	untitled := func(where, page string) int {
+		fields := required.FindAllString(page, -1)
+		for _, f := range fields {
+			if !strings.Contains(f, ` title=""`) {
+				t.Errorf("%s: the field %s has a title of the browser's", where, f)
+			}
+		}
+		return len(fields)
+	}
+	n := 0
+	for _, tmpl := range pages.Templates() {
+		if tmpl.Tree != nil {
+			n += untitled("the template "+tmpl.Name(), tmpl.Tree.Root.String())
+		}
+	}
+	if n < 10 {
+		t.Fatalf("the pages' source holds %d required fields, fewer than the ten the scan must reach", n)
+	}
 	_, b, p := certifiedLocked(t, func(*Config) {})
 	b.post("/unlock", url.Values{"secret": {p + "x"}})
 	locked := b.page()
-	if !strings.Contains(locked, "That is not this device's PIN or passphrase.") {
+	if !strings.Contains(locked, "That is not this device's PIN or passphrase.") || untitled("the locked page", locked) == 0 {
 		t.Fatalf("a wrong passphrase answered:\n%s", locked)
-	}
-	_, enroll, _ := withKey(t, func(*Config) {})
-	setUp := newBox(t, newFakeHome(t), t.TempDir())
-	setUp.post("/passphrase", nil)
-	required := regexp.MustCompile(`<input[^>]*\srequired\b[^>]*>`)
-	for name, page := range map[string]string{"locked": locked, "enroll": enroll.page(), "setup": setUp.page()} {
-		fields := required.FindAllString(page, -1)
-		if len(fields) == 0 {
-			t.Fatalf("the %s page has no required field:\n%s", name, page)
-		}
-		for _, f := range fields {
-			if !strings.Contains(f, ` title=""`) {
-				t.Errorf("the %s page's field %s has a title of the browser's", name, f)
-			}
-		}
 	}
 }
 

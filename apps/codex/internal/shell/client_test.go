@@ -17,6 +17,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/link"
 )
 
 // enrollNow and savedNow reach the shell's enrollment and its saved
@@ -367,26 +368,39 @@ func TestAnInvitationsCodeTheEntryKeepsIsSpentByTheFirstHello(t *testing.T) {
 }
 
 // A device's first hello that brought no setup token and no invitation,
-// refused by the CYFR's door, says what a newcomer does: paste the
-// invitation link they were sent. A hello an invitation's code came in,
-// refused, says the CYFR's sentence alone.
+// refused by the door of a CYFR this computer reaches by its link, says
+// what a newcomer does: paste the invitation link they were sent. At a
+// CYFR reached by its address, whose invitation is an https link Connect
+// refuses, and after a hello an invitation's code came in, the CYFR's
+// sentence stands alone.
 func TestAFirstHelloTheDoorRefusesSaysToPasteTheInvitation(t *testing.T) {
-	home := newFakeHome(t)
-	home.doorTells = true
-	sh := device(t, home, t.TempDir(), &memoryClients{}, "")
-	p := keyed(t, home, sh)
-	home.mu.Lock()
-	home.members = map[string]bool{}
-	home.mu.Unlock()
-	sh.Unlock(t.Context(), []byte(string(p)))
-	if want := doorRefusal + " " + Uninvited; sh.Unlocked() || sh.View().Notice != want {
-		t.Fatalf("unlocked %v, the page says %q, want %q", sh.Unlocked(), sh.View().Notice, want)
+	refusedAt := func(clients *memoryClients) string {
+		t.Helper()
+		home := newFakeHome(t)
+		home.doorTells = true
+		sh := device(t, home, t.TempDir(), clients, "")
+		p := keyed(t, home, sh)
+		home.mu.Lock()
+		home.members = map[string]bool{}
+		home.mu.Unlock()
+		sh.Unlock(t.Context(), []byte(string(p)))
+		if sh.Unlocked() {
+			t.Fatal("a hello the door refuses unlocked")
+		}
+		return sh.View().Notice
+	}
+	byLink := &memoryClients{c: ClientRecord{Link: linkOf(t, "").String(), InstallKey: link.NewInstallKey()}}
+	if got, want := refusedAt(byLink), doorRefusal+" "+Uninvited; got != want {
+		t.Fatalf("by its link the page says %q, want %q", got, want)
+	}
+	if got := refusedAt(&memoryClients{}); got != doorRefusal {
+		t.Fatalf("by its address the page says %q, want %q", got, doorRefusal)
 	}
 
-	home = newFakeHome(t)
+	home := newFakeHome(t)
 	home.invitation, home.invitationUsed = randomB64(32), true
-	sh = invitedDevice(t, home, t.TempDir(), &memoryClients{}, "", home.invitation)
-	p = keyed(t, home, sh)
+	sh := invitedDevice(t, home, t.TempDir(), byLink, "", home.invitation)
+	p := keyed(t, home, sh)
 	sh.Unlock(t.Context(), []byte(string(p)))
 	if notice := sh.View().Notice; sh.Unlocked() || strings.Contains(notice, Uninvited) || notice == "" {
 		t.Fatalf("unlocked %v, the page says %q", sh.Unlocked(), notice)
