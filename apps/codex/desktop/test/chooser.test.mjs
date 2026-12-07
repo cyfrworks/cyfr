@@ -45,7 +45,15 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
     const listeners = {}
     elements.set(id, {hidden: /\shidden[\s>]/.test(tag), textContent: "", value: "", onclick: null,
       addEventListener: (type, f) => { listeners[type] = f },
-      fire: (type) => listeners[type]?.({preventDefault() {}}),
+      fire: (type, event = {}) => listeners[type]?.({preventDefault() {}, ...event}),
+      // A paste as the browser makes it: the page's listener first, then,
+      // unless it prevented that, the text put in at the caret, which a
+      // click past the address filled in leaves at its end.
+      paste(text) {
+        let prevented = false
+        listeners.paste?.({clipboardData: {getData: (kind) => kind === "text/plain" ? text : ""}, preventDefault() { prevented = true }})
+        if (!prevented) this.value += text
+      },
       children: [], replaceChildren(...c) { this.children = c }})
   }
   // What the page makes of an answer (Ways in's kinds): an element with its
@@ -296,6 +304,19 @@ test("a CYFR main's address names is connected to, in place of the one remembere
     assert.equal(went.address, "/bootstrap/", "the address keeps none")
     const again = await reload(went)
     assert.deepEqual(again.went.asked, [], "a reload connects nothing")
+  }
+})
+
+test("an address or link pasted into Connect, which holds the CYFR shown, takes its place and is the one connected to", async () => {
+  const BOB = "https://bob.example:8443"
+  for (const pasted of [BOB, "cyfr://link/1/4000/tcabc", "bob.example"]) {
+    const {$, went} = await chooser("", {cyfr: HOME})
+    assert.equal($("address").value, HOME, "the CYFR shown is filled in")
+    $("address").paste(pasted)
+    assert.equal($("address").value, pasted)
+    $("connect").fire("submit")
+    await settled()
+    assert.deepEqual(went.asked, [["/bootstrap/connect", {address: pasted}]], pasted)
   }
 })
 

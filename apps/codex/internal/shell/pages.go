@@ -49,7 +49,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{else if eq .Page "setup"}}
 {{range .Warn}}<p class="warn">{{.}}</p>{{end}}
 <h1>Set up CYFR</h1>
-{{if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once, and a passphrase it showed before no longer works.</p>
+{{if .Passphrase}}<p>This device has no chip it can use to keep a short PIN safe, so it uses this passphrase. Write it down now: this device shows it this once, and only the passphrase it showed last works.</p>
 <p class="code">{{.Passphrase}}</p>
 {{else if not .Digits}}{{if .Drawn}}<p>Type the passphrase this device showed you. If you did not write it down, show a new one: the one shown before stops working.</p>
 {{else}}<p>This device has no chip it can use to keep a short PIN safe, so it uses a passphrase, which this device shows once. Have something to write it down on.</p>{{end}}

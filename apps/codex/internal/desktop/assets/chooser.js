@@ -61,6 +61,11 @@ function box(){$("reopen").hidden=true;say("Opening This box\u2026");held(post("
 function connect(address,kept){$("reopen").hidden=true;say("Connecting\u2026");joinAt=kept?{address,kept}:{address};held(post("/bootstrap/connect",joinAt)).then(connected)}
 state(125).then(a=>{epoch=a.epoch||0;if(a.cyfr)$("address").value=a.cyfr;folder(a);const told=main.told.map(n=>notices[n]).filter(Boolean).join(" ").replace("{CYFR}",a.cyfr||"");show(a,told);if(a.setup)progress(a.setup);else if(main.connect){$("address").value=main.connect;connect(main.connect,true)}else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
+// The address field holds one address, and the app fills in the CYFR shown:
+// a paste into it is a whole address or link, and takes the place of what
+// it holds wherever the caret is. A filled field shown selected would not
+// hold, since a click in it drops the selection.
+$("address").addEventListener("paste",e=>{e.preventDefault();$("address").value=e.clipboardData.getData("text/plain")});
 function here(){say("");$("choose").hidden=true;$("setup").hidden=false;check()}
 $("here").addEventListener("click",here);
 $("recheck").addEventListener("click",check);
