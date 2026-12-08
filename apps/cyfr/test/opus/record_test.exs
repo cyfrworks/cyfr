@@ -1186,6 +1186,11 @@ defmodule Opus.RecordTest do
       }
     end
 
+    # A person's context the shell made a call for a frame under (a
+    # control, a feed's press, a request the person approved), as
+    # `PrismWeb.ShellLive` reads it from the frame's credential row.
+    shell_framed = %{ctx | frame_thread: :unbound, frame_ref: Map.put(page, :version, "1.0.0")}
+
     [
       {"person", ctx, []},
       {"key:key_rec", key, []},
@@ -1196,6 +1201,10 @@ defmodule Opus.RecordTest do
       # not, so every version of one tincture is the same caller.
       {"tincture:local.page", framed.("1.0.0"), []},
       {"tincture:local.page", framed.("2.0.0"), []},
+      # The shell's call for a frame is the frame's, over the person whose
+      # page it is, whichever thread the frame draws.
+      {"tincture:local.page", shell_framed, []},
+      {"tincture:local.page", %{shell_framed | frame_thread: "thread_rec"}, []},
       # Nearer starters win: an agent over the person whose turn launched
       # it, a frame over the key behind it and over the person, a
       # webhook over a key. A schedule's row names a claimed occurrence,

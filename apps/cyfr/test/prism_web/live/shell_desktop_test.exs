@@ -615,8 +615,10 @@ defmodule PrismWeb.ShellDesktopTest do
   # ---- the frame a control's call comes from -------------------------------------
 
   # A write a canvas's control runs directly, which tells the case the
-  # thread and the tincture its call's context carries, and a stream bound
-  # to the frame's thread whose picture names the thread it was read for.
+  # thread and the tincture its call's context carries and the caller a
+  # run started under that context records (`Opus.Record`), and a stream
+  # bound to the frame's thread whose picture names the thread it was read
+  # for.
   defmodule Framed do
     @moduledoc false
     @behaviour Prima.Provider
@@ -649,6 +651,18 @@ defmodule PrismWeb.ShellDesktopTest do
             ],
             kind: :execute,
             planes: [:external]
+          ),
+          # One of the person's own acts, which a frame may request.
+          Operation.new(
+            "frame_probe",
+            "approve",
+            "Tell the case the approved request's frame",
+            [
+              Arg.new("note", :string)
+            ],
+            kind: :write,
+            planes: [:external],
+            consent: :interactive
           )
         ])
       ]
@@ -656,8 +670,10 @@ defmodule PrismWeb.ShellDesktopTest do
 
     @impl true
     def handle("frame_probe", ctx, %{"action" => action} = args)
-        when action in ["touch", "ask"] do
+        when action in ["touch", "ask", "approve"] do
       send(:shell_frame_probe, {:framed, ctx.frame_thread, ctx.frame_ref, args["note"]})
+      run = Opus.Record.new(ctx, "r:local.probe:1.0.0", %{})
+      send(:shell_frame_probe, {:run_caller, args["note"], run.admitted.caller})
       {:ok, %{}}
     end
 
@@ -794,6 +810,24 @@ defmodule PrismWeb.ShellDesktopTest do
         set_row!(view, state: "revoked")
         assert %{"outcome" => "refused"} = pressed!(view, %{"control" => "touch"})
         refute_received {:framed, _thread, _reference, _note}
+      end)
+    end
+
+    test "starts a run that is the frame's, while the person's own call starts the person's",
+         %{conn: conn} do
+      Sanctum.Catalog.with_providers([Framed], fn ->
+        view = shell!(conn)
+        handshake!(view, canvas(view).id)
+
+        assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
+        assert_receive {:run_caller, "fixed", {:tincture, "local.framed"}}
+
+        assert {:ok, _} =
+                 PrismWeb.Ops.call_tool(assigns(view).context, "frame_probe/touch", %{
+                   "note" => "own"
+                 })
+
+        assert_receive {:run_caller, "own", :person}
       end)
     end
 
@@ -1327,6 +1361,40 @@ defmodule PrismWeb.ShellDesktopTest do
       # Without an input of the person's, it asks nothing.
       verb!(view, app.id, :request, rename(digest, "scripted", 22), nil)
       assert answer!(view, app.id, "decided") == %{"call" => 22, "outcome" => "cancelled"}
+    end
+
+    test "approved, runs under the asking frame's thread and tincture, so the run it starts is that frame's, a canvas's and an app's alike",
+         %{conn: conn} do
+      Process.register(self(), :shell_frame_probe)
+
+      Sanctum.Catalog.with_providers([Framed], fn ->
+        view = shell!(conn)
+        main = canvas(view).id
+        verb!(view, main, :open, %{"ref" => "t:local.planner"})
+        app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
+
+        threads =
+          for {frame, name, call} <- [{main, "markets", 24}, {app.id, "planner", 25}] do
+            verb!(view, frame, :request, %{
+              "operation" => "frame_probe.approve",
+              "args" => %{"note" => name},
+              "call" => call
+            })
+
+            assert %{"call" => ^call} = answer!(view, frame, "requested")
+            click!(view, "request-approve")
+            assert answer!(view, frame, "decided") == %{"call" => call, "outcome" => "approved"}
+
+            assert_receive {:framed, thread, %{publisher: "local", name: ^name}, ^name}
+            caller = {:tincture, "local." <> name}
+            assert_receive {:run_caller, ^name, ^caller}
+            thread
+          end
+
+        # The canvas's row is bound to the daily thread it draws; an app's
+        # to none.
+        assert threads == ["daily", :unbound]
+      end)
     end
 
     test "a request whose frame leaves is withdrawn, told nowhere",
