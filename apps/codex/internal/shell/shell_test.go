@@ -258,6 +258,23 @@ func (b *box) client() ClientRecord {
 	return l.Homes[b.shell.cfg.Address]
 }
 
+// A device of a CYFR elsewhere keeps none of its data: its pages say
+// nothing of a CYFR data volume, and still warn of its own system disk.
+func TestADeviceOfACYFRElsewhereShowsNoDataVolume(t *testing.T) {
+	home := newFakeHome(t)
+	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+		c.DataDir = ""
+		c.Detect = func(string) disk.Report { return disk.Report{Root: disk.Unencrypted, Data: disk.Unknown} }
+	})
+	page := b.page()
+	if strings.Contains(page, "data volume") {
+		t.Fatalf("a device of a CYFR elsewhere speaks of a data volume:\n%s", page)
+	}
+	if !strings.Contains(page, "its system disk is not encrypted") {
+		t.Fatalf("the device's own system disk is not warned of:\n%s", page)
+	}
+}
+
 // A box without a chip refuses six digits and sets up with the generated
 // passphrase given twice: its key is written and its account composed,
 // and the recovery code shown, before anything is sent; once the code is

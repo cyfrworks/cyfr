@@ -825,8 +825,13 @@ func (s *Shell) holds(proof []byte) bool {
 func (s *Shell) view() View { return s.onThisMachine(s.known()) }
 
 // onThisMachine adds to v what is read of this machine as a page is drawn.
+// A CYFR elsewhere (no DataDir) keeps no data volume here, so its page
+// shows none; the capability the CYFR is told still reads it unknown.
 func (s *Shell) onThisMachine(v View) View {
 	v.Storage, v.Chip = s.cfg.Detect(s.cfg.DataDir), s.cfg.Chip()
+	if s.cfg.DataDir == "" {
+		v.Storage.Data = ""
+	}
 	return v
 }
 
