@@ -655,7 +655,6 @@ fn args ->
                     function: "api#run",
                     origin: :interactive
                   },
-                  boot_id: "canvas-proof@fixture",
                   lease_until: DateTime.add(DateTime.utc_now(), 600, :second),
                   grant: grant,
                   verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
