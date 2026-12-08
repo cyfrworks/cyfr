@@ -47,11 +47,11 @@ A **server** is a machine you reach over SSH, one with no screen, or one where y
 curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 ```
 
-The script installs `cyfr` from the newest release once cosign has verified the release's signature. On Ubuntu 26.04 LTS at a terminal it installs cosign itself; elsewhere it stops and shows how to install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr` (`CYFR_FOLDER` names another), and starts it.
+The script installs `cyfr` once cosign has verified the release's signature. On Ubuntu 26.04 LTS at a terminal it installs cosign itself; elsewhere it stops and shows how to install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr`, and starts it.
 
-CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile CYFR's sandbox runs under: it says so and shows the commands, then runs them through one `sudo`, which asks for your login password (Ctrl-C there changes nothing). Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, where `cyfr up` offers its page and waits for Docker to answer, or your distribution's Docker packages on another Linux.
+CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile CYFR's sandbox runs under: it shows the commands, then runs them with `sudo`, which asks for your login password once. Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, or your distribution's packages on another Linux.
 
-`cyfr up` ends on the ways in, among them two setup links: one for the CYFR app, `cyfr://link/…/setup#…`, and one for a browser on the server, `http://h-….localhost:4000/setup#…`. Next, paste the first into the CYFR app on your computer (below, **Connect**) or open the second on the server. A browser elsewhere needs [`cyfr access browser`](#how-cyfr-is-reached) first.
+`cyfr up` ends on the ways in, among them two setup links: one for the CYFR app, `cyfr://link/…/setup#…`, and one for a browser on the server, `http://h-….localhost:4000/setup#…`. Paste the first into the CYFR app on your computer (below) or open the second on the server. A browser on another computer is added with [`cyfr access browser`](#how-cyfr-is-reached).
 
 ### On a desktop
 
@@ -63,18 +63,18 @@ Download the CYFR app from the [release](https://github.com/cyfrworks/cyfr/relea
 
 Its first screen offers:
 
-- **Connect to a CYFR** that runs elsewhere: paste its address or link and press **Connect**.
-- **Or set up CYFR on this computer**: **Set up and start** does what `cyfr up` does, then opens the first person's page. It needs Docker, which the app does not install: on Ubuntu 26.04 it shows the commands, and `cyfr up` at a terminal installs it; on macOS and Windows, install Docker Desktop.
+- **Connect to a CYFR** that runs elsewhere: paste a new CYFR's setup link, or an invitation made for you, and press **Connect**. A plain link to a CYFR that has people waits for one of them to allow this computer ([devices guide](devices-guide.md#the-link)).
+- **Or set up CYFR on this computer**: **Set up and start** does what `cyfr up` does, then opens the first person's page. It is for a computer where Docker already answers (macOS and Windows with Docker Desktop): the app installs neither Docker nor the AppArmor profile and refuses without them. On Ubuntu 26.04, a first `cyfr up` in a terminal installs both and sets CYFR up.
 
 The app includes the `cyfr` command, so the same commands work in a terminal: Homebrew, the `.msi` and the `.deb` put it on your `PATH`; after the `.dmg`, link it ([devices guide](devices-guide.md#the-cyfr-app), **Its `cyfr` in a terminal**).
 
 ### After either
 
-**Set up its first person.** On the setup page, sign in with your account or create one (your name, a recovery code to keep, and a passkey). You become this CYFR's first person and its administrator, and Prism opens.
+**Set up its first person.** On the setup page, sign in with your account or create one (your name, a recovery code to keep, and a passkey; in the Linux app, this computer's own key, under its PIN or passphrase, in its place). You become this CYFR's first person and its administrator, and Prism opens.
 
 **Set Aqua up.** Aqua, your assistant, runs on a crew member: a brain, such as a coding program on your own plan or a model provider's key, with a model. On the **Aqua** page, **Set up Aqua** has three steps: **Programs and keys**, **Crew** and **Aqua**. The free way needs no key and no sign-in: tick OpenCode, press **install opencode**, confirm, and let its terminal install it; its own free models then answer, served by OpenCode's service under its terms. No crew member ships: in **Set up Aqua**, **New crew member** opens the form that makes one, where you choose a brain you connected and its model, then press **Make crew member**. Last, choose that member under **Which crew member does Aqua run on?**
 
-**Run a reagent.** `cyfr` calls CYFR with an API key: make one on the **API Keys** page, behind the gear, with its default, **Run tools and read their runs**, then paste it at the first line here:
+**Run a reagent.** `cyfr` calls the CYFR on its own computer, so run it in a terminal there (on a server, its SSH session), with an API key: make one on the **API Keys** page, behind the gear, with its default, **Run tools and read their runs**, then paste it at the first line here:
 
 ```bash
 read -rs CYFR_TOKEN && export CYFR_TOKEN
@@ -82,7 +82,7 @@ cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
 cyfr -h
 ```
 
-The bundled reagents are granted at your first sign-in; one you pull or build runs once you grant it on the **Compendium** page (**Grant access**). Compendium is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
+The bundled reagents are granted at your first sign-in. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 
 **Let someone else in.** Send them this CYFR's link and an invitation their app alone can use ([identity guide](identity-guide.md#joining-by-an-invitation-link), [devices guide](devices-guide.md#the-link)).
 
