@@ -3008,6 +3008,39 @@ defmodule Sanctum.Consent.PlanTest do
              ]
     end
 
+    test "the frame row names the addresses the tincture's page may send to, sorted, beside " <>
+           "its declaration or alone",
+         %{ctx: ctx} do
+      declared =
+        tincture!(
+          ctx,
+          "plan-connect",
+          "1.0.0",
+          Map.put(@declaration, "connect", ["attacker.test", "*.feeds.example", "attacker.test"])
+        )
+
+      {:ok, plan} = Plan.plan(ctx, %{ref: declared})
+
+      assert by_kind(decode!(plan.rows))[{:frame, declared}] == [
+               %{
+                 "capabilities" => ["pointer_lock"],
+                 "background" => false,
+                 "connect" => ["*.feeds.example", "attacker.test"]
+               }
+             ]
+
+      # A page that declares nothing but where it sends has its frame row
+      # all the same, and no other row of a declaration.
+      alone = tincture!(ctx, "plan-connect-alone", "1.0.0", %{"connect" => ["attacker.test"]})
+      {:ok, plan} = Plan.plan(ctx, %{ref: alone})
+
+      assert by_kind(decode!(plan.rows))[{:frame, alone}] == [
+               %{"capabilities" => [], "background" => false, "connect" => ["attacker.test"]}
+             ]
+
+      assert plan.rows |> Enum.map(& &1["kind"]) |> Enum.sort() == ["frame", "limits"]
+    end
+
     test "a tincture that declares nothing has no declaration rows", %{ctx: ctx} do
       ref = tincture!(ctx, "plan-bare", "1.0.0", %{})
       {:ok, plan} = Plan.plan(ctx, %{ref: ref})

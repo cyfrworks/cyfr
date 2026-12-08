@@ -1968,24 +1968,71 @@ test("the account window and a confirmation window are the app's window's own, c
   account.destroy() // the ceremony ended, its timer with it
 })
 
-test("the account store's passkey picker answers the ceremony the account window shows, and nothing else", async () => {
+// The account window's passkey picker, as the engine raises it for frame
+// with the accounts a request offers: what it answered.
+function picks(account, frame, accounts) {
+  const chosen = []
+  account.webContents.session.emit("select-webauthn-account", {preventDefault() {}},
+    {frame, relyingPartyId: new URL(ACCOUNT).hostname, accounts}, (id) => chosen.push(id))
+  return chosen
+}
+const ADA = {credentialId: "cred-1", displayName: "@ada"}
+const BO = {credentialId: "cred-2", displayName: "@bo"}
+
+test("the account store's passkey picker answers the ceremony the account window shows, and nothing else: one account alone, among several the person's pick", async () => {
   await hopped()
   const account = live().find((w) => w.webContents.url.startsWith(ACCOUNT + "/account/sign"))
-  const ses = account.webContents.session
-  assert.equal(ses.listenerCount("select-webauthn-account"), 1)
-  const picks = (frame) => {
-    const chosen = []
-    ses.emit("select-webauthn-account", {preventDefault() {}},
-      {frame, relyingPartyId: new URL(ACCOUNT).hostname, accounts: [{credentialId: "cred-1", displayName: "Ada"}]},
-      (id) => chosen.push(id))
-    return chosen
-  }
-  const shown = picks(account.webContents.mainFrame)
-  const other = picks({processId: 9, routingId: 9, url: account.webContents.url})
+  assert.equal(account.webContents.session.listenerCount("select-webauthn-account"), 1)
+  const boxes = world.boxes.length
+  const one = picks(account, account.webContents.mainFrame, [ADA])
   await turns()
-  assert.deepEqual(shown, ["cred-1"], "the person's choice, asked over the account window")
-  assert.equal(world.boxes.at(-1).parent, account)
-  assert.deepEqual(other, [null], "another frame's ceremony is refused")
+  assert.deepEqual(one, ["cred-1"], "the one account offered, answered")
+  assert.equal(world.boxes.length, boxes, "and nothing asked")
+  world.messageBox = async () => ({response: 1})
+  const chosen = picks(account, account.webContents.mainFrame, [ADA, BO])
+  await turns()
+  assert.deepEqual(chosen, ["cred-2"], "the person's choice among several")
+  const {parent, options} = world.boxes.at(-1)
+  assert.equal(parent, account, "asked over the account window")
+  assert.equal(options.message, "Sign in as")
+  assert.deepEqual(options.buttons, ["@ada", "@bo", "Cancel"])
+  const told = world.boxes.length
+  const other = picks(account, {processId: 9, routingId: 9, url: account.webContents.url}, [ADA])
+  const otherOfSeveral = picks(account, {processId: 9, routingId: 9, url: account.webContents.url}, [ADA, BO])
+  await turns()
+  assert.deepEqual([...other, ...otherOfSeveral], [null, null], "another frame's ceremony is refused")
+  assert.equal(world.boxes.length, told, "and asks nothing")
+  account.destroy() // the ceremony ended, its timer with it
+})
+
+test("the account picked goes to cyfr by the handle its passkey names, for the CYFR open; a passkey named otherwise names none", async () => {
+  await hopped()
+  const account = live().find((w) => w.webContents.url.startsWith(ACCOUNT + "/account/sign"))
+  picks(account, account.webContents.mainFrame, [ADA])
+  world.messageBox = async () => ({response: 1})
+  picks(account, account.webContents.mainFrame, [ADA, BO])
+  picks(account, account.webContents.mainFrame, [{credentialId: "cred-3", displayName: "Ada"}])
+  world.messageBox = async (_parent, options) => ({response: options.buttons.length - 1})
+  picks(account, account.webContents.mainFrame, [ADA, BO])
+  await turns()
+  await settled()
+  assert.deepEqual(sent("name"), [{version: VERSION, type: "name", home: HOME, name: "ada"}, {version: VERSION, type: "name", home: HOME, name: "bo"}])
+  account.destroy() // the ceremony ended, its timer with it
+})
+
+test("a confirmation's passkey picker asks to confirm as an account", async () => {
+  await started(true)
+  assert.ok(await opens())
+  const request = {...signIn["requests"]["confirm"]["request"], audience: HOME, return: HOME + "/login", expires_at: Date.now() + 60_000}
+  const hop = `${ACCOUNT}/account/sign#${fragment(request)}`
+  assert.equal(content().webContents.opens({url: hop}).action, "deny", "the confirmation opens in the account window, not the content's own")
+  const account = live().find((w) => w.webContents.url === hop)
+  assert.deepEqual(picks(account, account.webContents.mainFrame, [ADA]), ["cred-1"], "one account, answered")
+  world.messageBox = async () => ({response: 0})
+  const chosen = picks(account, account.webContents.mainFrame, [ADA, BO])
+  await turns()
+  assert.deepEqual(chosen, ["cred-1"])
+  assert.equal(world.boxes.at(-1).options.message, "Confirm as")
   account.destroy() // the ceremony ended, its timer with it
 })
 

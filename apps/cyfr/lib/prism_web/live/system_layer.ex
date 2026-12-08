@@ -3702,20 +3702,18 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :share, subject: %{name: name}}), do: "Share #{name}"
   defp title(%{kind: :pairing}), do: "Your devices"
 
-  defp title(%{
-         kind: :confirmation,
-         action: :program_definition,
-         subject: %{operation: operation}
-       }),
-       do: program_title(operation)
-
   # The one answer to a reagent's question that needs a fresh
   # confirmation, from its card or from the reagent's page alike.
   defp title(%{kind: :confirmation, action: :question_always_any, subject: subject}),
     do: always_any_title(subject[:preview])
 
-  defp title(%{kind: :confirmation, subject: %{operation: operation}}),
-    do: operation_title(operation)
+  # A record read without its entry (`Prompt.confirmation/2`'s bare
+  # record) still names its operation, whose declared words title it.
+  defp title(%{kind: :confirmation, subject: %{words: nil, operation: operation} = subject}),
+    do: confirmation_title(Sanctum.Catalog.words(operation), subject[:preview])
+
+  defp title(%{kind: :confirmation, subject: subject}),
+    do: confirmation_title(subject[:words], subject[:preview])
 
   defp title(%{kind: :request, subject: %{asker: %{name: name}, operation: operation}}),
     do: "#{name} asks you to approve #{operation}"
@@ -3737,20 +3735,15 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
-  # A change by the words its operation is declared with (`Prima.Operation`),
-  # never its `tool.action` name.
-  defp operation_title(operation) when is_binary(operation) do
-    with [tool, action] <- String.split(operation, ".", parts: 2),
-         {:ok, {_module, %{operations: operations}}} <-
-           Map.fetch(Sanctum.Catalog.operations(), tool),
-         %Prima.Operation{description: words} <- Enum.find(operations, &(&1.action == action)) do
-      words
-    else
-      _undeclared -> "Confirm a change"
-    end
-  end
+  # A change as a question, in the words its operation declares
+  # (`Prima.Operation`): the title, then the resource the preview names
+  # when it names one; never its `tool.action` name. An operation that
+  # declares none is a change by no name.
+  defp confirmation_title(%{title: title}, %{"resource" => resource}) when is_binary(resource),
+    do: "#{title} #{resource}?"
 
-  defp operation_title(_operation), do: "Confirm a change"
+  defp confirmation_title(%{title: title}, _preview), do: "#{title}?"
+  defp confirmation_title(_words, _preview), do: "Confirm a change"
 
   # An allow, always, for everyone who starts the reagent, named by the
   # reagent and the action's declared title its preview carries.
@@ -3761,12 +3754,6 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp always_any_title(_preview), do: "Always allow a reagent's action, for everyone"
-
-  # A program's definition, by what its confirmation does to it.
-  defp program_title("mcp_servers.create"), do: "Add a program"
-  defp program_title("mcp_servers.update"), do: "Change a program"
-  defp program_title("mcp_servers.delete"), do: "Remove a program"
-  defp program_title(_operation), do: "Confirm a program"
 
   defp description(%{kind: :grant, subject: %{ref: ref}}),
     do:

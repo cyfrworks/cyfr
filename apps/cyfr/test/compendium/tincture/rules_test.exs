@@ -1112,6 +1112,67 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.request_operation("thread.send") == :ok
     end
 
+    test "no frame runs or asks for a reagent's questions and standing answers, a device's removal, a vault entry's deletion or Aqua's browser" do
+      refused =
+        ~w(question.answer question.set question.forget browser.turn_on vault.delete pairing.remove)
+
+      why =
+        "which no frame asks for: a reagent's questions and standing answers, a device's " <>
+          "removal, a vault entry's deletion and Aqua's browser are the person's own, on " <>
+          "CYFR's pages"
+
+      # A positive control: each is a person's own act every other rule
+      # admits, an operation outside a run, a change, asking for the
+      # person's confirmation, no administrator's and no step of the walk.
+      operations =
+        for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
+            %Prima.Operation{action: action} = op <- operations,
+            into: %{},
+            do: {"#{tool}.#{action}", op}
+
+      for operation <- refused do
+        assert %Prima.Operation{consent: :interactive, scope: scope, permission: permission} =
+                 op = operations[operation],
+               operation
+
+        assert :external in op.planes and op.kind in [:write, :destructive], operation
+        assert scope != :platform and permission != :admin, operation
+      end
+
+      for operation <- refused do
+        assert control_check([control("schedule.pause", %{"id" => "ok"}), control(operation)]) ==
+                 {:error,
+                  {:invalid_tincture, "tincture.canvas.controls c1 runs #{operation}, #{why}"}},
+               operation
+
+        assert Rules.control_runs(operation) ==
+                 {:error, {:invalid_tincture, "a control runs #{operation}, #{why}"}},
+               operation
+
+        # The press of a canvas installed with one reads the control again
+        # against the rule, and is refused before anything is asked.
+        desktop = controls_of([control(operation)]).desktop
+
+        assert Compendium.desktop_control(Sanctum.TestContext.local(), desktop, "c1", nil) ==
+                 {:error,
+                  {:invalid_argument, "tincture.canvas.controls c1 runs #{operation}, #{why}"}},
+               operation
+
+        assert Rules.request_operation(operation) ==
+                 {:error, {:invalid_tincture, "a request for #{operation}, #{why}"}},
+               operation
+
+        assert Compendium.desktop_request(Sanctum.TestContext.local(), operation, %{}) ==
+                 {:error, {:invalid_argument, "a request for #{operation}, #{why}"}},
+               operation
+      end
+
+      # The person's other confirmed acts are still asked for.
+      for operation <- ["vault.create", "vault.revoke", "pairing.approve"] do
+        assert Rules.request_operation(operation) == :ok, operation
+      end
+    end
+
     test "a request names a person-only act: an agent-only tool or one that asks for confirmation" do
       for operation <-
             Prima.Manifest.Caps.agent_only_tools() ++ ["vault.create", "thread.archive"] do
@@ -1535,9 +1596,6 @@ defmodule Compendium.Tincture.RulesTest do
   end
 
   test "the facade answers what the rules answer" do
-    declared = manifest(%{"connect" => ["api.example.com"], "actions" => ["system.status"]})
-    assert Compendium.tincture_connect_origins(declared) == Rules.connect_origins(declared)
-
     assert Compendium.tincture_served_types() == Rules.served_types()
 
     assert Compendium.tincture_sandbox_tokens(["pointer_lock"]) ==

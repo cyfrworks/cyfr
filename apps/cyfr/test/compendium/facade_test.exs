@@ -158,7 +158,6 @@ defmodule Compendium.FacadeTest do
     tincture_check_chrome: 2,
     tincture_check_desktop: 2,
     tincture_check_streams: 2,
-    tincture_connect_origins: 1,
     tincture_control_runs: 1,
     tincture_declaration: 1,
     tincture_entry: 1,

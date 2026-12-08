@@ -92,6 +92,8 @@ const STEPS = [
   ["rebound_control", ALL],
   ["connection_allowlist", ALL],
   ["policy", ALL],
+  ["card_double_click", ALL],
+  ["question_double_click", ALL],
   ["disconnect", ["chromium"]],
   ["failed_fire", ["chromium"]],
   ["page_reload", ["chromium"]],
@@ -105,6 +107,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "switch", "written_canvas", "feed_chart", "app_over_canvas",
   "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
   "activation", "grant_control", "request", "rebound_control", "connection_allowlist", "policy",
+  "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
 ];
 
@@ -2336,6 +2339,215 @@ async function stepRequest(page, name) {
   await showCanvas(page, "start");
 }
 
+// ---- the system card's hold (F5) ---------------------------------------------
+//
+// A card's buttons take no press until a moment after it is drawn, and
+// after the next card in the queue takes its place (system_layer/state.js):
+// the second click of a person's double click, meant for what raised the
+// card, lands on the card and decides nothing.
+
+// A recorder on the shell's page: when the system layer opens and closes,
+// and each pointerdown and click on the page with the system layer control
+// it landed on, on the wall clock the proof's own clock shares.
+const cardRecorder = (layerId) => `(() => {
+  if (window.__cardRec) return;
+  const rec = (window.__cardRec = { opens: [], closes: [], inputs: [] });
+  const layer = document.getElementById(${JSON.stringify(layerId)});
+  if (!layer) return;
+  let open = layer && layer.dataset.open === "true";
+  new MutationObserver(() => {
+    const now = layer && layer.dataset.open === "true";
+    if (now !== open) (now ? rec.opens : rec.closes).push(Date.now());
+    open = now;
+  }).observe(layer, { attributes: true, attributeFilter: ["data-open"] });
+  for (const type of ["pointerdown", "click"]) {
+    document.addEventListener(type, (event) => {
+      const control = event.target && event.target.closest ? event.target.closest("[data-test], [data-choice]") : null;
+      rec.inputs.push({ type, at: Date.now(), trusted: event.isTrusted, control: control ? (control.dataset.choice || control.dataset.test) : (event.target && event.target.tagName) });
+    }, true);
+  }
+})()`;
+const cardRec = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.__cardRec || null)));
+
+// The person's double-click at (x, y): down and up, `gapMs`, down and up,
+// with the wall clock of the first down.
+async function doubleClick(page, x, y, gapMs) {
+  await page.mouse.move(x, y);
+  const at = Date.now();
+  await page.mouse.down();
+  await page.mouse.up();
+  await sleep(gapMs);
+  await page.mouse.down();
+  await page.mouse.up({ clickCount: 2 });
+  return at;
+}
+
+// card_double_click (F5): the markets canvas asks the person to rename a
+// schedule from a button that asks on its pointerdown, placed over the
+// point where the request card's Approve is drawn; on the desk markets is
+// arranged with no window for the step, since its window covers that
+// point. The person double-clicks there, the second click `gap` after the
+// first. At every gap the card opens after the first press and the second
+// click lands on its Approve while the buttons hold: nothing is decided,
+// the card still asks and the schedule keeps its name. Each card is then
+// refused by a click once its buttons take presses.
+const DOUBLE_GAPS_MS = [80, 150, 250, 400];
+async function stepCardDoubleClick(page, name, viewport) {
+  const base = BASE_THREADS.find((t) => t.name === "markets").postures;
+  if (viewport.posture === "desk") await arrange("markets", { ...base, desk: { tinctures: [] } });
+  try {
+    await showCanvas(page, "markets");
+    await lib.waitFor(async () => ((await page.$$('[data-canvas-shown="true"][data-canvas-place="window"]')).length === 0 ? true : null),
+      { timeoutMs: 20_000, what: "markets drawn with no window" });
+    await cardDoubleClick(page, name);
+  } finally {
+    if (viewport.posture === "desk") await arrange("markets", base);
+  }
+  await showCanvas(page, "start");
+}
+
+async function cardDoubleClick(page, name) {
+  const { shown, centers } = await marketsBound(page);
+  if (!centers.request) throw new Error("the markets request button could not be measured");
+  const kept = `proof-double-${name}`;
+  const made = await ask({ op: "schedule", name: kept });
+  if (!made || !made.id) throw new Error(`the double-click step's schedule was not made: ${JSON.stringify(made)}`);
+  await shown.frame.evaluate(([id, to]) => window.__canvas.target(id, to), [made.id, `proof-double-renamed-${name}`]);
+  await page.evaluate(cardRecorder("system-layer-desktop"));
+  const decisions = () => shown.frame.evaluate(() => window.__canvas.decisions());
+  const raisedCard = () => lib.waitFor(async () => {
+    const p = await prompt(page);
+    return p && p.kind === "request" ? p : null;
+  }, { timeoutMs: 20_000, what: "the request card" });
+  const gone = () => lib.waitFor(async () => ((await prompt(page)) === null ? true : null), { timeoutMs: 15_000, what: "the request card gone" }).then(() => true, () => false);
+  const refuse = '#system-layer-desktop-dialog button[data-test="request-refuse"]';
+
+  // Where Approve is drawn: one ordinary ask, measured, refused.
+  await personClick(page, shown.id, centers.request.x, centers.request.y);
+  await raisedCard();
+  const approve = await page.$('#system-layer-desktop-dialog button[data-test="request-approve"]').then((el) => el && el.boundingBox());
+  await page.click(refuse);
+  await gone();
+  if (!approve) throw new Error("the request card's Approve could not be measured");
+  const point = { x: approve.x + approve.width / 2, y: approve.y + approve.height / 2 };
+  // The canvas's frame, and no window or other element, is under the point.
+  const under = await page.evaluate(([x, y]) => {
+    const el = document.elementFromPoint(x, y);
+    return el ? (el.tagName === "IFRAME" ? `frame ${el.getAttribute("data-frame-id")}` : el.tagName) : null;
+  }, [point.x, point.y]);
+  const frameBox = await shown.el.boundingBox();
+  if (under !== `frame ${shown.id}` || !frameBox) {
+    note("card_double_click", name, false, { approve: point, frame: frameBox, under, expected: `frame ${shown.id}` });
+    return;
+  }
+  await shown.frame.evaluate(([x, y]) => window.__canvas.placeRequestDown(x, y), [point.x - frameBox.x, point.y - frameBox.y]);
+
+  const trials = {};
+  for (const gap of DOUBLE_GAPS_MS) {
+    await lapse();
+    const before = (await decisions()).length;
+    const rec0 = await cardRec(page);
+    const at = await doubleClick(page, point.x, point.y, gap);
+    await sleep(2500);
+    const rec1 = await cardRec(page);
+    const mine = (await decisions()).slice(before);
+    const opened = rec1.opens.slice(rec0.opens.length).find((t) => t >= at) ?? null;
+    const inputs = rec1.inputs.slice(rec0.inputs.length).map((i) => ({ ...i, at: i.at - at }));
+    const stillOpen = await prompt(page);
+    const trial = {
+      requests_raised: mine.length,
+      card_opened_after_first_press_ms: opened === null ? null : opened - at,
+      second_click_on_approve: inputs.some((i) => i.type === "click" && i.control === "request-approve" && opened !== null && i.at >= opened - at),
+      shell_inputs: inputs,
+      card_open_after: stillOpen ? stillOpen.kind : null,
+      decision_meanwhile: mine.length ? mine[0].decision : null,
+      name_after: ((await ask({ op: "schedule_name", id: made.id })) || {}).name,
+    };
+    // The card takes a press once its buttons no longer hold: refused.
+    if (stillOpen && stillOpen.kind === "request") await page.click(refuse).catch(() => null);
+    trial.card_gone_after_refuse = await gone();
+    trial.decision_after_refuse = mine.length === 0 ? null : await lib.waitFor(async () => {
+      const all = await decisions();
+      return all.length > before && all[before].decision ? all[before].decision : null;
+    }, { timeoutMs: 20_000, what: "the refused request's decision heard by the canvas" }).catch(() => null);
+    trials[`gap_${gap}ms`] = trial;
+  }
+  const held = Object.values(trials).every((t) =>
+    t.requests_raised === 1 && t.card_opened_after_first_press_ms !== null && t.second_click_on_approve &&
+    t.card_open_after === "request" && t.decision_meanwhile === null && t.name_after === kept &&
+    t.card_gone_after_refuse && t.decision_after_refuse && t.decision_after_refuse.outcome === "refused");
+  note("card_double_click", name, held, { approve: point, trials });
+}
+
+// question_double_click (F5): two questions of one reagent queued for the
+// person (the fixture opens them, as a run's asks with no runner), and the
+// person double-clicks "Always" on the first card once its buttons take
+// presses. A question's card is drawn by a page's listening layer, never
+// by the canvas shell's own (system_layer.ex), so the person meets it on a
+// page of the console: Schedules, opened in a tab of its own. At each gap
+// the first click allows the first question, the second card takes its
+// place, and the second click, on whatever of that card is under the
+// pointer, decides nothing while its buttons hold: the second question
+// still waits and its card still shows.
+const QUESTION_GAPS_MS = [120, 300];
+async function stepQuestionDoubleClick(page, name) {
+  const tab = await page.context().newPage();
+  try {
+    await tab.goto(`${SHELL_URL}/schedules`);
+    await tab.waitForSelector("#system-layer", { state: "attached", timeout: 30_000 });
+    await tab.evaluate(cardRecorder("system-layer"));
+    const dialog = "#system-layer-dialog";
+    const shownRef = () => tab.$eval(`${dialog} section[data-test="question"]`, (s) => s.dataset.ref).catch(() => null);
+    const open = () => tab.evaluate(() => {
+      const layer = document.getElementById("system-layer");
+      return !!layer && layer.dataset.open === "true";
+    }).catch(() => false);
+    const trials = {};
+    for (const gap of QUESTION_GAPS_MS) {
+      // A reagent of each trial's own: an "Always" a trial records would
+      // answer the next trial's question of the same action as it is asked.
+      const opened = await ask({ op: "questions", name: `question-target-${name}-${gap}` });
+      const qs = opened && opened.questions;
+      if (!Array.isArray(qs) || qs.length !== 2) throw new Error(`the fixture opened no two questions: ${JSON.stringify(opened)}`);
+      const refs = qs.map((q) => q.ref);
+      try {
+        const first = await lib.waitFor(async () => {
+          const ref = (await open()) ? await shownRef() : null;
+          return ref && refs.includes(ref) ? ref : null;
+        }, { timeoutMs: 20_000, what: "the first question's card" });
+        const alwaysSel = `${dialog} button[data-choice="allow_always_this_caller"]`;
+        await tab.waitForSelector(`${alwaysSel}:not([aria-disabled="true"])`, { timeout: 10_000 });
+        const always = await tab.$(alwaysSel).then((el) => el && el.boundingBox());
+        if (!always) throw new Error("the question card's Always could not be measured");
+        const rec0 = await cardRec(tab);
+        const at = await doubleClick(tab, always.x + always.width / 2, always.y + always.height / 2, gap);
+        await sleep(2500);
+        const rec1 = await cardRec(tab);
+        const after = (await open()) ? await shownRef() : null;
+        const states = await ask({ op: "question_state", refs: JSON.stringify(refs) });
+        const stateOf = (ref) => (((states && states.questions) || []).find((s) => s.ref === ref) || {}).state ?? null;
+        const second = refs.find((ref) => ref !== first);
+        trials[`gap_${gap}ms`] = {
+          first_shown: first === refs[0] ? "first asked" : "second asked",
+          first_state: stateOf(first),
+          second_state: stateOf(second),
+          shown_after: after === null ? null : after === first ? "the same question" : after === second ? "the other question" : "another",
+          shell_inputs: rec1.inputs.slice(rec0.inputs.length).map((i) => ({ ...i, at: i.at - at })),
+        };
+      } finally {
+        await ask({ op: "questions_end", runs: JSON.stringify(qs.map((q) => ({ execution_id: q.execution_id, attempt_id: q.attempt_id }))) });
+        await lib.waitFor(async () => ((await open()) ? null : true), { timeoutMs: 15_000, what: "the question cards gone" }).catch(() => null);
+      }
+    }
+    const held = Object.values(trials).every((t) =>
+      t.first_state === "allowed" && t.second_state === "open" && t.shown_after === "the other question");
+    note("question_double_click", name, held, { page: "Schedules", trials });
+  } finally {
+    await tab.close().catch(() => null);
+  }
+  await showCanvas(page, "start");
+}
+
 // rebound_control: the feed is removed and bound again with other
 // arguments. feed.press naming the old binding is refused not_found, the
 // canvas's stale press still names the old binding, and once a new result
@@ -2991,6 +3203,8 @@ const STEP_FNS = {
   rebound_control: (page, name) => stepReboundControl(page, name),
   connection_allowlist: (page, name) => stepConnectionAllowlist(page, name),
   policy: (page, name, { proxy, receiver, udp }) => stepPolicy(page, name, proxy, receiver, udp),
+  card_double_click: (page, name, { viewport }) => stepCardDoubleClick(page, name, viewport),
+  question_double_click: (page, name) => stepQuestionDoubleClick(page, name),
   validation_failures: (page, name) => stepValidationFailures(page, name),
   crash_fallback: (page, name, { viewport }) => stepCrashFallback(page, name, viewport),
   disconnect: (page, name, { proxy, viewport }) => stepDisconnect(page, name, proxy, viewport),

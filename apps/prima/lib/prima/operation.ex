@@ -72,6 +72,19 @@ defmodule Prima.Operation do
   A wake answers such a call early with `woken_answer/0`, the gate's
   doing once the call's handler says it waits
   (`Sanctum.RunningTasks.wake/1`, `Sanctum.RunningTasks.waiting/0`).
+
+  `words` is what a person reads of a change of this action that waits
+  for their confirmation (`Sanctum.Consent.Authz`): a `title` naming the
+  act as a question's start ("Add the program"), which a surface follows
+  with the preview's resource when it has one and a question mark; one
+  `sentence` saying what the change does; and `labels`, the name a
+  person reads for each detail key the preview carries
+  (`Prima.Confirmation.Preview`), absent when it carries none. The
+  waiting confirmation's entry carries them
+  (`Sanctum.Providers.Confirmation`), never its preview, and the
+  attention label reads the title (`Cyfr.Providers.Attention`). Every
+  action that can open a confirmation declares them. It is metadata for
+  the surfaces, absent from the annotation view and from discovery.
   """
 
   alias Prima.Arg
@@ -90,6 +103,7 @@ defmodule Prima.Operation do
     :recovery,
     :resource,
     :threads,
+    :words,
     auth: :required,
     resource_schemes: [],
     reduces_authority: false,
@@ -116,7 +130,15 @@ defmodule Prima.Operation do
           follows_setting: boolean(),
           recorded: boolean(),
           waits: boolean(),
-          threads: {module(), atom()} | nil
+          threads: {module(), atom()} | nil,
+          words: words() | nil
+        }
+
+  @typedoc "What a person reads of a change waiting for their confirmation."
+  @type words :: %{
+          required(:title) => String.t(),
+          required(:sentence) => String.t(),
+          optional(:labels) => %{optional(String.t()) => String.t()}
         }
 
   @typedoc "The kinds of resource an action's argument may name."
@@ -182,7 +204,8 @@ defmodule Prima.Operation do
           :follows_setting,
           :recorded,
           :waits,
-          :threads | @annotation_fields
+          :threads,
+          :words | @annotation_fields
         ]
 
     if unknown != [], do: raise(ArgumentError, "unknown operation annotations")
@@ -240,7 +263,26 @@ defmodule Prima.Operation do
     validate_resource_schemes!(op)
     validate_resource!(op)
     validate_threads!(op)
+    validate_words!(op)
   end
+
+  defp validate_words!(%__MODULE__{words: nil}), do: :ok
+
+  defp validate_words!(%__MODULE__{words: %{title: title, sentence: sentence} = words}) do
+    labels = Map.get(words, :labels, %{})
+
+    unless Map.keys(words) -- [:title, :sentence, :labels] == [] and text?(title) and
+             text?(sentence) and is_map(labels) and not is_struct(labels) and
+             Enum.all?(labels, fn {key, label} -> text?(key) and text?(label) end),
+           do: raise(ArgumentError, "words are a title, a sentence and labels by detail name")
+
+    :ok
+  end
+
+  defp validate_words!(%__MODULE__{}),
+    do: raise(ArgumentError, "words are a title, a sentence and labels by detail name")
+
+  defp text?(text), do: is_binary(text) and text != ""
 
   @doc """
   The ids of the threads whose posts a call of `op` carries into its

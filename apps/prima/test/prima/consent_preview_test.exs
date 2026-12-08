@@ -268,6 +268,27 @@ defmodule Prima.ConsentPreviewTest do
              {:error, :duplicate_row}
   end
 
+  test "a frame row names the addresses its page may send to: sorted, each once and each a " <>
+         "domain the connect grammar reads" do
+    {:ok, %ConsentPreview{rows: rows}} = ConsentPreview.decode(vectors()["preview"])
+
+    assert [%Row{values: %{"connect" => ["*.feeds.example", "api.dashboard.example"]}} = row] =
+             Enum.filter(rows, &(&1.kind == :frame and Map.has_key?(&1.values, "connect")))
+
+    assert Row.decode(Row.encode(row)) == {:ok, row}
+
+    refusals = Map.new(vectors()["refusals"], &{&1["name"], &1["preview"]})
+
+    for name <- [
+          "a frame naming no address its page may send to",
+          "a frame naming an address the connect grammar refuses",
+          "a frame naming one address twice",
+          "a frame whose addresses are out of order"
+        ] do
+      assert ConsentPreview.decode(refusals[name]) == {:error, {:invalid_field, "connect"}}, name
+    end
+  end
+
   test "every refusal is refused with its reason" do
     for %{"name" => name, "preview" => preview, "error" => error} <- vectors()["refusals"] do
       assert tag(ConsentPreview.decode(preview)) == error, name

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 import {nextStop, tabOrder} from "./focus.js"
-import {initial, transition} from "./state.js"
+import {HOLD_MS, initial, transition} from "./state.js"
 import {shownTime} from "../local_time.js"
 
 /**
@@ -19,6 +19,15 @@ import {shownTime} from "../local_time.js"
  * prompt and returns to where it was when the prompt closes; Tab and
  * Shift+Tab wrap inside it. Escape dismisses every prompt; only the server
  * closes a prompt.
+ *
+ * A prompt's buttons and choices (`HELD`) hold as it is drawn, and as the
+ * next prompt in the queue takes its place, until `HOLD_MS` have passed
+ * with no press on it (`state.js`): each is marked `aria-disabled` and drawn
+ * dimmed meanwhile, marked again after every patch of the page, and a click
+ * on one is dropped before LiveView hears it. A pointer, a key or a click
+ * anywhere on the prompt meanwhile starts the hold again. A frame's request
+ * raised by a person's press draws its card within moments, where the
+ * second press of their double click lands: that press decides nothing.
  *
  * A page's patch may move the layer: LiveView moves a keyed element with
  * `insertBefore`, as it does when an element drawn before the layer comes
@@ -89,6 +98,13 @@ import {shownTime} from "../local_time.js"
  */
 
 const FOCUSABLE = "a[href], button, input, select, summary, textarea, [tabindex]"
+
+// A prompt's buttons and choices, which hold as it is drawn; a link among
+// them acts as a button does ("Confirm on this device").
+const HELD = "button, a[href]"
+
+// What counts as a press on a prompt while its buttons hold.
+const PRESSES = ["pointerdown", "keydown", "click"]
 
 // ---------------------------------------------------------------------------
 // The frames, hidden while any layer on the page has a modal prompt open
@@ -218,15 +234,27 @@ export default {
       const doc = globalThis.document
       if (doc.fullscreenElement || doc.pointerLockElement) this.dispatch({type: "escalated"})
     }
+    // Heard before the press reaches its target: a click on a held button
+    // goes no further, so LiveView's own listener never hears it.
+    this.onPress = (event) => {
+      const held = this.dispatch({type: "press"}).includes("hold")
+      const target = event.target
+      if (held && event.type === "click" && typeof target?.closest === "function" && target.closest(HELD)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
 
     this.dialog.addEventListener("cancel", this.onCancel)
     this.dialog.addEventListener("close", this.onClose)
     this.dialog.addEventListener("keydown", this.onKeydown)
+    for (const type of PRESSES) this.dialog.addEventListener(type, this.onPress, true)
     globalThis.document.addEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.addEventListener("pointerlockchange", this.onEscalated)
 
     localTimes(this.dialog)
     this.ticker = null
+    this.holdTimer = null
     this.countdown()
     this.sync()
   },
@@ -237,6 +265,9 @@ export default {
     localTimes(this.dialog)
     this.countdown()
     this.sync()
+    // A patch drops the marks it did not render: a prompt still held is
+    // marked again before anything can press it.
+    if (this.layer.heldAt !== null) holdControls(this.dialog, true)
   },
 
   destroyed() {
@@ -249,12 +280,14 @@ export default {
     // machine ends, and a fullscreen exit still settling finds it gone.
     this.gone = true
     this.stopCountdown()
+    this.stopHold()
     this.stopWatchingMoves()
     this.layer = {...initial, attempt: this.layer ? this.layer.attempt + 1 : 0}
     this.cover(false)
     this.dialog.removeEventListener("cancel", this.onCancel)
     this.dialog.removeEventListener("close", this.onClose)
     this.dialog.removeEventListener("keydown", this.onKeydown)
+    for (const type of PRESSES) this.dialog.removeEventListener(type, this.onPress, true)
     globalThis.document.removeEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.removeEventListener("pointerlockchange", this.onEscalated)
   },
@@ -274,6 +307,25 @@ export default {
   stopCountdown() {
     if (this.ticker) clearInterval(this.ticker)
     this.ticker = null
+  },
+
+  // The hook's clock for the hold: monotonic, so a change of the wall
+  // clock never lengthens a hold.
+  clock() {
+    return globalThis.performance.now()
+  },
+
+  // The hold's end, timed from its start (`heldAt`); one timer at a time.
+  timeHold() {
+    this.stopHold()
+    const left = HOLD_MS - (this.clock() - this.layer.heldAt)
+    this.holdTimer = setTimeout(() => this.dispatch({type: "lapse"}), Math.max(0, left))
+    if (typeof this.holdTimer?.unref === "function") this.holdTimer.unref()
+  },
+
+  stopHold() {
+    if (this.holdTimer) clearTimeout(this.holdTimer)
+    this.holdTimer = null
   },
 
   // A shown prompt's dialog that a patch moved is open but no longer modal;
@@ -379,7 +431,7 @@ export default {
   // back only after the frames do: a browser may refuse to focus a frame
   // that is still hidden and inert, and Firefox does.
   dispatch(event) {
-    const {state, effects} = transition(this.layer, event)
+    const {state, effects} = transition(this.layer, {...event, at: this.clock()})
     this.layer = state
     const on = covers(state)
     if (on && !globalThis.document.fullscreenElement) this.cover(true)
@@ -390,6 +442,7 @@ export default {
     }
 
     if (!on) this.cover(false)
+    return effects
   },
 
   cover(on) {
@@ -451,6 +504,16 @@ export default {
       case "push-dismiss":
         this.pushEventTo(this.el, "dismiss", {id: this.layer.promptId})
         break
+
+      case "hold":
+        holdControls(this.dialog, true)
+        this.timeHold()
+        break
+
+      case "release":
+        this.stopHold()
+        holdControls(this.dialog, false)
+        break
     }
   },
 
@@ -481,6 +544,25 @@ export default {
 export function firstFocus(dialog, stops) {
   const marked = dialog.querySelector("[data-focus-first]")
   return marked || stops[0] || null
+}
+
+/**
+ * Mark a prompt's buttons and choices as held (`on`), not yet pressable and
+ * drawn dimmed, or take the marks off. The marks are the hold's alone: no
+ * render of the server's gives a prompt's control `aria-disabled` or an
+ * inline opacity.
+ */
+function holdControls(dialog, on) {
+  if (!dialog || typeof dialog.querySelectorAll !== "function") return
+  for (const control of dialog.querySelectorAll(HELD)) {
+    if (on) {
+      control.setAttribute("aria-disabled", "true")
+      control.style.opacity = "0.5"
+    } else {
+      control.removeAttribute("aria-disabled")
+      control.style.removeProperty("opacity")
+    }
+  }
 }
 
 /**

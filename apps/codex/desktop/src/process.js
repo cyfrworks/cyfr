@@ -6,7 +6,10 @@
 // version 2, its type and exactly its type's fields: text, but for attempt,
 // the proposal's number, id, a departure's or an erase's, and offer, an
 // update's, whole ones from 1, erased's ok, true or false, erase's home
-// and account, each an origin in its one spelling.
+// and account, and forget's and name's home, each an origin in its one
+// spelling, and name's name an account's handle.
+
+import {isHandle} from "../../../cyfr/assets/account/registry.js"
 
 export const VERSION = 2
 
@@ -32,11 +35,12 @@ const FIELDS = {
   forget: {required: ["home"]},
   erased: {required: ["id", "ok"]},
   update: {required: ["offer"]},
-  "update-closed": {required: []}
+  "update-closed": {required: []},
+  name: {required: ["home", "name"]}
 }
 
 const FROM_CYFR = ["ready", "home", "opened", "locked", "ending", "left", "erase"]
-const FROM_MAIN = ["home-ready", "lock", "leave", "shutdown", "forget", "erased", "update", "update-closed"]
+const FROM_MAIN = ["home-ready", "lock", "leave", "shutdown", "forget", "erased", "update", "update-closed", "name"]
 
 export class Refused extends Error {
   constructor(reason) {
@@ -56,6 +60,7 @@ export function isOrigin(v) {
     return false
   }
 }
+
 // The fields that are a number, a whole one from 1.
 const whole = (key) => key === "attempt" || key === "id" || key === "offer"
 
@@ -113,7 +118,8 @@ export function toCyfr(type, fields = {}) {
     if (!Object.hasOwn(fields, key)) throw new Error(`${type} needs ${key}`)
     if (whole(key) && !(Number.isSafeInteger(fields[key]) && fields[key] > 0)) throw new Error(`${type} needs ${key} as a whole number from 1`)
     if (key === "ok" && typeof fields.ok !== "boolean") throw new Error(`${type} needs ok as true or false`)
-    if (type === "forget" && key === "home" && !isOrigin(fields.home)) throw new Error(`forget needs home as an origin`)
+    if (["forget", "name"].includes(type) && key === "home" && !isOrigin(fields.home)) throw new Error(`${type} needs home as an origin`)
+    if (key === "name" && !isHandle(fields.name)) throw new Error(`name needs name as an account's handle`)
     m[key] = fields[key]
   }
   return JSON.stringify(m) + "\n"

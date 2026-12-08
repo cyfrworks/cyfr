@@ -1,0 +1,59 @@
+{
+  "entry_fields": ["action", "asker", "expires_at", "methods", "operation", "preview", "ref", "state", "words"],
+  "words_fields": ["labels", "sentence", "title"],
+  "cases": [
+    {
+      "entry": {
+        "ref": "cnr_vector_credential",
+        "operation": "vault.create",
+        "action": "credential_entry",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "vault.create",
+          "resource": "prod-key"
+        },
+        "asker": {"kind": "session", "name": "passkey", "since": "2026-12-09T10:00:00Z"},
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": ["device"],
+        "words": {
+          "title": "Add the credential",
+          "sentence": "It is sealed in your vault, and only what you grant it to may use it.",
+          "labels": {}
+        }
+      },
+      "question": "Add the credential prod-key?",
+      "rows": [["In", "Household at https://cyfr.example"]]
+    },
+    {
+      "entry": {
+        "ref": "cnr_vector_key",
+        "operation": "key.create",
+        "action": "credential_issuance",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "key.create",
+          "resource": "deploy",
+          "details": {"scope": ["execute", "storage_read"], "tools": ["r:local.tables"]}
+        },
+        "asker": {"kind": "session", "name": "passkey", "since": "2026-12-09T10:00:00Z"},
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": ["device"],
+        "words": {
+          "title": "Make the API key",
+          "sentence": "Whoever holds it acts as you, within its scope, until you revoke it.",
+          "labels": {"scope": "Scope", "tools": "Reagents it may run"}
+        }
+      },
+      "question": "Make the API key deploy?",
+      "rows": [
+        ["In", "Household at https://cyfr.example"],
+        ["Scope", "execute, storage_read"],
+        ["Reagents it may run", "r:local.tables"]
+      ]
+    }
+  ]
+}

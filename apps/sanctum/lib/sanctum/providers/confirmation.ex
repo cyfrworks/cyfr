@@ -44,7 +44,10 @@ defmodule Sanctum.Providers.Confirmation do
       than the asking client's word, and with the asker, a name for the
       client that asked, so the person tells their own request from
       another's; with `methods`, the proof this client gives: `passkey`
-      for a person's browser, `device` for a protected device's channel.
+      for a person's browser, `device` for a protected device's channel;
+      and with `words`, what a person reads of the change, as its
+      operation declares them (`Prima.Operation`), which every surface
+      that shows the record reads.
     * `cancel` ends one.
 
   While the CYFR's storage reserve is depleted (`Arca.StorageReserve`),
@@ -283,8 +286,12 @@ defmodule Sanctum.Providers.Confirmation do
   end
 
   # An open record as a client of its person reads it: its ref, what it
-  # would change, as the CYFR stored it, which client asked, and the proof
-  # this client gives.
+  # would change, as the CYFR stored it, which client asked, the proof
+  # this client gives, and the words its operation declares for a person
+  # (`Prima.Operation`), their labels empty when it names none; nil for
+  # an operation that declares none. The words are read from the
+  # declaration, never stored with the record or in its preview, whose
+  # digest the record binds.
   defp pending(row, methods) do
     %{
       ref: row.ref,
@@ -294,8 +301,16 @@ defmodule Sanctum.Providers.Confirmation do
       asker: Jason.decode!(row.asker),
       state: row.state,
       expires_at: row.expires_at,
-      methods: methods
+      methods: methods,
+      words: words(row.operation)
     }
+  end
+
+  defp words(operation) do
+    case Sanctum.Catalog.words(operation) do
+      %{} = words -> Map.put_new(words, :labels, %{})
+      nil -> nil
+    end
   end
 
   # The confirmations' own refusals in the one refusal shape every surface

@@ -82,7 +82,11 @@ defmodule Sanctum.Providers.Webhook do
           ],
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          words: %{
+            title: "Make the webhook",
+            sentence: "Whoever holds its secret can start its run."
+          }
         ),
         Operation.new("webhook", "list", "List webhook", [],
           kind: :read,
@@ -184,7 +188,11 @@ defmodule Sanctum.Providers.Webhook do
           ],
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          words: %{
+            title: "Replace the secret of the webhook",
+            sentence: "Deliveries signed with the old secret stop running now."
+          }
         ),
         Operation.new(
           "webhook",
@@ -200,7 +208,15 @@ defmodule Sanctum.Providers.Webhook do
           kind: :write,
           planes: [:external],
           permission: :admin,
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Re-enable the webhook",
+            sentence:
+              "It was suspended when this CYFR was restored from a backup, and deliveries signed with its secret run again.",
+            labels: %{
+              "effect" => "What it does"
+            }
+          }
         )
       ],
       description:

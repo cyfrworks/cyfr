@@ -142,13 +142,6 @@ defmodule Compendium do
   defdelegate tincture_invokes?(manifest, ref), to: Rules, as: :invokes?
 
   @doc """
-  The origins a tincture's page connects to beyond its endpoint
-  (`Compendium.Tincture.Rules.connect_origins/1`).
-  """
-  @spec tincture_connect_origins(term()) :: [String.t()]
-  defdelegate tincture_connect_origins(manifest), to: Rules, as: :connect_origins
-
-  @doc """
   Whether every stream a declaration opens is one a provider declares, with
   a subject it takes (`Compendium.Tincture.Rules.check_streams/2`). A
   stream with a shape is a canvas's alone: a declaration without the

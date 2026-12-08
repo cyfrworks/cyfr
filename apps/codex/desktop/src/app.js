@@ -25,6 +25,7 @@ import {spawn} from "node:child_process"
 
 import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, session, shell} from "electron"
 
+import {isHandle} from "../../../cyfr/assets/account/registry.js"
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
 import {LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, accountPartition, documentHeaders, grants, homePartition, linkRoute, printed, readHop,
   relyingParty, screenProject, unlistedSwitch} from "./policy.js"
@@ -928,6 +929,11 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     }
   }
 
+  // The passkey picker of the account window's ceremony: a request that
+  // offers one account is answered with it, and among several the person
+  // picks, asked to confirm as one for a confirmation and to sign in as one
+  // for a sign-in. The account answered, by the handle its passkey names
+  // (@handle), goes to cyfr, which keeps it with the CYFR (name).
   function chooseAccount(event, details, callback) {
     event.preventDefault()
     let answered = false
@@ -944,12 +950,19 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     const current = hop && top(frame) && details.relyingPartyId === relyingParty(kept(state).account) &&
       details.accounts.length > 0
     if (!current) return answer(null)
+    const pick = (account) => {
+      answer(account.credentialId)
+      const handle = /^@(.*)$/.exec(account.displayName || account.name || "")?.[1]
+      if (isHandle(handle)) send("name", {home: kept(state).home, name: handle})
+    }
+    if (details.accounts.length === 1) return pick(details.accounts[0])
     const names = details.accounts.map((a) => a.displayName || a.name || "A passkey")
     dialog.showMessageBox(accountWindow, {
-      type: "question", title: "CYFR", message: "Sign in as",
+      type: "question", title: "CYFR", message: hop.kind === "confirmation" ? "Confirm as" : "Sign in as",
       buttons: [...names, "Cancel"], cancelId: names.length, defaultId: 0, noLink: true
     }).then(({response}) => {
-      answer(hop && top(frame) && response < names.length ? details.accounts[response].credentialId : null)
+      if (hop && top(frame) && response < names.length) pick(details.accounts[response])
+      else answer(null)
     }, () => answer(null))
   }
 

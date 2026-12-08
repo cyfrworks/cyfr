@@ -1191,27 +1191,36 @@ defmodule Sanctum.Consent.BlobBuilder do
   end
 
   # A tincture's frame, streams and system actions, from the
-  # declaration the shape digest binds (`Prima.Manifest.Tincture`); none
-  # for a manifest that declares none. Never narrowed. A desktop's frame
-  # row says `placement` `canvas`, the preview's word for a frame that is
-  # the person's page, its streams rows are its data and feeds, its
-  # controls are one row, and the acts on a card it sends are one more.
+  # declaration the shape digest binds (`Prima.Manifest.Tincture`), and
+  # the addresses its page may send to, which the shape binds beside it;
+  # none for a manifest that declares neither. Never narrowed. A
+  # desktop's frame row says `placement` `canvas`, the preview's word for
+  # a frame that is the person's page, its streams rows are its data and
+  # feeds, its controls are one row, and the acts on a card it sends are
+  # one more.
   defp tincture_rows(node_key, manifest) do
-    if Tincture.declared?(manifest) do
+    connect = Tincture.connect(manifest)
+
+    if Tincture.declared?(manifest) or connect != [] do
       case Tincture.from_manifest(manifest) do
-        {:ok, declaration} -> {:ok, declaration_rows(node_key, Tincture.canonical(declaration))}
-        {:error, _refusal} -> {:error, {:corrupt, {:manifest, node_key}}}
+        {:ok, declaration} ->
+          {:ok, declaration_rows(node_key, Tincture.canonical(declaration), connect)}
+
+        {:error, _refusal} ->
+          {:error, {:corrupt, {:manifest, node_key}}}
       end
     else
       {:ok, []}
     end
   end
 
-  defp declaration_rows(node_key, canonical) do
+  defp declaration_rows(node_key, canonical, connect) do
     frame =
       if canonical["canvas"],
         do: Map.put(canonical["frame"], "placement", "canvas"),
         else: canonical["frame"]
+
+    frame = if connect == [], do: frame, else: Map.put(frame, "connect", connect)
 
     actions =
       case canonical["actions"] do

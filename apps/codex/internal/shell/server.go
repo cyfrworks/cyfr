@@ -611,7 +611,11 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 		}
 	}
 	if v.Confirm != nil {
-		d.Fields = PreviewFields(v.Confirm.Preview)
+		var labels map[string]string
+		if v.Confirm.Words != nil {
+			labels = v.Confirm.Words.Labels
+		}
+		d.Fields = PreviewFields(v.Confirm.Preview, labels)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pages.Execute(w, d)
@@ -637,12 +641,28 @@ func warnings(r disk.Report) []string {
 	return out
 }
 
-// PreviewFields is a confirmation's preview as the shell draws it: each
-// field and its value as text, in the fields' order.
-func PreviewFields(preview map[string]any) [][2]string {
+// PreviewFields is a confirmation's preview as the shell draws it under
+// the change's question (PendingConfirm.Question), which names the
+// change and its resource: where it was asked, then each detail by its
+// label in labels, or by its own name where labels has none, in the
+// details' order, each value as text.
+func PreviewFields(preview map[string]any, labels map[string]string) [][2]string {
 	var fields [][2]string
-	for _, k := range slices.Sorted(maps.Keys(preview)) {
-		fields = append(fields, [2]string{k, display(preview[k])})
+	athanor, _ := preview["athanor"].(string)
+	home, _ := preview["home"].(string)
+	switch {
+	case athanor != "" && home != "":
+		fields = append(fields, [2]string{"In", athanor + " at " + home})
+	case athanor+home != "":
+		fields = append(fields, [2]string{"In", athanor + home})
+	}
+	details, _ := preview["details"].(map[string]any)
+	for _, k := range slices.Sorted(maps.Keys(details)) {
+		label := labels[k]
+		if label == "" {
+			label = k
+		}
+		fields = append(fields, [2]string{label, display(details[k])})
 	}
 	return fields
 }

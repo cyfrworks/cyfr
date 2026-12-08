@@ -36,6 +36,14 @@ defmodule Sanctum.Providers.Question do
   alias Prima.{Arg, Operation}
   alias Prima.Question.{Answer, Preview, Standing}
 
+  # The one answer of either action that waits for a confirmation: an
+  # allow, always, for everyone (`Sanctum.Questions`).
+  @always_any_words %{
+    title: "Always allow, for everyone, the reagent",
+    sentence: "It does this action without asking anyone again.",
+    labels: %{"action" => "Action", "caller" => "For"}
+  }
+
   @doc false
   def definition do
     Operation.tool(
@@ -68,7 +76,8 @@ defmodule Sanctum.Providers.Question do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: @always_any_words
         ),
         Operation.new(
           "question",
@@ -104,7 +113,8 @@ defmodule Sanctum.Providers.Question do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: @always_any_words
         ),
         Operation.new(
           "question",

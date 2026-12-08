@@ -106,7 +106,7 @@ func TestCyfrReadsEachMessageFromMain(t *testing.T) {
 			ok, _ := o["ok"].(bool)
 			offer, _ := o["offer"].(float64)
 			if m.Type != o["type"] || m.Home != str(o, "home") || m.Attempt != uint64(attempt) || m.ID != uint64(id) || m.OK != ok ||
-				m.Offer != uint64(offer) {
+				m.Offer != uint64(offer) || m.Name != str(o, "name") {
 				t.Fatalf("read %+v from %s", m, c.Message)
 			}
 		})

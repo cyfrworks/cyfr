@@ -156,7 +156,7 @@ defmodule Cyfr.Providers.AttentionTest do
       assert {:ok, []} = Provider.waiting(ctx, ctx.user_id)
     end
 
-    test "lists an open confirmation by its ref and operation", %{ctx: ctx} do
+    test "lists an open confirmation by its ref and the title its operation declares", %{ctx: ctx} do
       ref = confirmation!(ctx)
 
       assert [item] = refreshed(ctx)
@@ -164,7 +164,7 @@ defmodule Cyfr.Providers.AttentionTest do
       assert %{
                "kind" => "confirmation",
                "id" => ^ref,
-               "label" => "vault.create",
+               "label" => "Add the credential",
                "destination" => %{"kind" => "ref", "page" => nil, "ref" => ^ref}
              } = item
 
@@ -387,6 +387,7 @@ defmodule Cyfr.Providers.AttentionTest do
     } do
       ref = confirmation!(ctx)
       assert_receive %Attention{kind: :confirmation} = entered
+      assert %{"label" => "Add the credential"} = read_as(entered)
       assert [read_as(entered)] == refreshed(ctx)
       refute inspect(entered) =~ @private
 

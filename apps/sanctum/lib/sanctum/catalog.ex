@@ -738,6 +738,23 @@ defmodule Sanctum.Catalog do
   end
 
   @doc """
+  What a person reads of a change of the action `name` (`tool.action`)
+  that waits for their confirmation: the `words` the table declares for
+  it (`Prima.Operation`). Nil for an action that declares none and for a
+  name the table does not hold.
+  """
+  @spec words(String.t()) :: Operation.words() | nil
+  def words(name) when is_binary(name) do
+    with {tool, action} <- split_action(name),
+         {:ok, {_module, meta}} <- lookup(tool),
+         %Operation{words: words} <- declared_operation(meta, action) do
+      words
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
   A call's arguments as the request log records them: every argument
   its action declares as bulk content replaced by its size and digest
   (`Prima.Operation.logged/2`). A tool the catalog does not hold, a
