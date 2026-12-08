@@ -84,7 +84,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Compendium: entries
 
 - Entries: reagents and tinctures, their manifests, the registry, activation, provenance and builds over Locus.
-- The tincture rules (`Compendium.Tincture.Rules`): what a tincture may serve and declare, the frame policy derived from it, and what a canvas may ask.
+- The tincture rules (`Compendium.Tincture.Rules`): what a tincture may serve and declare, the frame policy derived from it, and what a frame may ask.
 - The assistant's files, and the source of its one grant (`Compendium.AgentSource`).
 
 ### Aqua: the assistant
