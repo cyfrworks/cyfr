@@ -223,6 +223,8 @@ LOADED = "cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}"
 # them: publishes() excepts this push alone.
 BUILD_OUTPUTS = [LOAD + LOADED, PUSH_BY_DIGEST]
 BUILD_STEP_KEYS = ["id", "name", "uses", "with"]
+# The scan's comparison reads the pushed digest as steps.build.outputs.digest.
+BUILD_STEP_ID = "build"
 BUILD_INPUTS = {"context": ".", "file": "${{ matrix.file }}", "platforms": "${{ matrix.platform }}"}
 BUILD_INPUT_KEYS = sorted(list(BUILD_INPUTS) + ["build-contexts", "build-args", "provenance", "outputs"])
 # The boot of each loaded image on its platform's runner
@@ -245,6 +247,35 @@ APT_UPGRADE = re.compile(
 # The switch to the containerd image store. It restarts the daemon, so it
 # precedes buildx's builder and every build.
 STORE_SWITCH = "sudo scripts/ci/containerd-image-store.sh"
+# The image job's steps, exactly these in this order, each by its action or
+# its whole command: the job holds packages: write before the six checks
+# pass, and pushes by digest alone, so no other step may run in it.
+IMAGE_STEPS = [
+    ("uses", "actions/checkout"),
+    ("run", "scripts/ci/apparmor-profile.sh"),
+    ("run", STORE_SWITCH),
+    ("uses", "docker/setup-buildx-action"),
+    ("uses", "docker/login-action"),
+    ("run", 'echo "arch=${PLATFORM#linux/}" >> "$GITHUB_OUTPUT"\n'
+            'apt_key=$(scripts/apt-key.sh)\n'
+            'echo "apt-refresh=$apt_key" >> "$GITHUB_OUTPUT"'),
+    ("uses", "docker/build-push-action"),
+    ("uses", "aquasecurity/trivy-action"),
+    ("run", 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\n'
+            'mkdir -p digest\n'
+            'echo "$DIGEST" > "digest/$ARCH"'),
+    ("run", BOOT_RUN),
+    ("run", 'python3 tests/locus-backends-image/browser.py --first-start "$LOADED"'),
+    ("uses", "actions/upload-artifact"),
+]
+
+
+def step_identity(step):
+    if "uses" in step:
+        return ("uses", str(step["uses"]).split("@")[0])
+    return ("run", str(step.get("run", "")).strip())
+
+
 PUBLISH_TEST = "bash tests/ci-publish-test.sh"
 # The tags that start the workflow, as GitHub's filter patterns: a release
 # version, and one with a pre-release. They admit more than SEMVER does;
@@ -508,6 +539,8 @@ def check_build(wf):
         return "the build job does not build once", name
     if sorted(steps[0]) != BUILD_STEP_KEYS:
         return f"the build step carries {sorted(steps[0])}, not {BUILD_STEP_KEYS}", name
+    if steps[0]["id"] != BUILD_STEP_ID:
+        return f"the build step's id is {steps[0]['id']!r}, not {BUILD_STEP_ID!r}, which the comparison reads", name
     inputs = steps[0].get("with", {})
     if sorted(inputs) != BUILD_INPUT_KEYS:
         return f"the build step's inputs are {sorted(inputs)}, not {BUILD_INPUT_KEYS}: it pushes by digest alone", name
@@ -559,6 +592,15 @@ def check_build(wf):
     boot = step_index(job, lambda s: "scripts/ci/image-boots.sh" in str(s.get("run")))
     if boot > order[2]:
         return "the digest is uploaded before the image booted", name
+    got = [step_identity(s) for s in job.get("steps", [])]
+    if got != IMAGE_STEPS:
+        added = [x for x in got if x not in IMAGE_STEPS]
+        lacking = [x for x in IMAGE_STEPS if x not in got]
+        change = f"adds {added}" if added else f"lacks {lacking}" if lacking else "runs its steps in another order"
+        return (
+            f"the image build {change}: the job pushes by digest alone before the checks pass, "
+            "so it runs exactly its own steps"
+        ), name
     return None, name
 
 
@@ -1361,24 +1403,35 @@ def check_installers_job(wf):
 # Where a secret may be read in release.yml: the token GitHub makes for the
 # run where a step needs it, the Apple inputs in the Mac package's call
 # alone, each by its own name, and the tap's token in the tap's step alone.
+# Every secret is read by its property name: an index into the secrets
+# context is the same read under a spelling SECRET_REF does not see.
 SECRET_REF = re.compile(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)")
+SECRET_INDEX = re.compile(r"\bsecrets\s*\[")
 
 
-def secret_reads(node, path=()):
+def strings_in(node, path=()):
     if isinstance(node, dict):
         for key, value in node.items():
-            yield from secret_reads(value, path + (key,))
+            yield from strings_in(value, path + (key,))
     elif isinstance(node, list):
         for i, value in enumerate(node):
-            yield from secret_reads(value, path + (i,))
+            yield from strings_in(value, path + (i,))
     elif isinstance(node, str):
-        for name in SECRET_REF.findall(node):
-            yield name, path, node
+        yield path, node
+
+
+def secret_reads(node):
+    for path, text in strings_in(node):
+        for name in SECRET_REF.findall(text):
+            yield name, path, text
 
 
 def check_secrets(wf, release):
     steps = wf["jobs"][release].get("steps", [])
     tap = next((i for i, s in enumerate(steps) if s.get("name") == HOMEBREW), None)
+    for path, text in strings_in(wf):
+        if SECRET_INDEX.search(text):
+            return f"release.yml reads a secret by index at {'/'.join(str(p) for p in path)}, not by its name"
     for name, path, text in secret_reads(wf):
         where = "/".join(str(p) for p in path)
         if name == "GITHUB_TOKEN":
@@ -3283,6 +3336,19 @@ def cache_to_a_tag(wf):
     )
 
 
+def image_step_added(wf):
+    wf["jobs"]["images"]["steps"].append({"uses": "actions/github-script@v7", "with": {"script": "return 0"}})
+
+
+def tap_token_by_index(wf):
+    step = step_named(wf, "release", HOMEBREW)
+    step["env"]["HOMEBREW_TAP_TOKEN"] = "${{ secrets['HOMEBREW_TAP_TOKEN'] }}"
+
+
+def build_step_renamed(wf):
+    step_using(wf, "images", "build-push-action")["id"] = "renamed_build"
+
+
 def tap_held_without_a_check(wf):
     """The CLI release narrowed to reading its repository: the tap's token
     still writes the tap, so the job still publishes and needs every check."""
@@ -4324,6 +4390,9 @@ MUTANTS = [
     ("a check dropped from the provenance's needs", needs_dropped("provenance", "keeper-ci")),
     ("the merge reaching the checks only through the build", checks_through_the_build),
     ("a tagged registry cache-to on the build step", cache_to_a_tag),
+    ("a step added to the image build", image_step_added),
+    ("the tap's token read by index", tap_token_by_index),
+    ("the build step's id changed", build_step_renamed),
     ("the CLI release holding the tap's token without a check", tap_held_without_a_check),
     ("a check added to the Mac package's needs", lambda wf: wf["jobs"][MAC_JOB]["needs"].append("keeper-ci")),
     ("the six checks added to every build's needs", builds_wait_for_the_checks),
