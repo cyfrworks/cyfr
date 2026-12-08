@@ -216,8 +216,11 @@ func runBounded(cmd *exec.Cmd, bound time.Duration, cancel <-chan struct{}) ([]b
 	return out.bytes(), -1, nil
 }
 
+// status is a process's exit as Wait answers it. ErrWaitDelay follows only
+// an exit of 0 whose output a process that left the group held open past
+// WaitDelay, so it reads as that exit.
 func status(err error) int {
-	if err == nil {
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return 0
 	}
 	var exit *exec.ExitError

@@ -347,6 +347,33 @@ read line
 	}
 }
 
+// A login and a check that end well while a detached child still holds
+// their output read as ended well: the code is accepted, so the account is
+// read next, and the check is ready.
+func TestALoginAndACheckThatEndWellBesideADetachedChildEndWell(t *testing.T) {
+	home := scratchHome(t)
+	putScript(t, home, detached(t, home, "d1")+`echo 'https://claude.example/oauth/authorize?state=s1'
+read line
+exit 0
+`)
+	d := serveLive(t, standInSignIn(WayLinkCode, "claude.example"), []string{"standin"}, home)
+	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "signing_in" {
+		t.Fatalf("signing in: %v", got)
+	}
+	if got := d.ask(`{"t":"code","id":"c1","code":"right#code"}`); got["t"] != "accepted" {
+		t.Fatalf("a login that ended well is accepted: %v", got)
+	}
+	d.end()
+
+	home = scratchHome(t)
+	p, script := checking(detached(t, home, "d2") + "echo OK")
+	putScript(t, home, script)
+	d = serveLive(t, p, []string{"standin"}, home)
+	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "ready" {
+		t.Fatalf("a check that ended well is ready: %v", got)
+	}
+}
+
 // A device code is held to the shapes the vendors' logins name, and one
 // longer than CYFR shows ends the sign-in in the driver's own sentence.
 func TestADeviceCodeIsHeldToItsShape(t *testing.T) {
