@@ -5,7 +5,7 @@ if(main.box)$("here").hidden=true;
 history.replaceState(main,"",location.pathname);
 const notices={unanswered:"The CYFR at {CYFR} did not answer.",unforgotten:"The app locked, and could not clear the sign-in it kept on this computer. To clear it, forget this CYFR on this computer from its menu on the left.",unleft:"The CYFR you left did not let go in time, so the app started again and opened nothing. Choose a CYFR on the left to open it.",unrouted:"The app could not open its way to the CYFR at {CYFR}, so it loaded nothing from it. Connect again."};
 let asked=null,started=false,epoch=0,run=0,found=false,busy=false;
-const steps={files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
+const steps={terminal:"Linking cyfr as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal: macOS asks for your password",noterminal:"cyfr is not in Terminal. To link it, run there: sudo mkdir -p /usr/local/bin && sudo ln -s /Applications/CYFR.app/Contents/Resources/cyfr /usr/local/bin/cyfr",files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
 function say(t){$("notice").textContent=t||""}
 function folder(a){if(a.folder){$("folder").textContent=a.folder;found=!!a.found;offer()}}
 function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
@@ -16,7 +16,7 @@ function progress(p){run=p.run||0;const running=!p.done&&!p.error;busy=running;i
 $("progress").textContent=["Setting up CYFR in "+p.folder].concat(p.steps.map(i=>steps[i]||i)).join("\n")+(running?"\u2026":"");
 $("back").hidden=running||!!p.done;$("recheck").hidden=$("start").hidden=true;$("retry").hidden=!p.error;offer();
 if(p.error||p.done)say(p.error?p.error+".":"CYFR is set up in "+p.folder+" and started.");
-if(running)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error));else if(p.done&&started){started=false;opening()}}
+if(running)post("/bootstrap/setup",{seen:p.seq}).then(a=>a.setup?progress(a.setup):say(a.error));else if(p.done&&started){started=false;if(p.steps.includes("noterminal"))offer();else opening()}}
 function begin(){started=true;say("");post("/bootstrap/start",{run}).then(a=>{folder(a);if(a.setup)progress(a.setup);if(a.error)say(a.error)})}
 function opening(){$("go").hidden=true;say("Opening CYFR\u2026");post("/bootstrap/open",{run}).then(a=>{if(a.next){if(!passkey)location.replace(a.next);return}say(a.error||"CYFR did not open.");$("go").hidden=false})}
 function ask(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({epoch},b))})}

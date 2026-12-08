@@ -188,6 +188,46 @@ func recordWorksStdout(t *testing.T) *bytes.Buffer {
 	return said
 }
 
+// On macOS, Set up and start by the installed app's own cyfr first links
+// that cyfr for Terminal, saying so before macOS's administrator dialog
+// asks, once, with the fixed script; then it sets CYFR up and starts it.
+// A dialog cancelled says cyfr is not in Terminal, and the setup goes on
+// all the same.
+func TestSetupsWorkLinksTheMacAppsCyfrForTerminalFirst(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		t.Run(fmt.Sprint("refused ", refused), func(t *testing.T) {
+			p := newWorkProject(t)
+			dir := t.TempDir()
+			t.Setenv(workMacLink, dir)
+			want := []string{setupStepTerminal, "files", "settings", "images", "start"}
+			if refused {
+				if err := os.WriteFile(filepath.Join(dir, "refuse"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				want = slices.Insert(want, 1, setupStepNoTerminal)
+			}
+			steps, err := p.run(t.Context(), p.project)
+			if err != nil || !slices.Equal(steps, want) {
+				t.Fatalf("the run answered %v after %q, want %q", err, steps, want)
+			}
+			if p.starts() != 1 {
+				t.Errorf("CYFR was started %d times", p.starts())
+			}
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := usrLocalLink
+			usrLocalLink = filepath.Join(dir, "cyfr")
+			script := terminalLinkScript(self)
+			usrLocalLink = saved
+			if asked, err := os.ReadFile(filepath.Join(dir, "script")); err != nil || string(asked) != script {
+				t.Errorf("macOS's dialog was asked %q (%v), want %q", asked, err, script)
+			}
+		})
+	}
+}
+
 // One action sets CYFR up in a folder and starts it once: init's steps
 // then the start. Asked again it mints nothing again and starts. Neither
 // the setup token nor a setup link is on its stdout. The link init turns

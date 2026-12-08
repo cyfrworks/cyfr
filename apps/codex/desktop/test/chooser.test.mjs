@@ -565,6 +565,35 @@ test("Set up and start shows its steps as they begin, then opens the CYFR set up
   assert.deepEqual(went.byItself, ["/"], "then the first person's page")
 })
 
+// On macOS the setup first links the app's cyfr for Terminal, saying so
+// before macOS's own dialog asks: linked, the CYFR opens as ever; refused,
+// the page says cyfr is not in Terminal and how to link it, and opens
+// nothing by itself, so the sentence is there to read, with Open CYFR.
+test("Set up and start on macOS says it links cyfr for Terminal, and where it did not, says so and waits for Open CYFR", async () => {
+  const LINKING = "Linking cyfr as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal: macOS asks for your password"
+  const NOT_LINKED = "cyfr is not in Terminal. To link it, run there: sudo mkdir -p /usr/local/bin && sudo ln -s /Applications/CYFR.app/Contents/Resources/cyfr /usr/local/bin/cyfr"
+  for (const [steps, byItself] of [[["terminal"], ["/"]], [["terminal", "noterminal"], []]]) {
+    const all = [...steps, "files", "settings", "images", "start"]
+    const setup = {
+      "/bootstrap/start": [running([], 1)],
+      "/bootstrap/setup": [running(steps, 2), {setup: {run: 1, folder: "/home/ada/cyfr", steps: all, done: true, seq: 7}}],
+      "/bootstrap/open": [{cyfr: "http://h-xeypbemm44chehc5.localhost:4000", next: "/"}]
+    }
+    const {$, went} = await chooser("", {folder: "/home/ada/cyfr"}, {}, "#road=words", {docker: [{docker: {ready: true}}], setup})
+    $("here").fire("click")
+    await settled()
+    $("start").fire("click")
+    await settled()
+    const said = ["Setting up CYFR in /home/ada/cyfr", LINKING, ...(steps.length > 1 ? [NOT_LINKED] : []), ...SETUP_WORDS]
+    assert.deepEqual(progressOf($), said, steps.join())
+    assert.deepEqual(went.byItself, byItself, steps.join())
+    if (!byItself.length) {
+      assert.equal($("go").hidden, false, "Open CYFR is offered")
+      assert.equal(went.asked.some(([p]) => p === "/bootstrap/open"), false, "nothing opened")
+    }
+  }
+})
+
 test("a setup that failed says why and offers Try again, which starts it again", async () => {
   const failed = {setup: {folder: "/home/ada", steps: [], error: "CYFR cannot be set up in /home/ada itself. Nothing was changed", seq: 2}}
   const setup = {"/bootstrap/start": [running([], 1), running([], 3)], "/bootstrap/setup": [failed, running(["files"], 4), {error: "CYFR locked. Connect again."}]}

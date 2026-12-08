@@ -288,6 +288,9 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	if here != nil {
 		return here
 	}
+	// On macOS the app's cyfr is put in Terminal first, through macOS's
+	// own dialog, the setup going on whatever it answers.
+	linkForTerminal(step)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("CYFR cannot make the folder %s (%v). Nothing was changed", dir, err)
 	}
