@@ -130,7 +130,7 @@ var appArmorProfileCmd = &cobra.Command{
 
   ` + loadAppArmor + `
 
-cyfr up, update, restore and access run those two steps through one sudo at a terminal on Ubuntu 26.04 where the machine has not loaded this name, a first run that installs Docker in the same sudo as Docker's commands; the keeper names this command when its boot finds it does not run under its release's profile.`,
+cyfr up, update, restore and access run those two steps through one sudo at a terminal on Ubuntu 26.04 where the machine has not loaded this name, a first run that installs Docker under the same sudo login as Docker's commands; the keeper names this command when its boot finds it does not run under its release's profile.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		_, err := cmd.OutOrStdout().Write(apparmor.Profile)

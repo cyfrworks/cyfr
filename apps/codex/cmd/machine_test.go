@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -49,7 +50,8 @@ type standIn struct {
 	// container.
 	appArmor, hidden bool
 	loaded           []string
-	// input is what each applyInput gave root on its stdin.
+	// input is what each run gave root on its stdin, one for each of
+	// applied: nil for apply, whose input is the terminal.
 	input [][]byte
 }
 
@@ -145,7 +147,10 @@ func standInMachine(t *testing.T) *standIn {
 		s.input = append(s.input, input)
 		return run(commands)
 	}
-	machine.apply = run
+	machine.apply = func(commands []string) error {
+		s.input = append(s.input, nil)
+		return run(commands)
+	}
 	machine.forget = func() { s.forgotten++ }
 	return s
 }
@@ -201,10 +206,13 @@ func initProjectOnScreen(t *testing.T) (*standIn, *fakeStack) {
 // fakeSudoRecord marks a run of this test binary as the sudo fakeSudo put
 // on PATH: it appends its arguments, as one line, to the file the variable
 // names and runs nothing. -k answers 0, -n 1 (a password is needed), -v
-// fakeSudoVerdict's status, and a command 1.
+// fakeSudoVerdict's status, and a command 1, or, where fakeSudoInputs
+// names a folder, 0 having written its whole input to the next numbered
+// file there.
 const (
 	fakeSudoRecord  = "CYFR_CMD_TEST_FAKE_SUDO"
 	fakeSudoVerdict = "CYFR_CMD_TEST_FAKE_SUDO_VERDICT"
+	fakeSudoInputs  = "CYFR_CMD_TEST_FAKE_SUDO_INPUTS"
 )
 
 // fakeSgRecord marks a run of this test binary as the sg sgStandIn names:
@@ -445,6 +453,16 @@ func runFakeSudo(record string) int {
 		return 0
 	case "-v":
 		if os.Getenv(fakeSudoVerdict) == "0" {
+			return 0
+		}
+	case "-n":
+	default:
+		if inputs := os.Getenv(fakeSudoInputs); inputs != "" {
+			runs, _ := os.ReadDir(inputs)
+			input, err := io.ReadAll(os.Stdin)
+			if err != nil || os.WriteFile(filepath.Join(inputs, strconv.Itoa(len(runs))), input, 0o600) != nil {
+				return 3
+			}
 			return 0
 		}
 	}

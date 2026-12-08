@@ -280,12 +280,12 @@ func mayAdminister(forThem string, out io.Writer, again string) error {
 
 // rootLine is commands as the one line a person runs them by as root: one
 // sudo sh -c, the commands joined by &&, a line each, and where
-// withProfile, the profile built into this cyfr on their input, as
-// `cyfr apparmor-profile` prints it.
+// withProfile, then the one command that loads the profile built into
+// this cyfr (loadAppArmor), whose input is the profile alone.
 func rootLine(commands []string, withProfile bool) string {
 	line := "sudo sh -c " + shellQuote([]string{strings.Join(commands, " &&\n    ")})
 	if withProfile {
-		return "cyfr apparmor-profile | " + line
+		return line + " &&\n  " + loadAppArmor
 	}
 	return line
 }
@@ -435,9 +435,6 @@ func dockerNeeded(ctx context.Context, again string) error {
 	// The line loads the profile too where this machine lacks it, as the
 	// first run at a terminal does (installRequirements).
 	profile := len(commands) > 0 && appArmorNeeded()
-	if profile {
-		commands = append(commands, appArmorCommands(apparmor.ProfileName)...)
-	}
 	switch {
 	case len(commands) > 0 && seen.absent:
 		return fmt.Errorf("%s. Run `%s` at a terminal, which installs it, or run this as root first:\n  %s", refusal, again, rootLine(commands, profile))
@@ -520,20 +517,25 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 // installRequirements is the first run's one root step on Ubuntu 26.04 at
 // a terminal: what account lacks of Docker (commands), and where this
 // machine lacks the AppArmor profile built into this cyfr
-// (appArmorNeeded), the profile's commands after them, which read it on
-// their input as ensureAppArmor's do, so the run's later offer of it
-// finds it loaded. It says once what CYFR needs, refuses an account that
-// does not administer the machine (mayAdminister), shows every command and
-// goes to sudo once (rootStep), runs them through one sudo, and forgets
-// sudo's login once, on every exit after mayAdminister. A failure says
-// which of Docker and the profile is in place (inPlace).
+// (appArmorNeeded), the profile's two commands after them, so the run's
+// later offer of it finds it loaded. It says once what CYFR needs, refuses
+// an account that does not administer the machine (mayAdminister), shows
+// every command and goes to sudo once (rootStep). Under that one login it
+// runs Docker's commands with the terminal on their input, as apt and
+// dpkg may ask the person, then the profile's with the profile on theirs,
+// as ensureAppArmor does: only its own two commands ever read it. sudo's
+// own prompt comes again only where the first run outlasts the login sudo
+// keeps. sudo's login is forgotten once, on every exit after
+// mayAdminister. A failure stops there and says which of Docker and the
+// profile is in place (inPlace).
 func installRequirements(ctx context.Context, out io.Writer, account string, commands []string, again string) error {
 	profile := appArmorNeeded()
 	about, interrupted := "Installing what it lacks with these commands, as root:", "Interrupted; Docker was not installed, so nothing was changed."
+	shown := commands
 	fmt.Fprintln(out, "CYFR needs Docker on this machine.")
 	if profile {
 		fmt.Fprintln(out, appArmorLacking+".")
-		commands = append(slices.Clone(commands), appArmorCommands(apparmor.ProfileName)...)
+		shown = append(slices.Clone(commands), appArmorCommands(apparmor.ProfileName)...)
 		about = "Installing what it lacks with these commands, as root, the profile built into this cyfr as the input of the last two:"
 		interrupted = "Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed."
 	}
@@ -541,17 +543,20 @@ func installRequirements(ctx context.Context, out io.Writer, account string, com
 		return err
 	}
 	defer machine.forget()
-	if err := rootStep(ctx, out, about, commands, again, interrupted); err != nil {
+	if err := rootStep(ctx, out, about, shown, again, interrupted); err != nil {
 		return err
 	}
-	if !profile {
-		if machine.apply(commands) != nil {
+	failed := func() error {
+		if !profile {
 			return fmt.Errorf("Installing the requirements failed. Fix what is shown above, then run `%s` again", again)
 		}
-		return nil
-	}
-	if machine.applyInput(commands, apparmor.Profile) != nil {
 		return fmt.Errorf("Installing the requirements failed: %s. Fix what is shown above, then run `%s` again", inPlace(account), again)
+	}
+	if machine.apply(commands) != nil {
+		return failed()
+	}
+	if profile && machine.applyInput(appArmorCommands(apparmor.ProfileName), apparmor.Profile) != nil {
+		return failed()
 	}
 	return nil
 }
