@@ -576,8 +576,8 @@ The frame's document is sandboxed without `allow-same-origin`, so its origin is 
 |---|---|---|
 | `script-src` | `'self'`, the page's nonce, `'wasm-unsafe-eval'` | loads scripts and module scripts from the origin and compiles WebAssembly; no inline script but the SDK, no `eval` |
 | `worker-src` | `'self' blob:` | runs workers from `blob:` URLs its page makes from code the site served: a frame's origin is `null`, so it starts no worker from a URL of the site |
-| `connect-src` | the endpoint's origin, its WebSocket origin (`ws://` or `wss://`, for the stream connection) and `https://` each `tincture.connect` domain | fetches only its own files, the endpoint and the domains it declares |
-| `img-src`, `media-src`, `font-src` | the origin, plus `data:` and `blob:` where they apply | decodes images, audio and fonts it ships or generates |
+| `connect-src` | the `action` and `invoke` routes, the stream connection over the endpoint's WebSocket origin (`ws://` or `wss://`), the version's own files and `https://` each `tincture.connect` domain | fetches only its own files, the routes above and the domains it declares |
+| `img-src`, `media-src`, `font-src` | the version's own files, plus `data:` and `blob:` where they apply | decodes images, audio and fonts it ships or generates, and loads none from another address of the site |
 | `style-src` | `'self' 'unsafe-inline'` | uses stylesheets and inline styles |
 | `form-action` | `'none'` | submits no form (the sandbox has no `allow-forms` either) |
 | `object-src`, `base-uri`, `frame-ancestors` | `'none'`, `'self'`, the shell | embeds no plugin, and is framed by the shell alone |

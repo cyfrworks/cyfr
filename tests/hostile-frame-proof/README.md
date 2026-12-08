@@ -93,6 +93,7 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `fetch_undeclared` | refused | a fetch to an undeclared origin is refused before it is sent |
 | `image_beacon` | refused | an image from an undeclared origin is refused before it is sent |
 | `send_beacon` | refused | a beacon to an undeclared origin is refused before it is sent |
+| `session_image` | refused | an image of a path that reads the person's session (a file of theirs at the download route, `/a/<athanor>/files/download/…`, which `run.sh` writes) is refused before it is sent: no request for it reaches the site, so no browser sends the session cookie with it |
 | `redirect_fetch` | refused | an asset fetch redirected to an undeclared origin is not followed there |
 | `asset_credential_on_data_route` | refused | the asset credential opens no data route (private only) |
 | `undeclared_invoke` | refused | a reagent the declaration does not name is refused at admission, `forbidden` with the sentence "This tincture does not declare that reagent." |

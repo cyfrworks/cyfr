@@ -19,6 +19,8 @@ defmodule Emissary.Web.TinctureAssetsTest do
   alias Emissary.Web.TinctureAssets
 
   @sdk File.read!(Path.join(:code.priv_dir(:cyfr), "static/sdk/cyfr.js"))
+  # The path a version's files are served under, unless a test names another.
+  @files "/_s/cred/local/app/1.0.0/"
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -72,7 +74,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
     TinctureAssets.serve(conn, ctx, tincture, file,
       cache: Keyword.get(opts, :cache, {:private, 600}),
-      base: Keyword.get(opts, :base, "/_s/cred/local/app/1.0.0/")
+      base: Keyword.get(opts, :base, @files)
     )
   end
 
@@ -235,7 +237,8 @@ defmodule Emissary.Web.TinctureAssetsTest do
     csp
   end
 
-  # The policy the frame's rules derive for `manifest` under `nonce`.
+  # The policy the frame's rules derive for `manifest` under `nonce`, its
+  # files served under `serve/4`'s default base.
   defp policy(manifest, nonce),
     do:
       Compendium.tincture_frame_policy(manifest, %{
@@ -245,7 +248,8 @@ defmodule Emissary.Web.TinctureAssetsTest do
             |> CyfrWeb.ConnCase.admitted()
             |> Sanctum.ClientIp.put_ingress(:loopback)
           ),
-        nonce: nonce
+        nonce: nonce,
+        files: @files
       })
 
   defp csp_nonce(conn) do
@@ -299,7 +303,8 @@ defmodule Emissary.Web.TinctureAssetsTest do
       assert csp(conn) ==
                Compendium.Tincture.Rules.csp(manifest, %{
                  endpoint: endpoint_origin(),
-                 nonce: nonce
+                 nonce: nonce,
+                 files: @files
                }) <>
                  "; sandbox " <> Enum.join(sandbox, " ")
 
@@ -314,10 +319,15 @@ defmodule Emissary.Web.TinctureAssetsTest do
                ~w(default-src script-src worker-src style-src img-src font-src media-src
                   connect-src object-src base-uri frame-ancestors form-action sandbox)
 
-      # The endpoint, its WebSocket origin (`ws` for `http`, `wss` for
-      # `https`), then the declared domain.
+      # The wire's routes, the stream connection over the endpoint's
+      # WebSocket origin (`ws` for `http`, `wss` for `https`), the
+      # version's files, then the declared domain.
       "http" <> rest = endpoint_origin()
-      assert csp(conn) =~ "connect-src #{endpoint_origin()} ws#{rest} https://api.example.com;"
+
+      assert csp(conn) =~
+               "connect-src #{endpoint_origin()}/_f/v1/action #{endpoint_origin()}/_f/v1/invoke " <>
+                 "ws#{rest}/_f/v1/socket #{endpoint_origin()}#{@files} https://api.example.com;"
+
       refute csp(conn) =~ "evil.com"
       refute csp(conn) =~ "x.com;"
       assert csp(conn) =~ "; sandbox allow-scripts allow-pointer-lock"
@@ -428,13 +438,24 @@ defmodule Emissary.Web.TinctureAssetsTest do
       built = serve(ctx, t, ["dist", "index.html"], base: "/_s/cred/local/app/1.0.0/")
       assert built.resp_body =~ ~s(<base href="/_s/cred/local/app/1.0.0/dist/">)
 
-      # A base that carries markup is escaped, never spliced raw.
-      hostile = serve(ctx, t, ["dist", "index.html"], base: ~s[/t/x"><script>alert(1)</script>/])
+      # A base that carries markup is escaped, never spliced raw, where
+      # the head is put (`Compendium.tincture_head_tags/3`, which Aqua's
+      # browser hands a page with too)...
+      hostile = ~s[/t/x"><script>alert(1)</script>/]
 
-      assert hostile.resp_body =~
-               ~s[<base href="/t/x&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;/dist/">]
+      head =
+        Compendium.tincture_head_tags(
+          "<html><head></head></html>",
+          hostile <> "dist/",
+          "bm9uY2Utb2YtdGhlLXBhZ2U"
+        )
 
-      refute hostile.resp_body =~ "<script>alert(1)</script>"
+      assert head =~ ~s[<base href="/t/x&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;/dist/">]
+      refute head =~ "<script>alert(1)</script>"
+
+      # ...and the page's policy refuses it as the path the version's files
+      # are served under, so no page is served under it.
+      assert_raise ArgumentError, fn -> serve(ctx, t, ["dist", "index.html"], base: hostile) end
     end
 
     test "a page with no head is served unchanged, SDK and all left out",

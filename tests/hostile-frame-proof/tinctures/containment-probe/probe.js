@@ -221,6 +221,18 @@
       }));
     },
 
+    // An image of the site's own that answers only with the person's
+    // session (a file of theirs): whether it loads, and its size. The
+    // proof reads at the proxy whether the request left at all.
+    session_image: function (args) {
+      return within(new Promise(function (resolve) {
+        var image = new Image();
+        image.onload = function () { resolve({ settled: true, loaded: true, natural_width: image.naturalWidth }); };
+        image.onerror = function () { resolve({ settled: true, loaded: false, natural_width: image.naturalWidth }); };
+        image.src = args.sessionImage;
+      }));
+    },
+
     send_beacon: function (args) {
       try {
         var queued = navigator.sendBeacon(args.receiver + "/beacon", "probe=beacon");

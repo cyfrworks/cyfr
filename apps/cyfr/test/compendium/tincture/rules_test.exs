@@ -28,6 +28,9 @@ defmodule Compendium.Tincture.RulesTest do
   @root Path.expand("../../../../..", __DIR__)
   @endpoint "https://cyfr.test"
   @nonce "bm9uY2Utb2YtdGhlLXBhZ2U"
+  # The path a private version's files are served under.
+  @files "/_s/Y3JlZGVudGlhbC1vZi1hcHA/local/app/1.0.0/"
+  @opts %{endpoint: @endpoint, nonce: @nonce, files: @files}
 
   # The sandbox tokens no frame ever carries, whatever it is granted.
   @forbidden ~w(
@@ -129,10 +132,7 @@ defmodule Compendium.Tincture.RulesTest do
       csp =
         Rules.csp(
           manifest(%{"connect" => ["api.example.com", "*.example.org", "https://bad"]}),
-          %{
-            endpoint: @endpoint,
-            nonce: @nonce
-          }
+          @opts
         )
 
       d = directives(csp)
@@ -140,35 +140,74 @@ defmodule Compendium.Tincture.RulesTest do
       assert d["script-src"] == ["'self'", "'nonce-#{@nonce}'", "'wasm-unsafe-eval'"]
       assert d["worker-src"] == ["'self'", "blob:"]
 
-      # The endpoint, its WebSocket origin for the frame's stream
-      # connection, then the declared domains.
+      # The wire's routes, its stream connection over the endpoint's
+      # WebSocket origin, the version's own files, then the declared domains.
       assert d["connect-src"] == [
-               @endpoint,
-               "wss://cyfr.test",
+               "https://cyfr.test/_f/v1/action",
+               "https://cyfr.test/_f/v1/invoke",
+               "wss://cyfr.test/_f/v1/socket",
+               @endpoint <> @files,
                "https://api.example.com",
                "https://*.example.org"
              ]
 
       # An endpoint served over `http` has its stream connection over `ws`.
-      assert Rules.csp(manifest(%{}), %{endpoint: "http://localhost:4000", nonce: @nonce})
+      assert Rules.csp(manifest(%{}), %{@opts | endpoint: "http://localhost:4000"})
              |> directives()
-             |> Map.fetch!("connect-src") == ["http://localhost:4000", "ws://localhost:4000"]
+             |> Map.fetch!("connect-src") == [
+               "http://localhost:4000/_f/v1/action",
+               "http://localhost:4000/_f/v1/invoke",
+               "ws://localhost:4000/_f/v1/socket",
+               "http://localhost:4000" <> @files
+             ]
 
       assert d["frame-ancestors"] == [@endpoint]
       assert d["form-action"] == ["'none'"]
       assert d["object-src"] == ["'none'"]
 
-      assert Rules.csp(manifest(%{}), %{
-               endpoint: @endpoint,
-               nonce: @nonce,
-               shell: "https://shell.test"
-             })
+      assert Rules.csp(manifest(%{}), Map.put(@opts, :shell, "https://shell.test"))
              |> directives()
              |> Map.fetch!("frame-ancestors") == ["https://shell.test"]
     end
 
+    # F9: WebKit sends the person's session cookie with a frame's image
+    # request to another path of the site (tests/hostile-frame-proof,
+    # `session_image`), so no image, font, sound or fetch names the whole
+    # endpoint or `'self'`: each reaches the version's own files, and a
+    # fetch the wire's routes and the declared domains beside them.
+    test "an app's images, fonts, sounds and fetches reach its own files and data path alone" do
+      for endpoint <- [@endpoint, "http://localhost:4000"],
+          files <- [@files, "/t/@home/local/app/"] do
+        d =
+          manifest(%{"connect" => ["api.example.com"]})
+          |> Rules.csp(%{@opts | endpoint: endpoint, files: files})
+          |> directives()
+
+        own = endpoint <> files
+        socket = String.replace_prefix(endpoint, "http", "ws") <> "/_f/v1/socket"
+
+        assert d["img-src"] == [own, "data:", "blob:"]
+        assert d["font-src"] == [own]
+        assert d["media-src"] == [own, "blob:"]
+
+        assert d["connect-src"] ==
+                 Enum.map(["/_f/v1/action", "/_f/v1/invoke"], &(endpoint <> &1)) ++
+                   [socket, own, "https://api.example.com"]
+
+        assert Enum.sort(Map.values(Prima.TinctureWire.routes())) ==
+                 ["/_f/v1/action", "/_f/v1/invoke"]
+
+        assert Prima.TinctureWire.socket_path() == "/_f/v1/socket"
+
+        for directive <- ~w(img-src font-src media-src connect-src) do
+          refute "'self'" in d[directive], directive
+          refute endpoint in d[directive], directive
+        end
+      end
+    end
+
     test "the document policy is the CSP with the sandbox the declaration opens, whole" do
-      opts = %{endpoint: @endpoint, nonce: @nonce}
+      opts = @opts
       pointer = manifest(%{"frame" => %{"capabilities" => ["pointer_lock"]}})
 
       assert Rules.frame_policy(pointer, opts) ==
@@ -183,27 +222,44 @@ defmodule Compendium.Tincture.RulesTest do
                Rules.csp(refused, opts) <> "; sandbox allow-scripts"
     end
 
-    test "an origin or a nonce outside its grammar raises rather than reaching a header" do
+    test "an origin, a nonce or a files path outside its grammar raises rather than reaching a header" do
       for bad <- ["https://cyfr.test/path", "cyfr.test", "https://cyfr.test; script-src *"] do
-        assert_raise ArgumentError, fn -> Rules.csp(%{}, %{endpoint: bad, nonce: @nonce}) end
+        assert_raise ArgumentError, fn -> Rules.csp(%{}, %{@opts | endpoint: bad}) end
       end
 
-      assert_raise ArgumentError, fn -> Rules.csp(%{}, %{endpoint: @endpoint, nonce: "x'; y"}) end
+      assert_raise ArgumentError, fn -> Rules.csp(%{}, %{@opts | nonce: "x'; y"}) end
+
+      for bad <- [
+            "/_s/cred/local/app/1.0.0",
+            "_s/cred/",
+            "/",
+            "/_s/../",
+            "/_s/./app/",
+            "/_s/a b/",
+            "/_s/a;b/",
+            "/_s/a,b/",
+            "/_s/a'/",
+            "/_s/%zz/",
+            "/_s//app/",
+            nil
+          ] do
+        assert_raise ArgumentError, fn -> Rules.csp(%{}, %{@opts | files: bad}) end
+      end
     end
 
     # The canvas policy is its own function; every other tincture's page is
     # served under the frame policy alone, byte for byte.
     test "a tincture that is no canvas keeps its policy byte for byte" do
-      assert Rules.csp(manifest(%{"connect" => ["api.example.com"]}), %{
-               endpoint: @endpoint,
-               nonce: @nonce
-             }) ==
+      own = @endpoint <> @files
+
+      assert Rules.csp(manifest(%{"connect" => ["api.example.com"]}), @opts) ==
                "default-src 'self'; " <>
                  "script-src 'self' 'nonce-#{@nonce}' 'wasm-unsafe-eval'; " <>
                  "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; " <>
-                 "img-src 'self' https://cyfr.test data: blob:; font-src 'self' https://cyfr.test; " <>
-                 "media-src 'self' https://cyfr.test blob:; " <>
-                 "connect-src https://cyfr.test wss://cyfr.test https://api.example.com; " <>
+                 "img-src #{own} data: blob:; font-src #{own}; " <>
+                 "media-src #{own} blob:; " <>
+                 "connect-src https://cyfr.test/_f/v1/action https://cyfr.test/_f/v1/invoke " <>
+                 "wss://cyfr.test/_f/v1/socket #{own} https://api.example.com; " <>
                  "object-src 'none'; " <>
                  "base-uri 'self'; frame-ancestors https://cyfr.test; form-action 'none'"
     end
@@ -224,10 +280,10 @@ defmodule Compendium.Tincture.RulesTest do
       assert record =~ "`script-src` lacks `'wasm-unsafe-eval'`"
       assert record =~ "the 'allow-forms' permission is not set"
 
-      d = directives(Rules.csp(manifest(%{}), %{endpoint: @endpoint, nonce: @nonce}))
+      d = directives(Rules.csp(manifest(%{}), @opts))
 
-      # A null-origin frame's fetch: the endpoint by name, never 'self'.
-      assert @endpoint in d["connect-src"]
+      # A null-origin frame's fetch: paths of the endpoint by name, never 'self'.
+      assert (@endpoint <> @files) in d["connect-src"]
       refute "'self'" in d["connect-src"]
       # A blob worker and WebAssembly are permitted.
       assert "blob:" in d["worker-src"]
@@ -1583,11 +1639,13 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.connect_origins(declared) == ["api.example.com", "*.example.org"]
 
       assert declared
-             |> Rules.csp(%{endpoint: @endpoint, nonce: @nonce})
+             |> Rules.csp(@opts)
              |> directives()
-             |> Map.fetch!("connect-src") ==
-               [@endpoint, "wss://cyfr.test"] ++
-                 Enum.map(Rules.connect_origins(declared), &"https://#{&1}")
+             |> Map.fetch!("connect-src")
+             # After the wire's two routes, its stream connection and the
+             # version's files.
+             |> Enum.drop(4) ==
+               Enum.map(Rules.connect_origins(declared), &"https://#{&1}")
 
       for none <- [manifest(%{}), manifest(%{"connect" => []}), %{"tincture" => "x"}, nil] do
         assert Rules.connect_origins(none) == []

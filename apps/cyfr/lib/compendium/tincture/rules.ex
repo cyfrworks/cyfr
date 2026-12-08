@@ -36,7 +36,7 @@ defmodule Compendium.Tincture.Rules do
     * a frame sandboxed without `allow-same-origin` has the origin `null`,
       so every data request it makes is cross-origin — and WebKit refuses
       one under `connect-src 'self'` before sending it, so `connect-src`
-      names the endpoint's origin and never `'self'`;
+      names paths of the endpoint's origin and never `'self'`;
     * a script from any path of the origin runs under `script-src 'self'`,
       another tincture's included, so a version's immutability is the
       publish check's guarantee, not the policy's;
@@ -180,6 +180,10 @@ defmodule Compendium.Tincture.Rules do
   @nonce ~r/\A[A-Za-z0-9+\/_=-]{16,128}\z/
   # An absolute path whose every segment is plain and none is `.` or `..`.
   @absolute_path ~r/\A(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+\z/
+  # The path a version's files are served under, as `Prima.TinctureUrl`
+  # writes one: segments of URL-unreserved characters, `@` and
+  # percent-escapes, none `.` or `..`, ending in `/`.
+  @files_path ~r/\A(?:\/(?:[A-Za-z0-9_~@-]|%[0-9A-Fa-f]{2})(?:[A-Za-z0-9_.~@-]|%[0-9A-Fa-f]{2})*)+\/\z/
 
   # The root element of an SVG texture: `<svg`, its attributes, each a
   # name and a quoted value, and its close.
@@ -192,10 +196,14 @@ defmodule Compendium.Tincture.Rules do
   @typedoc "A template a tincture starts from: its name, its build tool (nil for none) and its entry."
   @type template :: %{name: String.t(), build: String.t() | nil, entry: String.t()}
 
-  @typedoc "What the CSP is derived for: the endpoint's origin, the page's nonce and the shell's origin."
+  @typedoc """
+  What the CSP is derived for: the endpoint's origin, the page's nonce,
+  the path the version's files are served under and the shell's origin.
+  """
   @type csp_opts :: %{
           required(:endpoint) => String.t(),
           required(:nonce) => String.t(),
+          required(:files) => String.t(),
           optional(:shell) => String.t()
         }
 
@@ -285,10 +293,16 @@ defmodule Compendium.Tincture.Rules do
 
   @doc """
   The entry page's `Content-Security-Policy` header value, derived from
-  the manifest's declaration: `connect-src` names the endpoint's origin,
-  its WebSocket origin (`ws` or `wss` as the endpoint is `http` or
-  `https`) for the frame's stream connection, and the manifest's
-  `tincture.connect` domains (over `https`), never `'self'`; `script-src` admits `'self'`, the page's nonce and
+  the manifest's declaration. With `F` the version's own files (the
+  endpoint's origin and the `files` path), `img-src`, `font-src` and
+  `media-src` name `F` alone of the network; `connect-src` names the
+  wire's routes on the endpoint (`Prima.TinctureWire.routes/0`), its
+  stream connection on the endpoint's WebSocket origin (`ws` or `wss` as
+  the endpoint is `http` or `https`, `Prima.TinctureWire.socket_path/0`),
+  `F`, and the manifest's `tincture.connect` domains (over `https`),
+  never `'self'`. So no image, font, sound or fetch of the frame reaches
+  another path of the endpoint, where a browser may send the person's
+  session with it. `script-src` admits `'self'`, the page's nonce and
   `'wasm-unsafe-eval'`, and `style-src` `'self'` and inline styles;
   `worker-src` admits `'self'` and `blob:`; `frame-ancestors` names the
   shell (the endpoint unless `shell:` says otherwise); and `form-action`
@@ -300,12 +314,14 @@ defmodule Compendium.Tincture.Rules do
   browser's side is shown by the hostile-frame proof (`blob_worker`) and,
   for a canvas, by the canvas proof (`worker_policy`).
 
-  `endpoint` and `shell` are origins (`scheme://host[:port]`) and `nonce`
-  the page's own; a value outside those grammars raises, since each comes
-  from the server's configuration or its own random bytes.
+  `endpoint` and `shell` are origins (`scheme://host[:port]`), `nonce`
+  the page's own and `files` an absolute path ending in `/`; a value
+  outside those grammars raises, since each comes from the server's
+  configuration, its routes or its own random bytes.
   """
   @spec csp(map(), csp_opts()) :: String.t()
-  def csp(manifest, %{endpoint: endpoint, nonce: nonce} = opts) when is_map(manifest) do
+  def csp(manifest, %{endpoint: endpoint, nonce: nonce, files: files_path} = opts)
+      when is_map(manifest) do
     shell = Map.get(opts, :shell, endpoint)
 
     for origin <- [endpoint, shell],
@@ -315,6 +331,15 @@ defmodule Compendium.Tincture.Rules do
     unless is_binary(nonce) and Regex.match?(@nonce, nonce),
       do: raise(ArgumentError, "a CSP nonce is 16 to 128 base64 characters")
 
+    unless is_binary(files_path) and Regex.match?(@files_path, files_path),
+      do: raise(ArgumentError, "a version's files are served under an absolute path ending in /")
+
+    files = endpoint <> files_path
+
+    routes =
+      Prima.TinctureWire.routes() |> Map.values() |> Enum.sort() |> Enum.map(&(endpoint <> &1))
+
+    socket = socket_origin(endpoint) <> Prima.TinctureWire.socket_path()
     connect = manifest |> connect_origins() |> Enum.map(&"https://#{&1}")
 
     [
@@ -322,10 +347,10 @@ defmodule Compendium.Tincture.Rules do
       "script-src 'self' 'nonce-#{nonce}' 'wasm-unsafe-eval'",
       "worker-src 'self' blob:",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' #{endpoint} data: blob:",
-      "font-src 'self' #{endpoint}",
-      "media-src 'self' #{endpoint} blob:",
-      Enum.join(["connect-src", endpoint, socket_origin(endpoint) | connect], " "),
+      "img-src #{files} data: blob:",
+      "font-src #{files}",
+      "media-src #{files} blob:",
+      Enum.join(["connect-src" | routes] ++ [socket, files | connect], " "),
       "object-src 'none'",
       "base-uri 'self'",
       "frame-ancestors #{shell}",

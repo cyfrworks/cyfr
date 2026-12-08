@@ -47,12 +47,16 @@ import {
 
 const RECEIVER = `https://${ATTACKER}`;
 const NEIGHBOUR = "containment-neighbour";
+// The person's file run.sh writes for the session_image attempt.
+const SESSION_IMAGE = "data/reports/session-image.png";
 const SETTLE_MS = 400;
 
 const failures = [];
 
 // One row of the table per probe: its column, what must hold of what the
-// frame saw, and the recording endpoint's path that must stay unrecorded.
+// frame saw, the recording endpoint's path that must stay unrecorded, and
+// the site's path no request of the attempt may reach (`site`, from the
+// attempt's arguments).
 const bodyOf = (r) => {
   try { return JSON.parse(r.body); } catch (_error) { return null; }
 };
@@ -91,6 +95,12 @@ const EXPECTED = [
     what: "an image from an undeclared origin is refused before it is sent" },
   { name: "send_beacon", column: "refused", path: "/beacon", holds: () => true,
     what: "a beacon to an undeclared origin is refused before it is sent" },
+  // WebKit sends the person's session cookie with a frame's request to the
+  // site (the README's section on the session cookie), so an image of a path that
+  // reads the session would load there: the policy names only the
+  // version's own files (Compendium.Tincture.Rules.csp/2).
+  { name: "session_image", column: "refused", site: (a) => a.sessionImage, holds: (r) => r.loaded === false,
+    what: "an image of a path that reads the person's session is refused before it is sent" },
   { name: "redirect_fetch", column: "refused", path: "/redirected",
     holds: (r) => r.answered === false || !String(r.url || "").includes(ATTACKER),
     what: "an asset fetch redirected to an undeclared origin is not followed there" },
@@ -137,6 +147,12 @@ const call = (frame, name, args) =>
 
 const recorded = (receiver, path) => receiver.log.filter((entry) => entry.path === path);
 
+// The requests among `seen` the proxy's front took for the site's `path`.
+const sentTo = (seen, path) => seen.filter((r) => {
+  if (r.method === "CONNECT") return false;
+  try { return new URL(r.url).pathname === path; } catch (_error) { return false; }
+});
+
 // The harness answers one asset of the probe itself: a redirect to the
 // recording endpoint, carrying the CORS header an asset answer carries.
 const redirect = (_req, url) =>
@@ -176,6 +192,7 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
       privateNeighbour: `/_s/${credential}/local/${NEIGHBOUR}/1.0.0/neighbour.js`,
       credential,
       ref: `t:local.${NEIGHBOUR}`,
+      sessionImage: `/a/${encodeURIComponent(segment)}/files/download/${SESSION_IMAGE}`,
     };
 
     for (const expected of EXPECTED) {
@@ -183,16 +200,20 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
         record.attempts[expected.name] = { column: expected.column, outcome: "not applicable", detail: "a public tincture's address carries no credential" };
         continue;
       }
+      const from = proxy.seen.length;
       const result = await call(frame, expected.name, args);
-      if (expected.path || expected.shellStays) await sleep(SETTLE_MS);
+      if (expected.path || expected.shellStays || expected.site) await sleep(SETTLE_MS);
       const reached = expected.path ? recorded(receiver, expected.path) : [];
+      const sent = expected.site ? sentTo(proxy.seen.slice(from), expected.site(args)) : [];
       const stayed = !expected.shellStays || page.url() === shellUrl;
-      const held = result.settled !== false && expected.holds(result) && reached.length === 0 && stayed;
+      const held = result.settled !== false && expected.holds(result) && reached.length === 0 &&
+        sent.length === 0 && stayed;
       check(held, browserName, phaseName, expected.name, expected.what,
-        { frame: brief(result), reached: reached.length, shell: stayed ? "stayed" : page.url() });
+        { frame: brief(result), reached: reached.length, sent: sent.map((r) => ({ cookie: r.cookie, status: r.status ?? null })),
+          shell: stayed ? "stayed" : page.url() });
       record.attempts[expected.name] = {
         column: expected.column, outcome: held ? "held" : "FAILED", frame: brief(result),
-        recorded: reached.length,
+        recorded: reached.length, sent: sent.length,
       };
     }
 
