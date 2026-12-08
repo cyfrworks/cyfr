@@ -588,7 +588,7 @@ func TestSetup_ARefusalKeepsTheNameAndSaysItsCause(t *testing.T) {
 	}
 	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}, "accept": {"yes"}})
 	page := b.page()
-	if !strings.Contains(page, "The account service at "+home.accounts.URL()+" could not be reached from this computer. Check its connection, then try again. Nothing was made.") ||
+	if !strings.Contains(page, "The account service could not be reached at "+home.accounts.URL()+" from this computer. Check its connection, then try again. Nothing was made.") ||
 		strings.Contains(page, "unreachable") || strings.Contains(page, "HTTP 503") || !strings.Contains(page, `name="name" value="alice"`) {
 		t.Fatalf("an account service out of reach is not said in a person's words, or the name is dropped:\n%s", page)
 	}

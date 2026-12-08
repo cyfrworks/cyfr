@@ -1345,7 +1345,7 @@ func (s *Shell) checkNew(ctx context.Context, name, accepted string) (account.Co
 	c, err := s.config(ctx)
 	switch {
 	case errors.Is(err, account.ErrUnreachable):
-		s.say("The account service at %s could not be reached from this computer. Check its connection, then try again. Nothing was made.",
+		s.say("The account service could not be reached at %s from this computer. Check its connection, then try again. Nothing was made.",
 			account.Directory{URL: s.cfg.Directory}.Origin())
 		return c, false
 	case err != nil:

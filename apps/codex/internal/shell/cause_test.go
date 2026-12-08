@@ -111,7 +111,7 @@ func TestCause_ADeadlineAfterTheShellWasTakenIsTheActionsOwnFailure(t *testing.T
 				p := b.shown()
 				return made{b, url.Values{"name": {"alice"}, "secret": {p}, "again": {p}}}
 			},
-			request: anyRequest, code: http.StatusSeeOther, says: []string{"could not be reached from this computer. Check its connection, then try again. Nothing was made."}},
+			request: anyRequest, code: http.StatusSeeOther, says: []string{"The account service could not be reached at", "from this computer. Check its connection, then try again. Nothing was made."}},
 		{name: "an account being sent", route: "POST /saved",
 			made: func(t *testing.T, home *fakeHome, e func(*Config)) made {
 				b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), e)
