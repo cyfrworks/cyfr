@@ -185,7 +185,9 @@ defmodule PrismWeb.SystemLayer do
   record's preview and the client that asked through `confirmation.pending`,
   and shows them before any proof, with the ref's first characters, which
   a terminal that asked prints whole. It offers a passkey of the person's
-  account where the record's `methods` offer one: this CYFR mints the
+  account where the record's `methods` offer one, except to a session a
+  device's shell unlocked, whose window opens no account pages and which
+  confirms on the device: this CYFR mints the
   record's `confirm` request (`confirmation.request`), and the browser
   opens the account pages with it in a new tab (`system_layer:hop`), so
   this page stays with its waiting change; the answer returns to the
