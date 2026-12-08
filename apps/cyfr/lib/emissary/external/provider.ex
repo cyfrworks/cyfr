@@ -155,6 +155,20 @@ defmodule Emissary.External.Provider do
   def handle("mcp_servers", %Context{} = ctx, %{"action" => action} = args),
     do: dispatch(action, ctx, args)
 
+  # The names a person reads for the details a program definition's
+  # confirmation carries (`definition_change/5`).
+  @program_labels %{
+    "becomes" => "Becomes the tool server at",
+    "becomes_headers" => "Its headers",
+    "command" => "Command",
+    "environment" => "Environment",
+    "folder" => "Folder",
+    "grants_asking_again" => "Grants that ask again",
+    "home_max_bytes" => "Folder size limit",
+    "hosts" => "Hosts it may reach",
+    "mark" => "Kind"
+  }
+
   @doc "The tool definition: name, annotations (the gate), and input schema."
   @spec definition() :: map()
   def definition do
@@ -238,7 +252,12 @@ defmodule Emissary.External.Provider do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          permission: :admin
+          permission: :admin,
+          words: %{
+            title: "Add the program",
+            sentence: "It runs on this CYFR as listed.",
+            labels: @program_labels
+          }
         ),
         Operation.new(
           "mcp_servers",
@@ -264,7 +283,12 @@ defmodule Emissary.External.Provider do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          permission: :admin
+          permission: :admin,
+          words: %{
+            title: "Change the program",
+            sentence: "It changes to what is listed.",
+            labels: @program_labels
+          }
         ),
         Operation.new(
           "mcp_servers",
@@ -279,7 +303,12 @@ defmodule Emissary.External.Provider do
           ],
           kind: :destructive,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          words: %{
+            title: "Remove the program",
+            sentence: "It stops, and what was granted it asks again.",
+            labels: @program_labels
+          }
         ),
         Operation.new("mcp_servers", "list", "List mcp servers", [],
           kind: :read,
@@ -451,7 +480,16 @@ defmodule Emissary.External.Provider do
           ],
           scope: :platform,
           kind: :destructive,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Remove the disk of",
+            sentence:
+              "Their files, their programs' folders and those programs' sign-ins go, and this cannot be undone.",
+            labels: %{
+              "consequences" => "What goes",
+              "name" => "Person"
+            }
+          }
         )
       ],
       description:

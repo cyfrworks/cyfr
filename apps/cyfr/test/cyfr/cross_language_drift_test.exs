@@ -496,6 +496,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/consent_signal_test.exs", ~w(record ref signal)},
       {"apps/prima/test/prima/mcp/message_test.exs", ~w(signal)}
     ],
+    "confirmation_pending.json" => [
+      {"apps/codex/internal/shell/shell_test.go", ~w(cases)},
+      {"apps/cyfr/test/sanctum/providers/confirmation_test.exs",
+       ~w(entry_fields words_fields cases)}
+    ],
     "consent_preview.json" => [
       {"apps/cyfr/test/cyfr/consent_preview_render_test.exs", ~w(preview)},
       {"apps/prima/test/prima/consent_preview_test.exs",

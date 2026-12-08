@@ -18,6 +18,17 @@ defmodule Cyfr.DeclaredOperationsTest do
 
   @seed String.duplicate("A", 43)
 
+  # Every action that can ask the person for a fresh confirmation, as its
+  # call sites open one (`Sanctum.Consent.Authz.confirm/3` and `check/3`).
+  @confirmed ~w(
+    vault.create vault.rotate vault.rebind vault.authorize oauth.set_client
+    key.create key.rotate key.reenable webhook.create webhook.rotate webhook.reenable
+    registry.tokens_issue share.create share.set_audience
+    pairing.remove pairing.approve pairing.allow_again
+    mcp_servers.create mcp_servers.update mcp_servers.delete mcp_servers.remove_disk
+    door.mark_admin door.clear_admin question.answer question.set
+  )
+
   defp operation(tool, action) do
     {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), tool)
 
@@ -29,6 +40,16 @@ defmodule Cyfr.DeclaredOperationsTest do
     do: Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action))
 
   describe "the declared operations" do
+    test "each that can ask a confirmation declares what a person reads of it, and no other" do
+      worded =
+        for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
+            %Prima.Operation{words: %{}} = op <- operations,
+            do: "#{tool}.#{op.action}"
+
+      assert length(@confirmed) == 25
+      assert Enum.sort(worded) == Enum.sort(@confirmed)
+    end
+
     test "are on the table as they are admitted: interactive, external, never replayed" do
       for tool <- ~w(pairing confirmation) do
         {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), tool)

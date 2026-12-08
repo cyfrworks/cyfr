@@ -1018,7 +1018,8 @@ func confirmable(t *testing.T) (*fakeHome, *box, string) {
 	b := newBox(t, home, t.TempDir())
 	p := setUpAndOpen(t, home, b)
 	home.mu.Lock()
-	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github", "athanor": "Household"}}
+	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github", "athanor": "Household"},
+		"words": map[string]any{"title": "Add the credential"}}
 	home.mu.Unlock()
 	return home, b, p
 }
@@ -1030,7 +1031,7 @@ func confirmable(t *testing.T) (*fakeHome, *box, string) {
 func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	home, b, p := confirmable(t)
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1&preview=pay+mallory&challenge=x", "", nil))
-	if !strings.Contains(page, "vault.create") || !strings.Contains(page, "github") || strings.Contains(page, "mallory") {
+	if !strings.Contains(page, "Add the credential github?") || strings.Contains(page, "mallory") {
 		t.Fatalf("the confirmation page:\n%s", page)
 	}
 	w := b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}})
@@ -1038,7 +1039,7 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 		t.Fatal("a wrong passphrase confirmed, or was not said")
 	}
 	// The same confirmation read again still says the passphrase was refused.
-	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "not this device") || !strings.Contains(page, "vault.create") {
+	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "not this device") || !strings.Contains(page, "Add the credential github?") {
 		t.Fatalf("the confirmation read again after a wrong passphrase:\n%s", page)
 	}
 	w = b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
@@ -1059,10 +1060,11 @@ func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) 
 		t.Fatalf("the first confirmation was not confirmed:\n%s", body(w))
 	}
 	home.mu.Lock()
-	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"name": "deploy"}}
+	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
+		"words": map[string]any{"title": "Make the API key"}}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
-	if !strings.Contains(page, "key.create") || strings.Contains(page, "Confirmed on this device") {
+	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "Confirmed on this device") {
 		t.Fatalf("the next confirmation opens with the last one's answer:\n%s", page)
 	}
 }
@@ -1076,11 +1078,48 @@ func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *tes
 		t.Fatalf("a wrong passphrase was not said:\n%s", body(w))
 	}
 	home.mu.Lock()
-	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"name": "deploy"}}
+	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
+		"words": map[string]any{"title": "Make the API key"}}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
-	if !strings.Contains(page, "key.create") || strings.Contains(page, "not this device") {
+	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "not this device") {
 		t.Fatalf("another confirmation opens with the first one's refused passphrase:\n%s", page)
+	}
+}
+
+// The confirmation page asks the change in the words its operation
+// declares, as the CYFR's record carries them and
+// tests/fixtures/confirmation_pending.json holds them: its title and
+// resource as one question, then where it was asked and each detail by
+// its label, and nowhere the operation's tool.action name.
+func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
+	var v struct {
+		Cases []struct {
+			Entry    map[string]any `json:"entry"`
+			Question string         `json:"question"`
+			Rows     [][2]string    `json:"rows"`
+		} `json:"cases"`
+	}
+	fixture(t, "confirmation_pending.json", &v)
+	if len(v.Cases) == 0 {
+		t.Fatal("the vector holds no case")
+	}
+	home, b, _ := confirmable(t)
+	for _, c := range v.Cases {
+		ref, _ := c.Entry["ref"].(string)
+		operation, _ := c.Entry["operation"].(string)
+		home.mu.Lock()
+		home.pending[ref] = c.Entry
+		home.mu.Unlock()
+		page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref="+ref, "", nil)))
+		if !strings.Contains(page, "<b>"+c.Question+"</b>") || operation == "" || strings.Contains(page, operation) {
+			t.Fatalf("%s is not asked as %q:\n%s", operation, c.Question, page)
+		}
+		for _, row := range c.Rows {
+			if !strings.Contains(page, "<dt>"+row[0]+"</dt><dd>"+row[1]+"</dd>") {
+				t.Fatalf("%s does not draw %q as %q:\n%s", operation, row[1], row[0], page)
+			}
+		}
 	}
 }
 

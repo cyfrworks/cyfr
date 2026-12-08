@@ -83,8 +83,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
     * `:confirmation` — one pending confirmation as `confirmation.pending`
       lists it: its public `ref`, the `operation` and `action` it confirms,
       the `preview` and `asker` the CYFR stored, its `expires_at`, the
-      `methods` this client proves it by, and `own`, whether this client
-      asked for it. A client that asked but cannot read the list carries
+      `methods` this client proves it by, the `words` its operation
+      declares for a person (`Prima.Operation`), and `own`, whether this
+      client asked for it. A client that asked but cannot read the list carries
       the ref, operation and expiry alone, the rest `nil`. The secret the
       asking request was answered never enters a prompt;
     * `:question` — a reagent's question to its person, under the
@@ -195,7 +196,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
         :preview,
         :asker,
         :expires_at,
-        :methods
+        :methods,
+        :words
       ])
       |> Map.put(:action, Map.get(entry, :action))
       |> Map.put(:own, own)
@@ -354,7 +356,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
        do:
          {:ok,
           Map.merge(
-            %{action: nil, preview: nil, asker: nil, methods: nil},
+            %{action: nil, preview: nil, asker: nil, methods: nil, words: nil},
             subject
           )},
        else: {:error, :invalid_prompt}
@@ -478,6 +480,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   defp optional_field?({:methods, methods}),
     do: is_list(methods) and Enum.all?(methods, &(&1 in @methods))
+
+  defp optional_field?({:words, %{title: title, sentence: sentence, labels: labels}}),
+    do: is_binary(title) and is_binary(sentence) and is_map(labels)
 
   defp optional_field?(_field), do: false
 

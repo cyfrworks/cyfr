@@ -1966,7 +1966,8 @@ defmodule Cyfr.Boundaries do
       tool_actions: 1,
       tool_kind: 2,
       validate_arguments: 2,
-      waits?: 2
+      waits?: 2,
+      words: 1
     ],
     "Sanctum.Cipher.Rotation" => [audit: 1, reencrypt_all: 3],
     "Sanctum.ClientIp" => [

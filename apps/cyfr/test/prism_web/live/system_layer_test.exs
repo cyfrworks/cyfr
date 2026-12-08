@@ -5285,7 +5285,7 @@ defmodule PrismWeb.SystemLayerTest do
   describe "a confirmation another client of the person asked for" do
     setup :signed_in
 
-    test "a program's definition is titled by what it does to the program, never its operation",
+    test "a program's definition is titled in its operation's words, never its operation",
          %{view: view, ctx: ctx} do
       other = other_session!(ctx)
       name = "titled-#{System.unique_integer([:positive])}"
@@ -5302,7 +5302,7 @@ defmodule PrismWeb.SystemLayerTest do
       prompt_id = Prompt.confirmation_id(Prima.Confirmation.ref(id))
       wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "the opened fact")
 
-      assert has_element?(view, "#system-layer-title", "Add a program")
+      assert has_element?(view, "#system-layer-title", "Add the program #{name}?")
       refute render(view) =~ "Confirm mcp_servers.create"
     end
 
@@ -5333,7 +5333,7 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ ~s(data-kind="confirmation")
       assert html =~ ~s(data-own="false")
       # Titled in the words its operation is declared with.
-      assert has_element?(view, "#system-layer-title", "Create vault")
+      assert has_element?(view, "#system-layer-title", "Add the credential #{name}?")
       refute html =~ "Confirm vault.create"
       assert has_element?(view, ~s([data-test="confirmation-preview"]), "vault.create")
       assert has_element?(view, ~s([data-test="confirmation-preview"]), name)
@@ -5860,6 +5860,26 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ ~s(data-standing="none")
       assert has_element?(view, ~s([data-test="confirmation-preview"]), "vault.create")
       refute has_element?(view, ~s([data-test="confirm-passkey"]))
+    end
+
+    # A client that asked but could not read the list holds the record's
+    # ref, operation and expiry alone: its operation's declared words
+    # still title it.
+    test "titles a record read without its entry in its operation's words", %{view: view} do
+      {:ok, confirmation} =
+        Prompt.confirmation(
+          %{
+            ref: Prima.Confirmation.ref("cnf_" <> String.duplicate("C", 43)),
+            operation: "key.create",
+            expires_at: DateTime.add(DateTime.utc_now(), 300)
+          },
+          true
+        )
+
+      prompt(view, confirmation)
+
+      assert has_element?(view, "#system-layer-title", "Make the API key?")
+      refute has_element?(view, "#system-layer-title", "Confirm a change")
     end
 
     # Since when the browser that asked is signed in is an instant the
