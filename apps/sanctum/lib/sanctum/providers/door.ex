@@ -148,7 +148,7 @@ defmodule Sanctum.Providers.Door do
           kind: :write,
           planes: [:external],
           words: %{
-            title: "Make administrator",
+            title: "Give administrator rights to",
             sentence: "They may change this CYFR's settings for everyone on it."
           }
         ),
@@ -168,7 +168,7 @@ defmodule Sanctum.Providers.Door do
           kind: :write,
           planes: [:external],
           words: %{
-            title: "Unmark the administrator",
+            title: "Take administrator rights from",
             sentence: "They no longer change this CYFR's settings for everyone on it."
           }
         )

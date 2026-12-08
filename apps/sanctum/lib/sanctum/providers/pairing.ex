@@ -96,7 +96,7 @@ defmodule Sanctum.Providers.Pairing do
           consent: :interactive,
           words: %{
             title: "Remove the device",
-            sentence: "It reaches this CYFR no more until you allow it again."
+            sentence: "It no longer reaches this CYFR until you allow it again."
           }
         ),
         Operation.new(

@@ -145,7 +145,7 @@ defmodule Sanctum.Providers.Share do
           [
             kind: :write,
             words: %{
-              title: "Widen who may use the key",
+              title: "Let more people use the key",
               sentence: "More people may use it, each acting as you within its daily caps.",
               labels: %{
                 "audience" => "Shared with"

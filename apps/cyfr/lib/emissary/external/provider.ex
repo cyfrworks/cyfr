@@ -286,7 +286,7 @@ defmodule Emissary.External.Provider do
           permission: :admin,
           words: %{
             title: "Change the program",
-            sentence: "It runs as listed from now on.",
+            sentence: "It changes to what is listed.",
             labels: @program_labels
           }
         ),
@@ -482,7 +482,7 @@ defmodule Emissary.External.Provider do
           kind: :destructive,
           planes: [:external],
           words: %{
-            title: "Remove the disk of the person",
+            title: "Remove the disk of",
             sentence:
               "Their files, their programs' folders and those programs' sign-ins go, and this cannot be undone.",
             labels: %{

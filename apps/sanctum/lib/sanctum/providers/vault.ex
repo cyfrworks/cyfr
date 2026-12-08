@@ -284,7 +284,7 @@ defmodule Sanctum.Providers.Vault do
           planes: [:external],
           consent: :interactive,
           words: %{
-            title: "Keep the sign-in as the credential",
+            title: "Connect an account as the credential",
             sentence:
               "The account's tokens are sealed in your vault, and only what you grant it to may use them."
           }

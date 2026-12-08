@@ -62,7 +62,7 @@ defmodule Sanctum.Providers.OAuth do
           words: %{
             title: "Set the sign-in app of the provider",
             sentence:
-              "Accounts at this provider connect through the app you entered; its secret is sealed at rest."
+              "Accounts at this provider connect through the app you entered. Its secret is kept sealed."
           }
         ),
         Operation.new("oauth", "list", "List oauth", [],

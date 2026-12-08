@@ -3704,6 +3704,11 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :confirmation, action: :question_always_any, subject: subject}),
     do: always_any_title(subject[:preview])
 
+  # A record read without its entry (`Prompt.confirmation/2`'s bare
+  # record) still names its operation, whose declared words title it.
+  defp title(%{kind: :confirmation, subject: %{words: nil, operation: operation} = subject}),
+    do: confirmation_title(Sanctum.Catalog.words(operation), subject[:preview])
+
   defp title(%{kind: :confirmation, subject: subject}),
     do: confirmation_title(subject[:words], subject[:preview])
 
@@ -3729,8 +3734,8 @@ defmodule PrismWeb.SystemLayer do
 
   # A change as a question, in the words its operation declares
   # (`Prima.Operation`): the title, then the resource the preview names
-  # when it names one; never its `tool.action` name. A record read
-  # without its entry is a change by no name.
+  # when it names one; never its `tool.action` name. An operation that
+  # declares none is a change by no name.
   defp confirmation_title(%{title: title}, %{"resource" => resource}) when is_binary(resource),
     do: "#{title} #{resource}?"
 

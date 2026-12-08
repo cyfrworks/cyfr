@@ -5862,6 +5862,26 @@ defmodule PrismWeb.SystemLayerTest do
       refute has_element?(view, ~s([data-test="confirm-passkey"]))
     end
 
+    # A client that asked but could not read the list holds the record's
+    # ref, operation and expiry alone: its operation's declared words
+    # still title it.
+    test "titles a record read without its entry in its operation's words", %{view: view} do
+      {:ok, confirmation} =
+        Prompt.confirmation(
+          %{
+            ref: Prima.Confirmation.ref("cnf_" <> String.duplicate("C", 43)),
+            operation: "key.create",
+            expires_at: DateTime.add(DateTime.utc_now(), 300)
+          },
+          true
+        )
+
+      prompt(view, confirmation)
+
+      assert has_element?(view, "#system-layer-title", "Make the API key?")
+      refute has_element?(view, "#system-layer-title", "Confirm a change")
+    end
+
     # Since when the browser that asked is signed in is an instant the
     # dialog's script shows in the reader's own zone, as every time is.
     test "says since when the browser that asked is signed in, in the reader's own zone",

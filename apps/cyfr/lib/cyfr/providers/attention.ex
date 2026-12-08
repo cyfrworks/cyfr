@@ -203,19 +203,14 @@ defmodule Cyfr.Providers.Attention do
     }
   end
 
-  # The title the operation's words give it (`Prima.Operation`), read from
-  # its declaration by name, so the refresh's rows and the opening's
-  # announcement are labelled alike; the operation's name when it
-  # declares none.
+  # The title the operation's words give it (`Sanctum.Catalog.words/1`),
+  # read from its declaration by name, so the refresh's rows and the
+  # opening's announcement are labelled alike; the operation's name when
+  # it declares none.
   defp confirmation_label(operation) do
-    with [tool, action] <- String.split(operation, ".", parts: 2),
-         {:ok, {_module, %{operations: operations}}} <-
-           Map.fetch(Sanctum.Catalog.operations(), tool),
-         %Prima.Operation{words: %{title: title}} <-
-           Enum.find(operations, &(&1.action == action)) do
-      title
-    else
-      _undeclared -> operation
+    case Sanctum.Catalog.words(operation) do
+      %{title: title} -> title
+      nil -> operation
     end
   end
 
