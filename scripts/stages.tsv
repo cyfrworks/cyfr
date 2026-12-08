@@ -122,7 +122,7 @@ handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,a
 # in two legs that add a -run and a -skip of one pattern, so the row runs
 # both legs' tests at once; tests/stage-test.sh holds the step's command
 # before the selection equal to the row, and the two legs to one pattern,
-# whichever job holds it. The row's folder is test so that stage-deps.sh
+# in every job that runs it. The row's folder is test so that stage-deps.sh
 # builds the pair for it too;
 # -v keeps the count cases' gaps in the log, as that step does.
 handoff	runner-launch	1	600	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,apps/locus/keeper/internal/directchild/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 2 -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs

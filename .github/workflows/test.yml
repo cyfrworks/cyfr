@@ -1365,7 +1365,7 @@ jobs:
       # The proofs' one client image, made once and through an archive
       # answering wrongly (tests/desktop-proof/client-image-test.sh).
       - name: The proofs' client image is made once
-        if: matrix.proof == 'home'
+        if: matrix.proof == 'home' && matrix.part == 1
         run: bash tests/desktop-proof/client-image-test.sh
       - name: The proofs against a real CYFR
         if: matrix.proof == 'home'

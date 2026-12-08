@@ -51,6 +51,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [ "${1:-}" != --one ]; then
   [ "$#" -eq 2 ] || { echo "usage: tests/desktop-proof/home.sh DEB IMAGE" >&2; exit 64; }
+  if [ -n "${PROOF_PART:-}" ]; then
+    if ! [[ "$PROOF_PART" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+      echo "::error::PROOF_PART is N/M with N from 1 to M, not '$PROOF_PART'" >&2
+      exit 64
+    fi
+    part="${BASH_REMATCH[1]}" parts="${BASH_REMATCH[2]}"
+  fi
   deb="$(realpath "$1")"
   image="$2"
   deb_arch="$(dpkg-deb -f "$deb" Architecture)"
@@ -65,11 +72,7 @@ if [ "${1:-}" != --one ]; then
     exit 1
   fi
   if [ -n "${PROOF_PART:-}" ]; then
-    if ! [[ "$PROOF_PART" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
-      echo "::error::PROOF_PART is N/M with N from 1 to M, not '$PROOF_PART'" >&2
-      exit 64
-    fi
-    part="${BASH_REMATCH[1]}" parts="${BASH_REMATCH[2]}" all=("${scripts[@]}") scripts=()
+    all=("${scripts[@]}") scripts=()
     for i in "${!all[@]}"; do
       [ $((i % parts + 1)) != "$part" ] || scripts+=("${all[$i]}")
     done

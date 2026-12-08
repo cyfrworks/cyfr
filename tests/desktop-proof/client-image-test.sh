@@ -31,7 +31,8 @@
 #   kept     every script passes and the image's removal is refused: the
 #            run fails naming the image
 #   part     PROOF_PART=1/2 runs one and two, 2/2 three, 1/1 all three,
-#            and 3/2 fails before any image is made
+#            each passing; 3/2, 0/2 and x each exit 64 naming it before
+#            anything else is done
 # Usage: tests/desktop-proof/client-image-test.sh
 # It needs git, sha256sum, python3 and node.
 set -euo pipefail
@@ -214,16 +215,21 @@ run_case kept "" refuse
 check "kept: every script passes, and the run fails naming the image left behind" \
   '[ "$status" != 0 ] && [ "$(wc -l <"$BASE/kept/proofs")" = 3 ] && [ "$(grep "^::error::" "$BASE/kept/log")" = "::error::could not remove the client image $image" ]'
 
-for part in 1/2 2/2 1/1 3/2; do
-  PROOF_PART=$part run_case "part-${part/\//-of-}"
+parts=()
+for part in 1/2 2/2 1/1; do
+  c="part-${part/\//-of-}" parts+=("$c")
+  PROOF_PART=$part run_case "$c"
+  check "part: $part passes" '[ "$status" = 0 ]'
 done
 proofs() { cut -d" " -f1 "$BASE/part-$1/proofs" | paste -sd " "; }
 check "part: 1/2 runs the first and third script in home.sh's order, and 2/2 the second" \
   '[ "$(proofs 1-of-2)" = "one two" ] && [ "$(proofs 2-of-2)" = three ] && [ "$(proofs 1-of-1)" = "one three two" ]'
-check "part: each part passes" \
-  'for p in 1-of-2 2-of-2 1-of-1; do [ "$(grep -c "^PASS\|::error::" "$BASE/part-$p/log")" = 0 ] || exit 1; done'
-check "part: a part past the parts fails before any image is made, naming it" \
-  '[ ! -s "$BASE/part-3-of-2/proofs" ] && ! grep -q "^commit " "$BASE/part-3-of-2/calls" && grep -q "::error::PROOF_PART is N/M with N from 1 to M, not .3/2." "$BASE/part-3-of-2/log"'
+for part in 3/2 0/2 x; do
+  c="part-${part/\//-of-}" parts+=("$c")
+  PROOF_PART=$part run_case "$c"
+  check "part: $part exits 64 naming it, before docker is called" \
+    '[ "$status" = 64 ] && [ ! -s "$BASE/$c/calls" ] && [ "$(cat "$BASE/$c/log")" = "::error::PROOF_PART is N/M with N from 1 to M, not '"'"'$part'"'"'" ]'
+done
 
-[ "$failures" = 0 ] || for c in flaky down failing kept part-1-of-2 part-2-of-2 part-1-of-1 part-3-of-2; do echo "--- $c"; cat "$BASE/$c/log" "$BASE/$c/calls" "$BASE/$c/proofs"; done
+[ "$failures" = 0 ] || for c in flaky down failing kept "${parts[@]}"; do echo "--- $c"; cat "$BASE/$c/log" "$BASE/$c/calls" "$BASE/$c/proofs"; done
 exit "$((failures > 0))"
