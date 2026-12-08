@@ -2,16 +2,17 @@
 # Copyright 2026 CYFR Works Inc.
 
 # The one workflow a release tag starts. It verifies the tagged commit once,
-# with every check a change to main runs, and publishes nothing unless all
-# six pass: the CLI release and its provenance, the CYFR app's five
-# installers beside it (a DEB for Linux and an MSI for Windows, each for
-# amd64 and arm64, and a signed and notarised DMG for Apple silicon Macs,
-# each built, installed and smoked on a runner of its own system and
-# architecture), the Homebrew cask written from the DMG, and the cyfr,
-# cyfr-enterprise and cyfr-locus images. The installers job checks the five and the cask
-# together, and
-# every job that publishes needs it: the images' tags, the release and
-# the tap move only after it.
+# with every check a change to main runs, and builds beside that check: the
+# cyfr, cyfr-enterprise and cyfr-locus images, pushed by digest alone, and
+# the CYFR app's five installers (a DEB for Linux and an MSI for Windows,
+# each for amd64 and arm64, and a signed and notarised DMG for Apple silicon
+# Macs, each built, installed and smoked on a runner of its own system and
+# architecture), kept as this run's artifacts. Each job that publishes, the
+# images' merge, the CLI release with the Homebrew tap and the provenance,
+# needs all six checks itself, so a red or cancelled check publishes
+# nothing. The installers job checks the five and the Homebrew cask written
+# from the DMG together, and every job that publishes needs it: the images'
+# tags, the release and the tap move only after it.
 name: Release
 # A release tag is MAJOR.MINOR.PATCH, or the same with a SemVer
 # pre-release (0.6.0-alpha.1). GitHub's filter patterns admit more than
@@ -67,10 +68,10 @@ jobs:
   # reads apps/prima/mix.exs, and every mix.exs moves with it
   # (Cyfr.VersionDriftTest). The declared version is a release version by
   # the one rule tests/fixtures/release_manifest.json's versions hold, and
-  # the tag is exactly it, pre-release included. The image build and the
-  # CLI release need this job, so a tag that names another version builds
-  # and publishes nothing. It publishes nothing itself and runs beside the
-  # six checks.
+  # the tag is exactly it, pre-release included. Every build and the CLI
+  # release need this job, so a tag that names another version builds and
+  # publishes nothing. It publishes nothing itself and runs beside the six
+  # checks.
   version:
     if: github.repository == 'cyfrworks/cyfr'
     timeout-minutes: 5
@@ -119,10 +120,11 @@ jobs:
   #
   # One build per image and platform. It loads the image for the scan and
   # the boot and pushes the same result by digest alone: no tag names it,
-  # so a digest whose scan or boot fails stays where no version or `latest`
-  # reaches it, and a concurrent run cannot move what this run merges.
+  # so a digest whose scan or boot fails, or whose run's checks go red,
+  # stays where no version or `latest` reaches it, and a concurrent run
+  # cannot move what this run merges. It runs beside the six checks.
   images:
-    needs: [version, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [version]
     if: github.repository == 'cyfrworks/cyfr'
     # The slowest of these jobs, cyfr-locus on amd64, runs about ten minutes
     # (cyfr about three): the bound is three times that.
@@ -263,12 +265,13 @@ jobs:
   # The CYFR app's Linux package, built on each architecture's own runner
   # around a cyfr that GoReleaser builds as it builds the archives' (the
   # same ldflags and binary check), installed there as a person installs
-  # it, smoked and read as built for its architecture. The installers'
-  # check needs it, and the merge and the CLI release need that check, so
-  # no version and no :latest moves without both packages. No cache, read or
-  # written: a published package is built from its sources and their pins.
+  # it, smoked and read as built for its architecture, beside the six
+  # checks. The installers' check needs it, and the merge and the CLI
+  # release need that check, so no version and no :latest moves without
+  # both packages. No cache, read or written: a published package is built
+  # from its sources and their pins.
   linux-package:
-    needs: [version, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [version]
     if: github.repository == 'cyfrworks/cyfr'
     # Codex CI's job for the same package is bounded at 30.
     timeout-minutes: 30
@@ -341,9 +344,12 @@ jobs:
   # stapled, checked, installed and smoked on an Apple silicon runner,
   # with the installed cyfr the tag's
   # (desktop-mac.yml). The repository's Apple inputs reach this job alone,
-  # each by its name, and in it the one step that signs.
+  # each by its name, and in it the one step that signs. It runs beside
+  # the six checks, so the Apple inputs are read and Apple notarises before
+  # they pass; scripts/release.sh tags only a commit whose own run was
+  # green. Waiting for the checks is the six added to this needs line.
   mac-package:
-    needs: [version, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [version]
     if: github.repository == 'cyfrworks/cyfr'
     permissions:
       contents: read
@@ -364,9 +370,9 @@ jobs:
   # builds the archives', on Linux: GoReleaser runs each build's post hook,
   # the bash binary check, which Windows cannot start ("not a valid Win32
   # application", measured on windows-11-arm), and the check reads a
-  # binary of any target without running it.
+  # binary of any target without running it. It runs beside the six checks.
   windows-cyfr:
-    needs: [version, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [version]
     if: github.repository == 'cyfrworks/cyfr'
     timeout-minutes: 15
     permissions:
@@ -415,10 +421,10 @@ jobs:
   # built on each architecture's own runner around that cyfr, installed
   # there as a person installs it with its cyfr on PATH, smoked, the
   # installed cyfr the tag's, removed with its cyfr off PATH again
-  # (tests/desktop-proof/native/windows.ps1), and uploaded. No cache, read
-  # or written.
+  # (tests/desktop-proof/native/windows.ps1), and uploaded, beside the six
+  # checks. No cache, read or written.
   windows-package:
-    needs: [windows-cyfr, version, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [windows-cyfr, version]
     if: github.repository == 'cyfrworks/cyfr'
     # Codex CI's job for the same package is bounded at 30.
     timeout-minutes: 30
@@ -496,9 +502,10 @@ jobs:
   # text this release must publish for that DMG (tests/ci-release-graph.py
   # --installers). The merge of the images and the CLI release both need
   # it, and what they publish is the folder it checked, handed on as one
-  # artifact, never fetched from the package jobs again.
+  # artifact, never fetched from the package jobs again. It publishes
+  # nothing and runs beside the six checks.
   installers:
-    needs: [version, linux-package, mac-package, windows-package, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
+    needs: [version, linux-package, mac-package, windows-package]
     if: github.repository == 'cyfrworks/cyfr'
     timeout-minutes: 10
     permissions:
@@ -560,9 +567,10 @@ jobs:
 
   # Each image's multi-arch manifest, made from this run's scanned digests
   # alone, and attested by the digest of the manifest the version tag names.
-  # A release that is not a pre-release also moves :latest to it.
+  # A release that is not a pre-release also moves :latest to it. The first
+  # job that publishes: it needs the six checks itself.
   merge:
-    needs: [images, installers]
+    needs: [images, installers, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr'
     timeout-minutes: 5
     permissions:
@@ -895,7 +903,7 @@ jobs:
 
   provenance:
     if: github.repository == 'cyfrworks/cyfr'
-    needs: [release]
+    needs: [release, test, dialyzer, codex-ci, keeper-ci, license-lint, security]
     permissions:
       actions: read
       id-token: write
