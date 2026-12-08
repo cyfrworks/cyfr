@@ -40,12 +40,13 @@ defmodule Emissary.Web.TinctureAssets do
 
   ## Every document
 
-  An HTML file is served with the policy derived from the declaration, a
-  fresh nonce and a `sandbox` directive opening what the declared frame
-  capabilities open and nothing else, so a document navigated to directly
-  — outside the shell's frame — is never a first-party page of this
-  origin. The entry page is also given the SDK, compile-embedded so it
-  never round-trips to storage, as an inline script under the nonce.
+  An HTML file is served with the policy derived from the declaration and
+  the path its version is served under, a fresh nonce and a `sandbox`
+  directive opening what the declared frame capabilities open and nothing
+  else, so a document navigated to directly — outside the shell's frame —
+  is never a first-party page of this origin. The entry page is also
+  given the SDK, compile-embedded so it never round-trips to storage, as
+  an inline script under the nonce.
 
   A canvas holds no page here: its page is its entry served at its own
   route under the canvas's policy (`Emissary.Web.CanvasController`, which
@@ -78,9 +79,10 @@ defmodule Emissary.Web.TinctureAssets do
   carrying its `segments` and decoded `manifest`, under `ctx`.
 
   Options: `cache:` (`t:cache/0`, required), and `base:` — the URL every
-  file of the version is served under, ending in `/`, from which the entry
-  page's `<base>` names the entry's own directory, so a built entry at
-  `dist/index.html` resolves its relative assets from `dist/`.
+  file of the version is served under, ending in `/`, which a page's
+  policy names as its own files and from which the entry page's `<base>`
+  names the entry's own directory, so a built entry at `dist/index.html`
+  resolves its relative assets from `dist/`.
 
   A version holds pages only when the frame's rules read its declaration
   and it is no canvas (it declares no `tincture.canvas` block). Any
@@ -99,6 +101,7 @@ defmodule Emissary.Web.TinctureAssets do
           Plug.Conn.t()
   def serve(conn, %Sanctum.Context{} = ctx, tincture, file, opts) when is_list(file) do
     cache = Keyword.fetch!(opts, :cache)
+    files = Keyword.fetch!(opts, :base)
 
     with {:ok, type} <- Compendium.tincture_served_type(file) do
       conn = headers(conn, cache)
@@ -112,11 +115,10 @@ defmodule Emissary.Web.TinctureAssets do
           not_found(conn)
 
         entry_document?(tincture, path) ->
-          base = Keyword.fetch!(opts, :base) <> entry_dir(path)
-          document(conn, ctx, tincture, file, base)
+          document(conn, ctx, tincture, file, files, files <> entry_dir(path))
 
         type == "text/html" ->
-          document(conn, ctx, tincture, file, nil)
+          document(conn, ctx, tincture, file, files, nil)
 
         compressible?(type) ->
           read_and_send(conn, ctx, tincture, file, type)
@@ -135,16 +137,17 @@ defmodule Emissary.Web.TinctureAssets do
   end
 
   # A document's `Content-Security-Policy`: the frame's rules' derivation
-  # from the version's manifest under `nonce`, with a `sandbox` directive
-  # opening exactly what the declared frame capabilities open. A document
-  # is served only for a version whose manifest is a decoded object
-  # (`holds_pages?/1`).
-  @spec csp(Plug.Conn.t(), map(), String.t()) :: String.t()
-  defp csp(conn, manifest, nonce) when is_map(manifest) and is_binary(nonce),
+  # from the version's manifest under `nonce` and the path its files are
+  # served under, with a `sandbox` directive opening exactly what the
+  # declared frame capabilities open. A document is served only for a
+  # version whose manifest is a decoded object (`holds_pages?/1`).
+  @spec csp(Plug.Conn.t(), map(), String.t(), String.t()) :: String.t()
+  defp csp(conn, manifest, nonce, files) when is_map(manifest) and is_binary(nonce),
     do:
       Compendium.tincture_frame_policy(manifest, %{
         endpoint: endpoint_origin(conn),
-        nonce: nonce
+        nonce: nonce,
+        files: files
       })
 
   @doc """
@@ -257,17 +260,17 @@ defmodule Emissary.Web.TinctureAssets do
 
   defp cache_control(:revalidate), do: "no-cache"
 
-  # A page of the version: the policy under a fresh nonce, and — for the
-  # entry — the `<base>` and the SDK under that nonce. A page with no
-  # `<head>` is served without them.
-  defp document(conn, ctx, tincture, file, base) do
+  # A page of the version, its files served under `files`: the policy
+  # under a fresh nonce, and — for the entry — the `<base>` and the SDK
+  # under that nonce. A page with no `<head>` is served without them.
+  defp document(conn, ctx, tincture, file, files, base) do
     case Arca.get(Sanctum.Context.actor(ctx), tincture.segments ++ file) do
       {:ok, content} ->
         nonce = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
         content = if base, do: Compendium.tincture_head_tags(content, base, nonce), else: content
 
         conn
-        |> put_resp_header("content-security-policy", csp(conn, tincture.manifest, nonce))
+        |> put_resp_header("content-security-policy", csp(conn, tincture.manifest, nonce, files))
         |> send_body("text/html", content)
 
       {:error, _} ->
