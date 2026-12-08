@@ -661,7 +661,7 @@ func hostingEnding(out io.Writer) error {
 		return err
 	}
 	if groupRunning {
-		fmt.Fprintln(out, "Log in again first: the docker group applies from your next login.")
+		fmt.Fprintln(out, "Log in again first: "+groupLogin+".")
 	}
 	fmt.Fprintln(out, "Next: make each CYFR at the address your proxy serves it; the answer is its setup link:")
 	fmt.Fprintln(out, "  "+hostingCreate(dir))
@@ -1415,7 +1415,9 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 // the head starts and this machine lacks (warmPull), each said, which the
 // start would otherwise pull inside compose without a word; with every one
 // there it reaches no network, and a pull that fails, of an image no
-// service builds, ends it before the start.
+// service builds, ends it before the start. cyfr up's ending, in a run
+// through the docker group (groupRunning), says last that docker in this
+// terminal needs a new login.
 func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pull bool) error {
 	// Registry auth is per-user: the person mints and stores their push
 	// tokens on CYFR's Registry page. There are no static registry
@@ -1559,6 +1561,9 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 	}
 	if screenOffered() {
 		fmt.Fprintln(out, "To show CYFR on this machine's own screen, run cyfr access screen on.")
+	}
+	if withLink && groupRunning {
+		fmt.Fprintln(out, "Log in again before you run docker yourself: "+groupLogin+".")
 	}
 	return nil
 }

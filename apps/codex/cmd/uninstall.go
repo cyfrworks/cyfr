@@ -479,7 +479,9 @@ func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLoca
 // command that removes it where no package tool or installer does: CYFR's
 // folder, the stack's volumes, this program's folder for this account and
 // the AppArmor profile, each of which holds the person's data or may serve
-// another CYFR, so this command removes none of them itself.
+// another CYFR, so this command removes none of them itself. In a run
+// through the docker group (groupRunning) the volumes' command is said to
+// need a new login, since this terminal's docker is refused until then.
 func (p *uninstallPlan) left(volumes []string) string {
 	var b strings.Builder
 	b.WriteString("CYFR is uninstalled. Left as they were:\n")
@@ -501,7 +503,11 @@ func (p *uninstallPlan) left(volumes []string) string {
 		fmt.Fprintf(&b, "  this program, %s\n", p.packaged)
 	}
 	if len(volumes) > 0 {
-		fmt.Fprintf(&b, "  the stack's volumes, which this command removes:\n    docker volume rm %s\n", shellQuote(volumes))
+		removes := "which this command removes"
+		if groupRunning {
+			removes += " once you log in again (" + groupLogin + ")"
+		}
+		fmt.Fprintf(&b, "  the stack's volumes, %s:\n    docker volume rm %s\n", removes, shellQuote(volumes))
 	}
 	if p.appArmor != "" {
 		fmt.Fprintf(&b, "  this machine's AppArmor profile %s, which every CYFR on it may share and this command removes:\n    %s\n", p.appArmor, appArmorRemoval(p.appArmor))
