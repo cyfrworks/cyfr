@@ -689,6 +689,23 @@ func TestUninstallEndingNamesTheVolumesThereAtTheEnd(t *testing.T) {
 	}
 }
 
+// Run through the docker group (groupRunning), the uninstall's volume
+// command, bare docker, is said to need a new login: this terminal's
+// docker is refused until then.
+func TestUninstallThroughTheDockerGroupSaysTheVolumesNeedANewLogin(t *testing.T) {
+	saved := groupRunning
+	t.Cleanup(func() { groupRunning = saved })
+	groupRunning = true
+	s := newUninstallScenario(t)
+	out, err := s.run(true)
+	if err != nil {
+		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+	}
+	if want := "  the stack's volumes, which this command removes once you log in again (the docker group applies from your next login):\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"; !strings.Contains(out, want) {
+		t.Errorf("cyfr uninstall through the docker group printed\n%s\nwant\n%s", out, want)
+	}
+}
+
 // A stack that never started made no volumes, and neither the plan nor
 // the ending names any: they say what Docker holds of the stack.
 func TestUninstallNamesNoVolumesWhereTheStackHasNone(t *testing.T) {

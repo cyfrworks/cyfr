@@ -335,3 +335,30 @@ func TestAccessOnAHostingMachineIsRefused(t *testing.T) {
 		t.Errorf("cyfr access status was refused: %v", err)
 	}
 }
+
+// cyfr up's ending, where the run went through the docker group
+// (groupRunning), says last that docker in this terminal needs a new
+// login, and in a terminal that holds the group says nothing of it.
+func TestUpSaysToLogInAgainWhereItRanThroughTheDockerGroup(t *testing.T) {
+	const relogin = "Log in again before you run docker yourself: the docker group applies from your next login.\n"
+	for _, through := range []bool{true, false} {
+		t.Run(fmt.Sprintf("through the group %v", through), func(t *testing.T) {
+			newFirstRunScenario(t)
+			askInput = noInput{t}
+			saved := groupRunning
+			t.Cleanup(func() { groupRunning = saved })
+			groupRunning = through
+			var out bytes.Buffer
+			if err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+				t.Fatalf("up: %v\n%s", err, out.String())
+			}
+			text := out.String()
+			if through && !strings.HasSuffix(text, relogin) {
+				t.Errorf("up through the docker group does not end by saying to log in again:\n%s", text)
+			}
+			if !through && strings.Contains(text, "Log in again") {
+				t.Errorf("up in a terminal that holds the group says to log in again:\n%s", text)
+			}
+		})
+	}
+}

@@ -47,9 +47,9 @@ A **server** is a machine you reach over SSH, one with no screen, or one where y
 curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 ```
 
-The script installs `cyfr` once cosign has verified the release's signature. On Ubuntu 26.04 LTS at a terminal it installs cosign itself; elsewhere it stops and shows how to install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr`, and starts it.
+The script installs `cyfr` once cosign has verified the release's signature, and links it into `/usr/local/bin` with `sudo` where the folder it lands in is not on your `PATH`. On Ubuntu 26.04 LTS at a terminal it installs cosign itself; elsewhere it stops and shows how to install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr`, and starts it.
 
-CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile CYFR's sandbox runs under: it shows the commands, then runs them with `sudo`, which asks for your login password once. Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, or your distribution's packages on another Linux.
+CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile that Locus, CYFR's sandbox, runs under: it shows the commands, then runs them with `sudo`, which asks for your login password once for the install and `cyfr up` together. Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, or your distribution's packages on another Linux.
 
 `cyfr up` ends on the ways in, among them two setup links: one for the CYFR app, `cyfr://link/…/setup#…`, and one for a browser on the server, `http://h-….localhost:4000/setup#…`. Paste the first into the CYFR app on your computer (below) or open the second on the server. A browser on another computer is added with [`cyfr access browser`](#how-cyfr-is-reached).
 
@@ -64,7 +64,7 @@ Download the CYFR app from the [release](https://github.com/cyfrworks/cyfr/relea
 Its first screen offers:
 
 - **Connect to a CYFR** that runs elsewhere: paste a new CYFR's setup link, or an invitation made for you, and press **Connect**. A plain link to a CYFR that has people waits for one of them to allow this computer ([devices guide](devices-guide.md#the-link)).
-- **Or set up CYFR on this computer**: **Set up and start** does what `cyfr up` does, then opens the first person's page. It is for a computer where Docker already answers (macOS and Windows with Docker Desktop): the app installs neither Docker nor the AppArmor profile and refuses without them. On Ubuntu 26.04, a first `cyfr up` in a terminal installs both and sets CYFR up.
+- **Or set up CYFR on this computer**: **Set up and start** does what `cyfr up` does, then opens the first person's page. It is for a computer where Docker already answers (macOS and Windows with Docker Desktop): the app installs neither Docker nor the AppArmor profile and refuses without them. On Ubuntu 26.04, a first `cyfr up` in a terminal installs both and sets CYFR up; then the app's **Open CYFR** opens it.
 
 The app includes the `cyfr` command, so the same commands work in a terminal: Homebrew, the `.msi` and the `.deb` put it on your `PATH`; after the `.dmg`, **Set up and start** links it for Terminal through macOS's administrator dialog, and a Mac that only connects to a CYFR elsewhere gets no link ([devices guide](devices-guide.md#the-cyfr-app), **Its `cyfr` in a terminal**).
 
@@ -84,7 +84,7 @@ cyfr -h
 
 The bundled reagents are granted at your first sign-in. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 
-**Let someone else in.** Send them this CYFR's link and an invitation their app alone can use ([identity guide](identity-guide.md#joining-by-an-invitation-link), [devices guide](devices-guide.md#the-link)).
+**Let someone else in.** It takes a round trip: send them this CYFR's link, paste the request their app shows into **Invitation links** in Settings, and send back the invitation it makes, which their app alone can use ([devices guide](devices-guide.md#the-link), **Inviting someone who uses the app**; [identity guide](identity-guide.md#joining-by-an-invitation-link)).
 
 ## Prism
 
@@ -100,7 +100,7 @@ cyfr inspect r:local.http
 cyfr search weather
 ```
 
-Each athanor gets its own copy of what CYFR ships under the `local` publisher: the files, http, openai and openrouter reagents and the canvas, weather-lookup and vault tinctures. `cyfr search` searches what is installed and the registry, and `cyfr pull` installs an entry from the registry with its dependencies.
+Each athanor, one person's own place in a CYFR, gets its own copy of what CYFR ships under the `local` publisher: the files, http, openai and openrouter reagents and the canvas, weather-lookup and vault tinctures. `cyfr search` searches what is installed and the registry, and `cyfr pull` installs an entry from the registry with its dependencies.
 
 A reagent you add runs once you grant it on the **Compendium** page (**Grant access**): the grant sheet shows what it asks for and binds a vault entry to each need. The **Vault** page keeps each credential with the hosts it may be sent to; CYFR attaches it to the reagent's request, and the reagent never reads it unless you disclose it. [integration-guide.md](integration-guide.md#granting-reagents-vault-entries--consent) has the rest.
 
@@ -253,7 +253,7 @@ An allow of `*` admits every account of the account service that no deny names. 
 
 ### Rotating the keyring
 
-Add the new key to `CYFR_CRYPTO_KEYRING` in `.env` and make it `primary`, keeping the old one. Then stop CYFR, read the spread, seal every secret again under the new key, and read it again:
+Add the new key to `CYFR_CRYPTO_KEYRING` in `.env` and make it `primary`, keeping the old one. Then stop CYFR, read the spread, seal every secret again under the new key, and read it again (where `cyfr up` added your account to the docker group, `docker` works from your next login):
 
 ```bash
 cd "${CYFR_FOLDER:-$HOME/cyfr}"
