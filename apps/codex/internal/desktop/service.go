@@ -1186,9 +1186,9 @@ func (s *Service) settingNow() *SetupState {
 }
 
 // start begins setting CYFR up in the folder the page shows, the person's
-// press of Set up and start: one at a time, again after one failed, and
-// only while all the page showed is so (stale); otherwise it answers what
-// is now, and a press again for a setup running or done does nothing. It
+// press of Set up and start: one at a time, again after one failed or one
+// done, and only while all the page showed is so (stale); otherwise it
+// answers what is now, and a press again for a setup running does nothing. It
 // runs to its end whatever the chooser or a lock does, records the folder
 // as it ends (remember), and opens nothing (openFolder).
 func (s *Service) start(_ context.Context, _ uint64, req request) answer {
@@ -1201,7 +1201,7 @@ func (s *Service) start(_ context.Context, _ uint64, req request) answer {
 		return *a
 	}
 	folder := s.Folder
-	if s.setting != nil && s.setting.Error == "" {
+	if s.setting != nil && !s.setting.Done && s.setting.Error == "" {
 		return answer{Folder: folder, Setup: s.settingNow()}
 	}
 	seq, run := uint64(1), uint64(1)

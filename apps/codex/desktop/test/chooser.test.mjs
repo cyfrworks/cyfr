@@ -676,11 +676,25 @@ test("a folder set up already offers Open CYFR on the setup screen, and none is 
   }
 })
 
-test("a setup done says so, and offers Open CYFR", async () => {
+// A setup done before the chooser loaded says nothing of now: its CYFR may
+// have stopped since. The rail's Set up shows the setup screen as it is,
+// with Set up and start, which sets up again for that run, Open CYFR and
+// Connect instead; the rail's CYFR connects to it.
+test("a chooser loaded after a setup done shows the ways on, Set up and start among them, and claims nothing started", async () => {
   const done = {setup: {run: 1, folder: "/home/ada/cyfr", steps: ["files", "settings", "images", "start"], done: true, seq: 6}}
-  const {$} = await chooser("", {folder: "/home/ada/cyfr", ...done}, {}, "#road=words", {})
-  assert.equal($("notice").textContent, "CYFR is set up in /home/ada/cyfr and started.")
-  assert.equal($("go").hidden, false, "Open CYFR is offered")
+  const state = {folder: "/home/ada/cyfr", found: true, ...done}
+  const {$, went} = await chooser("", state, {}, "#road=words&way=setup", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/start": [running([], 7)], "/bootstrap/setup": [new Promise(() => {})]}})
+  assert.equal($("notice").textContent, "", "nothing said of the setup done")
+  assert.deepEqual([$("setup").hidden, $("progress").hidden, $("start").hidden, $("go").hidden, $("back").hidden],
+    [false, true, false, false, false], "the setup screen with Set up and start, Open CYFR and Connect instead")
+  $("start").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.find(([p]) => p === "/bootstrap/start")[1], {run: 1}, "for the setup done")
+  assert.deepEqual(progressOf($), ["Setting up CYFR in /home/ada/cyfr\u2026"], "the new setup's own progress")
+  const rail = await chooser("", state, {}, "#road=words&connect=" + encodeURIComponent(HOME), {})
+  assert.deepEqual(rail.went.asked, [["/bootstrap/connect", {address: HOME, kept: true}]], "the rail's CYFR is connected to")
+  assert.equal(rail.$("setup").hidden, true)
 })
 
 // The notice of a page cyfr refuses: one main gives no run token.
