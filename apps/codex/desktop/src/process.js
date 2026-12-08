@@ -9,6 +9,8 @@
 // and account, and forget's and name's home, each an origin in its one
 // spelling, and name's name an account's handle.
 
+import {isHandle} from "../../../cyfr/assets/account/registry.js"
+
 export const VERSION = 2
 
 export const MAX_LINE = 64 * 1024
@@ -57,11 +59,6 @@ export function isOrigin(v) {
   } catch {
     return false
   }
-}
-
-/** Whether `v` is an account's handle: 1 to 39 of a-z, 0-9 and single inner hyphens. */
-export function isHandle(v) {
-  return typeof v === "string" && v.length <= 39 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(v)
 }
 
 // The fields that are a number, a whole one from 1.

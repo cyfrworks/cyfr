@@ -25,7 +25,8 @@ import {spawn} from "node:child_process"
 
 import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, session, shell} from "electron"
 
-import {RUN_HEADER, isHandle, lines, readFromCyfr, toCyfr} from "./process.js"
+import {isHandle} from "../../../cyfr/assets/account/registry.js"
+import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
 import {LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, accountPartition, documentHeaders, grants, homePartition, linkRoute, printed, readHop,
   relyingParty, screenProject, unlistedSwitch} from "./policy.js"
 import {ABORTED, DEPARTURE_MS, atChooser, initial, kept, routeOf, step} from "./states.js"
