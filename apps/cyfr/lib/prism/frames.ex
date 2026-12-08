@@ -408,8 +408,15 @@ defmodule Prism.Frames do
 
   def declares?(_frame, _operation), do: false
 
-  @doc "The versionless reference of a listed card: `t:<publisher>.<name>`."
-  @spec ref_of(card()) :: ref()
+  @doc """
+  The versionless reference of a listed card, or a frame's `reference`:
+  `t:<publisher>.<name>`.
+  """
+  @spec ref_of(%{
+          required(:publisher) => String.t(),
+          required(:name) => String.t(),
+          optional(atom()) => term()
+        }) :: ref()
   def ref_of(%{publisher: publisher, name: name}),
     do: Prima.EntryRef.build("t", publisher, name)
 

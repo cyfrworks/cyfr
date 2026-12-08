@@ -39,7 +39,7 @@ const TOLD = TOLD_VERBS
 
 // The person's verbs an app's frame sends, held to the person's input as a
 // canvas's are; an app's other verbs reach the view while it acts.
-const FROM_APP_PERSON = Object.freeze(["request", "key"])
+const FROM_APP_PERSON = Object.freeze(["request", "key", "credential"])
 
 /**
  * IframeBridge hook — the shell's end of a tincture frame's MessagePort.
@@ -84,8 +84,8 @@ const FROM_APP_PERSON = Object.freeze(["request", "key"])
  * ordinal and spends nothing, so the person's next verb is judged as if it
  * had not been sent. One the bridge drops is answered `cancelled` at once,
  * never `too_soon`. From an app every verb but `card` reaches the view
- * while it acts, its `request` and `key` held to the person's input as a
- * canvas's person's verb is. A `key` the bridge honours, from any frame,
+ * while it acts, its `request`, `key` and `credential` held to the person's
+ * input as a canvas's person's verb is. A `key` the bridge honours, from any frame,
  * goes to no view: it is the chord of its arrow on this page, handed to the
  * `Canvas` hook as `cyfr:frame-key` from the frame's element, so it does
  * what the same keys pressed on the shell's page do.
@@ -112,7 +112,8 @@ const FROM_APP_PERSON = Object.freeze(["request", "key"])
  * verb dropped is counted, and an open, a press of a control, a write of
  * the preferences or a request is answered `cancelled` over the port (as
  * `opened`, `pressed`, `prefs` or `decided`), under its call number, naming
- * `too_soon` when it came within that lifespan; one whose call number is
+ * `too_soon` when it came within that lifespan, and an app's credential as
+ * its prompt closed with nothing saved; one whose call number is
  * no higher than the last the frame used is a replay or a forgery of
  * another call's, and is dropped first, unanswered and never forwarded.
  * So a press in the chrome followed by the frame focusing itself passes
@@ -270,7 +271,8 @@ const IframeBridge = {
   // A verb the bridge dropped that waits for an answer: an open, a press of
   // a control, a write of the preferences, a send of acts and a request are
   // told they did not run, and why when `reason` names it (`too_soon`,
-  // which a send, needing no input, never is).
+  // which a send, needing no input, never is); an app's credential, as its
+  // prompt closed with nothing saved, so its page may ask again.
   _cancelled(message, reason = null) {
     const {verb, args} = message
     const why = reason === null ? {} : {reason}
@@ -284,6 +286,8 @@ const IframeBridge = {
       this._tell("prefs", {call: args.call, outcome: "cancelled", ...why, ...this._prefs})
     } else if (verb === "card") {
       this._tell("card", {call: args.call, outcome: "cancelled"})
+    } else if (verb === "credential") {
+      this._credentialClosed(false)
     }
   },
 

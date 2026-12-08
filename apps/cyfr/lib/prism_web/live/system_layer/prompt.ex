@@ -52,7 +52,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       is prefilled from,
       and `return`, the grant it goes back to: `%{prompt, need}` for a need
       of the app, `%{prompt, from, dep, need}` for a dependency's. Any
-      other prompt names none of them, and nothing is prefilled;
+      other prompt names none of them, and nothing is prefilled; a
+      frame's own ask names `asker`, that frame (`asker?/1`), which the
+      prompt's title and sentence name;
     * `:share` — the sharing sheet (`PrismWeb.SystemLayer.Share`), under
       the action `:credential_sharing`: `entry_id` and `name`, the
       person's own vault entry it shares, and `threads`, the shared
@@ -76,10 +78,10 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `asker`, the frame that asked: exactly its `name`, as the person's
       listing names the tincture, and its `ref`, a tincture reference,
       `request`, the request's id, which the prompt decides
-      (`Cyfr.Requests.decide/3`) before it runs anything, and, for a
-      canvas control's call, `frame_thread` and `frame_ref` together: the
-      thread and tincture its frame's credential row named at the press,
-      which the call runs under (`Sanctum.Context`);
+      (`Cyfr.Requests.decide/3`) before it runs anything, and
+      `frame_thread` and `frame_ref`, the thread (`:unbound` for none)
+      and tincture its frame's credential row named as it asked, which
+      the call runs under (`Sanctum.Context`);
     * `:confirmation` — one pending confirmation as `confirmation.pending`
       lists it: its public `ref`, the `operation` and `action` it confirms,
       the `preview` and `asker` the CYFR stored, its `expires_at`, the
@@ -302,13 +304,15 @@ defmodule PrismWeb.SystemLayer.Prompt do
            args: args,
            preview: preview,
            asker: asker,
-           request: request
+           request: request,
+           frame_thread: thread,
+           frame_ref: ref
          } = subject
        )
-       when map_size(subject) in [6, 8] and is_binary(tool) and is_map(args) and
+       when map_size(subject) == 8 and is_binary(tool) and is_map(args) and
               not is_struct(args) do
     if Prima.Manifest.Tincture.operation_name?(operation) and
-         Prima.TinctureWire.request_id?(request) and framed?(subject) and
+         Prima.TinctureWire.request_id?(request) and frame_thread?(thread) and frame_ref?(ref) and
          tool == String.replace(operation, ".", "/", global: false) and
          match?(
            {:ok, %Prima.Confirmation.Preview{operation: ^operation}},
@@ -322,10 +326,16 @@ defmodule PrismWeb.SystemLayer.Prompt do
        when is_binary(name) and name != "" do
     field = Map.get(subject, :field, @default_field)
     prefill = Map.take(subject, @prefill_keys)
+    asker = Map.get(subject, :asker)
 
-    if map_size(Map.drop(subject, [:name, :field | @prefill_keys])) == 0 and
-         is_binary(field) and Regex.match?(@field_name, field) and prefill?(prefill),
-       do: {:ok, %{name: name, field: field} |> Map.merge(prefill)},
+    if map_size(Map.drop(subject, [:name, :field, :asker | @prefill_keys])) == 0 and
+         is_binary(field) and Regex.match?(@field_name, field) and prefill?(prefill) and
+         (is_nil(asker) or asker?(asker)),
+       do:
+         {:ok,
+          %{name: name, field: field}
+          |> Map.merge(prefill)
+          |> Prima.MapUtil.put_present(:asker, asker)},
        else: {:error, :invalid_prompt}
   end
 
@@ -376,13 +386,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   defp subject(_kind, _subject), do: {:error, :invalid_prompt}
 
-  # A control's call carries its frame's thread and tincture together, a
-  # frame's request neither.
-  defp framed?(%{frame_thread: thread, frame_ref: ref}),
-    do: frame_thread?(thread) and frame_ref?(ref)
-
-  defp framed?(subject), do: map_size(subject) == 6
-
+  # The thread and tincture of the frame whose call it is, read from its
+  # credential's row as it asked: a thread, or `:unbound` for a frame no
+  # thread runs, and the tincture's pinned reference.
   defp frame_thread?(:unbound), do: true
   defp frame_thread?(thread), do: is_binary(thread) and thread != ""
 

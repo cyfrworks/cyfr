@@ -75,6 +75,7 @@ const ALL = ["chromium", "firefox", "webkit"];
 const STEPS = [
   ["two_canvases", ["chromium"]],
   ["attention_moves", ["chromium"]],
+  ["finished_fold", ["chromium"]],
   ["switch", ["chromium"]],
   ["written_canvas", ["chromium"]],
   ["feed_chart", ["chromium"]],
@@ -104,7 +105,7 @@ const STEPS = [
 // one of which ends in the fallback, the socket cut and the scheduler's
 // fire, and the reload under a page come last.
 const ORDER = [
-  "two_canvases", "attention_moves", "switch", "written_canvas", "feed_chart", "app_over_canvas",
+  "two_canvases", "attention_moves", "finished_fold", "switch", "written_canvas", "feed_chart", "app_over_canvas",
   "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
   "activation", "grant_control", "request", "rebound_control", "connection_allowlist", "policy",
   "card_double_click", "question_double_click",
@@ -131,7 +132,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.9.6";
+const SHIPPED_CANVAS = "0.10.0";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -1580,6 +1581,71 @@ async function stepAttentionMoves(shell, name, viewport) {
     const after = await until(start.frame, sections, (s) => s["Needs attention"] && s["Needs attention"].x > card.x + 10, "Needs attention moved out from under the window").catch(() => null);
     const stayed = after !== null && others.every((n) => after[n] && after[n].x === before[n].x && after[n].y === before[n].y);
     note("attention_moves", name, stayed, { covered: card, before, after });
+  } finally {
+    await page.close().catch(() => null);
+    await openShell(shell);
+  }
+}
+
+// finished_fold: a group's finished cards fold into a line inside the
+// group's card, and the line shrinks to the card: the group's inside, its
+// folded line and the line's Show stand within the card and the page's
+// width. The cards stream is answered, on a page of its own as
+// attention_moves answers its runs, with an open group holding an open card
+// and two finished ones whose titles, joined on the line, are wider than
+// the card at either viewport.
+const FOLD_CARDS = [
+  { kind: "card", id: "fold_group", title: "Move the blog", card_kind: "group", stands: "open", order: 1 },
+  { kind: "card", id: "fold_open", title: "Tell the readers", card_kind: "task", stands: "open", inside: "fold_group", order: 2 },
+  ...[3, 4].map((order) => ({
+    kind: "card", id: `fold_done_${order}`, card_kind: "task", stands: "done", inside: "fold_group", order,
+    title: `Check that every picture, page and feed of the old blog still loads at its new address, part ${order - 2}`,
+  })),
+];
+
+function foldedCards(ws) {
+  const server = ws.connectToServer();
+  ws.onMessage((message) => {
+    let sent = null;
+    try { sent = JSON.parse(message); } catch (_error) { sent = null; }
+    if (!sent || sent.type !== "subscribe" || sent.stream !== "cards.changes") return server.send(message);
+    ws.send(JSON.stringify({ v: 1, type: "subscribed", sub: sent.sub }));
+    FOLD_CARDS.forEach((data, i) =>
+      ws.send(JSON.stringify({ v: 1, type: "event", sub: sent.sub, stream: "cards.changes", subject: null, id: i + 1, data })));
+    ws.send(JSON.stringify({ v: 1, type: "snapshot", sub: sent.sub, at: new Date().toISOString() }));
+  });
+}
+
+// The group's card, its inside, its folded line and the line's Show, each
+// as its left and right edges, and the page's width and scroll width.
+const groupFold = (frame) =>
+  frame.evaluate(() => {
+    const group = document.querySelector(".item.kind-group");
+    const edges = (el) => {
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { left: b.left, right: b.right };
+    };
+    return group && {
+      group: edges(group),
+      inside: edges(group.querySelector(".inside")),
+      fold: edges(group.querySelector(".fold")),
+      show: edges(group.querySelector(".fold button")),
+      page: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth,
+    };
+  }).catch(() => null);
+
+async function stepFinishedFold(shell, name, viewport) {
+  const page = await shell.context().newPage();
+  await page.routeWebSocket(canvasSocket, foldedCards);
+  try {
+    await openShell(page);
+    const start = await showCanvas(page, "start");
+    const drawn = await until(start.frame, groupFold, (d) => d.inside && d.fold && d.show, "the group's inside and its folded line");
+    const within = (box) => box.left >= drawn.group.left - 0.5 && box.right <= drawn.group.right + 0.5 && box.right <= drawn.page + 0.5;
+    const held = within(drawn.inside) && within(drawn.fold) && within(drawn.show) && drawn.scroll <= drawn.page;
+    note("finished_fold", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
   } finally {
     await page.close().catch(() => null);
     await openShell(shell);
@@ -3188,6 +3254,7 @@ async function runBrowser(name, viewport, proxy, receiver, udp, { only, measurin
 const STEP_FNS = {
   two_canvases: (page, name, { viewport }) => stepTwoCanvases(page, name, viewport),
   attention_moves: (page, name, { viewport }) => stepAttentionMoves(page, name, viewport),
+  finished_fold: (page, name, { viewport }) => stepFinishedFold(page, name, viewport),
   switch: async () => {},
   written_canvas: (page, name) => stepWrittenCanvas(page, name),
   feed_chart: (page, name) => stepFeedChart(page, name),

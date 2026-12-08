@@ -116,12 +116,12 @@ describe("what the port carries", () => {
     return {...bridge, port}
   }
 
-  // An app's request is the person's, held to their input
-  // (test/canvas/hook.test.mjs); a send of acts on cards is a canvas's
-  // alone (below); every other verb of an app's needs none.
+  // An app's request and credential are the person's, held to their
+  // input (test/canvas/hook.test.mjs); a send of acts on cards is a
+  // canvas's alone (below); every other verb of an app's needs none.
   test("each shell verb but the person's and a send of acts reaches the view as frame_verb for this frame", async () => {
     const {port, events} = await connected()
-    const verbs = fixture.shell.filter(({verb}) => !["request", "key", "card"].includes(verb))
+    const verbs = fixture.shell.filter(({verb}) => !["request", "key", "credential", "card"].includes(verb))
 
     for (const {message} of verbs) port.postMessage(message)
 

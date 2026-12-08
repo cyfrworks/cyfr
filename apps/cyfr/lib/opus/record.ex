@@ -194,7 +194,10 @@ defmodule Opus.Record do
   A root's caller (`Prima.Question.Caller`) is derived here, once, from
   what admitted it, and never from an argument a caller of the gate
   sends: the frame whose verified credential the context carries
-  (`Sanctum.Context`'s `frame`); the tincture or webhook its ingress
+  (`Sanctum.Context`'s `frame`), or the frame the shell made the person's
+  call for, by a control, a feed's press or a request the person approved
+  (its `frame_ref`, read from that frame's credential row); the tincture
+  or webhook its ingress
   hands in (`:caller`, a `{:tincture, %{publisher, name}}` or
   `{:webhook, id}` alone, which `Opus.Tincture`, whose run's context is
   the tincture's own, and the webhook controller pass); the agent a turn's
@@ -291,8 +294,11 @@ defmodule Opus.Record do
       )
 
   # The frame a frame credential established the context for: the
-  # tincture its verified credential names.
+  # tincture its verified credential names. Or the frame the shell made a
+  # person's call for: the tincture its credential's row pins, so a run a
+  # frame started is the frame's, never the person's own.
   defp frame(%Context{frame: %{reference: reference}}), do: tincture(reference)
+  defp frame(%Context{frame_ref: %{} = reference}), do: tincture(reference)
   defp frame(%Context{}), do: nil
 
   # A tincture as a caller: its publisher and name, with no type and no
