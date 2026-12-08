@@ -6,6 +6,7 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -887,5 +888,38 @@ func TestASetupLeftAndComeBackToInOneRunKeepsItsPassphrase(t *testing.T) {
 	other.in.Store(true)
 	if next := open(other, map[string]string{"address": home, "kept": "true"}); next == p || next == "" {
 		t.Fatalf("a new run shows %q", next)
+	}
+}
+
+// The setup link of the CYFR in this computer's own folder, or its address
+// typed, pasted into Connect opens that folder's CYFR as Open CYFR does,
+// with its setup token, and the list keeps it as that folder's: never as a
+// CYFR elsewhere, which Open CYFR would then refuse.
+func TestTheFoldersOwnLinkOrAddressOpensTheFoldersCYFR(t *testing.T) {
+	text, l := linkVector(t, "setup")
+	home := l.Public().Address(l.Port)
+	for _, typed := range []string{text, home} {
+		a := newApp(t, t.TempDir(), offline())
+		a.Folder = localFolder
+		a.Local = func(project string) (Local, error) {
+			if project != localFolder {
+				return Local{}, errors.New("no CYFR is set up in " + project)
+			}
+			return Local{Shell: shell.Config{Address: home, Client: offline(), Directory: account.DefaultDirectory,
+				SetupToken: func(context.Context) (string, http.RoundTripper) { return "a-setup-token", nil }},
+				Answers: func(context.Context) error { return nil }}, nil
+		}
+		done := a.connect(t, "/bootstrap/connect", map[string]string{"address": typed})
+		if m := a.next(t); m.Type != TypeHome || m.Home != home || m.Setup != "a-setup-token" {
+			t.Fatalf("%s: main heard %+v, not the folder's CYFR with its setup token", typed, m)
+		}
+		a.ready(home)
+		if got := answered(t, done); got.Next != "/" || got.Home != home {
+			t.Fatalf("%s: Connect answered %+v", typed, got)
+		}
+		a.opened(t, home)
+		if at, c := a.last(t); at != home || c.Project != localFolder || c.Link != "" {
+			t.Fatalf("%s: the list keeps %s as %+v, not as the folder's", typed, at, c)
+		}
 	}
 }

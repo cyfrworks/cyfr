@@ -258,6 +258,23 @@ func (b *box) client() ClientRecord {
 	return l.Homes[b.shell.cfg.Address]
 }
 
+// A device of a CYFR elsewhere keeps none of its data: its pages say
+// nothing of a CYFR data volume, and still warn of its own system disk.
+func TestADeviceOfACYFRElsewhereShowsNoDataVolume(t *testing.T) {
+	home := newFakeHome(t)
+	b := newBoxAt(t, home, t.TempDir(), home.accounts.URL(), func(c *Config) {
+		c.DataDir = ""
+		c.Detect = func(string) disk.Report { return disk.Report{Root: disk.Unencrypted, Data: disk.Unknown} }
+	})
+	page := b.page()
+	if strings.Contains(page, "data volume") {
+		t.Fatalf("a device of a CYFR elsewhere speaks of a data volume:\n%s", page)
+	}
+	if !strings.Contains(page, "its system disk is not encrypted") {
+		t.Fatalf("the device's own system disk is not warned of:\n%s", page)
+	}
+}
+
 // A box without a chip refuses six digits and sets up with the generated
 // passphrase given twice: its key is written and its account composed,
 // and the recovery code shown, before anything is sent; once the code is
@@ -442,7 +459,7 @@ func TestLocked_SaysWhereALostKeyIsRemoved(t *testing.T) {
 
 // termsShown is the fake account service's terms as a page shows them,
 // unescaped (body): their title opens their text, outside the box's label.
-var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
+var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
 <details><summary>Terms of Service</summary><p class="terms">` + accounttest.Terms + `</p></details>`
 
 // A lock CYFR's going away made shows no form while CYFR does not answer,
@@ -551,6 +568,32 @@ func TestSetup_TheTermsAreAcceptedFirst(t *testing.T) {
 	rec, _ := holder.Load(b.record)
 	if home.accounts.Accepted(rec.Identifier) != "2026-11" || home.accounts.Holder("alice") != rec.Identifier {
 		t.Fatal("the newer terms were not accepted before the name")
+	}
+}
+
+// A refused Set up form shows the name typed again: the terms the page
+// showed are refused unaccepted before the account service is asked, so
+// with it out of reach too, and an account service out of reach is said
+// with its address, in no transport's words.
+func TestSetup_ARefusalKeepsTheNameAndSaysItsCause(t *testing.T) {
+	home := newFakeHome(t)
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
+	b := newBox(t, home, t.TempDir())
+	b.page()
+	p := codeShape.FindStringSubmatch(body(b.post("/passphrase", nil)))[1]
+	home.accounts.Down = true
+	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}})
+	if page := b.page(); !strings.Contains(page, "To make your account, accept the terms.") || !strings.Contains(page, `name="name" value="alice"`) {
+		t.Fatalf("an unaccepted setup does not say the terms, or drops the name:\n%s", page)
+	}
+	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}, "accept": {"yes"}})
+	page := b.page()
+	if !strings.Contains(page, "The account service could not be reached at "+home.accounts.URL()+" from this computer. Check its connection, then try again. Nothing was made.") ||
+		strings.Contains(page, "unreachable") || strings.Contains(page, "HTTP 503") || !strings.Contains(page, `name="name" value="alice"`) {
+		t.Fatalf("an account service out of reach is not said in a person's words, or the name is dropped:\n%s", page)
+	}
+	if _, err := os.Stat(b.record); !os.IsNotExist(err) {
+		t.Fatal("a refused setup made a key")
 	}
 }
 
@@ -1000,6 +1043,23 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	}
 	if home.heard(p) {
 		t.Fatal("CYFR heard the passphrase")
+	}
+}
+
+// A confirmation drawn after another was confirmed opens saying nothing of
+// that one: its window shows only what it asks.
+func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) {
+	home, b, p := confirmable(t)
+	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	if w := b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}}); !strings.Contains(body(w), "Confirmed on this device") {
+		t.Fatalf("the first confirmation was not confirmed:\n%s", body(w))
+	}
+	home.mu.Lock()
+	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"name": "deploy"}}
+	home.mu.Unlock()
+	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
+	if !strings.Contains(page, "key.create") || strings.Contains(page, "Confirmed on this device") {
+		t.Fatalf("the next confirmation opens with the last one's answer:\n%s", page)
 	}
 }
 

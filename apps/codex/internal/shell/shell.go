@@ -243,6 +243,9 @@ type Shell struct {
 	locks   []map[string]any
 	renewal *time.Timer
 	notice  string
+	// typed is the name the last Set up or Make my account form carried,
+	// drawn into its field again where that form is shown after a refusal.
+	typed string
 	// unreached marks a lock CYFR's going away made, while its sentence is
 	// the notice: a reading that finds CYFR answering again clears both,
 	// only for the lock it was begun after (reached). Each such lock takes
@@ -672,7 +675,8 @@ type View struct {
 	Passphrase string
 	Drawn      bool
 	// RecoveryCode is the code shown on PageRecovery, and Name the name of
-	// the account being made.
+	// the account being made, or on PageSetup and PageEnroll the name the
+	// form typed last.
 	RecoveryCode string
 	Name         string
 	// Terms is the address of the policy a new account accepts, once the
@@ -825,8 +829,13 @@ func (s *Shell) holds(proof []byte) bool {
 func (s *Shell) view() View { return s.onThisMachine(s.known()) }
 
 // onThisMachine adds to v what is read of this machine as a page is drawn.
+// A CYFR elsewhere (no DataDir) keeps no data volume here, so its page
+// shows none; the capability the CYFR is told still reads it unknown.
 func (s *Shell) onThisMachine(v View) View {
 	v.Storage, v.Chip = s.cfg.Detect(s.cfg.DataDir), s.cfg.Chip()
+	if s.cfg.DataDir == "" {
+		v.Storage.Data = ""
+	}
 	return v
 }
 
@@ -844,7 +853,7 @@ func (s *Shell) known() View {
 	}
 	switch m := s.making; {
 	case s.rec == nil:
-		v.Page = PageSetup
+		v.Page, v.Name = PageSetup, s.typed
 		v.Passphrase = s.passphrase()
 		v.Drawn = v.Passphrase != ""
 	case m != nil && !m.saved:
@@ -858,7 +867,7 @@ func (s *Shell) known() View {
 		v.Page, v.Name = PageResume, s.unfinished.Name
 	case s.rec.Identifier == "":
 		kid := account.Kid(s.rec.PublicKey)
-		v.Page, v.Code, v.Key = PageEnroll, account.ShortCode(kid), account.B64(s.rec.PublicKey)
+		v.Page, v.Code, v.Key, v.Name = PageEnroll, account.ShortCode(kid), account.B64(s.rec.PublicKey), s.typed
 		v.Service = account.Directory{URL: s.cfg.Directory}.Origin()
 		v.AddURL = v.Service + "/account/add#key=" + v.Key +
 			"&alg=ed25519&kind=device&code=" + v.Code
@@ -1132,6 +1141,7 @@ func (s *Shell) setup(ctx context.Context, name, accepted string, secret, again 
 		return
 	}
 	defer give()
+	s.typed = name
 	defer s.drawnSince(s.passphrase(), &drawn)
 	s.refresh()
 	if s.rec != nil {
@@ -1194,6 +1204,7 @@ func (s *Shell) createOpened(ctx context.Context, name, accepted string, secret 
 		return ""
 	}
 	defer give()
+	s.typed = name
 	s.refresh()
 	if !s.creatable() {
 		return ""
@@ -1325,8 +1336,19 @@ func (s *Shell) readTerms(parent context.Context) {
 // checkNew reads the directory's configuration and checks a new account's
 // name and acceptance before anything is made.
 func (s *Shell) checkNew(ctx context.Context, name, accepted string) (account.Config, bool) {
+	// Terms the shell knows already are checked before the account service
+	// is asked, so their refusal is said even with it out of reach.
+	if s.configured && s.terms != nil && accepted != s.terms.Version {
+		s.say("To make your account, accept the terms.")
+		return account.Config{}, false
+	}
 	c, err := s.config(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, account.ErrUnreachable):
+		s.say("The account service could not be reached at %s from this computer. Check its connection, then try again. Nothing was made.",
+			account.Directory{URL: s.cfg.Directory}.Origin())
+		return c, false
+	case err != nil:
 		s.say("The account service could not be reached (%v). Nothing was made; try again.", err)
 		return c, false
 	}
@@ -2282,7 +2304,9 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	if !s.current() {
 		return
 	}
-	s.confirm = p
+	// A confirmation drawn anew opens on its own: what the one before it
+	// ended with is not said of it.
+	s.confirm, s.notice = p, ""
 }
 
 // pending reads ref's record from the CYFR: what this device draws

@@ -2243,6 +2243,27 @@ func TestADuplicateStartDoesNothing(t *testing.T) {
 	}
 }
 
+// Set up and start pressed on a page that names the setup done, as every
+// chooser loaded after it does, sets CYFR up again: a CYFR stopped since is
+// started, and the page is never left with a setup it cannot start.
+func TestStartAfterASetupDoneSetsUpAgain(t *testing.T) {
+	a := newApp(t, t.TempDir(), nil)
+	var runs atomic.Int32
+	a.Setup = func(context.Context, string, func(string)) error { runs.Add(1); return nil }
+	started := a.post(t, "/bootstrap/start", map[string]string{})
+	if s := a.setupAfter(t, started.Setup.Seq); !s.Done {
+		t.Fatal("the setup did not finish")
+	}
+	shown := a.post(t, "/bootstrap/state", map[string]string{})
+	again := a.post(t, "/bootstrap/start", map[string]string{"run": strconv.FormatUint(shown.Setup.Run, 10)})
+	if again.Setup == nil || again.Setup.Done || again.Setup.Run != 2 {
+		t.Fatalf("Set up and start after a setup done answered %+v", again)
+	}
+	if s := a.setupAfter(t, again.Setup.Seq); !s.Done || runs.Load() != 2 {
+		t.Fatalf("the second setup ended %+v after %d runs", s, runs.Load())
+	}
+}
+
 // The chooser that pressed Set up and start opens its CYFR as the setup
 // ends: from before a lock, however late it arrives, it opens nothing.
 func TestAnOpenFromBeforeALockOpensNothing(t *testing.T) {
