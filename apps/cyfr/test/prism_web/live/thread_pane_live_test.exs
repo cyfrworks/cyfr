@@ -636,8 +636,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         data: usage
       })
 
-      menu = pane |> element(~s([id$="-menu"])) |> render()
-      menu |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.split() |> Enum.join(" ")
+      # The menu names the model only once the pane's read of the models
+      # has answered; until then it says it is reading them.
+      menu_text(pane)
     end
 
     assert told.(%{input: 0, output: 0, models: [], accounting: :unavailable}) =~
