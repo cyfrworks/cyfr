@@ -2304,7 +2304,9 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	if !s.current() {
 		return
 	}
-	s.confirm = p
+	// A confirmation drawn anew opens on its own: what the one before it
+	// ended with is not said of it.
+	s.confirm, s.notice = p, ""
 }
 
 // pending reads ref's record from the CYFR: what this device draws
