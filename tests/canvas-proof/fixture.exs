@@ -601,78 +601,101 @@ fn args ->
       # (`Sanctum.Questions.ask/4`), with no runner: the
       # `question_double_click` step's queue.
       ["questions", token, name] ->
-        ctx = establish.(token)
+        # A failure answers its message and the top of its stack (no
+        # arguments), so the proof records why no question opened.
+        try do
+          ctx = establish.(token)
 
-        unless match?({:ok, _}, Compendium.inspect_entry(ctx, Prima.EntryRef.build("r", "local", name, "1.0.0"))) do
-          publish_guest.(ctx, name, %{
-            "name" => name,
-            "version" => "1.0.0",
-            "publisher" => "local",
-            "description" => "The canvas proof's reagent whose questions the person answers.",
-            "asks" => [
-              %{"name" => "delete_table", "title" => "delete a table"},
-              %{"name" => "delete_rows", "title" => "delete rows from a table"}
-            ]
-          })
-        end
-
-        reference = Prima.EntryRef.build("r", "local", name, "1.0.0")
-        {:ok, %{"release_digest" => digest}} = Compendium.inspect_entry(ctx, reference)
-
-        opened =
-          for {action, summary} <- [
-                {"delete_table", "Drop the table users in the project acme"},
-                {"delete_rows", "Delete every row of the table orders in the project acme"}
-              ] do
-            id = Prima.UUID7.execution_id()
-
-            {:ok, grant} =
-              Sanctum.ExecutionStanding.capture(
-                Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
-              )
-
-            {:ok, %{attempt: attempt}} =
-              Arca.Execution.admit(
-                ctx.instance,
-                %{
-                  id: id,
-                  root_execution_id: id,
-                  reference: reference,
-                  user_id: ctx.user_id,
-                  athanor_id: ctx.athanor_id,
-                  function: "api#run",
-                  origin: :interactive
-                },
-                boot_id: "canvas-proof@fixture",
-                lease_until: DateTime.add(DateTime.utc_now(), 600, :second),
-                grant: grant,
-                verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
-              )
-
-            run = %{
-              execution_id: id,
-              attempt_id: attempt.attempt,
-              root_execution_id: id,
-              reagent_ref: reference,
-              release_digest: digest,
-              caller: "person",
-              deadline: DateTime.add(DateTime.utc_now(), 600, :second)
-            }
-
-            request = %{action: action, summary: summary, operation: summary, masked: false}
-
-            request =
-              Map.put(
-                request,
-                :request_digest,
-                Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(request)), case: :lower)
-              )
-
-            {:pending, ref} = Sanctum.Questions.ask(%{ctx | origin: :interactive}, run, 1, request)
-            %{ref: ref, action: action, execution_id: id, attempt_id: attempt.attempt}
+          unless match?(
+                   {:ok, _},
+                   Compendium.inspect_entry(
+                     ctx,
+                     Prima.EntryRef.build("r", "local", name, "1.0.0")
+                   )
+                 ) do
+            publish_guest.(ctx, name, %{
+              "name" => name,
+              "version" => "1.0.0",
+              "publisher" => "local",
+              "description" => "The canvas proof's reagent whose questions the person answers.",
+              "asks" => [
+                %{"name" => "delete_table", "title" => "delete a table"},
+                %{"name" => "delete_rows", "title" => "delete rows from a table"}
+              ]
+            })
           end
 
-        answer.(%{questions: opened})
+          reference = Prima.EntryRef.build("r", "local", name, "1.0.0")
+          {:ok, %{"release_digest" => digest}} = Compendium.inspect_entry(ctx, reference)
+
+          opened =
+            for {action, summary} <- [
+                  {"delete_table", "Drop the table users in the project acme"},
+                  {"delete_rows", "Delete every row of the table orders in the project acme"}
+                ] do
+              id = Prima.UUID7.execution_id()
+
+              {:ok, grant} =
+                Sanctum.ExecutionStanding.capture(
+                  Sanctum.Context.internal(ctx.instance,
+                    athanor_id: ctx.athanor_id,
+                    scope: :athanor
+                  )
+                )
+
+              {:ok, %{attempt: attempt}} =
+                Arca.Execution.admit(
+                  ctx.instance,
+                  %{
+                    id: id,
+                    root_execution_id: id,
+                    reference: reference,
+                    user_id: ctx.user_id,
+                    athanor_id: ctx.athanor_id,
+                    function: "api#run",
+                    origin: :interactive
+                  },
+                  boot_id: "canvas-proof@fixture",
+                  lease_until: DateTime.add(DateTime.utc_now(), 600, :second),
+                  grant: grant,
+                  verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+                )
+
+              run = %{
+                execution_id: id,
+                attempt_id: attempt.attempt,
+                root_execution_id: id,
+                reagent_ref: reference,
+                release_digest: digest,
+                caller: "person",
+                deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+              }
+
+              request = %{action: action, summary: summary, operation: summary, masked: false}
+
+              request =
+                Map.put(
+                  request,
+                  :request_digest,
+                  Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(request)),
+                    case: :lower
+                  )
+                )
+
+              {:pending, ref} =
+                Sanctum.Questions.ask(%{ctx | origin: :interactive}, run, 1, request)
+
+              %{ref: ref, action: action, execution_id: id, attempt_id: attempt.attempt}
+            end
+
+          answer.(%{questions: opened})
+        rescue
+          error ->
+            answer.(%{
+              error: Exception.message(error),
+              at: __STACKTRACE__ |> Enum.take(4) |> Enum.map(&Exception.format_stacktrace_entry/1)
+            })
+        end
 
       # Each question's row as the store holds it: its state and answer.
       ["question_state", token, refs] ->
