@@ -1168,6 +1168,12 @@ defmodule Cyfr.DocsDriftTest do
           "integration-guide.md#docker-requirement"
         ],
         do: assert(readme =~ needle, "README.md does not say #{inspect(needle)}")
+
+    # README's stack names Locus and its guard, each by its compose service.
+    release = Prima.LocusRoles.release()
+
+    for service <- [release.service, release.guard],
+        do: assert(readme =~ "`#{service}`", service)
   end
 
   # What `describe` may answer, as Aqua reads it (`Aqua.ModelChat`'s

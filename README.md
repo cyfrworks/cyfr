@@ -45,7 +45,7 @@ The Compendium is the catalogue of everything you can run or open here. An entry
 curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 ```
 
-The script installs `cyfr` from the newest release once cosign has verified the release's signature. On Ubuntu 26.04 LTS at a terminal it installs cosign itself, saying so first; elsewhere it stops and shows the commands that install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr` (`CYFR_FOLDER` names another), and starts it; run `cyfr up` yourself to start CYFR any later time.
+The script installs `cyfr` from the newest release once cosign has verified the release's signature. On Ubuntu 26.04 LTS at a terminal it installs cosign itself, saying so first; elsewhere it stops and shows how to install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr` (`CYFR_FOLDER` names another), and starts it; run `cyfr up` yourself to start CYFR any later time.
 
 CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile CYFR's sandbox runs under: it says so and shows the commands, then runs them through one `sudo`, which asks for your login password (Ctrl-C there changes nothing). Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, where `cyfr up` offers its page and waits for Docker to answer, or your distribution's Docker packages on another Linux.
 
@@ -53,7 +53,7 @@ CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what 
 
 **Set Aqua up.** Aqua, your assistant, runs on a crew member: a brain, such as a coding program on your own plan or a model provider's key, with a model. On the **Aqua** page, **Set up Aqua** has three steps: **Programs and keys**, **Crew** and **Aqua**. The free way needs no key and no sign-in: tick OpenCode, press **install opencode**, confirm, and let its terminal install it; its own free models then answer, served by OpenCode's service under its terms. No crew member ships: in **Set up Aqua**, **New crew member** opens the form that makes one, where you choose a brain you connected and its model, then press **Make crew member**. Last, choose that member under **Which crew member does Aqua run on?**
 
-**Run a reagent.** `cyfr` calls CYFR with an API key: make one on the **API Keys** page, behind the gear, then paste it at the first line here:
+**Run a reagent.** `cyfr` calls CYFR with an API key: make one on the **API Keys** page, behind the gear, with its default, **Run tools and read their runs**, then paste it at the first line here:
 
 ```bash
 read -rs CYFR_TOKEN && export CYFR_TOKEN
@@ -61,7 +61,7 @@ cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
 cyfr -h
 ```
 
-`r:local.http` is granted at your first sign-in. Any other reagent runs once you grant it: open it on the **Compendium** page and choose **Grant access**. Compendium is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**. `cyfr -h` lists every command, and `cyfr <command> -h` explains one.
+The bundled reagents are granted at your first sign-in; one you pull or build runs once you grant it: open it on the **Compendium** page and choose **Grant access**. Compendium is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**. `cyfr -h` lists every command, and `cyfr <command> -h` explains one.
 
 ### Install the CYFR app
 
@@ -100,12 +100,18 @@ A reagent you add runs once you grant it on the **Compendium** page (**Grant acc
 
 ## Build Your Own
 
+Building needs an API key made with the preset **Build reagents and tinctures**.
+
 ### Reagents
 
 ```bash
 cyfr new reagent my-api
 cyfr build compile r:local.my-api:0.1.0
-# then Grant access to r:local.my-api on the Compendium page, and run it:
+```
+
+Grant access to `r:local.my-api` on the **Compendium** page, then run it:
+
+```bash
 cyfr run r:local.my-api api#greet --args '{"name": "world"}'
 ```
 
@@ -121,49 +127,32 @@ cyfr new tincture stock-chart --template react   # React, TypeScript and Vite
 cyfr build compile t:local.stock-chart:0.1.0
 ```
 
-A tincture opens from your canvas, private to the people signed in to your CYFR. It reaches only what its manifest declares, through the `cyfr` SDK that CYFR puts in its page:
-
-```javascript
-const quote = await cyfr.invoke("r:local.my-api", "api#quote", { symbol: "AAPL" });
-```
-
-[tincture-guide.md](tincture-guide.md) is the full reference, publishing included.
+A tincture opens from your canvas, private to the people signed in to your CYFR, and reaches only what its manifest declares, through the `cyfr` SDK in its page. [tincture-guide.md](tincture-guide.md) is the full reference, publishing included.
 
 ### Fork an Entry
 
-```bash
-cyfr pull r:acme.sentiment:1.0.0
-cyfr fork r:acme.sentiment:1.0.0 --name my-sentiment
-cyfr build compile r:local.my-sentiment:1.0.0
-```
-
-A fork copies a published entry into your `local` namespace for you to change. The entry must carry its source (`src/`). With a capable model, Aqua builds reagents and tinctures for you in Prism too.
+`cyfr fork <reference>` copies a published entry that carries its source (`src/`) into your `local` namespace for you to change; `cyfr fork -h` shows its options. With a capable model, Aqua builds reagents and tinctures for you in Prism too.
 
 ## External MCP Servers
 
 Add an outside MCP server on the **Programs** page as a tool server, its definition a JSON object such as `{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer vault:github-token"}}`. A header names a credential as `vault:ENTRY_NAME`, and that vault entry's destination must cover the server's URL. Its tools appear as `github:tool_name`. A reagent's chain calls them once its grant covers the server; from outside a chain, by `cyfr call`, the API or `/mcp`, only when the definition sets `"console": true`. A server at a private address is refused unless the machine's `CYFR_PRIVATE_EGRESS_TARGETS` covers it ([configuration-guide.md](configuration-guide.md)).
 
-```bash
-cyfr mcp test github
-cyfr mcp list
-```
-
 ## Deploy to a Server
 
 The same `cyfr up` sets CYFR up on a server, Linux or any Docker host. Its stack runs `cyfr` (Prism, the API and MCP on `:4000`), `locus` with its egress guard `locus-guard` (reagents, builds and programs, each in a sandbox of its own), `link` (the CYFR app's way in) and, for a browser address, `caddy` or `tailscale`.
 
-Every CYFR answers on its own machine at its private address, `http://h-<16 letters and digits>.localhost:4000`. Its browser address, `CYFR_BROWSER` in `.env`, is one of four kinds:
+A CYFR that `cyfr up` sets up answers on its own machine at its private address, `http://h-<16 letters and digits>.localhost:4000`. Its browser address, `CYFR_BROWSER` in `.env`, is one of four kinds:
 
 - **none**, as the first run leaves it: this computer only.
 - **tailnet**: your devices on Tailscale, at `https://<machine>.<tailnet>.ts.net/`.
 - **domain**: anyone who signs in, at `https://<your domain>/`, through Caddy.
 - **proxy**: a domain your own proxy serves (nginx, a tunnel, a NAS's proxy).
 
-Beside any of them, the **link** is the CYFR app's way in from any network, through Tailscale's free relays, opening no port. The first `cyfr up` turns it on, and only installations on the server's device list (**Devices** in Prism) get through; removing one cuts it off ([devices guide](devices-guide.md#the-link)). `cyfr access link` shows the link, turns it off or on, or gives it a new key.
+Beside any of them, the **link** is the CYFR app's way in from any network, through Tailscale's free relays, opening no port. The first `cyfr up` turns it on, and once someone is set up, only installations on the server's device list (**Devices** in Prism) get through; removing one cuts it off ([devices guide](devices-guide.md#the-link)). `cyfr access link` shows the link, turns it off or on, or gives it a new key.
 
 ### Prerequisites
 
-- Docker with the Compose plugin: **Docker Engine 28 or later on a cgroup v2 host**. Without it, Locus cannot bound its sandboxes, refuses to start, and nothing runs ([integration-guide.md](integration-guide.md#docker-requirement)).
+- Docker with the Compose plugin: **Docker Engine 28 or later on a cgroup v2 host** ([integration-guide.md](integration-guide.md#docker-requirement)).
 - A host that allows unprivileged user namespaces.
 - Size: 2 processor cores, 4 GB of memory and 20 GB of free disk run CYFR for a few people; building reagents while several programs run wants 8 GB or more. A release's images take about 3 GB, and `cyfr update` leaves the old ones for `docker image prune -a` to remove.
 - For a domain address, a domain whose DNS names the server; for a tailnet address, a Tailscale account.
@@ -171,17 +160,17 @@ Beside any of them, the **link** is the CYFR app's way in from any network, thro
 
 ### Setup
 
-Run `cyfr up` as in the [Quick Start](#start-cyfr-on-this-computer). It sets CYFR up in its folder, `~/cyfr` or the absolute folder `CYFR_FOLDER` names: it downloads the release's files, writes `.env` from `.env.example` with every key the stack needs, pulls the images and starts CYFR. Every server command of `cyfr` acts on that folder from any directory, and one computer holds one CYFR. Run again, `cyfr up` starts CYFR with the files and keys it has. `.env` holds the keyring that seals CYFR's secrets: keep it private, and never lose it.
+Run `cyfr up` as in the [Quick Start](#start-cyfr-on-this-computer). It sets CYFR up in its folder, `~/cyfr` or the absolute folder `CYFR_FOLDER` names: it downloads the release's files, writes `.env` from `.env.example` with every key the stack needs, pulls the images and starts CYFR. Every server command of `cyfr` acts on that folder from any directory. Run again, `cyfr up` starts CYFR with the files and keys it has. `.env` holds the keyring that seals CYFR's secrets: keep it private, and never lose it.
 
 To build nothing, set `CYFR_LOCUS_BUILDS_KEY=` empty in `.env`, then run `cyfr down` and `cyfr up`. On Ubuntu 26.04 LTS, `cyfr access screen on` shows CYFR on the machine's own screen where no desktop holds it ([devices guide](devices-guide.md#the-boxs-own-screen)).
 
-**Upgrading.** Read the [release notes](https://github.com/cyfrworks/cyfr/releases) first. `cyfr update` brings `cyfr`, and the CYFR app where it is installed, to the newest release, then the CYFR in its folder; the app's own **Update** runs the same update. It shows what changes and asks first (`--yes` answers). Once you confirm, it pulls the new images, stops CYFR and takes a snapshot into `backups/` in CYFR's folder before it changes anything. The release's `docker-compose.yml` replaces yours: the update names the lines you changed, and you carry them over by hand from the snapshot. A database another schema built is refused before anything stops: there is no upgrade path between schemas. For a `cyfr` from the install script or a release's package, `cyfr update --version <version>` installs exactly that release, a pre-release among them; a CYFR already on a newer release is refused. On Windows, close every other terminal that runs `cyfr` first. On Linux, an update cut off while `apt` installed the app can leave `dpkg` interrupted: run `sudo dpkg --configure -a`, then `cyfr update` again.
+**Upgrading.** Read the [release notes](https://github.com/cyfrworks/cyfr/releases) first. `cyfr update` brings `cyfr`, and the CYFR app where it is installed, to the newest release, then the CYFR in its folder; the app's own **Update** runs the same update. It shows what changes and asks. Once you confirm, it pulls the new images, stops CYFR and takes a snapshot into `backups/` in CYFR's folder. The release's `docker-compose.yml` replaces yours: the update names the lines you changed, and you carry them over by hand from the snapshot. A database another schema built is refused before anything stops: there is no upgrade path between schemas. For a `cyfr` from the install script or a release's package, `cyfr update --version <version>` installs exactly that release, a pre-release among them; a CYFR already on a newer release is refused. On Windows, close every other terminal that runs `cyfr` first. On Linux, an update cut off while `apt` installed the app can leave `dpkg` interrupted: run `sudo dpkg --configure -a`, then `cyfr update` again.
 
-**Uninstalling.** `cyfr uninstall` shows what it removes and asks once, then stops CYFR as `cyfr down` does and takes the stack's networks and images and this `cyfr` off the machine. It leaves CYFR's folder with your data and backups, the stack's volumes, `~/.cyfr` and the AppArmor profile, and ends by printing the command that removes each.
+**Uninstalling.** `cyfr uninstall` shows what it removes and asks once, then stops CYFR and takes its stack off the machine. It leaves CYFR's folder with your data and backups and the stack's volumes, and ends by printing the command that removes each.
 
 ### How CYFR is reached
 
-`cyfr access browser` adds or changes the browser address. It shows the change and asks first (`--yes` answers), then starts CYFR again at the new address:
+`cyfr access browser` adds or changes the browser address. It shows the change and asks first (`--yes` answers):
 
 - `cyfr access browser tailnet`
 - `cyfr access browser domain --domain cyfr.example.com`
@@ -196,7 +185,7 @@ To build nothing, set `CYFR_LOCUS_BUILDS_KEY=` empty in `.env`, then run `cyfr d
 
 **A domain address.** Point the domain at this machine and open ports 80 and 443; Caddy obtains the certificate.
 
-**Your own proxy.** Forward to `127.0.0.1:4001`, passing `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade, with buffers that hold CYFR's response headers: some reach about 4.7 KB, more than nginx's default buffer where that is 4 KB, and nginx then answers 502. The address you give is the one the browser shows, port included, and `--proxy-hops` is how many proxies stand in front of CYFR. This nginx site serves CYFR on port 8443, after `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** Forward to `127.0.0.1:4001`, passing `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade, with buffers that hold CYFR's response headers. The address you give is the one the browser shows, port included, and `--proxy-hops` is how many proxies stand in front of CYFR. This nginx site serves CYFR on port 8443, after `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -233,7 +222,7 @@ The **Programs** page lists tool servers elsewhere and programs: commands CYFR r
 
 CYFR drives five coding programs, Claude Code, OpenAI Codex, Antigravity, OpenCode and Cursor, each added from **Set up Aqua**. The first time its terminal opens, the vendor's own installer installs the program in its folder, and you sign it in there as it asks: OpenCode's own free models need no sign-in (**Open** it with `auth login` to use a provider of yours), and Cursor signs in with **Open** and `login`. Each person's program folders and sign-ins are kept on the `homes` volume, which every snapshot holds.
 
-On a Linux machine with `/dev/kvm` and `/dev/net/tun`, each person's programs run in a small computer of their own, a virtual machine. The first start that runs them so removes every program folder made before it, with its sign-in, so people sign their programs in again; for a CYFR that exists, `cyfr update` says so and asks before it turns this on.
+Where Locus can run virtual machines, each person's programs run in a small computer of their own. The first start that runs them so removes every program folder made before it, with its sign-in, so people sign their programs in again; for a CYFR that exists, `cyfr update` says so and asks before it turns this on.
 
 ### Reaching Prism on the server
 
@@ -250,11 +239,11 @@ Everything has a default: accounts at cyfr.run, one SQLite database and local st
 
 ### Signing in and invitations
 
-A person signs in with their account, the same one at every CYFR that uses its account service (`CYFR_DIRECTORY_URL`, cyfr.run by default), by a passkey or by a device's key after its unlock ([identity-guide.md](identity-guide.md)). **Settings → Server allowlist** decides who gets in: it allows a name (`@name`) or `*`, and denies a name. An invitation lets one person in without opening sign-in to everyone: an administrator makes one under **Invitation links** in Settings, and anyone in a shared thread makes one from the thread's header that also seats the newcomer there. Each link works once, within seven days ([identity guide](identity-guide.md#joining-by-an-invitation-link)). A deny ends the person's sessions and API keys, archives their athanor and takes them out of every shared thread; their programs' disk stays until an administrator presses **Remove disk** beside the deny.
+A person signs in with their account, the same one at every CYFR that uses its account service (`CYFR_DIRECTORY_URL`, cyfr.run by default), by a passkey or by a device's key after its unlock ([identity-guide.md](identity-guide.md)). **Settings → Server allowlist** decides who gets in: it allows a name (`@name`) or `*`, and denies a name. An invitation lets one person in without opening sign-in to everyone: an administrator makes one under **Invitation links** in Settings, and anyone in a shared thread makes one from the thread's header that also seats the newcomer there ([identity guide](identity-guide.md#joining-by-an-invitation-link)). A deny ends the person's sessions and API keys, archives their athanor and takes them out of every shared thread; their programs' disk stays until an administrator presses **Remove disk** beside the deny.
 
 ### Opening sign-in to everyone (`*`)
 
-An allow of `*` admits every account of the account service. Bound it with the `tenancy` group's platform settings and `CYFR_MINT_PER_HOUR`, the athanors made per hour ([configuration-guide.md](configuration-guide.md)). The shipped `r:local.http` is granted every public host at each first sign-in, so on an open server each signed-in stranger has an HTTP relay: narrow its seed manifest first if that is too generous. Removing `*` in Settings on a running server ends the sessions and revokes the API keys of the people it alone let in; removed in the database, or while the server is down, it leaves them live.
+An allow of `*` admits every account of the account service that no deny names. Bound it with the `tenancy` group's platform settings and `CYFR_MINT_PER_HOUR`, the athanors made per hour ([configuration-guide.md](configuration-guide.md)). The shipped `r:local.http` is granted every public host at each first sign-in, so on an open server each signed-in stranger has an HTTP relay: narrow its seed manifest first if that is too generous. Removing `*` in Settings on a running server ends the sessions and revokes the API keys of the people it alone let in; removed in the database, or while the server is down, it leaves them live.
 
 ### Rotating the keyring
 
@@ -272,15 +261,7 @@ Drop the old key only once the audit shows nothing left on it. The next start re
 
 ### S3-compatible object storage
 
-```ini
-CYFR_STORAGE=s3
-CYFR_S3_BUCKET=...
-CYFR_S3_REGION=us-east-1
-CYFR_S3_ACCESS_KEY_ID=...
-CYFR_S3_SECRET_ACCESS_KEY=...
-```
-
-All four must be set or the server refuses to start; MinIO and other stores than AWS also set `CYFR_S3_ENDPOINT` and `CYFR_S3_PATH_STYLE=on`. The bucket holds the stored objects alone, and no snapshot holds the bucket: back it up separately, with its versioning or replication.
+`CYFR_STORAGE=s3` and the `CYFR_S3_` settings keep stored objects in S3 or a compatible store ([configuration-guide.md](configuration-guide.md)).
 
 ### Backup and restore
 
@@ -288,14 +269,9 @@ All four must be set or the server refuses to start; MinIO and other stores than
 cyfr backup
 ```
 
-`cyfr backup` stops a running CYFR, copies it into `backups/<UTC timestamp>/` in CYFR's folder and starts it again: the database, the storage root, every person's program folders with their sign-ins, the link's relay region, the keyring, `.env` and `docker-compose.yml`. The snapshot holds every secret CYFR keeps, so copy it off the machine and keep it as you keep the data. It prints the `cyfr restore` line that puts it back:
+`cyfr backup` stops a running CYFR, copies it into `backups/<UTC timestamp>/` in CYFR's folder and starts it again: the database, the storage root, every person's program folders with their sign-ins, the link's relay region, the keyring, `.env` and `docker-compose.yml`. The snapshot holds every secret CYFR keeps, so copy it off the machine and keep it as you keep the data. It prints the `cyfr restore` command that puts that snapshot back.
 
-```bash
-SNAPSHOT=~/cyfr/backups/20261208T101500Z   # the folder cyfr backup made
-cyfr restore "$SNAPSHOT"
-```
-
-`cyfr restore` puts the snapshot back with the stack stopped and declares the restore, so CYFR retires what the backup could still do: everyone signs in again, API keys and webhooks wait to be enabled again, every grant asks again, and each stored credential is rotated where it came from ([identity guide](identity-guide.md#when-a-cyfr-is-restored-from-a-backup)). Onto a new machine: install `cyfr`, run `cyfr up --no-interactive` (`cyfr up --enterprise` for a hosting machine's snapshot), copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` on it. An S3 bucket is in no snapshot: restore it separately.
+`cyfr restore` puts the snapshot back with the stack stopped and declares the restore, so CYFR retires what the backup could still do: everyone signs in again, API keys and webhooks wait to be enabled again, and every grant asks again ([identity guide](identity-guide.md#when-a-cyfr-is-restored-from-a-backup)). It replaces what is there, the programs' folders included: work made since the snapshot is gone. Onto a new machine: install `cyfr` and run `cyfr up` (`cyfr up --enterprise` for a hosting machine's snapshot), copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its path. After a restore onto a new machine, join a tailnet address again with `cyfr access browser tailnet`. An S3 bucket is in no snapshot: back it up separately.
 
 ### Hosting many CYFRs
 
@@ -374,23 +350,17 @@ Each part of CYFR has one name: its directory, its binary or image, its compose 
 
 The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it, and refuse on any mismatch. `CYFR_ALLOW_UNVERIFIED=1` installs without cosign, checking the checksum alone; `CYFR_INSECURE_SKIP_VERIFY=1` skips both, which is not recommended.
 
-`checksums.txt` holds the SHA-256 of the CLI archives, the scaffold and the CYFR app's installers. To verify a file by hand, verify `checksums.txt` by its attestation or its signature, then the file against its line there (on a Mac `shasum -a 256 --check --strict` in place of `sha256sum --check --strict`; on Windows compare `Get-FileHash` with the line):
+`checksums.txt` holds the SHA-256 of the CLI archives, the scaffold and the CYFR app's installers. To verify a file by hand, verify the signature over `checksums.txt` as the install script does, then the file against its line there (on a Mac `shasum -a 256 --check --strict` in place of `sha256sum --check --strict`; on Windows compare `Get-FileHash` with the line):
 
 ```bash
 VERSION=0.6.0-alpha.18                         # the release you downloaded
 FILE=cyfr-desktop_${VERSION}_linux_amd64.deb   # the file you install, beside checksums.txt
 
-# The checksums' GitHub attestation
-gh attestation verify checksums.txt --owner cyfrworks
-
-# Or their signature, by the release workflow at that version's tag
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$VERSION" \
-  checksums.txt
-
-# Then the file against its own line
+  checksums.txt &&
 awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
 ```
 

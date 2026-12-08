@@ -308,10 +308,9 @@ func TestDownStopsAStackWhoseComposeFilesAreAmbiguous(t *testing.T) {
 	}
 }
 
-// A source checkout is a CYFR the first run never wrote: `cyfr up` starts
-// it from the checkout's own docker-compose.yml and a .env copied from
-// .env.example, which is all the scenario's directory holds. `cyfr down` stops what that `cyfr up`
-// started, as in any home.
+// A folder the first run never wrote, holding only a docker-compose.yml and
+// a .env, as a source checkout does: with the engine's start answered,
+// `cyfr down` stops what `cyfr up` started there, as in any home.
 func TestDownStopsTheSourceCheckoutUpStarted(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.engine.startReceipt = okReceipt("start")
