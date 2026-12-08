@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
@@ -217,6 +218,7 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 		{"an account outside the sudo group", "cyfr", "", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, "Nothing was changed. Run `cyfr up --no-pull` again once they have"},
 		{"a folder no project is named after", "__", "", func(s *standIn) { s.reachable, s.supported = true, false }, "Docker names it after the folder"},
 		{"an interrupt at sudo's prompt for the AppArmor profile", "cyfr", "", func(s *standIn) { s.reachable, s.appArmor = true, true }, goOn(stoppedAtSudo, "cyfr up --no-pull")},
+		{"an interrupt at sudo's prompt for Docker and the AppArmor profile", "cyfr", "", func(s *standIn) { s.appArmor = true }, goOn("Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed.", "cyfr up --no-pull")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			useFakeEngine(t)
@@ -279,6 +281,8 @@ func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
 			needs + "Run `cyfr up --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y"},
 		{"hosting, no terminal", []string{"up", "--no-pull", "--enterprise"}, false, true, absent,
 			needs + "Run `cyfr up --enterprise --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y"},
+		{"ordinary, no terminal, the AppArmor profile lacking too", []string{"up", "--no-pull"}, false, true, func(s *standIn) { absent(s); s.appArmor = true },
+			needs + "Run `cyfr up --no-pull` at a terminal, which installs it, or run this as root first:\n  sudo sh -c 'apt-get update &&\n    apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor &&\n    systemctl enable --now docker &&\n    usermod -aG docker " + currentAccount(t) + "' &&\n  cyfr apparmor-profile | sudo sh -c 'cat > " + apparmor.Target(apparmor.ProfileName) + " && apparmor_parser -r -W " + apparmor.Target(apparmor.ProfileName) + "'"},
 		{"hosting, another Linux at a terminal", []string{"up", "--no-pull", "--enterprise"}, true, false, absent,
 			needs + "Install it (" + dockerEnginePage + "), then run `cyfr up --enterprise --no-pull` again"},
 		{"installed and stopped, no terminal", []string{"up", "--no-pull"}, false, true, func(s *standIn) {
@@ -319,6 +323,37 @@ func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
 				t.Errorf("the first run left CYFR's folder %s (%v)", folder, err)
 			}
 		})
+	}
+}
+
+// A first run on Ubuntu 26.04 at a terminal, on a machine that lacks
+// Docker and the AppArmor profile built into this cyfr, goes to sudo once:
+// one prompt, then under that login Docker's commands on the terminal and
+// the profile's two with the profile as their input, one forgetting of the
+// login; then it sets CYFR up and starts it, offering the profile no
+// second time.
+func TestAFirstRunLackingDockerAndTheProfileGoesToSudoOnce(t *testing.T) {
+	m := standInMachine(t)
+	m.appArmor, m.reachableAfter = true, true
+	s := newFirstRunScenario(t)
+	out, err := firstUp(t, true)
+	if err != nil {
+		t.Fatalf("cyfr up: %v\n%s", err, out)
+	}
+	if m.authenticated != 1 || len(m.applied) != 2 || m.forgotten != 1 {
+		t.Fatalf("sudo asked %d times, ran %q, forgot %d times; want one prompt, two runs, one forgetting\n%s", m.authenticated, m.applied, m.forgotten, out)
+	}
+	if !slices.Contains(m.applied[0], "usermod -aG docker "+currentAccount(t)) || m.input[0] != nil {
+		t.Errorf("the first run was %q with %d bytes of input, not Docker's commands on the terminal", m.applied[0], len(m.input[0]))
+	}
+	if !slices.Equal(m.applied[1], appArmorCommands(apparmor.ProfileName)) || !bytes.Equal(m.input[1], apparmor.Profile) {
+		t.Errorf("the second run was %q, not the profile's two with the profile as their input", m.applied[1])
+	}
+	if n := strings.Count(out, passwordSentence); n != 1 {
+		t.Errorf("the password sentence was said %d times:\n%s", n, out)
+	}
+	if s.engine.starts != 1 {
+		t.Errorf("the first run started %d times:\n%s", s.engine.starts, out)
 	}
 }
 

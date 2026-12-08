@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -48,7 +50,8 @@ type standIn struct {
 	// container.
 	appArmor, hidden bool
 	loaded           []string
-	// input is what each applyInput gave root on its stdin.
+	// input is what each run gave root on its stdin, one for each of
+	// applied: nil for apply, whose input is the terminal.
 	input [][]byte
 }
 
@@ -121,18 +124,32 @@ func standInMachine(t *testing.T) *standIn {
 		}
 		return s.authErr
 	}
-	machine.applyInput = func(commands []string, input []byte) error {
-		s.applied = append(s.applied, commands)
-		s.input = append(s.input, input)
-		return s.applyErr
-	}
-	machine.apply = func(commands []string) error {
+	// A run joins the account to the docker group where it has usermod,
+	// loads the profile its apparmor_parser names where it succeeds, and
+	// leaves Docker answering as reachableAfter says where it installs
+	// Docker.
+	run := func(commands []string) error {
 		s.applied = append(s.applied, commands)
 		if slices.ContainsFunc(commands, func(c string) bool { return strings.HasPrefix(c, "usermod") }) {
 			s.member = append(s.member, dockerGroup)
 		}
-		s.reachable = s.reachableAfter
+		for _, c := range commands {
+			if profile, ok := strings.CutPrefix(c, "apparmor_parser -r -W /etc/apparmor.d/"); ok && s.applyErr == nil {
+				s.loaded = append(s.loaded, profile)
+			}
+		}
+		if !slices.Equal(commands, appArmorCommands(apparmor.ProfileName)) {
+			s.reachable = s.reachableAfter
+		}
 		return s.applyErr
+	}
+	machine.applyInput = func(commands []string, input []byte) error {
+		s.input = append(s.input, input)
+		return run(commands)
+	}
+	machine.apply = func(commands []string) error {
+		s.input = append(s.input, nil)
+		return run(commands)
 	}
 	machine.forget = func() { s.forgotten++ }
 	return s
@@ -189,10 +206,13 @@ func initProjectOnScreen(t *testing.T) (*standIn, *fakeStack) {
 // fakeSudoRecord marks a run of this test binary as the sudo fakeSudo put
 // on PATH: it appends its arguments, as one line, to the file the variable
 // names and runs nothing. -k answers 0, -n 1 (a password is needed), -v
-// fakeSudoVerdict's status, and a command 1.
+// fakeSudoVerdict's status, and a command 1, or, where fakeSudoInputs
+// names a folder, 0 having written its whole input to the next numbered
+// file there.
 const (
 	fakeSudoRecord  = "CYFR_CMD_TEST_FAKE_SUDO"
 	fakeSudoVerdict = "CYFR_CMD_TEST_FAKE_SUDO_VERDICT"
+	fakeSudoInputs  = "CYFR_CMD_TEST_FAKE_SUDO_INPUTS"
 )
 
 // fakeSgRecord marks a run of this test binary as the sg sgStandIn names:
@@ -433,6 +453,16 @@ func runFakeSudo(record string) int {
 		return 0
 	case "-v":
 		if os.Getenv(fakeSudoVerdict) == "0" {
+			return 0
+		}
+	case "-n":
+	default:
+		if inputs := os.Getenv(fakeSudoInputs); inputs != "" {
+			runs, _ := os.ReadDir(inputs)
+			input, err := io.ReadAll(os.Stdin)
+			if err != nil || os.WriteFile(filepath.Join(inputs, strconv.Itoa(len(runs))), input, 0o600) != nil {
+				return 3
+			}
 			return 0
 		}
 	}

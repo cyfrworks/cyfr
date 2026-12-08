@@ -12,8 +12,7 @@
 # no docker group joined and no folder made. The proof therefore does not show the script going on into
 # cyfr up, which tests/install-verify-test.sh holds with stand-ins. Then
 # `cyfr up`, the first run, which asks nothing, says it installs Docker and
-# does at sudo's own prompt, loads the AppArmor profile at sudo's own
-# prompt, writes CYFR's folder and is refused at its start, before anything starts, for images no registry holds; then `cyfr
+# loads the AppArmor profile and does both at one prompt of sudo's, writes CYFR's folder and is refused at its start, before anything starts, for images no registry holds; then `cyfr
 # up` again starts CYFR on this computer, which answers on its port, and
 # ends on the ways in and on `cyfr access screen on`, which shows CYFR on the
 # screen at the next boot. Before the first run, two of its
@@ -414,6 +413,20 @@ says_stop_before_sudo() {
   [ "$(sed -n 1p <<<"$said")" = "${2:-$STOP_SENTENCE}" ] && sed -n 2p <<<"$said" | grep -qE -- "$SUDO_PROMPT"
 }
 
+# says_both_needed NAME: the step NAME's transcript says CYFR needs Docker,
+# then that this machine has not loaded the AppArmor profile, then that it
+# installs both with the commands it shows, Docker's first and the
+# profile's last, each said once.
+says_both_needed() {
+  local said
+  said=$(grep -A2 -xF "CYFR needs Docker on this machine." "$GUEST_DIR/transcript-$1.txt" | sed -n '2,3p')
+  sed -n 1p <<<"$said" | grep -qxE "Locus runs under the AppArmor profile cyfr-locus-[0-9a-f]{12}, which this machine has not loaded\." &&
+    [ "$(sed -n 2p <<<"$said")" = "Installing what it lacks with these commands, as root, the profile built into this cyfr as the input of the last two:" ] &&
+    grep -qx "  apt-get update" "$GUEST_DIR/transcript-$1.txt" &&
+    grep -qxE "  apparmor_parser -r -W /etc/apparmor.d/cyfr-locus-[0-9a-f]{12}" "$GUEST_DIR/transcript-$1.txt" &&
+    [ "$(grep -c "which this machine has not loaded" "$GUEST_DIR/transcript-$1.txt")" = 1 ]
+}
+
 # requirements_refused: on the machine without Docker, before the first
 # run that installs it, its two refusals. In tty1's terminal sudo's own
 # prompt, after cyfr's notice, the commands and its lines saying whose
@@ -432,7 +445,7 @@ requirements_refused() {
   check "cyfr up exits 1 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
   check "sudo's own prompt asked three times (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 3
   check "it asks no question" sh -c '! grep -q "(yes/no)" "$1"' sh "$GUEST_DIR/transcript-refused.txt"
-  check "it says CYFR needs Docker and installs what it lacks with the commands it shows" sh -c 'grep -A1 -xF "CYFR needs Docker on this machine." "$1" | sed -n 2p | grep -qxF "Installing what it lacks with these commands, as root:" && grep -qx "  apt-get update" "$1"' sh "$GUEST_DIR/transcript-refused.txt"
+  check "it says CYFR needs Docker and the AppArmor profile, and installs what it lacks with the commands it shows" says_both_needed refused
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo refused
   check "it says the refused password changed nothing" transcript_has refused '^Error: The password was not accepted, so nothing was changed\. Run `cyfr up` again to try again$'
   check "nothing was installed, no group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/refused'
@@ -447,7 +460,7 @@ requirements_refused() {
   tr -d '\r' <"$GUEST_DIR/visitor.txt" >"$GUEST_DIR/transcript-visitor.txt"
   check "cyfr up exits 1 (it exited $status)" test "$status" = 1
   check "it says the account is not in the sudo or admin group" grep -qxF 'Your account, visitor, is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:' "$GUEST_DIR/transcript-visitor.txt"
-  check "it gives the commands as one sudo line, joining visitor to the docker group" sh -c 'grep -qx "  sudo sh -c '\''apt-get update &&" "$1" && grep -qx "    usermod -aG docker visitor'\''" "$1"' sh "$GUEST_DIR/transcript-visitor.txt"
+  check "it gives Docker's commands as one sudo line joining visitor to the docker group, then the profile's own load" sh -c 'grep -qx "  sudo sh -c '\''apt-get update &&" "$1" && grep -qx "    usermod -aG docker visitor'\'' &&" "$1" && grep -qE "^  cyfr apparmor-profile \| sudo sh -c '\''cat > /etc/apparmor.d/cyfr-locus-[0-9a-f]{12} && apparmor_parser -r -W /etc/apparmor.d/cyfr-locus-[0-9a-f]{12}'\''$" "$1"' sh "$GUEST_DIR/transcript-visitor.txt"
   check "it says nothing was changed, and when to run cyfr up again" grep -qxF 'Error: Nothing was changed. Run `cyfr up` again once they have' "$GUEST_DIR/transcript-visitor.txt"
   check "it asks nothing and sudo never runs" sh -c '! grep -qE -- "\(yes/no\)|$2" "$1"' sh "$GUEST_DIR/transcript-visitor.txt" "$SUDO_PROMPT"
   check "nothing was installed, no group joined, and no folder made" guest_root '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG visitor | grep -qw docker && ! test -e /home/visitor/try'
@@ -535,17 +548,17 @@ box_install() {
   guest_root 'mkdir -p /etc/systemd/system/cyfr-screen.service.d && printf "[Service]\nEnvironment=WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1\n" >/etc/systemd/system/cyfr-screen.service.d/proof.conf' ||
     fail "the guest's renderer was not set ($GUEST_DIR/root.txt)"
   # A release whose cyfr carries the Locus services' AppArmor profile has
-  # the first run load it before it writes anything, through one more sudo
-  # and no question. The :latest images this tree's docker-compose.yml
+  # the first run load it with Docker's install, through the same sudo and
+  # no question, before it writes anything. The :latest images this tree's docker-compose.yml
   # names are on no registry, so the start ends before anything starts,
   # and this tree's images and the run's settings are in place before the
   # first start.
   pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password
   check "the first run exits 1, its start refused (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
   check "it asks no question" sh -c '! grep -q "(yes/no)" "$1" && ! grep -q "^Choose " "$1"' sh "$GUEST_DIR/transcript-init.txt"
-  check "it says CYFR needs Docker and installs what it lacks" sh -c 'grep -A1 -xF "CYFR needs Docker on this machine." "$1" | sed -n 2p | grep -qxF "Installing what it lacks with these commands, as root:"' sh "$GUEST_DIR/transcript-init.txt"
-  check "sudo asks at most two passwords, the requirements' and the AppArmor profile's (asked ${PANE_ANSWERED[0]})" \
-    test "${PANE_ANSWERED[0]}" -le 2
+  check "it says CYFR needs Docker and the AppArmor profile, and installs what it lacks" says_both_needed init
+  check "sudo asks one password, for Docker and the AppArmor profile together (asked ${PANE_ANSWERED[0]})" \
+    test "${PANE_ANSWERED[0]}" = 1
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo init
   check "the first run goes on through the docker group and writes .env, reached from this computer only" guest_ssh 'grep -qx CYFR_BROWSER=none ~/cyfr/.env'
   check "its start is refused before anything starts, saying so" transcript_has init '^Error: CYFR did not start: '

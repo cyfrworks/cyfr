@@ -44,6 +44,24 @@ func appArmorCommands(name string) []string {
 	return []string{"cat > " + apparmor.Target(name), "apparmor_parser -r -W " + apparmor.Target(name)}
 }
 
+// appArmorNeeded is whether cyfr loads the profile built into it here:
+// Ubuntu 26.04 with AppArmor on, whose kernel's list of loaded policy,
+// visible here, lacks its name, which carries its content: an older
+// profile is another name. Anywhere else, another system, a container that
+// sees no host's policy, AppArmor off, it is the keeper's to prove at its
+// boot which profile a container runs under.
+func appArmorNeeded() bool {
+	if machine.system() != "linux" || !machine.appArmor() || !machine.supported() {
+		return false
+	}
+	loaded, visible := machine.appArmorLoaded(apparmor.ProfileName)
+	return !loaded && visible
+}
+
+// appArmorLacking is the sentence that says this machine lacks the
+// profile (appArmorNeeded), without its full stop.
+var appArmorLacking = "Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded"
+
 // ensureAppArmor offers this machine the profile built into this cyfr
 // (offerAppArmor) and forgets sudo's login after.
 func ensureAppArmor(ctx context.Context, out io.Writer, again string) error {
@@ -55,28 +73,23 @@ func ensureAppArmor(ctx context.Context, out io.Writer, again string) error {
 }
 
 // offerAppArmor offers this machine the profile built into this cyfr where
-// the kernel does not hold it, by its name, which carries its content: an
-// older profile is another name. On Ubuntu 26.04 with AppArmor on, at a
-// terminal, it shows the two commands and runs them through one sudo
-// (rootStep) with the profile as their input, answering whether it holds
-// sudo's login, which the caller forgets. It asks nothing: CYFR does not
-// start without the profile, and sudo's own prompt is where a person
-// stops it, an interrupt there changing nothing. Without a terminal it
-// refuses, naming the one command. Anywhere else, another system, a
-// container that sees no host's policy, AppArmor off, it does nothing.
-// Which profile a container runs under is the keeper's to prove at its
-// boot. again is the command the person ran, to run again.
+// it lacks it (appArmorNeeded). At a terminal it shows the two commands
+// and runs them through one sudo (rootStep) with the profile as their
+// input, answering whether it holds sudo's login, which the caller
+// forgets. It asks nothing: CYFR does not start without the profile, and
+// sudo's own prompt is where a person stops it, an interrupt there
+// changing nothing. Without a terminal it refuses, naming the one command.
+// A first run that installs Docker loads it in the sudo that does
+// (installRequirements), and this finds it loaded. again is the command
+// the person ran, to run again.
 func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, error) {
-	if machine.system() != "linux" || !machine.appArmor() || !machine.supported() {
-		return false, nil
-	}
-	if loaded, visible := machine.appArmorLoaded(apparmor.ProfileName); loaded || !visible {
+	if !appArmorNeeded() {
 		return false, nil
 	}
 	if !askTerminal() {
-		return false, fmt.Errorf("Locus runs under the AppArmor profile %s, which this machine has not loaded, so nothing was changed. Run `%s`, then run `%s` again", apparmor.ProfileName, loadAppArmor, again)
+		return false, fmt.Errorf("%s, so nothing was changed. Run `%s`, then run `%s` again", appArmorLacking, loadAppArmor, again)
 	}
-	fmt.Fprintf(out, "Locus runs under the AppArmor profile %s, which this machine has not loaded.\n", apparmor.ProfileName)
+	fmt.Fprintln(out, appArmorLacking+".")
 	account, administers, err := administrator()
 	if err != nil {
 		return false, err
@@ -117,7 +130,7 @@ var appArmorProfileCmd = &cobra.Command{
 
   ` + loadAppArmor + `
 
-cyfr up, update, restore and access run those two steps through one sudo at a terminal on Ubuntu 26.04 where the machine has not loaded this name; the keeper names this command when its boot finds it does not run under its release's profile.`,
+cyfr up, update, restore and access run those two steps through one sudo at a terminal on Ubuntu 26.04 where the machine has not loaded this name, a first run that installs Docker under the same sudo login as Docker's commands; the keeper names this command when its boot finds it does not run under its release's profile.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		_, err := cmd.OutOrStdout().Write(apparmor.Profile)
