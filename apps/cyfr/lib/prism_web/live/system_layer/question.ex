@@ -41,8 +41,9 @@ defmodule PrismWeb.SystemLayer.Question do
   is refused because no installed version asks for the permission in
   these words, the card offers only Just once (`once_only`, kept on the
   shown prompt by the layer, so it ends with the prompt) and says so
-  (`once_only_words/0`). Closing the card without choosing, by its cross
-  or Escape, is "Don't allow", once (`dismissal/0`).
+  (`once_only_words/0`). The card's "Don't allow" is that answer, once
+  (`dismissal/0`); its × or Escape puts it away, answering nothing
+  (`PrismWeb.SystemLayer`).
 
   No button is drawn filled, so no answer, the one that lasts longest
   least of all, looks like the card's default. The caller's four stand on
@@ -108,7 +109,7 @@ defmodule PrismWeb.SystemLayer.Question do
   defp lasting(effect, lasts, covers),
     do: %{"effect" => effect, "lasts" => lasts, "covers" => covers}
 
-  @doc "The answer a card closed without a choice gives: Don't allow, once."
+  @doc "The answer the card's \"Don't allow\" gives: Don't allow, once."
   @spec dismissal() :: map()
   def dismissal, do: %{"effect" => "deny", "lasts" => "once"}
 
@@ -121,8 +122,7 @@ defmodule PrismWeb.SystemLayer.Question do
   def once_only_words,
     do:
       "No installed version asks for this permission in these words, so this answer " <>
-        "cannot be kept: you can still allow it just once, or close this card with × to " <>
-        "not allow it."
+        "cannot be kept: you can still allow it just once, or not allow it."
 
   # How the developer's words inside CYFR's sentence are drawn.
   @developer "font-normal text-amber-100"

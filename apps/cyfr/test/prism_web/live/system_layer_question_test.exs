@@ -448,9 +448,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         |> find("#system-layer-dialog :is(button, summary, [tabindex])")
         |> Enum.map(&(List.first(LazyHTML.attribute(&1, "data-test")) || hd(LazyHTML.tag(&1))))
 
-      assert ["h2", "question-close", "summary", "question-block", "question-choice" | choices] =
+      assert ["h2", "prompt-close", "summary", "question-block", "question-choice" | rest] =
                stops
 
+      assert {choices, ["prompt-dismiss"]} = Enum.split_while(rest, &(&1 == "question-choice"))
       assert Enum.uniq(choices) == ["question-choice"]
       end_views()
     end
@@ -1091,8 +1092,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                  view,
                  ~s([role="alert"]),
                  "No installed version asks for this permission in these words, so this answer " <>
-                   "cannot be kept: you can still allow it just once, or close this card with × " <>
-                   "to not allow it."
+                   "cannot be kept: you can still allow it just once, or not allow it."
                )
 
         refute render(view) =~ "no longer installed"
@@ -1232,21 +1232,17 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    # The cross in the card's header closes it as Escape does, so a card
-    # can be closed without a keyboard: plain, for a caller CYFR does not
-    # know, and once only the answers given once are offered.
-    test "the cross in the card's header is Don't allow, once, on every question card", setup do
+    # The footer's "Don't allow" says no on every card: plain, for a
+    # caller CYFR does not know, and once only the answers given once are
+    # offered.
+    test "the footer's Don't allow is Don't allow, once, on every question card", setup do
       view = screen!(setup)
 
       close = fn ref ->
         id = Prompt.question_id(ref)
 
-        assert has_element?(
-                 view,
-                 ~s([data-test="question-close"][aria-label="Close, and don't allow it this time"])
-               )
-
-        view |> element(~s([data-test="question-close"])) |> render_click()
+        assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+        view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
         assert_receive {:answered, ^ref}
         assert Q.row(setup.ctx, ref).state == "denied"
         assert Q.standing(setup.ctx) == []
@@ -1279,6 +1275,39 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       close.(once_only)
 
       refute_receive {:answered, _again}, 200
+      end_views()
+    end
+
+    # The × in the card's header puts it away as Escape does: what the
+    # reagent asks still waits, answered nowhere, and the top bar's press
+    # draws the card again. Its footer's "Don't allow" is that answer, once.
+    test "× puts the card away answering nothing; Don't allow answers once", setup do
+      view = screen!(setup)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+
+      assert has_element?(
+               view,
+               ~s([data-test="prompt-close"][aria-label="Put away, and decide later"])
+             )
+
+      view |> element(~s([data-test="prompt-close"])) |> render_click()
+      refute_receive {:answered, ^ref}, 200
+      assert Q.row(setup.ctx, ref).state == "open"
+      assert open_prompt(view) == nil
+      refute_received {:host, {:system_layer, ^id, _outcome}}
+
+      view |> with_target("#system-layer") |> render_click("bring_back", %{})
+      assert open_prompt(view) == id
+
+      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      assert_receive {:answered, ^ref}
+      assert Q.row(setup.ctx, ref).state == "denied"
+      assert Q.standing(setup.ctx) == []
+      assert_receive {:host, {:system_layer, ^id, :dismissed}}
+      assert open_prompt(view) == nil
       end_views()
     end
   end
@@ -1569,7 +1598,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       asking
       |> with_target("#system-layer")
-      |> render_click("dismiss", %{"id" => in_front})
+      |> render_click("put_away", %{"id" => in_front})
 
       shows!(asking, first_card, "the first card again")
 
@@ -1641,7 +1670,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         refute has_element?(asking, ~s([role="alert"]), unquote(words))
 
         # The first card, back once the one in front is closed, says it.
-        asking |> with_target("#system-layer") |> render_click("dismiss", %{"id" => in_front})
+        asking |> with_target("#system-layer") |> render_click("put_away", %{"id" => in_front})
         assert open_prompt(asking) == first_card
         assert has_element?(asking, ~s([data-test="question-said"]), unquote(words))
         assert has_element?(asking, ~s([data-test="question-choices"]))
@@ -1738,7 +1767,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "closing the confirmation on the second screen answers nothing, and the card comes back",
+    test "putting the confirmation away on the second screen answers nothing, and the card comes back",
          setup do
       asking = screen!(setup)
       other = screen!(setup)
@@ -1753,7 +1782,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       other
       |> with_target("#system-layer")
-      |> render_click("dismiss", %{"id" => Prompt.confirmation_id(confirmation)})
+      |> render_click("put_away", %{"id" => Prompt.confirmation_id(confirmation)})
 
       assert open_prompt(other) == id
       assert has_element?(other, ~s([data-test="question-choices"]))
@@ -1782,7 +1811,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       confirmation = waited_ref(asking)
       shows!(other, Prompt.confirmation_id(confirmation), "the confirmation in front")
 
-      asking |> element(~s([data-test="confirm-cancel"])) |> render_click()
+      # Its footer's Cancel on the second screen, where it waits in front.
+      other |> element(~s([data-test="prompt-dismiss"]), "Cancel") |> render_click()
 
       wait_until(
         fn -> has_element?(asking, ~s([data-test="question-choices"])) end,

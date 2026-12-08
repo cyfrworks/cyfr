@@ -135,7 +135,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     # The sheet draws what goes from the confirmation's own preview, the one
     # a protected device draws too.
-    sheet = view |> element(~s(dl[data-test="confirmation-preview"])) |> render()
+    sheet = view |> element(~s([data-test="confirmation-preview"])) |> render()
 
     said =
       sheet

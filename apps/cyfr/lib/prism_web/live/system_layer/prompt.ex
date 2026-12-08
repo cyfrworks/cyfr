@@ -84,7 +84,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       the call runs under (`Sanctum.Context`);
     * `:confirmation` — one pending confirmation as `confirmation.pending`
       lists it: its public `ref`, the `operation` and `action` it confirms,
-      the `preview` and `asker` the CYFR stored, its `expires_at`, the
+      the `preview` the CYFR stored, its `expires_at`, the
       `methods` this client proves it by, the `words` its operation
       declares for a person (`Prima.Operation`), and `own`, whether this
       client asked for it. A client that asked but cannot read the list carries
@@ -100,6 +100,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       a credential was `masked`. While it is held the layer keeps the
       card's choice on it as `choice` (`PrismWeb.SystemLayer.Question`),
       and as `said` why a confirmation its answer waited on ended.
+
+  A prompt the layer put away carries `away`, which the layer alone
+  sets, while it waits to be brought back (`PrismWeb.SystemLayer`).
 
   Anything else is refused as `:invalid_prompt`: nothing is drawn.
   """
@@ -196,7 +199,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
         :ref,
         :operation,
         :preview,
-        :asker,
         :expires_at,
         :methods,
         :words
@@ -366,7 +368,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
        do:
          {:ok,
           Map.merge(
-            %{action: nil, preview: nil, asker: nil, methods: nil, words: nil},
+            %{action: nil, preview: nil, methods: nil, words: nil},
             subject
           )},
        else: {:error, :invalid_prompt}
@@ -482,7 +484,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp optional_field?({_key, nil}), do: true
   defp optional_field?({:action, action}), do: is_binary(action)
   defp optional_field?({:preview, %{"operation" => op}}), do: is_binary(op)
-  defp optional_field?({:asker, %{"kind" => kind}}), do: is_binary(kind)
 
   defp optional_field?({:methods, methods}),
     do: is_list(methods) and Enum.all?(methods, &(&1 in @methods))

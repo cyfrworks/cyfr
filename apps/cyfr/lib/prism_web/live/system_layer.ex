@@ -58,10 +58,10 @@ defmodule PrismWeb.SystemLayer do
   or `{:cancelled, kind}` for a frame's request (below);
   the view's hook (`PrismWeb.SystemLayer.Hook`) takes it. A
   withdrawn prompt, and a credential entry it raised, report nothing: the
-  view that withdrew it has let it go. A
+  view that withdrew it has let it go; nor does putting a card away. A
   malformed prompt is not drawn and is `{:refused, :invalid_prompt}`. A
   refused confirmation shows its sentence, reports `{:refused, reason}`
-  and stays open, so the person can dismiss it. A confirmation prompt the
+  and stays open, so the person can close it. A confirmation prompt the
   layer opened from the stream, for another client's request, reports
   nothing. A nested view asks through the view that renders it, never
   past it: it sends its prompt to its parent, which places it in its own
@@ -77,6 +77,31 @@ defmodule PrismWeb.SystemLayer do
   the prompt offers "Request confirmation" instead,
   which submits the same request: it answers the `confirmation_required`
   signal, and the change waits for a proof given on another client.
+
+  ## One frame, two ways out
+
+  Every card is drawn in one frame: its title, one sentence (a change's,
+  in the words its operation declares, `Prima.Operation`), its body, the
+  facts a change binds open and the rest under Details, the status of a
+  record it waits on, and one footer. The footer's left button says no:
+  it cancels a confirmation still waiting for its proof
+  (`confirmation.cancel`, whichever of the person's clients asked for
+  it), refuses a frame's request, answers a question "Don't allow", once,
+  and ends a grant, a credential entry or a share unmade; once nothing is
+  left to say no to, it closes the card. Its right button is the card's
+  one act, and while a record waits for a proof this client can give,
+  that proof. The card's × and Escape put it away when what it asks
+  still waits (a confirmation, a question, a frame's request): that
+  decides nothing and reports nothing, and the card keeps what it holds
+  (its record, a secret the layer or the page keeps), so a proof given
+  elsewhere still completes the change and a fact still ends it. A card
+  with nothing waiting ends as its left button ends it. Each layer keeps,
+  per screen, the cards it put away, which its read of what waits passes
+  over. The top bar's count of what waits (`PrismWeb.TopbarLive`) brings
+  them back: its press is one event every layer's hook on the page hears
+  (`bring_back`), and each layer draws again what it put away and still
+  waits, a listening one reading what waits afresh. No frame brings a
+  card back or learns that one waits.
 
   What a confirmation dispatches, through `PrismWeb.Ops.call_tool/3`:
 
@@ -132,7 +157,7 @@ defmodule PrismWeb.SystemLayer do
       dispatched as the layer's own change once the person approves it,
       with the preview CYFR built of exactly that call drawn first and
       the frame that asked named beside it, never anything the frame
-      drew. Approving, refusing and dismissing each first decide the
+      drew. Approving, refusing and the left button each first decide the
       request its prompt names at its one authority (`Cyfr.Requests`),
       and only the first decision acts: one that comes after the request
       expired or was decided otherwise runs nothing. Approving reports
@@ -182,15 +207,14 @@ defmodule PrismWeb.SystemLayer do
   a flash or a log, and sent nowhere but in the repeat of that one change
   (`PrismWeb.Ops.call_tool/4`'s `confirmation_id:`). The prompt names the
   record by its public ref (`Prima.Confirmation.ref/1`), reads the
-  record's preview and the client that asked through `confirmation.pending`,
-  and shows them before any proof, with the ref's first characters, which
-  a terminal that asked prints whole. It offers a passkey of the person's
+  record's preview through `confirmation.pending`, and shows it before
+  any proof. It offers a passkey of the person's
   account where the record's `methods` offer one: this CYFR mints the
   record's `confirm` request (`confirmation.request`), and the browser
   opens the account pages with it in a new tab (`system_layer:hop`), so
   this page stays with its waiting change; the answer returns to the
-  sign-in page in that tab, which confirms the record. It offers cancel
-  too (`confirmation.cancel`).
+  sign-in page in that tab, which confirms the record. Its left button
+  cancels it (`confirmation.cancel`).
 
   The layer listens on `prompt.changes` while it is mounted on a
   connected page with a person behind it, unless it was mounted with
@@ -217,8 +241,7 @@ defmodule PrismWeb.SystemLayer do
   `call/5`. A repeat answered `confirmation_required` with the same secret
   is still waiting; a repeat refused cancels its record, and the prompt
   shows the refusal; a `voided`, `expired` or `cancelled` fact for the
-  ref ends the wait and says so. Dismissing one's own waiting request
-  cancels it.
+  ref ends the wait and says so.
 
   ## A reagent's question
 
@@ -232,12 +255,11 @@ defmodule PrismWeb.SystemLayer do
   so a read that races its fact draws one. It leaves on the question's
   `answered`, `expired` or `withdrawn` fact, letting go of any
   confirmation it waited on. The desktop's layer and the panel's draw
-  none. A choice sends its answer through `question.answer`; closing the
-  card without choosing, by the cross in its header or by Escape, is
-  "Don't allow", once, and the cross is the question card's one close
-  control. A card reports to the page
-  `:confirmed` once its answer is kept, and `:dismissed` when it is
-  closed, so a page that lists permissions reads them again; every other
+  none. A choice sends its answer through `question.answer`; the card's
+  "Don't allow" is "Don't allow", once, and its × or Escape puts it away,
+  answering nothing. A card reports to the page
+  `:confirmed` once its answer is kept, and `:dismissed` on its "Don't
+  allow", so a page that lists permissions reads them again; every other
   answer the layer hears of, given on another of the person's screens, is
   reported `:confirmed` under its card's id whether or not the layer drew
   that card, once for each question. A question's expiry or withdrawal
@@ -251,14 +273,14 @@ defmodule PrismWeb.SystemLayer do
   choices show again, unanswered. On every other screen of the person's
   that confirmation arrives from the stream, and goes in front of an open
   question card, which waits first in line and comes back when the
-  confirmation leaves: closing the confirmation there answers nothing.
+  confirmation leaves: cancelling the confirmation there answers nothing.
   Drawn as its own prompt, that confirmation, and the one the reagent's
   page asks for when its form sets the same answer, is titled by what it
   allows: the reagent, the action's title and everyone.
 
   The browser half (`assets/js/system_layer/`) draws the prompt in the
   top layer after leaving fullscreen and pointer lock, moves focus into it
-  and returns focus on close; Escape dismisses every prompt. Focus enters
+  and returns focus on close; Escape puts every prompt away. Focus enters
   at the prompt's first control, except on a question's card and a grant's
   sheet, where it enters at the heading (`data-focus-first`), so that
   Enter answers nothing, no choice or scrolling block is ringed as the
@@ -1548,13 +1570,19 @@ defmodule PrismWeb.SystemLayer do
 
   defp advance(socket), do: socket |> step() |> load_shown()
 
-  defp step(%{assigns: %{queue: [next | rest]}} = socket),
-    do:
-      socket
-      |> assign(current: next, queue: rest, error: nil)
-      |> mark_shown()
+  # The next card in line that is not put away; the ones put away keep
+  # their place.
+  defp step(%{assigns: %{queue: queue}} = socket) do
+    case Enum.split_while(queue, &away?/1) do
+      {away, [next | rest]} ->
+        socket
+        |> assign(current: next, queue: away ++ rest, error: nil)
+        |> mark_shown()
 
-  defp step(socket), do: assign(socket, current: nil, queue: [], error: nil, pairing: nil)
+      {away, []} ->
+        assign(socket, current: nil, queue: away, error: nil, pairing: nil)
+    end
+  end
 
   # The pairing prompt, as it is shown, has its list still to read.
   defp mark_shown(%{assigns: %{current: %{kind: :pairing, id: id}}} = socket),
@@ -1594,32 +1622,38 @@ defmodule PrismWeb.SystemLayer do
   # Events
   # ---------------------------------------------------------------------------
 
+  # The footer's left button: no to what the card asks.
   @impl true
   def handle_event("dismiss", %{"id" => id}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case socket.assigns.current do
-        %{id: ^id} = prompt ->
-          # A frame's request still waiting ends here, dismissed, as
-          # does one approved and waiting for its fresh confirmation,
-          # which the dismissal cancels; one decided already keeps that
-          # decision.
-          _decided = decided?(socket, prompt.subject)
-          _settled = settle_request(socket.assigns.context.instance, prompt.subject, :resolved)
-          socket = end_own_request(socket, prompt)
-          if reports?(socket, prompt), do: report(id, :dismissed)
-          socket = dismiss_question(socket, prompt)
+        %{id: ^id} = prompt -> {:noreply, dismiss(socket, prompt)}
+        _other -> {:noreply, socket}
+      end
+    end)
+  end
 
-          {:noreply,
-           socket
-           |> drop_prompt_asks(id)
-           |> forget_reenable(id)
-           |> advance()
-           |> restore_after_grant(id, :dismissed)}
+  # × or Escape: a card whose record still waits is put away, deciding
+  # nothing; any other card has nothing to keep and ends as its left
+  # button ends it.
+  def handle_event("put_away", %{"id" => id}, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case socket.assigns.current do
+        %{id: ^id} = prompt ->
+          if waits?(socket.assigns.panels, prompt),
+            do: {:noreply, put_away(socket, prompt)},
+            else: {:noreply, dismiss(socket, prompt)}
 
         _other ->
           {:noreply, socket}
       end
     end)
+  end
+
+  # The top bar's press: every card put away here comes back while its
+  # record still waits, and a listening layer reads again what waits.
+  def handle_event("bring_back", _params, socket) do
+    CyfrWeb.ContextGuard.guard(socket, &{:noreply, bring_back(&1)})
   end
 
   # A question's choice its card draws (`question_offered/1`), sent as its
@@ -1790,15 +1824,6 @@ defmodule PrismWeb.SystemLayer do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case open_panel(socket, ref) do
         {:ok, _panel} -> {:noreply, hop(socket, ref)}
-        :none -> {:noreply, socket}
-      end
-    end)
-  end
-
-  def handle_event("cancel_confirmation", %{"ref" => ref}, socket) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open_panel(socket, ref) do
-        {:ok, _panel} -> {:noreply, cancel(socket, ref)}
         :none -> {:noreply, socket}
       end
     end)
@@ -2415,28 +2440,85 @@ defmodule PrismWeb.SystemLayer do
   defp waiting?(socket, ref),
     do: match?(%{status: status} when status in [:waiting, :pending], socket.assigns.panels[ref])
 
-  # Dismissing one's own request still waiting for its proof cancels it.
-  defp end_own_request(socket, prompt) do
+  # The card ended by its left button, or by × when nothing waits: a
+  # frame's request still waiting ends here, dismissed, as does one
+  # approved and waiting for its fresh confirmation, which this cancels;
+  # one decided already keeps that decision. A question is not allowed,
+  # once.
+  defp dismiss(socket, %{id: id} = prompt) do
+    _decided = decided?(socket, prompt.subject)
+    _settled = settle_request(socket.assigns.context.instance, prompt.subject, :resolved)
+    socket = end_record(socket, prompt)
+    if reports?(socket, prompt), do: report(id, :dismissed)
+    socket = dismiss_question(socket, prompt)
+
+    socket
+    |> drop_prompt_asks(id)
+    |> forget_reenable(id)
+    |> advance()
+    |> restore_after_grant(id, :dismissed)
+  end
+
+  # Saying no to a record still waiting for its proof cancels it,
+  # whichever client of the person's asked for it.
+  defp end_record(socket, prompt) do
     case panel_of(socket.assigns.panels, prompt) do
-      {ref, %{own: true, origin: :page, status: :waiting} = panel} ->
-        Ops.call_tool(socket.assigns.context, "confirmation/cancel", %{"ref" => ref})
-        socket |> clear_forms(panel) |> drop_panel(ref)
-
-      {ref, %{own: true, origin: :page} = panel} ->
-        socket |> clear_forms(panel) |> drop_panel(ref)
-
-      {ref, %{own: false}} ->
-        drop_panel(socket, ref)
-
       {_ref, %{origin: :layer}} ->
         drop_prompt_asks(socket, prompt.id, cancel: true)
 
-      {ref, _panel} ->
-        drop_panel(socket, ref)
+      {ref, panel} ->
+        if panel.status in [:pending, :waiting],
+          do: Ops.call_tool(socket.assigns.context, "confirmation/cancel", %{"ref" => ref})
+
+        socket |> clear_forms(panel) |> drop_panel(ref)
 
       nil ->
         socket
     end
+  end
+
+  # Whether a card asks something that still waits, which × puts away
+  # rather than ends: a question; a frame's request not yet decided, or
+  # approved and waiting for its confirmation; a confirmation waiting for
+  # its proof.
+  defp waits?(_panels, %{kind: :question}), do: true
+
+  defp waits?(panels, %{kind: kind} = prompt) when kind in [:request, :confirmation] do
+    case panel_of(panels, prompt) do
+      {_ref, %{status: status}} -> status in [:pending, :waiting]
+      nil -> kind == :request and not Map.has_key?(prompt.subject, :refused)
+    end
+  end
+
+  defp waits?(_panels, _prompt), do: false
+
+  # A card put away keeps its place at the end of the line and all it
+  # holds (its record's panel, a secret the layer or the page keeps), so
+  # a proof given elsewhere still completes the change and a fact still
+  # ends it; it is drawn again only by `bring_back/1`.
+  defp put_away(socket, prompt),
+    do:
+      socket
+      |> assign(:queue, socket.assigns.queue ++ [Map.put(prompt, :away, true)])
+      |> advance()
+
+  defp away?(prompt), do: Map.get(prompt, :away, false)
+
+  # The cards put away here come back, behind any card shown, while what
+  # they ask still waits; one whose record ended meanwhile, which it was
+  # told already, goes. A listening layer then reads what waits again
+  # (`refresh/1`), drawing what no card here holds.
+  defp bring_back(socket) do
+    {away, queue} = Enum.split_with(socket.assigns.queue, &away?/1)
+    {back, ended} = Enum.split_with(away, &waits?(socket.assigns.panels, &1))
+
+    socket =
+      ended
+      |> Enum.reduce(socket, &drop_prompt_asks(&2, &1.id))
+      |> assign(:queue, queue ++ Enum.map(back, &Map.delete(&1, :away)))
+
+    socket = if is_nil(socket.assigns.current), do: advance(socket), else: socket
+    if shows_others?(socket), do: refresh(socket), else: socket
   end
 
   # A prompt the stream opened for another client's request reports
@@ -2481,13 +2563,6 @@ defmodule PrismWeb.SystemLayer do
     case Map.get(socket.assigns.panels, ref) do
       nil -> socket
       panel -> put_panel(socket, ref, %{panel | tab: true})
-    end
-  end
-
-  defp cancel(socket, ref) do
-    case Ops.call_tool(socket, "confirmation/cancel", %{"ref" => ref}) do
-      {:ok, _cancelled} -> assign(socket, :error, nil)
-      {:error, reason} -> assign(socket, :error, Ops.error_message(reason))
     end
   end
 
@@ -2659,7 +2734,7 @@ defmodule PrismWeb.SystemLayer do
   defp no_longer_waiting?({:not_found, "question", _ref}), do: true
   defp no_longer_waiting?(_reason), do: false
 
-  # A card closed without a choice is "Don't allow", once, whatever its
+  # The card's "Don't allow" is that answer, once, whatever its
   # store answers: the card goes either way, and comes back with the next
   # read of what waits if the answer did not land. Its page was told
   # `:dismissed`, so an answer that landed is not told again.
@@ -3006,17 +3081,28 @@ defmodule PrismWeb.SystemLayer do
         nil -> nil
       end
 
+    # A record is proven here only by a client with a person behind it;
+    # one with none waits for another client of the person.
+    proves = panel != nil and can_prove?(assigns[:context])
+    shell = PrismWeb.DeviceUnlockController.shell?(assigns[:context])
+    no = shown && no(shown, panel)
+    act = shown && act(shown, panel, may, proves, shell)
+
     assigns =
       assign(assigns,
         shown: shown,
         held_back: held_back,
         may: may,
         offered: offered,
-        # A record is proven here only by a client with a person behind it;
-        # one with none waits for another client of the person.
-        proves: panel != nil and can_prove?(assigns[:context]),
-        shell: PrismWeb.DeviceUnlockController.shell?(assigns[:context]),
         panel: panel,
+        shell: shell,
+        no: no,
+        act: act,
+        # What the card offers to press, named: its buttons hold again
+        # whenever it changes (`assets/js/system_layer/state.js`).
+        acts: shown && acts(no, act, offered),
+        away_label: shown && away_label(shown, assigns.panels),
+        next: Enum.reject(assigns.queue, &away?/1),
         focus: context_athanor(%{assigns: assigns})
       )
 
@@ -3027,6 +3113,7 @@ defmodule PrismWeb.SystemLayer do
       class="contents"
       data-open={to_string(not is_nil(@shown))}
       data-prompt-id={@shown && @shown.id}
+      data-acts={@acts}
     >
       <dialog
         id={"#{@id}-dialog"}
@@ -3049,7 +3136,7 @@ defmodule PrismWeb.SystemLayer do
                   # phone holds above the choices; a name is one word as long
                   # as the line at most.
                   do: "min-w-0 text-base font-normal [overflow-wrap:anywhere] focus:outline-none",
-                  else: "text-lg font-semibold focus:outline-none"
+                  else: "min-w-0 text-lg font-semibold focus:outline-none"
               }
             >
               <%= if @shown.kind == :question do %>
@@ -3058,26 +3145,25 @@ defmodule PrismWeb.SystemLayer do
                 {title(@shown)}
               <% end %>
             </h2>
-            <%!-- A question's one close, for a finger as for Escape: the
-              dismissal, "Don't allow", once. --%>
+            <%!-- Every card's ×, for a finger as for Escape: what still
+              waits is put away and decides nothing; anything else ends as
+              its left button ends it. --%>
             <button
-              :if={@shown.kind == :question}
               type="button"
-              phx-click="dismiss"
+              phx-click="put_away"
               phx-target={@myself}
               phx-value-id={@shown.id}
-              aria-label="Close, and don't allow it this time"
-              title="Close, and don't allow it this time"
-              data-test="question-close"
+              aria-label={@away_label}
+              title={@away_label}
+              data-test="prompt-close"
               class="-m-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-300 hover:bg-gray-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
             >
               <span aria-hidden="true" class="text-2xl leading-none">×</span>
             </button>
           </div>
-          <%!-- A question's card says what its cross does in the cross's
-            name and title alone. --%>
+          <%!-- A question's card says what it asks in its heading alone. --%>
           <p :if={@shown.kind != :question} id={"#{@id}-description"} class="text-sm text-gray-300">
-            {description(@shown)}
+            {sentence(@shown)}
           </p>
 
           <.standing prompt={@shown} may={@may} />
@@ -3094,14 +3180,7 @@ defmodule PrismWeb.SystemLayer do
             athanor_name={@athanor_name}
           />
 
-          <.panel
-            :if={@panel}
-            panel={@panel}
-            may={@proves}
-            shell={@shell}
-            myself={@myself}
-            id={@id}
-          />
+          <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
 
           <p :if={@error} role="alert" class="rounded border border-red-500 p-2 text-sm">
             <span class="font-semibold">Not done:</span> {@error}
@@ -3125,10 +3204,17 @@ defmodule PrismWeb.SystemLayer do
             button_class={&button_class/1}
           />
 
-          <.controls prompt={@shown} may={@may} myself={@myself} id={@id} panel={@panel} />
+          <.footer
+            prompt={@shown}
+            no={@no}
+            act={@act}
+            panel={@panel}
+            myself={@myself}
+            id={@id}
+          />
 
-          <p :if={@queue != []} class="text-xs text-gray-400">
-            {waiting(@queue)}
+          <p :if={@next != []} class="text-xs text-gray-400">
+            {waiting(@next)}
           </p>
         </div>
       </dialog>
@@ -3441,15 +3527,18 @@ defmodule PrismWeb.SystemLayer do
     """
   end
 
-  # A frame's request: CYFR's preview of the call that runs, and the frame
-  # that asked by its listing's name.
+  # A frame's request: CYFR's preview of the call that runs, and under
+  # Details the frame that asked by its listing's name and reference.
   defp body(%{prompt: %{kind: :request}} = assigns) do
     ~H"""
-    <section class="space-y-3" data-test="request" data-operation={@prompt.subject.operation}>
-      <.preview_list preview={@prompt.subject.preview} test="request-preview" />
-      <p class="text-sm" data-test="request-asker">
-        Asked by {@prompt.subject.asker.name} ({@prompt.subject.asker.ref}).
-      </p>
+    <section data-test="request" data-operation={@prompt.subject.operation}>
+      <.facts
+        preview={@prompt.subject.preview}
+        words={words_of(@prompt)}
+        id={"#{@id}-#{@prompt.id}"}
+        test="request-preview"
+        asker={@prompt.subject.asker}
+      />
     </section>
     """
   end
@@ -3464,171 +3553,163 @@ defmodule PrismWeb.SystemLayer do
   defp body(assigns), do: ~H""
 
   attr :preview, :map, required: true
+  attr :words, :map, default: nil
+  attr :consequence, :string, default: nil
+  attr :asker, :map, default: nil
+  attr :id, :string, required: true
   attr :test, :string, required: true
 
-  # A preview's rows as CYFR stored or built it: the change, what it
-  # concerns, where, and each detail by its name.
-  defp preview_list(assigns) do
+  # A change as CYFR stored or built it: the facts its approval binds
+  # open (what it concerns, where, and a program's consequence), and under
+  # Details each detail by the label its operation's words give it, the
+  # operation's name only when it declares no words, and the frame that
+  # asked. Details is closed as each card opens and left as the person
+  # sets it.
+  defp facts(assigns) do
+    assigns =
+      assign(assigns,
+        details:
+          for {name, value} <- Enum.sort(assigns.preview["details"] || %{}) do
+            {label(assigns.words, name), value}
+          end
+      )
+
     ~H"""
-    <dl class="grid grid-cols-3 gap-1 text-sm" data-test={@test}>
-      <dt class="text-gray-400">Change</dt>
-      <dd class="col-span-2 font-mono">{@preview["operation"]}</dd>
-      <dt :if={@preview["resource"]} class="text-gray-400">Concerning</dt>
-      <dd :if={@preview["resource"]} class="col-span-2">{@preview["resource"]}</dd>
-      <dt class="text-gray-400">In</dt>
-      <dd class="col-span-2">{@preview["athanor"]} at {@preview["home"]}</dd>
-      <%= for {name, value} <- Enum.sort(@preview["details"] || %{}) do %>
-        <dt class="text-gray-400">{name}</dt>
-        <dd class="col-span-2 break-all">{detail(value)}</dd>
-      <% end %>
-    </dl>
+    <div class="space-y-2" data-test={@test}>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt :if={@preview["resource"]} class="text-gray-400">Concerning</dt>
+        <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">{@preview["resource"]}</dd>
+        <dt class="text-gray-400">In</dt>
+        <dd class="[overflow-wrap:anywhere]">{@preview["athanor"]} at {@preview["home"]}</dd>
+      </dl>
+      <p :if={@consequence} class="text-sm" data-test="confirmation-consequence">
+        {@consequence}
+      </p>
+      <details
+        :if={@details != [] or is_nil(@words) or @asker}
+        id={"#{@id}-details"}
+        phx-mounted={JS.ignore_attributes(["open"])}
+        data-test="prompt-details"
+      >
+        <summary class="cursor-pointer rounded py-1 text-sm text-gray-300 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">
+          Details
+        </summary>
+        <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt :if={is_nil(@words)} class="text-gray-400">Change</dt>
+          <dd :if={is_nil(@words)} class="font-mono">{@preview["operation"]}</dd>
+          <%= for {label, value} <- @details do %>
+            <dt class="text-gray-400">{label}</dt>
+            <dd class="[overflow-wrap:anywhere]">{detail(value)}</dd>
+          <% end %>
+          <dt :if={@asker} class="text-gray-400">Asked by</dt>
+          <dd :if={@asker} class="[overflow-wrap:anywhere]" data-test="request-asker">
+            {@asker.name} ({@asker.ref})
+          </dd>
+        </dl>
+      </details>
+    </div>
     """
   end
 
+  defp label(%{labels: %{} = labels}, name), do: Map.get(labels, name, name)
+  defp label(_words, name), do: name
+
   attr :panel, :map, required: true
-  attr :may, :boolean, required: true
-  attr :shell, :boolean, default: false
-  attr :myself, :any, required: true
+  attr :kind, :atom, required: true
   attr :id, :string, required: true
 
-  # One pending confirmation: the home's preview and the client that asked,
-  # before any proof; this client's own request's status; and the proofs
-  # the record's methods offer, to a client that can give one. On a box's
-  # own screen, unlocked by its shell, the shell confirms: Prism hands it
-  # the public ref alone, and the shell fetches the preview from the home,
-  # draws it on its own page and asks for the PIN again before it signs.
-  defp panel(assigns) do
+  # The record a card asks about, or a change it made waits on: its facts
+  # (a frame's request draws its own call's above) and its status line.
+  defp record(assigns) do
+    entry = assigns.panel.entry
+
     assigns =
       assign(assigns,
-        entry: assigns.panel.entry,
-        methods: (assigns.panel.entry && assigns.panel.entry[:methods]) || [],
-        open: assigns.panel.status in [:pending, :waiting],
-        consequence: consequence(assigns.panel.entry)
+        preview: entry && entry[:preview],
+        words: words_of(%{subject: entry || %{}}),
+        consequence: consequence(entry)
       )
 
     ~H"""
     <section
-      class="space-y-3 rounded-md border border-gray-700 p-3"
-      aria-labelledby={"#{@id}-confirmation-title"}
+      class="space-y-3"
       data-test="confirmation"
       data-ref={@panel.ref}
       data-own={to_string(@panel.own)}
     >
-      <h3 id={"#{@id}-confirmation-title"} class="text-sm font-medium">
-        {if @panel.own, do: "Confirm your request", else: "A request waits for your confirmation"}
-      </h3>
-
-      <.preview_list
-        :if={@entry && @entry[:preview]}
-        preview={@entry.preview}
+      <.facts
+        :if={@preview && @kind != :request}
+        preview={@preview}
+        words={@words}
+        consequence={@consequence}
+        id={"#{@id}-#{@panel.ref}"}
         test="confirmation-preview"
       />
 
-      <p :if={@consequence} class="text-sm" data-test="confirmation-consequence">
-        {@consequence}
-      </p>
-
       <p
-        :if={is_nil(@entry) or is_nil(@entry[:preview])}
+        :if={is_nil(@preview) and @kind != :confirmation}
         class="text-sm"
         data-test="confirmation-preview"
       >
-        {@panel.entry && @panel.entry[:operation]}
-      </p>
-
-      <p :if={@entry && @entry[:asker]} class="text-sm" data-test="confirmation-asker">
-        Asked by {asker(@entry.asker)}<.asked_since asker={@entry.asker} />{this_page(@panel)}.
-      </p>
-
-      <p class="text-xs text-gray-400" data-test="confirmation-ref">
-        Request {short_ref(@panel.ref)}
+        {if @words, do: @words.title, else: @panel.entry && @panel.entry[:operation]}
       </p>
 
       <p
-        class="text-sm"
+        class="text-sm text-gray-300"
         role="status"
         data-test="confirmation-status"
         data-status={status_name(@panel.status)}
       >
         {status(@panel)}
       </p>
-
-      <div :if={@may and @open and @entry != nil} class="flex flex-wrap gap-2">
-        <a
-          :if={@shell}
-          href={PrismWeb.DeviceUnlockController.confirm_url(@panel.ref)}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-test="confirm-device"
-          class={button_class(true)}
-        >
-          Confirm on this device
-        </a>
-        <button
-          :if={"passkey" in @methods}
-          type="button"
-          phx-click="prove_passkey"
-          phx-target={@myself}
-          phx-value-ref={@panel.ref}
-          data-test="confirm-passkey"
-          class={button_class(true)}
-        >
-          Confirm with a passkey
-        </button>
-      </div>
-
-      <button
-        :if={@panel.status in [:pending, :waiting]}
-        type="button"
-        phx-click="cancel_confirmation"
-        phx-target={@myself}
-        phx-value-ref={@panel.ref}
-        data-test="confirm-cancel"
-        class={button_class(false)}
-      >
-        Cancel this request
-      </button>
     </section>
     """
   end
 
   attr :prompt, :map, required: true
-  attr :may, :boolean, required: true
+  attr :no, :map, required: true
+  attr :act, :any, required: true
+  attr :panel, :map, default: nil
   attr :myself, :any, required: true
   attr :id, :string, required: true
-  attr :panel, :map, default: nil
 
-  defp controls(assigns) do
+  # The card's one footer: on the left its no, on the right its one act.
+  defp footer(assigns) do
     ~H"""
-    <div class="flex flex-wrap justify-end gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 pt-4">
       <button
-        :if={@prompt.kind != :question}
         type="button"
-        phx-click="dismiss"
+        phx-click={@no.event}
         phx-target={@myself}
         phx-value-id={@prompt.id}
-        data-test="prompt-dismiss"
+        data-test={@no.test}
         class={button_class(false)}
       >
-        {dismiss_label(@prompt, @panel)}
+        {@no.label}
       </button>
+      <a
+        :if={@act == :device}
+        href={PrismWeb.DeviceUnlockController.confirm_url(@panel.ref)}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-test="confirm-device"
+        class={button_class(true)}
+      >
+        Confirm on this device
+      </a>
       <button
-        :if={
-          @may and @prompt.kind == :request and is_nil(@panel) and is_nil(@prompt.subject[:refused])
-        }
+        :if={@act == :passkey}
         type="button"
-        phx-click="request_refuse"
+        phx-click="prove_passkey"
         phx-target={@myself}
-        phx-value-id={@prompt.id}
-        data-test="request-refuse"
-        class={button_class(false)}
+        phx-value-ref={@panel.ref}
+        data-test="confirm-passkey"
+        class={button_class(true)}
       >
-        Refuse
+        Confirm with a passkey
       </button>
       <button
-        :if={
-          @may and @prompt.kind == :request and is_nil(@panel) and is_nil(@prompt.subject[:refused])
-        }
+        :if={@act == :approve}
         type="button"
         phx-click="request_approve"
         phx-target={@myself}
@@ -3639,38 +3720,104 @@ defmodule PrismWeb.SystemLayer do
         Approve
       </button>
       <button
-        :if={@may and @prompt.kind == :grant}
+        :if={match?({:grant, _ready}, @act)}
         type="button"
         phx-click="confirm"
         phx-target={@myself}
         phx-value-id={@prompt.id}
-        disabled={@prompt.kind == :grant and is_nil(@prompt.subject.preview)}
+        disabled={@act == {:grant, false}}
         data-test="prompt-confirm"
         class={[button_class(true), "disabled:opacity-50"]}
       >
         Grant
       </button>
       <button
-        :if={@prompt.kind == :credential_entry}
+        :if={match?({:save, _may}, @act)}
         type="submit"
         form={"#{@id}-credential"}
         data-test="credential-submit"
         class={button_class(true)}
       >
-        {if @may, do: "Save to vault", else: "Request confirmation"}
+        {if @act == {:save, true}, do: "Save to vault", else: "Request confirmation"}
       </button>
       <button
-        :if={@prompt.kind == :share}
+        :if={match?({:share, _may}, @act)}
         type="submit"
         form={"#{@id}-share"}
         data-test="share-submit"
         class={button_class(true)}
       >
-        {if @may, do: "Share", else: "Request confirmation"}
+        {if @act == {:share, true}, do: "Share", else: "Request confirmation"}
       </button>
     </div>
     """
   end
+
+  # The card's no, on its footer's left: a question is not allowed, once;
+  # a record waiting for its proof is cancelled; a frame's request not
+  # yet decided is refused; a grant, a credential and a share are not
+  # made. Once nothing is left to say no to, it closes the card.
+  defp no(%{kind: :question}, _panel), do: no_button("dismiss", "Don't allow")
+
+  defp no(_prompt, %{status: status}) when status in [:pending, :waiting],
+    do: no_button("dismiss", "Cancel")
+
+  defp no(%{kind: :request, subject: subject}, nil) when not is_map_key(subject, :refused),
+    do: no_button("request_refuse", "Refuse")
+
+  defp no(%{kind: kind}, _panel) when kind in [:grant, :credential_entry, :share],
+    do: no_button("dismiss", "Cancel")
+
+  defp no(_prompt, _panel), do: no_button("dismiss", "Close")
+
+  defp no_button("request_refuse" = event, label),
+    do: %{event: event, label: label, test: "request-refuse"}
+
+  defp no_button(event, label), do: %{event: event, label: label, test: "prompt-dismiss"}
+
+  # The card's one act, on its footer's right: while a record waits for a
+  # proof this client can give, that proof (on a box's own screen, its
+  # device; elsewhere, a passkey where the record's methods offer one);
+  # while it waits for another client, none; otherwise what the card's
+  # kind does.
+  defp act(_prompt, %{status: status, entry: %{} = entry}, _may, true, shell)
+       when status in [:pending, :waiting] do
+    cond do
+      shell -> :device
+      "passkey" in (entry[:methods] || []) -> :passkey
+      true -> nil
+    end
+  end
+
+  defp act(_prompt, %{status: status}, _may, _proves, _shell) when status in [:pending, :waiting],
+    do: nil
+
+  defp act(%{kind: :request, subject: subject}, nil, true, _proves, _shell),
+    do: if(Map.has_key?(subject, :refused), do: nil, else: :approve)
+
+  defp act(%{kind: :grant, subject: subject}, _panel, true, _proves, _shell),
+    do: {:grant, not is_nil(subject.preview)}
+
+  defp act(%{kind: :credential_entry}, _panel, may, _proves, _shell), do: {:save, may}
+  defp act(%{kind: :share}, _panel, may, _proves, _shell), do: {:share, may}
+  defp act(_prompt, _panel, _may, _proves, _shell), do: nil
+
+  # What the card offers to press, as one name: its no, its act and the
+  # question's choices.
+  defp acts(no, act, offered) do
+    act =
+      case act do
+        {kind, true} -> Atom.to_string(kind)
+        {kind, _false} -> "#{kind}-not-ready"
+        kind -> to_string(kind)
+      end
+
+    Enum.join([no.label, act, Enum.join(offered, ",")], "|")
+  end
+
+  # What × does, as its name says it.
+  defp away_label(prompt, panels),
+    do: if(waits?(panels, prompt), do: "Put away, and decide later", else: "Close")
 
   # A list a credential form is prefilled with, as its field spells one;
   # nothing when there is none, so the field starts empty.
@@ -3707,16 +3854,21 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :confirmation, action: :question_always_any, subject: subject}),
     do: always_any_title(subject[:preview])
 
-  # A record read without its entry (`Prompt.confirmation/2`'s bare
-  # record) still names its operation, whose declared words title it.
-  defp title(%{kind: :confirmation, subject: %{words: nil, operation: operation} = subject}),
-    do: confirmation_title(Sanctum.Catalog.words(operation), subject[:preview])
+  defp title(%{kind: :confirmation, subject: subject} = prompt),
+    do: confirmation_title(words_of(prompt), subject[:preview])
 
-  defp title(%{kind: :confirmation, subject: subject}),
-    do: confirmation_title(subject[:words], subject[:preview])
+  # A frame's request names the frame, then the change in its operation's
+  # words, its resource after them; an operation that declares none by
+  # its name.
+  defp title(%{kind: :request, subject: %{asker: %{name: name}} = subject} = prompt) do
+    case words_of(prompt) do
+      %{title: <<first::utf8, rest::binary>>} ->
+        "#{name} asks to #{String.downcase(<<first::utf8>>)}#{rest}#{resource(subject.preview)}"
 
-  defp title(%{kind: :request, subject: %{asker: %{name: name}, operation: operation}}),
-    do: "#{name} asks you to approve #{operation}"
+      _none ->
+        "#{name} asks you to approve #{subject.operation}"
+    end
+  end
 
   # Where a grant lands, as the person reads it: their own athanor as
   # theirs, any other by its name.
@@ -3734,6 +3886,20 @@ defmodule PrismWeb.SystemLayer do
       {:error, _unparsed} -> ref
     end
   end
+
+  # The words a change's operation declares for a person
+  # (`Prima.Operation`): those its confirmation's entry carries, or, for a
+  # record read without its entry (`Prompt.confirmation/2`'s bare record)
+  # and a frame's request, those its declaration gives by its name.
+  defp words_of(%{subject: %{words: %{} = words}}), do: words
+
+  defp words_of(%{subject: %{operation: operation}}) when is_binary(operation),
+    do: Sanctum.Catalog.words(operation)
+
+  defp words_of(_prompt), do: nil
+
+  defp resource(%{"resource" => resource}) when is_binary(resource), do: " " <> resource
+  defp resource(_preview), do: ""
 
   # A change as a question, in the words its operation declares
   # (`Prima.Operation`): the title, then the resource the preview names
@@ -3786,29 +3952,21 @@ defmodule PrismWeb.SystemLayer do
       "Nothing runs until you approve. This is what CYFR would run, as CYFR shows it: " <>
         "the tincture that asked drew none of it."
 
-  defp description(%{kind: :confirmation, subject: %{own: true}}),
-    do:
-      "You asked for a change that needs a fresh confirmation. Nothing changes until you " <>
-        "confirm it here or on another of your devices."
+  defp description(%{kind: :confirmation}), do: "Nothing changes until you confirm it."
 
-  defp description(%{kind: :confirmation}),
-    do:
-      "A client of yours asked for a change that needs a fresh confirmation. Check what it " <>
-        "would change and who asked before you confirm."
+  # The card's one sentence: what a change does, as its operation's words
+  # say it, or what the card's kind says.
+  defp sentence(%{kind: kind} = prompt) when kind in [:confirmation, :request] do
+    case words_of(prompt) do
+      %{sentence: sentence} -> sentence
+      _none -> description(prompt)
+    end
+  end
 
-  defp dismiss_label(%{kind: :confirmation}, %{own: true, status: :waiting}), do: "Cancel"
-  defp dismiss_label(%{kind: :confirmation}, %{own: false, status: :pending}), do: "Not now"
-  defp dismiss_label(%{kind: :confirmation}, _panel), do: "Close"
-  defp dismiss_label(%{kind: :request, subject: %{refused: true}}, _panel), do: "Close"
-  defp dismiss_label(%{kind: :request}, _panel), do: "Not now"
-  defp dismiss_label(_prompt, _panel), do: "Dismiss"
+  defp sentence(prompt), do: description(prompt)
 
   defp offer_label(%{offer: :retry}), do: "Try again"
   defp offer_label(%{offer: :kept}), do: "Restore the last working one"
-
-  # A record's public ref as the terminal that asked prints it, cut to
-  # its first characters: enough to tell which waiting request is which.
-  defp short_ref(ref), do: String.slice(ref, 0, 12) <> "…"
 
   defp waiting([_one]), do: "One more prompt is waiting."
   defp waiting(queue), do: "#{length(queue)} more prompts are waiting."
@@ -3873,43 +4031,6 @@ defmodule PrismWeb.SystemLayer do
 
   def grants_asking_again(all) when is_list(all),
     do: "The #{length(all)} grants that use it will ask again: #{Enum.join(all, ", ")}."
-
-  # The client that asked, as the home named it: a hint, never a proof.
-  defp asker(%{"kind" => "client"} = asker), do: "a paired device#{named(asker)}"
-  defp asker(%{"kind" => "key"} = asker), do: "an API key#{named(asker)}"
-  defp asker(%{"kind" => "frame"} = asker), do: "a tincture#{named(asker)}"
-  defp asker(%{"kind" => "unbound"}), do: "this CYFR"
-
-  defp asker(%{"kind" => "session"} = asker),
-    do: "a browser signed in#{if asker["name"], do: " with #{asker["name"]}", else: ""}"
-
-  defp asker(_asker), do: "a client of yours"
-
-  # Since when a browser that asked has been signed in, an instant the
-  # dialog shows in the reader's own zone (`local_time/1`); nothing for
-  # any other asker, or a time that cannot be read.
-  attr :asker, :map, required: true
-
-  defp asked_since(assigns) do
-    assigns = assign(assigns, :at, signed_in_since(assigns.asker))
-
-    ~H"<span :if={@at}> since <.local_time at={@at} /></span>"
-  end
-
-  defp signed_in_since(%{"kind" => "session", "since" => since}) when is_binary(since) do
-    case DateTime.from_iso8601(since) do
-      {:ok, _at, _offset} -> since
-      _unread -> nil
-    end
-  end
-
-  defp signed_in_since(_asker), do: nil
-
-  defp this_page(%{own: true}), do: " (this page)"
-  defp this_page(_panel), do: ""
-
-  defp named(%{"name" => name}) when is_binary(name) and name != "", do: " named #{name}"
-  defp named(_asker), do: ""
 
   defp status_name({:refused, _reason}), do: "refused"
   defp status_name({:uncertain, _reason}), do: "uncertain"

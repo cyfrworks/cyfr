@@ -12,7 +12,20 @@ defmodule PrismWeb.TopbarLive do
   the person, how many files
   people have offered the person and wait for their answer (`file/offers`,
   read again whenever their own topic, `Cyfr.Bus.file_offers/1`, says one
-  moved), and — for a platform admin — how many door requests wait.
+  moved), how many of the person's confirmations, reagents' questions and
+  frames' requests wait for their answer, and — for a platform admin — how
+  many door requests wait.
+
+  What waits for the person's answer is counted from attention's one list,
+  the person's `attention.changes` (`Cyfr.Providers.Attention`), opened
+  through the gate (`Sanctum.Gate.open_stream/3`) and opened again at its
+  grant's deadline: the items the system layer presents, whose
+  destination is a `ref`, read again whenever the stream says an item
+  moved; it hides at none. A card put away waits
+  there (`PrismWeb.SystemLayer`): the count's press dispatches
+  `cyfr:bring-back` in the page, which every system layer's hook on it
+  hears, so each layer draws again what it put away and still waits. The
+  system draws the count and the card; no frame is told of either.
 
   In `dev` it also carries the live indicators, each a small icon/badge
   with a click-to-expand popover:
@@ -43,6 +56,10 @@ defmodule PrismWeb.TopbarLive do
   @recent_tincture_limit 5
   @max_in_flight_builds 5
   @running_executions_limit 20
+
+  # The stream of what waits for the person, whose items the system layer
+  # presents are counted on the bar.
+  @answers "attention.changes"
 
   # The indicator refresh window and drain order; see `refresh/2`.
   @refresh_window_ms 250
@@ -85,6 +102,8 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:athanor_route, PrismWeb.Focus.route_of(ctx))
      |> assign(:platform_requests, 0)
      |> assign(:offers_waiting, 0)
+     |> assign(:answers_waiting, 0)
+     |> assign(:hearing, nil)
      |> assign(:open_popover, nil)
      |> assign(:system_status, nil)
      |> assign(:running_requests, [])
@@ -146,6 +165,7 @@ defmodule PrismWeb.TopbarLive do
       socket
       |> assign(:platform_requests, platform_requests(ctx))
       |> load_offers_waiting()
+      |> hear_answers()
       |> load_initial_state()
 
     {:noreply, socket}
@@ -221,6 +241,23 @@ defmodule PrismWeb.TopbarLive do
     {:noreply, load_offers_waiting(socket)}
   end
 
+  # An item of what waits for the person moved: the messages already
+  # queued behind this one ask for the same count.
+  def handle_info(%Bus.Attention{}, socket) do
+    drain_attention_messages()
+    {:noreply, load_answers_waiting(socket)}
+  end
+
+  # The stream's grant reached its deadline: opened again through the
+  # gate, which decides it afresh.
+  def handle_info(
+        {:hear_answers, grant_id},
+        %{assigns: %{hearing: %{grant: %{grant_id: grant_id}}}} = socket
+      ),
+      do: {:noreply, hear_answers(socket)}
+
+  def handle_info({:hear_answers, _ended}, socket), do: {:noreply, socket}
+
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
@@ -240,6 +277,14 @@ defmodule PrismWeb.TopbarLive do
   defp drain_offer_messages do
     receive do
       %Bus.FileOffer{} -> drain_offer_messages()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp drain_attention_messages do
+    receive do
+      %Bus.Attention{} -> drain_attention_messages()
     after
       0 -> :ok
     end
@@ -278,6 +323,58 @@ defmodule PrismWeb.TopbarLive do
         socket
     end
   end
+
+  # The person's `attention.changes`, opened through the gate under the
+  # page's context and heard by this view until its grant's deadline, when
+  # it is opened again; the count read afresh with each open. A refused
+  # open leaves the count as the last read gave it.
+  defp hear_answers(socket) do
+    ctx = socket.assigns.context
+    actor = Sanctum.Context.actor(ctx)
+
+    case socket.assigns.hearing do
+      %{topic: topic} -> Bus.unsubscribe(actor, topic)
+      nil -> :ok
+    end
+
+    with true <- is_binary(ctx.user_id),
+         {:ok, grant} <- Sanctum.Gate.open_stream(ctx, @answers, ctx.user_id),
+         topic = Bus.granted_topic(actor, grant),
+         :ok <- Bus.subscribe(actor, topic) do
+      remaining = max(DateTime.diff(grant.deadline, DateTime.utc_now(), :millisecond), 0)
+      Process.send_after(self(), {:hear_answers, grant.grant_id}, remaining)
+
+      socket
+      |> assign(:hearing, %{grant: grant, topic: topic})
+      |> load_answers_waiting()
+    else
+      _refused -> assign(socket, :hearing, nil)
+    end
+  end
+
+  # How many of the items the stream holds now the system layer presents
+  # (their destination a `ref`): the person's confirmations, questions
+  # and frames' requests. The stream's current state is read as its
+  # declaration reads it, projected to the grant's fields, as every holder
+  # of a stream reads it. A count that cannot be read keeps the one the
+  # bar last showed.
+  defp load_answers_waiting(%{assigns: %{hearing: %{grant: grant}}} = socket) do
+    with {:ok, {_provider, %Prima.Provider.Stream{refresh: {module, function}}}} <-
+           Sanctum.Catalog.lookup_stream(@answers),
+         {:ok, items} when is_list(items) <-
+           apply(module, function, [socket.assigns.context, grant.subject]) do
+      count =
+        items
+        |> Enum.map(&Prima.StreamGrant.project(grant, &1))
+        |> Enum.count(&match?(%{"destination" => %{kind: "ref"}}, &1))
+
+      assign(socket, :answers_waiting, count)
+    else
+      _unread -> socket
+    end
+  end
+
+  defp load_answers_waiting(socket), do: socket
 
   defp load_initial_state(socket) do
     if socket.assigns[:authenticated] and socket.assigns[:ui_mode] == "dev" do
@@ -554,6 +651,19 @@ defmodule PrismWeb.TopbarLive do
           <span class="h-1.5 w-1.5 rounded-full bg-blue-400" />
           {@offers_waiting} {if @offers_waiting == 1, do: "offer", else: "offers"}
         </.link>
+        <!-- What waits for the person's answer: its press brings back
+             every system card put away on this page -->
+        <button
+          :if={@answers_waiting > 0}
+          type="button"
+          id="answers-waiting"
+          phx-click={Phoenix.LiveView.JS.dispatch("cyfr:bring-back")}
+          class="inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/30"
+          title="Waiting for your answer: open it again"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-violet-400" />
+          {@answers_waiting} waiting
+        </button>
         <!-- Search: the palette, by click as well as ⌘⇧K -->
         <button
           :if={@authenticated}

@@ -113,8 +113,8 @@ describe("dismissal", () => {
     return run([{type: "ready", attempt: opening.attempt}], opening).state
   }
 
-  test("Escape dismisses every prompt", () => {
-    assert.deepEqual(run([{type: "cancel"}], shown()).effects, ["push-dismiss"])
+  test("Escape puts every prompt away", () => {
+    assert.deepEqual(run([{type: "cancel"}], shown()).effects, ["push-put-away"])
   })
 
   test("a dialog the browser closed while it is open is shown again, after leaving fullscreen", () => {
@@ -188,6 +188,17 @@ describe("a prompt's buttons hold as it is drawn", () => {
     const {state, effects} = run([{type: "ready", attempt: opening.attempt, at: 2010}], opening)
     assert.deepEqual(effects, ["show", "focus-first", "hold"])
     assert.equal(state.heldAt, 2010)
+  })
+
+  test("what a shown prompt offers to press changing holds its buttons again, from the change", () => {
+    const offered = {...open("p1"), acts: "Cancel||", at: 0}
+    const {state: released} = run([offered, lapse(500)], drawnAt(0))
+    assert.equal(released.heldAt, null)
+    const {state, effects} = run([{...offered, acts: "Cancel|passkey|", at: 4000}], released)
+    assert.deepEqual(effects, ["hold"])
+    assert.equal(state.heldAt, 4000)
+    assert.deepEqual(transition(state, press(4300)).effects, ["hold"], "the new act, pressed 300 ms after it was drawn")
+    assert.deepEqual(run([{...offered, acts: "Cancel|passkey|", at: 5000}], state).effects, [], "the same acts drawn again")
   })
 
   test("no press is held while no prompt shows", () => {

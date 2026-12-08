@@ -313,6 +313,22 @@ defmodule PrismWeb.SystemLayerTest do
 
   defp end_views, do: Cyfr.Test.Sandbox.end_views()
 
+  # A credential another session of the person asks for, which waits for
+  # its proof and opens its card here from the stream: its ref.
+  defp asked_elsewhere!(view, ctx, name) do
+    assert {:error, {:confirmation_required, %{id: id}}} =
+             PrismWeb.Ops.call_tool(other_session!(ctx), "vault/create", %{
+               "name" => "#{name}-#{System.unique_integer([:positive])}",
+               "kind" => "api_key",
+               "fields" => %{"KEY" => "x"},
+               "destination" => %{"hosts" => ["api.example.com"]}
+             })
+
+    ref = Prima.Confirmation.ref(id)
+    wait_until(fn -> open_prompt(view) == Prompt.confirmation_id(ref) end, 2_000, "opened")
+    ref
+  end
+
   defp person_context(user, athanor) do
     Context.build(
       instance: Arca.Test.SuiteBoot.instance(),
@@ -434,7 +450,7 @@ defmodule PrismWeb.SystemLayerTest do
       refute html =~ ~s(data-needs=)
 
       assert has_element?(view, ~s(button[type="button"][phx-click="confirm"]), "Grant")
-      assert has_element?(view, ~s(button[type="button"][phx-click="dismiss"]), "Dismiss")
+      assert has_element?(view, ~s(button[type="button"][phx-click="dismiss"]), "Cancel")
       assert html =~ "focus-visible:ring-2"
     end
 
@@ -4527,13 +4543,12 @@ defmodule PrismWeb.SystemLayerTest do
           held_secret(view)
         end)
 
-      # The page shows the change waiting, with the home's preview and this
-      # client as the asker, never the request's secret or the value.
+      # The page shows the change waiting, with the home's preview, never
+      # the request's secret or the value.
       html = render(view)
       assert html =~ ~s(data-status="waiting")
       assert html =~ ~s(data-own="true")
       assert has_element?(view, ~s([data-test="confirmation-preview"]), name)
-      assert has_element?(view, ~s([data-test="confirmation-asker"]), "a browser signed in")
       refute html =~ id
       refute log =~ id
       refute html =~ secret
@@ -4634,7 +4649,9 @@ defmodule PrismWeb.SystemLayerTest do
       no_outcome("c3")
     end
 
-    test "a request cancelled from its prompt ends the wait and says so", %{view: view, ctx: ctx} do
+    test "a request cancelled by its card's left button ends the wait and the card, and the " <>
+           "frame hears it dismissed",
+         %{view: view, ctx: ctx} do
       prompt(view, credential("c4", "system-layer-cancel-#{System.unique_integer([:positive])}"))
 
       view
@@ -4646,15 +4663,10 @@ defmodule PrismWeb.SystemLayerTest do
 
       ref = Prima.Confirmation.ref(held_secret(view))
 
-      view |> element(~s([data-test="confirm-cancel"])) |> render_click()
+      view |> element(~s([data-test="prompt-dismiss"]), "Cancel") |> render_click()
 
-      wait_until(
-        fn -> render(view) =~ ~s(data-status="cancelled") end,
-        2_000,
-        "the cancelled fact"
-      )
-
-      assert render(view) =~ "Cancelled. Nothing was changed."
+      assert open_prompt(view) == nil
+      assert outcome("c4") == :dismissed
       assert {:ok, %{state: "cancelled"}} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
       end_views()
     end
@@ -5306,7 +5318,7 @@ defmodule PrismWeb.SystemLayerTest do
       refute render(view) =~ "Confirm mcp_servers.create"
     end
 
-    test "opens on every client from the stream, shows the preview and the asker before the proof, and is confirmed by its ref",
+    test "opens on every client from the stream, shows the preview in its operation's words before the proof, and is confirmed by its ref",
          %{view: view, ctx: ctx, user: user} do
       authenticator = Sanctum.TestContext.passkey!(user.user_id)
       other = other_session!(ctx)
@@ -5327,17 +5339,15 @@ defmodule PrismWeb.SystemLayerTest do
       prompt_id = Prompt.confirmation_id(ref)
       wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "the opened fact")
 
-      # Before any proof: what it would change, where, and which client
-      # asked; this client did not.
+      # Before any proof: what it would change and where, in its
+      # operation's words; this client did not ask.
       html = render(view)
       assert html =~ ~s(data-kind="confirmation")
       assert html =~ ~s(data-own="false")
       # Titled in the words its operation is declared with.
       assert has_element?(view, "#system-layer-title", "Add the credential #{name}?")
-      refute html =~ "Confirm vault.create"
-      assert has_element?(view, ~s([data-test="confirmation-preview"]), "vault.create")
+      refute html =~ "vault.create"
       assert has_element?(view, ~s([data-test="confirmation-preview"]), name)
-      assert has_element?(view, ~s([data-test="confirmation-asker"]), "a browser signed in")
       assert has_element?(view, ~s([data-test="confirm-passkey"]))
       refute html =~ id
       refute html =~ "sk-elsewhere"
@@ -5352,6 +5362,47 @@ defmodule PrismWeb.SystemLayerTest do
 
       wait_until(fn -> open_prompt(view) == nil end, 2_000, "the consumed fact")
       no_outcome(prompt_id)
+      end_views()
+    end
+
+    test "× puts it away deciding nothing: the record still waits, the layer's next read of " <>
+           "what waits passes over it, and the top bar's press draws it again",
+         %{view: view, ctx: ctx} do
+      ref = asked_elsewhere!(view, ctx, "put-away")
+      prompt_id = Prompt.confirmation_id(ref)
+
+      view |> element(~s([data-test="prompt-close"])) |> render_click()
+      assert open_prompt(view) == nil
+      assert {:ok, %{state: "pending"}} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
+
+      # The layer reads what waits again, as at its grant's deadline: the
+      # card put away is passed over.
+      Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+        id: "system-layer",
+        listen: :ended
+      )
+
+      assert open_prompt(view) == nil
+
+      # The top bar's press, which every layer's hook on the page hands on.
+      view |> layer() |> render_click("bring_back", %{})
+      assert open_prompt(view) == prompt_id
+      assert render(view) =~ ~s(data-status="pending")
+      assert has_element?(view, ~s([data-test="confirm-passkey"]))
+      no_outcome(prompt_id)
+      end_views()
+    end
+
+    test "its footer's left button cancels it, though another client asked", %{
+      view: view,
+      ctx: ctx
+    } do
+      ref = asked_elsewhere!(view, ctx, "said-no")
+
+      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Cancel")
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      assert open_prompt(view) == nil
+      assert {:ok, %{state: "cancelled"}} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
       end_views()
     end
 
@@ -5441,7 +5492,7 @@ defmodule PrismWeb.SystemLayerTest do
   end
 
   describe "a record pending before the layer listened" do
-    test "is shown as the layer mounts, with its preview and the client that asked",
+    test "is shown as the layer mounts, with its preview",
          %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
@@ -5469,7 +5520,6 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ ~s(data-own="false")
       assert html =~ ~s(data-status="pending")
       assert has_element?(view, ~s([data-test="confirmation-preview"]), name)
-      assert has_element?(view, ~s([data-test="confirmation-asker"]), "a browser signed in")
       refute html =~ id
       end_views()
     end
@@ -5858,7 +5908,13 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert html =~ ~s(data-kind="confirmation")
       assert html =~ ~s(data-standing="none")
-      assert has_element?(view, ~s([data-test="confirmation-preview"]), "vault.create")
+
+      assert has_element?(
+               view,
+               ~s([data-test="confirmation-preview"]),
+               "Home at https://home.example"
+             )
+
       refute has_element?(view, ~s([data-test="confirm-passkey"]))
     end
 
@@ -5880,48 +5936,6 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert has_element?(view, "#system-layer-title", "Make the API key?")
       refute has_element?(view, "#system-layer-title", "Confirm a change")
-    end
-
-    # Since when the browser that asked is signed in is an instant the
-    # dialog's script shows in the reader's own zone, as every time is.
-    test "says since when the browser that asked is signed in, in the reader's own zone",
-         %{view: view} do
-      ref = Prima.Confirmation.ref("cnf_" <> String.duplicate("B", 43))
-
-      {:ok, confirmation} =
-        Prompt.confirmation(
-          %{
-            ref: ref,
-            operation: "vault.create",
-            action: "credential_entry",
-            preview: %{"operation" => "vault.create"},
-            asker: %{"kind" => "session", "name" => "passkey", "since" => "2026-12-07T01:25:00Z"},
-            expires_at: DateTime.add(DateTime.utc_now(), 300),
-            methods: ["passkey"]
-          },
-          false
-        )
-
-      prompt(view, confirmation)
-
-      assert has_element?(
-               view,
-               ~s([data-test="confirmation-asker"] time[data-local][datetime="2026-12-07T01:25:00Z"])
-             )
-
-      refute view
-             |> element(~s([data-test="confirmation-asker"]))
-             |> render()
-             |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
-
-      assert view
-             |> element(~s([data-test="confirmation-asker"]))
-             |> render()
-             |> LazyHTML.from_fragment()
-             |> LazyHTML.text()
-             |> String.replace(~r/\s+/, " ")
-             |> String.trim() ==
-               "Asked by a browser signed in with passkey since 2026-12-07 01:25 UTC."
     end
   end
 
@@ -6519,8 +6533,9 @@ defmodule PrismWeb.SystemLayerTest do
           {%{id: "k-pairing", kind: :pairing, action: :pairing_revocation, subject: %{}},
            "Remove a device from this CYFR"},
         request: {request_prompt("k-request"), "Nothing runs until you approve."},
-        confirmation: {confirmation, "A client of yours asked for a change"},
-        # A question's card says what its cross does in the cross alone.
+        # A confirmation's sentence is its operation's declared one.
+        confirmation: {confirmation, "Whoever holds it acts as you, within its scope"},
+        # A question's card says what it asks in its heading alone.
         question: {question, nil}
       }
     end
@@ -6592,24 +6607,26 @@ defmodule PrismWeb.SystemLayerTest do
         else
           refute has_element?(view, "#system-layer-description"), inspect(kind)
           refute render(view) =~ "aria-describedby=\"system-layer-description\"", inspect(kind)
-
-          assert has_element?(
-                   view,
-                   ~s([data-test="question-close"][aria-label="Close, and don't allow it this time"][title="Close, and don't allow it this time"])
-                 )
         end
 
-        # A question's card alone draws the cross in its header, its one
-        # close; here it is closed as the browser's Escape closes it.
-        assert has_element?(view, ~s([data-test="question-close"])) == (kind == :question),
+        # Every card draws the × in its header, named for what it does, and
+        # its no on its footer's left; here each is closed by its ×, which
+        # puts away what still waits.
+        away =
+          if kind in [:confirmation, :question, :request],
+            do: "Put away, and decide later",
+            else: "Close"
+
+        assert has_element?(
+                 view,
+                 ~s([data-test="prompt-close"][aria-label="#{away}"][title="#{away}"])
+               ),
                inspect(kind)
 
-        refute kind == :question and has_element?(view, ~s([data-test="prompt-dismiss"]))
+        assert has_element?(view, ~s([data-test="prompt-dismiss"], [data-test="request-refuse"])),
+               inspect(kind)
 
-        if kind == :question,
-          do: view |> layer() |> render_click("dismiss", %{"id" => prompt.id}),
-          else: view |> element(~s(button[phx-click="dismiss"])) |> render_click()
-
+        view |> element(~s([data-test="prompt-close"])) |> render_click()
         assert open_prompt(view) == nil, inspect(kind)
       end
     end

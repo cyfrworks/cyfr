@@ -90,13 +90,17 @@ function fakeDialog(doc, calls, controls) {
   return dialog
 }
 
-let doc, calls, dialog, controls, hook, pushed
+let doc, calls, dialog, controls, hook, pushed, win
 
 beforeEach(() => {
   calls = []
   pushed = []
   doc = fakeDocument(calls)
   globalThis.document = doc
+  // The window's own events, as the top bar's press dispatches them.
+  win = new EventTarget()
+  globalThis.addEventListener = win.addEventListener.bind(win)
+  globalThis.removeEventListener = win.removeEventListener.bind(win)
   controls = [
     control(doc, "prompt_id", {type: "hidden"}),
     control(doc, "secret", {type: "password"}),
@@ -110,6 +114,8 @@ afterEach(() => {
   hook?.destroyed()
   hook = null
   delete globalThis.document
+  delete globalThis.addEventListener
+  delete globalThis.removeEventListener
 })
 
 // The frames' moment to see a fullscreen exit, taken at once here; the
@@ -253,14 +259,14 @@ describe("focus", () => {
 })
 
 describe("Escape", () => {
-  test("dismisses a prompt, naming the prompt it was drawn for", async () => {
+  test("puts a prompt away, naming the prompt it was drawn for", async () => {
     await shown(openPrompt("p7"))
 
     const cancel = new Event("cancel", {cancelable: true})
     dialog.dispatchEvent(cancel)
 
     assert.equal(cancel.defaultPrevented, true, "the browser does not close it; the server does")
-    assert.deepEqual(pushed, [{target: hook.el, event: "dismiss", payload: {id: "p7"}}])
+    assert.deepEqual(pushed, [{target: hook.el, event: "put_away", payload: {id: "p7"}}])
   })
 
   test("a prompt the browser closed anyway is shown again", async () => {
@@ -270,6 +276,20 @@ describe("Escape", () => {
     await flush()
 
     assert.equal(dialog.open, true)
+  })
+})
+
+describe("the top bar's count", () => {
+  test("its press brings back what this layer put away, while the layer is on the page", async () => {
+    await shown()
+    win.dispatchEvent(new Event("cyfr:bring-back"))
+    assert.deepEqual(pushed, [{target: hook.el, event: "bring_back", payload: {}}])
+
+    const gone = hook
+    hook.destroyed()
+    hook = null
+    win.dispatchEvent(new Event("cyfr:bring-back"))
+    assert.deepEqual(pushed, [{target: gone.el, event: "bring_back", payload: {}}], "a layer gone hears nothing")
   })
 })
 
@@ -368,6 +388,23 @@ describe("a prompt's buttons hold as it is drawn", () => {
     assert.deepEqual(held(), asHeld())
     pass(100)
     assert.deepEqual(press("click", controls.find((c) => c.name === "confirm")), {prevented: true, stopped: true})
+  })
+
+  test("a card whose footer offers another act holds its buttons from that moment, and the same acts drawn again do not", async () => {
+    const offering = (acts) => ({...openPrompt("p1"), acts})
+    await drawn(offering("Cancel||"))
+    pass(500)
+    assert.deepEqual(held(), asFree())
+
+    hook.el.dataset = offering("Cancel|passkey|")
+    hook.updated()
+    assert.deepEqual(held(), asHeld())
+    pass(100)
+    assert.deepEqual(press("click", controls.find((c) => c.name === "confirm")), {prevented: true, stopped: true})
+
+    pass(500)
+    hook.updated()
+    assert.deepEqual(held(), asFree())
   })
 
   test("a patch that drops the marks while the prompt holds is marked again, and one after the hold is not", async () => {

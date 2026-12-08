@@ -17,11 +17,15 @@ import {shownTime} from "../local_time.js"
  * it shows, a frame that takes fullscreen or pointer lock again is made to
  * leave them and the prompt is shown above it again. Focus moves into the
  * prompt and returns to where it was when the prompt closes; Tab and
- * Shift+Tab wrap inside it. Escape dismisses every prompt; only the server
- * closes a prompt.
+ * Shift+Tab wrap inside it. Escape puts every prompt away, as its × does;
+ * only the server closes a prompt. The top bar's count of what waits
+ * brings back what was put away: its press dispatches `cyfr:bring-back`,
+ * which every layer's hook on the page hears on the window and hands to
+ * its layer (`bring_back`). No frame hears it.
  *
- * A prompt's buttons and choices (`HELD`) hold as it is drawn, and as the
- * next prompt in the queue takes its place, until `HOLD_MS` have passed
+ * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
+ * prompt in the queue takes its place, and as what it offers to press
+ * changes (the root's `data-acts`), until `HOLD_MS` have passed
  * with no press on it (`state.js`): each is marked `aria-disabled` and drawn
  * dimmed meanwhile, marked again after every patch of the page, and a click
  * on one is dropped before LiveView hears it. A pointer, a key or a click
@@ -230,6 +234,8 @@ export default {
       // A key typed into a prompt is the prompt's alone.
       if (event.stopPropagation) event.stopPropagation()
     }
+    // The top bar's press: what this layer put away comes back.
+    this.onBringBack = () => this.pushEventTo(this.el, "bring_back", {})
     this.onEscalated = () => {
       const doc = globalThis.document
       if (doc.fullscreenElement || doc.pointerLockElement) this.dispatch({type: "escalated"})
@@ -251,6 +257,7 @@ export default {
     for (const type of PRESSES) this.dialog.addEventListener(type, this.onPress, true)
     globalThis.document.addEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.addEventListener("pointerlockchange", this.onEscalated)
+    globalThis.addEventListener("cyfr:bring-back", this.onBringBack)
 
     localTimes(this.dialog)
     this.ticker = null
@@ -290,6 +297,7 @@ export default {
     for (const type of PRESSES) this.dialog.removeEventListener(type, this.onPress, true)
     globalThis.document.removeEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.removeEventListener("pointerlockchange", this.onEscalated)
+    globalThis.removeEventListener("cyfr:bring-back", this.onBringBack)
   },
 
   // A question's time left moves each second, in the browser, from the
@@ -420,7 +428,8 @@ export default {
     this.dispatch({
       type: "sync",
       open: this.el.dataset.open === "true",
-      promptId: this.el.dataset.promptId || null
+      promptId: this.el.dataset.promptId || null,
+      acts: this.el.dataset.acts || null
     })
   },
 
@@ -501,8 +510,8 @@ export default {
         break
       }
 
-      case "push-dismiss":
-        this.pushEventTo(this.el, "dismiss", {id: this.layer.promptId})
+      case "push-put-away":
+        this.pushEventTo(this.el, "put_away", {id: this.layer.promptId})
         break
 
       case "hold":

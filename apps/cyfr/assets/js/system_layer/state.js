@@ -12,9 +12,11 @@
  *
  * Every prompt is modal: everything else inert, focus trapped in it.
  *
- * A prompt's buttons hold as it is drawn: from its `show`, and from the
- * moment the next prompt in the queue takes its place, they take no press
- * until `HOLD_MS` have passed with none. A press within the hold is ignored
+ * A prompt's buttons hold as it is drawn: from its `show`, from the
+ * moment the next prompt in the queue takes its place, and from the moment
+ * what the shown prompt offers to press changes (`acts`, a name the server
+ * gives it: its footer's two buttons and a question's choices), they take
+ * no press until `HOLD_MS` have passed with none. A press within the hold is ignored
  * and starts it again, so the second click of a double click, or the next
  * of many fast ones, meant for whatever raised the prompt, decides nothing.
  * The hold counts from the drawing, never from what raised the prompt.
@@ -23,9 +25,10 @@
  * Every event carries `at`, the hook's monotonic clock in milliseconds.
  *
  * Events:
- *   {type: "sync", open, promptId}               what the server renders now
+ *   {type: "sync", open, promptId, acts}         what the server renders now
  *   {type: "ready", attempt}                     the fullscreen exit settled
- *   {type: "cancel"}                             Escape, or the dialog's cancel
+ *   {type: "cancel"}                             Escape, or the dialog's cancel:
+ *                                                the card is put away
  *   {type: "closed"}                             the dialog closed on its own
  *   {type: "escalated"}                          fullscreen or pointer lock was
  *                                                entered while shown
@@ -35,7 +38,7 @@
  *
  * Effects (strings the hook performs; `close` closes whatever shows):
  *   remember-focus, exit-pointer-lock, exit-fullscreen, show, focus-first,
- *   close, restore-focus, push-dismiss, hold (the buttons drawn held, and
+ *   close, restore-focus, push-put-away, hold (the buttons drawn held, and
  *   the hold's end timed from `heldAt`), release (the buttons take presses)
  *
  * A press answered with `hold` was made while the buttons held: the hook
@@ -47,6 +50,7 @@ export const HOLD_MS = 500
 export const initial = Object.freeze({
   phase: "hidden",
   promptId: null,
+  acts: null,
   attempt: 0,
   heldAt: null
 })
@@ -80,8 +84,8 @@ export function transition(state, event) {
       return {state: {...state, heldAt: null}, effects: ["release"]}
 
     case "cancel":
-      // The server closes every prompt itself, once it hears the dismissal.
-      return {state, effects: state.phase === "shown" ? ["push-dismiss"] : []}
+      // The server closes every prompt itself, once it hears it put away.
+      return {state, effects: state.phase === "shown" ? ["push-put-away"] : []}
 
     case "closed":
       // Only the server closes a prompt: one the browser closed while it is
@@ -100,7 +104,7 @@ export function transition(state, event) {
   }
 }
 
-function sync(state, {open, promptId, at}) {
+function sync(state, {open, promptId, acts = null, at}) {
   if (!open) {
     switch (state.phase) {
       case "shown":
@@ -116,19 +120,24 @@ function sync(state, {open, promptId, at}) {
     case "hidden": {
       const attempt = state.attempt + 1
       return {
-        state: {phase: "opening", promptId, attempt, heldAt: null},
+        state: {phase: "opening", promptId, acts, attempt, heldAt: null},
         effects: ["remember-focus", ...leave]
       }
     }
 
     case "opening":
-      return {state: {...state, promptId}, effects: []}
+      return {state: {...state, promptId, acts}, effects: []}
 
     default:
-      if (promptId === state.promptId) return {state, effects: []}
+      if (promptId === state.promptId) {
+        if (acts === state.acts) return {state, effects: []}
+        // What the shown prompt offers to press changed under the
+        // pointer: its buttons hold as if it had just been drawn.
+        return {state: {...state, acts, heldAt: at}, effects: ["hold"]}
+      }
       // The next prompt in the queue: focus moves into it (`firstFocus`),
       // and its buttons hold as if it had just been drawn.
-      return {state: {...state, promptId, heldAt: at}, effects: ["focus-first", "hold"]}
+      return {state: {...state, promptId, acts, heldAt: at}, effects: ["focus-first", "hold"]}
   }
 }
 

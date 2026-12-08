@@ -136,7 +136,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the confirmation names its request by the start of the ref a terminal prints",
+  test "the confirmation's card is drawn for its record and names no ref of it",
        %{conn: conn} do
     user = test_user()
     {view, _html} = conn |> log_in_user(user) |> mount_athanor("/api-keys")
@@ -148,11 +148,8 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert {:ok, [%{ref: ref, operation: "key.create"}]} =
              Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
 
-    assert has_element?(
-             view,
-             ~s([data-test="confirmation"][data-ref="#{ref}"] [data-test="confirmation-ref"]),
-             "Request " <> String.slice(ref, 0, 12) <> "…"
-           )
+    assert has_element?(view, ~s([data-test="confirmation"][data-ref="#{ref}"]))
+    refute has_element?(view, ~s([data-test="confirmation"]), String.slice(ref, 0, 12))
 
     Cyfr.Test.Sandbox.end_views()
   end
