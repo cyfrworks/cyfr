@@ -203,7 +203,7 @@ describe("the columns", () => {
     assert.equal(moveAct(card(view, "Write the pages"), "next"), null)
     assert.equal(card(view, "Walk at noon").movable, true)
     // Such a card says why in Move's place.
-    assert.equal(STAYS, "Stays in New: it keeps values for another canvas")
+    assert.equal(STAYS, "Can't be moved here: it was made for another canvas")
     assert.match(component("CardItem"), /<footer className="acts">\s*\{!card\.movable && <span className="muted">\{STAYS\}<\/span>\}\s*\{card\.movable && \(/)
   })
 })

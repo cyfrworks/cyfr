@@ -251,7 +251,7 @@ export const DONE_REFUSED = "Only Aqua moves a card to Done";
 
 // What a card that cannot be moved says in Move's place: its params are
 // another canvas's values, which a move would replace.
-export const STAYS = "Stays in New: it keeps values for another canvas";
+export const STAYS = "Can't be moved here: it was made for another canvas";
 
 // The column a card's `params` keep it in.
 export function columnOf(params: unknown): Column {
