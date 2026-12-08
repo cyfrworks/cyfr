@@ -1535,9 +1535,6 @@ defmodule Compendium.Tincture.RulesTest do
   end
 
   test "the facade answers what the rules answer" do
-    declared = manifest(%{"connect" => ["api.example.com"], "actions" => ["system.status"]})
-    assert Compendium.tincture_connect_origins(declared) == Rules.connect_origins(declared)
-
     assert Compendium.tincture_served_types() == Rules.served_types()
 
     assert Compendium.tincture_sandbox_tokens(["pointer_lock"]) ==

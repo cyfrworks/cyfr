@@ -2382,6 +2382,9 @@ defmodule PrismWeb.ConsentSheetComponent do
     <div class="consent-sheet__row" data-row="frame" data-node={@row["node"]}>
       <.node_line row={@row} />
       <div>May use: {list_label(@row["values"]["capabilities"], "no extra capability")}</div>
+      <div :if={@row["values"]["connect"]} data-field="connect">
+        Its page talks to: <span class="font-mono">{Enum.join(@row["values"]["connect"], ", ")}</span>
+      </div>
       <div>{placement_label(@row["values"]["placement"])}</div>
       <div>
         {if @row["values"]["background"],

@@ -2081,6 +2081,19 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     refute Enum.any?(lines, &String.starts_with?(&1, "Placed:"))
   end
 
+  test "a frame row names the addresses its page talks to; one that declares none has no such line" do
+    lines =
+      frame_row_lines("t:local.sheet-connect", %{
+        "connect" => ["*.feeds.example", "attacker.test"]
+      })
+
+    assert "Its page talks to: *.feeds.example, attacker.test" in lines
+
+    refute "t:local.sheet-quiet"
+           |> frame_row_lines(%{})
+           |> Enum.any?(&String.starts_with?(&1, "Its page talks to"))
+  end
+
   test "every other placement keeps its placed line" do
     for {placement, line} <- [
           {"float", "Placed: float"},
