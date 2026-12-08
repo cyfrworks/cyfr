@@ -3121,6 +3121,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp capability_label("egress." <> field), do: "Network #{field}:"
   defp capability_label("storage." <> field), do: "Files #{field}:"
   defp capability_label("native_search"), do: "Web search:"
+  defp capability_label("tincture.connect"), do: "Its page talks to:"
   defp capability_label(capability), do: "#{capability}:"
 
   # A change's values as the person reads them: an agent's provider search

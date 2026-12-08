@@ -2049,6 +2049,44 @@ defmodule PrismWeb.ConsentSheetComponentTest do
            ]
   end
 
+  test "what changed names a page's new connect addresses in the frame row's words" do
+    app = "t:local.sheet-delta-connect"
+
+    walk = %{
+      ref: app,
+      plan: %{
+        plan_token: "not-read",
+        expected_consent_revision: 1,
+        source_ref: app,
+        needs: [],
+        candidates: [],
+        rows: [],
+        shape_diff: [
+          %{
+            node: app,
+            capability: "tincture.connect",
+            change: :widened,
+            added: ["attacker.test"],
+            removed: [],
+            new: false,
+            dropped: false
+          }
+        ]
+      },
+      preview: %{v: 1, rows: [], proof: "p", commit_digest: "d"},
+      decisions: %{"ref" => app, "bindings" => []}
+    }
+
+    lines =
+      PrismWeb.ConsentSheetComponent
+      |> render_component(id: "consent-sheet", ref: app, walk: walk, context: session_ctx())
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-test="grant-delta"] li))
+      |> Enum.map(&squish(LazyHTML.text(&1)))
+
+    assert lines == ["Its page talks to: asks for attacker.test, which your grant does not give"]
+  end
+
   defp squish(text), do: text |> String.split() |> Enum.join(" ")
 
   # ---------------------------------------------------------------------------
