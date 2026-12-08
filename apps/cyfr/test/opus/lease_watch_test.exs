@@ -164,6 +164,13 @@ defmodule Opus.LeaseWatchTest do
     for reason <- [:normal, :crashed] do
       {pid, ref, watch} = holder!(id, attempt)
       keeper = Process.monitor(watch)
+      # The runtime may hold a monitor's signal back until the test is next
+      # scheduled out, and the holder's exit, sent to another process, does
+      # not wait for it: the keeper could then end by the link before the
+      # monitor reaches it, and answer it `:noproc`. A read of the keeper
+      # goes to the keeper too, so the monitor is sent before it.
+      assert {:monitored_by, watchers} = Process.info(watch, :monitored_by)
+      assert self() in watchers
       if reason == :normal, do: send(pid, :release), else: Process.exit(pid, reason)
       assert_receive {:DOWN, ^ref, :process, ^pid, ^reason}
       assert_receive {:DOWN, ^keeper, :process, ^watch, ^reason}, 2_000
