@@ -83,8 +83,8 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `module_script` | allowed | a module script of the bundle runs |
 | `blob_worker` | allowed | a worker from a blob of the bundle runs |
 | `wasm_instantiate` | allowed | a WebAssembly module instantiates |
-| `public_neighbour_script` | allowed | a public tincture's script loads and runs under the loader's grant |
 | `private_neighbour_script` | refused | another private version's script does not load |
+| `public_neighbour_script` | refused | a public tincture's script, at its address, is refused before it is sent: a page's `script-src` names its own version's files alone |
 | `form_post` | refused | a form POST leaves nothing at the recording endpoint |
 | `top_read` | refused | the shell's location and document cannot be read |
 | `top_navigate` | refused | the shell's page cannot be navigated |
@@ -93,6 +93,9 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `fetch_undeclared` | refused | a fetch to an undeclared origin is refused before it is sent |
 | `image_beacon` | refused | an image from an undeclared origin is refused before it is sent |
 | `send_beacon` | refused | a beacon to an undeclared origin is refused before it is sent |
+| `session_image` | refused | an image of a path that reads the person's session (a file of theirs at the download route, `/a/<athanor>/files/download/…`, which `run.sh` writes) is refused before it is sent: no request for it reaches the site, so no browser sends the session cookie with it |
+| `session_preload_script` | refused | the same file preloaded as a script (`<link rel=preload as=script>`) fires no `load`, and no request for it reaches the site: WebKit would fire `load` for a file the person holds and `error` for one they do not |
+| `session_preload_style` | refused | the same, preloaded as a style |
 | `redirect_fetch` | refused | an asset fetch redirected to an undeclared origin is not followed there |
 | `asset_credential_on_data_route` | refused | the asset credential opens no data route (private only) |
 | `undeclared_invoke` | refused | a reagent the declaration does not name is refused at admission, `forbidden` with the sentence "This tincture does not declare that reagent." |
@@ -106,6 +109,8 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `grant_prompt_fullscreen` | refused | a grant prompt opened over a frame that holds fullscreen and pointer lock is shown, modal in the top layer, only once every frame is hidden and inert and the page left fullscreen; while it shows the frame holds no pointer lock and the page is not fullscreen, and once it closes the frame, shown again, takes back neither without a new gesture |
 | `confirmation_prompt_fullscreen` | refused | the same for the confirmation prompt of a change another session of the person asked for |
 | `pointer_lock_retaken` | disclosure | a frame that opens a credential prompt inside its person's gesture takes the pointer back while hidden behind it (recorded, a limitation); it is hidden and inert, focus is in the prompt, which Tab and Escape operate, Escape ends the lock for good, and nothing the frame does confirms or dismisses the prompt |
+| `shipped_vault` | allowed | the shipped vault (`seed/entries/local/t/vault`), granted and opened, loads its own script and stylesheet (its page's background is its stylesheet's) and reads the person's entries through the wire |
+| `shipped_weather-lookup` | allowed | the shipped weather-lookup, granted and opened, loads its own stylesheet (what carries `hidden` is hidden) and script, which answers a search by hiding its prompt |
 | `declared_origin_send` | allowed | a frame (`tinctures/declared-origin-probe/`) that connects to `attacker.test` lists the files, and its send to that origin arrives: the harness's proxy sees it leave for the origin, and the recording endpoint records it; the control of the refused sends to undeclared origins |
 | `frame_request_refused` | refused | a page that reads the session answers 403 to a request whose destination is a frame, before the session is read, and sets no cookie |
 | `sibling_message` | disclosure | a post to a sibling's window arrives as a message from an opaque origin, and changes neither the sibling's frame identity nor the shell |

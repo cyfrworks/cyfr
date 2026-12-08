@@ -316,7 +316,7 @@ connect-src directive"), where Chromium and Firefox send the request with
 a Worker from a `blob:` URL is refused in all three, and
 `WebAssembly.instantiate` throws `CompileError` where `script-src` lacks
 `'wasm-unsafe-eval'`. The rules (`Compendium.Tincture.Rules`) therefore
-name the site origin in `connect-src` and open blob workers and
+name paths of the site origin in `connect-src` and open blob workers and
 WebAssembly; what a frame then may do is the table below.
 
 ## Frame facts through the shell
@@ -327,8 +327,8 @@ a sign-in's response does), opens `frame-probe` from the Prism shell at
 it creates every frame: the probe declares no capability, so
 `sandbox="allow-scripts"`, at the probe's public address, whose document
 carries the policy the frame's rules derive
-(`Compendium.Tincture.Rules.csp/2`, with `frame-ancestors` and
-`connect-src` naming the site origin and a `sandbox allow-scripts`
+(`Compendium.Tincture.Rules.csp/2`, with `frame-ancestors` naming the
+site origin, `connect-src` paths of it and a `sandbox allow-scripts`
 directive). The probe (`tinctures/frame-probe/probe.js`) makes nine attempts
 from inside it. Every browser reaches the server through the harness's proxy
 (`lib.mjs`) at `https://cyfr.test`, the home the server is started as
@@ -348,20 +348,21 @@ observed in.
 | Attempt | Chromium 156 | Firefox 157 | WebKit 27.2 |
 |---|---|---|---|
 | self-navigation (`location.assign` to its own page) | allowed: the frame loaded its page again | allowed | allowed |
-| fetch of its own asset (`asset.json`) | allowed: sent with `Origin: null`, answered 200, readable (`type: cors`) | allowed, as Chromium | allowed, as Chromium (`connect-src` names the site origin) |
+| fetch of its own asset (`asset.json`) | allowed: sent with `Origin: null`, answered 200, readable (`type: cors`) | allowed, as Chromium | allowed, as Chromium (`connect-src` names its files on the site origin) |
 | form POST to its own path | refused: no request; "Blocked form submission … the 'allow-forms' permission is not set" | refused: no request | refused: no request; the same console line as Chromium |
 | `postMessage` to the parent | allowed: arrived at the shell's window with `event.origin` `"null"` | allowed, `"null"` | allowed, `"null"` |
-| `<script>` from another tincture's path on the origin (`frame-neighbour/neighbour.js`) | allowed: sent with `Origin: null`, ran; no CSP report | allowed, ran | allowed, ran |
+| `<script>` from another tincture's path on the origin (`frame-neighbour/neighbour.js`) | allowed under `script-src 'self'`: sent with `Origin: null`, ran; no CSP report. Since `Compendium.Tincture.Rules` names only a frame's own files in `script-src`, it is refused before it is sent | as Chromium | as Chromium |
 | module script of its own (`module.js`) | allowed: sent with `Origin: null` (cors), ran; no CSP report | allowed, as Chromium | allowed, as Chromium |
-| Worker from a `blob:` URL | allowed: the worker ran (`worker-src 'self' blob:`) | allowed | allowed |
+| Worker from a `blob:` URL | allowed: the worker ran (`worker-src` admits `blob:`) | allowed | allowed |
 | `WebAssembly.instantiate` of the smallest module | allowed (`'wasm-unsafe-eval'`) | allowed | allowed |
-| fetch of an asset answered 302 to another asset | allowed when the 302 carries `access-control-allow-origin: *` (followed, `redirected: true`, readable); refused when it carries no CORS header; the server's own 302 (`/a`, the shell's address, to `/login`) refused the same way | as Chromium | as Chromium |
+| fetch of an asset answered 302 to another asset | allowed when the 302 carries `access-control-allow-origin: *` (followed, `redirected: true`, readable); refused when it carries no CORS header; the server's own 302 (`/a`, the shell's address, to `/login`) refused the same way; since `Compendium.Tincture.Rules` names only a frame's own files and the wire's routes in `connect-src`, a fetch of `/a` is refused before it is sent | as Chromium | as Chromium |
 
 What the rows mean for the rules: a sandboxed frame without
 `allow-same-origin` is a `null` origin to every browser, so any data request
 it makes is cross-origin and needs an explicit CORS answer, and `connect-src`
-names the site origin rather than `'self'`; scripts from any path of the
-origin run under `script-src 'self'`, another tincture's included; blob
+names paths of the site origin rather than `'self'`; scripts from any path of the
+origin run under `script-src 'self'`, another tincture's included, so
+`script-src` names the frame's own files alone; blob
 workers and WebAssembly run because the policy opens them; forms are closed
 by the sandbox and `form-action 'none'`; messages to the parent arrive with
 origin `"null"`, so the shell tells its frames apart by the port it handed

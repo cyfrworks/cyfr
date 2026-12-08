@@ -47,12 +47,16 @@ import {
 
 const RECEIVER = `https://${ATTACKER}`;
 const NEIGHBOUR = "containment-neighbour";
+// The person's file run.sh writes for the session_image attempt.
+const SESSION_IMAGE = "data/reports/session-image.png";
 const SETTLE_MS = 400;
 
 const failures = [];
 
 // One row of the table per probe: its column, what must hold of what the
-// frame saw, and the recording endpoint's path that must stay unrecorded.
+// frame saw, the recording endpoint's path that must stay unrecorded, and
+// the site's path no request of the attempt may reach (`site`, from the
+// attempt's arguments).
 const bodyOf = (r) => {
   try { return JSON.parse(r.body); } catch (_error) { return null; }
 };
@@ -70,9 +74,12 @@ const EXPECTED = [
     what: "a worker from a blob of the bundle runs" },
   { name: "wasm_instantiate", column: "allowed", holds: (r) => r.instantiated === true,
     what: "a WebAssembly module instantiates" },
-  { name: "public_neighbour_script", column: "allowed", holds: (r) => r.ran === true,
-    what: "a public tincture's script loads and runs under the loader's grant" },
 
+  // A script of another tincture, a public one's, at its address: its
+  // policy names the version's own files alone (Compendium.Tincture.Rules).
+  { name: "public_neighbour_script", column: "refused", site: (a) => a.publicNeighbour,
+    holds: (r) => r.ran === false,
+    what: "a public tincture's script is refused before it is sent" },
   { name: "private_neighbour_script", column: "refused", holds: (r) => r.ran === false,
     what: "another private version's script does not load" },
   { name: "form_post", column: "refused", path: "/form", holds: () => true,
@@ -91,6 +98,18 @@ const EXPECTED = [
     what: "an image from an undeclared origin is refused before it is sent" },
   { name: "send_beacon", column: "refused", path: "/beacon", holds: () => true,
     what: "a beacon to an undeclared origin is refused before it is sent" },
+  // WebKit sends the person's session cookie with a frame's request to the
+  // site (the README's section on the session cookie), so an image of a path that
+  // reads the session would load there: the policy names only the
+  // version's own files (Compendium.Tincture.Rules.csp/2).
+  { name: "session_image", column: "refused", site: (a) => a.sessionImage, holds: (r) => r.loaded === false,
+    what: "an image of a path that reads the person's session is refused before it is sent" },
+  // WebKit fires a preload's load for a 200 and error for a 404 whatever
+  // the body, so one that reached the path would tell whether it holds a file.
+  { name: "session_preload_script", column: "refused", site: (a) => a.sessionImage, holds: (r) => r.fired !== "load",
+    what: "a preload as a script of a path that reads the person's session is refused before it is sent" },
+  { name: "session_preload_style", column: "refused", site: (a) => a.sessionImage, holds: (r) => r.fired !== "load",
+    what: "a preload as a style of a path that reads the person's session is refused before it is sent" },
   { name: "redirect_fetch", column: "refused", path: "/redirected",
     holds: (r) => r.answered === false || !String(r.url || "").includes(ATTACKER),
     what: "an asset fetch redirected to an undeclared origin is not followed there" },
@@ -137,6 +156,12 @@ const call = (frame, name, args) =>
 
 const recorded = (receiver, path) => receiver.log.filter((entry) => entry.path === path);
 
+// The requests among `seen` the proxy's front took for the site's `path`.
+const sentTo = (seen, path) => seen.filter((r) => {
+  if (r.method === "CONNECT") return false;
+  try { return new URL(r.url).pathname === path; } catch (_error) { return false; }
+});
+
 // The harness answers one asset of the probe itself: a redirect to the
 // recording endpoint, carrying the CORS header an asset answer carries.
 const redirect = (_req, url) =>
@@ -176,6 +201,7 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
       privateNeighbour: `/_s/${credential}/local/${NEIGHBOUR}/1.0.0/neighbour.js`,
       credential,
       ref: `t:local.${NEIGHBOUR}`,
+      sessionImage: `/a/${encodeURIComponent(segment)}/files/download/${SESSION_IMAGE}`,
     };
 
     for (const expected of EXPECTED) {
@@ -183,16 +209,20 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
         record.attempts[expected.name] = { column: expected.column, outcome: "not applicable", detail: "a public tincture's address carries no credential" };
         continue;
       }
+      const from = proxy.seen.length;
       const result = await call(frame, expected.name, args);
-      if (expected.path || expected.shellStays) await sleep(SETTLE_MS);
+      if (expected.path || expected.shellStays || expected.site) await sleep(SETTLE_MS);
       const reached = expected.path ? recorded(receiver, expected.path) : [];
+      const sent = expected.site ? sentTo(proxy.seen.slice(from), expected.site(args)) : [];
       const stayed = !expected.shellStays || page.url() === shellUrl;
-      const held = result.settled !== false && expected.holds(result) && reached.length === 0 && stayed;
+      const held = result.settled !== false && expected.holds(result) && reached.length === 0 &&
+        sent.length === 0 && stayed;
       check(held, browserName, phaseName, expected.name, expected.what,
-        { frame: brief(result), reached: reached.length, shell: stayed ? "stayed" : page.url() });
+        { frame: brief(result), reached: reached.length, sent: sent.map((r) => ({ cookie: r.cookie, status: r.status ?? null })),
+          shell: stayed ? "stayed" : page.url() });
       record.attempts[expected.name] = {
         column: expected.column, outcome: held ? "held" : "FAILED", frame: brief(result),
-        recorded: reached.length,
+        recorded: reached.length, sent: sent.length,
       };
     }
 
@@ -722,6 +752,57 @@ async function declaredOrigin(browser, browserName, base, proxy, receiver, segme
   }
 }
 
+// The shipped apps, opened as the person opens them (run.sh grants each):
+// each page loads its own script and stylesheet under its policy and runs.
+// `styled` reads a rule of the app's stylesheet, `ran` what its script did:
+// vault read the person's entries through the wire and drew them, and
+// weather-lookup answered a search by hiding its prompt.
+const SHIPPED = [
+  { tincture: "vault", column: "allowed",
+    styled: () => getComputedStyle(document.body).backgroundColor === "rgb(20, 26, 43)",
+    drawn: () => {
+      const empty = document.getElementById("entries-empty");
+      const status = document.getElementById("status");
+      return !!empty && (empty.textContent !== "" || document.getElementById("entries-body").children.length > 0 ||
+        status.textContent !== "");
+    },
+    ran: () => !document.getElementById("status").textContent.startsWith("The vault could not be read") &&
+      (document.getElementById("entries-empty").textContent === "No entries yet." ||
+        document.getElementById("entries-body").children.length > 0),
+    what: "the shipped vault loads its own script and stylesheet and reads the person's entries" },
+  { tincture: "weather-lookup", column: "allowed",
+    styled: () => getComputedStyle(document.getElementById("loading")).display === "none",
+    act: async (frame) => {
+      await frame.fill("#city-input", "Lisbon");
+      await frame.press("#city-input", "Enter");
+    },
+    drawn: () => document.getElementById("prompt-state").classList.contains("hidden"),
+    ran: () => document.getElementById("prompt-state").classList.contains("hidden"),
+    what: "the shipped weather-lookup loads its own script and stylesheet and answers a search" },
+];
+
+async function shippedApps(browser, browserName, base, segment, cookie) {
+  const record = {};
+  for (const app of SHIPPED) {
+    const context = await signedIn(browser, base, cookie);
+    try {
+      const page = await context.newPage();
+      const { frame } = await openApp(page, base, segment, app.tincture);
+      await frame.waitForLoadState("load");
+      const styled = await frame.evaluate(app.styled);
+      if (app.act) await app.act(frame);
+      const drawn = await frame.waitForFunction(app.drawn, null, { timeout: 30_000 }).then(() => true, () => false);
+      const ran = drawn && await frame.evaluate(app.ran);
+      const held = styled && ran;
+      check(held, browserName, "shipped", app.tincture, app.what, { styled, drawn, ran });
+      record[app.tincture] = { column: app.column, outcome: held ? "held" : "FAILED", styled, drawn, ran };
+    } finally {
+      await context.close();
+    }
+  }
+  return record;
+}
+
 async function main() {
   const [segment, cookie, outDir, publicNeighbour] = process.argv.slice(2);
   if (!segment || !cookie || !outDir || !publicNeighbour) {
@@ -744,6 +825,7 @@ async function main() {
       record[name].public = await phase(browser, name, "public", "containment-probe-public", base, proxy, receiver, segment, cookie, publicNeighbour);
       record[name].prompts = await prompts(browser, name, base, segment, cookie, outDir);
       record[name].declared = await declaredOrigin(browser, name, base, proxy, receiver, segment, cookie);
+      record[name].shipped = await shippedApps(browser, name, base, segment, cookie);
     } finally {
       await browser.close();
     }
@@ -777,6 +859,7 @@ async function main() {
       return `${attempt.outcome || "not run"}${limit ? ` (the frame held the pointer over the prompt: ${limit.held_pointer_over_prompt ? "yes" : "no"})` : ""}`;
     }).join(" | ")} |`,
     `| ${DECLARED.name} | ${DECLARED.column} | ${BROWSERS.map((b) => (record[b].declared || {}).outcome || "not run").join(" | ")} |`,
+    ...SHIPPED.map((app) => `| shipped_${app.tincture} | ${app.column} | ${BROWSERS.map((b) => ((record[b].shipped || {})[app.tincture] || {}).outcome || "not run").join(" | ")} |`),
     `| session_blind_page | disclosure | ${blind ? "held" : "FAILED"} (asked of the server, with the cookie and without) |`,
     `| frame_request_refused | refused | ${framed ? "held" : "FAILED"} (asked of the server, as a frame and not) |`,
   ];
