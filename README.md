@@ -48,11 +48,11 @@ Pick the way that fits.
 
 ### Install the CYFR app
 
-Each release carries the CYFR app, with its own `cyfr` inside. Download yours from the [release](https://github.com/cyfrworks/cyfr/releases); its signed `checksums.txt` lists every file ([Verifying Releases](#verifying-releases)).
+Each release carries the CYFR app, with its own `cyfr` inside. Download yours from the [release](https://github.com/cyfrworks/cyfr/releases); its signed `checksums.txt` lists each package ([Verifying Releases](#verifying-releases)).
 
 - **macOS** (Apple silicon; CYFR does not run on Intel Macs): open `cyfr-desktop_<version>_darwin_arm64.dmg` and drag CYFR to Applications. `brew install --cask cyfrworks/cyfr/cyfr` installs it too, from the first release that is not a pre-release.
 - **Windows**: open `cyfr-desktop_<version>_windows_amd64.msi` (Intel and AMD) or `cyfr-desktop_<version>_windows_arm64.msi` (Arm). It is not signed yet: where Windows says **Windows protected your PC**, choose **More info**, then **Run anyway**.
-- **Linux** (Ubuntu): `sudo apt install ./cyfr-desktop_<version>_linux_amd64.deb`, or the `_arm64.deb` on Arm.
+- **Linux** (Ubuntu): download `cyfr-desktop_<version>_linux_amd64.deb`, or the `_arm64.deb` on Arm, and in its folder run `sudo apt install ./cyfr-desktop_*.deb`.
 
 ### CYFR on a server, the CYFR app on your computer
 
