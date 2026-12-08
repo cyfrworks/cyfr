@@ -2,9 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict"
-import {afterEach, beforeEach, describe, test} from "node:test"
+import {afterEach, beforeEach, describe, mock, test} from "node:test"
 
 import SystemLayer, {LocalTimes, clearAllMarked, countdown, countdowns, clearForms, clearMarked, hop, localTimes, markForm, openTab, resubmit, takeFragment} from "../../js/system_layer/index.js"
+import {HOLD_MS} from "../../js/system_layer/state.js"
 import {shownTime} from "../../js/local_time.js"
 
 // A document with a frame in fullscreen and pointer lock. Every call the
@@ -39,12 +40,20 @@ function fakeDocument(calls) {
   return doc
 }
 
+// A control of the prompt: its attributes and its inline style as the
+// hold writes them.
 function control(doc, name, attrs = {}) {
+  const attributes = new Map()
   const element = {
     name,
     tabIndex: 0,
     disabled: false,
     type: "button",
+    attributes,
+    style: {opacity: "", removeProperty: (property) => (element.style[property] = "")},
+    setAttribute: (attr, value) => attributes.set(attr, String(value)),
+    removeAttribute: (attr) => attributes.delete(attr),
+    getAttribute: (attr) => (attributes.has(attr) ? attributes.get(attr) : null),
     ...attrs,
     focus() {
       doc.activeElement = element
@@ -72,7 +81,7 @@ function fakeDialog(doc, calls, controls) {
     querySelectorAll: (selector) =>
       selector === "time[data-countdown]"
         ? (dialog.countdown ? [dialog.countdown] : [])
-        : selector.startsWith("time[") ? [] : controls,
+        : selector.startsWith("time[") ? [] : selector === "button, a[href]" ? controls.filter((c) => c.type === "button") : controls,
     // The element the prompt marks for its first focus, if any.
     marked: null,
     querySelector: (selector) =>
@@ -107,14 +116,15 @@ afterEach(() => {
 // frame tests below hold it open.
 const seenAtOnce = () => Promise.resolve()
 
-function mount(dataset) {
+function mount(dataset, own = {}) {
   const el = {dataset, querySelector: () => dialog}
   hook = Object.assign(Object.create(SystemLayer), {
     el,
     framesSee: seenAtOnce,
     pushEventTo(target, event, payload) {
       pushed.push({target, event, payload})
-    }
+    },
+    ...own
   })
   hook.mounted()
   return hook
@@ -260,6 +270,118 @@ describe("Escape", () => {
     await flush()
 
     assert.equal(dialog.open, true)
+  })
+})
+
+describe("a prompt's buttons hold as it is drawn", () => {
+  // The hook's clock and the hold's timer, moved together by the test.
+  let now
+
+  beforeEach(() => {
+    now = 1000
+    mock.timers.enable({apis: ["setTimeout"]})
+    doc.fullscreenElement = null
+    doc.pointerLockElement = null
+  })
+
+  afterEach(() => mock.timers.reset())
+
+  const pass = (ms) => {
+    now += ms
+    mock.timers.tick(ms)
+  }
+
+  async function drawn(dataset = openPrompt()) {
+    mount(dataset, {clock: () => now})
+    await flush()
+    assert.equal(dialog.open, true)
+  }
+
+  const buttons = () => controls.filter((c) => c.type === "button")
+  const held = () => buttons().map((c) => [c.name, c.getAttribute("aria-disabled"), c.style.opacity])
+  const asHeld = () => buttons().map((c) => [c.name, "true", "0.5"])
+  const asFree = () => buttons().map((c) => [c.name, null, ""])
+
+  // A press of `type` on the prompt, landing on `on` (a control, or the
+  // prompt's text when null), as the dialog hears it first.
+  function press(type, on = null) {
+    const heard = {prevented: false, stopped: false}
+    hook.onPress({
+      type,
+      target: {closest: (selector) => (selector === "button, a[href]" ? on : null)},
+      preventDefault: () => (heard.prevented = true),
+      stopPropagation: () => (heard.stopped = true)
+    })
+    return heard
+  }
+
+  test("the buttons draw as not yet pressable from the prompt's drawing until 500 ms have passed, and the fields never", async () => {
+    await drawn()
+    assert.equal(HOLD_MS, 500)
+    assert.deepEqual(held(), asHeld())
+    for (const field of controls.filter((c) => c.type !== "button")) {
+      assert.equal(field.getAttribute("aria-disabled"), null, `${field.name} is no button`)
+    }
+
+    pass(499)
+    assert.deepEqual(held(), asHeld())
+    pass(1)
+    assert.deepEqual(held(), asFree())
+  })
+
+  test("a click on a held button goes no further and starts the hold again; a click 500 ms after the last press is taken", async () => {
+    await drawn()
+    const confirm = controls.find((c) => c.name === "confirm")
+
+    pass(80)
+    assert.deepEqual(press("pointerdown", confirm), {prevented: false, stopped: false})
+    assert.deepEqual(press("click", confirm), {prevented: true, stopped: true}, "a double click's second click, 80 ms after the drawing")
+
+    pass(499)
+    assert.deepEqual(held(), asHeld(), "the hold started again at the click")
+    assert.deepEqual(press("keydown", confirm), {prevented: false, stopped: false})
+    pass(499)
+    assert.deepEqual(press("click", confirm), {prevented: true, stopped: true}, "499 ms after the key, still held")
+
+    pass(500)
+    assert.deepEqual(held(), asFree())
+    assert.deepEqual(press("click", confirm), {prevented: false, stopped: false})
+  })
+
+  test("a click on the prompt's text while it holds is not dropped, and starts the hold again", async () => {
+    await drawn()
+    pass(300)
+    assert.deepEqual(press("click"), {prevented: false, stopped: false})
+    pass(300)
+    assert.deepEqual(held(), asHeld())
+    pass(200)
+    assert.deepEqual(held(), asFree())
+  })
+
+  test("the next prompt in the queue holds its buttons from the moment it takes the last one's place", async () => {
+    await drawn()
+    pass(500)
+    assert.deepEqual(held(), asFree())
+
+    hook.el.dataset = openPrompt("p2")
+    hook.updated()
+    assert.deepEqual(held(), asHeld())
+    pass(100)
+    assert.deepEqual(press("click", controls.find((c) => c.name === "confirm")), {prevented: true, stopped: true})
+  })
+
+  test("a patch that drops the marks while the prompt holds is marked again, and one after the hold is not", async () => {
+    await drawn()
+    for (const button of buttons()) {
+      button.removeAttribute("aria-disabled")
+      button.style.opacity = ""
+    }
+    hook.updated()
+    assert.deepEqual(held(), asHeld())
+
+    pass(500)
+    hook.updated()
+    assert.deepEqual(held(), asFree())
   })
 })
 

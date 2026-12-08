@@ -122,7 +122,9 @@ async function linkPhase() {
   await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="pairing-install-entry"]')`), "Devices")
   await js(w.webContents, `(() => { const i = document.querySelector('[data-test="pairing-install-entry"]'); i.value = ${literal(first.request)};
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('[data-test="pairing-install"]').requestSubmit(); return 1 })()`)
-  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="confirm-device"]')`), "Confirm on this device")
+  // A card's buttons take no press until a moment after it is drawn
+  // (system_layer/state.js): a script's click waits until it is pressable.
+  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="confirm-device"]:not([aria-disabled="true"])')`), "Confirm on this device")
   await js(w.webContents, `document.querySelector('[data-test="confirm-device"]').click(); 1`)
   const confirm = await waitFor(() => appWindows().find((x) => childOfFrame(x) && x.webContents.getURL().startsWith(LOOPBACK + "/confirm")),
     "the device's confirmation window")

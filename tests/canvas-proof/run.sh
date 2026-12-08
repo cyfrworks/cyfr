@@ -351,6 +351,15 @@ answer_ask() {
     expire)
       ANSWER="$(canvas_fixture expire "$TOKEN")"
       ;;
+    questions)
+      ANSWER="$(canvas_fixture questions "$TOKEN" "$(asked "$ask" name)")"
+      ;;
+    question_state)
+      ANSWER="$(canvas_fixture question_state "$TOKEN" "$(asked "$ask" refs)")"
+      ;;
+    questions_end)
+      ANSWER="$(canvas_fixture questions_end "$TOKEN" "$(asked "$ask" runs)")"
+      ;;
     rebind)
       arg="$(asked "$ask" feed)"
       old="${FEEDS[$arg]}"

@@ -68,7 +68,7 @@ describe("show and hide", () => {
     const {state: opening} = run([open("p1")])
     const {state, effects} = run([{type: "ready", attempt: opening.attempt}], opening)
     assert.equal(state.phase, "shown")
-    assert.deepEqual(effects, ["show", "focus-first"])
+    assert.deepEqual(effects, ["show", "focus-first", "hold"])
   })
 
   test("a settled exit for an earlier attempt shows nothing", () => {
@@ -82,7 +82,7 @@ describe("show and hide", () => {
     const {state: opening} = run([open("p1")])
     const {state, effects} = run([{type: "ready", attempt: opening.attempt}, closed], opening)
     assert.equal(state.phase, "hidden")
-    assert.deepEqual(effects, ["show", "focus-first", "close", "restore-focus"])
+    assert.deepEqual(effects, ["show", "focus-first", "hold", "close", "restore-focus"])
   })
 
   test("a prompt cleared before it showed only returns focus", () => {
@@ -97,7 +97,7 @@ describe("show and hide", () => {
     const {state, effects} = run([open("p2")], shown)
     assert.equal(state.phase, "shown")
     assert.equal(state.promptId, "p2")
-    assert.deepEqual(effects, ["focus-first"])
+    assert.deepEqual(effects, ["focus-first", "hold"])
   })
 
   test("the same prompt rendered again does nothing", () => {
@@ -127,5 +127,73 @@ describe("dismissal", () => {
     const {state, effects} = run([{type: "escalated"}], shown())
     assert.equal(state.phase, "opening")
     assert.deepEqual(effects, ["close", "exit-pointer-lock", "exit-fullscreen"])
+  })
+})
+
+describe("a prompt's buttons hold as it is drawn", () => {
+  // A prompt drawn at `at` on the hook's clock.
+  const drawnAt = (at, promptId = "p1") => {
+    const {state: opening} = run([open(promptId)])
+    return run([{type: "ready", attempt: opening.attempt, at}], opening).state
+  }
+  const press = (at) => ({type: "press", at})
+  const lapse = (at) => ({type: "lapse", at})
+
+  test("a press within 500 ms of the prompt's drawing is ignored and starts the hold again; one 500 ms after the last is taken", () => {
+    const drawn = drawnAt(1000)
+    assert.equal(drawn.heldAt, 1000)
+
+    const first = transition(drawn, press(1080))
+    assert.deepEqual(first.effects, ["hold"], "a double click's second press, 80 ms after the drawing")
+    assert.equal(first.state.heldAt, 1080)
+
+    const second = transition(first.state, press(1579))
+    assert.deepEqual(second.effects, ["hold"], "499 ms after the last press, still held")
+    assert.equal(second.state.heldAt, 1579)
+
+    const taken = transition(second.state, press(2079))
+    assert.deepEqual(taken.effects, [], "500 ms after the last press, taken")
+    assert.equal(taken.state, second.state)
+  })
+
+  test("the next prompt in the queue holds from the moment it takes the last one's place", () => {
+    const released = run([lapse(500)], drawnAt(0)).state
+    assert.equal(released.heldAt, null)
+
+    const {state: next, effects} = run([{...open("p2"), at: 5000}], released)
+    assert.deepEqual(effects, ["focus-first", "hold"])
+    assert.equal(next.heldAt, 5000)
+
+    assert.deepEqual(transition(next, press(5300)).effects, ["hold"])
+    assert.deepEqual(run([press(5300), press(5800)], next).effects, ["hold"], "the press 500 ms after the last is taken")
+  })
+
+  test("the hold's timer releases the buttons once 500 ms have passed with no press, and an early one times the rest", () => {
+    const drawn = drawnAt(0)
+
+    const early = transition(drawn, lapse(499))
+    assert.deepEqual(early.effects, ["hold"])
+    assert.equal(early.state.heldAt, 0)
+
+    const {state, effects} = transition(early.state, lapse(500))
+    assert.deepEqual(effects, ["release"])
+    assert.equal(state.heldAt, null)
+    assert.deepEqual(transition(state, press(501)).effects, [], "a released prompt takes every press")
+    assert.deepEqual(transition(state, lapse(900)).effects, [], "a timer after the release does nothing")
+  })
+
+  test("a prompt shown again, after the browser closed it or a frame took fullscreen, holds again from its showing", () => {
+    const released = run([lapse(500)], drawnAt(0)).state
+    const {state: opening} = run([{type: "closed", at: 2000}], released)
+    const {state, effects} = run([{type: "ready", attempt: opening.attempt, at: 2010}], opening)
+    assert.deepEqual(effects, ["show", "focus-first", "hold"])
+    assert.equal(state.heldAt, 2010)
+  })
+
+  test("no press is held while no prompt shows", () => {
+    assert.deepEqual(transition(initial, press(0)).effects, [])
+    const {state: opening} = run([open("p1")])
+    assert.deepEqual(transition(opening, press(0)).effects, [])
+    assert.equal(run([{...closed, at: 100}], drawnAt(0)).state.heldAt, null)
   })
 })
