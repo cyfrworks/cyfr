@@ -56,7 +56,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/passphrase">{{template "proof"}}<button{{if not .Drawn}} autofocus{{end}}>Show {{if .Drawn}}a new{{else}}the{{end}} passphrase</button></form>
 {{end}}
 {{if or .Digits .Drawn}}<form method="post" action="/setup">{{template "proof"}}
-<label>Your name, yours for life<input name="name" autocomplete="off" autofocus required title=""></label>
+<label>Your name, yours for life<input name="name" value="{{.Name}}" autocomplete="off" autofocus required title=""></label>
 {{template "secret" .}}
 {{template "terms" .}}
 <button>Set up</button>
@@ -75,7 +75,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <form method="post" action="/enroll">{{template "proof"}}<label>Your name: @<input name="name" autocomplete="off" required title=""></label><button>I approved it</button></form>
 <h1>No account yet?</h1>
 <form method="post" action="/create">{{template "proof"}}
-<label>Your name, yours for life<input name="name" autocomplete="off" required title=""></label>
+<label>Your name, yours for life<input name="name" value="{{.Name}}" autocomplete="off" required title=""></label>
 {{template "typed" .}}
 {{template "terms" .}}
 <button class="quiet">Make my account</button></form>
@@ -150,5 +150,5 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 {{define "again"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}, again<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off"></label>{{end}}
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
 {{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required title=""></label>{{end}}
-{{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
+{{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
 {{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><p class="terms">{{.TermsText}}</p></details>{{else}}<p>The terms are at <span class="code">{{.Terms}}</span></p>{{end}}{{end}}{{end}}`))

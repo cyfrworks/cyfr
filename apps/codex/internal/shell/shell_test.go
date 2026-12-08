@@ -459,7 +459,7 @@ func TestLocked_SaysWhereALostKeyIsRemoved(t *testing.T) {
 
 // termsShown is the fake account service's terms as a page shows them,
 // unescaped (body): their title opens their text, outside the box's label.
-var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes">I accept the terms</label>
+var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
 <details><summary>Terms of Service</summary><p class="terms">` + accounttest.Terms + `</p></details>`
 
 // A lock CYFR's going away made shows no form while CYFR does not answer,
@@ -568,6 +568,32 @@ func TestSetup_TheTermsAreAcceptedFirst(t *testing.T) {
 	rec, _ := holder.Load(b.record)
 	if home.accounts.Accepted(rec.Identifier) != "2026-11" || home.accounts.Holder("alice") != rec.Identifier {
 		t.Fatal("the newer terms were not accepted before the name")
+	}
+}
+
+// A refused Set up form shows the name typed again: the terms the page
+// showed are refused unaccepted before the account service is asked, so
+// with it out of reach too, and an account service out of reach is said
+// with its address, in no transport's words.
+func TestSetup_ARefusalKeepsTheNameAndSaysItsCause(t *testing.T) {
+	home := newFakeHome(t)
+	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: home.accounts.URL() + "/v1/legal/terms"}
+	b := newBox(t, home, t.TempDir())
+	b.page()
+	p := codeShape.FindStringSubmatch(body(b.post("/passphrase", nil)))[1]
+	home.accounts.Down = true
+	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}})
+	if page := b.page(); !strings.Contains(page, "To make your account, accept the terms.") || !strings.Contains(page, `name="name" value="alice"`) {
+		t.Fatalf("an unaccepted setup does not say the terms, or drops the name:\n%s", page)
+	}
+	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}, "accept": {"yes"}})
+	page := b.page()
+	if !strings.Contains(page, "The account service at "+home.accounts.URL()+" could not be reached from this computer. Check its connection, then try again. Nothing was made.") ||
+		strings.Contains(page, "unreachable") || strings.Contains(page, "HTTP 503") || !strings.Contains(page, `name="name" value="alice"`) {
+		t.Fatalf("an account service out of reach is not said in a person's words, or the name is dropped:\n%s", page)
+	}
+	if _, err := os.Stat(b.record); !os.IsNotExist(err) {
+		t.Fatal("a refused setup made a key")
 	}
 }
 
