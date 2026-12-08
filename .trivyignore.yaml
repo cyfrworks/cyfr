@@ -14,10 +14,10 @@
 # .github/workflows/release.yml, which runs before an image is published.
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
-# Twenty live in npm's bundled tar, pinned by npm's lockfile. The
+# Twenty-two live in npm's bundled tar, pinned by npm's lockfile. The
 # image's npm is the one Node 26.14.0, the newest Node LTS, bundles:
 # 11.21.3, measured (2026-12-02) carrying tar 7.5.22. npm 12.2.3, the
-# newest release, was measured (2026-12-06) depending on tar ^7.5.22,
+# newest release, was measured (2026-12-08) depending on tar ^7.5.22,
 # and no npm release bundles tar 7.5.24 or tar 8.
 # Patching a dependency inside npm's own tree is not something an image
 # should do to itself, and npm cannot be removed —
@@ -64,6 +64,24 @@ vulnerabilities:
   # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
   # bundles carries 8.0.0 or later.
   - id: CVE-2026-140252
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  # tar 7.5.22: denial of service, a link path's length (CVE-2026-140118)
+  # or a deep symbolic link's (CVE-2026-140119) driving quadratic work in
+  # the async extraction's path reservation until the heap is exhausted,
+  # which the process cannot catch. The memory is the spawn's, which its
+  # bound ends (above). Fixed at 8.0.0, which no npm release bundles. Lift
+  # once the npm the image's Node bundles carries 8.0.0 or later.
+  - id: CVE-2026-140118
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140119
     # owner: @moonmoon69
     expired_at: 2027-01-15
     paths:
