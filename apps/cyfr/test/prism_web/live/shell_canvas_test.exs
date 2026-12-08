@@ -3225,7 +3225,7 @@ defmodule PrismWeb.ShellCanvasTest do
         Prima.Feed.Binding.validate(%{
           "name" => name,
           "label" => "A feed",
-          "reference" => "r:local.markets",
+          "reference" => "r:local.quotes",
           "function" => "quote",
           "args" => %{},
           "interval_minutes" => 5,
@@ -3236,7 +3236,7 @@ defmodule PrismWeb.ShellCanvasTest do
       {:ok, row} =
         Arca.CronSchedule.create_feed(Sanctum.Context.actor(ctx), %{
           binding: binding,
-          resolved_reference: "r:local.markets:1.0.0",
+          resolved_reference: "r:local.quotes:1.0.0",
           profile_id: "prof_feed_#{name}",
           cap: 10
         })
@@ -3277,10 +3277,11 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
-    # The feed's reagent published and granted under the binding's
-    # profile, its runs answered by the scripted worker service.
+    # The feed's reagent, named apart from the canvas that presses it,
+    # published and granted under the binding's profile, its runs answered
+    # by the scripted worker service.
     defp runs_scripted!(ctx, name, output) do
-      reference = "r:local.markets"
+      reference = "r:local.quotes"
       configured = Application.get_env(:cyfr, :locus_runtime_workers)
 
       Prima.Test.Env.put_app_env(
@@ -3303,7 +3304,7 @@ defmodule PrismWeb.ShellCanvasTest do
         Compendium.Registry.publish_bytes(
           ctx,
           Cyfr.Test.Guests.wasm(:reagent),
-          %{name: "markets", version: "1.0.0", manifest: "{}"},
+          %{name: "quotes", version: "1.0.0", manifest: "{}"},
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 

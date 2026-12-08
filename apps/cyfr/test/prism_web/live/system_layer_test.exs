@@ -6432,7 +6432,9 @@ defmodule PrismWeb.SystemLayerTest do
           args: %{"schedule_id" => "sch_1", "name" => "renamed"},
           preview: Prima.Confirmation.Preview.encode(preview),
           asker: %{name: "Planner", ref: "t:local.planner"},
-          request: Prima.UUID7.request_id()
+          request: Prima.UUID7.request_id(),
+          frame_thread: :unbound,
+          frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"}
         }
       }
     end
@@ -6503,7 +6505,7 @@ defmodule PrismWeb.SystemLayerTest do
       }
     end
 
-    test "a request prompt names exactly its call, CYFR's preview of it and the frame that asked" do
+    test "a request prompt names exactly its call, CYFR's preview of it, the frame that asked and its thread and tincture" do
       valid = request_prompt("r-1")
       assert {:ok, ^valid} = Prompt.validate(valid)
 
@@ -6517,7 +6519,14 @@ defmodule PrismWeb.SystemLayerTest do
             {"an asker naming a reagent", put_in(valid.subject.asker.ref, "r:local.markets")},
             {"a field of its own", put_in(valid.subject[:label], "Rename it")},
             {"no request", %{valid | subject: Map.delete(valid.subject, :request)}},
-            {"a request that is no request id", put_in(valid.subject.request, "sch_1")}
+            {"a request that is no request id", put_in(valid.subject.request, "sch_1")},
+            {"no frame",
+             %{valid | subject: Map.drop(valid.subject, [:frame_thread, :frame_ref])}},
+            {"a frame's thread without its tincture",
+             %{valid | subject: Map.delete(valid.subject, :frame_ref)}},
+            {"a frame's tincture without its thread",
+             %{valid | subject: Map.delete(valid.subject, :frame_thread)}},
+            {"a frame's thread that is none", put_in(valid.subject.frame_thread, nil)}
           ] do
         assert Prompt.validate(broken) == {:error, :invalid_prompt}, why
       end

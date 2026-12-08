@@ -1731,27 +1731,20 @@ defmodule PrismWeb.ShellLive do
       id: prompt_id,
       kind: :request,
       action: :approval,
-      subject:
-        framed_subject(
-          %{
-            operation: ask.operation,
-            tool: ask.tool,
-            args: ask.args,
-            preview: Prima.Confirmation.Preview.encode(ask.preview),
-            asker: asker(socket, frame),
-            request: id
-          },
-          ctx
-        )
+      subject: %{
+        operation: ask.operation,
+        tool: ask.tool,
+        args: ask.args,
+        preview: Prima.Confirmation.Preview.encode(ask.preview),
+        asker: asker(socket, frame),
+        request: id,
+        frame_thread: ctx.frame_thread,
+        frame_ref: ctx.frame_ref
+      }
     })
 
     open_request(socket, frame, call, prompt_id, id, :asks, ask.operation)
   end
-
-  defp framed_subject(subject, %Sanctum.Context{frame_thread: nil}), do: subject
-
-  defp framed_subject(subject, %Sanctum.Context{frame_thread: thread, frame_ref: ref}),
-    do: Map.merge(subject, %{frame_thread: thread, frame_ref: ref})
 
   # The frame that asked, as the person's listing names its tincture.
   defp asker(socket, frame) do

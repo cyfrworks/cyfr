@@ -2533,8 +2533,8 @@ defmodule PrismWeb.SystemLayer do
   defp request_run(socket, %{subject: subject} = prompt) do
     ctx = %{
       socket.assigns.context
-      | frame_thread: Map.get(subject, :frame_thread),
-        frame_ref: Map.get(subject, :frame_ref)
+      | frame_thread: subject.frame_thread,
+        frame_ref: subject.frame_ref
     }
 
     case layer_call(socket, prompt, :request, subject.tool, subject.args, ctx) do
