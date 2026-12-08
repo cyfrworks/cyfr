@@ -571,11 +571,11 @@ jobs:
         env:
           CYFR_COVERAGE: 1
         run: test/run.sh
-      # The shipped canvas ships its built dist/ beside its sources, and that
+      # Each shipped canvas ships its built dist/ beside its sources, and that
       # dist/ is what Locus's builder builds from them under their lockfile,
       # on this job's Node 26 with a home and an npm cache of its own, as the
       # builder builds. A source edit without a rebuild fails here.
-      - name: The shipped canvas is its sources' build
+      - name: Each shipped canvas is its sources' build
         working-directory: .
         run: scripts/check-seed-canvas.sh
 

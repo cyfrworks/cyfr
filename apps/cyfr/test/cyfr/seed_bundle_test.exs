@@ -178,6 +178,86 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i, path
   end
 
+  test "the shipped kanban is 1.0.0 on the react template, reads the thread's cards alone, moves them by their params' column, and the publish check accepts it" do
+    kanban = SeedBundle.local_unit!("t", "kanban")
+    assert kanban.ref == "t:local.kanban"
+    assert kanban.version == "1.0.0"
+    dir = Path.join(@entries, kanban.rel)
+    assert dir |> Path.dirname() |> File.ls!() == [kanban.version]
+
+    assert Prima.Manifest.validate(kanban.manifest, fn _ -> true end) == :ok
+    assert {:ok, declaration} = Compendium.tincture_declaration(kanban.manifest)
+    assert Prima.Manifest.Tincture.canvas?(declaration)
+    assert declaration.frame.capabilities == []
+
+    react = Enum.find(Compendium.tincture_templates(), &(&1.name == "react"))
+    assert kanban.manifest["tincture"]["entry"] == react.entry
+    assert kanban.manifest["tincture"]["build"] == %{"tool" => react.build}
+    assert Compendium.tincture_lockfile_required?(kanban.manifest)
+
+    # The cards of the thread it is bound to, and nothing else: no action,
+    # no control, no feed, no preference and no chrome of its own.
+    assert declaration.actions == []
+    assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [{"cards.changes", nil}]
+    assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
+    assert Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) == :ok
+    assert declaration.desktop.controls == []
+    assert declaration.desktop.feeds == []
+    assert declaration.desktop.prefs == %{widgets: %{}, desktop: %{}}
+    assert declaration.desktop.chrome == nil
+
+    # A move is a change of the card's params: its column, one of four.
+    assert declaration.desktop.acts == ~w(answer.words dismiss change.words change.params)
+
+    assert {:ok, declaration.desktop.params} ==
+             Prima.Canvas.Shape.validate(%{
+               "type" => "object",
+               "fields" => %{
+                 "column" => %{
+                   "type" => "enum",
+                   "values" => ~w(new next doing to_check),
+                   "labels" => %{
+                     "new" => "New",
+                     "next" => "Next",
+                     "doing" => "Doing",
+                     "to_check" => "To check"
+                   }
+                 }
+               }
+             })
+
+    refute Map.has_key?(kanban.manifest, "caps")
+    refute Map.has_key?(kanban.manifest, "dependencies")
+    assert {:ok, %{size: _}} = Compendium.TinctureValidator.validate(dir)
+
+    files =
+      for path <- Prima.Test.SourceTree.files!(Path.join(dir, "**/*")),
+          File.regular?(path),
+          do: Path.relative_to(path, dir)
+
+    {built, sources} = Enum.split_with(files, &String.starts_with?(&1, "dist/"))
+
+    assert Enum.sort(sources) ==
+             ~w(cyfr-manifest.json index.html package-lock.json package.json
+                public/media/preview-1.svg src/Kanban.tsx src/cyfr.d.ts src/index.css src/main.tsx
+                src/model.ts tsconfig.json vite.config.ts)
+
+    assert {[_js], [_css]} =
+             built
+             |> Enum.filter(&(&1 =~ ~r{\Adist/assets/index-[A-Za-z0-9_-]+\.(js|css)\z}))
+             |> Enum.split_with(&String.ends_with?(&1, ".js"))
+
+    assert length(built) == 5
+    assert "dist/third-party-notices.json" in built
+    assert "dist/media/preview-1.svg" in built
+
+    # Its preview, as the canvas's: a vector picture that loads nothing.
+    svg = File.read!(Path.join(dir, "public/media/preview-1.svg"))
+    assert byte_size(svg) < 100_000
+    assert svg =~ ~r/\A<svg [^>]*viewBox="0 0 1600 900"/
+    refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
+  end
+
   test "the shipped vault declares only what a frame can complete, and passes the publish check" do
     vault = SeedBundle.local_unit!("t", "vault")
     assert vault.ref == "t:local.vault"
