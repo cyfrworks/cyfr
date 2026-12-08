@@ -268,6 +268,36 @@ func TestTheOpenCYFRIsNotForgotten(t *testing.T) {
 	}
 }
 
+// The account main names for a CYFR, the one the person confirmed with at
+// its passkey prompt, is kept in that CYFR's entry of the list; a CYFR the
+// list does not hold is given no entry.
+func TestTheAccountMainNamesIsKeptInTheCYFRsEntry(t *testing.T) {
+	const home, other = "https://work.example.com", "https://other.example.com"
+	a := newApp(t, t.TempDir(), offline())
+	seed(t, a.Homes, home, shell.ClientRecord{Directory: "https://cyfr.run/directory"})
+	in, out := io.Pipe()
+	ran := make(chan error, 1)
+	go func() { ran <- a.Run(in) }()
+	for _, h := range []string{home, other} {
+		fmt.Fprintf(out, `{"version":%d,"type":"name","home":%q,"name":"ada"}`+"\n", Version, h)
+	}
+	fmt.Fprintf(out, `{"version":%d,"type":"shutdown"}`+"\n", Version)
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cyfr did not end")
+	}
+	if rec, ok := held(t, a.Homes, home); !ok || rec.Name != "ada" {
+		t.Fatalf("the CYFR's entry is %+v %v", rec, ok)
+	}
+	if rec, ok := held(t, a.Homes, other); ok {
+		t.Fatalf("a name added an entry: %+v", rec)
+	}
+}
+
 // A Forget the app did not finish, ended before every erase was answered,
 // is resumed when cyfr next runs, before any message of main's is read:
 // the CYFR stays unopenable meanwhile and goes once its erases succeed.

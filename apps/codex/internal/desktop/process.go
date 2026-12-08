@@ -85,6 +85,10 @@ const (
 	// UpdateClosed says the Update CYFR window closed: the offer it showed
 	// is dropped.
 	TypeUpdateClosed = "update-closed"
+	// Name is the account the person confirmed with at the passkey prompt
+	// of a ceremony for the CYFR at home, by its handle: cyfr keeps it in
+	// that CYFR's entry of the list (shell.Homes.Name).
+	TypeName = "name"
 )
 
 // fields is each message's fields beyond version and type, those that may
@@ -105,9 +109,10 @@ var fields = map[string]struct{ required, optional []string }{
 	TypeErased:       {required: []string{"id", "ok"}},
 	TypeUpdate:       {required: []string{"offer"}},
 	TypeUpdateClosed: {},
+	TypeName:         {required: []string{"home", "name"}},
 }
 
-var fromMain = []string{TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeForget, TypeErased, TypeUpdate, TypeUpdateClosed}
+var fromMain = []string{TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeForget, TypeErased, TypeUpdate, TypeUpdateClosed, TypeName}
 
 // Message is one message in either direction. Attempt is a proposal's
 // number, from 1, and ID a departure's (leave and left), from 1.
@@ -136,6 +141,8 @@ type Message struct {
 	// socks5://127.0.0.1:<port> (link.ServeSOCKS): main gives that CYFR's
 	// sessions this proxy alone, its own loopback bypass taken away.
 	Proxy string
+	// Name is name's account, by its handle (account.IsHandle).
+	Name string
 }
 
 // maxWhole is the largest whole number both sides read exactly, a
@@ -210,14 +217,17 @@ func ReadFromMain(line []byte) (Message, error) {
 		if json.Unmarshal(raw, &s) != nil || s == "" {
 			return Message{}, refuse("fields")
 		}
-		// The CYFR a forget names is an origin in its one spelling.
-		if f == "home" && typ == TypeForget {
-			if !account.IsHome(s) {
-				return Message{}, refuse("fields")
-			}
+		// The CYFR a forget or a name names is an origin in its one
+		// spelling, and a name's account a handle.
+		if f == "home" && (typ == TypeForget || typ == TypeName) && !account.IsHome(s) ||
+			f == "name" && !account.IsHandle(s) {
+			return Message{}, refuse("fields")
 		}
-		if f == "home" {
+		switch f {
+		case "home":
 			msg.Home = s
+		case "name":
+			msg.Name = s
 		}
 	}
 	return msg, nil

@@ -1706,6 +1706,8 @@ func (s *Service) Run(in io.Reader) error {
 			s.StartUpdate(m.Offer)
 		case TypeUpdateClosed:
 			s.UpdateClosed()
+		case TypeName:
+			s.Name(m.Home, m.Name)
 		}
 	}
 	s.End()
