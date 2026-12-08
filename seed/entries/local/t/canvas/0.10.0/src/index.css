@@ -35,11 +35,11 @@ body {
   min-height: 100vh;
 }
 
+/* The page takes the whole width the canvas has. */
 main {
   padding: 28px 32px 40px;
   display: grid;
   gap: 22px;
-  max-width: 1280px;
 }
 
 main.stacked {
@@ -219,8 +219,7 @@ main.stacked {
   box-shadow: 0 -1px 0 color-mix(in srgb, var(--line) 70%, transparent);
 }
 
-.step > .chip,
-.schedule > .chip {
+.step > .chip {
   align-self: center;
   flex-shrink: 0;
 }
@@ -278,13 +277,6 @@ button.chip {
   outline: none;
 }
 
-/* Retry on a failed run's row: a tap target of its own size. */
-.chip.retry {
-  min-width: 44px;
-  min-height: 44px;
-  align-self: center;
-}
-
 /* A section's stream not live: what it says, and a tired picture. */
 .note {
   margin: 0;
@@ -338,7 +330,7 @@ button.chip {
 
 .run {
   display: grid;
-  grid-template-columns: 9px minmax(0, 1fr) auto auto auto;
+  grid-template-columns: 9px minmax(0, 1fr) auto auto;
   align-items: start;
   gap: 12px;
   padding: 7px 16px;
@@ -519,6 +511,40 @@ button.chip {
 
 .items.closed {
   opacity: 0.6;
+}
+
+/* The finished cards of a list, folded into one line that Show opens. */
+.fold {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 16px 10px;
+  color: var(--t2);
+}
+
+.fold b {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--t1);
+}
+
+.fold .titles {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fold .chip {
+  flex-shrink: 0;
+}
+
+/* Inside a card, its fold and its finished cards stand at the card's edge. */
+.item .fold,
+.item .items.closed {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .item {

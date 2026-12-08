@@ -24,9 +24,6 @@ import {
   MAX_RUNS,
   MAX_SCHEDULE_RUNS,
   MONOGRAM_HUES,
-  PAUSE,
-  RESUME,
-  RETRY,
   RETRY_MS,
   SAID_MS,
   SENTENCES,
@@ -55,9 +52,9 @@ import {
   dismissCard,
   entryName,
   entryRef,
+  finishedCount,
   firstSteps,
   fold,
-  grantEntry,
   grantable,
   hidden,
   hideStep,
@@ -71,11 +68,9 @@ import {
   openTincture,
   parseRef,
   postured,
-  pressSchedule,
   recentRows,
   relative,
   resynced,
-  retryRun,
   sayer,
   scheduleRows,
   shortReason,
@@ -93,9 +88,9 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.9.6/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.10.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.9.6/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.10.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -397,7 +392,7 @@ describe("an entry's reference", () => {
     )
   })
 
-  test("a failure whose reference it cannot read is stated with its text and offered no grant, nor counted as one fixes", () => {
+  test("a failure whose reference it cannot read is stated with its text, nor counted as one a grant fixes", () => {
     const state = folded(
       failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"),
       failedFor("b", "c:local.claude:1.4.3", "setup_required", "needs_setup")
@@ -409,9 +404,6 @@ describe("an entry's reference", () => {
       {ref: "r:local.openai", name: "openai", count: 1}
     ])
     assert.equal(today(state, new Date("2026-11-30T09:00:00Z")).sentence, "All of your last 2 runs failed. One grant fixes 1 of them.")
-    // The page offers Grant only on an entry with a ref.
-    assert.match(page(), /cause\.grantable && ref !== null \? \(/)
-    assert.match(page(), /onClick=\{\(\) => grantEntry\(cyfr, ref\)\}/)
   })
 })
 
@@ -701,11 +693,11 @@ describe("the installed tinctures", () => {
     t.mock.timers.tick(SAID_MS * 2)
     assert.deepEqual(shown.slice(3), ["Tap again in a moment", "No answer yet", null])
 
-    // Every tap's answer on the page is said through it: the tile's, Retry's,
-    // a schedule's press and a card's.
+    // Every tap's answer on the page is said through it: the tile's and a
+    // card's.
     assert.match(page(), /const \[\{ say, stop \}\] = useState\(\(\) => sayer\(setSaid\)\);/)
     assert.match(page(), /useEffect\(\(\) => stop, \[stop\]\);/)
-    assert.equal([...page().matchAll(/= useSaid\(\)/g)].length, 4)
+    assert.equal([...page().matchAll(/= useSaid\(\)/g)].length, 2)
     assert.doesNotMatch(page(), /setTimeout/)
   })
 })
@@ -1081,10 +1073,11 @@ describe("what needs attention", () => {
     assert.doesNotMatch(today(state, new Date()).sentence, /grant/)
   })
 
-  test("a Grant asks the shell to grant the entry, by its reference without a version", () => {
-    const shell = sdk()
-    grantEntry(shell.cyfr, causes(day())[0].entries[0].ref)
-    assert.deepEqual(shell.calls.grant, ["r:local.files"])
+  test("a failure's entry is its plain name: the canvas offers no Grant and asks the shell to grant nothing", () => {
+    const row = component("CauseRow")
+    assert.match(row, /cause\.entries\.map\(\(\{ ref, name, count \}\) => \(\s*<span key=\{ref \?\? name\} className="chip">\s*<b>\{name\}<\/b>/)
+    assert.doesNotMatch(row, /<button|onClick|Grant/)
+    assert.doesNotMatch(sources().join("\n"), /\bgrant\(|grantEntry/)
   })
 
   test("the day says how many runs failed and how many one grant fixes", () => {
@@ -1137,44 +1130,21 @@ describe("recent runs", () => {
       detail: "reagent · 1.0.0",
       reason: "Timed out",
       duration: "1.5 s",
-      starter: null,
-      retry: false
+      starter: null
     })
     assert.equal(rows[1].reason, "Finished")
   })
 
-  test("Retry is offered only on a failed run whose change says a retry runs it", () => {
-    const {rows} = recentRows(
-      folded(
-        failed("manual", {origin: "interactive", retryable: false}),
-        failed("scheduled", {origin: "schedule", retryable: true}),
-        failed("child", {origin: null, parent_execution_id: "scheduled", retryable: false}),
-        failed("unsaid", {origin: "schedule"}),
-        failed("not-true", {origin: "schedule", retryable: "true"}),
-        run("done", "completed", {origin: "schedule", retryable: false})
-      ),
-      8
-    )
-    assert.deepEqual(Object.fromEntries(rows.map((row) => [row.id, row.retry])), {
-      done: false,
-      "not-true": false,
-      unsaid: false,
-      child: false,
-      scheduled: true,
-      manual: false
-    })
-  })
-
-  test("the wire's runs fold into rows: the failed one a schedule started names it and offers Retry, the running one neither", () => {
+  test("the wire's runs fold into rows: the failed one a schedule started names it, the running one no one", () => {
     const events = fixture.stream_events["runs.changes"].map(({event}) => event)
-    assert.deepEqual(events.map((e) => [e.execution_id, e.origin, e.retryable]), [
-      ["exec_vector_running", "interactive", false],
-      ["exec_vector_failed", "schedule", true]
+    assert.deepEqual(events.map((e) => [e.execution_id, e.origin]), [
+      ["exec_vector_running", "interactive"],
+      ["exec_vector_failed", "schedule"]
     ])
     const {rows} = recentRows(folded(...events), 8)
-    assert.deepEqual(rows.map((row) => [row.id, row.starter, row.retry]), [
-      ["exec_vector_failed", "by a schedule", true],
-      ["exec_vector_running", null, false]
+    assert.deepEqual(rows.map((row) => [row.id, row.starter]), [
+      ["exec_vector_failed", "by a schedule"],
+      ["exec_vector_running", null]
     ])
   })
 
@@ -1206,33 +1176,13 @@ describe("recent runs", () => {
     assert.match(page(), /row\.status === "bad" \? \(\s*<button className="link"[^>]*onClick=\{\(\) => showRun\(cyfr, row\)\}/)
   })
 
-  test("a tap on Retry presses retry-run with the run's id once, and says the answer in the canvas's words", async () => {
-    const {cyfr, calls, answers} = shell()
+  test("a failed run's row offers no Retry: its one tap opens its run's page, and the row reads the run alone", () => {
     const [row] = recentRows(folded(failed("ex-1", {origin: "schedule", retryable: true})), 8).rows
-    const said = (answer) => {
-      answers.press.push(answer)
-      return retryRun(cyfr, row)
-    }
-    assert.equal(RETRY, "retry-run")
-    assert.equal(await said({outcome: "accepted"}), "Running again")
-    assert.deepEqual(calls.press, [["retry-run", "ex-1"]])
-    // No words remain for the conflict a retry no longer meets.
-    assert.equal(await said({outcome: "refused", reason: "conflict"}), "It could not run again")
-    assert.equal(await said({outcome: "refused", reason: "invalid_argument"}), "This run is no longer among the latest runs")
-    assert.equal(await said({outcome: "refused", reason: "not_found"}), "This run is gone")
-    assert.equal(await said({outcome: "refused", reason: "forbidden"}), "This run is not yours to run again")
-    for (const reason of ["unavailable", "rate_limited", "timeout"]) {
-      assert.equal(await said({outcome: "refused", reason}), "CYFR cannot run it now: try again shortly")
-    }
-    assert.equal(await said({outcome: "refused", reason: "uncertain"}), "No answer came: look at your runs before trying again")
-    assert.equal(await said({outcome: "refused", reason: "internal"}), "It could not run again")
-    assert.equal(await said({outcome: "cancelled", reason: "too_soon"}), null)
-    assert.equal(await said({outcome: "cancelled"}), "Nothing ran")
-    assert.equal(calls.press.length, 12)
-    assert.ok(calls.press.every((press) => press[0] === "retry-run" && press[1] === "ex-1"))
-    const retryWords = model().match(/const RETRY_REFUSED = new Map\(\[[\s\S]*?\]\);/)
-    assert.ok(retryWords, "the model holds no RETRY_REFUSED")
-    assert.doesNotMatch(retryWords[0], /\["conflict",/)
+    assert.equal("retry" in row, false)
+    const drawn = component("Run")
+    assert.equal(drawn.match(/onClick=/g).length, 1)
+    assert.doesNotMatch(drawn, /Retry|retry/)
+    assert.doesNotMatch(model(), /retryRun|RETRY_REFUSED|"retry-run"/)
   })
 })
 
@@ -1248,9 +1198,7 @@ describe("schedules", () => {
       schedule("s3", {status: "needs_consent", next_run_at: null, last_run_at: null})
     )
     const [first, second, third] = scheduleRows(state, now)
-    // Pause while it is active, Resume while it is paused, and neither in
-    // any other status.
-    assert.deepEqual([first.control, second.control, third.control], [PAUSE, RESUME, null])
+    assert.deepEqual([first.paused, second.paused, third.paused], [false, true, false])
     assert.equal(first.next, relative("2026-10-30T09:30:00Z", now, ""))
     assert.match(first.next, /30 minutes/)
     assert.match(first.last, /yesterday|1 day|24 hours/)
@@ -1292,38 +1240,19 @@ describe("schedules", () => {
   })
 })
 
-describe("a schedule's Pause and Resume", () => {
-  const now = new Date("2026-10-30T09:00:00Z")
-  const rows = () =>
-    scheduleRows(
+describe("a schedule's row", () => {
+  test("draws no Pause or Resume: it says how the schedule stands, and the person pauses one on the Schedules page or asks Aqua", () => {
+    const rows = scheduleRows(
       foldAll("schedules.changes", [
         {kind: "changed", schedule_id: "sch_1", name: "Morning", status: "active"},
-        {kind: "changed", schedule_id: "sch_2", name: "Evening", status: "paused"},
-        {kind: "changed", schedule_id: "sch_3", name: "Waiting", status: "needs_consent"}
+        {kind: "changed", schedule_id: "sch_2", name: "Evening", status: "paused"}
       ]),
-      now
+      new Date("2026-10-30T09:00:00Z")
     )
-
-  test("presses the declared control with the schedule's id as its pick, and says nothing of an accepted press", async () => {
-    const shell = sdk()
-    const [active, paused, waiting] = rows()
-    shell.answers.press.push({outcome: "accepted"}, {outcome: "cancelled"})
-    assert.equal(await pressSchedule(shell.cyfr, active), null)
-    assert.equal(await pressSchedule(shell.cyfr, paused), null)
-    assert.equal(await pressSchedule(shell.cyfr, waiting), null)
-    assert.deepEqual(shell.calls.press, [
-      [PAUSE, "sch_1"],
-      [RESUME, "sch_2"]
-    ])
-  })
-
-  test("a refused press answers its reason, to show for a moment", async () => {
-    const shell = sdk()
-    const [active] = rows()
-    shell.answers.press.push({outcome: "refused", reason: "not_found"}, {outcome: "refused"})
-    assert.equal(await pressSchedule(shell.cyfr, active), "not_found")
-    assert.equal(await pressSchedule(shell.cyfr, active), "refused")
-    assert.match(page(), /Refused · \{refused\}/)
+    assert.deepEqual(rows.map((row) => [row.name, row.paused, "control" in row]), [["Morning", false, false], ["Evening", true, false]])
+    const drawn = component("Schedule")
+    assert.doesNotMatch(drawn, /<button|onClick|Pause|Resume/)
+    assert.doesNotMatch(model(), /pressSchedule|"pause-schedule"|"resume-schedule"/)
   })
 })
 
@@ -1450,7 +1379,12 @@ describe("the thread's cards", () => {
     assert.equal(await dismissCard(cyfr, question), "No answer came: the card shows what stands")
 
     assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, draft\)\.then\(say\)\}>\s*<b>Send<\/b>/)
-    assert.match(page(), /onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.dismiss\}/)
+    // Dismiss, with Edit, is drawn on an open card alone: a finished one
+    // takes no act.
+    assert.match(
+      component("CardItem"),
+      /\{!card\.closed && \(\s*<footer className="acts">[\s\S]*?onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.dismiss\}[\s\S]*?<\/footer>\s*\)\}/
+    )
     assert.match(page(), /onClick=\{\(\) => showThread\(cyfr, thread\)\}/)
   })
 
@@ -1600,7 +1534,7 @@ describe("the thread's cards", () => {
       [{card: pages.id, act: "change", set: {text: "New text"}}]
     ])
 
-    assert.match(page(), /\{!card\.closed && !edit && \(\s*<button className="chip" title="Change its title and text" onClick=\{begin\}>\s*Edit/)
+    assert.match(page(), /\{!card\.closed && \(\s*<footer className="acts">\s*\{!edit && \(\s*<button className="chip" title="Change its title and text" onClick=\{begin\}>\s*Edit/)
     assert.doesNotMatch(page(), /openChat|Answer in the chat/)
   })
 
@@ -1683,7 +1617,88 @@ describe("the thread's cards", () => {
     assert.equal(titled(view, "big").inside.length, 50)
     assert.deepEqual([dismiss.big, dismiss.far, dismiss.parent], Array(3).fill("Dismiss with all inside"))
     assert.deepEqual([dismiss.t0, dismiss.child], ["Dismiss", "Dismiss"])
-    assert.match(page(), /<\/footer>\s*\{card\.inside\.length > 0 && \(\s*<div className="inside">/)
+    assert.match(page(), /<\/footer>\s*\)\}\s*\{inside\.length > 0 && \(\s*<div className="inside">/)
+  })
+
+  // A thread's picture of open and finished cards: three finished, one a
+  // group holding a finished card, and an open group holding one open and
+  // two finished.
+  const finishing = (closedMore = 0) => {
+    const card = (id, fields = {}) => ({kind: "card", id, title: `Card ${id}`, card_kind: "task", stands: "open", ...fields})
+    const own = workspace.picture.find((item) => item.kind === "thread" && item.id === workspace.subject)
+    const items = [
+      {...own, closed_more: closedMore, open_more: 0},
+      card("a"),
+      card("b", {stands: "done"}),
+      card("c", {stands: "dropped"}),
+      card("d", {card_kind: "group", stands: "done"}),
+      card("e", {stands: "done", inside: "d"}),
+      card("g", {card_kind: "group"}),
+      card("h", {inside: "g"}),
+      card("i", {stands: "done", inside: "g"}),
+      card("j", {stands: "done", inside: "g"})
+    ]
+    return board(foldAll(CARDS, items, bound(EMPTY, threadOf(workspace))))
+  }
+
+  test("the finished cards fold into one line, Finished · n, counting each finished card, those inside one and those not sent", () => {
+    const view = finishing()
+    assert.deepEqual(view.open.map((card) => card.id), ["a", "g"])
+    assert.deepEqual(view.closed.map((card) => card.id), ["b", "c", "d"])
+    // Three finished at the top, and the one inside the finished group.
+    assert.equal(view.finished, 4)
+    assert.equal(finishedCount(view.closed), 4)
+    assert.equal(finishing(46).finished, 50)
+    // Inside the open group, its two finished ones fold into a line of their own.
+    const group = titled(view, "Card g")
+    assert.equal(finishedCount(group.inside), 2)
+    assert.equal(finishedCount(group.inside.filter((inner) => !inner.closed)), 0)
+
+    // The Cards section draws the top line once, from the board's count;
+    // an open card folds its own finished ones, a finished card draws all
+    // inside it once its line is open.
+    const thread = component("Thread")
+    assert.equal([...thread.matchAll(/<Finished /g)].length, 1)
+    assert.match(thread, /<Finished cards=\{view\.closed\} count=\{view\.finished\} more=\{view\.closedMore\} \/>/)
+    assert.doesNotMatch(thread, /view\.closed\.map/)
+    const item = component("CardItem")
+    assert.match(item, /const inside = card\.closed \? card\.inside : card\.inside\.filter\(\(inner\) => !inner\.closed\);/)
+    assert.match(item, /const finished = card\.closed \? \[\] : card\.inside\.filter\(\(inner\) => inner\.closed\);/)
+    assert.match(item, /<Finished cards=\{finished\} count=\{finishedCount\(finished\)\} \/>/)
+    // The line: its count and the titles, and Show, which opens it.
+    const line = component("Finished")
+    assert.match(line, /if \(count === 0\) return null;/)
+    assert.match(line, /<b className="tabular">Finished · \{count\}<\/b>/)
+    assert.match(line, /\{cards\.map\(\(card\) => card\.title\)\.join\(", "\)\}/)
+    assert.match(line, /onClick=\{\(\) => setShown\(!shown\)\}>\s*\{shown \? "Hide" : "Show"\}/)
+    assert.match(line, /\{shown && \(/)
+  })
+
+  test("a finished card draws no Dismiss and no Edit", () => {
+    const view = finishing()
+    // Each finished card's acts are drawn under !card.closed alone, and no
+    // other button of a card sends an act.
+    assert.ok(view.closed.every((card) => card.closed))
+    const item = component("CardItem")
+    assert.equal([...item.matchAll(/dismissCard\(/g)].length, 1)
+    assert.equal([...item.matchAll(/<footer /g)].length, 1)
+    assert.match(item, /\{!card\.closed && \(\s*<footer className="acts">\s*\{!edit && \(/)
+  })
+
+  test("a refused card act is said where it was tapped, in words for each class the wire carries, a count held among them", async () => {
+    const card = board(pictured(daily)).open[0]
+    const {cyfr, answers} = shell()
+    const said = (answer) => {
+      answers.card.push(answer)
+      return dismissCard(cyfr, card)
+    }
+    assert.equal(await said({outcome: "refused", reason: "rate_limited", at: 0}), "Too many at once: try again in a minute")
+    assert.equal(await said({outcome: "refused", reason: "not_found", at: 0}), "This card is gone")
+    // A class the canvas has no words for still says the act was not sent.
+    assert.equal(await said({outcome: "refused", reason: "a_later_class", at: 0}), "Not sent")
+    assert.equal(await said({outcome: "refused"}), "Not sent")
+    // The words are said in the card's footer, where Dismiss and Send are.
+    assert.match(component("CardItem"), /\{said !== null && <span className="reason bad">\{said\}<\/span>\}\s*<\/footer>/)
   })
 
   test("a job's time of another day says its day, in the person's zone", (t) => {
@@ -1744,7 +1759,7 @@ describe("the thread's cards", () => {
     page.stop()
   })
 
-  test("the canvas still draws its runs and schedules and sends its retry, on the daily thread and on a workspace thread", async () => {
+  test("the canvas still draws its runs and schedules, on the daily thread and on a workspace thread", async () => {
     for (const binding of [daily, workspace]) {
       const page = started(threadOf(binding))
       await settle()
@@ -1754,12 +1769,8 @@ describe("the thread's cards", () => {
       page.latest("schedules.changes").send({kind: "changed", schedule_id: "sch_1", name: "Morning", status: "active"})
       await settle()
       assert.deepEqual(page.state().thread, threadOf(binding))
-      const [row] = recentRows(page.state(), 8).rows
-      assert.equal(row.retry, true)
+      assert.deepEqual(recentRows(page.state(), 8).rows.map((row) => [row.id, row.starter]), [["a", "by a schedule"]])
       assert.deepEqual(scheduleRows(page.state(), new Date()).map((schedule) => schedule.name), ["Morning"])
-      page.answers.press.push({outcome: "accepted"})
-      assert.equal(await retryRun(page.cyfr, row), "Running again")
-      assert.deepEqual(page.calls.press, [[RETRY, "a"]])
       page.stop()
     }
   })
@@ -1918,15 +1929,15 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
   test("the page calls the SDK only from a tap's handler, and the model presses and writes only in the handlers' calls", () => {
     const taps = [
       ...page().matchAll(
-        /(pressSchedule|showWidget|hideStep|showSteps|takeStep|openTincture|showRun|grantEntry|answerCard|dismissCard|saveEdit|showFile|showThread)\(cyfr/g
+        /(showWidget|hideStep|showSteps|takeStep|openTincture|showRun|answerCard|dismissCard|saveEdit|showFile|showThread)\(cyfr/g
       )
     ]
-    assert.equal(taps.length, 14)
+    assert.equal(taps.length, 12)
     for (const tap of taps) assert.match(page().slice(0, tap.index), /onClick=\{\(\) => $/)
     assert.doesNotMatch(page(), /cyfr\.(press|prefs|open|settings|grant|card|show)\(/)
 
     let outside = model()
-    for (const handler of ["pressSchedule", "showWidget", "hideStep", "showSteps", "retryRun", "sendCard"]) {
+    for (const handler of ["showWidget", "hideStep", "showSteps", "sendCard"]) {
       const without = outside.replace(new RegExp(`^(export )?async function ${handler}\\([\\s\\S]*?^\\}$`, "m"), "")
       assert.notEqual(without, outside, handler)
       outside = without
@@ -1989,24 +2000,18 @@ describe("on the SDK itself", () => {
       shell.close()
     }
   })
-
-  test("a press goes as the control and the picked id, and a refusal answers its reason", async () => {
-    const shell = await opened()
-    try {
-      const row = scheduleRows(fold(EMPTY, "schedules.changes", {kind: "changed", schedule_id: "sch_1", name: "Morning", status: "active"}, 1), new Date())[0]
-      const pressed = pressSchedule(shell.api, row)
-      await eventually(() => verbs(shell.heard, "press").length === 1)
-      assert.deepEqual(verbs(shell.heard, "press"), [{control: PAUSE, value: "sch_1", call: 1}])
-      shell.tell("pressed", {control: PAUSE, call: 1, outcome: "refused", reason: "not_found"})
-      assert.equal(await pressed, "not_found")
-    } finally {
-      shell.close()
-    }
-  })
 })
 
 describe("the desk's layout", () => {
   const columns = [{x: 32, width: 600}, {x: 654, width: 480}]
+
+  test("the page takes the whole width the canvas has", () => {
+    const css = readFileSync(new URL("src/index.css", VERSION), "utf8")
+    const main = css.match(/^main \{[^}]*\}/m)
+    assert.ok(main, "the stylesheet sets no rule for main")
+    assert.doesNotMatch(main[0], /max-width/)
+    assert.doesNotMatch(css, /^(main|body|#root)[^{]*\{[^}]*max-width/m)
+  })
 
   test("Needs attention stays in its own column while no window covers it there", () => {
     assert.equal(attentionColumn(columns, [], 80, 200), 0)
@@ -2030,33 +2035,30 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.9.6, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.10.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.9.6")
+    assert.equal(declared.version, "0.10.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
   })
 
-  test("declares retry-run exactly as the guide spells it, beside pause and resume, and reads the five streams", () => {
+  test("declares no control, so no tap on it runs an operation, and reads the five streams", () => {
     const {canvas: block} = manifest().tincture
-    const pick = {stream: "schedules.changes", field: "/schedule_id", arg: "schedule_id"}
-    assert.deepEqual(block.controls, [
-      {id: PAUSE, label: "Pause", operation: "schedule.pause", pick},
-      {id: RESUME, label: "Resume", operation: "schedule.resume", pick},
-      {id: RETRY, label: "Retry", operation: "execution.retry", args: {}, pick: {stream: "runs.changes", field: "/execution_id", arg: "execution_id"}}
-    ])
+    assert.equal("controls" in block, false)
     assert.deepEqual(block.data, STREAMS)
     assert.equal(block.chrome, "chrome.css")
+    // The SDK's verbs a control or a grant would use are not among those the
+    // page's types let it call.
+    assert.doesNotMatch(model(), /\b(press|grant)\(|interface Pressed/)
   })
 
-  test("declares the acts answer.words, dismiss and change.words, reading the cards, and no params and no control of a card's operation", () => {
+  test("declares the acts answer.words, dismiss and change.words, reading the cards, and no params", () => {
     const {canvas: block} = manifest().tincture
     assert.deepEqual(block.acts, ["answer.words", "dismiss", "change.words"])
     assert.ok(block.data.includes(CARDS))
     assert.equal("params" in block, false)
-    assert.ok(block.controls.every((control) => control.operation !== "card.act"))
   })
 
   test("declares a widget for each section, tinctures among them, and each step's field on the canvas as a boolean", () => {
