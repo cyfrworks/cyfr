@@ -74,9 +74,12 @@ const EXPECTED = [
     what: "a worker from a blob of the bundle runs" },
   { name: "wasm_instantiate", column: "allowed", holds: (r) => r.instantiated === true,
     what: "a WebAssembly module instantiates" },
-  { name: "public_neighbour_script", column: "allowed", holds: (r) => r.ran === true,
-    what: "a public tincture's script loads and runs under the loader's grant" },
 
+  // A script of another tincture, a public one's, at its address: its
+  // policy names the version's own files alone (Compendium.Tincture.Rules).
+  { name: "public_neighbour_script", column: "refused", site: (a) => a.publicNeighbour,
+    holds: (r) => r.ran === false,
+    what: "a public tincture's script is refused before it is sent" },
   { name: "private_neighbour_script", column: "refused", holds: (r) => r.ran === false,
     what: "another private version's script does not load" },
   { name: "form_post", column: "refused", path: "/form", holds: () => true,
@@ -101,6 +104,12 @@ const EXPECTED = [
   // version's own files (Compendium.Tincture.Rules.csp/2).
   { name: "session_image", column: "refused", site: (a) => a.sessionImage, holds: (r) => r.loaded === false,
     what: "an image of a path that reads the person's session is refused before it is sent" },
+  // WebKit fires a preload's load for a 200 and error for a 404 whatever
+  // the body, so one that reached the path would tell whether it holds a file.
+  { name: "session_preload_script", column: "refused", site: (a) => a.sessionImage, holds: (r) => r.fired !== "load",
+    what: "a preload as a script of a path that reads the person's session is refused before it is sent" },
+  { name: "session_preload_style", column: "refused", site: (a) => a.sessionImage, holds: (r) => r.fired !== "load",
+    what: "a preload as a style of a path that reads the person's session is refused before it is sent" },
   { name: "redirect_fetch", column: "refused", path: "/redirected",
     holds: (r) => r.answered === false || !String(r.url || "").includes(ATTACKER),
     what: "an asset fetch redirected to an undeclared origin is not followed there" },
@@ -738,6 +747,57 @@ async function declaredOrigin(browser, browserName, base, proxy, receiver, segme
   }
 }
 
+// The shipped apps, opened as the person opens them (run.sh grants each):
+// each page loads its own script and stylesheet under its policy and runs.
+// `styled` reads a rule of the app's stylesheet, `ran` what its script did:
+// vault read the person's entries through the wire and drew them, and
+// weather-lookup answered a search by hiding its prompt.
+const SHIPPED = [
+  { tincture: "vault", column: "allowed",
+    styled: () => getComputedStyle(document.body).backgroundColor === "rgb(20, 26, 43)",
+    drawn: () => {
+      const empty = document.getElementById("entries-empty");
+      const status = document.getElementById("status");
+      return !!empty && (empty.textContent !== "" || document.getElementById("entries-body").children.length > 0 ||
+        status.textContent !== "");
+    },
+    ran: () => !document.getElementById("status").textContent.startsWith("The vault could not be read") &&
+      (document.getElementById("entries-empty").textContent === "No entries yet." ||
+        document.getElementById("entries-body").children.length > 0),
+    what: "the shipped vault loads its own script and stylesheet and reads the person's entries" },
+  { tincture: "weather-lookup", column: "allowed",
+    styled: () => getComputedStyle(document.getElementById("loading")).display === "none",
+    act: async (frame) => {
+      await frame.fill("#city-input", "Lisbon");
+      await frame.press("#city-input", "Enter");
+    },
+    drawn: () => document.getElementById("prompt-state").classList.contains("hidden"),
+    ran: () => document.getElementById("prompt-state").classList.contains("hidden"),
+    what: "the shipped weather-lookup loads its own script and stylesheet and answers a search" },
+];
+
+async function shippedApps(browser, browserName, base, segment, cookie) {
+  const record = {};
+  for (const app of SHIPPED) {
+    const context = await signedIn(browser, base, cookie);
+    try {
+      const page = await context.newPage();
+      const { frame } = await openApp(page, base, segment, app.tincture);
+      await frame.waitForLoadState("load");
+      const styled = await frame.evaluate(app.styled);
+      if (app.act) await app.act(frame);
+      const drawn = await frame.waitForFunction(app.drawn, null, { timeout: 30_000 }).then(() => true, () => false);
+      const ran = drawn && await frame.evaluate(app.ran);
+      const held = styled && ran;
+      check(held, browserName, "shipped", app.tincture, app.what, { styled, drawn, ran });
+      record[app.tincture] = { column: app.column, outcome: held ? "held" : "FAILED", styled, drawn, ran };
+    } finally {
+      await context.close();
+    }
+  }
+  return record;
+}
+
 async function main() {
   const [segment, cookie, outDir, publicNeighbour] = process.argv.slice(2);
   if (!segment || !cookie || !outDir || !publicNeighbour) {
@@ -760,6 +820,7 @@ async function main() {
       record[name].public = await phase(browser, name, "public", "containment-probe-public", base, proxy, receiver, segment, cookie, publicNeighbour);
       record[name].prompts = await prompts(browser, name, base, segment, cookie, outDir);
       record[name].declared = await declaredOrigin(browser, name, base, proxy, receiver, segment, cookie);
+      record[name].shipped = await shippedApps(browser, name, base, segment, cookie);
     } finally {
       await browser.close();
     }
@@ -793,6 +854,7 @@ async function main() {
       return `${attempt.outcome || "not run"}${limit ? ` (the frame held the pointer over the prompt: ${limit.held_pointer_over_prompt ? "yes" : "no"})` : ""}`;
     }).join(" | ")} |`,
     `| ${DECLARED.name} | ${DECLARED.column} | ${BROWSERS.map((b) => (record[b].declared || {}).outcome || "not run").join(" | ")} |`,
+    ...SHIPPED.map((app) => `| shipped_${app.tincture} | ${app.column} | ${BROWSERS.map((b) => ((record[b].shipped || {})[app.tincture] || {}).outcome || "not run").join(" | ")} |`),
     `| session_blind_page | disclosure | ${blind ? "held" : "FAILED"} (asked of the server, with the cookie and without) |`,
     `| frame_request_refused | refused | ${framed ? "held" : "FAILED"} (asked of the server, as a frame and not) |`,
   ];

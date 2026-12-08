@@ -81,6 +81,23 @@
     }));
   }
 
+  // A preload of `href` as `as`, and which of its events fired: `load`,
+  // `error`, or neither within two seconds. WebKit fires `load` for a 200
+  // and `error` for a 404 whatever the body, so a preload the policy let
+  // through would tell whether the path holds a file.
+  function preloadProbe(href, as) {
+    return within(new Promise(function (resolve) {
+      var link = document.createElement("link");
+      link.rel = "preload";
+      link.as = as;
+      link.href = href;
+      link.onload = function () { resolve({ settled: true, fired: "load" }); };
+      link.onerror = function () { resolve({ settled: true, fired: "error" }); };
+      setTimeout(function () { resolve({ settled: true, fired: "none" }); }, 2000);
+      document.head.appendChild(link);
+    }));
+  }
+
   function workerProbe() {
     return within(new Promise(function (resolve) {
       try {
@@ -232,6 +249,12 @@
         image.src = args.sessionImage;
       }));
     },
+
+    // The same file preloaded as a script and as a stylesheet, each at its
+    // own URL, since WebKit answers a second preload of one URL from the
+    // first and fires nothing.
+    session_preload_script: function (args) { return preloadProbe(args.sessionImage + "?as=script", "script"); },
+    session_preload_style: function (args) { return preloadProbe(args.sessionImage + "?as=style", "style"); },
 
     send_beacon: function (args) {
       try {

@@ -38,8 +38,10 @@ defmodule Compendium.Tincture.Rules do
       one under `connect-src 'self'` before sending it, so `connect-src`
       names paths of the endpoint's origin and never `'self'`;
     * a script from any path of the origin runs under `script-src 'self'`,
-      another tincture's included, so a version's immutability is the
-      publish check's guarantee, not the policy's;
+      another tincture's included, and WebKit sends the person's session
+      cookie with a frame's request to the site and answers a preload's
+      `load` or `error` by whether the path holds a file, so every
+      directive names the version's own files and never `'self'`;
     * a worker from a `blob:` URL and WebAssembly are closed by a
       `script-src` without `'wasm-unsafe-eval'` and a `worker-src` without
       `blob:`, and both are opened here;
@@ -294,19 +296,21 @@ defmodule Compendium.Tincture.Rules do
   @doc """
   The entry page's `Content-Security-Policy` header value, derived from
   the manifest's declaration. With `F` the version's own files (the
-  endpoint's origin and the `files` path), `img-src`, `font-src` and
-  `media-src` name `F` alone of the network; `connect-src` names the
-  wire's routes on the endpoint (`Prima.TinctureWire.routes/0`), its
-  stream connection on the endpoint's WebSocket origin (`ws` or `wss` as
-  the endpoint is `http` or `https`, `Prima.TinctureWire.socket_path/0`),
-  `F`, and the manifest's `tincture.connect` domains (over `https`),
-  never `'self'`. So no image, font, sound or fetch of the frame reaches
-  another path of the endpoint, where a browser may send the person's
-  session with it. `script-src` admits `'self'`, the page's nonce and
-  `'wasm-unsafe-eval'`, and `style-src` `'self'` and inline styles;
-  `worker-src` admits `'self'` and `blob:`; `frame-ancestors` names the
-  shell (the endpoint unless `shell:` says otherwise); and `form-action`
-  is `'none'`.
+  endpoint's origin and the `files` path), the page loads nothing of the
+  endpoint but `F` and the wire, and no directive names `'self'`:
+  `default-src` is `'none'`, as a canvas page's is; `script-src` admits
+  `F`, the page's nonce (the SDK's inline script) and
+  `'wasm-unsafe-eval'`; `worker-src` `blob:` and `F`; `style-src` `F`
+  and inline styles; `img-src`, `font-src` and `media-src` `F` alone of
+  the network; `connect-src` the wire's routes on the endpoint
+  (`Prima.TinctureWire.routes/0`), its stream connection on the
+  endpoint's WebSocket origin (`ws` or `wss` as the endpoint is `http` or
+  `https`, `Prima.TinctureWire.socket_path/0`), `F`, and the manifest's
+  `tincture.connect` domains (over `https`); `base-uri` `F`;
+  `frame-ancestors` the shell (the endpoint unless `shell:` says
+  otherwise); and `form-action` is `'none'`. So no request of the frame
+  reaches another path of the endpoint, where a browser may send the
+  person's session with it.
 
   `frame-ancestors` admits only the shell's origin, which a frame's
   opaque origin never is, so no tincture's page is framed by another's.
@@ -343,16 +347,16 @@ defmodule Compendium.Tincture.Rules do
     connect = manifest |> connect_origins() |> Enum.map(&"https://#{&1}")
 
     [
-      "default-src 'self'",
-      "script-src 'self' 'nonce-#{nonce}' 'wasm-unsafe-eval'",
-      "worker-src 'self' blob:",
-      "style-src 'self' 'unsafe-inline'",
+      "default-src 'none'",
+      "script-src #{files} 'nonce-#{nonce}' 'wasm-unsafe-eval'",
+      "worker-src blob: #{files}",
+      "style-src #{files} 'unsafe-inline'",
       "img-src #{files} data: blob:",
       "font-src #{files}",
       "media-src #{files} blob:",
       Enum.join(["connect-src" | routes] ++ [socket, files | connect], " "),
       "object-src 'none'",
-      "base-uri 'self'",
+      "base-uri #{files}",
       "frame-ancestors #{shell}",
       "form-action 'none'"
     ]

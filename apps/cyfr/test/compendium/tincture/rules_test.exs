@@ -136,9 +136,10 @@ defmodule Compendium.Tincture.RulesTest do
         )
 
       d = directives(csp)
-      assert d["default-src"] == ["'self'"]
-      assert d["script-src"] == ["'self'", "'nonce-#{@nonce}'", "'wasm-unsafe-eval'"]
-      assert d["worker-src"] == ["'self'", "blob:"]
+      own = @endpoint <> @files
+      assert d["default-src"] == ["'none'"]
+      assert d["script-src"] == [own, "'nonce-#{@nonce}'", "'wasm-unsafe-eval'"]
+      assert d["worker-src"] == ["blob:", own]
 
       # The wire's routes, its stream connection over the endpoint's
       # WebSocket origin, the version's own files, then the declared domains.
@@ -170,12 +171,15 @@ defmodule Compendium.Tincture.RulesTest do
              |> Map.fetch!("frame-ancestors") == ["https://shell.test"]
     end
 
-    # F9: WebKit sends the person's session cookie with a frame's image
-    # request to another path of the site (tests/hostile-frame-proof,
-    # `session_image`), so no image, font, sound or fetch names the whole
-    # endpoint or `'self'`: each reaches the version's own files, and a
-    # fetch the wire's routes and the declared domains beside them.
-    test "an app's images, fonts, sounds and fetches reach its own files and data path alone" do
+    # F9: WebKit sends the person's session cookie with a frame's request
+    # to another path of the site, loads an image the session answers and
+    # fires a preload's `load` or `error` by whether the path holds a file
+    # (tests/hostile-frame-proof, `session_image` and `session_preload_*`),
+    # so no directive names the whole endpoint or `'self'`: a script, a
+    # style, an image, a font, a sound, a worker or a `<base>` reaches the
+    # version's own files, and a fetch the wire's routes and the declared
+    # domains beside them; everything else is `'none'`.
+    test "an app's page loads nothing of the site but its own files and data path" do
       for endpoint <- [@endpoint, "http://localhost:4000"],
           files <- [@files, "/t/@home/local/app/"] do
         d =
@@ -186,9 +190,14 @@ defmodule Compendium.Tincture.RulesTest do
         own = endpoint <> files
         socket = String.replace_prefix(endpoint, "http", "ws") <> "/_f/v1/socket"
 
+        assert d["default-src"] == ["'none'"]
+        assert d["script-src"] == [own, "'nonce-#{@nonce}'", "'wasm-unsafe-eval'"]
+        assert d["worker-src"] == ["blob:", own]
+        assert d["style-src"] == [own, "'unsafe-inline'"]
         assert d["img-src"] == [own, "data:", "blob:"]
         assert d["font-src"] == [own]
         assert d["media-src"] == [own, "blob:"]
+        assert d["base-uri"] == [own]
 
         assert d["connect-src"] ==
                  Enum.map(["/_f/v1/action", "/_f/v1/invoke"], &(endpoint <> &1)) ++
@@ -199,9 +208,9 @@ defmodule Compendium.Tincture.RulesTest do
 
         assert Prima.TinctureWire.socket_path() == "/_f/v1/socket"
 
-        for directive <- ~w(img-src font-src media-src connect-src) do
-          refute "'self'" in d[directive], directive
-          refute endpoint in d[directive], directive
+        for {directive, sources} <- d do
+          refute "'self'" in sources, directive
+          if directive != "frame-ancestors", do: refute(endpoint in sources, directive)
         end
       end
     end
@@ -253,15 +262,15 @@ defmodule Compendium.Tincture.RulesTest do
       own = @endpoint <> @files
 
       assert Rules.csp(manifest(%{"connect" => ["api.example.com"]}), @opts) ==
-               "default-src 'self'; " <>
-                 "script-src 'self' 'nonce-#{@nonce}' 'wasm-unsafe-eval'; " <>
-                 "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; " <>
+               "default-src 'none'; " <>
+                 "script-src #{own} 'nonce-#{@nonce}' 'wasm-unsafe-eval'; " <>
+                 "worker-src blob: #{own}; style-src #{own} 'unsafe-inline'; " <>
                  "img-src #{own} data: blob:; font-src #{own}; " <>
                  "media-src #{own} blob:; " <>
                  "connect-src https://cyfr.test/_f/v1/action https://cyfr.test/_f/v1/invoke " <>
                  "wss://cyfr.test/_f/v1/socket #{own} https://api.example.com; " <>
                  "object-src 'none'; " <>
-                 "base-uri 'self'; frame-ancestors https://cyfr.test; form-action 'none'"
+                 "base-uri #{own}; frame-ancestors https://cyfr.test; form-action 'none'"
     end
 
     test "honours every frame fact the browser record holds" do
@@ -293,9 +302,10 @@ defmodule Compendium.Tincture.RulesTest do
       {:ok, tokens} = Rules.sandbox_tokens(Rules.frame_capabilities())
       refute "allow-forms" in tokens
       refute "allow-same-origin" in tokens
-      # Nothing claims the policy isolates one tincture's scripts from
-      # another's: `script-src` is the origin, as the record shows it runs.
-      assert "'self'" in d["script-src"]
+      # A script from another tincture's path runs under `script-src
+      # 'self'` (the record), so `script-src` names the version's own files.
+      assert (@endpoint <> @files) in d["script-src"]
+      refute "'self'" in d["script-src"]
     end
   end
 

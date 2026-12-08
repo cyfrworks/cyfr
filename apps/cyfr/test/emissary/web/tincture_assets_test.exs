@@ -253,7 +253,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
       })
 
   defp csp_nonce(conn) do
-    [_, nonce] = Regex.run(~r/script-src 'self' 'nonce-([A-Za-z0-9_-]+)'/, csp(conn))
+    [_, nonce] = Regex.run(~r/script-src \S+ 'nonce-([A-Za-z0-9_-]+)'/, csp(conn))
     nonce
   end
 

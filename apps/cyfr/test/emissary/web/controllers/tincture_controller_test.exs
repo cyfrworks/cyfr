@@ -445,10 +445,12 @@ defmodule Emissary.Web.TinctureControllerTest do
 
       assert conn.status == 200
       [csp] = get_resp_header(conn, "content-security-policy")
-      assert csp =~ "default-src 'self'"
+      # The page's own policy, which loads its scripts from the tincture's
+      # files and names the shell as its frame's ancestor.
+      assert csp =~ ~r{script-src https?://[^ ]+/t/@test/local/pub-dash/ 'nonce-}
       assert csp =~ "frame-ancestors "
       assert csp =~ "; sandbox allow-scripts"
-      refute csp =~ "default-src 'none'"
+      refute csp =~ "frame-ancestors 'none'"
     end
 
     test "its pages, its files and their refusals refuse the camera, the microphone and screen capture",

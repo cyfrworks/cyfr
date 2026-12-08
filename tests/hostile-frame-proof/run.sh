@@ -97,6 +97,12 @@ written="$(server_fixture "$CELL" console "$token" file/write \
   "{\"path\":\"data/reports/session-image.png\",\"content\":\"$png\",\"encoding\":\"base64\"}")"
 printf '%s' "$written" | grep -q '"ok"' || fail "the person's image was not written: $written"
 
+step "the shipped apps, granted as the person grants them"
+# vault and weather-lookup are seeded into the person's athanor at their
+# shipped version; the shipped_* attempts open each.
+server_fixture "$CELL" grant "$token" vault 0.2.0 >/dev/null
+server_fixture "$CELL" grant "$token" weather-lookup 0.2.0 >/dev/null
+
 step "a frame that connects to one origin, lists files and sends to it"
 server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/declared-origin-probe" declared-origin-probe private >/dev/null
 server_fixture "$CELL" grant "$token" declared-origin-probe >/dev/null
