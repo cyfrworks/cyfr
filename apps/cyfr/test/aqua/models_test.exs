@@ -197,7 +197,7 @@ defmodule Aqua.ModelsTest do
     ctx = Sanctum.TestContext.local()
     actor = Context.actor(ctx)
     name = "known-#{System.unique_integer([:positive])}"
-    nothing = %{account: nil, listing: nil, version: nil}
+    nothing = %{account: nil, listing: nil, version: nil, checked: nil}
     agent = %{"program" => name}
     assert Aqua.known_program(ctx, agent) == nothing
 
@@ -215,7 +215,8 @@ defmodule Aqua.ModelsTest do
     assert Aqua.known_program(ctx, agent) == nothing
 
     listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: nil}
-    known = %{account: :signed_out, listing: listing, version: "2.1.337"}
+    checked = %{at: ~U[2026-12-09 10:00:00Z], ready: false}
+    known = %{account: :signed_out, listing: listing, version: "2.1.337", checked: checked}
 
     for {what, value} <- known do
       :ok = Arca.Cache.put(Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, what), value)

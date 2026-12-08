@@ -43,7 +43,8 @@ defmodule Opus.BrainTest do
       %{id: "haiku", name: "Haiku", efforts: []}
     ],
     access: [%{id: "default", name: "Default mode"}],
-    default: nil
+    default: nil,
+    plan: nil
   }
 
   setup tags do
@@ -2080,14 +2081,18 @@ defmodule Opus.BrainTest do
       refute Process.alive?(pid)
     end
 
-    test "no binding writes a models, a forget or an update, however its turn stands",
+    test "no binding writes a models, a forget, an update, a sign-in, a code or a check, " <>
+           "however its turn stands",
          %{fake: fake, row: row, binding: binding} do
       brain = opened!(fake, row, binding)
 
       for command <- [
             %{"t" => "models", "id" => "mdl_1"},
             %{"t" => "forget", "id" => "obx_1", "session" => @session},
-            %{"t" => "update", "id" => "upd_1"}
+            %{"t" => "update", "id" => "upd_1"},
+            %{"t" => "sign_in", "id" => "sgn_1"},
+            %{"t" => "code", "id" => "cod_1", "code" => "pasted"},
+            %{"t" => "check", "id" => "chk_1"}
           ] do
         assert Brain.write(brain, binding, command) == {:error, :not_a_delivery}
       end
@@ -2097,7 +2102,10 @@ defmodule Opus.BrainTest do
       for command <- [
             %{"t" => "models", "id" => "mdl_2"},
             %{"t" => "forget", "id" => "obx_2", "session" => @session},
-            %{"t" => "update", "id" => "upd_2"}
+            %{"t" => "update", "id" => "upd_2"},
+            %{"t" => "sign_in", "id" => "sgn_2"},
+            %{"t" => "code", "id" => "cod_2"},
+            %{"t" => "check", "id" => "chk_2"}
           ] do
         assert Brain.write(brain, binding, command) == {:error, :not_a_delivery}
       end
@@ -2128,7 +2136,8 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch) == %{
                account: nil,
                listing: @listing,
-               version: nil
+               version: nil,
+               checked: nil
              }
 
       task = Task.async(fn -> Brain.models(ctx, row.id) end)
@@ -2139,7 +2148,8 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch) == %{
                account: nil,
                listing: @listing,
-               version: nil
+               version: nil,
+               checked: nil
              }
     end
 
@@ -2190,7 +2200,8 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch) == %{
                account: :signed_out,
                listing: nil,
-               version: nil
+               version: nil,
+               checked: nil
              }
 
       # A refusal and a listing that name no account clear nothing.
@@ -2199,7 +2210,8 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch) == %{
                account: :signed_out,
                listing: nil,
-               version: nil
+               version: nil,
+               checked: nil
              }
 
       assert ask.(listed) == {:ok, Map.put(@listing, :account, nil)}
@@ -2207,7 +2219,8 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch) == %{
                account: :signed_out,
                listing: @listing,
-               version: nil
+               version: nil,
+               checked: nil
              }
 
       assert ask.(Map.put(listed, "account", "signed_in")) ==
@@ -2216,12 +2229,13 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch) == %{
                account: :signed_in,
                listing: @listing,
-               version: nil
+               version: nil,
+               checked: nil
              }
 
       # It is the athanor's, the row's and that epoch's, and nobody else's.
       {other, _user} = person!("brain-knows-nothing")
-      nothing = %{account: nil, listing: nil, version: nil}
+      nothing = %{account: nil, listing: nil, version: nil, checked: nil}
       assert Brain.known(other, row.id, row.epoch) == nothing
       assert Brain.known(ctx, row.id, row.epoch + 1) == nothing
       assert Brain.known(ctx, "mcp_another", row.epoch) == nothing
@@ -2236,7 +2250,8 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch) == %{
                account: nil,
                listing: @listing,
-               version: nil
+               version: nil,
+               checked: nil
              }
     end
 
@@ -2779,6 +2794,16 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch).version == "2.1.337"
     end
 
+    test "an update of a program missing from the row's folder installs it: no version " <>
+           "before, and the version after is known",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "after" => "2.1.339"})
+      assert Task.await(task, 10_000) == {:ok, %{before: nil, after: "2.1.339"}}
+      assert Brain.known(ctx, row.id, row.epoch).version == "2.1.339"
+    end
+
     test "an update's refusal is answered in the driver's words and changes nothing known",
          %{fake: fake, ctx: ctx, row: row} do
       task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
@@ -2853,6 +2878,221 @@ defmodule Opus.BrainTest do
         )
 
       assert Brain.update(ctx, row.id, row.epoch) == {:error, :not_a_brain_row}
+      refute_received {:session, "open", _open, _fields}
+    end
+
+    # The holder a sign-in of `row` keeps for the person's code.
+    defp signing(ctx, row), do: Brain.whereis(ctx.instance, ctx.athanor_id, "sign_in:" <> row.id)
+
+    # A sign-in of `row` answered with its page: the holder that keeps the
+    # driver's process for the code, and the page's link.
+    defp signing_in!(fake, ctx, row, named \\ %{}) do
+      task = Task.async(fn -> Brain.sign_in(ctx, row.id, row.epoch) end)
+      assert %{"t" => "sign_in", "id" => "sgn_" <> _ = id} = command = once_driver!(fake, row)
+      assert Map.keys(command) == ["id", "t"]
+      link = "https://claude.ai/oauth/authorize?state=the-page"
+
+      say(
+        fake,
+        row,
+        Map.merge(%{"t" => "signing_in", "id" => id, "way" => "link_code", "link" => link}, named)
+      )
+
+      answer = Task.await(task, 10_000)
+      holder = signing(ctx, row)
+      assert is_pid(holder)
+      {answer, holder}
+    end
+
+    test "a sign-in answers the program's page and keeps its login for the person's code, " <>
+           "which reaches the driver; the program's own account answer then says it signed in",
+         %{fake: fake, ctx: ctx, row: row} do
+      {answer, holder} = signing_in!(fake, ctx, row)
+      link = "https://claude.ai/oauth/authorize?state=the-page"
+      assert answer == {:ok, %{way: "link_code", link: link, code: nil}}
+      written_and_reading!()
+      assert [_login] = running_sessions(fake, row)
+
+      task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
+
+      assert %{"t" => "code", "id" => "cod_" <> _ = id, "code" => "pasted-code#its-state"} =
+               sent()
+
+      say(fake, row, %{"t" => "accepted", "id" => id})
+      ends_giving_back!(holder, :normal, fake, ctx, row)
+
+      # Whether it signed in is read from the program's own account answer.
+      assert %{"t" => "models", "id" => listing} = once_driver!(fake, row)
+
+      say(fake, row, %{
+        "t" => "models",
+        "id" => listing,
+        "models" => [],
+        "access" => [],
+        "account" => "signed_in",
+        "plan" => "Max"
+      })
+
+      assert Task.await(task, 10_000) == {:ok, %{account: :signed_in, plan: "Max"}}
+      assert %{account: :signed_in, listing: %{plan: "Max"}} = Brain.known(ctx, row.id, row.epoch)
+      assert signing(ctx, row) == nil
+    end
+
+    test "a login that ended well but whose account reads signed out did not sign in",
+         %{fake: fake, ctx: ctx, row: row} do
+      {{:ok, _page}, holder} = signing_in!(fake, ctx, row)
+      task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
+      %{"t" => "code", "id" => id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => id})
+      ends_giving_back!(holder, :normal, fake, ctx, row)
+      %{"t" => "models", "id" => listing} = once_driver!(fake, row)
+      words = "Claude Code is not signed in."
+
+      say(fake, row, %{
+        "t" => "refused",
+        "id" => listing,
+        "reason" => words,
+        "account" => "signed_out"
+      })
+
+      assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      assert Brain.known(ctx, row.id, row.epoch).account == :signed_out
+    end
+
+    test "a device code's sign-in answers the code to enter on the page, its code names " <>
+           "none, and the login's refusal is answered in the driver's words",
+         %{fake: fake, ctx: ctx, row: row} do
+      named = %{
+        "way" => "device_code",
+        "link" => "https://auth.openai.com/codex/device",
+        "code" => "ABCD-12345"
+      }
+
+      {answer, holder} = signing_in!(fake, ctx, row, named)
+
+      assert answer ==
+               {:ok,
+                %{
+                  way: "device_code",
+                  link: "https://auth.openai.com/codex/device",
+                  code: "ABCD-12345"
+                }}
+
+      task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, nil) end)
+      assert %{"t" => "code", "id" => id} = command = sent()
+      assert Map.keys(command) == ["id", "t"]
+      words = "Codex did not sign in: Error logging in: device auth timed out after 15 minutes"
+      monitor = Process.monitor(holder)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      assert_receive {:DOWN, ^monitor, :process, ^holder, :normal}, 1_000
+      given_back!(fake, ctx, row)
+      refute_received {:session, "open", _open, _fields}
+      assert Brain.known(ctx, row.id, row.epoch).account == nil
+    end
+
+    test "a sign-in the driver refused is over, and a code then finds none",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.sign_in(ctx, row.id, row.epoch) end)
+      %{"t" => "sign_in", "id" => id} = once_driver!(fake, row)
+
+      words =
+        "Claude Code named a sign-in page on evil.example, none of claude.ai, so CYFR ended its sign-in."
+
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      given_back!(fake, ctx, row)
+      assert signing(ctx, row) == nil
+      assert Brain.code(ctx, row.id, row.epoch, "pasted") == {:error, :no_sign_in}
+      refute_sent()
+    end
+
+    test "a code the wire does not carry is refused and the login waits on, and a later " <>
+           "sign-in of the row ends the one under way",
+         %{fake: fake, ctx: ctx, row: row} do
+      {{:ok, _page}, first} = signing_in!(fake, ctx, row)
+      written_and_reading!()
+
+      for code <- ["", "two\nlines", String.duplicate("c", Wire.max_detail_bytes() + 1)] do
+        assert Brain.code(ctx, row.id, row.epoch, code) == {:error, :invalid_code}
+      end
+
+      refute_sent()
+      assert Process.alive?(first)
+
+      monitor = Process.monitor(first)
+      {{:ok, _page}, second} = signing_in!(fake, ctx, row)
+      assert_receive {:DOWN, ^monitor, :process, ^first, :normal}, 1_000
+      assert second != first
+      assert [_one_login] = running_sessions(fake, row)
+
+      # The code's answer ends the second, and nothing of the row is left.
+      task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "wrong-code#state") end)
+      %{"t" => "code", "id" => id} = sent()
+      monitor = Process.monitor(second)
+      words = "Claude Code did not sign in: That code wasn't accepted."
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      assert_receive {:DOWN, ^monitor, :process, ^second, :normal}, 1_000
+      given_back!(fake, ctx, row)
+    end
+
+    test "a sign-in's holder lives the driver's sign-in bound with a margin, and no longer",
+         %{fake: fake, ctx: ctx, row: row} do
+      # A trace session of the test's own: it reads the timer the holder
+      # sets and delivers that timer's message, so no fifteen minutes are
+      # waited out.
+      session = :trace.session_create(:brain_sign_in_deadline, self(), [])
+      on_exit(fn -> :trace.session_destroy(session) end)
+      :trace.process(session, :new_processes, true, [:call])
+      :trace.function(session, {:erlang, :send_after, :_}, true, [])
+
+      {{:ok, _page}, holder} = signing_in!(fake, ctx, row)
+      bound = Wire.sign_in_wait_ms()
+
+      assert_receive {:trace, ^holder, :call, {:erlang, :send_after, [ms, ^holder, due | _]}}
+                     when ms > bound and ms <= bound + 5_000,
+                     1_000
+
+      send(holder, due)
+      ends_giving_back!(holder, :normal, fake, ctx, row)
+      assert Brain.code(ctx, row.id, row.epoch, "pasted") == {:error, :no_sign_in}
+    end
+
+    test "a check answers ready or the driver's words, each known with its time, and says " <>
+           "nothing of the account",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      assert %{"t" => "check", "id" => "chk_" <> _ = id} = command = once_driver!(fake, row)
+      assert Map.keys(command) == ["id", "t"]
+      say(fake, row, %{"t" => "ready", "id" => id})
+      assert Task.await(task, 10_000) == :ok
+      assert running_sessions(fake, row) == []
+
+      assert %{checked: %{ready: true, at: %DateTime{} = at}} =
+               Brain.known(ctx, row.id, row.epoch)
+
+      assert DateTime.diff(DateTime.utc_now(), at) in 0..60
+
+      task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"t" => "check", "id" => id} = once_driver!(fake, row)
+      words = "Claude Code did not answer CYFR's check: Invalid API key"
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      known = Brain.known(ctx, row.id, row.epoch)
+      assert %{checked: %{ready: false}, account: nil} = known
+    end
+
+    test "a sign-in, a code and a check run for no turn and no row at another epoch",
+         %{ctx: ctx, row: row} do
+      guest = Sanctum.Context.enter_guest(ctx)
+      assert Brain.sign_in(guest, row.id, row.epoch) == {:error, :not_interactive}
+      assert Brain.code(guest, row.id, row.epoch, "pasted") == {:error, :not_interactive}
+      assert Brain.check(guest, row.id, row.epoch) == {:error, :not_interactive}
+
+      assert Brain.sign_in(ctx, row.id, row.epoch + 1) == {:error, :row_changed}
+      assert Brain.code(ctx, row.id, row.epoch + 1, "pasted") == {:error, :row_changed}
+      assert Brain.check(ctx, row.id, row.epoch + 1) == {:error, :row_changed}
       refute_received {:session, "open", _open, _fields}
     end
   end

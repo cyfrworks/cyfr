@@ -218,9 +218,10 @@ def main():
         listed = d.expect("models", "models with no harness running is listed from an app-server of its own")
         expect([m["id"] for m in listed["models"]] == ["fake-sol", "fake-mini"]
                and [m["efforts"] for m in listed["models"]] == [["low", "high"], ["medium", "xhigh"]]
-               and listed["account"] == "signed_in"
+               and listed["account"] == "signed_in" and listed.get("plan") == "plus"
                and listed["access"] == [{"id": "full-access", "name": "Full access, no approvals"}],
-               "the listing is Codex's, each model with the efforts it takes, the driver's one access and the sign-in",
+               "the listing is Codex's, each model with the efforts it takes, the driver's one access, the sign-in "
+               "and its plan",
                listed)
         eventually(lambda: not harnesses(stack), "the listing's app-server to end")
 

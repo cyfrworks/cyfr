@@ -1464,6 +1464,13 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert cell(view, "claude-code", "update-line") == "Updated from 2.1.337 to 2.1.340"
       assert cell(view, "claude-code", "version") == "2.1.340"
 
+      # A program missing from the folder is installed, with no version before.
+      update!(view, "claude-code")
+      id = updating!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "after" => "2.1.340"})
+      answered(view)
+      assert cell(view, "claude-code", "update-line") == "Installed 2.1.340"
+
       # The updater's own words, and the version known stays.
       update!(view, "claude-code")
       id = updating!(fake, row)

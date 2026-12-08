@@ -102,9 +102,9 @@ defmodule Opus.Brain do
 
   ## Paths no turn admits
 
-  A `models`, a `forget` or an `update` is never a delivery: `write/3`
-  refuses each with nothing written, so no turn and no binding reaches
-  one. Each
+  A `models`, a `forget`, an `update`, a `sign_in`, a `code` or a
+  `check` is never a delivery: `write/3` refuses each with nothing
+  written, so no turn and no binding reaches one. Each
   runs in a process of its own under the holders' supervisor, which holds
   the row's owner, opens a new process of the driver, writes the one
   command after its `hello`, reads the one answer and ends; it starts no
@@ -143,7 +143,21 @@ defmodule Opus.Brain do
       epoch the caller showed: the program's own updater, run by its
       driver in the row's folder (the wire's `update`). Its answer is the
       versions before and after, or the driver's refusal, whose words,
-      the updater's own among them, go to that caller alone.
+      the updater's own among them, go to that caller alone. A program
+      missing from the folder is installed so (no version before).
+    * **Sign-in** (`sign_in/3`, `code/4`) runs as an update does, for the
+      person who started it: its holder, one per row under a key no
+      thread has, answers the program's page as soon as the driver names
+      it and keeps the driver's process, and with it the program's own
+      login, for that person's code, for the wire's sign-in bound with a
+      margin; a later sign-in of the row ends it first. The code's
+      answer ends the holder. A login that ended well is read as signed
+      in only when a listing then reads the program's own account answer
+      so (`models/2`), never from the login's words or its exit. The
+      page and the code pass through the holder's memory alone.
+    * **Check** (`check/3`) runs as an update does: one short message of
+      the program's own, answered ready or the driver's words, and known
+      with its time. It says nothing of the account.
 
   A forgetting transaction answers the sessions it owed
   (`t:Arca.ThreadStorage.forgotten/0`), and its caller closes their holders
@@ -162,12 +176,14 @@ defmodule Opus.Brain do
   nil where its driver named none). So is the version a session's
   `started` names, and the version after an update (`updated`'s
   `after`): a listing, a refusal and an answer that did not come name
-  none, and change nothing of it.
+  none, and change nothing of it. A listing beside a sign-in carries the
+  plan its account answer names (`plan`), and the last check is known
+  with its time and whether the program answered (`checked`).
 
-  This module is the one writer of all three, in `Arca.Cache` by the
+  This module is the one writer of all four, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning. A
   restart of CYFR forgets them, and then nothing is known; so does a reset
-  of the row's folder, at every epoch (`forget_known/3`). All three are
+  of the row's folder, at every epoch (`forget_known/3`). All four are
   the program's word and grant nothing. `known/3` reads them and asks no
   program.
 
@@ -256,6 +272,13 @@ defmodule Opus.Brain do
   # updater and the version read after it (the wire's), so the driver's own
   # refusal at its bound comes before this one.
   @update_ms Wire.version_wait_ms() + Wire.update_wait_ms() + Wire.version_wait_ms()
+  # A sign-in's: the driver's bound on the login naming its page, for the
+  # answer of `sign_in`, and on its whole life, for the holder that keeps
+  # the driver's process for the code, each with a margin past it.
+  @link_ms Wire.link_wait_ms() + @answer_margin_ms
+  @sign_in_ms Wire.sign_in_wait_ms() + @answer_margin_ms
+  # A check's: the driver's bound on its one message, with a margin.
+  @check_ms Wire.check_wait_ms() + @answer_margin_ms
   # The refusals of a session route that say the session is not on the
   # service any more.
   @gone [:unknown_session, :stale_boot, :epoch_ahead, :unknown_owner, :lapsed]
@@ -302,7 +325,8 @@ defmodule Opus.Brain do
   @type listing :: %{
           models: [%{id: String.t(), name: String.t(), efforts: [String.t()]}],
           access: [%{id: String.t(), name: String.t()}],
-          default: String.t() | nil
+          default: String.t() | nil,
+          plan: String.t() | nil
         }
 
   @typedoc """
@@ -313,6 +337,7 @@ defmodule Opus.Brain do
           models: [%{id: String.t(), name: String.t(), efforts: [String.t()]}],
           access: [%{id: String.t(), name: String.t()}],
           default: String.t() | nil,
+          plan: String.t() | nil,
           account: :signed_in | nil
         }
 
@@ -320,7 +345,8 @@ defmodule Opus.Brain do
   @type known :: %{
           account: :signed_in | :signed_out | nil,
           listing: listing() | nil,
-          version: String.t() | nil
+          version: String.t() | nil,
+          checked: %{at: DateTime.t(), ready: boolean()} | nil
         }
 
   @doc """
@@ -415,7 +441,8 @@ defmodule Opus.Brain do
   `answer`) under `binding`, read again from the store just before it is
   written (moduledoc). Answers `:ok` once the service took it, or
   `{:error, reason}` with nothing written: `:not_a_delivery` (a `models`,
-  a `forget` or an `update`, which no binding writes), `:busy` (before the `hello`, or
+  a `forget`, an `update`, a `sign_in`, a `code` or a `check`, which no
+  binding writes), `:busy` (before the `hello`, or
   while the last command's answer is outstanding), `:not_attached`,
   `:unreadable`, `:running` (a `start` while a harness runs),
   `:not_started`, `:not_this_work`, `:not_this_generation` (a `start`
@@ -591,15 +618,16 @@ defmodule Opus.Brain do
     %{
       account: recalled(actor, row_id, epoch, :account),
       listing: recalled(actor, row_id, epoch, :listing),
-      version: recalled(actor, row_id, epoch, :version)
+      version: recalled(actor, row_id, epoch, :version),
+      checked: recalled(actor, row_id, epoch, :checked)
     }
   end
 
   @doc """
   Forget what is known of the program of the row `row_id` in `instance`'s
-  athanor `athanor_id`, its account, listing and version at every epoch
-  (moduledoc, "What is known of a program"): the row's folder was reset,
-  and they went with it (`Opus.Programs.home/4`).
+  athanor `athanor_id`, its account, listing, version and last check at
+  every epoch (moduledoc, "What is known of a program"): the row's folder
+  was reset, and they went with it (`Opus.Programs.home/4`).
   """
   @spec forget_known(Prima.Instance.t(), String.t(), String.t()) :: :ok
   def forget_known(%Prima.Instance{} = instance, athanor_id, row_id) do
@@ -613,11 +641,12 @@ defmodule Opus.Brain do
   The models and access choices the driver of the brain's row
   `row_id` lists, for a person at a screen (moduledoc, "Paths no turn
   admits"): `{:ok, %{models: [%{id, name, efforts}], access:
-  [%{id, name}], default: default, account: account}}`, each model with
-  the efforts it takes and each access choice named in the driver's
-  words, `default` the model the program takes when a start names none,
-  nil when the driver named none, and `account` `:signed_in` when this
-  answer said so, else nil;
+  [%{id, name}], default: default, plan: plan, account: account}}`, each
+  model with the efforts it takes and each access choice named in the
+  driver's words, `default` the model the program takes when a start
+  names none, nil when the driver named none, `plan` the plan word the
+  program's account answer named beside a sign-in, else nil, and
+  `account` `:signed_in` when this answer said so, else nil;
   `{:error, {:signed_out, text}}` when the driver refused it and read the
   program signed out, `text` the refusal's sentence;
   `{:error,
@@ -650,7 +679,8 @@ defmodule Opus.Brain do
           listing = %{
             models: Enum.map(models, &%{id: &1["id"], name: &1["name"], efforts: &1["efforts"]}),
             access: Enum.map(access, &%{id: &1["id"], name: &1["name"]}),
-            default: answer["default"]
+            default: answer["default"],
+            plan: answer["plan"]
           }
 
           remember(owner(instance, athanor_id, row), :listing, listing)
@@ -684,12 +714,13 @@ defmodule Opus.Brain do
 
   @doc """
   Update the program of the brain's row `row_id`, as it stood at `epoch`,
-  with its own updater, for a person at a screen (moduledoc, "Paths no
-  turn admits"): `{:ok, %{before: before, after: after}}`, the versions
-  the driver read before and after, the same twice when nothing was
-  newer; `{:error, {:refused, reason}}` when the driver did not update
-  it, `reason` its words, the updater's last words among them, for that
-  person alone; `{:error, :not_interactive}` for any other caller;
+  with its own updater, or install it with its vendor's installer when it
+  is missing, for a person at a screen (moduledoc, "Paths no turn
+  admits"): `{:ok, %{before: before, after: after}}`, the versions the
+  driver read before and after, the same twice when nothing was newer,
+  `before` nil for an install; `{:error, {:refused, reason}}` when the
+  driver did not update or install it, `reason` its words, the updater's
+  or installer's last words among them, for that person alone; `{:error, :not_interactive}` for any other caller;
   `:not_standing` or `:unavailable` as `Opus.Programs.caller/1` answers;
   `{:error, :row_not_found}`, `:row_changed` (the row is at another
   epoch), `:not_a_brain_row`, `:no_driver` or `:disabled` for the row; or
@@ -699,27 +730,21 @@ defmodule Opus.Brain do
   margin.
   """
   @spec update(Sanctum.Context.t(), String.t(), pos_integer()) ::
-          {:ok, %{before: String.t(), after: String.t()}} | {:error, term()}
+          {:ok, %{before: String.t() | nil, after: String.t()}} | {:error, term()}
   def update(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
              is_integer(epoch) do
-    id = "upd_" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+    id = command_id("upd_")
 
     with :ok <- interactive(ctx),
-         {:ok, row} <-
-           read(
-             Arca.McpServerStorage.get_by_id(Sanctum.Context.actor(ctx), row_id),
-             :row_not_found
-           ),
-         :ok <- if(row.epoch == epoch, do: :ok, else: {:error, :row_changed}),
-         :ok <- brain_row(row),
+         {:ok, row} <- brain_row_at(ctx, row_id, epoch),
          {:ok, pid} <- holder(instance, {athanor_id, id}) do
       command = %{"t" => "update", "id" => id}
       ask = &{:once, owner(instance, athanor_id, row), command, &1}
 
       case ask_once(pid, ask, @update_ms) do
-        {:ok, %{"t" => "updated", "id" => ^id, "before" => before, "after" => later}} ->
-          {:ok, %{before: before, after: later}}
+        {:ok, %{"t" => "updated", "id" => ^id, "after" => later} = updated} ->
+          {:ok, %{before: updated["before"], after: later}}
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
           {:error, {:refused, detail(reason)}}
@@ -734,6 +759,220 @@ defmodule Opus.Brain do
   catch
     :exit, _ -> {:error, :unavailable}
   end
+
+  @doc """
+  Start a sign-in of the program of the brain's row `row_id`, as it
+  stood at `epoch`, with the program's own login, for the person at a
+  screen (moduledoc, "Paths no turn admits"): `{:ok, %{way: way, link:
+  link, code: code}}` once the login has named its page, `link` that page
+  on its vendor's host, `way` one of `Opus.Brain.Wire.ways/0`, and `code`
+  the code the person enters on that page for a `"device_code"`, else
+  nil. The login goes on for that person's `code/4`, which ends it, for
+  `Opus.Brain.Wire.sign_in_wait_ms/0` at most; a later sign-in of the row
+  ends it first. Neither the page nor the code is kept or logged here.
+  `{:error, {:refused, reason}}` when the driver did not start it,
+  `reason` its words; `{:error, :not_interactive}` for any other caller;
+  `:not_standing` or `:unavailable` as `Opus.Programs.caller/1` answers;
+  `{:error, :row_not_found}`, `:row_changed`, `:not_a_brain_row`,
+  `:no_driver` or `:disabled` for the row; or the refusal of the owner's
+  hold, the session's open or the line's write, and `{:error, :lost}` for
+  an answer that did not come.
+  """
+  @spec sign_in(Sanctum.Context.t(), String.t(), pos_integer()) ::
+          {:ok, %{way: String.t(), link: String.t(), code: String.t() | nil}}
+          | {:error, term()}
+  def sign_in(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
+             is_integer(epoch) do
+    id = command_id("sgn_")
+
+    with :ok <- interactive(ctx),
+         {:ok, row} <- brain_row_at(ctx, row_id, epoch),
+         :ok <- end_sign_in(instance, athanor_id, row_id),
+         {:ok, pid} <- holder(instance, {athanor_id, signing(row_id)}) do
+      command = %{"t" => "sign_in", "id" => id}
+      until = System.monotonic_time(:millisecond) + @sign_in_ms
+      owner = owner(instance, athanor_id, row)
+      wait = @once_ms + @link_ms + way_out() + @answer_margin_ms
+
+      case call(pid, {:sign_in, owner, ctx.user_id, command, until}, wait) do
+        {:ok, %{"t" => "signing_in", "id" => ^id, "way" => way, "link" => link} = named} ->
+          {:ok, %{way: way, link: link, code: named["code"]}}
+
+        {:ok, %{"t" => "refused", "reason" => reason}} ->
+          {:error, {:refused, detail(reason)}}
+
+        {:ok, _another_answer} ->
+          {:error, :unreadable}
+
+        {:error, :unavailable} ->
+          _ = end_sign_in(instance, athanor_id, row_id)
+          {:error, :unavailable}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  @doc """
+  Finish the sign-in `sign_in/3` started of the row `row_id` at `epoch`,
+  for the person who started it: `code` the code the page showed, for a
+  `"link_code"` sign-in, nil for the other ways, whose login learns of
+  the sign-in itself. Once the login ended well, whether it signed the
+  program in is the program's own account answer's to say, read by a
+  listing (`models/2`): `{:ok, %{account: account, plan: plan}}`, as that
+  listing answers them, `account` nil for a program whose answer names
+  none; `{:error, {:refused, reason}}` when the login did not end well,
+  `reason` the driver's words and the login's own, the code and the page
+  left out of them, or when the listing read the program signed out,
+  `reason` its sentence;
+  `{:error, :no_sign_in}` when no sign-in of that person's waits on the
+  row; `{:error, :invalid_code}` for a code the wire does not carry; the
+  rest as `sign_in/3`. The login is over whichever way it answers.
+  """
+  @spec code(Sanctum.Context.t(), String.t(), pos_integer(), String.t() | nil) ::
+          {:ok, %{account: :signed_in | nil, plan: String.t() | nil}} | {:error, term()}
+  def code(
+        %Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx,
+        row_id,
+        epoch,
+        code
+      )
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
+             is_integer(epoch) and (is_binary(code) or is_nil(code)) do
+    command =
+      if code,
+        do: %{"t" => "code", "id" => command_id("cod_"), "code" => code},
+        else: %{"t" => "code", "id" => command_id("cod_")}
+
+    id = command["id"]
+
+    with :ok <- interactive(ctx),
+         {:ok, _row} <- brain_row_at(ctx, row_id, epoch),
+         :ok <- carried(command),
+         {:ok, pid} <- signing_holder(instance, athanor_id, row_id) do
+      wait = @sign_in_ms + way_out() + @answer_margin_ms
+
+      case call(pid, {:code, ctx.user_id, row_id, epoch, command}, wait) do
+        {:ok, %{"t" => "accepted", "id" => ^id}} -> signed(ctx, row_id)
+        {:ok, %{"t" => "refused", "reason" => reason}} -> {:error, {:refused, detail(reason)}}
+        {:ok, _another_answer} -> {:error, :unreadable}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  @doc """
+  Check that the program of the brain's row `row_id` at `epoch` answers:
+  one short message by its own words, for a person at a screen. `:ok`
+  once it answered, `{:error, {:refused, reason}}` when it did not,
+  `reason` the driver's words and the program's last, each remembered as
+  what is known of the program (moduledoc, "What is known of a
+  program"); the rest as `update/3`. It says nothing of the account.
+  """
+  @spec check(Sanctum.Context.t(), String.t(), pos_integer()) :: :ok | {:error, term()}
+  def check(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
+             is_integer(epoch) do
+    id = command_id("chk_")
+
+    with :ok <- interactive(ctx),
+         {:ok, row} <- brain_row_at(ctx, row_id, epoch),
+         {:ok, pid} <- holder(instance, {athanor_id, id}) do
+      owner = owner(instance, athanor_id, row)
+      command = %{"t" => "check", "id" => id}
+
+      case ask_once(pid, &{:once, owner, command, &1}, @once_ms + @check_ms) do
+        {:ok, %{"t" => "ready", "id" => ^id}} ->
+          remember(owner, :checked, %{at: DateTime.utc_now(), ready: true})
+
+        {:ok, %{"t" => "refused", "reason" => reason}} ->
+          remember(owner, :checked, %{at: DateTime.utc_now(), ready: false})
+          {:error, {:refused, detail(reason)}}
+
+        {:ok, _another_answer} ->
+          {:error, :unreadable}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  # What a login's good end did is read from the program's own account
+  # answer, never from the login's words or its exit.
+  defp signed(ctx, row_id) do
+    case models(ctx, row_id) do
+      {:ok, %{account: account, plan: plan}} -> {:ok, %{account: account, plan: plan}}
+      {:error, {:signed_out, text}} -> {:error, {:refused, text}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp command_id(prefix),
+    do: prefix <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+
+  # The brain's row, enabled, as it stands at `epoch`, read for the person
+  # at the screen.
+  defp brain_row_at(ctx, row_id, epoch) do
+    with {:ok, row} <-
+           read(
+             Arca.McpServerStorage.get_by_id(Sanctum.Context.actor(ctx), row_id),
+             :row_not_found
+           ),
+         :ok <- if(row.epoch == epoch, do: :ok, else: {:error, :row_changed}),
+         :ok <- brain_row(row),
+         do: {:ok, row}
+  end
+
+  # A code the wire carries, so a paste it does not refuses here and
+  # leaves the sign-in waiting for another.
+  defp carried(command) do
+    case Wire.encode(command) do
+      {:ok, _line} -> :ok
+      {:error, _refusal} -> {:error, :invalid_code}
+    end
+  end
+
+  # A row's sign-in holder, one per row, keyed apart from every thread.
+  defp signing(row_id), do: "sign_in:" <> row_id
+
+  defp signing_holder(instance, athanor_id, row_id) do
+    case whereis(instance, athanor_id, signing(row_id)) do
+      nil -> {:error, :no_sign_in}
+      pid -> {:ok, pid}
+    end
+  end
+
+  # The row's sign-in under way, if any, is ended, and gone, before
+  # another starts: its login with it, since the driver's process goes.
+  defp end_sign_in(instance, athanor_id, row_id) do
+    case whereis(instance, athanor_id, signing(row_id)) do
+      nil ->
+        :ok
+
+      pid ->
+        monitor = Process.monitor(pid)
+        wait = way_out() + @answer_margin_ms
+        _ = call(pid, :end_sign_in, wait)
+
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        after
+          wait -> {:error, :busy}
+        end
+    end
+  end
+
+  # The holder's way out: its process's close and the owner's release.
+  defp way_out, do: Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
 
   # An update's refusal carries the updater's words, which go on to the
   # person's page and the logs: held to the wire's detail bound here,
@@ -781,9 +1020,8 @@ defmodule Opus.Brain do
   # the wait is that deadline, the way out's own bound (`disconnect/1`)
   # and a margin, since the holder answers on its way out.
   defp ask_once(pid, message, deadline_ms \\ @once_ms) do
-    way_out = Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
     until = System.monotonic_time(:millisecond) + deadline_ms
-    call(pid, message.(until), deadline_ms + way_out + @answer_margin_ms)
+    call(pid, message.(until), deadline_ms + way_out() + @answer_margin_ms)
   end
 
   defp call(pid, message, timeout) do
@@ -947,6 +1185,20 @@ defmodule Opus.Brain do
     end
   end
 
+  # A sign-in's page answers its caller at once, and the holder keeps the
+  # driver's process, and its login, for the code (`code/4`).
+  defp exchanged(
+         %{once: %{phase: :sign_in, command: %{"id" => id}} = once} = state,
+         seq,
+         %{"t" => "signing_in", "id" => id} = event
+       ) do
+    GenServer.reply(once.from, {:ok, event})
+    Process.demonitor(once.monitor, [:flush])
+    send(state.reader, {:go, seq})
+    once = %{once | from: nil, monitor: nil, phase: :code, answer: {:error, :lost}}
+    {:noreply, %{state | after: seq, once: once}}
+  end
+
   # A one command's driver that ends says why first: its end answers it.
   defp exchanged(state, seq, %{"t" => "ending"}) do
     send(state.reader, {:go, seq})
@@ -962,7 +1214,7 @@ defmodule Opus.Brain do
   defp answering(state, answer), do: %{state | once: %{state.once | answer: answer}}
 
   defp answer(%{"t" => t, "id" => id} = event, %{"id" => id})
-       when t in ["forgot", "models", "updated", "refused"],
+       when t in ["forgot", "models", "updated", "refused", "signing_in", "accepted", "ready"],
        do: {:ok, event}
 
   defp answer(_event, _command), do: {:error, :unreadable}
@@ -1193,6 +1445,33 @@ defmodule Opus.Brain do
   end
 
   @impl true
+  # A sign-in's code, from the person who started it, for its row at its
+  # epoch, once its page was answered: written to the driver, whose
+  # answer, once its login has ended, ends the holder and answers it.
+  def handle_call(
+        {:code, person, row_id, epoch, command},
+        {caller, _} = from,
+        %{once: %{phase: :code, person: person}, owner: %{server_id: row_id, epoch: epoch}} =
+          state
+      ) do
+    once = %{state.once | from: from, monitor: Process.monitor(caller), command: command}
+
+    with {:ok, line} <- encode(command),
+         :ok <- send_once(state, line) do
+      {:noreply, %{state | once: %{once | phase: nil}}}
+    else
+      {:error, reason} -> {:stop, :normal, %{state | once: %{once | answer: {:error, reason}}}}
+    end
+  end
+
+  def handle_call({:code, _person, _row_id, _epoch, _command}, _from, state),
+    do: {:reply, {:error, :no_sign_in}, state}
+
+  # A new sign-in of the row ends this one, whatever it waits on.
+  def handle_call(:end_sign_in, _from, %{once: %{person: person}} = state)
+      when is_binary(person),
+      do: {:stop, :normal, :ok, state}
+
   # A call that comes while the holder's one command is out waits for the
   # holder's end, which its caller sees: so a successor's open never ends
   # a cleanup that owns the key.
@@ -1295,14 +1574,29 @@ defmodule Opus.Brain do
   # opened: the owner held, a new process of the driver opened and read
   # (`exchanged/3`), and the caller left waiting and watched until the
   # holder ends, which answers it (`terminate/2`).
+  def handle_call({:once, owner, command, until}, from, %{attendant: nil, owner: nil} = state),
+    do: open_once(state, owner, command, until, from, %{phase: nil, person: nil})
+
+  def handle_call({:once, _owner, _command, _until}, _from, state),
+    do: {:reply, {:error, :busy}, state}
+
+  # A sign-in, opened as a one command is, its first answer, the page,
+  # handed to its caller while the holder keeps the driver's process for
+  # the person's code, until `until` at most.
   def handle_call(
-        {:once, owner, command, until},
-        {caller, _} = from,
+        {:sign_in, owner, person, command, until},
+        from,
         %{attendant: nil, owner: nil} = state
-      ) do
-    Process.monitor(caller)
+      ),
+      do: open_once(state, owner, command, until, from, %{phase: :sign_in, person: person})
+
+  def handle_call({:sign_in, _owner, _person, _command, _until}, _from, state),
+    do: {:reply, {:error, :busy}, state}
+
+  defp open_once(state, owner, command, until, {caller, _} = from, kind) do
+    monitor = Process.monitor(caller)
     state = %{state | owner: owner, until: until}
-    Process.send_after(self(), :once_over, left(state, @update_ms))
+    Process.send_after(self(), :once_over, left(state, @sign_in_ms))
 
     # Each refusal stops with the state that holds what was taken, so the
     # way out (`terminate/2`) closes the lifetime a failed open was given
@@ -1311,7 +1605,14 @@ defmodule Opus.Brain do
       {:ok, held} ->
         case fresh(held) do
           {:ok, opened} ->
-            once = %{from: from, command: command, answer: {:error, :lost}}
+            once =
+              Map.merge(kind, %{
+                from: from,
+                monitor: monitor,
+                command: command,
+                answer: {:error, :lost}
+              })
+
             {:noreply, read_from(%{opened | once: once}, 0)}
 
           {:error, reason, minted} ->
@@ -1322,9 +1623,6 @@ defmodule Opus.Brain do
         {:stop, :normal, {:error, reason}, asked}
     end
   end
-
-  def handle_call({:once, _owner, _command, _until}, _from, state),
-    do: {:reply, {:error, :busy}, state}
 
   @impl true
   def handle_cast(
@@ -1411,7 +1709,7 @@ defmodule Opus.Brain do
   @impl true
   def terminate(_reason, state) do
     disconnect(state)
-    if state.once, do: GenServer.reply(state.once.from, state.once.answer)
+    if state.once && state.once.from, do: GenServer.reply(state.once.from, state.once.answer)
     :ok
   end
 
@@ -1710,8 +2008,9 @@ defmodule Opus.Brain do
 
   # No path no turn admits is a delivery: nothing a binding proves writes
   # one.
-  defp deliver(state, _binding, %{"t" => t}) when t in ["models", "forget", "update"],
-    do: {:reply, {:error, :not_a_delivery}, state}
+  defp deliver(state, _binding, %{"t" => t})
+       when t in ["models", "forget", "update", "sign_in", "code", "check"],
+       do: {:reply, {:error, :not_a_delivery}, state}
 
   defp deliver(state, binding, %{"t" => t} = command) when is_binary(t) do
     with :ok <- this_place(state, binding),

@@ -2890,8 +2890,16 @@ defmodule Opus.ProgramsTest do
     test "a reset forgets what is known of the row's program, at every epoch",
          %{ctx: ctx, fake: fake, row: row} do
       actor = Sanctum.Context.actor(ctx)
-      listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: "opus"}
-      known = %{account: :signed_in, listing: listing, version: "2.1.337"}
+
+      listing = %{
+        models: [%{id: "opus", name: "Opus", efforts: []}],
+        access: [],
+        default: "opus",
+        plan: "max"
+      }
+
+      checked = %{at: ~U[2026-12-09 10:00:00Z], ready: true}
+      known = %{account: :signed_in, listing: listing, version: "2.1.337", checked: checked}
       places = [{row.id, row.epoch}, {row.id, row.epoch + 1}, {"mcp_another", row.epoch}]
 
       keys =
@@ -2910,7 +2918,7 @@ defmodule Opus.ProgramsTest do
       assert Opus.Brain.known(ctx, row.id, row.epoch) == known
 
       assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
-      nothing = %{account: nil, listing: nil, version: nil}
+      nothing = %{account: nil, listing: nil, version: nil, checked: nil}
       assert Opus.Brain.known(ctx, row.id, row.epoch) == nothing
       assert Opus.Brain.known(ctx, row.id, row.epoch + 1) == nothing
       assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == known

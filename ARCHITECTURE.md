@@ -209,7 +209,7 @@ A consent binds to the exact action and resources its preview showed. Who may co
 
 ### 5.5 Credentials
 
-A reagent's credential lives in one vault entry bound to its destination; CYFR attaches it to its request, sent once to the pinned address. Only a reagent whose consent discloses it holds it; a run that could read one at attach or was dispensed one since calls no reagent, itself included, and no tool (`Prima.Authority.credential_holder?/2`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
+A reagent's credential lives in one vault entry bound to its destination, attached to its request, sent once to the pinned address. Only a reagent whose consent discloses it holds it; a run that could read one at attach or was dispensed one since calls no reagent, itself included, and no tool (`Prima.Authority.credential_holder?/2`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which no CYFR process opens but snapshot and restore; its page and code pass through, logged nowhere.
 
 ### 5.6 Egress
 
@@ -263,7 +263,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 - A machine is ordinary, one CYFR on image `cyfr`, or hosting, many on `cyfr-enterprise`, as `.env`'s `CYFR_ENTERPRISE` says.
 - Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. Each refuses while a lease outside the stack stands, whatever its release.
-- A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
+- A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, live again with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A CYFR closes apart from its neighbours (`Cyfr.Instances.close/3`): failing before storing its wake time, it serves on unless the machine stops; after, its opening ends.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads and what takes authority away, and renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order; the proof that measures a latency budget states it.

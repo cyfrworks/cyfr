@@ -679,6 +679,9 @@ defmodule PrismWeb.ProgramsLive do
     do: put_flash(socket, :error, "Reset failed: #{error_message(reason)}")
 
   # An Update's one line, on its own row.
+  defp answered(socket, {:upgrade, id}, {:ok, %{before: nil, after: later}}),
+    do: update_line(socket, id, "Installed #{later}")
+
   defp answered(socket, {:upgrade, id}, {:ok, %{before: same, after: same}}),
     do: update_line(socket, id, "Already the newest: #{same}")
 

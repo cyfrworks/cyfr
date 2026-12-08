@@ -294,8 +294,8 @@ defmodule Aqua.Models do
   @doc """
   What is known of the program `agent` names, at its row's epoch
   (`Opus.Brain.known/3`): whether it is signed in or out, only as its own
-  driver said it, what it last listed and the version its last start
-  named. It never asks the program.
+  driver said it, what it last listed, the version its last start
+  named and its last check. It never asks the program.
   Nothing is known of a name whose row does not stand (`program/2`), or of
   an agent that names no program.
   """
@@ -303,11 +303,12 @@ defmodule Aqua.Models do
   def known_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case program(ctx, name) do
       {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.known(ctx, row_id, epoch)
-      {:error, _not_standing} -> %{account: nil, listing: nil, version: nil}
+      {:error, _not_standing} -> %{account: nil, listing: nil, version: nil, checked: nil}
     end
   end
 
-  def known_program(%Context{}, _agent), do: %{account: nil, listing: nil, version: nil}
+  def known_program(%Context{}, _agent),
+    do: %{account: nil, listing: nil, version: nil, checked: nil}
 
   # One call of a brain through the catalog as the caller: `{:ok, result}`
   # with the result's JSON form when its run completed, else CYFR's error.

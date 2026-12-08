@@ -229,7 +229,8 @@ defmodule Arca.Cache.Keys do
         epoch,
         what
       )
-      when is_binary(athanor_id) and athanor_id != "" and what in [:account, :listing, :version],
+      when is_binary(athanor_id) and athanor_id != "" and
+             what in [:account, :listing, :version, :checked],
       do: {id, {:brain_known, athanor_id, row_id, epoch, what}}
 
   def brain_known(%Prima.Actor{}, _row_id, _epoch, _what),
