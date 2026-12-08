@@ -155,9 +155,10 @@ defmodule Opus.Brain do
       in only when a listing then reads the program's own account answer
       so (`models/2`), never from the login's words or its exit. The
       page and the code pass through the holder's memory alone.
-    * **Check** (`check/3`) runs as an update does: one short message of
-      the program's own, answered ready or the driver's words, and known
-      with its time. It says nothing of the account.
+    * **Check** (`check/3`) runs as an update does, one at a time for
+      a row: one short message of the program's own, answered ready or
+      the driver's words, and known with its time. It says nothing of
+      the account.
 
   A forgetting transaction answers the sessions it owed
   (`t:Arca.ThreadStorage.forgotten/0`), and its caller closes their holders
@@ -823,18 +824,18 @@ defmodule Opus.Brain do
   `"link_code"` sign-in, nil for the other ways, whose login learns of
   the sign-in itself. Once the login ended well, whether it signed the
   program in is the program's own account answer's to say, read by a
-  listing (`models/2`): `{:ok, %{account: account, plan: plan}}`, as that
-  listing answers them, `account` nil for a program whose answer names
-  none; `{:error, {:refused, reason}}` when the login did not end well,
-  `reason` the driver's words and the login's own, the code and the page
-  left out of them, or when the listing read the program signed out,
-  `reason` its sentence;
+  listing (`models/2`): `{:ok, %{account: :signed_in, plan: plan}}` only
+  when that answer says it is signed in, `plan` as the listing names it;
+  `{:error, :not_signed_in}` when the answer names no account;
+  `{:error, {:refused, reason}}` when the login did not end well,
+  `reason` the driver's own sentence, or when the listing read the
+  program signed out, `reason` its sentence;
   `{:error, :no_sign_in}` when no sign-in of that person's waits on the
   row; `{:error, :invalid_code}` for a code the wire does not carry; the
   rest as `sign_in/3`. The login is over whichever way it answers.
   """
   @spec code(Sanctum.Context.t(), String.t(), pos_integer(), String.t() | nil) ::
-          {:ok, %{account: :signed_in | nil, plan: String.t() | nil}} | {:error, term()}
+          {:ok, %{account: :signed_in, plan: String.t() | nil}} | {:error, term()}
   def code(
         %Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx,
         row_id,
@@ -873,7 +874,9 @@ defmodule Opus.Brain do
   once it answered, `{:error, {:refused, reason}}` when it did not,
   `reason` the driver's words and the program's last, each remembered as
   what is known of the program (moduledoc, "What is known of a
-  program"); the rest as `update/3`. It says nothing of the account.
+  program"); `{:error, :busy}` while another check of the row runs,
+  since a row has one check at a time; the rest as `update/3`. It says
+  nothing of the account.
   """
   @spec check(Sanctum.Context.t(), String.t(), pos_integer()) :: :ok | {:error, term()}
   def check(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
@@ -883,11 +886,13 @@ defmodule Opus.Brain do
 
     with :ok <- interactive(ctx),
          {:ok, row} <- brain_row_at(ctx, row_id, epoch),
-         {:ok, pid} <- holder(instance, {athanor_id, id}) do
+         {:ok, pid} <- holder(instance, {athanor_id, checking(row_id)}) do
       owner = owner(instance, athanor_id, row)
       command = %{"t" => "check", "id" => id}
 
-      case ask_once(pid, &{:once, owner, command, &1}, @once_ms + @check_ms) do
+      ask = fn -> ask_once(pid, &{:once, owner, command, &1}, @once_ms + @check_ms) end
+
+      case gone_after(pid, ask) do
         {:ok, %{"t" => "ready", "id" => ^id}} ->
           remember(owner, :checked, %{at: DateTime.utc_now(), ready: true})
 
@@ -907,12 +912,34 @@ defmodule Opus.Brain do
   end
 
   # What a login's good end did is read from the program's own account
-  # answer, never from the login's words or its exit.
+  # answer, never from the login's words or its exit: an answer that names
+  # no account says nothing of a sign-in.
   defp signed(ctx, row_id) do
     case models(ctx, row_id) do
-      {:ok, %{account: account, plan: plan}} -> {:ok, %{account: account, plan: plan}}
+      {:ok, %{account: :signed_in, plan: plan}} -> {:ok, %{account: :signed_in, plan: plan}}
+      {:ok, _names_no_account} -> {:error, :not_signed_in}
       {:error, {:signed_out, text}} -> {:error, {:refused, text}}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A row's check holder, one per row, keyed apart from every thread and
+  # from the row's sign-in.
+  defp checking(row_id), do: "check:" <> row_id
+
+  # `ask`'s answer of the holder `pid`, given once the holder is gone: it
+  # answers on its way out, so its key is free for the row's next check
+  # when its caller reads the answer.
+  defp gone_after(pid, ask) do
+    monitor = Process.monitor(pid)
+    answer = ask.()
+
+    receive do
+      {:DOWN, ^monitor, :process, ^pid, _reason} -> answer
+    after
+      way_out() + @answer_margin_ms ->
+        Process.demonitor(monitor, [:flush])
+        answer
     end
   end
 

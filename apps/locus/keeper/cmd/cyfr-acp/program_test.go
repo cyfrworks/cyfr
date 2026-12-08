@@ -7,6 +7,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -74,6 +75,30 @@ func TestEachProgramIsHeldToItsDriversFloor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Cursor's login runs with NO_OPEN_BROWSER, as the check of its sign-in
+// recorded, and names its page; OpenCode offers no sign-in, since no
+// answer of its names an account.
+func TestCursorsLoginOpensNoBrowserAndOpenCodeOffersNoSignIn(t *testing.T) {
+	s := startProgram(t, cursor, "FAKE_CURSOR")
+	s.expect("hello")
+	s.send(map[string]any{"t": "sign_in", "id": "sgn_1"})
+	if e := s.expect("signing_in"); e["way"] != "link" || e["link"] != "https://cursor.com/loginDeepControl?uuid=u1&mode=login" {
+		t.Fatalf("Cursor's page is answered: %v", e)
+	}
+	s.end()
+	if log, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), "fake-acp.log")); !strings.Contains(string(log), "login NO_OPEN_BROWSER=1\n") {
+		t.Fatalf("Cursor's login ran with NO_OPEN_BROWSER: %q", log)
+	}
+
+	s = startProgram(t, opencode, "FAKE_OPENCODE")
+	s.expect("hello")
+	s.send(map[string]any{"t": "sign_in", "id": "sgn_2"})
+	if e := s.expect("refused"); e["reason"] != "OpenCode signs in only on its own terminal; open it on the Programs page." {
+		t.Fatalf("OpenCode offers no sign-in: %v", e)
+	}
+	s.end()
 }
 
 // An ACP kind reads as the wire's kind of what a run does.

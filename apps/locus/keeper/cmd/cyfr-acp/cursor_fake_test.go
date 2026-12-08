@@ -87,7 +87,9 @@ import (
 // FAKE_NO_LOAD offers no load; FAKE_LOAD_STILL answers a load of a session
 // whose files are gone as found; FAKE_LOAD_ERROR answers every load -32603; FAKE_HOLD keeps running after its input
 // ends, until a TERM. Run with `mcp list` it prints FAKE_SERVERS as Cursor
-// does, a comma between each, and FAKE_SERVERS_FAIL prints nothing.
+// does, a comma between each, and FAKE_SERVERS_FAIL prints nothing. Run
+// with `login` it logs the NO_OPEN_BROWSER it was given, names a page as
+// Cursor's login does and waits until its input ends.
 func fakeCursor() int {
 	args := os.Args[1:]
 	home := os.Getenv("HOME")
@@ -97,6 +99,12 @@ func fakeCursor() int {
 			fmt.Fprintln(f, what)
 			f.Close()
 		}
+	}
+	if len(args) > 0 && args[len(args)-1] == "login" {
+		logLine("login NO_OPEN_BROWSER=" + os.Getenv("NO_OPEN_BROWSER"))
+		fmt.Println("Open a browser and navigate to this link: https://cursor.com/loginDeepControl?uuid=u1&mode=login")
+		_, _ = bufio.NewReader(os.Stdin).ReadString(0)
+		return 1
 	}
 	if words := " " + strings.Join(args, " "); strings.HasSuffix(words, " mcp list") {
 		logLine("list")

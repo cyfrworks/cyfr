@@ -23,7 +23,8 @@
 // standard error or its folder reaches them, nor of its account but the
 // plan word, nor of its sign-in but the page and code its own login names
 // when CYFR signs it in (brainwire's signin.go): the harness's errors are
-// said in the driver's own words.
+// said in the driver's own words, but for the last words a refused update,
+// install or check carries (brainwire's program.go and signin.go).
 //
 // It says `hello` first, naming the wire's version and its boot, fresh for
 // each process. A `start` starts the app-server and in it a new thread,

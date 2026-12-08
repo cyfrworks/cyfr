@@ -7,7 +7,14 @@ defmodule Emissary.External.ProviderSignInTest do
   through the external gate, against the scripted backends service, the
   test playing the driver whose stand-in login named a page: the page and
   the code the person pastes pass through to the person and to the login,
-  and nothing CYFR logs or stores keeps either.
+  and nothing CYFR logs or stores keeps either, whether the sign-in
+  succeeds or is refused.
+
+  The scan (`ChatFixture.leaks/2`) reads every SQLite table, the files
+  under the storage root, the cache, the logs captured at debug and the
+  request records. It does not read PostgreSQL, telemetry, or the
+  driver's and the backends service's side in Go: what a login's own words
+  reach there is held by brainwire's `signin_test.go`.
   """
   use ExUnit.Case, async: false
 
@@ -131,16 +138,68 @@ defmodule Emissary.External.ProviderSignInTest do
     assert %{"sign_in" => "success", "sign_in_code" => "success"} =
              Map.new(records, &{&1.action, &1.status})
 
-    for canary <- [page, pasted] do
-      assert ChatFixture.leaks(canary, log: log, cache: Arca.Cache.match(:_), records: records) ==
-               [],
-             canary
-    end
+    kept_nowhere!([page, pasted], log, records)
 
     # The scan finds what is there: the page reached the person, the code
     # the login's driver.
     assert ChatFixture.leaks(page, answer: signed) == [{:term, :answer}]
     assert ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
+  end
+
+  test "a refused code and a login whose account answer names none are refused in CYFR's " <>
+         "own sentences, and no answer, log, request record, stored row, file or cache entry " <>
+         "keeps the page or the code",
+       %{fake: fake, ctx: ctx, row: row} do
+    page = "https://claude.ai/oauth/authorize?state=page-canary-31c8e0"
+    pasted = "code-canary-e4b6d2#state-canary-0f9a17"
+    refused = "Claude Code did not take that code; sign in again for a new one."
+    Prima.Test.Env.configure_logger(level: :debug)
+
+    sign_in = fn ->
+      task = Task.async(fn -> act(ctx, "sign_in", row) end)
+      %{"t" => "sign_in", "id" => id} = driver!(fake, row)
+      say(fake, row, %{"t" => "signing_in", "id" => id, "way" => "link_code", "link" => page})
+      assert {:ok, %{auth_link: ^page}} = Task.await(task, 10_000)
+      Task.async(fn -> act(ctx, "sign_in_code", row, %{"code" => pasted}) end)
+    end
+
+    {answers, log} =
+      with_log([level: :debug], fn ->
+        task = sign_in.()
+        %{"t" => "code", "id" => code_id} = sent()
+        say(fake, row, %{"t" => "refused", "id" => code_id, "reason" => refused})
+        code_refused = Task.await(task, 10_000)
+
+        task = sign_in.()
+        %{"t" => "code", "id" => code_id} = sent()
+        say(fake, row, %{"t" => "accepted", "id" => code_id})
+        %{"t" => "models", "id" => listing} = driver!(fake, row)
+        say(fake, row, %{"t" => "models", "id" => listing, "models" => [], "access" => []})
+        [code_refused, Task.await(task, 10_000)]
+      end)
+
+    assert answers == [
+             {:error, {:conflict, refused}},
+             {:error,
+              {:conflict,
+               "claude-code's own account answer does not say it signed in; sign in again."}}
+           ]
+
+    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "mcp_servers")
+    assert ["error", "error"] = for(%{action: "sign_in_code"} = r <- records, do: r.status)
+    kept_nowhere!([page, pasted], log, records)
+    assert ChatFixture.leaks(page, answers: answers) == []
+    assert ChatFixture.leaks(pasted, answers: answers) == []
+  end
+
+  # Neither canary is in the captured log, the cache, the request records,
+  # any table or any stored file.
+  defp kept_nowhere!(canaries, log, records) do
+    for canary <- canaries do
+      assert ChatFixture.leaks(canary, log: log, cache: Arca.Cache.match(:_), records: records) ==
+               [],
+             canary
+    end
   end
 
   test "a code with no sign-in under way is refused, and nothing runs", %{ctx: ctx, row: row} do
@@ -183,5 +242,17 @@ defmodule Emissary.External.ProviderSignInTest do
 
     assert Task.await(task, 10_000) ==
              {:ok, %{name: "claude-code", status: "refused", error: words}}
+
+    # A row has one check at a time: another while one runs is refused,
+    # and opens nothing.
+    task = Task.async(test)
+    assert %{"t" => "check", "id" => id} = driver!(fake, row)
+
+    assert test.() ==
+             {:error, {:conflict, "A check of claude-code is under way; wait for its answer."}}
+
+    refute_received {:session, "open", _open, _fields}
+    say(fake, row, %{"t" => "ready", "id" => id})
+    assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
   end
 end

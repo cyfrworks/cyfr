@@ -383,11 +383,10 @@ var opencode = &profile{
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: "~/.opencode/bin/opencode", Install: "curl -fsSL https://opencode.ai/v2/install | bash",
 		Update: "~/.opencode/bin/opencode upgrade", VersionWords: []string{"--version"}, Floor: [3]int{2, 4, 1},
-		// Seen in OpenCode 2.4.6 with no terminal: OpenCode's own
-		// integration signs in by a device code on its console; its free
-		// models need none.
-		SignIn: brainwire.SignIn{Words: []string{"auth", "login", "opencode", "--method", "device"}, Way: brainwire.WayDeviceCode, Hosts: []string{"opencode.ai"}},
-		Check:  []string{"run", "--archived", brainwire.CheckMessage}},
+		// No sign-in CYFR runs: its free models need none, a provider's is
+		// made on its own terminal, and no answer it gives a listing names
+		// an account (unsigned), so none could say a sign-in took.
+		Check: []string{"run", "--archived", brainwire.CheckMessage}},
 	steer: steerRequest,
 	// Seen in OpenCode 2.4.1: `_session/steering` answers
 	// {"outcome":"injected"} while a turn runs, and
@@ -534,8 +533,9 @@ var cursor = &profile{
 	program: brainwire.Program{Word: "cursor-agent", Install: "curl https://cursor.com/install -fsS | bash",
 		Update: "cursor-agent update", VersionWords: []string{"--version"}, Floor: [3]int{2026, 11, 22},
 		// Seen in Cursor 2026.12.04-3564be9 with no terminal: a page of
-		// Cursor's, the login waiting for the sign-in there.
-		SignIn: brainwire.SignIn{Words: []string{"login"}, Way: brainwire.WayLink, Hosts: []string{"cursor.com"}},
+		// Cursor's, the login waiting for the sign-in there. NO_OPEN_BROWSER
+		// keeps it from running a browser opener of its own first.
+		SignIn: brainwire.SignIn{Words: []string{"login"}, Env: []string{"NO_OPEN_BROWSER=1"}, Way: brainwire.WayLink, Hosts: []string{"cursor.com"}},
 		Check:  []string{"-p", "--mode", "ask", "--trust", brainwire.CheckMessage}},
 	steer: steerLater,
 	// Seen in Cursor 2026.11.22-e9042b2: crypto.randomUUID() names each.

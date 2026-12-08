@@ -40,8 +40,8 @@ defmodule Emissary.External.Provider do
   the program's own login there (`Opus.Brain.sign_in/3`) and answers its
   page, `auth_link`, its way and, for a device code, the `code` to enter
   on it; `sign_in_code` hands the login the code the page showed, or
-  none, and answers once the program's own account answer was read after
-  the login's end (`Opus.Brain.code/4`). The page and the code pass
+  none, and answers once the program's own account answer, read after
+  the login's end, says it signed in (`Opus.Brain.code/4`). The page and the code pass
   through to the caller and the login under names every log redacts
   (`Prima.Sanitizer`), and nothing keeps them. Each is a person's act:
   interactive, admin. `test` of a brain's row sends the program one short
@@ -341,7 +341,7 @@ defmodule Emissary.External.Provider do
         Operation.new(
           "mcp_servers",
           "test",
-          "Test mcp servers",
+          "Test a tool server or a program",
           [
             Arg.new("name", :string,
               required: true,
@@ -1496,6 +1496,12 @@ defmodule Emissary.External.Provider do
 
   defp brain_refusal(:lost, name, :check),
     do: {:timeout, "#{name} did not answer CYFR's check in time."}
+
+  defp brain_refusal(:not_signed_in, name, _act),
+    do: {:conflict, "#{name}'s own account answer does not say it signed in; sign in again."}
+
+  defp brain_refusal(:busy, name, :check),
+    do: {:conflict, "A check of #{name} is under way; wait for its answer."}
 
   defp brain_refusal(:no_sign_in, name, _act),
     do: {:conflict, "No sign-in of #{name} is under way here; sign in again."}

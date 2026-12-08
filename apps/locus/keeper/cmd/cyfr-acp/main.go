@@ -25,9 +25,10 @@
 // starts, the command followed by the profile's words (`acp`). It writes
 // nothing to its output but the wire's lines, and nothing of the program's
 // standard error, its folder, its account or its tier reaches them, nor of
-// its sign-in but the page and code its own login names when CYFR signs it
-// in (brainwire's signin.go): the program's errors are said in the
-// driver's own words.
+// its sign-in but the page its own login names when CYFR signs it in
+// (brainwire's signin.go): the program's errors are said in the driver's
+// own words, but for the last words a refused update, install or check
+// carries (brainwire's program.go and signin.go).
 //
 // CYFR's tools reach the program through CYFR's own MCP server, the stub
 // (`cyfr-stub --socket <name>`), named in every session the driver makes or

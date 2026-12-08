@@ -33,12 +33,14 @@ const (
 )
 
 // SignIn is a program's own login as its driver runs it with no terminal:
-// Words follow the row's command to start it, Way says how it goes on once
-// it has named its sign-in page, and Hosts are the hosts that page may be
-// on, each exact. A login that names a page anywhere else is ended and its
+// Words follow the row's command to start it, Env joins the driver's
+// environment for the login alone, Way says how it goes on once it has
+// named its sign-in page, and Hosts are the hosts that page may be on,
+// each exact. A login that names a page anywhere else is ended and its
 // page never shown.
 type SignIn struct {
 	Words []string
+	Env   []string
 	Way   string
 	Hosts []string
 }
@@ -69,10 +71,10 @@ const (
 var deviceCode = regexp.MustCompile(`^[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+$`)
 
 // login is a program's login running beside the loop, between the `sign_in`
-// that started it and the `code` that ends it, for at most its life. What
-// it says is read as it says it: its page and its code until both are
-// named, and then its words, kept for a refusal, the code a person pasted
-// never among them. Nothing of it outlives the driver.
+// that started it and the `code` that ends it, for at most its life. Its
+// page and, for a device code, its code are read as it names them; nothing
+// else it says is kept, so a refusal is the driver's own sentence, never
+// the login's words. Nothing of it outlives the driver.
 type login struct {
 	way    string
 	hosts  []string
@@ -89,14 +91,12 @@ type login struct {
 	refusal string
 	isNamed bool
 	expired bool
-	before  tail
-	after   tail
-	pasted  string
 }
 
 // startLogin starts `argv`, the row's command and its program's login
-// words, in the row's folder, in a process group of its own, its output
-// and standard error read together, its input held for a pasted code.
+// words, in the row's folder with the login's environment, in a process
+// group of its own, its output and standard error read together, its input
+// held for a pasted code.
 func (c *Conn) startLogin(argv []string, s SignIn) (*login, error) {
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
@@ -109,6 +109,9 @@ func (c *Conn) startLogin(argv []string, s SignIn) (*login, error) {
 	cmd := exec.Command(path, argv[1:]...)
 	cmd.Args = argv
 	cmd.Dir = c.home
+	if len(s.Env) > 0 {
+		cmd.Env = append(os.Environ(), s.Env...)
+	}
 	cmd.Stdout, cmd.Stderr = w, w
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()
@@ -165,17 +168,15 @@ func (l *login) read(r io.Reader) {
 	_, _ = io.Copy(io.Discard, r)
 }
 
-// take reads one line: until the page is named, its first address, which
+// take reads one line until the page is named: its first address, which
 // must be an https address on one of the hosts, and for a device code the
-// code; after, its words.
+// code. Every other word, and every line after, is passed over.
 func (l *login) take(line string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.isNamed {
-		_, _ = l.after.Write([]byte(line + "\n"))
 		return
 	}
-	_, _ = l.before.Write([]byte(line + "\n"))
 	for _, word := range strings.Fields(line) {
 		if strings.HasPrefix(word, "http://") || strings.HasPrefix(word, "https://") {
 			if l.link == "" {
@@ -202,7 +203,7 @@ func (l *login) judge(address string) {
 	case err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "":
 		l.refusal = "named a sign-in page that is no https address CYFR shows"
 	case !hostIn(u.Hostname(), l.hosts):
-		l.refusal = fmt.Sprintf("named a sign-in page on %s, none of %s", u.Hostname(), strings.Join(l.hosts, ", "))
+		l.refusal = "named a sign-in page on a host other than " + strings.Join(l.hosts, ", ")
 	case !IsLink(address):
 		l.refusal = "named a sign-in page longer than CYFR shows"
 	default:
@@ -217,20 +218,6 @@ func hostIn(host string, hosts []string) bool {
 		}
 	}
 	return false
-}
-
-// words are what the login said, from `t`, with any code a person pasted
-// and any code it named left out, cut to fit after `lead`.
-func (l *login) words(t *tail, lead string) string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	text := string(t.bytes())
-	for _, secret := range []string{l.pasted, l.code, l.link} {
-		if secret != "" {
-			text = strings.ReplaceAll(text, secret, "…")
-		}
-	}
-	return lead + lastWords([]byte(text), MaxDetailBytes-len(lead))
 }
 
 // endLogin ends a login still running, its whole group, and waits for its
@@ -319,7 +306,7 @@ func (c *Conn) named(id string, l *login, cancel <-chan struct{}) (*Event, bool)
 	}
 	select {
 	case <-l.done:
-		return refuse(l.words(&l.before, p.Title+"'s sign-in ended before it named its page: "))
+		return refuse(p.Title + "'s sign-in ended before it named its page; sign in again.")
 	default:
 		return refuse(fmt.Sprintf("%s's sign-in named no page within %s.", p.Title, span(c.linkWait())))
 	}
@@ -345,15 +332,12 @@ func (c *Conn) startCode(id string, code string, given bool) error {
 	}
 	bound := c.signInWait()
 	if given {
-		l.mu.Lock()
-		l.pasted = code
-		l.mu.Unlock()
 		// A login that has ended takes nothing; its end answers.
 		_, _ = l.stdin.Write([]byte(code + "\n"))
 		bound = c.codeWait()
 	}
 	var answer *Event
-	c.runAside(func(cancel <-chan struct{}) { answer = c.ended(id, title, l, bound, cancel) }, func(stopped bool) error {
+	c.runAside(func(cancel <-chan struct{}) { answer = c.ended(id, title, l, given, bound, cancel) }, func(stopped bool) error {
 		c.endLogin()
 		if stopped {
 			return nil
@@ -364,8 +348,10 @@ func (c *Conn) startCode(id string, code string, given bool) error {
 }
 
 // ended waits for the login's end, at most `bound` and never past its
-// life, and answers it.
-func (c *Conn) ended(id, title string, l *login, bound time.Duration, cancel <-chan struct{}) *Event {
+// life, and answers it: a refusal in the driver's own sentence, for a code
+// the login did not take (`given`), a login not finished in time, or one
+// that ended without signing in.
+func (c *Conn) ended(id, title string, l *login, given bool, bound time.Duration, cancel <-chan struct{}) *Event {
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
 	stopped := false
@@ -385,13 +371,13 @@ func (c *Conn) ended(id, title string, l *login, bound time.Duration, cancel <-c
 		return NewEvent("accepted").Set("id", id)
 	}
 	refuse := func(reason string) *Event { return NewEvent("refused").Set("id", id).Set("reason", reason) }
-	if said := l.words(&l.after, ""); said != "" {
-		return refuse(l.words(&l.after, title+" did not sign in: "))
+	switch {
+	case stopped || expired:
+		return refuse(title + "'s sign-in was not finished in time; sign in again.")
+	case given:
+		return refuse(title + " did not take that code; sign in again for a new one.")
 	}
-	if stopped || expired {
-		return refuse(fmt.Sprintf("%s's sign-in was not finished in time; sign in again.", title))
-	}
-	return refuse(fmt.Sprintf("%s did not sign in, and said nothing of why; sign in again.", title))
+	return refuse(title + "'s sign-in ended before it signed in; sign in again.")
 }
 
 // startCheck answers `check` (the wire's comment): the program sent one

@@ -2959,6 +2959,19 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch).account == :signed_out
     end
 
+    test "a login that ended well but whose account answer names no account did not sign in",
+         %{fake: fake, ctx: ctx, row: row} do
+      {{:ok, _page}, holder} = signing_in!(fake, ctx, row)
+      task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
+      %{"t" => "code", "id" => id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => id})
+      ends_giving_back!(holder, :normal, fake, ctx, row)
+      %{"t" => "models", "id" => listing} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "models", "id" => listing, "models" => [], "access" => []})
+      assert Task.await(task, 10_000) == {:error, :not_signed_in}
+      assert Brain.known(ctx, row.id, row.epoch).account == nil
+    end
+
     test "a device code's sign-in answers the code to enter on the page, its code names " <>
            "none, and the login's refusal is answered in the driver's words",
          %{fake: fake, ctx: ctx, row: row} do
@@ -2981,7 +2994,7 @@ defmodule Opus.BrainTest do
       task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, nil) end)
       assert %{"t" => "code", "id" => id} = command = sent()
       assert Map.keys(command) == ["id", "t"]
-      words = "Codex did not sign in: Error logging in: device auth timed out after 15 minutes"
+      words = "OpenAI Codex's sign-in ended before it signed in; sign in again."
       monitor = Process.monitor(holder)
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
@@ -2997,7 +3010,7 @@ defmodule Opus.BrainTest do
       %{"t" => "sign_in", "id" => id} = once_driver!(fake, row)
 
       words =
-        "Claude Code named a sign-in page on evil.example, none of claude.ai, so CYFR ended its sign-in."
+        "Claude Code named a sign-in page on a host other than claude.ai, so CYFR ended its sign-in."
 
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
@@ -3030,7 +3043,7 @@ defmodule Opus.BrainTest do
       task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "wrong-code#state") end)
       %{"t" => "code", "id" => id} = sent()
       monitor = Process.monitor(second)
-      words = "Claude Code did not sign in: That code wasn't accepted."
+      words = "Claude Code did not take that code; sign in again for a new one."
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
       assert_receive {:DOWN, ^monitor, :process, ^second, :normal}, 1_000
