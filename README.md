@@ -39,17 +39,38 @@ The Compendium is the catalogue of everything you can run or open here. An entry
 
 ## Quick Start
 
-### Start CYFR on this computer
+A **server** is a machine you reach over SSH, one with no screen, or one where you want the command line only. A **desktop** is a computer with a screen.
+
+### On a server
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | sh
 ```
 
-The script installs `cyfr` from the newest release once cosign has verified the release's signature. On Ubuntu 26.04 LTS at a terminal it installs cosign itself, saying so first; elsewhere it stops and shows how to install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr` (`CYFR_FOLDER` names another), and starts it; run `cyfr up` yourself to start CYFR any later time.
+The script installs `cyfr` from the newest release once cosign has verified the release's signature. On Ubuntu 26.04 LTS at a terminal it installs cosign itself; elsewhere it stops and shows how to install cosign, or `CYFR_ALLOW_UNVERIFIED=1` checks the download's checksum alone. At a terminal it then runs `cyfr up`, which sets CYFR up in its folder, `~/cyfr` (`CYFR_FOLDER` names another), and starts it.
 
 CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile CYFR's sandbox runs under: it says so and shows the commands, then runs them through one `sudo`, which asks for your login password (Ctrl-C there changes nothing). Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, where `cyfr up` offers its page and waits for Docker to answer, or your distribution's Docker packages on another Linux.
 
-**Set up its first person.** Once CYFR has started, `cyfr up` prints the ways in, among them a setup link, `http://h-….localhost:4000/setup#…`. Open it in a browser on this computer and sign in with your account, or create one there (your name, a recovery code to keep, and a passkey). You become this CYFR's first person and its administrator, and Prism opens.
+`cyfr up` ends on the ways in, among them two setup links: one for the CYFR app, `cyfr://link/…/setup#…`, and one for a browser on the server, `http://h-….localhost:4000/setup#…`. Next, paste the first into the CYFR app on your computer (below, **Connect**) or open the second on the server. A browser elsewhere needs [`cyfr access browser`](#how-cyfr-is-reached) first.
+
+### On a desktop
+
+Download the CYFR app from the [release](https://github.com/cyfrworks/cyfr/releases); its signed `checksums.txt` lists each package ([Verifying Releases](#verifying-releases)).
+
+- **macOS** (Apple silicon; CYFR does not run on Intel Macs): open `cyfr-desktop_<version>_darwin_arm64.dmg` and drag CYFR to Applications. `brew install --cask cyfrworks/cyfr/cyfr` installs it too, from the first release that is not a pre-release.
+- **Windows**: open `cyfr-desktop_<version>_windows_amd64.msi` (Intel and AMD) or `cyfr-desktop_<version>_windows_arm64.msi` (Arm). It is not signed yet: where Windows says **Windows protected your PC**, choose **More info**, then **Run anyway**.
+- **Linux** (Ubuntu): download `cyfr-desktop_<version>_linux_amd64.deb`, or the `_arm64.deb` on Arm, and in its folder run `sudo apt install ./cyfr-desktop_*.deb`.
+
+Its first screen offers:
+
+- **Connect to a CYFR** that runs elsewhere: paste its address or link and press **Connect**.
+- **Or set up CYFR on this computer**: **Set up and start** does what `cyfr up` does, then opens the first person's page. It needs Docker, which the app does not install: on Ubuntu 26.04 it shows the commands, and `cyfr up` at a terminal installs it; on macOS and Windows, install Docker Desktop.
+
+The app includes the `cyfr` command, so the same commands work in a terminal: Homebrew, the `.msi` and the `.deb` put it on your `PATH`; after the `.dmg`, link it ([devices guide](devices-guide.md#the-cyfr-app), **Its `cyfr` in a terminal**).
+
+### After either
+
+**Set up its first person.** On the setup page, sign in with your account or create one (your name, a recovery code to keep, and a passkey). You become this CYFR's first person and its administrator, and Prism opens.
 
 **Set Aqua up.** Aqua, your assistant, runs on a crew member: a brain, such as a coding program on your own plan or a model provider's key, with a model. On the **Aqua** page, **Set up Aqua** has three steps: **Programs and keys**, **Crew** and **Aqua**. The free way needs no key and no sign-in: tick OpenCode, press **install opencode**, confirm, and let its terminal install it; its own free models then answer, served by OpenCode's service under its terms. No crew member ships: in **Set up Aqua**, **New crew member** opens the form that makes one, where you choose a brain you connected and its model, then press **Make crew member**. Last, choose that member under **Which crew member does Aqua run on?**
 
@@ -61,24 +82,9 @@ cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
 cyfr -h
 ```
 
-The bundled reagents are granted at your first sign-in; one you pull or build runs once you grant it: open it on the **Compendium** page and choose **Grant access**. Compendium is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**. `cyfr -h` lists every command, and `cyfr <command> -h` explains one.
+The bundled reagents are granted at your first sign-in; one you pull or build runs once you grant it on the **Compendium** page (**Grant access**). Compendium is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 
-### Install the CYFR app
-
-Each release carries the CYFR app, with its own `cyfr` inside. Download yours from the [release](https://github.com/cyfrworks/cyfr/releases); its signed `checksums.txt` lists each package ([Verifying Releases](#verifying-releases)).
-
-- **macOS** (Apple silicon; CYFR does not run on Intel Macs): open `cyfr-desktop_<version>_darwin_arm64.dmg` and drag CYFR to Applications. `brew install --cask cyfrworks/cyfr/cyfr` installs it too, from the first release that is not a pre-release.
-- **Windows**: open `cyfr-desktop_<version>_windows_amd64.msi` (Intel and AMD) or `cyfr-desktop_<version>_windows_arm64.msi` (Arm). It is not signed yet: where Windows says **Windows protected your PC**, choose **More info**, then **Run anyway**.
-- **Linux** (Ubuntu): download `cyfr-desktop_<version>_linux_amd64.deb`, or the `_arm64.deb` on Arm, and in its folder run `sudo apt install ./cyfr-desktop_*.deb`.
-
-### CYFR on a server, the CYFR app on your computer
-
-The usual way: CYFR runs on a server, and you reach it from the CYFR app on your own computer by its link, with no browser address and no Tailscale account.
-
-1. On the server, install `cyfr` and run `cyfr up`, as above. Among the ways in it prints the setup link for the CYFR app, `cyfr://link/…/setup#…`, with its QR code.
-2. On your computer, install the CYFR app, press **Connect** and paste that link. It opens this CYFR's setup: sign in with your account, or create it, and you are its first person and its administrator, with this installation on your device list.
-3. Set Aqua up, as above.
-4. To let someone else in, send them this CYFR's link and an invitation their app alone can use ([identity guide](identity-guide.md#joining-by-an-invitation-link), [devices guide](devices-guide.md#the-link)). A browser needs a browser address, which [`cyfr access browser`](#how-cyfr-is-reached) adds on the server.
+**Let someone else in.** Send them this CYFR's link and an invitation their app alone can use ([identity guide](identity-guide.md#joining-by-an-invitation-link), [devices guide](devices-guide.md#the-link)).
 
 ## Prism
 
@@ -160,7 +166,7 @@ Beside any of them, the **link** is the CYFR app's way in from any network, thro
 
 ### Setup
 
-Run `cyfr up` as in the [Quick Start](#start-cyfr-on-this-computer). It sets CYFR up in its folder, `~/cyfr` or the absolute folder `CYFR_FOLDER` names: it downloads the release's files, writes `.env` from `.env.example` with every key the stack needs, pulls the images and starts CYFR. Every server command of `cyfr` acts on that folder from any directory. Run again, `cyfr up` starts CYFR with the files and keys it has. `.env` holds the keyring that seals CYFR's secrets: keep it private, and never lose it.
+Run `cyfr up` as in the [Quick Start](#quick-start). It sets CYFR up in its folder, `~/cyfr` or the absolute folder `CYFR_FOLDER` names: it downloads the release's files, writes `.env` from `.env.example` with every key the stack needs, pulls the images and starts CYFR. Every server command of `cyfr` acts on that folder from any directory. Run again, `cyfr up` starts CYFR with the files and keys it has. `.env` holds the keyring that seals CYFR's secrets: keep it private, and never lose it.
 
 To build nothing, set `CYFR_LOCUS_BUILDS_KEY=` empty in `.env`, then run `cyfr down` and `cyfr up`. On Ubuntu 26.04 LTS, `cyfr access screen on` shows CYFR on the machine's own screen where no desktop holds it ([devices guide](devices-guide.md#the-boxs-own-screen)).
 
