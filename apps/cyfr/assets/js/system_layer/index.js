@@ -20,6 +20,14 @@ import {shownTime} from "../local_time.js"
  * Shift+Tab wrap inside it. Escape dismisses every prompt; only the server
  * closes a prompt.
  *
+ * A page's patch may move the layer: LiveView moves a keyed element with
+ * `insertBefore`, as it does when an element drawn before the layer comes
+ * or goes. A moved dialog leaves the top layer and stays open as a plain
+ * one, drawn where the page put it, scrolled with it and deaf to Escape.
+ * While a prompt shows, the page's changes are watched, and a dialog
+ * left open but no longer modal is closed, which shows it again as a
+ * dialog that closed on its own is.
+ *
  * While a modal prompt is open, from the step that leaves fullscreen until
  * it closes, every frame on the page is hidden (`visibility: hidden`, by a
  * stylesheet the layer owns) and `inert`, a frame added meanwhile too: it
@@ -241,6 +249,7 @@ export default {
     // machine ends, and a fullscreen exit still settling finds it gone.
     this.gone = true
     this.stopCountdown()
+    this.stopWatchingMoves()
     this.layer = {...initial, attempt: this.layer ? this.layer.attempt + 1 : 0}
     this.cover(false)
     this.dialog.removeEventListener("cancel", this.onCancel)
@@ -265,6 +274,26 @@ export default {
   stopCountdown() {
     if (this.ticker) clearInterval(this.ticker)
     this.ticker = null
+  },
+
+  // A shown prompt's dialog that a patch moved is open but no longer modal;
+  // closed, it is shown again (`closed`, state.js). Watched from its show
+  // until the server closes it.
+  watchMoves() {
+    const Observer = globalThis.MutationObserver
+    const body = globalThis.document && globalThis.document.body
+    if (this.moves || !Observer || !body) return
+    this.moves = new Observer(() => {
+      const dialog = this.dialog
+      if (this.gone || this.layer.phase !== "shown" || !dialog || !dialog.open) return
+      if (!dialog.matches(":modal")) dialog.close()
+    })
+    this.moves.observe(body, {childList: true, subtree: true})
+  },
+
+  stopWatchingMoves() {
+    if (this.moves) this.moves.disconnect()
+    this.moves = null
   },
 
   // An element of the account pages' hop and return: the browser sent there
@@ -397,6 +426,7 @@ export default {
 
       case "show":
         if (!this.dialog.open) this.dialog.showModal()
+        this.watchMoves()
         break
 
       case "focus-first": {
@@ -406,6 +436,7 @@ export default {
       }
 
       case "close":
+        this.stopWatchingMoves()
         clearForms(this.dialog)
         if (this.dialog.open) this.dialog.close()
         break

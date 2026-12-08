@@ -597,7 +597,21 @@ defmodule PrismWeb.LoginLive do
         <div id="account-return" phx-hook="SystemLayer" data-account="return" hidden></div>
 
         <div class="bg-gray-900 rounded-lg shadow-xl p-8 space-y-4">
-          <div :if={!@set_up} data-test="not-set-up" class="space-y-3">
+          <%!-- A refusal is said whether or not the CYFR has a person yet. --%>
+          <div
+            :if={@error && !@checking && !@confirmed && !@terms_changed}
+            role="alert"
+            data-test="sign-in-error"
+            class="rounded-lg bg-red-900/50 border border-red-800 px-4 py-3 text-sm text-red-300"
+          >
+            {@error}
+            <.link :if={@signed_in_already} navigate={~p"/"} class="underline">Go to CYFR</.link>
+          </div>
+
+          <%!-- Not drawn while an answer is checked: a first person's
+                sign-in comes back here, and its check's line and outcome
+                stand alone. --%>
+          <div :if={!@set_up and !@checking} data-test="not-set-up" class="space-y-3">
             <h2 class="text-lg font-medium text-white text-center">This CYFR is not set up yet</h2>
             <p class="text-sm text-gray-300 leading-relaxed">
               Its first person sets it up, and administers it, by opening its setup link, or
@@ -667,15 +681,6 @@ defmodule PrismWeb.LoginLive do
             >
               {@notice}
             </p>
-            <div
-              :if={@error}
-              role="alert"
-              data-test="sign-in-error"
-              class="rounded-lg bg-red-900/50 border border-red-800 px-4 py-3 text-sm text-red-300"
-            >
-              {@error}
-              <.link :if={@signed_in_already} navigate={~p"/"} class="underline">Go to CYFR</.link>
-            </div>
 
             <div
               :if={@waiting}

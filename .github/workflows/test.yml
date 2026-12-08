@@ -2346,7 +2346,8 @@ jobs:
   # proof's second viewport, reuses it (RELEASE_BOOT_SKIP_BUILD); the grant,
   # share, approval and file-offer proofs only reuse one, so each
   # shard opens with a proof that builds or with the release's own build
-  # (`build: release`), and the markdown proof starts no release. The
+  # (`build: release`), and the markdown and system layer proofs start no
+  # release. The
   # canvas and approval proofs run one viewport a shard (its `viewport`):
   # the canvas proof's budget needs the runner to itself
   # (tests/canvas-proof/README.md), and either at both viewports in turn
@@ -2439,6 +2440,14 @@ jobs:
         env:
           MARKDOWN_OUT: ${{ runner.temp }}/proofs/markdown
         run: tests/markdown-proof/run.sh
+      # A shown prompt that the page's patch moves stays modal, in view and
+      # dismissed by Escape (tests/system-layer-proof/README.md). It starts
+      # no release.
+      - name: The system layer proof (Chromium)
+        if: contains(matrix.proofs, 'system-layer')
+        env:
+          SYSTEM_LAYER_OUT: ${{ runner.temp }}/proofs/system-layer
+        run: tests/system-layer-proof/run.sh
       # The Locus image this run built once (the locus-image job).
       - name: Fetch the Locus image
         if: contains(matrix.proofs, 'tincture')
@@ -2565,6 +2574,7 @@ jobs:
             ${{ runner.temp }}/proofs/frame-facts/frame-facts.json
             ${{ runner.temp }}/proofs/frame-facts/frame-facts.md
             ${{ runner.temp }}/proofs/markdown/markdown.json
+            ${{ runner.temp }}/proofs/system-layer/system-layer.json
           retention-days: 14
       # The shipped Caddyfile in the Caddy image docker-compose.yml names, in
       # front of a stub upstream answering as cyfr's proxy listener: HSTS, the
@@ -2588,8 +2598,8 @@ jobs:
       matrix:
         include:
           - shard: a
-            title: frame facts, markdown, tincture, containment
-            proofs: [frame-facts, markdown, tincture, containment]
+            title: frame facts, markdown, system layer, tincture, containment
+            proofs: [frame-facts, markdown, system-layer, tincture, containment]
             build: frame-facts
     steps: *browser-steps
 

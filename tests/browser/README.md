@@ -23,7 +23,8 @@ pinned by digest, on the host's network, with `--shm-size=1g`, since
 Chromium and Firefox keep their shared memory in `/dev/shm`, whose Docker
 default of 64 MB is too small. It mounts the cache read-only at
 `/node_modules`, and `apps/cyfr/assets` read-only at `/assets` for an
-experiment that loads the console's own modules (`tests/markdown-proof/`).
+experiment that loads the console's own modules (`tests/markdown-proof/`,
+`tests/system-layer-proof/`).
 
 A proof asks its `run.sh` for the server's part of a step through its
 output directory: `ask()` (`lib.mjs`) writes `ask-N.json` and waits for
@@ -261,6 +262,7 @@ proof's own README holds how to run it and its steps.
 |---|---|---|---|---|
 | frame facts | `tests/browser/` (`run.sh`) | one home, `cyfr.test` | Chromium, Firefox and WebKit | a; all three |
 | markdown | `tests/markdown-proof/` | no release: a page of its own, `markdown.test`, serving the console's markdown hook from `/assets` | Chromium | a; Chromium |
+| system layer | `tests/system-layer-proof/` | no release: a page of its own, `system-layer.test`, serving the system layer's hook from `/assets` | Chromium | a; Chromium |
 | tincture | `tests/tincture-proof/` | one home, `cyfr.test` | Chromium, Firefox and WebKit (`TINCTURE_PROOF_BROWSERS`) | a; Chromium |
 | containment (the hostile frame) | `tests/hostile-frame-proof/` | one home, `cyfr.test`, and the attacker's `attacker.test` | Chromium, Firefox and WebKit; the pointer-lock attempt in Chromium alone | a; all three |
 | pairing | `tests/pairing-proof/` | the directory `dir.test` and the homes `x.test`, `y.test` and `z.test` | Chromium | c; Chromium |

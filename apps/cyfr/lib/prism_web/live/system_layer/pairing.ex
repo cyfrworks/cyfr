@@ -51,6 +51,8 @@ defmodule PrismWeb.SystemLayer.Pairing do
   attr :myself, :any, required: true
   attr :button_class, :any, required: true
   attr :shell, :boolean, default: false
+  # Only the administrator makes invitation links in Settings.
+  attr :administrator, :boolean, default: false
 
   @doc """
   The passkeys waiting to be added, and the paired clients, each with its
@@ -75,12 +77,16 @@ defmodule PrismWeb.SystemLayer.Pairing do
       >
         <input type="hidden" name="prompt" value={@prompt_id} />
         <label for={"#{@prompt_id}-install-entry"} class="font-medium">
-          Allow an installation of the CYFR app
+          Allow the CYFR app on another of your devices
         </label>
-        <p class="text-xs text-gray-300">
-          Paste the request the CYFR app shows on the new device, or type the
-          16-character code beside it. Only installations on this list can connect to
-          this CYFR through its link.
+        <p class="text-xs text-gray-300" data-test="pairing-install-help">
+          Paste the request the CYFR app shows on your new device, or type the
+          16-character code beside it. This is for your own devices.<span :if={@administrator}>
+            To let another person in, make an invitation link for them in Settings, under
+            Invitation links.
+          </span>
+          Only installations on this list can connect to this
+          CYFR through its link.
         </p>
         <input
           id={"#{@prompt_id}-install-entry"}
