@@ -328,10 +328,13 @@ same worktree refuses, naming the run that holds it.
   the merge of the images and the CLI release, which both need it, and
   the job that installs each package reads its app and `cyfr` as built
   for its architecture (`tests/desktop-proof/native/installed-machine.sh`).
-  A tag whose installer fails, or whose installers or cask that check
-  refuses, publishes no release, no checksums, no cask and no image tag;
-  the images job may already have pushed the images by digest, which no
-  tag names.
+  The images and the installers build beside the six checks the tag's
+  run repeats, and each job that publishes needs all six itself. A tag
+  whose check goes red, whose installer fails, or whose installers or
+  cask that check refuses, publishes no release, no checksums, no cask
+  and no image tag; the images job may already have pushed the images by
+  digest, which no tag names, and the package jobs leave the run's
+  one-day artifacts.
 
   On Linux the same job runs `tests/desktop-proof/screen/app.sh` on the
   package: the app as the box's screen (`--screen-project`) under Ubuntu

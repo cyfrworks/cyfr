@@ -256,9 +256,6 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
       assert restored["member"] == was
     end)
 
-    # Stop live readers before restoring the soul they read.
-    Cyfr.Test.Sandbox.stop_work_on_exit()
-
     :ok
   end
 
