@@ -169,6 +169,9 @@ async function passkeyPhase() {
   await js(w.webContents, `document.querySelector('[data-test="shell-devices"]').click(); 1`)
   const listed = await waitFor(() => js(w.webContents, `document.querySelector('[data-test="pairing-waiting-code"]')?.textContent.trim() || null`),
     "the passkey waiting in Your devices")
+  // A card's buttons take no press until a moment after it is drawn
+  // (system_layer/state.js): a script's click waits until it is pressable.
+  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="pairing-approve"]:not([aria-disabled="true"])')`), "Approve pressable")
   await js(w.webContents, `document.querySelector('[data-test="pairing-approve"]').click(); 1`)
   const approve = await waitFor(() => appWindows().find((x) => childOfFrame(x) && x.webContents.getURL().startsWith(LOOPBACK + "/passkey")),
     "the device's approval window")
@@ -255,7 +258,7 @@ async function passkeyPhase() {
   await js(w.webContents, `(() => { const i = document.querySelector('#api-key-form input[name="name"]'); i.value = "desktop-passkey";
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('#api-key-form button[type="submit"]').click(); return 1 })()`)
   const confirmButton = `#system-layer-dialog [data-test="confirmation"][data-own="true"] [data-test="confirm-passkey"]`
-  await waitFor(() => js(w.webContents, `!!document.querySelector(${literal(confirmButton)})`), "Confirm with a passkey")
+  await waitFor(() => js(w.webContents, `!!document.querySelector(${literal(confirmButton + ':not([aria-disabled="true"])')})`), "Confirm with a passkey")
   await js(w.webContents, `document.querySelector(${literal(confirmButton)}).click(); 1`)
   a = await accountAt(["ask"])
   const what = await js(a.webContents, `document.querySelector("#what").textContent.trim()`)
