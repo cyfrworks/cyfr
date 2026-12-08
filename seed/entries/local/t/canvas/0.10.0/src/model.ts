@@ -15,14 +15,9 @@ export interface Sdk {
   stream(name: string, subject: string | null, onEvent: (event: StreamEvent) => void): Promise<StreamHandle>;
   // Answers the shell's answer to the open.
   open(ref: string, on?: { kind: string; id: string } | null): Promise<Opened>;
-  grant(ref: string): void;
   // One of CYFR's own pages by its key, or `aqua` or `chat`, at the
   // record `ref` names where the page has one.
   settings(page: string, ref?: string | null): void;
-  // An act only the person may do, decided in CYFR's own prompt.
-  request(operation: string, args?: Record<string, unknown>): Promise<Decided> & { requested: Promise<string | null> };
-  // A control the canvas declares, with the value its pick takes.
-  press(control: string, value: string | null): Promise<Pressed>;
   // Each widget the document names replaces that widget's whole entry, and
   // a `canvas` it names replaces the stored one whole.
   prefs(document: { widgets?: Record<string, { on: boolean }>; canvas?: Record<string, unknown> }): Promise<Written>;
@@ -80,21 +75,10 @@ export interface StreamHandle {
   readonly state: StreamState;
 }
 
-export interface Pressed {
-  outcome: "accepted" | "refused" | "cancelled";
-  reason?: string;
-}
-
 // An open's answer: `cancelled` with `too_soon` when the tap came within a
 // few seconds of the last spend of the person's activation.
 export interface Opened {
   outcome: "opened" | "refused" | "cancelled";
-  reason?: string;
-}
-
-// A request's decision: `approved` once what was asked ran.
-export interface Decided {
-  outcome: "approved" | "refused" | "cancelled";
   reason?: string;
 }
 
@@ -193,11 +177,6 @@ const KEYS: Record<string, string> = {
 export const CARD_ITEMS = ["card", "job", "file", "thread"];
 // The sections, each a widget of the preferences document.
 export const WIDGETS = ["attention", "runs", "tinctures", "schedules"];
-// The controls the manifest declares, each picking a schedule's id.
-export const PAUSE = "pause-schedule";
-export const RESUME = "resume-schedule";
-// Runs a failed run again, picking its execution id.
-export const RETRY = "retry-run";
 export const MAX_RUNS = 20;
 export const MAX_SCHEDULE_RUNS = 10;
 
@@ -330,20 +309,6 @@ export function sayer(show: (said: string | null) => void): {
 // its sentence is.
 export function showRun(sdk: Sdk, row: RunRow): void {
   sdk.settings("executions", row.id);
-}
-
-// Asks the shell to grant an entry, by its reference without a version.
-export function grantEntry(sdk: Sdk, ref: string): void {
-  sdk.grant(ref);
-}
-
-// Pauses an active schedule or resumes a paused one, for the person's tap
-// on its row. Answers the reason a refused press gives, or null: an
-// accepted press shows in the stream's next event.
-export async function pressSchedule(sdk: Sdk, row: ScheduleRow): Promise<string | null> {
-  if (row.control === null) return null;
-  const answer = await sdk.press(row.control, row.id);
-  return answer.outcome === "refused" ? text(answer.reason) || "refused" : null;
 }
 
 // Shows or hides a section, for the person's tap: one tap, one write. A
@@ -674,7 +639,8 @@ export interface CardView {
   inside: CardView[];
   // What its Dismiss says: that the cards inside go with it, on a group
   // and on a card shown holding any, with no count, since the picture is
-  // a window and may hold only some of them.
+  // a window and may hold only some of them. Only an open card offers
+  // Dismiss: CYFR takes no act on a card marked done or dropped.
   dismiss: string;
 }
 
@@ -711,6 +677,9 @@ export interface Board {
   // closed ones; each in the stream's order.
   open: CardView[];
   closed: CardView[];
+  // What the line the closed ones fold into counts (`finishedCount`), with
+  // the closed cards the stream did not send.
+  finished: number;
   // The jobs that name no card the picture holds.
   jobs: JobView[];
   // On the daily thread, each workspace thread, those that need the
@@ -780,13 +749,15 @@ export function board(state: State): Board {
   };
 
   const top = cards.filter((card) => !(typeof card.inside === "string" && ids.has(card.inside))).map(view);
+  const closed = top.filter((card) => card.closed);
   return {
     title: text(own.title) || state.thread?.title || "",
     status: THREAD_STATUS[text(own.status)] ?? "",
     count: tally(own.done, own.of),
     atWork: Array.isArray(own.at_work) ? own.at_work.map(text).filter(Boolean) : [],
     open: [...top.filter((card) => !card.closed && card.waits), ...top.filter((card) => !card.closed && !card.waits)],
-    closed: top.filter((card) => card.closed),
+    closed,
+    finished: finishedCount(closed) + number(own.closed_more),
     jobs: jobs
       .filter((job) => !(typeof job.card === "string" && ids.has(job.card)))
       .sort(byAsked)
@@ -808,6 +779,14 @@ export function board(state: State): Board {
     jobsMore: number(own.jobs_more),
     threadsMore: number(own.threads_more),
   };
+}
+
+// The finished cards of a list, those marked done or dropped, fold into
+// one line, "Finished · n", which Show opens: n counts each finished card
+// and each finished card inside one, as the stream counts cards. A card
+// inside a finished one is drawn inside it once the line is open.
+export function finishedCount(cards: CardView[]): number {
+  return cards.reduce((sum, card) => sum + (card.closed ? 1 + finishedCount(card.inside) : 0), 0);
 }
 
 function jobView(job: Item, zone: string | null): JobView {
@@ -853,6 +832,7 @@ const CARD_REFUSED = new Map([
   ["invalid_argument", "This card has changed"],
   ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
+  ["rate_limited", "Too many at once: try again in a minute"],
   ["uncertain", "No answer came: the card shows what stands"],
 ]);
 
@@ -1011,7 +991,8 @@ export function showFile(sdk: Sdk, file: { id: string }): void {
 // The classes of a refusal a grant can fix, the person's grant missing or
 // lapsed, and the causes a run's error reads as for them (Cyfr.Bus.Payload's
 // table, which a drift test holds this list to). Every other cause is
-// stated, and nothing is offered.
+// stated alone. The canvas offers no grant: the person grants on CYFR's
+// own pages, or asks Aqua.
 export const GRANTABLE = ["consent_required", "setup_required"];
 export const GRANT_CAUSES = ["needs_setup"];
 
@@ -1021,7 +1002,7 @@ export function grantable(cls: string, cause: string): boolean {
 
 // An entry the held runs hit: by its reference without its version, as a
 // grant names it, or, for a reference the canvas cannot read, by that
-// reference's text, with no ref and so no grant offered.
+// reference's text, with no ref and so no grant said to fix its runs.
 export interface Entry {
   ref: string | null;
   name: string;
@@ -1110,8 +1091,8 @@ export function today(state: State, now: Date): { date: string; sentence: string
       : failed === settled.length
         ? `All of ${last} failed.`
         : `${failed} of ${last} failed.`;
-  // Only an entry the canvas can name by its reference is offered a grant,
-  // so only its runs are said to be fixed by one.
+  // A grant names an entry by its reference, so only the runs of an entry
+  // the canvas can name are said to be fixed by one.
   const granted = causes(state)
     .filter((cause) => cause.grantable)
     .flatMap((cause) => cause.entries.filter((entry) => entry.ref !== null));
@@ -1147,9 +1128,6 @@ export interface RunRow {
   duration: string;
   // Who started a failed run, in the canvas's words, or null.
   starter: string | null;
-  // Whether Retry is offered: the run's change says a retry runs it (a
-  // failed run a schedule or a feed started, known to have failed).
-  retry: boolean;
 }
 
 // Who started a run, by its change's `origin`. Any other origin, or none
@@ -1185,43 +1163,15 @@ export function recentRows(state: State, limit: number): { rows: RunRow[]; more:
               : "Finished",
       duration: duration(run.duration_ms),
       starter: run.kind === "failed" ? starter(run.origin) : null,
-      retry: run.kind === "failed" && run.retryable === true && text(run.execution_id) !== "",
     };
   });
   return { rows, more: Math.max(0, state.runs.length - limit) };
-}
-
-// What Retry's answer says, in the canvas's words, by the refusal's class.
-// Retry is offered only on a run its change says a retry runs, so no
-// conflict over which runs may run again comes back.
-const RETRY_REFUSED = new Map([
-  ["invalid_argument", "This run is no longer among the latest runs"],
-  ["not_found", "This run is gone"],
-  ["forbidden", "This run is not yours to run again"],
-  ["unavailable", "CYFR cannot run it now: try again shortly"],
-  ["rate_limited", "CYFR cannot run it now: try again shortly"],
-  ["timeout", "CYFR cannot run it now: try again shortly"],
-  ["uncertain", "No answer came: look at your runs before trying again"],
-]);
-
-// Runs a failed run again, for the person's tap on its row: one tap, one
-// press. Answers what the row says: the new run's outcome shows as it
-// arrives on runs.changes, and a tap dropped as too soon the shell says,
-// so the row says nothing of it.
-export async function retryRun(sdk: Sdk, row: RunRow): Promise<string | null> {
-  const answer = await sdk.press(RETRY, row.id);
-  if (answer.outcome === "accepted") return "Running again";
-  if (answer.outcome === "cancelled") return answer.reason === "too_soon" ? null : "Nothing ran";
-  return RETRY_REFUSED.get(text(answer.reason)) ?? "It could not run again";
 }
 
 export interface ScheduleRow {
   id: string;
   name: string;
   paused: boolean;
-  // The control its row offers: Pause while it is active, Resume while it
-  // is paused, and neither in any other status.
-  control: typeof PAUSE | typeof RESUME | null;
   next: string;
   last: string;
   // Its runs and errors, counted in words: "1 run, 0 errors".
@@ -1243,7 +1193,6 @@ export function scheduleRows(state: State, now: Date): ScheduleRow[] {
       id,
       name: text(schedule.name) || text(schedule.reference),
       paused: schedule.status === "paused",
-      control: schedule.status === "active" ? PAUSE : schedule.status === "paused" ? RESUME : null,
       next: schedule.status === "paused" ? "paused" : relative(schedule.next_run_at, now, "not planned", state.zone),
       last: relative(schedule.last_run_at, now, "never", state.zone),
       tally: `${counted(schedule.run_count, "run")}, ${counted(schedule.error_count, "error")}`,

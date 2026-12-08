@@ -2934,11 +2934,12 @@ defmodule Sanctum.Consent.PlanTest do
           do: assert(digest.(rows) == @no_acts_rows)
     end
 
-    test "the shipped canvas's grant keeps its reach: placement canvas and one row of every control",
+    test "the shipped canvas's grant keeps its reach: placement canvas and no controls row",
          %{ctx: ctx} do
       shipped = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
       ref = entry!(ctx, shipped.manifest)
       assert ref == shipped.ref
+      refute Map.has_key?(shipped.manifest["tincture"]["canvas"], "controls")
 
       {:ok, plan} = Plan.plan(ctx, %{ref: ref})
       grouped = by_kind(decode!(plan.rows))
@@ -2947,12 +2948,7 @@ defmodule Sanctum.Consent.PlanTest do
                %{"capabilities" => [], "background" => false, "placement" => "canvas"}
              ]
 
-      assert [%{"controls" => controls}] = grouped[{:controls, ref}]
-
-      assert Enum.map(controls, &{&1["label"], &1["operation"]}) ==
-               shipped.manifest["tincture"]["canvas"]["controls"]
-               |> Enum.sort_by(& &1["id"])
-               |> Enum.map(&{&1["label"], &1["operation"]})
+      assert grouped[{:controls, ref}] == nil
     end
 
     test "a version adding background permission and widening a stream's subject changes " <>

@@ -24,7 +24,6 @@
     <text x="120" y="207" font-size="18" font-weight="600" fill="#e2e8f0">Failed <tspan font-weight="400" fill="#64748b">· not granted</tspan></text>
     <text x="120" y="236" font-size="16" fill="#94a3b8">digest asked for gmail.com, which its grant does not cover.</text>
     <rect x="120" y="254" width="138" height="30" rx="15" fill="#252540"/><text x="136" y="275" font-size="15" fill="#e2e8f0">digest <tspan fill="#64748b">×2</tspan></text>
-    <rect x="620" y="186" width="140" height="40" rx="9" fill="#6366f1"/><text x="690" y="212" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">Grant</text>
     <line x1="76" y1="312" x2="760" y2="312" stroke="#2d2d4a" stroke-width="2"/>
     <circle cx="92" cy="352" r="13" fill="#f59e0b" fill-opacity=".18"/><rect x="90" y="343" width="4" height="11" rx="2" fill="#f59e0b"/><circle cx="92" cy="359" r="2.2" fill="#f59e0b"/>
     <text x="120" y="358" font-size="18" font-weight="600" fill="#e2e8f0">Paused <tspan font-weight="400" fill="#64748b">· weekly review</tspan></text>
@@ -46,7 +45,6 @@
     <circle cx="84" cy="656" r="6" fill="#22c55e"/><text x="104" y="662" font-weight="600" fill="#e2e8f0">weather</text><text x="186" y="662" fill="#64748b">1.2 s · 14:10</text>
     <line x1="76" y1="684" x2="760" y2="684" stroke="#2d2d4a" stroke-width="2"/>
     <circle cx="84" cy="716" r="6" fill="#ef4444"/><text x="104" y="722" font-weight="600" fill="#e2e8f0">digest</text><text x="172" y="722" fill="#64748b">not granted · 10:40</text>
-    <rect x="660" y="698" width="100" height="36" rx="8" fill="#252540" stroke="#2d2d4a" stroke-width="2"/><text x="710" y="722" font-size="16" fill="#e2e8f0" text-anchor="middle">Retry</text>
     <line x1="76" y1="746" x2="760" y2="746" stroke="#2d2d4a" stroke-width="2"/>
     <circle cx="84" cy="778" r="6" fill="#22c55e"/><text x="104" y="784" font-weight="600" fill="#e2e8f0">morning digest</text><text x="246" y="784" fill="#64748b">2.4 s · 07:00</text>
     <text x="76" y="836" font-size="15" fill="#64748b">8 more</text>
@@ -78,12 +76,9 @@
   </g>
   <g font-size="17">
     <circle cx="848" cy="590" r="6" fill="#22c55e"/><text x="868" y="590" font-weight="600" fill="#e2e8f0">Weather every 10 min</text><text x="868" y="614" font-size="15" fill="#64748b">next 14:30 · every 10 minutes</text>
-    <rect x="1422" y="574" width="102" height="38" rx="8" fill="#252540" stroke="#2d2d4a" stroke-width="2"/><text x="1473" y="599" font-size="16" fill="#e2e8f0" text-anchor="middle">Pause</text>
     <line x1="840" y1="638" x2="1524" y2="638" stroke="#2d2d4a" stroke-width="2"/>
     <circle cx="848" cy="676" r="6" fill="#22c55e"/><text x="868" y="676" font-weight="600" fill="#e2e8f0">Morning digest</text><text x="868" y="700" font-size="15" fill="#64748b">next tomorrow 07:00 · daily</text>
-    <rect x="1422" y="660" width="102" height="38" rx="8" fill="#252540" stroke="#2d2d4a" stroke-width="2"/><text x="1473" y="685" font-size="16" fill="#e2e8f0" text-anchor="middle">Pause</text>
     <line x1="840" y1="724" x2="1524" y2="724" stroke="#2d2d4a" stroke-width="2"/>
     <circle cx="848" cy="762" r="6" fill="#f59e0b"/><text x="868" y="762" font-weight="600" fill="#e2e8f0">Weekly review</text><text x="868" y="786" font-size="15" fill="#64748b">paused · Mondays at 09:00</text>
-    <rect x="1422" y="746" width="102" height="38" rx="8" fill="#6366f1"/><text x="1473" y="771" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">Resume</text>
   </g>
 </svg>
