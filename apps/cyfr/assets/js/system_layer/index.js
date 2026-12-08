@@ -25,7 +25,8 @@ import {shownTime} from "../local_time.js"
  * kept for the tab: its root lists the records those cards ask about while
  * they wait (`data-away`), which the hook keeps in session storage
  * (`readAway`, `writeAway`) and hands to the layer each mount or reconnect
- * starts (`hold_away`), which puts them away again before anything shows.
+ * starts (`hold_away`), which puts them away again before anything shows;
+ * a lost connection first closes what shows.
  *
  * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
  * prompt in the queue takes its place, and as what it offers to press
@@ -271,10 +272,14 @@ export default {
   },
 
   // A lost connection ends the layer's process, and the new one draws
-  // again what waits: nothing is shown, and the tab's set is not
-  // rewritten, until it has been handed what this tab put away.
+  // again what waits: what shows closes at once, and nothing is shown, nor
+  // the tab's set rewritten, until the new layer has been handed what this
+  // tab put away. A card drawn into a dialog left open would take presses
+  // unheld, and the one shown after the hand-over opens afresh, held.
   disconnected() {
-    if (!this.el.dataset.account) this.handing = true
+    if (this.el.dataset.account) return
+    this.handing = true
+    this.dispatch({type: "sync", open: false, promptId: null, acts: null})
   },
 
   updated() {

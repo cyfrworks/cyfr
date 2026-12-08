@@ -176,8 +176,9 @@ defmodule PrismWeb.SystemLayer do
       own expiry ends nothing then. The request ends once its call does
       (`Cyfr.Requests.settle/3`): run, refused, or its confirmation
       ended unproven, which reports `{:cancelled, kind}` (`:cancelled`,
-      `:voided` or `:expired`), or cancelled by dismissing the prompt.
-      Refusing reports `{:refused, :declined}` and ends the prompt; a
+      `:voided` or `:expired`), or cancelled by the prompt's left
+      button; its × puts the prompt away and decides nothing. Refusing
+      reports `{:refused, :declined}` and ends the prompt; a
       call the gate refuses reports its refusal and stays open, saying
       it, with nothing left to approve, so a decided request is never
       run again from it;

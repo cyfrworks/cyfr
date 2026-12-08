@@ -315,7 +315,7 @@ describe("what a layer put away, kept for the tab", () => {
 
   // A layer on a page that is not fullscreen; its pushes answer when the
   // test says (`answer`).
-  function mountLayer(dataset) {
+  function mountLayer(dataset, own = {}) {
     let answer = () => {}
     const el = {id: "system-layer", dataset, querySelector: () => dialog}
     hook = Object.assign(Object.create(SystemLayer), {
@@ -324,7 +324,8 @@ describe("what a layer put away, kept for the tab", () => {
       pushEventTo(target, event, payload) {
         pushed.push({target, event, payload})
         return new Promise((resolve) => (answer = resolve))
-      }
+      },
+      ...own
     })
     doc.fullscreenElement = null
     doc.pointerLockElement = null
@@ -361,29 +362,56 @@ describe("what a layer put away, kept for the tab", () => {
     assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
   })
 
-  test("a reconnect hands the set to the new process, which shows nothing it drew until then", async () => {
-    const {el} = mountLayer({open: "false", away: "r1"})
-    await flush()
-    assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+  test("a reconnect closes what shows and hands the set to the new process, which shows nothing it " +
+       "drew until then; the card it shows after opens afresh, its buttons held", async () => {
+    let now = 1000
+    mock.timers.enable({apis: ["setTimeout"]})
+    try {
+      // Y shown, its hold over; r1's card put away.
+      const {el} = mountLayer({open: "true", promptId: "p-y", away: "r1"}, {clock: () => now})
+      await flush()
+      now += HOLD_MS
+      mock.timers.tick(HOLD_MS)
+      assert.equal(dialog.open, true)
+      assert.equal(hook.layer.heldAt, null)
+      assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
 
-    // The connection lost, the new process draws r1's card again and
-    // holds nothing away.
-    hook.disconnected()
-    Object.assign(el.dataset, {open: "true", promptId: "confirmation-r1", away: ""})
-    hook.updated()
-    assert.equal(shows(), 0)
-    assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+      // The connection drops: what shows closes. The new process draws
+      // r1's card, older than Y, and holds nothing away.
+      hook.disconnected()
+      assert.equal(dialog.open, false)
+      Object.assign(el.dataset, {open: "true", promptId: "confirmation-r1", away: ""})
+      hook.updated()
+      await flush()
+      assert.equal(dialog.open, false, "nothing shows during the hand-over")
+      assert.equal(storage.getItem(key), JSON.stringify(["r1"]), "nor is the set rewritten")
 
-    hook.reconnected()
-    assert.deepEqual(pushed.at(-1), {target: el, event: "hold_away", payload: {refs: ["r1"]}})
-    Object.assign(el.dataset, {open: "false", promptId: "", away: "r1"})
-    await flush()
-    // The push's answer: the patch it carried is applied before it resolves.
-    hook.pushEventTo = () => Promise.resolve()
-    hook.reconnected()
-    await flush()
-    assert.equal(shows(), 0)
-    assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+      // The hand-over's answer, its patch applied before it resolves: r1's
+      // card put away again and Y drawn, which opens afresh and holds.
+      hook.pushEventTo = (target, event, payload) => {
+        pushed.push({target, event, payload})
+        Object.assign(el.dataset, {open: "true", promptId: "p-y", away: "r1"})
+        return Promise.resolve()
+      }
+      hook.reconnected()
+      assert.deepEqual(pushed.at(-1), {target: el, event: "hold_away", payload: {refs: ["r1"]}})
+      await flush()
+      assert.equal(dialog.open, true)
+      assert.equal(hook.layer.heldAt, now)
+      const confirm = controls.find((c) => c.name === "confirm")
+      assert.equal(confirm.getAttribute("aria-disabled"), "true")
+      const heard = {prevented: false}
+      hook.onPress({
+        type: "click",
+        target: {closest: () => confirm},
+        preventDefault: () => (heard.prevented = true),
+        stopPropagation() {}
+      })
+      assert.equal(heard.prevented, true, "a press aimed at the card put away is not taken by Y")
+      assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+    } finally {
+      mock.timers.reset()
+    }
   })
 
   test("storage that refuses or holds no list keeps nothing and hands nothing: the layer shows what it draws",
