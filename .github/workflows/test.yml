@@ -1081,13 +1081,26 @@ jobs:
   # under the job's 30; -v prints the count cases' gaps, which go test
   # keeps of a passing test only then; the stage table runs the same command
   # in a row of its own. No job waits for these.
+  # The runtime service's tagged tests in two legs on each architecture:
+  # the count under load and the pool's orders, which take most of the
+  # package's time, by -run, and every other test by -skip of the same
+  # pattern, so the two legs run every test once between them. The stage
+  # table's runner-launch-go row runs the step's command whole, both legs
+  # at once; tests/stage-test.sh holds the row equal to the step's command
+  # before the leg's selection, and the two legs' selections to one pattern.
   runtime-service:
-    name: The runtime service's tests on the real runner (amd64)
+    name: The runtime service's tests on the real runner (amd64, ${{ matrix.title }})
     needs: locus-bins
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       LOCUS_ARCH: amd64
+    strategy: &runtime-service-legs
+      fail-fast: false
+      matrix:
+        include:
+          - {title: the count under load and the pool's orders, tests: "-run '^(TestTheCountUnderLoad.*|TestNoOrderOfEventsBreaksThePoolsRules)$'"}
+          - {title: the rest, tests: "-skip '^(TestTheCountUnderLoad.*|TestNoOrderOfEventsBreaksThePoolsRules)$'"}
     steps: &runtime-service-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -1099,15 +1112,16 @@ jobs:
           arch: ${{ env.LOCUS_ARCH }}
       - name: The runtime service's tests on the real runner
         working-directory: apps/locus/keeper
-        run: go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
+        run: go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/ ${{ matrix.tests }}
 
   runtime-service-arm64:
-    name: The runtime service's tests on the real runner (arm64)
+    name: The runtime service's tests on the real runner (arm64, ${{ matrix.title }})
     needs: locus-bins-arm64
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
       LOCUS_ARCH: arm64
+    strategy: *runtime-service-legs
     steps: *runtime-service-steps
 
   s3-minio:
