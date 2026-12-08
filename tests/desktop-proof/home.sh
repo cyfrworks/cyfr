@@ -41,12 +41,23 @@
 # directory with the run's authority key and setup token is removed when
 # a script ends, whether it passes or fails; no script found fails the
 # run, as does any script that fails.
+#
+# PROOF_PART=N/M runs the scripts whose place in that sorted order, counted
+# from 1, is N more than a multiple of M, so that M runs, one for each N,
+# run every script once between them. Unset, the run runs every script.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [ "${1:-}" != --one ]; then
   [ "$#" -eq 2 ] || { echo "usage: tests/desktop-proof/home.sh DEB IMAGE" >&2; exit 64; }
+  if [ -n "${PROOF_PART:-}" ]; then
+    if ! [[ "$PROOF_PART" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+      echo "::error::PROOF_PART is N/M with N from 1 to M, not '$PROOF_PART'" >&2
+      exit 64
+    fi
+    part="${BASH_REMATCH[1]}" parts="${BASH_REMATCH[2]}"
+  fi
   deb="$(realpath "$1")"
   image="$2"
   deb_arch="$(dpkg-deb -f "$deb" Architecture)"
@@ -59,6 +70,13 @@ if [ "${1:-}" != --one ]; then
   if [ "${#scripts[@]}" -eq 0 ]; then
     echo "::error::no tests/desktop-proof/*/run.sh is tracked" >&2
     exit 1
+  fi
+  if [ -n "${PROOF_PART:-}" ]; then
+    all=("${scripts[@]}") scripts=()
+    for i in "${!all[@]}"; do
+      [ $((i % parts + 1)) != "$part" ] || scripts+=("${all[$i]}")
+    done
+    echo "=== part $PROOF_PART: ${scripts[*]:-no script}"
   fi
   digest="$(sha256sum "$deb" | cut -c1-12)"
   client_image="${PROOF_RUN_PREFIX:-}cyfr-desktop-client-$$:$digest"
