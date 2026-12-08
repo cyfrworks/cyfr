@@ -775,16 +775,50 @@ async function chord(page, direction) {
 // otherwise.
 let swipePointer = "mouse";
 
+// The moves the proof made, the last twelve, each when it was made (this
+// process's clock, as the page's receipts' `wall`), which way and how: a
+// step that finds another thread shown than the one it moved to says how
+// many moves it made (diagnose).
+const moveLog = [];
+
+// From a page's first move on, the shell's socket keeps each switch_canvas
+// event it pushes, its direction or thread, and the status of its reply,
+// the last twenty, beside whatever logger the socket had (`__switches`):
+// with moveLog, a thread shown past the one moved to says whether the
+// proof moved once more, the page pushed once more, or the shell moved
+// with no push.
+async function watchSwitches(page) {
+  await page.evaluate(() => {
+    if (window.__switches || !window.liveSocket) return;
+    const kept = (window.__switches = []);
+    const socket = window.liveSocket.socket;
+    const before = socket.logger;
+    const pushed = new Set();
+    socket.logger = (kind, msg, data) => {
+      const ref = (msg.match(/\((?:[^,]*, )?(\d+)\)\s*$/) || [])[1];
+      if (kind === "push" && data && data.event === "switch_canvas") {
+        pushed.add(ref);
+        kept.push({ wall: Date.now(), pushed: ref, value: data.value });
+      } else if (kind === "receive" && pushed.has(ref)) {
+        kept.push({ wall: Date.now(), reply: ref, status: data && data.status });
+      }
+      if (kept.length > 20) kept.splice(0, kept.length - 20);
+      if (before) before(kind, msg, data);
+    };
+  }).catch(() => null);
+}
+
 // One move to the next or the previous thread, as a person makes it: the
 // chord where no app is active, and a swipe on the shelf where one is,
 // which the chord would tile. Answers which.
 async function move(page, direction) {
-  if (await activeApp(page)) {
-    await swipe(page, swipePointer, direction === "next" ? "leftward" : "rightward");
-    return "swipe";
-  }
-  await chord(page, direction);
-  return "chord";
+  await watchSwitches(page);
+  const how = (await activeApp(page)) ? "swipe" : "chord";
+  moveLog.push({ wall: Date.now(), direction, how });
+  if (moveLog.length > 12) moveLog.splice(0, moveLog.length - 12);
+  if (how === "swipe") await swipe(page, swipePointer, direction === "next" ? "leftward" : "rightward");
+  else await chord(page, direction);
+  return how;
 }
 
 // One move from the thread shown toward thread `name`, over the order the
@@ -932,6 +966,8 @@ async function diagnose(page) {
     frames,
     receipts: marks && marks.receipts.slice(-12),
     log: (page.__log || []).slice(-12),
+    moves: moveLog.slice(-8),
+    switches: await page.evaluate(() => (window.__switches || null)).catch(() => null),
   };
 }
 
@@ -1213,6 +1249,7 @@ async function closePress(page, frameId) {
   return page.evaluate((frameId) => {
     const pushed = new Set();
     window.__closeSeen = [];
+    const before = window.liveSocket.socket.logger;
     window.liveSocket.socket.logger = (kind, msg, data) => {
       const ref = (msg.match(/\((?:[^,]*, )?(\d+)\)\s*$/) || [])[1];
       if (kind === "push" && data && data.event === "close_active_tincture") {
@@ -1221,6 +1258,7 @@ async function closePress(page, frameId) {
       } else if (kind === "receive" && pushed.has(ref)) {
         window.__closeSeen.push({ reply: ref, status: data && data.status, names_frame: JSON.stringify(data || {}).includes(frameId) });
       }
+      if (before) before(kind, msg, data);
     };
     const buttons = Array.from(document.querySelectorAll('button[phx-click="close_active_tincture"]'));
     const button = buttons.find((b) => b.getClientRects().length > 0);
@@ -1282,8 +1320,10 @@ async function heldClose(page, frameId) {
     if (!button) return null;
     window.__held = { redrawn: false, pushed: 0, button };
     new MutationObserver(() => { window.__held.redrawn = true; }).observe(wrapper, { attributes: true, attributeFilter: ["data-phx-stream"] });
-    window.liveSocket.socket.logger = (kind, _msg, data) => {
+    const before = window.liveSocket.socket.logger;
+    window.liveSocket.socket.logger = (kind, msg, data) => {
       if (kind === "push" && data && data.event === event) window.__held.pushed += 1;
+      if (before) before(kind, msg, data);
     };
     const r = button.getBoundingClientRect();
     return { place, event, x: r.x + r.width / 2, y: r.y + r.height / 2 };
