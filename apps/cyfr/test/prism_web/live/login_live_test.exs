@@ -99,6 +99,28 @@ defmodule PrismWeb.LoginLiveTest do
     refute html =~ ~r/class="[^"]*\buppercase\b[^"]*"[^>]*>\s*Aqua\s*</
   end
 
+  # A first person's sign-in comes back to this page before the CYFR has a
+  # person: while its answer is checked the page says only that, so a good
+  # sign-in never reads "not set up".
+  test "at a CYFR with no person, an answer's check stands alone", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/login")
+
+    checking = render_hook(view, "account_answer", %{"answer" => "not-an-answer"})
+    assert checking =~ "Checking what you signed."
+    refute checking =~ "This CYFR is not set up yet"
+  end
+
+  # A refusal there says why, and the way to set up is drawn again.
+  test "at a CYFR with no person, a refused answer says so", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/login")
+
+    render_hook(view, "account_answer", %{"answer" => "not-an-answer"})
+    render_async(view, @answered_ms)
+    assert view |> element(~s([data-test="sign-in-error"])) |> render() =~ "nobody was signed in"
+    assert has_element?(view, ~s([data-test="not-set-up"]))
+    refute has_element?(view, ~s([data-test="sign-in"]))
+  end
+
   # The page as first drawn is all a browser shows when its live connection
   # never opens: it carries the notice hidden, which LiveView's client
   # shows when the connection drops or fails and hides once it connects.
