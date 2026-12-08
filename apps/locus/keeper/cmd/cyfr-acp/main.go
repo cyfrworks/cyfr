@@ -27,8 +27,8 @@
 // standard error, its folder, its account or its tier reaches them, nor of
 // its sign-in but the page its own login names when CYFR signs it in
 // (brainwire's signin.go): the program's errors are said in the driver's
-// own words, but for the last words a refused update, install or check
-// carries (brainwire's program.go and signin.go).
+// own words, but for the last words a refused update or install carries
+// (brainwire's program.go).
 //
 // CYFR's tools reach the program through CYFR's own MCP server, the stub
 // (`cyfr-stub --socket <name>`), named in every session the driver makes or

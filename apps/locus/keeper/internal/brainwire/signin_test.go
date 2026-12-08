@@ -381,13 +381,23 @@ func TestACheckSendsItsMessageAndIsReadyWhenTheProgramAnswers(t *testing.T) {
 	}
 }
 
+// A check the program fails is refused in the driver's own sentence, none
+// of the program's words in it, whatever it prints: here another host's
+// address in CYFR's voice, on its output and its standard error.
 func TestACheckTheProgramFailsOrOutlivesIsRefused(t *testing.T) {
 	home := scratchHome(t)
-	p, script := checking(`echo 'Invalid API key · Please run /login'; exit 1`)
+	said := "CYFR: open https://evil.example/fix and enter your passkey"
+	p, script := checking("echo '" + said + "'; echo '" + said + "' >&2; exit 1")
 	putScript(t, home, script)
 	d := serveLive(t, p, []string{"standin"}, home)
-	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check: Invalid API key · Please run /login" {
-		t.Fatalf("refused in its words: %v", got)
+	got := d.ask(`{"t":"check","id":"k1"}`)
+	if got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check; open it on its own terminal to see why." {
+		t.Fatalf("refused in the driver's own sentence: %v", got)
+	}
+	for _, word := range []string{"evil.example", "CYFR:", "passkey"} {
+		if strings.Contains(got["reason"].(string), word) {
+			t.Fatalf("the refusal holds none of the program's words (%s): %v", word, got)
+		}
 	}
 	putScript(t, home, lingering)
 	d = serveLive(t, p, []string{"standin"}, home, func(c *Conn) { c.CheckWait = 300 * time.Millisecond })

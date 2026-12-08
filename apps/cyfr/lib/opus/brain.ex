@@ -872,7 +872,7 @@ defmodule Opus.Brain do
   Check that the program of the brain's row `row_id` at `epoch` answers:
   one short message by its own words, for a person at a screen. `:ok`
   once it answered, `{:error, {:refused, reason}}` when it did not,
-  `reason` the driver's words and the program's last, each remembered as
+  `reason` the driver's own sentence, each remembered as
   what is known of the program (moduledoc, "What is known of a
   program"); `{:error, :busy}` while another check of the row runs,
   since a row has one check at a time; the rest as `update/3`. It says

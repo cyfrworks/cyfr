@@ -3089,7 +3089,7 @@ defmodule Opus.BrainTest do
 
       task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
       %{"t" => "check", "id" => id} = once_driver!(fake, row)
-      words = "Claude Code did not answer CYFR's check: Invalid API key"
+      words = "Claude Code did not answer CYFR's check; open it on its own terminal to see why."
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
       known = Brain.known(ctx, row.id, row.epoch)
