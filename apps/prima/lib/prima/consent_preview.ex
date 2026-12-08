@@ -51,7 +51,9 @@ defmodule Prima.ConsentPreview do
     * `limits` — the six fields of `Prima.Limits`, as `Prima.Limits.to_map/1` writes them.
     * `frame` — a tincture's `capabilities`, `placement` (`canvas` for a
       canvas, one that declares the `tincture.canvas` block; absent for the
-      shell's default) and `background`.
+      shell's default), `background` and `connect`, the addresses its page
+      may send to (`Prima.Manifest.Tincture.connect/1`): sorted, each once,
+      and absent when it declares none.
     * `streams` — `name` and `subject` (a literal, `"*"`, or absent). One
       row per stream and subject, so one stream declared under two
       subjects is two rows.
@@ -436,8 +438,13 @@ defmodule Prima.ConsentPreview.Row do
 
   defp spec(:frame),
     do:
-      {~w(capabilities background), ~w(placement),
-       %{"capabilities" => &set?/1, "background" => &is_boolean/1, "placement" => &text?/1}}
+      {~w(capabilities background), ~w(placement connect),
+       %{
+         "capabilities" => &set?/1,
+         "background" => &is_boolean/1,
+         "placement" => &text?/1,
+         "connect" => &connect?/1
+       }}
 
   defp spec(:streams),
     do: {~w(name), ~w(subject), %{"name" => &Tincture.stream_name?/1, "subject" => &subject?/1}}
@@ -551,6 +558,16 @@ defmodule Prima.ConsentPreview.Row do
   end
 
   defp pick?(_pick), do: false
+
+  # A page's connect addresses as `Tincture.connect/1` gives them: at
+  # least one, each a domain the connect grammar reads, in ascending
+  # order, so each once.
+  defp connect?([_ | _] = domains) do
+    set?(domains) and Enum.all?(domains, &Prima.Manifest.valid_connect_domain?/1) and
+      domains |> Enum.chunk_every(2, 1, :discard) |> Enum.all?(fn [a, b] -> a < b end)
+  end
+
+  defp connect?(_domains), do: false
 
   # The acts a canvas declares as its canonical declaration holds them:
   # at least one, each a card act, in ascending order, so each once.

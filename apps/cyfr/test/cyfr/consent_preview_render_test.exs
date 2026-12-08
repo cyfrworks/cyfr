@@ -40,8 +40,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   head's bindings the preview removes are no row, and
   `Prima.ConsentPreview.kinds/0` omits them, so each output is held to
   them explicitly, each a line of its own. The sheet asks nothing about
-  who may start the entry. The command line's rendering is held to
-  the same vectors by `apps/codex/cmd/profile_test.go`.
+  who may start the entry.
   """
 
   use PrismWeb.ConnCase, async: false

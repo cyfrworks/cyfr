@@ -59,7 +59,7 @@ A tincture opens over a canvas, or is one, and its manifest says which: the `tin
 | `tincture.canvas.params` | no | yes | what the canvas reads of a card's `params` ([The canvas declaration](#the-canvas-declaration)) | one shape, as a stream's shape is written |
 | `tincture.canvas.acts` | no | yes | the acts on a card the canvas sends | each of `answer.words`, `dismiss`, `change.words`, `change.params`, once |
 
-Every key of the canvas block is optional. The grant of a tincture without a canvas block covers its frame's capabilities and background, its streams and its actions; a canvas's covers its `data`, its `feeds`, its `controls` and its `acts`. A version that declares more asks again, and one that changes only a size hint, its subjects, its `params`, its `prefs` or its `chrome` asks nothing again.
+Every key of the canvas block is optional. The grant of a tincture without a canvas block covers its frame's capabilities and background, the addresses its page may send to (`connect`), its streams and its actions; a canvas's covers its `data`, its `feeds`, its `controls` and its `acts`. A version that declares more asks again, and one that changes only a size hint, its subjects, its `params`, its `prefs` or its `chrome` asks nothing again.
 
 The smallest tincture without a canvas block and the smallest canvas that reads something:
 
