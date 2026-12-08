@@ -3496,7 +3496,6 @@ defmodule PrismWeb.SystemLayer do
   # own screen, unlocked by its shell, the shell confirms: Prism hands it
   # the public ref alone, and the shell fetches the preview from the home,
   # draws it on its own page and asks for the PIN again before it signs.
-  # A passkey is not offered there, since a shell opens no account pages.
   defp panel(assigns) do
     assigns =
       assign(assigns,
@@ -3564,10 +3563,8 @@ defmodule PrismWeb.SystemLayer do
         >
           Confirm on this device
         </a>
-        <%!-- A shell's window opens no account pages (the CYFR app's
-              six-word road, a box's screen): it confirms on the device. --%>
         <button
-          :if={"passkey" in @methods and not @shell}
+          :if={"passkey" in @methods}
           type="button"
           phx-click="prove_passkey"
           phx-target={@myself}

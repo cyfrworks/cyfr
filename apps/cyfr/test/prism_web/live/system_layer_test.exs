@@ -5306,35 +5306,6 @@ defmodule PrismWeb.SystemLayerTest do
       refute render(view) =~ "Confirm mcp_servers.create"
     end
 
-    # The CYFR app off the passkey road unlocks its session with the
-    # device's key, and its window opens no account pages: the device's
-    # own confirmation is offered there, and no passkey.
-    test "on a session a device's shell unlocked, offers the device's confirmation and no passkey",
-         %{conn: conn, ctx: ctx, user: user} do
-      Sanctum.TestContext.passkey!(user.user_id)
-      conn = log_in_user(conn, user, provider: "unlock")
-
-      {:ok, view, _html} =
-        live_isolated(conn, Host,
-          session: view_session(%{"athanor_id" => ctx.athanor_id, "test" => self()})
-        )
-
-      assert {:error, {:confirmation_required, %{id: id}}} =
-               PrismWeb.Ops.call_tool(other_session!(ctx), "vault/create", %{
-                 "name" => "shell-#{System.unique_integer([:positive])}",
-                 "kind" => "api_key",
-                 "fields" => %{"KEY" => "sk-shell"},
-                 "destination" => %{"hosts" => ["api.example.com"]}
-               })
-
-      prompt_id = Prompt.confirmation_id(Prima.Confirmation.ref(id))
-      wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "the opened fact")
-
-      assert has_element?(view, ~s([data-test="confirm-device"]))
-      refute has_element?(view, ~s([data-test="confirm-passkey"]))
-      end_views()
-    end
-
     test "opens on every client from the stream, shows the preview and the asker before the proof, and is confirmed by its ref",
          %{view: view, ctx: ctx, user: user} do
       authenticator = Sanctum.TestContext.passkey!(user.user_id)

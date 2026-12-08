@@ -179,8 +179,7 @@ defmodule PrismWeb.ConnCase do
   Sign `user` in: claim their namespace (unless `claim: false`), focus them
   on their own athanor (or `opts[:athanor_id]`), create a `Sanctum.Session`
   made at `opts[:address]` (the private address, the loopback listener's,
-  by default) under `opts[:provider]` (`"github"` by default; `"unlock"` is
-  a device's shell), and put the token in the Plug session. Returns the conn.
+  by default), and put the token in the Plug session. Returns the conn.
 
   The athanor is the person's own, as it is in production — no athanor is
   shared, so two signed-in test users are strangers to each other. The
@@ -209,7 +208,7 @@ defmodule PrismWeb.ConnCase do
         instance: instance,
         user_id: user.user_id,
         email: user.email,
-        provider: Keyword.get(opts, :provider, "github"),
+        provider: "github",
         namespace: user.namespace,
         athanor_id: athanor_id,
         permissions: [:*],
