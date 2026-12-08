@@ -2491,6 +2491,7 @@ async function stepCardDoubleClick(page, name) {
       shell_inputs: inputs,
       card_open_after: stillOpen ? stillOpen.kind : null,
       decision: mine.length ? mine[0].decision : null,
+      asked: mine.map((d) => ({ requested: d.requested !== null, decision: d.decision })),
       name_after: ((await ask({ op: "schedule_name", id: made.id })) || {}).name,
     };
     if (stillOpen && stillOpen.kind === "request") {
@@ -2514,7 +2515,9 @@ async function stepQuestionDoubleClick(page, name) {
   const shownRef = () => page.$eval('#system-layer-desktop-dialog section[data-test="question"]', (s) => s.dataset.ref).catch(() => null);
   const trials = {};
   for (const gap of QUESTION_GAPS_MS) {
-    const opened = await ask({ op: "questions", name: `question-target-${name}` });
+    // A reagent of each trial's own: an "Always" a trial records would
+    // answer the next trial's question of the same action as it is asked.
+    const opened = await ask({ op: "questions", name: `question-target-${name}-${gap}` });
     const qs = opened && opened.questions;
     if (!Array.isArray(qs) || qs.length !== 2) throw new Error(`the fixture opened no two questions: ${JSON.stringify(opened)}`);
     const refs = qs.map((q) => q.ref);
