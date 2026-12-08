@@ -142,10 +142,15 @@ const redact = (text) => redactKnown(text, secrets);
 
 const redacted = (value) => JSON.parse(redact(JSON.stringify(value === undefined ? null : value)));
 
+// The FAILED results noted since the step runner last read them, for it
+// to add what the shell draws (runBrowser).
+const failedSince = [];
+
 // One observation of a step in one browser: `held` false fails the run.
 function note(step, browser, held, observation) {
   const entry = record.steps[step] || (record.steps[step] = { on: browsersOf(step), browsers: {} });
-  entry.browsers[browser] = { result: held ? "held" : "FAILED", observation: redacted(observation) };
+  const one = (entry.browsers[browser] = { result: held ? "held" : "FAILED", observation: redacted(observation) });
+  if (!held) failedSince.push(one);
   console.log(`${held ? "held  " : "FAILED"} ${step} [${browser}] ${redact(JSON.stringify(observation)).slice(0, 900)}`);
   return held;
 }
@@ -763,10 +768,49 @@ async function shellFocus(page) {
   if (at) await page.mouse.click(at.x, at.y);
 }
 
+// A move between threads about to be made on `page`, kept on that page
+// (`page.__moves`): when (this process's clock, as the page's receipts'
+// `wall`), how, and which way, a chord's next or previous and a swipe's
+// the way the pointer goes, leftward to the next thread and rightward to
+// the one before. From a page's first move on, the shell's socket keeps
+// each switch_canvas event it pushes, its direction or thread, and the
+// status of its reply, the last twenty, beside whatever logger the socket
+// had (`__switches`). A thread shown past the one moved to then says
+// whether the proof moved once more, the page pushed once more, or the
+// shell moved with no push (diagnose).
+async function moving(page, how, direction) {
+  await page.evaluate(() => {
+    if (window.__switches || !window.liveSocket) return;
+    const kept = (window.__switches = []);
+    const socket = window.liveSocket.socket;
+    const before = socket.logger;
+    const pushed = new Set();
+    // The socket calls its logger with whatever it logs, a sentence alone
+    // among them: the record checks what it reads, nothing it throws
+    // reaches the socket, and the logger the socket had is called as the
+    // socket called this one.
+    socket.logger = function (kind, msg, data) {
+      try {
+        const ref = typeof msg === "string" ? (msg.match(/\((?:[^,]*, )?(\d+)\)\s*$/) || [])[1] : undefined;
+        if (kind === "push" && data && data.event === "switch_canvas") {
+          pushed.add(ref);
+          kept.push({ wall: Date.now(), pushed: ref, value: data.value });
+        } else if (kind === "receive" && pushed.has(ref)) {
+          kept.push({ wall: Date.now(), reply: ref, status: data && data.status });
+        }
+        if (kept.length > 20) kept.splice(0, kept.length - 20);
+      } catch {}
+      if (before) before.apply(this, arguments);
+    };
+  }).catch(() => null);
+  (page.__moves || (page.__moves = [])).push({ wall: Date.now(), how, direction });
+}
+
 // The chord that moves to the next or the previous thread, pressed on the
 // shell's page.
 async function chord(page, direction) {
   await shellFocus(page);
+  await moving(page, "chord", direction);
   await page.keyboard.press(CHORD[direction]);
 }
 
@@ -775,50 +819,16 @@ async function chord(page, direction) {
 // otherwise.
 let swipePointer = "mouse";
 
-// The moves the proof made, the last twelve, each when it was made (this
-// process's clock, as the page's receipts' `wall`), which way and how: a
-// step that finds another thread shown than the one it moved to says how
-// many moves it made (diagnose).
-const moveLog = [];
-
-// From a page's first move on, the shell's socket keeps each switch_canvas
-// event it pushes, its direction or thread, and the status of its reply,
-// the last twenty, beside whatever logger the socket had (`__switches`):
-// with moveLog, a thread shown past the one moved to says whether the
-// proof moved once more, the page pushed once more, or the shell moved
-// with no push.
-async function watchSwitches(page) {
-  await page.evaluate(() => {
-    if (window.__switches || !window.liveSocket) return;
-    const kept = (window.__switches = []);
-    const socket = window.liveSocket.socket;
-    const before = socket.logger;
-    const pushed = new Set();
-    socket.logger = (kind, msg, data) => {
-      const ref = (msg.match(/\((?:[^,]*, )?(\d+)\)\s*$/) || [])[1];
-      if (kind === "push" && data && data.event === "switch_canvas") {
-        pushed.add(ref);
-        kept.push({ wall: Date.now(), pushed: ref, value: data.value });
-      } else if (kind === "receive" && pushed.has(ref)) {
-        kept.push({ wall: Date.now(), reply: ref, status: data && data.status });
-      }
-      if (kept.length > 20) kept.splice(0, kept.length - 20);
-      if (before) before(kind, msg, data);
-    };
-  }).catch(() => null);
-}
-
 // One move to the next or the previous thread, as a person makes it: the
 // chord where no app is active, and a swipe on the shelf where one is,
 // which the chord would tile. Answers which.
 async function move(page, direction) {
-  await watchSwitches(page);
-  const how = (await activeApp(page)) ? "swipe" : "chord";
-  moveLog.push({ wall: Date.now(), direction, how });
-  if (moveLog.length > 12) moveLog.splice(0, moveLog.length - 12);
-  if (how === "swipe") await swipe(page, swipePointer, direction === "next" ? "leftward" : "rightward");
-  else await chord(page, direction);
-  return how;
+  if (await activeApp(page)) {
+    await swipe(page, swipePointer, direction === "next" ? "leftward" : "rightward");
+    return "swipe";
+  }
+  await chord(page, direction);
+  return "chord";
 }
 
 // One move from the thread shown toward thread `name`, over the order the
@@ -966,7 +976,7 @@ async function diagnose(page) {
     frames,
     receipts: marks && marks.receipts.slice(-12),
     log: (page.__log || []).slice(-12),
-    moves: moveLog.slice(-8),
+    moves: (page.__moves || []).slice(-12),
     switches: await page.evaluate(() => (window.__switches || null)).catch(() => null),
   };
 }
@@ -1140,6 +1150,7 @@ async function swipe(page, pointer, direction) {
   const right = at.x;
   const left = Math.max(at.left + 4, right - 160);
   const [from, to] = direction === "leftward" ? [right, left] : [left, right];
+  await moving(page, "swipe", direction);
   if (pointer === "touch") {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y }] });
@@ -1250,15 +1261,20 @@ async function closePress(page, frameId) {
     const pushed = new Set();
     window.__closeSeen = [];
     const before = window.liveSocket.socket.logger;
-    window.liveSocket.socket.logger = (kind, msg, data) => {
-      const ref = (msg.match(/\((?:[^,]*, )?(\d+)\)\s*$/) || [])[1];
-      if (kind === "push" && data && data.event === "close_active_tincture") {
-        pushed.add(ref);
-        window.__closeSeen.push({ pushed: ref });
-      } else if (kind === "receive" && pushed.has(ref)) {
-        window.__closeSeen.push({ reply: ref, status: data && data.status, names_frame: JSON.stringify(data || {}).includes(frameId) });
-      }
-      if (before) before(kind, msg, data);
+    // Read as the switch record's logger reads (moving): nothing it throws
+    // reaches the socket, and the logger the socket had is called as the
+    // socket called this one.
+    window.liveSocket.socket.logger = function (kind, msg, data) {
+      try {
+        const ref = typeof msg === "string" ? (msg.match(/\((?:[^,]*, )?(\d+)\)\s*$/) || [])[1] : undefined;
+        if (kind === "push" && data && data.event === "close_active_tincture") {
+          pushed.add(ref);
+          window.__closeSeen.push({ pushed: ref });
+        } else if (kind === "receive" && pushed.has(ref)) {
+          window.__closeSeen.push({ reply: ref, status: data && data.status, names_frame: JSON.stringify(data || {}).includes(frameId) });
+        }
+      } catch {}
+      if (before) before.apply(this, arguments);
     };
     const buttons = Array.from(document.querySelectorAll('button[phx-click="close_active_tincture"]'));
     const button = buttons.find((b) => b.getClientRects().length > 0);
@@ -1321,9 +1337,9 @@ async function heldClose(page, frameId) {
     window.__held = { redrawn: false, pushed: 0, button };
     new MutationObserver(() => { window.__held.redrawn = true; }).observe(wrapper, { attributes: true, attributeFilter: ["data-phx-stream"] });
     const before = window.liveSocket.socket.logger;
-    window.liveSocket.socket.logger = (kind, msg, data) => {
+    window.liveSocket.socket.logger = function (kind, msg, data) {
       if (kind === "push" && data && data.event === event) window.__held.pushed += 1;
-      if (before) before(kind, msg, data);
+      if (before) before.apply(this, arguments);
     };
     const r = button.getBoundingClientRect();
     return { place, event, x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -2927,13 +2943,21 @@ async function runBrowser(name, viewport, proxy, receiver, udp, { only, measurin
     await resetThreads();
     await openShell(page);
     for (const step of steps) {
+      let thrown = false;
       try {
         await STEP_FNS[step](page, name, { proxy, receiver, udp, viewport });
       } catch (error) {
-        const shell = await diagnose(page).catch(() => null);
-        note(step, name, false, { error: redact(error.message).slice(0, 400), shell, ...(error.facts ? { close: error.facts } : {}) });
-        await recover(page);
+        thrown = true;
+        note(step, name, false, { error: redact(error.message).slice(0, 400), ...(error.facts ? { close: error.facts } : {}) });
       }
+      // Each result the step noted FAILED, by its own check or by a throw,
+      // carries what the shell draws once the step has ended, before the
+      // shell is opened again, with the page's moves and switches up to then.
+      if (failedSince.length) {
+        const shell = redacted(await diagnose(page).catch(() => null));
+        for (const one of failedSince.splice(0)) one.shell = shell;
+      }
+      if (thrown) await recover(page);
     }
     if (measuring) {
       try {

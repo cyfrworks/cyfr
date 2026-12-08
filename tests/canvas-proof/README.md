@@ -113,11 +113,13 @@ when one stays. The proof knows that order and moves one thread at a time, by th
 chord where no app is active and by a swipe on the shelf where one is
 (the chord would tile it), reading after each move which thread the
 shown canvas frame draws, as the frame's own `cyfr.thread` names it. A
-step that fails records, beside what the shell draws, the proof's last
-moves (when, which way, how) and each `switch_canvas` the shell's socket
-pushed with its reply's status, so a thread shown past the one moved to
-says whether the proof moved once more, the page pushed once more, or the
-shell moved with no push.
+step's result that fails, by the step's own check or by a throw, carries
+`shell`: what the shell draws once the step has ended, the last moves the
+proof made on that browser's page (each chord and swipe, when, which way
+and how) and each `switch_canvas` the shell's socket pushed with its
+reply's status, so a thread shown past the one moved to says whether the
+proof moved once more, the page pushed once more, or the shell moved with
+no push.
 
 - **The shipped canvas** `t:local.canvas` (0.9.6, `SHIPPED_CANVAS` in
   `proof.mjs`), the daily thread's: its React page draws the day in one sentence, the thread's cards and on the daily thread each workspace thread, what needs attention
