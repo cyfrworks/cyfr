@@ -378,15 +378,10 @@ func TestAnUpdaterWhoseDriversInputEndsHasItsGroupKilledAndIsRefused(t *testing.
 	}
 }
 
-func TestAnUpdateOfARowNotManagedOrAMissingProgramIsRefused(t *testing.T) {
+func TestAnUpdateOfARowNotManagedIsRefused(t *testing.T) {
 	home := scratchHome(t)
 	p := program("standin", installerOf(".local/bin/standin"), `touch "$HOME/updated"`, [3]int{1, 0, 0})
-	got := update(t, p, []string{"standin"}, home)
-	if got["t"] != "refused" || got["reason"] != "Stand-in is not installed in this row's folder; open it on the Programs page to install it." {
-		t.Fatalf("a missing program: %v", got)
-	}
-	put(t, home, ".local/bin/standin", "2.1.323")
-	got = update(t, p, []string{"npx", "-y", "standin@2.1.323"}, home)
+	got := update(t, p, []string{"npx", "-y", "standin@2.1.323"}, home)
 	if got["t"] != "refused" || got["reason"] != "This row's command does not run Stand-in as its installer leaves it, so CYFR does not update it. Edit it to `cyfr-standin standin`." {
 		t.Fatalf("a row that is not managed: %v", got)
 	}

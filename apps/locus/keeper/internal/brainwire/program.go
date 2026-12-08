@@ -24,10 +24,11 @@ import (
 // Program is what a driver knows of its program beyond its protocol, held
 // once for each driver: the program's title as a person reads it, its word
 // in a managed command, its vendor's own commands to install and to update
-// it, the words with which it names its version, and the floor, the oldest
-// version the driver was proved against. Nothing else of a vendor's release
-// is CYFR's: the vendor's installer puts the program in the row's folder
-// and the vendor's updater replaces it there.
+// it, the words with which it names its version, the floor, the oldest
+// version the driver was proved against, how it signs in without a
+// terminal and the words that send it one short message. Nothing else of
+// a vendor's release is CYFR's: the vendor's installer puts the program in
+// the row's folder and the vendor's updater replaces it there.
 type Program struct {
 	Title string
 	// Word names the program where its vendor's installer leaves it: a name
@@ -42,13 +43,19 @@ type Program struct {
 	// version.
 	VersionWords []string
 	Floor        [3]int
+	// SignIn is the vendor's own login run without a terminal (signin.go),
+	// its Way "" for a program that signs in only on its terminal.
+	SignIn SignIn
+	// Check follows the row's command to send the program one short
+	// message, which it answers on its output and ends (signin.go).
+	Check []string
 }
 
 const (
 	// VersionWait bounds the program's naming of its version (the
 	// vector's version_wait_ms).
 	VersionWait = time.Minute
-	// UpdateWait bounds the program's updater (the vector's
+	// UpdateWait bounds the program's installer or updater (the vector's
 	// update_wait_ms), the ten minutes a vendor's download of a few
 	// hundred megabytes is given.
 	UpdateWait = 10 * time.Minute
@@ -284,24 +291,24 @@ func (c *Conn) asideEnded() error {
 	return a.then(false)
 }
 
-// stopAside kills the aside's process group, when one runs, and waits for
-// its end: the driver's input ended, a TERM or a hangup came, or the driver
-// ends. An update is still answered, refused, as the driver's last line; a
-// command that waited on the version read is not.
+// stopAside kills the aside's process group, when one runs, and a login
+// running beside the loop, and waits for their end: the driver's input
+// ended, a TERM or a hangup came, or the driver ends. An update is still
+// answered, refused, as the driver's last line; a command that waited on
+// the version read, a sign-in or a check is not.
 func (c *Conn) stopAside() {
-	a := c.aside
-	if a == nil {
-		return
+	if a := c.aside; a != nil {
+		c.aside = nil
+		close(a.cancel)
+		<-a.ended
+		_ = a.then(true)
 	}
-	c.aside = nil
-	close(a.cancel)
-	<-a.ended
-	_ = a.then(true)
+	c.endLogin()
 }
 
 // startUpdate answers `update` (the wire's comment): it runs the program's
-// own updater aside, so the updater is killed when the driver's input ends
-// or it is stopped.
+// own updater aside, or its installer when the program is missing, so
+// either is killed when the driver's input ends or it is stopped.
 func (c *Conn) startUpdate(id string) {
 	var answer *Event
 	c.runAside(func(cancel <-chan struct{}) { answer = c.update(id, cancel) },
@@ -321,7 +328,7 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 		return refuse(fmt.Sprintf("This row's command does not run %s as its installer leaves it, so CYFR does not update it. Edit it to `%s %s`.", title, c.name, word))
 	}
 	if _, err := exec.LookPath(c.run[0]); err != nil {
-		return refuse(fmt.Sprintf("%s is not installed in this row's folder; open it on the Programs page to install it.", p.Title))
+		return c.installAside(id, cancel)
 	}
 	before, _ := c.readVersion(cancel)
 	if before == "" {
@@ -347,6 +354,32 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 		return refuse(fmt.Sprintf("%s's updater ended, and then %s named no version CYFR reads.", p.Title, p.Title))
 	}
 	return NewEvent("updated").Set("id", id).Set("before", before).Set("after", after)
+}
+
+// installAside runs the vendor's installer of a managed program missing
+// from the row's folder, answering `updated` with the version it then
+// names and no `before`, or `refused` with the installer's last words.
+func (c *Conn) installAside(id string, cancel <-chan struct{}) *Event {
+	p := c.program
+	cmd := exec.Command("/bin/sh", "-c", p.Install)
+	cmd.Env = installEnv(c.home)
+	cmd.Dir = c.home
+	out, st, err := runBounded(cmd, c.updateWait(), cancel)
+	if err != nil || st != 0 {
+		failed := p.Title + "'s installer failed: "
+		if err != nil {
+			return NewEvent("refused").Set("id", id).Set("reason", failed+"it did not start.")
+		}
+		if st < 0 {
+			out = []byte(strings.TrimSpace(string(out)) + "\n[CYFR stopped it before it ended.]")
+		}
+		return NewEvent("refused").Set("id", id).Set("reason", failed+lastWords(out, MaxDetailBytes-len(failed)))
+	}
+	after, _ := c.readVersion(cancel)
+	if after == "" {
+		return NewEvent("refused").Set("id", id).Set("reason", fmt.Sprintf("%s's installer ended, and then %s named no version CYFR reads.", p.Title, p.Title))
+	}
+	return NewEvent("updated").Set("id", id).Set("after", after)
 }
 
 func (c *Conn) updateWait() time.Duration {

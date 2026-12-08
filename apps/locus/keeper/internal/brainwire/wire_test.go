@@ -23,6 +23,11 @@ type wireVectors struct {
 	MaxDetail    int                 `json:"max_detail_bytes"`
 	VersionWait  int64               `json:"version_wait_ms"`
 	UpdateWait   int64               `json:"update_wait_ms"`
+	LinkWait     int64               `json:"link_wait_ms"`
+	SignInWait   int64               `json:"sign_in_wait_ms"`
+	CodeWait     int64               `json:"code_wait_ms"`
+	CheckWait    int64               `json:"check_wait_ms"`
+	Ways         []string            `json:"ways"`
 	Config       map[string]string   `json:"config"`
 	Counts       []string            `json:"counts"`
 	Accountings  []string            `json:"accountings"`
@@ -106,6 +111,7 @@ var typeNames = map[fieldType]string{
 	tStrings: "strings", tContent: "content", tTools: "tools", tConfig: "config", tCounts: "counts",
 	tModels: "models", tChoices: "choices", tModelCounts: "model_counts", tPhase: "phase", tErrorType: "error_type",
 	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedIn: "signed_in", tSignedOut: "signed_out", tWhy: "why", tKind: "kind",
+	tCode: "code", tLink: "link", tWay: "way", tPlan: "plan",
 }
 
 func specOf(s Spec) vector {
@@ -131,6 +137,10 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 	if v.Version != Version || v.MaxLineBytes != MaxLineBytes || v.MaxIDBytes != MaxIDBytes || v.MaxList != MaxList ||
 		v.MaxDetail != MaxDetailBytes || v.VersionWait != VersionWait.Milliseconds() || v.UpdateWait != UpdateWait.Milliseconds() {
 		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
+	}
+	if v.LinkWait != LinkWait.Milliseconds() || v.SignInWait != SignInWait.Milliseconds() ||
+		v.CodeWait != CodeWait.Milliseconds() || v.CheckWait != CheckWait.Milliseconds() || !reflect.DeepEqual(ways, v.Ways) {
+		t.Fatalf("a sign-in's and a check's bounds and ways are the vectors': %d, %d, %d, %d, %v", v.LinkWait, v.SignInWait, v.CodeWait, v.CheckWait, v.Ways)
 	}
 	config := map[string]string{}
 	for name, ft := range configTypes {

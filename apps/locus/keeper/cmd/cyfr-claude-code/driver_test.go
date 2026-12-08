@@ -1275,6 +1275,32 @@ func TestTheAccountIsSaidOnlyWhereTheHarnessSaysIt(t *testing.T) {
 	}
 }
 
+// A listing names the plan its account answer names beside a sign-in,
+// and only a plan word: none for an answer that reads no sign-in, or for a
+// value that is no such word.
+func TestAListingNamesThePlanTheAccountNames(t *testing.T) {
+	for account, says := range map[string]any{
+		`{"subscriptionType":"max","apiProvider":"firstParty"}`:                      "max",
+		`{"tokenSource":"none","subscriptionType":"pro","apiProvider":"firstParty"}`: "pro",
+		`{"apiProvider":"vertex"}`:                                                   nil,
+		`{"subscriptionType":"person@example.com","apiProvider":"firstParty"}`:       nil,
+		`{"subscriptionType":"max"}`:                                                 nil,
+	} {
+		t.Run(account, func(t *testing.T) {
+			t.Setenv("FAKE_ACCOUNT", account)
+			s := startDriver(t)
+			s.expect("hello")
+			s.send(map[string]any{"t": "models", "id": "m1"})
+			if got := s.expect("models"); got["plan"] != says {
+				t.Fatalf("a listing names the plan %v: %v", says, got)
+			}
+			if strings.Contains(s.output(), "person@example.com") {
+				t.Fatal("no address reaches the wire as a plan")
+			}
+		})
+	}
+}
+
 // A listing with no harness running is refused in the signed-out
 // sentence only on the one shape a harness with no sign-in answers; any
 // other `account`, an unknown or absent one among them, lists.
