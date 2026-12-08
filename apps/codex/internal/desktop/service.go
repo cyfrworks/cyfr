@@ -679,9 +679,18 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 	// the list, which holds none yet when This box's first opening failed
 	// and the chooser offers it again.
 	if req.Kept {
-		if l, ok := s.thisBox(home); ok {
+		if l, ok := s.named(s.Box, home); ok {
 			defer l.end()
 			return s.openLocal(run, epoch, s.Box, &l, shell.Typed)
+		}
+	}
+	// A link or an address typed of the CYFR this computer's own folder
+	// names now is that CYFR, opened as Open CYFR opens it: never listed as
+	// one elsewhere. An entry listed so already stays so until forgotten.
+	if !req.Kept {
+		if l, ok := s.named(s.Folder, home); ok {
+			defer l.end()
+			return s.openLocal(run, epoch, s.Folder, &l, shell.Typed)
 		}
 	}
 	// One reading of the list decides what a press opens: a row's own,
@@ -1125,13 +1134,14 @@ func (s *Service) boxAt() (string, bool) {
 	return l.Shell.Address, true
 }
 
-// thisBox is This box's folder read now, held for its opening, when it
-// names home; any other reading is ended.
-func (s *Service) thisBox(home string) (Local, bool) {
-	if s.Box == "" || s.Local == nil {
+// named is the folder project read now, held for its opening, when it
+// names home: This box's, or this computer's own folder's. Any other
+// reading is ended.
+func (s *Service) named(project, home string) (Local, bool) {
+	if project == "" || s.Local == nil {
 		return Local{}, false
 	}
-	l, err := s.Local(s.Box)
+	l, err := s.Local(project)
 	if err != nil || l.Shell.Address != home {
 		l.end()
 		return Local{}, false
