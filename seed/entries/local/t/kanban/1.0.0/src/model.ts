@@ -249,6 +249,10 @@ export const FIRST: Column = "new";
 // What a drop on Done says: only Aqua's mark puts a card there.
 export const DONE_REFUSED = "Only Aqua moves a card to Done";
 
+// What a card that cannot be moved says in Move's place: its params are
+// another canvas's values, which a move would replace.
+export const STAYS = "Stays in New: it keeps values for another canvas";
+
 // The column a card's `params` keep it in.
 export function columnOf(params: unknown): Column {
   const column = isItem(params) ? params.column : undefined;

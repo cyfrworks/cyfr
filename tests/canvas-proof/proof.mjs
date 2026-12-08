@@ -1741,12 +1741,15 @@ async function stepKanbanLayout(shell, name, viewport) {
   });
 }
 
-// kanban_move: the cards a person moves, and one in Done.
+// kanban_move: the cards a person moves, one in Done, and enough in New
+// that its last card stands below everything Next holds.
 const KANBAN_MOVE = [
   kanbanCard("kb_walk", 1, { title: "Walk at noon", params: { streak: 4 } }),
   kanbanCard("kb_note", 2, { title: "Old addresses keep working", card_kind: "note" }),
   kanbanCard("kb_ship", 3, { title: "Ship the site", params: { column: "doing" } }),
   kanbanCard("kb_theme", 4, { title: "Pick the theme", stands: "done" }),
+  ...Array.from({ length: 5 }, (_, i) => kanbanCard(`kb_new_${i}`, 10 + i, { title: `New card ${i + 1}` })),
+  kanbanCard("kb_last", 20, { title: "Tell the readers" }),
 ];
 
 // An open card of the kanban by its title, and a column by its label.
@@ -1786,6 +1789,32 @@ async function dragCard(page, shown, title, label) {
   return over;
 }
 
+// A person's drag of a card, by its meta line, straight sideways to a
+// column's track at the card's own height, below whatever that column
+// holds. Answers the columns the kanban marked while the card was there.
+async function dragSideways(page, shown, title, label) {
+  const frame = shown.frame;
+  const meta = kanbanItem(frame, title).locator(".meta");
+  await meta.scrollIntoViewIfNeeded();
+  const from = await meta.boundingBox();
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  const track = await kanbanColumn(frame, label).boundingBox();
+  const content = await frame.evaluate((l) => {
+    const column = document.querySelector(`section.column[aria-label="${l}"]`);
+    const last = column.lastElementChild;
+    return last ? last.getBoundingClientRect().bottom : null;
+  }, label);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y, { steps: 3 });
+  await page.mouse.move(track.x + track.width / 2, y, { steps: 10 });
+  const over = await frame.evaluate(() => [...document.querySelectorAll(".column.over, .column.refuse")].map((c) => c.getAttribute("aria-label")));
+  await page.mouse.up();
+  const frameTop = (await shown.el.boundingBox()).y;
+  return { over, below_its_cards_by: content === null ? null : Math.round(y - frameTop - content) };
+}
+
 // The words a card says after its press, read until they show.
 const saidOn = (frame, title) =>
   lib.waitFor(async () => (await kanbanItem(frame, title).locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
@@ -1811,6 +1840,15 @@ async function stepKanbanMove(shell, name, viewport) {
     observed.pointer.sent = await sentSince(frame, from, 1);
     const pointerHeld = observed.pointer.over.join() === "Next" &&
       JSON.stringify(observed.pointer.sent) === JSON.stringify([[{ card: "kb_walk", act: "change", set: { params: { streak: 4, column: "next" } } }]]);
+
+    // Sideways: New's last card, dragged straight across to Next's track
+    // below everything Next holds, lands in Next: a column stands the
+    // board's whole height, not only as tall as its cards.
+    from = (await posts(frame)).length;
+    observed.sideways = await dragSideways(page, shown, "Tell the readers", "Next");
+    observed.sideways.sent = await sentSince(frame, from, 1);
+    const sidewaysHeld = observed.sideways.below_its_cards_by > 0 && observed.sideways.over.join() === "Next" &&
+      JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } } }]]);
 
     // Done: a card let go over it is not moved, and says why.
     from = (await posts(frame)).length;
@@ -1847,7 +1885,7 @@ async function stepKanbanMove(shell, name, viewport) {
 
     // A finished card offers no Move.
     observed.done_moves = await frame.locator(".column.done button.move").count();
-    note("kanban_move", name, pointerHeld && doneHeld && keyboardHeld && touchHeld && observed.done_moves === 0, observed);
+    note("kanban_move", name, pointerHeld && sidewaysHeld && doneHeld && keyboardHeld && touchHeld && observed.done_moves === 0, observed);
   });
 }
 

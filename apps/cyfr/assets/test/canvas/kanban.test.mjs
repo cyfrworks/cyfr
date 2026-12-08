@@ -18,6 +18,7 @@ import {
   DONE_REFUSED,
   EMPTY,
   FIRST,
+  STAYS,
   answerCard,
   board,
   bound,
@@ -198,8 +199,12 @@ describe("the columns", () => {
     for (const params of [["doing", 2], 0.75, "doing", true]) assert.equal(movable(params), false, JSON.stringify(params))
     const view = board(pictured())
     assert.equal(card(view, "Write the pages").movable, false)
+    assert.equal(card(view, "Write the pages").column, "new")
     assert.equal(moveAct(card(view, "Write the pages"), "next"), null)
     assert.equal(card(view, "Walk at noon").movable, true)
+    // Such a card says why in Move's place.
+    assert.equal(STAYS, "Stays in New: it keeps values for another canvas")
+    assert.match(component("CardItem"), /<footer className="acts">\s*\{!card\.movable && <span className="muted">\{STAYS\}<\/span>\}\s*\{card\.movable && \(/)
   })
 })
 
@@ -408,6 +413,10 @@ describe("the sources", () => {
   test("lay the columns out in tracks that never grow past the page", () => {
     const css = read("src/index.css")
     assert.match(css, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\) minmax\(0, 1\.75fr\);/)
+    // A column stands as tall as its row, so a card dragged across below a
+    // shorter column's last card is over that column (the proof's
+    // kanban_move drags one there).
+    assert.match(css, /\.board \{[^}]*align-items: stretch;/)
     assert.match(css, /@media \(max-width: 1099px\) \{[^@]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
     assert.match(css, /@media \(max-width: 639px\) \{[^@]*grid-template-columns: minmax\(0, 1fr\);/)
   })

@@ -3,6 +3,7 @@ import {
   COLUMNS,
   DONE_REFUSED,
   EMPTY,
+  STAYS,
   SAID_MS,
   answerCard,
   board,
@@ -360,6 +361,7 @@ function CardItem({
       )}
       <Files card={card} />
       <footer className="acts">
+        {!card.movable && <span className="muted">{STAYS}</span>}
         {card.movable && (
           <button
             ref={moveButton}

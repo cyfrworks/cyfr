@@ -74,12 +74,14 @@ main.dragging {
 /* The four columns and Done, wider, side by side on a wide page; two by
    two, Done across both, on a middling one; one under another on a narrow
    one. Every track may shrink below its content, so a long title wraps
-   inside its card and nothing widens the page. */
+   inside its card and nothing widens the page. A column stands as tall as
+   the tallest beside it, so a card dragged across from the foot of a long
+   column lands in a shorter one. */
 .board {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.75fr);
   gap: 10px;
-  align-items: start;
+  align-items: stretch;
 }
 
 @media (max-width: 1099px) {
