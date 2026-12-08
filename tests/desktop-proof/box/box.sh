@@ -236,16 +236,24 @@ if [ "${1:-}" = --session ]; then
   # account not made says which.
   typed boxperson && key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Tab && key space && key Return ||
     broke "wtype did not type"
+  # The box's key names the account the setup page made.
+  named() { python3 -I -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("identifier") else 1)' ~/.cyfr/device/holder.json 2>/dev/null; }
   if ! within 60 sees "saved it"; then
     ! sees "accept the terms" || broke "the setup page made no account: the account service's terms were not accepted"
     ! sees "could not be reached" || broke "the setup page made no account: the account service could not be reached"
-    # Which of the setup page's own words it shows instead: the words this
-    # proof reads on that page, never what the screen read (screen.py seen).
-    broke "the setup page did not show the recovery code; of its own words it showed: $(screen seen "Show the passphrase" "Your name, yours for life" "saved it" "accept the terms" "could not be reached" | paste -sd / -)"
+    # What it shows instead, by the shell's own words: the setup page's,
+    # every heading of its pages (apps/codex/internal/shell/pages.go) and
+    # its busy notice, never what the screen read (screen.py seen); whether
+    # the box's key names an account, so whether the setup was made and only
+    # its page not read; and how many windows labwc shows.
+    broke "the setup page did not show the recovery code; of its own words it showed: $(screen seen "Show the passphrase" "Your name, yours for life" "saved it" "accept the terms" "could not be reached" \
+      "Set up CYFR" "The passphrase again" "Already have an account" "Your recovery code" "Your account is not finished" \
+      "CYFR is starting" "CYFR cannot be reached from here" "CYFR cannot be unlocked now" "This device has no key yet" \
+      "A name for life" "Finish your account" "CYFR is locked" "CYFR is unlocked" "busy with what was asked before" |
+      paste -sd / -); the box's key names an account: $(named && echo yes || echo no); windows shown: $(shown | wc -l)"
   fi
   push "saved it" || broke "I saved it could not be pressed"
-  within 60 sh -c 'python3 -I -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get(\"identifier\") else 1)" ~/.cyfr/device/holder.json 2>/dev/null' ||
-    broke "the box's key names no account"
+  within 60 named || broke "the box's key names no account"
   ID=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["identifier"])' ~/.cyfr/device/holder.json)
   within 90 live box -ge 1 || broke "This box holds no session of its first person: $(cat "$OUT/held-box" 2>/dev/null)"
   SHOWN=yes
