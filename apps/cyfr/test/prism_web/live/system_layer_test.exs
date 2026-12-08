@@ -6532,6 +6532,31 @@ defmodule PrismWeb.SystemLayerTest do
       end
     end
 
+    test "a credential prompt a frame raised names exactly the frame that asked" do
+      asker = %{name: "Planner", ref: "t:local.planner"}
+
+      valid = %{
+        id: "c-1",
+        kind: :credential_entry,
+        action: :credential_entry,
+        subject: %{name: "market key", asker: asker}
+      }
+
+      assert {:ok, %{subject: %{asker: ^asker}}} = Prompt.validate(valid)
+
+      for {why, broken} <- [
+            {"an asker without its reference", put_in(valid.subject.asker, %{name: "Planner"})},
+            {"an asker naming a reagent", put_in(valid.subject.asker.ref, "r:local.markets")},
+            {"an asker with no name", put_in(valid.subject.asker.name, "")},
+            {"an asker's name past 128 characters",
+             put_in(valid.subject.asker.name, String.duplicate("a", 129))},
+            {"an asker with a field of its own", put_in(valid.subject.asker[:label], "Planner")},
+            {"an asker that is no map", put_in(valid.subject.asker, "Planner")}
+          ] do
+        assert Prompt.validate(broken) == {:error, :invalid_prompt}, why
+      end
+    end
+
     test "every prompt kind's description begins with the prompt's own text",
          %{view: view, ctx: ctx} do
       prompts = every_kind(ctx)

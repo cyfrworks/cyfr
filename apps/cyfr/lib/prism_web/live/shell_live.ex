@@ -205,7 +205,9 @@ defmodule PrismWeb.ShellLive do
   declares when it names one, which the app is handed at its handshake
   or, open already, as it is opened again; `press`
   of a binding presses a feed's action through `feed.press` once the
-  served version's declaration reads that feed, and `press` of a control
+  served version's declaration reads that feed, as the person framed
+  with the frame's thread and tincture, so the run it starts is the
+  frame's (`Opus.Record`), and `press` of a control
   runs the call the Compendium reads it as
   (`Compendium.desktop_control/4`) through the gate as the person when
   it runs directly, and asks the person for it as a request (below)
@@ -359,8 +361,9 @@ defmodule PrismWeb.ShellLive do
   ## Prompts
 
   A frame never asks for a secret. Its `credential` verb, honoured only
-  for a live, visible frame whose version declares `vault.create`, sends
-  the system layer a credential-entry prompt; when the prompt closes the
+  for an input of the person's in a live, visible frame whose version
+  declares `vault.create`, sends the system layer a credential-entry
+  prompt naming the tincture that asked; when the prompt closes the
   frame is told, through `frame_credential` and its bridge, whether an
   entry was saved and nothing else. A frame refused because the person
   has not granted what its tincture declares now is offered the grant
@@ -379,7 +382,9 @@ defmodule PrismWeb.ShellLive do
   entry, offered through the generic grant path as `grant` is, or a
   call with the preview CYFR built of exactly it, which the system
   layer's request prompt shows above every frame naming the frame that
-  asked and runs as the person once they approve it. The frame performs
+  asked and runs once they approve it, as the person framed with the
+  frame's thread and tincture, so what it starts is the frame's
+  (`Opus.Record`). The frame performs
   nothing. A request waits under the person (`Cyfr.Requests`, which their
   attention lists) and is answered `requested` with its id, then
   `decided` once the person approves, refuses or dismisses it, the gate

@@ -1205,7 +1205,9 @@
       },
       /**
        * Ask the person for a secret through the shell's own prompt, stored in
-       * the vault as the entry `name`. The frame never sees the value.
+       * the vault as the entry `name`. The frame never sees the value. Only
+       * for an input of the person's: an ask sent with none is dropped and
+       * resolves `{saved: false}` at once.
        * @param {string} name - the vault entry's name
        * @returns {Promise<{saved: boolean}>} once the prompt closes: whether an
        *   entry was saved, and nothing else. One prompt at a time: a second ask
