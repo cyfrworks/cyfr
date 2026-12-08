@@ -78,9 +78,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
-  test "the shipped canvas offers a grant on exactly the causes Cyfr.Bus.Payload reads a missing or lapsed grant as" do
-    # The canvas reads a run's error as its class and cause, and offers a
-    # grant for the classes in GRANTABLE or the causes in GRANT_CAUSES: the
+  test "the shipped canvas says a grant fixes exactly the causes Cyfr.Bus.Payload reads a missing or lapsed grant as" do
+    # The canvas reads a run's error as its class and cause, and says a
+    # grant fixes the classes in GRANTABLE or the causes in GRANT_CAUSES: the
     # causes are exactly those the classes read as, and the classes exactly
     # those that read as the causes, so a class that comes to read as
     # another cause, or a cause renamed, fails here until the canvas's
