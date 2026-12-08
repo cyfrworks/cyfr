@@ -5,7 +5,9 @@ name: Codex CI (cyfr CLI)
 
 # Vet, test, and build the Go CLI on every change. security.yml only runs
 # govulncheck; this gives the CLI a real green-build + test signal at PR time.
-# desktop-native builds, installs and smokes the CYFR app around it.
+# vet holds vet, gofmt and the build beside test, which runs the tests.
+# desktop-native builds, installs and smokes the CYFR app around it, and
+# desktop-update proves its update from one release to the next.
 # release-rehearsal runs the release's GoReleaser on its five installers.
 # screen-idle holds the device screen's idle lock against the app's engine.
 
@@ -72,14 +74,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    name: vet + test + build
+  vet:
+    name: vet + build
     runs-on: ubuntu-latest
-    # The Compose-requiring tests of cmd and the access engine bring real
-    # stacks up and down, and on this runner they take past five minutes.
-    # A passing job takes about 8 minutes, its go test step about 5 of
-    # them, so 20 leave the step go test's default 10 a package and the
-    # rest their time.
     timeout-minutes: 20
     defaults:
       run:
@@ -97,6 +94,29 @@ jobs:
 
       - name: gofmt
         run: test -z "$(gofmt -l .)"
+
+      - name: go build
+        run: go build ./...
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    # The Compose-requiring tests of cmd and the access engine bring real
+    # stacks up and down, and on this runner they take past five minutes.
+    # A passing job takes about 7 minutes, its go test step about 5 of
+    # them, so 20 leave the step go test's default 10 a package and the
+    # rest their time.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/codex
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
 
       # swtpm, the software TPM the chip holder's tests run against, and
       # CYFR_TEST_SWTPM_REQUIRED on the go test step turns the chip tests'
@@ -147,9 +167,6 @@ jobs:
           docker compose version
           go test ./internal/access/ -race -count=1 -v -run "^(${ACCESS_DOCKER_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/access-docker-tests.log"
           for t in $ACCESS_DOCKER_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/access-docker-tests.log" || { echo "::error::the access engine's Docker test $t did not run and pass"; exit 1; }; done
-
-      - name: go build
-        run: go build ./...
 
   test-windows:
     # The CLI ships for Windows, where the access engine's lock is LockFileEx
@@ -362,19 +379,17 @@ jobs:
     # (tests/desktop-proof/native/mac-rehearsal.sh) and the cask the
     # release writes installed, upgraded and removed through a local tap
     # (tests/desktop-proof/native/brew-tap.sh), on Windows the MSI's cyfr
-    # on the person's PATH and off it again after the uninstall; then the
-    # installed app's update from one release to the next
-    # (tests/desktop-proof/native/update.sh).
+    # on the person's PATH and off it again after the uninstall. The
+    # installed app's update from one release to the next is desktop-update.
     name: CYFR app (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    # Electron's download and the packages' builds, three of them with the
-    # update's two releases, take most of it. The steps that have run to this
-    # limit on Windows and left no log (the smoke, the uninstall, the
-    # update's two) each have a limit of their own, far above what they take
-    # (under half a minute, and seven minutes for the update), so one that
-    # stalls ends as a failed step with its log and its name.
+    # Electron's download and the packages' builds take most of it. The
+    # steps that have run to this limit on Windows and left no log (the
+    # smoke, the uninstall) each have a limit of their own, far above what
+    # they take (under half a minute), so one that stalls ends as a failed
+    # step with its log and its name.
     timeout-minutes: 45
-    strategy:
+    strategy: &desktop-platforms
       fail-fast: false
       matrix:
         include:
@@ -489,6 +504,58 @@ jobs:
       - name: Rehearse the Mac distribution
         if: runner.os == 'macOS'
         run: bash tests/desktop-proof/native/mac-rehearsal.sh "$RUNNER_TEMP/cyfr/cyfr"
+
+  desktop-update:
+    # The installed CYFR app's update from one release to the next
+    # (tests/desktop-proof/native/update.sh), on each platform
+    # desktop-native installs it on, beside it.
+    name: CYFR app's update (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    # Electron's download and the update's two releases take most of it.
+    # The update's two steps, which have run to this limit on Windows and
+    # left no log, each have a limit of their own, far above what they take
+    # (seven minutes for the update), so one that stalls ends as a failed
+    # step with its log and its name.
+    timeout-minutes: 45
+    strategy: *desktop-platforms
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The update's script runs under Git Bash on Windows, which reads a
+      # script with rewritten line ends as other commands.
+      - name: Keep line ends as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      # Node 26, the LTS the builder image installs (Dockerfile.locus).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/codex/desktop/package-lock.json
+
+      # The app's build tools as package-lock.json pins them, with no
+      # install script run: electron-builder fetches Electron itself.
+      - name: The app's build tools
+        working-directory: apps/codex/desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # The display and session bus the update runs the app on, which
+      # desktop-native's install (tests/desktop-proof/native/linux.sh)
+      # installs beside the package.
+      - name: The update's display and session bus (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          scripts/ci/retry.sh sudo apt-get update
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11
 
       # The installed app updated from release A to B by its own cyfr, as a
       # person runs cyfr update, then by Update CYFR in its window, which
