@@ -806,8 +806,10 @@ defmodule Opus.Brain do
         {:ok, _another_answer} ->
           {:error, :unreadable}
 
+        # Only this press's holder is ended: another press's may hold the
+        # row by now.
         {:error, :unavailable} ->
-          _ = end_sign_in(instance, athanor_id, row_id)
+          _ = end_holder(pid)
           {:error, :unavailable}
 
         {:error, reason} ->
@@ -982,19 +984,21 @@ defmodule Opus.Brain do
   # another starts: its login with it, since the driver's process goes.
   defp end_sign_in(instance, athanor_id, row_id) do
     case whereis(instance, athanor_id, signing(row_id)) do
-      nil ->
-        :ok
+      nil -> :ok
+      pid -> end_holder(pid)
+    end
+  end
 
-      pid ->
-        monitor = Process.monitor(pid)
-        wait = way_out() + @answer_margin_ms
-        _ = call(pid, :end_sign_in, wait)
+  # The sign-in holder `pid` is ended, and gone.
+  defp end_holder(pid) do
+    monitor = Process.monitor(pid)
+    wait = way_out() + @answer_margin_ms
+    _ = call(pid, :end_sign_in, wait)
 
-        receive do
-          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
-        after
-          wait -> {:error, :busy}
-        end
+    receive do
+      {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+    after
+      wait -> {:error, :busy}
     end
   end
 
@@ -1494,10 +1498,14 @@ defmodule Opus.Brain do
   def handle_call({:code, _person, _row_id, _epoch, _command}, _from, state),
     do: {:reply, {:error, :no_sign_in}, state}
 
-  # A new sign-in of the row ends this one, whatever it waits on.
+  # A new sign-in of the row ends this one, whatever it waits on, and a
+  # holder another press started ends before its sign-in reached it.
   def handle_call(:end_sign_in, _from, %{once: %{person: person}} = state)
       when is_binary(person),
       do: {:stop, :normal, :ok, state}
+
+  def handle_call(:end_sign_in, _from, %{once: nil, owner: nil} = state),
+    do: {:stop, :normal, :ok, state}
 
   # A call that comes while the holder's one command is out waits for the
   # holder's end, which its caller sees: so a successor's open never ends

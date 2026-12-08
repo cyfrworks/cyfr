@@ -3050,6 +3050,30 @@ defmodule Opus.BrainTest do
       given_back!(fake, ctx, row)
     end
 
+    test "a sign-in holder another press started, asked to end before its own sign-in " <>
+           "reached it, ends quietly, and the later press signs in",
+         %{fake: fake, ctx: ctx, row: row} do
+      # The holder of a press whose sign-in has not reached it yet.
+      {:ok, early} =
+        DynamicSupervisor.start_child(
+          Brain.Holders,
+          {Brain, {ctx.instance, {ctx.athanor_id, "sign_in:" <> row.id}}}
+        )
+
+      monitor = Process.monitor(early)
+      {{:ok, _page}, holder} = signing_in!(fake, ctx, row)
+      assert_receive {:DOWN, ^monitor, :process, ^early, :normal}, 1_000
+
+      task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "wrong-code#state") end)
+      %{"t" => "code", "id" => id} = sent()
+      monitor = Process.monitor(holder)
+      words = "Claude Code did not take that code; sign in again for a new one."
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      assert_receive {:DOWN, ^monitor, :process, ^holder, :normal}, 1_000
+      given_back!(fake, ctx, row)
+    end
+
     test "a sign-in's holder lives the driver's sign-in bound with a margin, and no longer",
          %{fake: fake, ctx: ctx, row: row} do
       # A trace session of the test's own: it reads the timer the holder

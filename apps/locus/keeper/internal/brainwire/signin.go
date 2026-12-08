@@ -6,6 +6,7 @@
 package brainwire
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/url"
@@ -67,8 +68,13 @@ const (
 )
 
 // deviceCode is a code a login names for the person to enter on its page:
-// groups of capitals and digits joined by hyphens (OpenAI's `XXXX-XXXXX`).
+// groups of capitals and digits joined by hyphens (OpenAI's `XXXX-XXXXX`),
+// of at most maxDeviceCode bytes, so a code never reads as a sentence.
 var deviceCode = regexp.MustCompile(`^[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+$`)
+
+// maxDeviceCode is the longest code CYFR shows: the longest a vendor's
+// login was seen to name (OpenAI Codex's, ten bytes), with room.
+const maxDeviceCode = 16
 
 // login is a program's login running beside the loop, between the `sign_in`
 // that started it and the `code` that ends it, for at most its life. Its
@@ -96,13 +102,11 @@ type login struct {
 // startLogin starts `argv`, the row's command and its program's login
 // words, in the row's folder with the login's environment, in a process
 // group of its own, its output and standard error read together, its input
-// held for a pasted code.
+// held for a pasted code. Its end is its process's: a process that left
+// its group and holds its output open holds that end no longer than
+// closeWait, as an update's (runBounded).
 func (c *Conn) startLogin(argv []string, s SignIn) (*login, error) {
 	path, err := exec.LookPath(argv[0])
-	if err != nil {
-		return nil, err
-	}
-	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
@@ -112,30 +116,21 @@ func (c *Conn) startLogin(argv []string, s SignIn) (*login, error) {
 	if len(s.Env) > 0 {
 		cmd.Env = append(os.Environ(), s.Env...)
 	}
-	cmd.Stdout, cmd.Stderr = w, w
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	cmd.WaitDelay = closeWait
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		_ = r.Close()
-		_ = w.Close()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
-		_ = r.Close()
-		_ = w.Close()
-		return nil, err
-	}
-	_ = w.Close()
 	l := &login{way: s.Way, hosts: s.Hosts, cmd: cmd, stdin: stdin, done: make(chan struct{}), named: make(chan struct{})}
-	read := make(chan struct{})
-	go func() {
-		defer close(read)
-		l.read(r)
-		_ = r.Close()
-	}()
+	out := &loginOutput{l: l}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
 	go func() {
 		err := cmd.Wait()
-		<-read
+		out.end()
 		l.mu.Lock()
 		l.status = status(err)
 		l.mu.Unlock()
@@ -152,20 +147,37 @@ func (c *Conn) startLogin(argv []string, s SignIn) (*login, error) {
 
 func (l *login) kill() { _ = syscall.Kill(-l.cmd.Process.Pid, syscall.SIGKILL) }
 
-// read reads the login's output line by line until it ends; a line past
-// maxLoginLine ends the reading, the rest of the output discarded.
-func (l *login) read(r io.Reader) {
-	reader := NewLineReader(r, maxLoginLine)
-	for {
-		line, err := reader.Next()
-		if line != nil {
-			l.take(string(line))
-		}
-		if err != nil {
+// loginOutput is a login's output as exec copies it: each line is taken
+// as it ends, and a last one with none at the login's end (`end`); a line
+// past maxLoginLine ends the reading, the rest of the output discarded.
+type loginOutput struct {
+	l    *login
+	line []byte
+	over bool
+}
+
+func (o *loginOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	for !o.over && len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			o.line = append(o.line, p...)
+			o.over = len(o.line) > maxLoginLine
 			break
 		}
+		o.line = append(o.line, p[:i]...)
+		p = p[i+1:]
+		o.end()
 	}
-	_, _ = io.Copy(io.Discard, r)
+	return n, nil
+}
+
+// end takes the line read so far, unless it is past the bound.
+func (o *loginOutput) end() {
+	if o.over = o.over || len(o.line) > maxLoginLine; !o.over && len(o.line) > 0 {
+		o.l.take(string(o.line))
+	}
+	o.line = o.line[:0]
 }
 
 // take reads one line until the page is named: its first address, which
@@ -184,8 +196,12 @@ func (l *login) take(line string) {
 			}
 			continue
 		}
-		if l.way == WayDeviceCode && l.code == "" && deviceCode.MatchString(word) && IsID(word) {
-			l.code = word
+		if l.way == WayDeviceCode && l.code == "" && deviceCode.MatchString(word) {
+			if len(word) > maxDeviceCode {
+				l.refusal = "named a device code longer than CYFR shows"
+			} else {
+				l.code = word
+			}
 		}
 	}
 	if l.refusal != "" || l.link != "" && (l.way != WayDeviceCode || l.code != "") {

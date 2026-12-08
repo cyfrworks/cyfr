@@ -11,7 +11,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -284,6 +286,87 @@ func TestADeviceCodeIsNamedAndTheLoginsOwnEndAnswersIt(t *testing.T) {
 	}()
 	if got := d.ask(`{"t":"code","id":"c1"}`); got["t"] != "accepted" {
 		t.Fatalf("the login's own end answers the code: %v", got)
+	}
+}
+
+// detached starts, from a login's script, a process that leaves the
+// login's group and holds its output open, its pid in `name`; the test
+// ends it.
+func detached(t *testing.T, home, name string) string {
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(filepath.Join(home, name)); err == nil {
+			if pid, _ := strconv.Atoi(strings.TrimSpace(string(raw))); pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	return `setsid sh -c 'echo $$ > "$HOME/` + name + `"; exec sleep 60' &
+while [ ! -s "$HOME/` + name + `" ]; do sleep 0.01; done
+`
+}
+
+// A login whose detached child holds its output open is over at its own
+// end, its output held no longer than closeWait: the code is answered
+// within its bound and closeWait, and a new sign-in over one still
+// running is answered too.
+func TestALoginsDetachedChildHoldsNoAnswer(t *testing.T) {
+	home := scratchHome(t)
+	codeWait := closeWait + time.Second
+	putScript(t, home, detached(t, home, "d1")+`echo 'https://claude.example/oauth/authorize?state=s1'
+read line
+exit 1
+`)
+	d := serveLive(t, standInSignIn(WayLinkCode, "claude.example"), []string{"standin"}, home,
+		func(c *Conn) { c.CodeWait = codeWait })
+	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "signing_in" {
+		t.Fatalf("signing in: %v", got)
+	}
+	started := time.Now()
+	if got := d.ask(`{"t":"code","id":"c1","code":"wrong#code"}`); got["reason"] != "Stand-in did not take that code; sign in again for a new one." {
+		t.Fatalf("the code is refused: %v", got)
+	}
+	if took := time.Since(started); took >= codeWait+closeWait {
+		t.Fatalf("the code is answered within its bound and closeWait: %s", took)
+	}
+
+	putScript(t, home, detached(t, home, "d2")+`echo 'https://claude.example/oauth/authorize?state=s2'
+read line
+`)
+	if got := d.ask(`{"t":"sign_in","id":"s2"}`); got["t"] != "signing_in" {
+		t.Fatalf("signing in again: %v", got)
+	}
+	started = time.Now()
+	if got := d.ask(`{"t":"sign_in","id":"s3"}`); got["t"] != "signing_in" || got["id"] != "s3" {
+		t.Fatalf("a new sign-in ends the one under way and is answered: %v", got)
+	}
+	if took := time.Since(started); took >= closeWait+2*time.Second {
+		t.Fatalf("the new sign-in is answered within closeWait: %s", took)
+	}
+	if status := d.end(); status != 0 {
+		t.Fatalf("the driver ends with its input: %d", status)
+	}
+}
+
+// A device code is held to the shapes the vendors' logins name, and one
+// longer than CYFR shows ends the sign-in in the driver's own sentence.
+func TestADeviceCodeIsHeldToItsShape(t *testing.T) {
+	for _, code := range []string{"ABCD-12345", "WXYZ-9876", "ABCDEFGH-1234567"} {
+		home := scratchHome(t)
+		putScript(t, home, "echo 'https://auth.example/device'; echo '   "+code+"'; read line")
+		d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
+		if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "signing_in" || got["code"] != code {
+			t.Fatalf("the code %s is answered: %v", code, got)
+		}
+		d.end()
+	}
+	for _, code := range []string{"VISIT-EVILCOM-AND-ENTER-YOUR-PASSKEY", "ABCDEFGH-12345678"} {
+		home := scratchHome(t)
+		putScript(t, home, "echo 'https://auth.example/device'; echo '"+code+"'; read line")
+		d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
+		if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in named a device code longer than CYFR shows, so CYFR ended its sign-in." {
+			t.Fatalf("the code %s is refused: %v", code, got)
+		}
+		d.end()
 	}
 }
 
