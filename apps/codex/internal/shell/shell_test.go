@@ -1067,6 +1067,23 @@ func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) 
 	}
 }
 
+// A wrong passphrase's sentence is said of the confirmation it was typed
+// into, and of no other drawn after it.
+func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *testing.T) {
+	home, b, p := confirmable(t)
+	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	if w := b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}}); !strings.Contains(body(w), "not this device") {
+		t.Fatalf("a wrong passphrase was not said:\n%s", body(w))
+	}
+	home.mu.Lock()
+	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"name": "deploy"}}
+	home.mu.Unlock()
+	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
+	if !strings.Contains(page, "key.create") || strings.Contains(page, "not this device") {
+		t.Fatalf("another confirmation opens with the first one's refused passphrase:\n%s", page)
+	}
+}
+
 // A removal of a person's disk is confirmed on this device knowing what
 // goes: the home's preview carries it in its details, and the device draws
 // every detail.
