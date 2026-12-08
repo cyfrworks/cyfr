@@ -95,9 +95,7 @@ defmodule Emissary.External.ProviderSignInTest do
     pasted = "code-canary-7c2f41#state-canary-a90b3e"
 
     # Every level is logged and captured while the sign-in runs.
-    level = Logger.level()
-    on_exit(fn -> Logger.configure(level: level) end)
-    Logger.configure(level: :debug)
+    Prima.Test.Env.configure_logger(level: :debug)
 
     {{signed, finished, line}, log} =
       with_log([level: :debug], fn ->
