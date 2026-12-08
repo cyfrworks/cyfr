@@ -1515,6 +1515,36 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
+    test "the left button while its confirmation waits cancels that confirmation alone: the " <>
+           "choices return and nothing is answered",
+         setup do
+      Sanctum.TestContext.passkey!(setup.user.user_id)
+      view = screen!(setup)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+
+      choose(view, "allow_always_any_caller")
+      record = waited_ref(view)
+      refute has_element?(view, ~s([data-test="question-choices"]))
+      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Cancel")
+      refute has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+
+      assert open_prompt(view) == id
+      assert has_element?(view, ~s([data-test="question-choices"]))
+      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+      assert has_element?(view, ~s([data-test="question-said"]), "still unanswered")
+      refute_received {:answered, ^ref}
+      assert Q.row(setup.ctx, ref).state == "open"
+
+      assert {:ok, %{state: "cancelled"}} =
+               Arca.PendingConfirmations.get(Context.actor(setup.ctx), record)
+
+      end_views()
+    end
+
     test "a proof given while another question's confirmation stands in front of the card is repeated",
          setup do
       authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)

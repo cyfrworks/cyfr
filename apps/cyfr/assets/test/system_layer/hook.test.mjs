@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, mock, test} from "node:test"
 
-import SystemLayer, {LocalTimes, clearAllMarked, countdown, countdowns, clearForms, clearMarked, hop, localTimes, markForm, openTab, resubmit, takeFragment} from "../../js/system_layer/index.js"
+import SystemLayer, {LocalTimes, awayKey, clearAllMarked, countdown, countdowns, clearForms, clearMarked, hop, localTimes, markForm, openTab, resubmit, takeFragment} from "../../js/system_layer/index.js"
 import {HOLD_MS} from "../../js/system_layer/state.js"
 import {shownTime} from "../../js/local_time.js"
 
@@ -90,9 +90,24 @@ function fakeDialog(doc, calls, controls) {
   return dialog
 }
 
-let doc, calls, dialog, controls, hook, pushed, win
+let doc, calls, dialog, controls, hook, pushed, win, storage
+
+// The tab's session storage, a fresh one for each test in place of the
+// runtime's own.
+const tabStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
+
+function fakeStorage() {
+  const items = new Map()
+  return {
+    getItem: (key) => (items.has(key) ? items.get(key) : null),
+    setItem: (key, value) => items.set(key, String(value)),
+    removeItem: (key) => items.delete(key)
+  }
+}
 
 beforeEach(() => {
+  storage = fakeStorage()
+  Object.defineProperty(globalThis, "sessionStorage", {value: storage, configurable: true, writable: true})
   calls = []
   pushed = []
   doc = fakeDocument(calls)
@@ -116,6 +131,8 @@ afterEach(() => {
   delete globalThis.document
   delete globalThis.addEventListener
   delete globalThis.removeEventListener
+  if (tabStorage) Object.defineProperty(globalThis, "sessionStorage", tabStorage)
+  else delete globalThis.sessionStorage
 })
 
 // The frames' moment to see a fullscreen exit, taken at once here; the
@@ -290,6 +307,109 @@ describe("the top bar's count", () => {
     hook = null
     win.dispatchEvent(new Event("cyfr:bring-back"))
     assert.deepEqual(pushed, [{target: gone.el, event: "bring_back", payload: {}}], "a layer gone hears nothing")
+  })
+})
+
+describe("what a layer put away, kept for the tab", () => {
+  const key = awayKey("system-layer")
+
+  // A layer on a page that is not fullscreen; its pushes answer when the
+  // test says (`answer`).
+  function mountLayer(dataset) {
+    let answer = () => {}
+    const el = {id: "system-layer", dataset, querySelector: () => dialog}
+    hook = Object.assign(Object.create(SystemLayer), {
+      el,
+      framesSee: seenAtOnce,
+      pushEventTo(target, event, payload) {
+        pushed.push({target, event, payload})
+        return new Promise((resolve) => (answer = resolve))
+      }
+    })
+    doc.fullscreenElement = null
+    doc.pointerLockElement = null
+    hook.mounted()
+    return {el, answer: () => answer()}
+  }
+
+  const shows = () => calls.filter((call) => call.showModal).length
+
+  test("the records its root lists are kept; a layer that starts is handed them and shows nothing " +
+       "until it has answered; a ref no longer waiting leaves the set", async () => {
+    // The page before: two cards put away, a third shown.
+    mountLayer({open: "true", promptId: "p3", away: "r1 r2"})
+    await flush()
+    assert.equal(storage.getItem(key), JSON.stringify(["r1", "r2"]))
+    hook.destroyed()
+    hook = null
+    calls.length = 0
+    pushed.length = 0
+    dialog.open = false
+
+    // The reload: its layer drew r1's card again; r2's record has ended.
+    const {el, answer} = mountLayer({open: "true", promptId: "confirmation-r1", away: ""})
+    assert.deepEqual(pushed, [{target: el, event: "hold_away", payload: {refs: ["r1", "r2"]}}])
+    await flush()
+    assert.equal(shows(), 0, "nothing is shown before the layer answers")
+    assert.equal(storage.getItem(key), JSON.stringify(["r1", "r2"]), "nor is the set rewritten")
+
+    // The layer put r1's card away again and holds nothing of r2.
+    Object.assign(el.dataset, {open: "false", promptId: "", away: "r1"})
+    answer()
+    await flush()
+    assert.equal(shows(), 0)
+    assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+  })
+
+  test("a reconnect hands the set to the new process, which shows nothing it drew until then", async () => {
+    const {el} = mountLayer({open: "false", away: "r1"})
+    await flush()
+    assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+
+    // The connection lost, the new process draws r1's card again and
+    // holds nothing away.
+    hook.disconnected()
+    Object.assign(el.dataset, {open: "true", promptId: "confirmation-r1", away: ""})
+    hook.updated()
+    assert.equal(shows(), 0)
+    assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+
+    hook.reconnected()
+    assert.deepEqual(pushed.at(-1), {target: el, event: "hold_away", payload: {refs: ["r1"]}})
+    Object.assign(el.dataset, {open: "false", promptId: "", away: "r1"})
+    await flush()
+    // The push's answer: the patch it carried is applied before it resolves.
+    hook.pushEventTo = () => Promise.resolve()
+    hook.reconnected()
+    await flush()
+    assert.equal(shows(), 0)
+    assert.equal(storage.getItem(key), JSON.stringify(["r1"]))
+  })
+
+  test("storage that refuses or holds no list keeps nothing and hands nothing: the layer shows what it draws",
+       async () => {
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError")
+      }
+    })
+    mountLayer({open: "true", promptId: "p1", away: "r1"})
+    await flush()
+    assert.deepEqual(pushed, [])
+    assert.equal(shows(), 1)
+    hook.destroyed()
+    hook = null
+    calls.length = 0
+    dialog.open = false
+
+    Object.defineProperty(globalThis, "sessionStorage", {value: storage, configurable: true, writable: true})
+    storage.setItem(key, "{not a list")
+    mountLayer({open: "true", promptId: "p1", away: ""})
+    await flush()
+    assert.deepEqual(pushed, [])
+    assert.equal(shows(), 1)
+    assert.equal(storage.getItem(key), null)
   })
 })
 
@@ -1104,7 +1224,9 @@ describe("a page's typed form, marked with its prompt", () => {
     assert.deepEqual(forms.map((form) => form.resets), [1, 0, 1])
     assert.equal(marks.size, 0)
 
-    SystemLayer.reconnected.call({marks: undefined})
+    let handed = 0
+    SystemLayer.reconnected.call({marks: undefined, handAway: () => handed++})
+    assert.equal(handed, 1, "and the new layer is handed what this tab put away")
   })
 })
 

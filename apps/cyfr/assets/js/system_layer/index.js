@@ -21,7 +21,11 @@ import {shownTime} from "../local_time.js"
  * only the server closes a prompt. The top bar's count of what waits
  * brings back what was put away: its press dispatches `cyfr:bring-back`,
  * which every layer's hook on the page hears on the window and hands to
- * its layer (`bring_back`). No frame hears it.
+ * its layer (`bring_back`). No frame hears it. What a layer put away is
+ * kept for the tab: its root lists the records those cards ask about while
+ * they wait (`data-away`), which the hook keeps in session storage
+ * (`readAway`, `writeAway`) and hands to the layer each mount or reconnect
+ * starts (`hold_away`), which puts them away again before anything shows.
  *
  * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
  * prompt in the queue takes its place, and as what it offers to press
@@ -263,7 +267,14 @@ export default {
     this.ticker = null
     this.holdTimer = null
     this.countdown()
-    this.sync()
+    this.handAway()
+  },
+
+  // A lost connection ends the layer's process, and the new one draws
+  // again what waits: nothing is shown, and the tab's set is not
+  // rewritten, until it has been handed what this tab put away.
+  disconnected() {
+    if (!this.el.dataset.account) this.handing = true
   },
 
   updated() {
@@ -413,7 +424,8 @@ export default {
   },
 
   // A reconnect is a new page process: every request this page was waiting
-  // on ended with the old one, so every form it typed for is emptied.
+  // on ended with the old one, so every form it typed for is emptied, and
+  // the new layer is handed what this tab put away.
   reconnected() {
     // A setup or invitation page's new process holds no token: hand it
     // over again. A return's answer was taken once and is not.
@@ -422,9 +434,29 @@ export default {
       return
     }
     clearAllMarked(globalThis.document, this.marks)
+    this.handAway()
+  },
+
+  // What this tab put away, handed to a layer that has just started
+  // (`hold_away`): the layer draws nothing until it has answered, so a
+  // card put away is never shown first.
+  handAway() {
+    const refs = readAway(globalThis, this.el.id)
+    if (refs.length === 0) {
+      this.handing = false
+      return this.sync()
+    }
+    this.handing = true
+    Promise.resolve(this.pushEventTo(this.el, "hold_away", {refs})).then(() => {
+      if (this.gone) return
+      this.handing = false
+      this.sync()
+    })
   },
 
   sync() {
+    if (this.handing) return
+    writeAway(globalThis, this.el.id, (this.el.dataset.away || "").split(" ").filter(Boolean))
     this.dispatch({
       type: "sync",
       open: this.el.dataset.open === "true",
@@ -541,6 +573,33 @@ export default {
     const next = nextStop(stops.length, current, event.shiftKey)
     event.preventDefault()
     if (next >= 0) stops[next].focus()
+  }
+}
+
+// The tab's set of what each layer put away, by the refs of the records
+// its cards ask about (the root's `data-away`), kept in session storage
+// under the layer's id. Storage may be absent or refuse, as in a private
+// window or with site data blocked: every read and write is guarded, and
+// without it a card put away comes back with its page.
+export const awayKey = (layer) => `cyfr:system-layer:away:${layer}`
+
+/** The refs `layer` put away in this tab; none when storage cannot say. */
+export function readAway(win, layer) {
+  try {
+    const refs = JSON.parse(win.sessionStorage.getItem(awayKey(layer)) || "[]")
+    return Array.isArray(refs) ? refs.filter((ref) => typeof ref === "string" && ref !== "") : []
+  } catch {
+    return []
+  }
+}
+
+/** Keeps `refs` as what `layer` put away in this tab; an empty set leaves no key. */
+export function writeAway(win, layer, refs) {
+  try {
+    if (refs.length > 0) win.sessionStorage.setItem(awayKey(layer), JSON.stringify(refs))
+    else win.sessionStorage.removeItem(awayKey(layer))
+  } catch {
+    // Storage refused: the tab keeps nothing.
   }
 }
 

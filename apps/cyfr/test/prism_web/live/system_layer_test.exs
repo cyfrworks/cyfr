@@ -4671,6 +4671,29 @@ defmodule PrismWeb.SystemLayerTest do
       end_views()
     end
 
+    test "its × cancels a credential entry whose record waits, as its left button does: the " <>
+           "value lives only in the form, which a card put away no longer draws",
+         %{view: view, ctx: ctx} do
+      prompt(view, credential("c5", "system-layer-close-#{System.unique_integer([:positive])}"))
+
+      view
+      |> form("#system-layer-credential", %{
+        "secret" => "sk-close",
+        "destination_hosts" => "api.example.com"
+      })
+      |> render_submit()
+
+      ref = Prima.Confirmation.ref(held_secret(view))
+      assert has_element?(view, ~s([data-test="prompt-close"][aria-label="Cancel"]))
+
+      view |> element(~s([data-test="prompt-close"])) |> render_click()
+
+      assert open_prompt(view) == nil
+      assert outcome("c5") == :dismissed
+      assert {:ok, %{state: "cancelled"}} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
+      end_views()
+    end
+
     test "a request cancelled where this layer never heard of it is refused as cancelled on " <>
            "the next submit, and nothing new waits",
          %{view: view, ctx: ctx} do
@@ -5551,6 +5574,58 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert open_prompt(view) == nil
       refute render(view) =~ Prompt.confirmation_id(ref)
+      end_views()
+    end
+
+    test "put away in this tab, it is put away again when the hook hands its ref to a new layer; " <>
+           "the top bar's press draws it",
+         %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      other = other_session!(person_context(user, athanor))
+
+      refs =
+        for name <- ["away-one", "away-two"] do
+          assert {:error, {:confirmation_required, %{id: id}}} =
+                   PrismWeb.Ops.call_tool(other, "vault/create", %{
+                     "name" => "#{name}-#{System.unique_integer([:positive])}",
+                     "kind" => "api_key",
+                     "fields" => %{"KEY" => "x"},
+                     "destination" => %{"hosts" => ["api.example.com"]}
+                   })
+
+          Prima.Confirmation.ref(id)
+        end
+
+      # The new page's layer draws again what waits.
+      {:ok, view, _html} =
+        live_isolated(conn, Host,
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+        )
+
+      assert open_prompt(view) in Enum.map(refs, &Prompt.confirmation_id/1)
+
+      # The tab's set, as the hook keeps it: both records, and one that
+      # has ended since.
+      view |> layer() |> render_click("hold_away", %{"refs" => ["ended-ref" | refs]})
+
+      held_away = fn ->
+        [_, away] = Regex.run(~r/data-away="([^"]*)"/, render(view))
+        Enum.sort(String.split(away))
+      end
+
+      assert open_prompt(view) == nil
+      assert held_away.() == Enum.sort(refs)
+
+      for ref <- refs do
+        assert {:ok, %{state: "pending"}} =
+                 Arca.PendingConfirmations.get(Context.actor(other), ref)
+      end
+
+      view |> layer() |> render_click("bring_back", %{})
+      assert open_prompt(view) in Enum.map(refs, &Prompt.confirmation_id/1)
+      assert held_away.() == []
       end_views()
     end
   end

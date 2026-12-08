@@ -1262,6 +1262,24 @@ defmodule PrismWeb.ShellDesktopTest do
       assert attach_only?(person, entry.id)
     end
 
+    test "approved, put away while its proof waits, then proven elsewhere: it runs",
+         %{conn: conn, ctx: ctx, user: user} do
+      %{view: view, main: main, ref: ref, person: person, entry: entry} =
+        confirming!(conn, ctx, user, 77)
+
+      click!(view, "prompt-close")
+      _ = render(view)
+      refute has_element?(view, prompt())
+      refute_push_event(view, "canvas_answer", %{verb: "decided"})
+      assert [%{}] = waiting(ctx, user)
+
+      Sanctum.TestContext.prove!(person, ref)
+      request_ended!(view)
+      assert answer!(view, main, "decided") == %{"call" => 77, "outcome" => "approved"}
+      assert waiting(ctx, user) == []
+      refute attach_only?(person, entry.id)
+    end
+
     test "a fresh confirmation proven after the request's own expiry runs it, approved once",
          %{conn: conn, ctx: ctx, user: user} do
       %{view: view, main: main, id: id, ref: ref, person: person, entry: entry} =

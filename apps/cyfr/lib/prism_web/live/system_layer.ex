@@ -91,14 +91,23 @@ defmodule PrismWeb.SystemLayer do
   left to say no to, it closes the card. Its right button is the card's
   one act, and while a record waits for a proof this client can give,
   that proof. The card's × and Escape put it away when what it asks
-  still waits (a confirmation, a question, a frame's request): that
-  decides nothing and reports nothing, and the card keeps what it holds
-  (its record, a secret the layer or the page keeps), so a proof given
-  elsewhere still completes the change and a fact still ends it. A card
-  with nothing waiting ends as its left button ends it. Each layer keeps,
-  per screen, the cards it put away, which its read of what waits passes
-  over. The top bar's count of what waits (`PrismWeb.TopbarLive`) brings
-  them back: its press is one event every layer's hook on the page hears
+  still waits (a question, a frame's request or the grant a frame asked
+  for, any card whose record waits for its proof): that decides nothing
+  and reports nothing, and the card keeps what it holds (its record, a
+  secret the layer or the page keeps), so a proof given elsewhere still
+  completes the change, drawing the card again to finish, and a fact
+  still ends it. A card with nothing waiting ends as its left button
+  ends it. A credential entry is the one exception: the value the
+  person typed lives only in the browser's form inside the card, which
+  a card put away no longer draws, so its × cancels it as its left
+  button does, the value dropped, the record cancelled and the frame
+  told nothing was saved. Each layer keeps the cards it put away, which
+  its read of what waits passes over, and its root lists their records
+  while they wait (`data-away`). The hook keeps that list for the tab,
+  in its session storage, and hands it to the layer a page change,
+  reload or reconnect starts, which puts those cards away again; another
+  tab or device still draws them. The top bar's count of what waits
+  (`PrismWeb.TopbarLive`) brings them back: its press is one event every layer's hook on the page hears
   (`bring_back`), and each layer draws again what it put away and still
   waits, a listening one reading what waits afresh. No frame brings a
   card back or learns that one waits.
@@ -1633,6 +1642,22 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
+  # A question's left button while the confirmation of an answer waits in
+  # its card: that confirmation is what the card asks now, so it alone is
+  # cancelled and the choices return, the question unanswered.
+  def handle_event("cancel_answer", %{"id" => id}, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      with %{id: ^id, kind: :question} = prompt <- socket.assigns.current,
+           {ref, %{status: status}} when status in [:pending, :waiting] <-
+             panel_of(socket.assigns.panels, prompt) do
+        Ops.call_tool(socket.assigns.context, "confirmation/cancel", %{"ref" => ref})
+        {:noreply, confirmation_ended(socket, ref, :cancelled)}
+      else
+        _other -> {:noreply, socket}
+      end
+    end)
+  end
+
   # × or Escape: a card whose record still waits is put away, deciding
   # nothing; any other card has nothing to keep and ends as its left
   # button ends it.
@@ -1654,6 +1679,13 @@ defmodule PrismWeb.SystemLayer do
   # record still waits, and a listening layer reads again what waits.
   def handle_event("bring_back", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, &{:noreply, bring_back(&1)})
+  end
+
+  # What this tab put away before its page last went, by its records'
+  # refs, which the hook keeps for the tab and hands back as the layer
+  # mounts or its page reconnects (`hold_away/2`).
+  def handle_event("hold_away", %{"refs" => refs}, socket) when is_list(refs) do
+    CyfrWeb.ContextGuard.guard(socket, &{:noreply, hold_away(&1, MapSet.new(refs))})
   end
 
   # A question's choice its card draws (`question_offered/1`), sent as its
@@ -2391,7 +2423,11 @@ defmodule PrismWeb.SystemLayer do
           _gone -> socket
         end
 
+      # A card put away while its proof waited is drawn again to finish:
+      # the proof given elsewhere was the person's moment to choose it.
       %{prompt_id: prompt_id, repeat: repeat} ->
+        socket = to_front(socket, prompt_id)
+
         case socket.assigns.current do
           %{id: ^prompt_id, kind: :pairing} = prompt ->
             pairing_change(socket, prompt, repeat)
@@ -2413,6 +2449,26 @@ defmodule PrismWeb.SystemLayer do
         end
 
       nil ->
+        socket
+    end
+  end
+
+  # The card `prompt_id`, wherever it waits, shown in front: brought back
+  # if it was put away, and the card shown till now first in line behind
+  # it, so it is shown again as this one ends.
+  defp to_front(%{assigns: %{current: %{id: id}}} = socket, id), do: socket
+
+  defp to_front(socket, prompt_id) do
+    case Enum.split_with(socket.assigns.queue, &match?(%{id: ^prompt_id}, &1)) do
+      {[prompt], queue} ->
+        behind = if socket.assigns.current, do: [socket.assigns.current], else: []
+
+        socket
+        |> assign(current: Map.delete(prompt, :away), queue: behind ++ queue, error: nil)
+        |> mark_shown()
+        |> load_shown()
+
+      _gone ->
         socket
     end
   end
@@ -2478,24 +2534,35 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # Whether a card asks something that still waits, which × puts away
-  # rather than ends: a question; a frame's request not yet decided, or
-  # approved and waiting for its confirmation; a confirmation waiting for
-  # its proof.
+  # rather than ends: a question; any card whose record waits for its
+  # proof; a frame's request not yet decided; a grant a frame asked for.
+  #
+  # A credential entry is the one exception: the value the person typed
+  # lives only in the browser's form, which a card put away no longer
+  # draws, and its record cannot complete without it. Its × cancels it as
+  # its left button does: the value is dropped, the record cancelled and
+  # the frame told nothing was saved.
   defp waits?(_panels, %{kind: :question}), do: true
+  defp waits?(_panels, %{kind: :credential_entry}), do: false
 
-  defp waits?(panels, %{kind: kind} = prompt) when kind in [:request, :confirmation] do
+  defp waits?(panels, prompt) do
     case panel_of(panels, prompt) do
       {_ref, %{status: status}} -> status in [:pending, :waiting]
-      nil -> kind == :request and not Map.has_key?(prompt.subject, :refused)
+      nil -> asked_by_frame?(prompt)
     end
   end
 
-  defp waits?(_panels, _prompt), do: false
+  defp asked_by_frame?(%{kind: :request, subject: subject}),
+    do: not Map.has_key?(subject, :refused)
+
+  defp asked_by_frame?(%{kind: :grant, subject: %{request: request}}), do: is_binary(request)
+  defp asked_by_frame?(_prompt), do: false
 
   # A card put away keeps its place at the end of the line and all it
   # holds (its record's panel, a secret the layer or the page keeps), so
-  # a proof given elsewhere still completes the change and a fact still
-  # ends it; it is drawn again only by `bring_back/1`.
+  # a proof given elsewhere still completes the change (`to_front/2`) and
+  # a fact still ends it; otherwise it is drawn again only by
+  # `bring_back/1`.
   defp put_away(socket, prompt),
     do:
       socket
@@ -2503,6 +2570,46 @@ defmodule PrismWeb.SystemLayer do
       |> advance()
 
   defp away?(prompt), do: Map.get(prompt, :away, false)
+
+  # The refs of the records the cards put away here ask about, while they
+  # still wait: the root carries them (`data-away`) for the hook to keep
+  # for the tab, so a ref no longer waiting leaves the tab's set.
+  defp away_refs(queue, panels) do
+    queue
+    |> Enum.filter(&(away?(&1) and waits?(panels, &1)))
+    |> Enum.flat_map(&List.wrap(record_ref(panels, &1)))
+    |> Enum.join(" ")
+  end
+
+  # The record a card asks about: a question's own, or the confirmation a
+  # card waits on. A frame's request or grant that waits on no record yet
+  # has none, and ends with its page.
+  defp record_ref(_panels, %{kind: :question, subject: %{ref: ref}}), do: ref
+
+  defp record_ref(panels, prompt) do
+    case panel_of(panels, prompt) do
+      {ref, _panel} -> ref
+      nil -> nil
+    end
+  end
+
+  # A page change, reload or reconnect starts a new layer, which draws
+  # again what waits; the cards among them this tab had put away are put
+  # away again, deciding nothing, and drawn only by the top bar's press.
+  defp hold_away(socket, refs) do
+    panels = socket.assigns.panels
+    held? = &(MapSet.member?(refs, record_ref(panels, &1)) and waits?(panels, &1))
+
+    queue =
+      Enum.map(socket.assigns.queue, &if(held?.(&1), do: Map.put(&1, :away, true), else: &1))
+
+    socket = assign(socket, :queue, queue)
+
+    case socket.assigns.current do
+      %{} = current -> if held?.(current), do: put_away(socket, current), else: socket
+      nil -> socket
+    end
+  end
 
   # The cards put away here come back, behind any card shown, while what
   # they ask still waits; one whose record ended meanwhile, which it was
@@ -3103,6 +3210,7 @@ defmodule PrismWeb.SystemLayer do
         acts: shown && acts(no, act, offered),
         away_label: shown && away_label(shown, assigns.panels),
         next: Enum.reject(assigns.queue, &away?/1),
+        away: away_refs(assigns.queue, assigns.panels),
         focus: context_athanor(%{assigns: assigns})
       )
 
@@ -3114,6 +3222,7 @@ defmodule PrismWeb.SystemLayer do
       data-open={to_string(not is_nil(@shown))}
       data-prompt-id={@shown && @shown.id}
       data-acts={@acts}
+      data-away={@away}
     >
       <dialog
         id={"#{@id}-dialog"}
@@ -3122,7 +3231,7 @@ defmodule PrismWeb.SystemLayer do
         aria-modal="true"
         aria-labelledby={"#{@id}-title"}
         aria-describedby={@shown && @shown.kind != :question && "#{@id}-description"}
-        class="m-auto w-full max-w-lg rounded-lg border border-gray-700 bg-gray-900 p-6 text-gray-100 shadow-xl backdrop:bg-black/70"
+        class="m-auto w-full max-w-2xl rounded-lg border border-gray-700 bg-gray-900 p-6 text-gray-100 shadow-xl backdrop:bg-black/70"
       >
         <div :if={@shown} class="space-y-4" data-kind={@shown.kind}>
           <div class="flex items-start justify-between gap-3">
@@ -3753,10 +3862,14 @@ defmodule PrismWeb.SystemLayer do
     """
   end
 
-  # The card's no, on its footer's left: a question is not allowed, once;
+  # The card's no, on its footer's left: a question is not allowed, once,
+  # unless an answer's confirmation waits in it, which alone is cancelled;
   # a record waiting for its proof is cancelled; a frame's request not
   # yet decided is refused; a grant, a credential and a share are not
   # made. Once nothing is left to say no to, it closes the card.
+  defp no(%{kind: :question}, %{status: status}) when status in [:pending, :waiting],
+    do: no_button("cancel_answer", "Cancel")
+
   defp no(%{kind: :question}, _panel), do: no_button("dismiss", "Don't allow")
 
   defp no(_prompt, %{status: status}) when status in [:pending, :waiting],
@@ -3815,7 +3928,15 @@ defmodule PrismWeb.SystemLayer do
     Enum.join([no.label, act, Enum.join(offered, ",")], "|")
   end
 
-  # What × does, as its name says it.
+  # What × does, as its name says it: a credential entry whose record
+  # waits is cancelled by it (`waits?/2`).
+  defp away_label(%{kind: :credential_entry} = prompt, panels) do
+    case panel_of(panels, prompt) do
+      {_ref, %{status: status}} when status in [:pending, :waiting] -> "Cancel"
+      _none -> "Close"
+    end
+  end
+
   defp away_label(prompt, panels),
     do: if(waits?(panels, prompt), do: "Put away, and decide later", else: "Close")
 

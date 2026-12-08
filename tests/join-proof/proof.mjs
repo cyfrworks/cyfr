@@ -134,7 +134,8 @@ async function main(browser) {
   await person.locator("button", { hasText: "Create Key" }).click();
   await person.locator('#api-key-form input[name="name"]').fill("join-proof");
   await person.locator('#api-key-form button[type="submit"]').click();
-  const own = `${layer} [data-test="confirmation"][data-own="true"] [data-test="confirm-passkey"]`;
+  // The passkey is the card's right button, in the footer after its own record's panel.
+  const own = `${layer} [data-test="confirmation"][data-own="true"] ~ div [data-test="confirm-passkey"]`;
   await person.waitForSelector(own, { timeout: 30_000 });
   const confirmed = await confirmInTab(person, personKeys, H, () => person.locator(own).click());
   const shown = await person.waitForFunction(() => document.body.innerText.includes("It will not be shown again"), null,

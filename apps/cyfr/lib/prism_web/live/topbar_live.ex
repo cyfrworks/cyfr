@@ -21,11 +21,15 @@ defmodule PrismWeb.TopbarLive do
   through the gate (`Sanctum.Gate.open_stream/3`) and opened again at its
   grant's deadline: the items the system layer presents, whose
   destination is a `ref`, read again whenever the stream says an item
-  moved; it hides at none. A card put away waits
+  moved and at each press, since a record that expires is told only when
+  its asker repeats; it hides at none. A card put away waits
   there (`PrismWeb.SystemLayer`): the count's press dispatches
   `cyfr:bring-back` in the page, which every system layer's hook on it
   hears, so each layer draws again what it put away and still waits. The
-  system draws the count and the card; no frame is told of either.
+  system draws the count and the card; no frame is told of either. A
+  frame's request waits in the shell of the tab whose frame asked: it is
+  counted here, this tab's press does not bring it, and it ends when
+  decided there or at its expiry.
 
   In `dev` it also carries the live indicators, each a small icon/badge
   with a click-to-expand popover:
@@ -148,6 +152,10 @@ defmodule PrismWeb.TopbarLive do
     next = if socket.assigns.open_popover == name, do: nil, else: name
     {:noreply, assign(socket, :open_popover, next)}
   end
+
+  # The count's press: what waits is read again as the cards come back.
+  def handle_event("count_answers", _params, socket),
+    do: {:noreply, load_answers_waiting(socket)}
 
   def handle_event("close_popover", _params, socket) do
     {:noreply, assign(socket, :open_popover, nil)}
@@ -657,7 +665,10 @@ defmodule PrismWeb.TopbarLive do
           :if={@answers_waiting > 0}
           type="button"
           id="answers-waiting"
-          phx-click={Phoenix.LiveView.JS.dispatch("cyfr:bring-back")}
+          phx-click={
+            Phoenix.LiveView.JS.dispatch("cyfr:bring-back")
+            |> Phoenix.LiveView.JS.push("count_answers")
+          }
           class="inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] text-violet-200 hover:bg-violet-500/30"
           title="Waiting for your answer: open it again"
         >

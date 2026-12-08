@@ -260,7 +260,8 @@ async function passkeyPhase() {
   await waitFor(() => js(w.webContents, `!!document.querySelector('#api-key-form input[name="name"]')`), "the key's form")
   await js(w.webContents, `(() => { const i = document.querySelector('#api-key-form input[name="name"]'); i.value = "desktop-passkey";
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('#api-key-form button[type="submit"]').click(); return 1 })()`)
-  const confirmButton = `#system-layer-dialog [data-test="confirmation"][data-own="true"] [data-test="confirm-passkey"]`
+  // The passkey is the card's right button, in the footer after its own record's panel.
+  const confirmButton = `#system-layer-dialog [data-test="confirmation"][data-own="true"] ~ div [data-test="confirm-passkey"]`
   await waitFor(() => js(w.webContents, `!!document.querySelector(${literal(confirmButton + ':not([aria-disabled="true"])')})`), "Confirm with a passkey")
   await js(w.webContents, `document.querySelector(${literal(confirmButton)}).click(); 1`)
   a = await accountAt(["ask"])
