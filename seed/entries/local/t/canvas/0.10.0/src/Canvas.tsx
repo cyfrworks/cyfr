@@ -17,15 +17,13 @@ import {
   showThread,
   causes,
   deliveryNote,
+  finishedCount,
   firstSteps,
-  grantEntry,
   hidden,
   isShown,
   monogram,
   openTincture,
-  pressSchedule,
   recentRows,
-  retryRun,
   sayer,
   scheduleRows,
   showRun,
@@ -217,14 +215,7 @@ function Thread({ state }: { state: State }) {
           </div>
         )}
         {view.openMore > 0 && <p className="more">{view.openMore} more open</p>}
-        {view.closed.length > 0 && (
-          <div className="items closed" aria-label="Closed cards">
-            {view.closed.map((card) => (
-              <CardItem key={card.id} card={card} />
-            ))}
-          </div>
-        )}
-        {view.closedMore > 0 && <p className="more">{view.closedMore} more closed</p>}
+        <Finished cards={view.closed} count={view.finished} more={view.closedMore} />
       </Section>
       {(view.jobs.length > 0 || view.jobsMore > 0) && (
         <Section widget="jobs" fixed state={state} count={String(view.jobs.length + view.jobsMore)} refusal={refusal} streams={[CARDS]}>
@@ -270,15 +261,20 @@ function JobTimes({ job }: { job: JobView }) {
 }
 
 // A card: its title, how it stands, its text, who is on it, its answer
-// form or its answer, its files, Edit and Dismiss, and the cards inside
-// it. Edit changes its title and text in place. A refused press says why
-// for a moment; an accepted one shows in the next picture.
+// form or its answer, its files, Edit and Dismiss while it is open, and
+// the cards inside it, an open card's finished ones folded. Edit changes
+// its title and text in place. A refused press says why for a moment; an
+// accepted one shows in the next picture.
 function CardItem({ card }: { card: CardView }) {
   const [said, say] = useSaid();
   const [edit, setEdit] = useState<Edit | null>(null);
   const [sending, setSending] = useState(false);
   const [values, setValues] = useState({ title: "", text: "" });
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", card.closed && "closed"];
+  // Inside a finished card, which the person opened its line to see, every
+  // card is drawn; inside an open one, the finished ones fold.
+  const inside = card.closed ? card.inside : card.inside.filter((inner) => !inner.closed);
+  const finished = card.closed ? [] : card.inside.filter((inner) => inner.closed);
   const begin = () => {
     const opened = openEdit(card);
     setEdit(opened);
@@ -367,25 +363,58 @@ function CardItem({ card }: { card: CardView }) {
           {card.filesMore > 0 && <li className="muted">{card.filesMore} more</li>}
         </ul>
       )}
-      <footer className="acts">
-        {!card.closed && !edit && (
-          <button className="chip" title="Change its title and text" onClick={begin}>
-            Edit
+      {!card.closed && (
+        <footer className="acts">
+          {!edit && (
+            <button className="chip" title="Change its title and text" onClick={begin}>
+              Edit
+            </button>
+          )}
+          <button className="chip" onClick={() => dismissCard(cyfr, card).then(say)}>
+            {card.dismiss}
           </button>
-        )}
-        <button className="chip" onClick={() => dismissCard(cyfr, card).then(say)}>
-          {card.dismiss}
-        </button>
-        {said !== null && <span className="reason bad">{said}</span>}
-      </footer>
-      {card.inside.length > 0 && (
+          {said !== null && <span className="reason bad">{said}</span>}
+        </footer>
+      )}
+      {inside.length > 0 && (
         <div className="inside">
-          {card.inside.map((inner) => (
+          {inside.map((inner) => (
             <CardItem key={inner.id} card={inner} />
           ))}
         </div>
       )}
+      <Finished cards={finished} count={finishedCount(finished)} />
     </article>
+  );
+}
+
+// The finished cards of a list folded into one line, "Finished · n" and
+// their titles, which Show opens and Hide folds again; `more` counts those
+// the stream did not send, said once it is open, or at once when no
+// finished card was sent to show.
+function Finished({ cards, count, more = 0 }: { cards: CardView[]; count: number; more?: number }) {
+  const [shown, setShown] = useState(false);
+  if (count === 0) return null;
+  return (
+    <div className="finished" aria-label="Finished cards">
+      <div className="fold">
+        <b className="tabular">Finished · {count}</b>
+        <span className="muted titles">{cards.map((card) => card.title).join(", ")}</span>
+        {cards.length > 0 && (
+          <button type="button" className="chip" aria-expanded={shown} onClick={() => setShown(!shown)}>
+            {shown ? "Hide" : "Show"}
+          </button>
+        )}
+      </div>
+      {shown && (
+        <div className="items closed">
+          {cards.map((card) => (
+            <CardItem key={card.id} card={card} />
+          ))}
+        </div>
+      )}
+      {more > 0 && (shown || cards.length === 0) && <p className="more">{more} more finished</p>}
+    </div>
   );
 }
 
@@ -518,24 +547,12 @@ function CauseRow({ cause }: { cause: Cause }) {
           {cause.short !== "Failed" && <span className="muted"> · {cause.short.toLowerCase()}</span>}
         </div>
         <div className="chips">
-          {cause.entries.map(({ ref, name, count }) =>
-            cause.grantable && ref !== null ? (
-              <button
-                key={ref}
-                className="chip action"
-                title={`Ask CYFR to grant ${name}`}
-                onClick={() => grantEntry(cyfr, ref)}
-              >
-                <b>Grant {name}</b>
-                {count > 1 && <span className="muted"> ×{count}</span>}
-              </button>
-            ) : (
-              <span key={ref ?? name} className="chip">
-                <b>{name}</b>
-                {count > 1 && <span className="muted"> ×{count}</span>}
-              </span>
-            )
-          )}
+          {cause.entries.map(({ ref, name, count }) => (
+            <span key={ref ?? name} className="chip">
+              <b>{name}</b>
+              {count > 1 && <span className="muted"> ×{count}</span>}
+            </span>
+          ))}
         </div>
       </div>
     </div>
@@ -670,20 +687,8 @@ function Schedules({ state, now }: { state: State; now: Date }) {
   );
 }
 
-// A run's row. A failed one names who started it and opens its run's page;
-// one a retry runs offers Retry, which says its answer for a moment, the
-// new run showing as its own row.
+// A run's row. A failed one names who started it and opens its run's page.
 function Run({ row }: { row: RunRow }) {
-  const [said, setSaid] = useSaid();
-  const [waiting, setWaiting] = useState(false);
-
-  const retry = () => {
-    setWaiting(true);
-    retryRun(cyfr, row)
-      .then(setSaid)
-      .finally(() => setWaiting(false));
-  };
-
   const detail = [row.detail, row.starter].filter(Boolean).join(" · ");
   return (
     <div className="run">
@@ -698,29 +703,14 @@ function Run({ row }: { row: RunRow }) {
         )}{" "}
         <span className="muted">{detail}</span>
       </span>
-      <span className={`reason ${said === null ? row.status : ""}`}>{said ?? row.reason}</span>
+      <span className={`reason ${row.status}`}>{row.reason}</span>
       <span className="muted tabular">{row.duration}</span>
-      {row.retry ? (
-        <button
-          className="chip action retry"
-          disabled={waiting}
-          aria-label={`Retry ${row.name}`}
-          onClick={retry}
-        >
-          <b>{waiting ? "Retrying" : "Retry"}</b>
-        </button>
-      ) : (
-        <span />
-      )}
     </div>
   );
 }
 
-// A schedule's row, with Pause or Resume; a refused press says why for a
-// moment, and an accepted one shows as the schedule's next change.
+// A schedule's row: when it runs next and last, and its runs and errors.
 function Schedule({ row }: { row: ScheduleRow }) {
-  const [refused, setRefused] = useSaid();
-
   return (
     <div className="schedule">
       <Dot status={row.paused ? "warn" : row.lastOutcome === "bad" ? "bad" : "ok"} />
@@ -730,13 +720,7 @@ function Schedule({ row }: { row: ScheduleRow }) {
           next {row.next} · last {row.last} · {row.tally}
         </div>
         {row.lastFailure !== null && <div className="reason bad">{row.lastFailure}</div>}
-        {refused !== null && <div className="reason bad">Refused · {refused}</div>}
       </div>
-      {row.control !== null && (
-        <button className="chip action" onClick={() => pressSchedule(cyfr, row).then(setRefused)}>
-          <b>{row.paused ? "Resume" : "Pause"}</b>
-        </button>
-      )}
     </div>
   );
 }

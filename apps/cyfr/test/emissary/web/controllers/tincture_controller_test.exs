@@ -376,9 +376,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       manifest = entry["manifest"]
 
       # The policy is the frame's rules' derivation: connect-src names the
-      # endpoint's origin, its WebSocket origin (`ws` for `http`, `wss` for
-      # `https`) and the declared domains, never `'self'`, and the document
-      # is sandboxed.
+      # wire's routes, the stream connection over the endpoint's WebSocket
+      # origin (`ws` for `http`, `wss` for `https`), the files at the
+      # tincture's address and the declared domains, never `'self'`, and
+      # the document is sandboxed.
       endpoint =
         Emissary.Web.TinctureAssets.endpoint_origin(
           Plug.Test.conn(:get, "/")
@@ -386,11 +387,22 @@ defmodule Emissary.Web.TinctureControllerTest do
           |> Sanctum.ClientIp.put_ingress(:loopback)
         )
 
+      files = "/t/@test/local/pub-dash/"
+
       assert csp ==
-               Compendium.tincture_frame_policy(manifest, %{endpoint: endpoint, nonce: nonce})
+               Compendium.tincture_frame_policy(manifest, %{
+                 endpoint: endpoint,
+                 nonce: nonce,
+                 files: files
+               })
 
       "http" <> rest = endpoint
-      assert csp =~ "connect-src #{endpoint} ws#{rest} https://*.supabase.co;"
+
+      assert csp =~
+               "connect-src #{endpoint}/_f/v1/action #{endpoint}/_f/v1/invoke " <>
+                 "ws#{rest}/_f/v1/socket #{endpoint}#{files} https://*.supabase.co;"
+
+      assert csp =~ "img-src #{endpoint}#{files} data: blob:;"
       refute csp =~ "connect-src 'self'"
       assert String.ends_with?(csp, "; sandbox allow-scripts")
 
@@ -433,10 +445,12 @@ defmodule Emissary.Web.TinctureControllerTest do
 
       assert conn.status == 200
       [csp] = get_resp_header(conn, "content-security-policy")
-      assert csp =~ "default-src 'self'"
+      # The page's own policy, which loads its scripts from the tincture's
+      # files and names the shell as its frame's ancestor.
+      assert csp =~ ~r{script-src https?://[^ ]+/t/@test/local/pub-dash/ 'nonce-}
       assert csp =~ "frame-ancestors "
       assert csp =~ "; sandbox allow-scripts"
-      refute csp =~ "default-src 'none'"
+      refute csp =~ "frame-ancestors 'none'"
     end
 
     test "its pages, its files and their refusals refuse the camera, the microphone and screen capture",
@@ -721,7 +735,8 @@ defmodule Emissary.Web.TinctureControllerTest do
                      |> CyfrWeb.ConnCase.admitted()
                      |> Sanctum.ClientIp.put_ingress(:loopback)
                    ),
-                 nonce: nonce
+                 nonce: nonce,
+                 files: base
                })
 
       assert String.ends_with?(csp, "; sandbox allow-scripts")

@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.9.6 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.10.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.9.6"
+    assert canvas.version == "0.10.0"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -89,31 +89,18 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
     assert Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) == :ok
 
-    # It pauses and resumes a schedule, picked from the schedules it reads,
-    # runs a failed run again, picked from the runs, keeps each section's on
-    # and off in its preferences, and declares the current look in its
-    # chrome, read as publish reads it.
-    pick = %Prima.Manifest.Tincture.Pick{
-      stream: "schedules.changes",
-      field: "/schedule_id",
-      arg: "schedule_id"
-    }
-
-    assert [
-             %{id: "pause-schedule", operation: "schedule.pause", args: %{}, pick: ^pick},
-             %{id: "resume-schedule", operation: "schedule.resume", args: %{}, pick: ^pick},
-             %{id: "retry-run"}
-           ] = declaration.desktop.controls
-
-    assert retries?(declaration)
+    # It declares no control, so no tap on it runs an operation: a schedule
+    # is paused on the Schedules page and a run retried by Aqua. It keeps
+    # each section's on and off in its preferences, and declares the current
+    # look in its chrome, read as publish reads it.
+    refute Map.has_key?(canvas.manifest["tincture"]["canvas"], "controls")
+    assert declaration.desktop.controls == []
 
     # It draws the cards of the thread it is bound to by their standard
     # fields, so it lays out no params; it answers, dismisses and edits a
-    # card's words, changes no params, and no control of it runs a card's
-    # operation.
+    # card's words and changes no params.
     assert declaration.desktop.acts == ~w(answer.words dismiss change.words)
     assert declaration.desktop.params == nil
-    refute Enum.any?(declaration.desktop.controls, &(&1.operation == "card.act"))
 
     assert declaration.desktop.prefs == %{
              widgets: Map.new(~w(attention runs tinctures schedules), &{&1, %{}}),
@@ -175,21 +162,6 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert "dist/index.html" in built
     assert "dist/third-party-notices.json" in built
     assert "dist/media/preview-1.svg" in built
-  end
-
-  # The canvas's Retry: `execution.retry`, picked from the runs it reads at
-  # the run's id, as the guide spells it.
-  defp retries?(declaration) do
-    pick = %Prima.Manifest.Tincture.Pick{
-      stream: "runs.changes",
-      field: "/execution_id",
-      arg: "execution_id"
-    }
-
-    match?(
-      [%{id: "retry-run", label: "Retry", operation: "execution.retry", args: %{}, pick: ^pick}],
-      Enum.filter(declaration.desktop.controls, &(&1.operation == "execution.retry"))
-    )
   end
 
   # The picker shows a version's previews from public/media/
