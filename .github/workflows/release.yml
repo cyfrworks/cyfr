@@ -347,7 +347,8 @@ jobs:
   # each by its name, and in it the one step that signs. It runs beside
   # the six checks, so the Apple inputs are read and Apple notarises before
   # they pass; scripts/release.sh tags only a commit whose own run was
-  # green. Waiting for the checks is the six added to this needs line.
+  # green. Waiting for the checks is the six added to this needs line and
+  # to this job's line in tests/ci-release-graph.py's BUILD_NEEDS.
   mac-package:
     needs: [version]
     if: github.repository == 'cyfrworks/cyfr'

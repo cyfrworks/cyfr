@@ -26,8 +26,9 @@
 # runner (the Linux DEBs and the Windows MSIs with nothing to publish
 # with, the Apple silicon DMG signed and notarised by desktop-mac.yml,
 # which alone receives the Apple inputs, each by its name), hands all five
-# to the CLI release by exact name, which checks them and the Homebrew
-# cask it writes from the DMG's bytes before GoReleaser sums and attaches
+# by exact name to the installers job, which writes the Homebrew cask from
+# the DMG's bytes, checks the five and the cask together and hands that
+# checked set on to the CLI release, whose GoReleaser sums and attaches
 # them, lets no job that publishes (the images' merge, the release and its
 # tap, the provenance) go without the installers job's check of the five
 # and the cask, reads
@@ -120,23 +121,23 @@ def needs_of(job):
     return [n] if isinstance(n, str) else list(n)
 
 
-def build_needs(job):
-    """A build's needs beside the six checks, which check_graph requires of
-    a job that publishes and leaves to each build: one may wait for them or
-    run beside them."""
-    return sorted(n for n in needs_of(job) if n not in CHECKS)
 
 
 # A job publishes when it may write to the repository, the registry or an
-# attestation, or calls a workflow that may; one with no permissions of its
-# own or the workflow's has the repository's default, which may write. The
-# image build's push alone is no publication: it pushes by digest only what
-# no tag names before the merge.
+# attestation, or calls a workflow that may, or holds the Homebrew tap's
+# token, which writes the tap whatever the job's own permissions; one with
+# no permissions of its own or the workflow's has the repository's default,
+# which may write. The image build's push alone is no publication: it
+# pushes by digest only what no tag names before the merge (check_build
+# holds its step to exactly that).
 PUBLISHING = {"contents", "packages", "id-token", "attestations"}
+TAP_SECRET = "secrets.HOMEBREW_TAP_TOKEN"
 
 
 def publishes(wf, j):
     job = wf["jobs"][j]
+    if TAP_SECRET in json.dumps(job):
+        return True
     granted = job.get("permissions", wf.get("permissions"))
     if granted is None:
         return True
@@ -215,6 +216,15 @@ PUSH_BY_DIGEST = (
     "push-by-digest=true,name-canonical=true,push=true"
 )
 LOAD = "type=docker,name="
+LOADED = "cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}"
+# The build step's outputs, exactly: the image loaded for the scan and the
+# boot, and the same result pushed by digest alone. Its inputs are these
+# keys and no other, so no tag, cache or second destination writes beside
+# them: publishes() excepts this push alone.
+BUILD_OUTPUTS = [LOAD + LOADED, PUSH_BY_DIGEST]
+BUILD_STEP_KEYS = ["id", "name", "uses", "with"]
+BUILD_INPUTS = {"context": ".", "file": "${{ matrix.file }}", "platforms": "${{ matrix.platform }}"}
+BUILD_INPUT_KEYS = sorted(list(BUILD_INPUTS) + ["build-contexts", "build-args", "provenance", "outputs"])
 # The boot of each loaded image on its platform's runner
 # (scripts/ci/image-boots.sh), before its digest is uploaded.
 BOOT_RUN = 'scripts/ci/image-boots.sh "$IMAGE" "$LOADED"'
@@ -496,9 +506,14 @@ def check_build(wf):
     steps = steps_using(job, "docker/build-push-action")
     if len(steps) != 1:
         return "the build job does not build once", name
+    if sorted(steps[0]) != BUILD_STEP_KEYS:
+        return f"the build step carries {sorted(steps[0])}, not {BUILD_STEP_KEYS}", name
     inputs = steps[0].get("with", {})
-    if any(k in inputs for k in ("push", "load", "tags")):
-        return "the build step sets push, load or tags beside outputs", name
+    if sorted(inputs) != BUILD_INPUT_KEYS:
+        return f"the build step's inputs are {sorted(inputs)}, not {BUILD_INPUT_KEYS}: it pushes by digest alone", name
+    for key, value in BUILD_INPUTS.items():
+        if inputs[key] != value:
+            return f"the build's {key} is {inputs[key]!r}, not {value!r}", name
     if inputs.get("provenance") != "mode=max":
         return f"the build's provenance is {inputs.get('provenance')!r}, not mode=max", name
     reason = check_store_switch(
@@ -514,17 +529,9 @@ def check_build(wf):
     if inputs.get("build-contexts") != BUILD_CONTEXTS:
         return f"the build's contexts are {inputs.get('build-contexts')!r}, not {BUILD_CONTEXTS!r}", name
     outputs = [o.strip() for o in str(inputs.get("outputs", "")).splitlines() if o.strip()]
-    if (
-        len(outputs) != 2
-        or not outputs[0].startswith(LOAD)
-        or "," in outputs[0][len(LOAD):]
-        or outputs[1] != PUSH_BY_DIGEST
-    ):
-        return f"the build outputs are {outputs}", name
-    loaded = outputs[0][len(LOAD):]
-    host = loaded.split("/")[0]
-    if "/" not in loaded or "." in host or ":" in host or host == "localhost":
-        return f"the loaded image {loaded} names a registry", name
+    if outputs != BUILD_OUTPUTS:
+        return f"the build outputs are {outputs}, not {BUILD_OUTPUTS}", name
+    loaded = LOADED
 
     scans = steps_using(job, "aquasecurity/trivy-action")
     if len(scans) != 1 or scans[0].get("env", {}).get("TRIVY_IMAGE_SRC") != "docker":
@@ -1096,8 +1103,8 @@ APPLE_SECRETS = [
     "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER", "APPLE_PROVISIONING_PROFILE",
 ]
 APPLE_PASSED = {name: "${{ secrets.%s }}" % name for name in APPLE_SECRETS}
+# Its needs are BUILD_NEEDS', as every build's are.
 MAC_CALL = {
-    "needs": [TAG_JOB],
     "if": "github.repository == 'cyfrworks/cyfr'",
     "permissions": {"contents": "read"},
     "uses": MAC_WORKFLOW,
@@ -1165,11 +1172,10 @@ def check_mac_package(wf, mac, merge, release):
     if job is None:
         return f"no {MAC_JOB} job builds the CYFR app's Mac package"
     for key, want in MAC_CALL.items():
-        got = build_needs(job) if key == "needs" else job.get(key)
-        if got != (sorted(want) if key == "needs" else want):
-            return f"the Mac package's {key} is {got!r}, not {want!r}"
-    if set(job) != set(MAC_CALL):
-        return f"the Mac package's job carries {sorted(set(job) - set(MAC_CALL))}"
+        if job.get(key) != want:
+            return f"the Mac package's {key} is {job.get(key)!r}, not {want!r}"
+    if set(job) - {"needs"} != set(MAC_CALL):
+        return f"the Mac package's job carries {sorted(set(job) - {'needs'} - set(MAC_CALL))}"
     if MAC_JOB not in needs_of(jobs.get(INSTALLERS_JOB, {})):
         return "the installers' check does not need the Mac package"
     on = mac.get("on", mac.get(True))
@@ -1218,7 +1224,6 @@ WINDOWS_CYFR_JOB = "windows-cyfr"
 WINDOWS_JOB = "windows-package"
 WINDOWS_CYFR_BUILD_ARGS = "build --single-target --clean --output ${{ runner.temp }}/cyfr/cyfr.exe"
 WINDOWS_CYFR = {
-    "needs": [TAG_JOB],
     "if": "github.repository == 'cyfrworks/cyfr'",
     "permissions": {"contents": "read"},
     "strategy": {"matrix": {"arch": list(PACKAGE_ARCHES)}},
@@ -1239,7 +1244,6 @@ WINDOWS_CYFR_STEPS = [
 ]
 WINDOWS_MSI = 'tests/desktop-proof/native/windows.ps1 %s "$env:RUNNER_TEMP/package/cyfr-desktop_$($env:GITHUB_REF_NAME)_windows_$($env:ARCH).msi"'
 WINDOWS = {
-    "needs": [WINDOWS_CYFR_JOB, TAG_JOB],
     "if": "github.repository == 'cyfrworks/cyfr'",
     "permissions": {"contents": "read"},
     "strategy": {"matrix": {"include": [
@@ -1280,10 +1284,10 @@ def check_job(jobs, name, want, steps_want, goreleaser, what):
     if job is None:
         return f"no {name} job builds {what}"
     for key, value in want.items():
-        got = build_needs(job) if key == "needs" else job.get(key)
-        if got != (sorted(value) if key == "needs" else value):
-            return f"{what}'s {key} is {got!r}, not {value!r}"
-    extra = set(job) - set(want) - {"timeout-minutes", "steps"}
+        if job.get(key) != value:
+            return f"{what}'s {key} is {job.get(key)!r}, not {value!r}"
+    # Its needs are BUILD_NEEDS', as every build's are.
+    extra = set(job) - set(want) - {"needs", "timeout-minutes", "steps"}
     if extra:
         return f"{what}'s job carries {sorted(extra)}"
     if not isinstance(job.get("timeout-minutes"), int):
@@ -1314,7 +1318,6 @@ def check_windows_package(wf, merge, release):
 
 
 INSTALLERS_CHECK = {
-    "needs": [TAG_JOB, PACKAGE_JOB, MAC_JOB, WINDOWS_JOB],
     "if": "github.repository == 'cyfrworks/cyfr'",
     "permissions": {"contents": "read"},
     "runs-on": "ubuntu-latest",
@@ -3159,9 +3162,36 @@ def desktop_mac():
     return copy.deepcopy(_DESKTOP_MAC[0])
 
 
+# Each build's needs, exactly: the builds run beside the six checks, which
+# each job that publishes needs itself (check_graph). Making a build wait
+# for them again is its line here and its needs line in release.yml.
+BUILD_NEEDS = {
+    "images": [TAG_JOB],
+    PACKAGE_JOB: [TAG_JOB],
+    MAC_JOB: [TAG_JOB],
+    WINDOWS_CYFR_JOB: [TAG_JOB],
+    WINDOWS_JOB: [WINDOWS_CYFR_JOB, TAG_JOB],
+    INSTALLERS_JOB: [TAG_JOB, PACKAGE_JOB, MAC_JOB, WINDOWS_JOB],
+}
+
+
+def check_build_needs(wf):
+    jobs = wf["jobs"]
+    for name, want in BUILD_NEEDS.items():
+        if name not in jobs:
+            return f"no {name} job"
+        got = sorted(needs_of(jobs[name]))
+        waits = sorted((set(got) - set(want)) & set(CHECKS))
+        if waits:
+            return f"{name} needs {waits}: the builds run beside the six checks"
+        if got != sorted(want):
+            return f"{name} needs {got}, not {sorted(want)}"
+    return None
+
+
 def check_shape(wf, mac=None):
     mac = desktop_mac() if mac is None else mac
-    reason = check_failures_pass_nothing(wf)
+    reason = check_build_needs(wf) or check_failures_pass_nothing(wf)
     if reason:
         return reason
     reason, build = check_build(wf)
@@ -3247,11 +3277,23 @@ def step_using(wf, job, action):
     return next(s for s in wf["jobs"][job]["steps"] if action in str(s.get("uses")))
 
 
-def check_dropped(job, check):
-    def mutate(wf):
-        wf["jobs"][job]["needs"].remove(check)
+def cache_to_a_tag(wf):
+    step_using(wf, "images", "build-push-action")["with"]["cache-to"] = (
+        "type=registry,ref=ghcr.io/cyfrworks/${{ matrix.image }}:buildcache,mode=max"
+    )
 
-    return mutate
+
+def tap_held_without_a_check(wf):
+    """The CLI release narrowed to reading its repository: the tap's token
+    still writes the tap, so the job still publishes and needs every check."""
+    release = wf["jobs"]["release"]
+    release["permissions"] = {"contents": "read"}
+    release["needs"] = [n for n in needs_of(release) if n != "security"]
+
+
+def builds_wait_for_the_checks(wf):
+    for name in BUILD_NEEDS:
+        wf["jobs"][name]["needs"] = needs_of(wf["jobs"][name]) + CHECKS
 
 
 def checks_through_the_build(wf):
@@ -4277,10 +4319,14 @@ MUTANTS = [
     ("a package downloaded after the check", packages_after_check),
     ("the CLI release fetching a package again", packages_fetched_again),
     ("no RELEASE_PACKAGES_DIR on GoReleaser", no_packages_dir_env),
-    ("a check dropped from the merge's needs", check_dropped("merge", "security")),
-    ("a check dropped from the CLI release's needs", check_dropped("release", "dialyzer")),
-    ("a check dropped from the provenance's needs", check_dropped("provenance", "keeper-ci")),
+    ("a check dropped from the merge's needs", needs_dropped("merge", "security")),
+    ("a check dropped from the CLI release's needs", needs_dropped("release", "dialyzer")),
+    ("a check dropped from the provenance's needs", needs_dropped("provenance", "keeper-ci")),
     ("the merge reaching the checks only through the build", checks_through_the_build),
+    ("a tagged registry cache-to on the build step", cache_to_a_tag),
+    ("the CLI release holding the tap's token without a check", tap_held_without_a_check),
+    ("a check added to the Mac package's needs", lambda wf: wf["jobs"][MAC_JOB]["needs"].append("keeper-ci")),
+    ("the six checks added to every build's needs", builds_wait_for_the_checks),
     ("the merge runs always()", merge_always),
     ("continue-on-error on the build job", build_continues),
     ("no cyfr-locus row", no_locus),
