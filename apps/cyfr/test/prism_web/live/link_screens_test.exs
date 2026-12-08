@@ -463,6 +463,17 @@ defmodule PrismWeb.LinkScreensTest do
       %{view: view, user: user, athanor: athanor, authenticator: authenticator}
     end
 
+    # An app's request allowed here becomes the allower's own device, so the
+    # panel says it is for one's own devices and where another person's goes.
+    test "says it lets in your own devices, and that another person gets an invitation link",
+         %{view: view} do
+      help = view |> element(~s([data-test="pairing-install-help"])) |> render()
+      assert help =~ "This is for your own devices"
+
+      assert help =~
+               ~r/to let another\s+person in, make an invitation link for them in Settings, under Invitation\s+links/
+    end
+
     # A passkey's proof given from this client, as the account pages
     # return it to this browser's session.
     defp prove_here!(view, ref, authenticator) do
