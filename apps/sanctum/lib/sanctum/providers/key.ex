@@ -51,7 +51,15 @@ defmodule Sanctum.Providers.Key do
           ],
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          words: %{
+            title: "Make the API key",
+            sentence: "Whoever holds it acts as you, within its scope, until you revoke it.",
+            labels: %{
+              "scope" => "Scope",
+              "tools" => "Reagents it may run"
+            }
+          }
         ),
         Operation.new(
           "key",
@@ -99,7 +107,11 @@ defmodule Sanctum.Providers.Key do
           ],
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          words: %{
+            title: "Replace the secret of the API key",
+            sentence: "The old secret stops working now: whoever uses the key needs the new one."
+          }
         ),
         Operation.new(
           "key",
@@ -115,7 +127,15 @@ defmodule Sanctum.Providers.Key do
           kind: :write,
           planes: [:external],
           permission: :admin,
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Re-enable the API key",
+            sentence:
+              "It was suspended when this CYFR was restored from a backup, and its secret works again.",
+            labels: %{
+              "effect" => "What it does"
+            }
+          }
         )
       ],
       description:

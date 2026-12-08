@@ -155,7 +155,11 @@ defmodule Sanctum.Providers.Vault do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Add the credential",
+            sentence: "It is sealed in your vault, and only what you grant it to may use it."
+          }
         ),
         Operation.new(
           "vault",
@@ -189,7 +193,11 @@ defmodule Sanctum.Providers.Vault do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Replace the value of the credential",
+            sentence: "What uses it gets the new value from now on, and the old one is gone."
+          }
         ),
         Operation.new(
           "vault",
@@ -209,7 +217,29 @@ defmodule Sanctum.Providers.Vault do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Widen the reach of the credential",
+            sentence: "It may go to more places, or show its fields to what uses it, as listed.",
+            labels: %{
+              "destination" => "Destination",
+              "destination_before" => "Destination before",
+              "disclosed" => "Fields shown",
+              "disclosed_before" => "Fields shown before",
+              "field_names" => "Fields",
+              "field_names_before" => "Fields before",
+              "hosts" => "Hosts",
+              "hosts_before" => "Hosts before",
+              "methods" => "Methods",
+              "methods_before" => "Methods before",
+              "paths" => "Paths",
+              "paths_before" => "Paths before",
+              "port" => "Port",
+              "port_before" => "Port before",
+              "scheme" => "Scheme",
+              "scheme_before" => "Scheme before"
+            }
+          }
         ),
         Operation.new(
           "vault",
@@ -252,7 +282,12 @@ defmodule Sanctum.Providers.Vault do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Keep the sign-in as the credential",
+            sentence:
+              "The account's tokens are sealed in your vault, and only what you grant it to may use them."
+          }
         ),
         Operation.new(
           "vault",

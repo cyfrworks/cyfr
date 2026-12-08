@@ -174,7 +174,32 @@ type PendingConfirm struct {
 	Operation string
 	Preview   map[string]any
 	Asker     map[string]any
+	Words     *Words
 	drawn     time.Time
+}
+
+// Words are what a person reads of a change waiting for their
+// confirmation, as its operation declares them (Prima.Operation) and the
+// CYFR's record carries them: a title that starts a question, one
+// sentence, and the label of each detail its preview names.
+type Words struct {
+	Title    string            `json:"title"`
+	Sentence string            `json:"sentence"`
+	Labels   map[string]string `json:"labels"`
+}
+
+// Question is the change as its page asks it: its words' title, or its
+// operation's name where it declares none, then the resource its
+// preview names when it names one, and a question mark.
+func (p *PendingConfirm) Question() string {
+	title := p.Operation
+	if p.Words != nil && p.Words.Title != "" {
+		title = p.Words.Title
+	}
+	if r, ok := p.Preview["resource"].(string); ok && r != "" {
+		return title + " " + r + "?"
+	}
+	return title + "?"
 }
 
 // PendingPasskey is a passkey a browser asks to add to the account, as the
@@ -2326,6 +2351,7 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 			Operation string         `json:"operation"`
 			Preview   map[string]any `json:"preview"`
 			Asker     map[string]any `json:"asker"`
+			Words     *Words         `json:"words"`
 		} `json:"confirmations"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil || len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
@@ -2333,7 +2359,7 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 	}
 	r := got.Confirmations[0]
 	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: r.Preview, Asker: r.Asker,
-		drawn: s.cfg.Now()}, nil
+		Words: r.Words, drawn: s.cfg.Now()}, nil
 }
 
 // answer confirms the record ref by key (Prima.SignIn): the CYFR's

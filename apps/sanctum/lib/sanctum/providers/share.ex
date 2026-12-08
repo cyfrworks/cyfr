@@ -113,7 +113,20 @@ defmodule Sanctum.Providers.Share do
             person_daily,
             total_daily
           ],
-          [kind: :write] ++ owner
+          [
+            kind: :write,
+            words: %{
+              title: "Share the key",
+              sentence:
+                "Those you share it with act as you when they use it, within its daily caps.",
+              labels: %{
+                "audience" => "Shared with",
+                "person_daily" => "Each person's daily cap",
+                "total_daily" => "Daily cap for everyone",
+                "warnings" => "Before you share"
+              }
+            }
+          ] ++ owner
         ),
         Operation.new(
           "share",
@@ -129,7 +142,16 @@ defmodule Sanctum.Providers.Share do
           "Set a share's audience; widening it to everyone or another thread asks a " <>
             "confirmation",
           [share_id, audience, thread_id, expected],
-          [kind: :write] ++ owner
+          [
+            kind: :write,
+            words: %{
+              title: "Widen who may use the key",
+              sentence: "More people may use it, each acting as you within its daily caps.",
+              labels: %{
+                "audience" => "Shared with"
+              }
+            }
+          ] ++ owner
         ),
         Operation.new(
           "share",

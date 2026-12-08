@@ -164,6 +164,41 @@ defmodule Prima.OperationTest do
     refute Map.has_key?(Operation.tool([op]).annotations.actions["run"], :host)
   end
 
+  test "words are a title, a sentence and labels by detail name, absent from the views" do
+    words = %{
+      title: "Make the API key",
+      sentence: "It runs what its scope allows.",
+      labels: %{"scope" => "What it may do"}
+    }
+
+    op = Operation.new("key", "create", "Create key", [], kind: :write, planes: [:external])
+
+    worded =
+      Operation.new("key", "create", "Create key", [],
+        kind: :write,
+        planes: [:external],
+        words: words
+      )
+
+    assert op.words == nil
+    assert worded.words == words
+
+    assert Operation.tool([worded]).annotations == Operation.tool([op]).annotations
+    assert Operation.tool([worded]).input_schema == Operation.tool([op]).input_schema
+
+    for bad <- [
+          %{title: "Make the API key"},
+          %{words | title: ""},
+          %{words | sentence: nil},
+          %{words | labels: %{"scope" => ""}},
+          %{words | labels: [{"scope", "What it may do"}]},
+          Map.put(words, :question, "Make it?"),
+          "Make the API key"
+        ] do
+      assert_raise ArgumentError, ~r/words are/, fn -> Operation.tool([%{op | words: bad}]) end
+    end
+  end
+
   test "materialization validates modified declarations before publishing their views" do
     op = Operation.new("sample", "list", "List", [], kind: :read, planes: [:external])
     assert_raise ArgumentError, fn -> Operation.tool([%{op | kind: :unknown}]) end

@@ -111,7 +111,7 @@ var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <p>It is shown in the window that asked for it.</p>
 {{else if eq .Page "confirm"}}
 <h1>Confirm on this device</h1>
-<p>CYFR asks to confirm <b>{{.Confirm.Operation}}</b>:</p>
+<p><b>{{.Confirm.Question}}</b></p>
 <dl>{{range .Fields}}<dt>{{index . 0}}</dt><dd>{{index . 1}}</dd>{{end}}</dl>
 <form method="post" action="/confirm/decide">{{template "proof"}}
 <input type="hidden" name="ref" value="{{.Confirm.Ref}}">

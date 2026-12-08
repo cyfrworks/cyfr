@@ -568,7 +568,7 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			return map[string]any{"confirmations": []any{}}, nil
 		}
 		entry := map[string]any{"ref": ref, "operation": rec["operation"], "preview": rec["preview"],
-			"asker": map[string]any{"name": "Prism"}}
+			"asker": map[string]any{"name": "Prism"}, "words": rec["words"]}
 		return map[string]any{"confirmations": []any{entry}}, nil
 	case "pairing.waiting":
 		ref, _ := args["ref"].(string)

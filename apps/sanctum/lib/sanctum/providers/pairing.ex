@@ -93,7 +93,11 @@ defmodule Sanctum.Providers.Pairing do
           reduces_authority: true,
           kind: :destructive,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Remove the device",
+            sentence: "It reaches this CYFR no more until you allow it again."
+          }
         ),
         Operation.new(
           "pairing",
@@ -102,7 +106,11 @@ defmodule Sanctum.Providers.Pairing do
           [client_id()],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Allow the removed device",
+            sentence: "It reaches this CYFR again."
+          }
         ),
         Operation.new(
           "pairing",
@@ -116,7 +124,11 @@ defmodule Sanctum.Providers.Pairing do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Allow the device",
+            sentence: "It joins this CYFR's devices and reaches what you reach here."
+          }
         ),
         Operation.new(
           "pairing",

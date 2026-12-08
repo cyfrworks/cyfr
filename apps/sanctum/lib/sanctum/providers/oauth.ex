@@ -58,7 +58,12 @@ defmodule Sanctum.Providers.OAuth do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Set the sign-in app of the provider",
+            sentence:
+              "Accounts at this provider connect through the app you entered; its secret is sealed at rest."
+          }
         ),
         Operation.new("oauth", "list", "List oauth", [],
           kind: :read,

@@ -799,7 +799,8 @@ screen_video() {
 
 # A sensitive change confirmed on this screen: an API key made in Prism,
 # which asks a fresh confirmation. Prism's Confirm on this device opens the
-# shell's own page, which draws the change CYFR holds (key.create); its
+# shell's own page, which asks the change CYFR holds in its operation's
+# words ("Make the API key proof-key?"); its
 # Cancel signs nothing, a wrong PIN confirms nothing, and the PIN again
 # confirms it, after which the key is made. The home's record of the
 # confirmation (its database, read as root) says which client gave it.
@@ -830,14 +831,14 @@ screen_confirms() {
   # that it was that link.
   screen_press 'Confirm on this device' || fail "the screen did not press Prism's Confirm on this device ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-drawn "$since" 60
-  check "Confirm on this device opened the screen's own page, which draws the key CYFR is asked to make" \
-    sh -c 'grep -q "Confirm on this device" "$1" && grep -q key.create "$1"' sh "$GUEST_DIR/shell-confirm-drawn.html"
+  check "Confirm on this device opened the screen's own page, which asks for the key CYFR is asked to make in its words" \
+    sh -c 'grep -q "Confirm on this device" "$1" && grep -qF "Make the API key proof-key?" "$1"' sh "$GUEST_DIR/shell-confirm-drawn.html"
   check "screenshot screen-confirm-drawn.png" guest_screenshot screen-confirm-drawn.png
   ref=$CONFIRM_REF
   [ -n "$ref" ] || return 0
   shell_page confirm-plain
   check "a local program's plain read of the page is shown neither the change nor its reference" \
-    sh -c '! grep -q key.create "$1" && ! grep -qF "$2" "$1" && grep -q "A confirmation is open" "$1"' sh "$GUEST_DIR/shell-confirm-plain.html" "$ref"
+    sh -c '! grep -qF "Make the API key" "$1" && ! grep -q key.create "$1" && ! grep -qF "$2" "$1" && grep -q "A confirmation is open" "$1"' sh "$GUEST_DIR/shell-confirm-plain.html" "$ref"
 
   step "Cancel signs nothing"
   check "the confirmation's Cancel is tapped" screen_press Cancel
@@ -856,7 +857,7 @@ screen_confirms() {
   since=$(guest_ssh 'date +%s')
   screen_press 'Confirm on this device' || fail "the screen did not press Prism's Confirm on this device ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-again "$since" 60
-  check "Confirm on this device draws it again" grep -q key.create "$GUEST_DIR/shell-confirm-again.html"
+  check "Confirm on this device draws it again" grep -qF "Make the API key proof-key?" "$GUEST_DIR/shell-confirm-again.html"
   check "a wrong PIN, 000000, is tapped into the confirmation and its Confirm tapped" confirm_tapped 000000
   sleep 6
   confirm_page confirm-wrong

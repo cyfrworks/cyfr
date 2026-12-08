@@ -146,7 +146,11 @@ defmodule Sanctum.Providers.Door do
           ],
           scope: :platform,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Make administrator",
+            sentence: "They may change this CYFR's settings for everyone on it."
+          }
         ),
         Operation.new(
           "door",
@@ -162,7 +166,11 @@ defmodule Sanctum.Providers.Door do
           scope: :platform,
           reduces_authority: true,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Unmark the administrator",
+            sentence: "They no longer change this CYFR's settings for everyone on it."
+          }
         )
       ],
       description:

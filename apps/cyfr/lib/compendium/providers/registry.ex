@@ -123,7 +123,15 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          words: %{
+            title: "Issue a token for the registry namespace",
+            sentence: "Whoever holds it publishes to this namespace until you revoke it.",
+            labels: %{
+              "label" => "Label",
+              "registry" => "Registry"
+            }
+          }
         ),
         Operation.new(
           "registry",

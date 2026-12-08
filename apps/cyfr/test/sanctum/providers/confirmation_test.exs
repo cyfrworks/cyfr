@@ -31,6 +31,10 @@ defmodule Sanctum.Providers.ConfirmationTest do
   alias Sanctum.TestContext
   alias Sanctum.TestContext.Authenticator
 
+  # The entry `pending` answers, as every client of the person reads it,
+  # the box's own screen among them (`apps/codex/internal/shell`).
+  @pending_vectors Path.expand("../../../../../tests/fixtures/confirmation_pending.json", __DIR__)
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     Prima.Test.RateLimiter.reset!()
@@ -326,6 +330,28 @@ defmodule Sanctum.Providers.ConfirmationTest do
 
       # A person's browser proves it by a passkey of their account.
       assert record.methods == ["passkey"]
+    end
+
+    test "pending carries the words its operation declares, as the shared vector holds them",
+         %{session_ctx: session_ctx} do
+      vectors = @pending_vectors |> File.read!() |> Jason.decode!()
+      record = pending!(session_ctx, asked!(session_ctx))
+      names = &(&1 |> Map.keys() |> Enum.map(fn key -> to_string(key) end) |> Enum.sort())
+
+      assert names.(record) == vectors["entry_fields"]
+      assert names.(record.words) == vectors["words_fields"]
+
+      # Each case's words are its operation's declaration, labels and all,
+      # so the vector the box's screen draws from moves with them.
+      for %{"entry" => entry} <- vectors["cases"] do
+        declared = entry["operation"] |> Sanctum.Catalog.words() |> Map.put_new(:labels, %{})
+        assert Jason.decode!(Jason.encode!(declared)) == entry["words"], entry["operation"]
+      end
+
+      [%{"entry" => credential} | _] = vectors["cases"]
+      assert record.operation == credential["operation"]
+      assert Jason.decode!(Jason.encode!(record.words)) == credential["words"]
+      refute Map.has_key?(record.preview, "words")
     end
 
     test "two identical requests open two records, each listed with its own ref",
