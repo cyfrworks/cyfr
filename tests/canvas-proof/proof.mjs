@@ -2401,10 +2401,10 @@ async function stepSelfFocusQuiet(page, name) {
 // A recorder on the shell's page: when the system layer opens and closes,
 // and each pointerdown and click on the page with the system layer control
 // it landed on, on the wall clock the proof's own clock shares.
-const CARD_RECORDER = `(() => {
+const cardRecorder = (layerId) => `(() => {
   if (window.__cardRec) return;
   const rec = (window.__cardRec = { opens: [], closes: [], inputs: [] });
-  const layer = document.getElementById("system-layer-desktop");
+  const layer = document.getElementById(${JSON.stringify(layerId)});
   if (!layer) return;
   let open = layer && layer.dataset.open === "true";
   new MutationObserver(() => {
@@ -2446,7 +2446,7 @@ async function stepCardDoubleClick(page, name) {
   const made = await ask({ op: "schedule", name: `proof-double-${name}` });
   if (!made || !made.id) throw new Error(`the double-click step's schedule was not made: ${JSON.stringify(made)}`);
   await shown.frame.evaluate(([id, to]) => window.__canvas.target(id, to), [made.id, `proof-double-renamed-${name}`]);
-  await page.evaluate(CARD_RECORDER);
+  await page.evaluate(cardRecorder("system-layer-desktop"));
   const decisions = () => shown.frame.evaluate(() => window.__canvas.decisions());
   const raisedCard = () => lib.waitFor(async () => {
     const p = await prompt(page);
@@ -2505,48 +2505,64 @@ async function stepCardDoubleClick(page, name) {
 
 // question_double_click (F5): two questions of one reagent queued for the
 // person (the fixture opens them, as a run's asks with no runner), and the
-// person double-clicks "Always" on the card of the first; recorded per gap:
-// which question each card showed, what each click landed on, and each
-// question's state afterwards.
+// person double-clicks "Always" on the first card at each gap. A question's
+// card is drawn by a page's listening layer, never by the canvas shell's
+// own (system_layer.ex), so the person meets it on a page of the console:
+// Schedules, opened in a tab of its own. Recorded per gap: which question
+// each card showed, what each click landed on, and each question's state.
 const QUESTION_GAPS_MS = [120, 300];
 async function stepQuestionDoubleClick(page, name) {
-  await showCanvas(page, "markets");
-  await page.evaluate(CARD_RECORDER);
-  const shownRef = () => page.$eval('#system-layer-desktop-dialog section[data-test="question"]', (s) => s.dataset.ref).catch(() => null);
-  const trials = {};
-  for (const gap of QUESTION_GAPS_MS) {
-    // A reagent of each trial's own: an "Always" a trial records would
-    // answer the next trial's question of the same action as it is asked.
-    const opened = await ask({ op: "questions", name: `question-target-${name}-${gap}` });
-    const qs = opened && opened.questions;
-    if (!Array.isArray(qs) || qs.length !== 2) throw new Error(`the fixture opened no two questions: ${JSON.stringify(opened)}`);
-    const refs = qs.map((q) => q.ref);
-    try {
-      const first = await lib.waitFor(async () => {
-        const p = await prompt(page);
-        const ref = p && p.kind === "question" ? await shownRef() : null;
-        return ref && refs.includes(ref) ? ref : null;
-      }, { timeoutMs: 20_000, what: "the first question's card" });
-      const always = await page.$(`#system-layer-desktop-dialog button[data-choice="allow_always_this_caller"]`).then((el) => el && el.boundingBox());
-      if (!always) throw new Error("the question card's Always could not be measured");
-      const rec0 = await cardRec(page);
-      const at = await doubleClick(page, always.x + always.width / 2, always.y + always.height / 2, gap);
-      await sleep(2500);
-      const rec1 = await cardRec(page);
-      const after = await shownRef();
-      const states = await ask({ op: "question_state", refs: JSON.stringify(refs) });
-      trials[`gap_${gap}ms`] = {
-        first_shown: first === refs[0] ? "first asked" : "second asked",
-        shown_after: after === null ? null : after === first ? "the same question" : refs.includes(after) ? "the other question" : "another",
-        shell_inputs: rec1.inputs.slice(rec0.inputs.length).map((i) => ({ ...i, at: i.at - at })),
-        states: ((states && states.questions) || []).map((s) => ({ asked: s.ref === refs[0] ? "first" : "second", shown_first: s.ref === first, action: s.action, state: s.state, standing: s.standing, none_reason: s.none_reason })),
-      };
-    } finally {
-      await ask({ op: "questions_end", runs: JSON.stringify(qs.map((q) => ({ execution_id: q.execution_id, attempt_id: q.attempt_id }))) });
-      await lib.waitFor(async () => ((await prompt(page)) === null ? true : null), { timeoutMs: 15_000, what: "the question cards gone" }).catch(() => null);
+  const tab = await page.context().newPage();
+  try {
+    await tab.goto(`${SHELL_URL}/schedules`);
+    await tab.waitForSelector("#system-layer", { state: "attached", timeout: 30_000 });
+    await tab.evaluate(cardRecorder("system-layer"));
+    const dialog = "#system-layer-dialog";
+    const shownRef = () => tab.$eval(`${dialog} section[data-test="question"]`, (s) => s.dataset.ref).catch(() => null);
+    const open = () => tab.evaluate(() => {
+      const layer = document.getElementById("system-layer");
+      return !!layer && layer.dataset.open === "true";
+    }).catch(() => false);
+    const trials = {};
+    for (const gap of QUESTION_GAPS_MS) {
+      // A reagent of each trial's own: an "Always" a trial records would
+      // answer the next trial's question of the same action as it is asked.
+      const opened = await ask({ op: "questions", name: `question-target-${name}-${gap}` });
+      const qs = opened && opened.questions;
+      if (!Array.isArray(qs) || qs.length !== 2) throw new Error(`the fixture opened no two questions: ${JSON.stringify(opened)}`);
+      const refs = qs.map((q) => q.ref);
+      try {
+        const first = await lib.waitFor(async () => {
+          const ref = (await open()) ? await shownRef() : null;
+          return ref && refs.includes(ref) ? ref : null;
+        }, { timeoutMs: 20_000, what: "the first question's card" });
+        const always = await tab.$(`${dialog} button[data-choice="allow_always_this_caller"]`).then((el) => el && el.boundingBox());
+        if (!always) throw new Error("the question card's Always could not be measured");
+        const rec0 = await cardRec(tab);
+        const at = await doubleClick(tab, always.x + always.width / 2, always.y + always.height / 2, gap);
+        await sleep(2500);
+        const rec1 = await cardRec(tab);
+        const after = (await open()) ? await shownRef() : null;
+        const states = await ask({ op: "question_state", refs: JSON.stringify(refs) });
+        trials[`gap_${gap}ms`] = {
+          first_shown: first === refs[0] ? "first asked" : "second asked",
+          shown_after: after === null ? null : after === first ? "the same question" : refs.includes(after) ? "the other question" : "another",
+          card_opened_after_first_click_ms: (() => {
+            const t = rec1.opens.slice(rec0.opens.length).find((o) => o >= at);
+            return t === undefined ? null : t - at;
+          })(),
+          shell_inputs: rec1.inputs.slice(rec0.inputs.length).map((i) => ({ ...i, at: i.at - at })),
+          states: ((states && states.questions) || []).map((s) => ({ asked: s.ref === refs[0] ? "first" : "second", shown_first: s.ref === first, action: s.action, state: s.state, standing: s.standing, none_reason: s.none_reason })),
+        };
+      } finally {
+        await ask({ op: "questions_end", runs: JSON.stringify(qs.map((q) => ({ execution_id: q.execution_id, attempt_id: q.attempt_id }))) });
+        await lib.waitFor(async () => ((await open()) ? null : true), { timeoutMs: 15_000, what: "the question cards gone" }).catch(() => null);
+      }
     }
+    note("question_double_click", name, true, { page: "Schedules", trials });
+  } finally {
+    await tab.close().catch(() => null);
   }
-  note("question_double_click", name, true, { trials });
   await showCanvas(page, "start");
 }
 
