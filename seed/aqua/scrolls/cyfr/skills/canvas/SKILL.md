@@ -39,7 +39,13 @@ streams.
   create or update, a feed's binding or removal, the layout, an
   operation that asks for their confirmation) asks the person first:
   the tap opens CYFR's own prompt showing what would run, and it runs
-  only once they approve. Publish refuses a read, an administrator's
+  only once they approve. Some of the person's own acts no frame asks
+  for, by a control or a request: answering a reagent's question and
+  giving or removing its standing answers (`question.answer`,
+  `question.set`, `question.forget`), removing a device
+  (`pairing.remove`), deleting a vault entry (`vault.delete`) and
+  turning on your browser (`browser.turn_on`); the person makes them on
+  CYFR's own pages. Publish refuses those, a read, an administrator's
   operation, one that runs only inside a run and the `profile` tool's,
   naming why. A `feed.press` control's pick fills its `pick` argument, for a
   feed action that names a `pick`. A retry control picks a failed run
@@ -159,7 +165,8 @@ names the canvas by its reference with no version, of any publisher:
   `dismissed` or `too_soon`; a cancelled confirmation carries no reason);
   its `requested` promise holds the request's id while it waits. Declare a control instead for a
   fixed act the canvas offers on a tap: the person sees it in the
-  canvas's grant before it ever runs. Never put a secret in a request.
+  canvas's grant before it ever runs. Never put a secret in a request,
+  nor an operation no frame asks for.
 - `cyfr.settings(page, ref)` opens one of CYFR's pages; an
   `attention.changes` item whose `destination` names a page (a run, a
   schedule or a file offer) opens with

@@ -160,6 +160,15 @@ defmodule Compendium.Tincture.Rules do
   # runs it and no request asks for it, so no prompt is drawn for it.
   @card_act "card.act"
 
+  # The person's own acts no frame names, by control or request, though
+  # each asks for the person's confirmation: a reagent's questions and
+  # standing answers, which a frame's request would show the person on
+  # CYFR's generic card as a raw preview whose standing answer reads as a
+  # digest; a device's removal; a vault entry's deletion; and turning on
+  # Aqua's browser. The person makes each on CYFR's own pages.
+  @frames_refused ~w(question.answer question.set question.forget browser.turn_on
+                     vault.delete pairing.remove)
+
   # The person's own acts: each tool only an agent asks for, which binds
   # or ends a feed, schedules or rearranges the screen, and, beside them,
   # every operation that asks for the person's own confirmation (consent
@@ -723,8 +732,9 @@ defmodule Compendium.Tincture.Rules do
   for the person's own confirmation). Refused, naming which: an
   operation no provider declares, a step of a grant's consent walk
   (`consent: :staging`, or the `profile` tool's; a desktop asks for a
-  grant itself), an
-  administrator's (`scope: :platform` or the `admin` permission), one
+  grant itself), one no frame asks for
+  (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's
+  (`scope: :platform` or the `admin` permission), one
   reachable only inside a run, every `read`, and `#{@card_act}`, which a
   canvas sends with `cyfr.card` alone.
   """
@@ -761,8 +771,9 @@ defmodule Compendium.Tincture.Rules do
   (`Prima.TinctureWire`'s `request`): one of the person's own acts, a tool
   only an agent asks for (`#{Enum.join(@persons_controls, "`, `")}`) or
   an operation that asks for the person's own confirmation, which is
-  neither a read, a step of a grant's consent walk, an administrator's
-  nor reachable only inside a run. Refused, naming which, otherwise, and
+  neither a read, a step of a grant's consent walk, one no frame asks
+  for (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's nor
+  reachable only inside a run. Refused, naming which, otherwise, and
   `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`. A
   grant is asked for as `grant`, never by an operation of its walk.
   """
@@ -792,17 +803,25 @@ defmodule Compendium.Tincture.Rules do
   end
 
   # What the person may be asked for at all: an operation of their own,
-  # outside a run, that changes something, and not a step of the walk a
-  # grant's own prompt takes. The consent tool's operations are that walk
-  # whatever their class: a grant is previewed as Sanctum's typed rows in
-  # the grant prompt, and a frame naming a grant's bindings would show
-  # the person less than the grant it makes.
+  # outside a run, that changes something, not one of `@frames_refused`,
+  # and not a step of the walk a grant's own prompt takes. The consent
+  # tool's operations are that walk whatever their class: a grant is
+  # previewed as Sanctum's typed rows in the grant prompt, and a frame
+  # naming a grant's bindings would show the person less than the grant
+  # it makes.
   defp askable(declared, operation, where) do
     cond do
       declared.consent == :staging or String.starts_with?(operation, @consent_tool) ->
         refuse(
           "#{where}, a step of a grant's consent walk: a canvas asks for a grant itself, " <>
             "and the person grants in CYFR's grant prompt"
+        )
+
+      operation in @frames_refused ->
+        refuse(
+          "#{where}, which no frame asks for: a reagent's questions and standing answers, " <>
+            "a device's removal, a vault entry's deletion and Aqua's browser are the " <>
+            "person's own, on CYFR's pages"
         )
 
       declared.scope == :platform or declared.permission == :admin ->
