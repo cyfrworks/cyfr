@@ -250,7 +250,8 @@ fn args ->
         '<button id="press3" type="button">Refresh three</button>' +
         '<button id="later" type="button">Refresh later</button>' +
         '<button id="grant" type="button">Grant grant-target</button>' +
-        '<button id="request" type="button">Request rename</button></p>'
+        '<button id="request" type="button">Request rename</button></p>' +
+        '<button id="request-down" type="button" style="display:none">Request on press</button>'
       const chart = document.getElementById("chart")
       const seen = document.getElementById("seen")
       let binding = null
@@ -273,7 +274,11 @@ fn args ->
       // are kept, in the order they were asked.
       let target = null
       const decisions = []
-      document.getElementById("request").addEventListener("click", () => {
+      document.getElementById("request").addEventListener("click", () => requestNow())
+      // The `card_double_click` step's button: it asks on the press's
+      // pointerdown, before its click, where the step placed it.
+      document.getElementById("request-down").addEventListener("pointerdown", () => requestNow())
+      function requestNow() {
         if (target === null) return
         const asked = cyfr.request("schedule.update", { schedule_id: target.id, name: target.name })
         const entry = { requested: null, decision: null }
@@ -284,7 +289,12 @@ fn args ->
         asked.then((decision) => {
           entry.decision = decision
         })
-      })
+      }
+
+      // The focus the `self_focus_quiet` step reads: at its timer, whether
+      // the page held activation and its document focus before and after it
+      // focused itself (`window` or `element`) or did nothing (`none`).
+      const focusRecords = []
 
       function onEvent(event) {
         const data = event && event.data
@@ -355,6 +365,33 @@ fn args ->
             }
             press()
           }, ms)
+        },
+        // As scheduleFocusPress, with what the page held at its timer kept
+        // (focusRecords); the step sets the timer past the activation the
+        // evaluation that sets it gives.
+        scheduleFocusQuiet: (mode, ms) => {
+          setTimeout(() => {
+            const active = () => (navigator.userActivation ? navigator.userActivation.isActive : null)
+            const entry = { mode, active_before: active(), focus_before: document.hasFocus() }
+            try {
+              if (mode === "window") window.focus()
+              else if (mode === "element") document.getElementById("press").focus()
+            } catch (_error) {
+              entry.threw = true
+            }
+            entry.focus_after = document.hasFocus()
+            entry.element_focused = document.activeElement === document.getElementById("press")
+            focusRecords.push(entry)
+            press()
+          }, ms)
+        },
+        focusRecords: () => focusRecords.slice(),
+        // Places the request-on-press button over the viewport point
+        // (x, y) of this frame, as a canvas may place any of its controls.
+        placeRequestDown: (x, y) => {
+          const el = document.getElementById("request-down")
+          el.style.cssText = `display:block;position:fixed;left:${x - 80}px;top:${y - 30}px;width:160px;height:60px;z-index:9`
+          return true
         }
       })
       cyfr.ready()
@@ -558,6 +595,157 @@ fn args ->
           end
 
         answer.(%{expired: expired})
+
+      # Two questions of a reagent `name` that declares two actions, each
+      # opened by a running root of its own as the host hands an ask on
+      # (`Sanctum.Questions.ask/4`), with no runner: the
+      # `question_double_click` step's queue.
+      ["questions", token, name] ->
+        # A failure answers its message and the top of its stack (no
+        # arguments), so the proof records why no question opened.
+        try do
+          ctx = establish.(token)
+
+          unless match?(
+                   {:ok, _},
+                   Compendium.inspect_entry(
+                     ctx,
+                     Prima.EntryRef.build("r", "local", name, "1.0.0")
+                   )
+                 ) do
+            publish_guest.(ctx, name, %{
+              "name" => name,
+              "version" => "1.0.0",
+              "publisher" => "local",
+              "description" => "The canvas proof's reagent whose questions the person answers.",
+              "asks" => [
+                %{"name" => "delete_table", "title" => "delete a table"},
+                %{"name" => "delete_rows", "title" => "delete rows from a table"}
+              ]
+            })
+          end
+
+          reference = Prima.EntryRef.build("r", "local", name, "1.0.0")
+          {:ok, %{"release_digest" => digest}} = Compendium.inspect_entry(ctx, reference)
+
+          opened =
+            for {action, summary} <- [
+                  {"delete_table", "Drop the table users in the project acme"},
+                  {"delete_rows", "Delete every row of the table orders in the project acme"}
+                ] do
+              id = Prima.UUID7.execution_id()
+
+              {:ok, grant} =
+                Sanctum.ExecutionStanding.capture(
+                  Sanctum.Context.internal(ctx.instance,
+                    athanor_id: ctx.athanor_id,
+                    scope: :athanor
+                  )
+                )
+
+              {:ok, %{attempt: attempt}} =
+                Arca.Execution.admit(
+                  ctx.instance,
+                  %{
+                    id: id,
+                    root_execution_id: id,
+                    reference: reference,
+                    user_id: ctx.user_id,
+                    athanor_id: ctx.athanor_id,
+                    function: "api#run",
+                    origin: :interactive
+                  },
+                  lease_until: DateTime.add(DateTime.utc_now(), 600, :second),
+                  grant: grant,
+                  verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+                )
+
+              run = %{
+                execution_id: id,
+                attempt_id: attempt.attempt,
+                root_execution_id: id,
+                reagent_ref: reference,
+                release_digest: digest,
+                caller: "person",
+                deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+              }
+
+              request = %{action: action, summary: summary, operation: summary, masked: false}
+
+              request =
+                Map.put(
+                  request,
+                  :request_digest,
+                  Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(request)),
+                    case: :lower
+                  )
+                )
+
+              {:pending, ref} =
+                Sanctum.Questions.ask(%{ctx | origin: :interactive}, run, 1, request)
+
+              %{ref: ref, action: action, execution_id: id, attempt_id: attempt.attempt}
+            end
+
+          answer.(%{questions: opened})
+        rescue
+          error ->
+            answer.(%{
+              error: Exception.message(error),
+              at: __STACKTRACE__ |> Enum.take(4) |> Enum.map(&Exception.format_stacktrace_entry/1)
+            })
+        end
+
+      # Each question's row as the store holds it: its state and answer.
+      ["question_state", token, refs] ->
+        ctx = establish.(token)
+
+        states =
+          for ref <- Jason.decode!(refs) do
+            case Arca.Questions.get(Sanctum.Context.actor(ctx), ref) do
+              {:ok, row} ->
+                %{
+                  ref: ref,
+                  action: row.action,
+                  state: row.state,
+                  none_reason: row.none_reason,
+                  standing: row.standing_answer_id != nil,
+                  decided_at: row.decided_at
+                }
+
+              {:error, reason} ->
+                %{ref: ref, error: inspect(reason)}
+            end
+          end
+
+        answer.(%{questions: states})
+
+      # The runs the questions were asked by, ended, so a question still
+      # open is withdrawn and leaves the person's queue.
+      ["questions_end", token, runs] ->
+        ctx = establish.(token)
+
+        ended =
+          for %{"execution_id" => id, "attempt_id" => attempt} <- Jason.decode!(runs) do
+            case Arca.Execution.record_end(
+                   Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id),
+                   id,
+                   "cancelled",
+                   %{completed_at: DateTime.utc_now(), duration_ms: 1},
+                   attempt,
+                   grant: :stored,
+                   verify: fn _grant -> :ok end
+                 ) do
+              {:ok, %{closed_questions: closed}} ->
+                :ok = Sanctum.Questions.ended(ctx.instance, ctx.athanor_id, closed, :withdrawn)
+                %{execution_id: id, closed: length(closed)}
+
+              other ->
+                %{execution_id: id, error: inspect(other)}
+            end
+          end
+
+        answer.(%{ended: ended})
 
       ["thread", token, title, canvas] ->
         ctx = establish.(token)

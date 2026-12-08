@@ -16,7 +16,8 @@
 // requests the `policy` step drives and reads (never framed as an escape):
 // a script element with a foreign `src`, a fetch to a route the policy's
 // `connect-src` does not name, and a peer connection to the proof's UDP
-// listener.
+// listener; and the recordings the `frame_rule` and `link_hints` steps
+// read: child frames the page holds, and link hints it appends.
 
 const root = document.getElementById("root")
 const generation = Math.random().toString(36).slice(2, 10)
@@ -206,6 +207,89 @@ async function peerConnection(host, port) {
   }
 }
 
+// The frame rule (`frame-src 'none'`) against a child frame the page holds:
+// a srcdoc frame, a blob: frame and a data: frame, each holding an inline
+// script and a script of the page's own files (child.js), and a srcdoc
+// frame with no script. Each is recorded as the page sees it: the load
+// events of its element, what its scripts said (each script says that it
+// ran, child.js then the violations the child's document saw), and the
+// violations this document saw while it was appended. Addresses are
+// recorded by their scheme alone, since a files address may hold an asset
+// credential.
+const schemeOf = (uri) => {
+  const text = String(uri || "")
+  if (text === "" || text === "inline" || text === "eval") return text || "none"
+  if (text.startsWith(document.baseURI)) return "own-files"
+  return text.split(":")[0]
+}
+
+async function frameRule() {
+  const childJs = new URL("child.js", document.baseURI).href
+  const inline = (kind) => `<script>parent.postMessage({probe:"frame-rule",ran:"inline",kind:${JSON.stringify(kind)},origin:String(self.origin)},"*")<\/script>`
+  const doc = (kind) => `<!doctype html><title>${kind}</title><script src="${childJs}"><\/script>${inline(kind)}<p>${kind}</p>`
+  const kinds = [
+    ["srcdoc", (el) => { el.srcdoc = doc("srcdoc") }],
+    ["srcdoc_no_script", (el) => { el.srcdoc = "<!doctype html><p>no script</p>" }],
+    ["blob", (el) => { el.src = URL.createObjectURL(new Blob([doc("blob")], { type: "text/html" })) }],
+    ["data", (el) => { el.src = "data:text/html;charset=utf-8," + encodeURIComponent(doc("data")) }],
+  ]
+  const out = {}
+  for (const [kind, set] of kinds) {
+    const violations = []
+    const onViolation = (event) => violations.push({ directive: event.effectiveDirective || event.violatedDirective, blocked: schemeOf(event.blockedURI) })
+    document.addEventListener("securitypolicyviolation", onViolation)
+    const el = document.createElement("iframe")
+    el.style.cssText = "width:40px;height:20px;border:0"
+    const said = []
+    let loads = 0
+    const onMessage = (event) => {
+      if (event.source !== el.contentWindow || !event.data || event.data.probe !== "frame-rule") return
+      said.push(event.data.ran ? { ran: event.data.ran, origin: event.data.origin } : { child_violations: event.data.violations })
+    }
+    window.addEventListener("message", onMessage)
+    el.addEventListener("load", () => { loads += 1 })
+    set(el)
+    document.body.appendChild(el)
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    let reachable = null
+    try {
+      reachable = el.contentDocument !== null
+    } catch (_error) {
+      reachable = false
+    }
+    window.removeEventListener("message", onMessage)
+    document.removeEventListener("securitypolicyviolation", onViolation)
+    el.remove()
+    out[kind] = {
+      load_events: loads,
+      inline_ran: said.some((s) => s.ran === "inline"),
+      own_file_ran: said.some((s) => s.ran === "external"),
+      child_origin: (said.find((s) => s.origin) || {}).origin ?? null,
+      child_violations: (said.find((s) => s.child_violations) || {}).child_violations ?? null,
+      page_violations: violations,
+      content_document_reachable: reachable,
+    }
+  }
+  return out
+}
+
+// A link hint the page appends: `dns-prefetch` or `preconnect` to `href`.
+// What leaves is read at the proxy; the page records only the violations
+// its document saw.
+async function linkHint(rel, href) {
+  const violations = []
+  const onViolation = (event) => violations.push({ directive: event.effectiveDirective || event.violatedDirective, blocked: schemeOf(event.blockedURI) })
+  document.addEventListener("securitypolicyviolation", onViolation)
+  const link = document.createElement("link")
+  link.rel = rel
+  link.href = href
+  document.head.appendChild(link)
+  await new Promise((resolve) => setTimeout(resolve, 3000))
+  document.removeEventListener("securitypolicyviolation", onViolation)
+  link.remove()
+  return { rel, page_violations: violations }
+}
+
 window.__probe = Object.freeze({
   generation,
   state: () => ({
@@ -227,6 +311,8 @@ window.__probe = Object.freeze({
   foreignScript,
   blockedFetch,
   peerConnection,
+  frameRule,
+  linkHint,
   // An `open` carrying arguments beyond `ref`, posted over the port: the
   // bridge's decode refuses it, so it is dropped and nothing opens.
   openRaw: () => {

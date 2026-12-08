@@ -166,6 +166,12 @@ async function connectPhase() {
   const first = await sessionCookie(w)
   row("prism", !!first, "the admitted device opens Prism in the content window, signed in", {url: bare(w.webContents.getURL())})
 
+  // The app's focus (R6), recorded and not asserted, as the forced crash
+  // below: whether the canvas frame Prism shows takes focus by script
+  // after a click elsewhere, and whether its press is then forwarded.
+  record.appFocus = await appFocus(w)
+  log(`app focus: ${JSON.stringify(record.appFocus)}`)
+
   // A frame of Prism's page, of its own origin, which the page allows the
   // camera and the microphone. Prism's own permissions policy leaves both
   // to its origin and names neither passkey call: what refuses here is the
@@ -371,6 +377,128 @@ async function connectPhase() {
     signOuts.length === 0 && sessionLost.within,
   "cyfr's loss closes the content and tells the person; the device's session ends with its channel, with no sign-out of the app's",
   {told: told.replace(/^.*<p>/, "").replace(/<\/p>$/, ""), before, ended: sessionLost, signOuts})
+}
+
+// R6 of the first-run plan (docs/plans/first-run-ux/plan.md, section 4),
+// the canvas proof's `self_focus_quiet` (tests/canvas-proof/proof.mjs) in
+// the app: for a click on the shell page (a block the step lays over it,
+// which the bridge's chrome inputs hear as a press on the bar) and for a
+// click in a sibling window (a sandboxed frame the step lays beside the
+// canvas, of an origin of its own, as a canvas window is), the canvas's
+// frame, half a second after the click, does nothing (`none`), calls
+// `window.focus()` or focuses a button of its own, and then presses
+// (`cyfr.press`, a control no canvas declares). The frame records its
+// activation and focus around its call; the press's answer is the
+// bridge's judgement: `cancelled` with no reason when the shell held no
+// activation or the frame was not its active element, `too_soon` when the
+// shell's own input had just spent the activation, any other answer the
+// CYFR's, the press forwarded. Every script here runs without the user
+// gesture the proof's `js` gives, so only the click activates anything.
+// The click is the DevTools protocol's (Input.dispatchMouseEvent), which
+// the engine routes to the frame under the point as a person's click: the
+// webContents' own sendInputEvent hands it to the top page's widget, so a
+// click over a frame of another process reaches the shell. The shell and
+// the sibling record which of them heard it. Nothing is asserted, and a
+// step that cannot be read is recorded so.
+const FOCUS_TIMER_MS = 6_000
+const CLICK_BEFORE_MS = 500
+async function appFocus(w) {
+  const wc = w.webContents
+  const quiet = (target, code) => target.executeJavaScript(code, false)
+  const out = {versions: {electron: process.versions.electron, chrome: process.versions.chrome}}
+  const cdp = wc.debugger
+  const attached = !cdp.isAttached()
+  try {
+    if (attached) cdp.attach("1.3")
+    out.engine = await quiet(wc, `({brands: navigator.userAgentData ? navigator.userAgentData.brands.map((b) => b.brand + " " + b.version) : null,
+      platform: navigator.userAgentData ? navigator.userAgentData.platform : null, userAgent: navigator.userAgent})`)
+    const shell = await waitFor(() => quiet(wc, `(() => {
+      const el = document.querySelector('[data-canvas-shown="true"] > iframe[data-frame-kind="canvas"]')
+      return el ? {id: el.dataset.frameId, state: el.dataset.frameState, inert: el.inert} : null })()`), "the canvas shown", 30_000)
+      .catch((e) => ({unread: String(e.message)}))
+    out.shell = shell
+    if (!shell.id) return out
+    const frames = wc.mainFrame.framesInSubtree.filter((f) => f.url.includes("/_c/v1/"))
+    const ids = await Promise.all(frames.map((f) => quiet(f, `window.cyfr ? window.cyfr.frame : null`).catch(() => null)))
+    const canvas = frames[ids.indexOf(shell.id)]
+    if (!canvas) return {...out, unread: "no frame of the shown canvas's id", ids}
+    // The click targets, laid over the shell page at its top left.
+    const boxes = await quiet(wc, `(() => {
+      const on = (el, css) => { el.style.cssText = "position:fixed;z-index:2147483647;pointer-events:auto;" + css; document.body.appendChild(el); return el }
+      const block = on(document.createElement("div"), "left:8px;top:8px;width:48px;height:48px;background:#888")
+      block.id = "r6-shell"
+      const sibling = document.createElement("iframe")
+      sibling.id = "r6-sibling"; sibling.name = "r6-sibling"; sibling.setAttribute("sandbox", "allow-scripts")
+      sibling.srcdoc = "<p>a sibling window</p>"
+      on(sibling, "left:64px;top:8px;width:160px;height:96px;border:0;background:#fff")
+      const box = (el) => { const r = el.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} }
+      window.__r6heard = []
+      addEventListener("pointerdown", (e) => window.__r6heard.push(e.target.id || e.target.tagName), true)
+      return {shell: box(block), sibling: box(sibling)} })()`)
+    // The sibling's own count of the presses it heard, set by this step
+    // (an inline script of its own would be refused by the page's policy,
+    // which a srcdoc frame inherits).
+    const siblingFrame = await waitFor(() => wc.mainFrame.frames.find((f) => f.name === "r6-sibling" && f.url === "about:srcdoc") ?? null, "the sibling window")
+    await quiet(siblingFrame, `window.heard = 0; addEventListener("pointerdown", () => window.heard++, true); 1`)
+    out.at = boxes
+    // Past any activation the proof's own scripts gave the shell.
+    await sleep(6_000) // sleep-ok: the shell's last scripted activation runs out
+    out.rows = {}
+    for (const target of ["shell", "sibling"]) {
+      for (const mode of ["none", "window", "element"]) {
+        const key = `${target}_${mode}`
+        try {
+          wc.focus()
+          const before = await quiet(wc, `(() => { const el = document.getElementById(${literal(shell.id)})
+            if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur()
+            return {has_focus: document.hasFocus(), active: navigator.userActivation.isActive, dropped: Number(el.dataset.dropped || "0")} })()`)
+          const inFrame = quiet(canvas, `new Promise((done) => setTimeout(async () => {
+            const active = () => navigator.userActivation ? navigator.userActivation.isActive : null
+            const entry = {at: Date.now(), active_before: active(), been_active: navigator.userActivation.hasBeenActive, focus_before: document.hasFocus()}
+            let button = null
+            try {
+              if (${literal(mode)} === "window") window.focus()
+              else if (${literal(mode)} === "element") {
+                button = document.createElement("button"); button.textContent = "r6"; document.body.appendChild(button); button.focus()
+              }
+            } catch (e) { entry.threw = String(e) }
+            entry.focus_after = document.hasFocus()
+            entry.element_focused = button !== null && document.activeElement === button
+            entry.press = await Promise.race([Promise.resolve(window.cyfr.press("r6-probe")).catch((e) => ({threw: String(e)})),
+              new Promise((r) => setTimeout(() => r({outcome: "no answer within 3 s"}), 3000))])
+            if (button) button.remove()
+            done(entry)
+          }, ${FOCUS_TIMER_MS}))`)
+          const heardBefore = await quiet(siblingFrame, `window.heard`)
+          await sleep(FOCUS_TIMER_MS - CLICK_BEFORE_MS) // sleep-ok: the click comes half a second before the frame's timer
+          const {x, y} = boxes[target]
+          const clickedAt = Date.now()
+          await cdp.sendCommand("Input.dispatchMouseEvent", {type: "mouseMoved", x, y})
+          await cdp.sendCommand("Input.dispatchMouseEvent", {type: "mousePressed", x, y, button: "left", clickCount: 1})
+          await cdp.sendCommand("Input.dispatchMouseEvent", {type: "mouseReleased", x, y, button: "left", clickCount: 1})
+          const frameRead = await inFrame
+          const after = await quiet(wc, `(() => { const el = document.getElementById(${literal(shell.id)})
+            const a = document.activeElement
+            const heard = window.__r6heard.splice(0)
+            return {has_focus: document.hasFocus(), active: navigator.userActivation.isActive, active_element_is_frame: a === el,
+              active_element: a ? (a.id || a.tagName) : null, dropped: Number(el.dataset.dropped || "0"), shell_heard: heard} })()`)
+          after.sibling_heard = (await quiet(siblingFrame, `window.heard`)) - heardBefore
+          out.rows[key] = {before, frame: {...frameRead, click_before_timer_ms: frameRead.at - clickedAt}, after,
+            forwarded: !!frameRead.press && !frameRead.press.threw && frameRead.press.outcome !== "cancelled" && frameRead.press.outcome !== "no answer within 3 s"}
+        } catch (e) {
+          out.rows[key] = {unread: String(e?.message ?? e)}
+        }
+        // Past the lifespan of whatever this row spent.
+        await sleep(2_000) // sleep-ok: the bridge's activation lifespan runs out before the next row
+      }
+    }
+  } catch (e) {
+    out.unread = String(e?.message ?? e)
+  } finally {
+    if (attached && cdp.isAttached()) cdp.detach()
+    await quiet(wc, `["r6-shell", "r6-sibling"].forEach((id) => document.getElementById(id)?.remove()); 1`).catch(() => null)
+  }
+  return out
 }
 
 // The engine's forced crash of window `w`'s page, and what followed.
