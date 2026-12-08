@@ -71,3 +71,14 @@ func (s *cliServer) count() int {
 	defer s.mu.Unlock()
 	return len(s.requests)
 }
+
+// subcommand is parent's subcommand by its name or one of its aliases, or
+// nil.
+func subcommand(parent *cobra.Command, name string) *cobra.Command {
+	for _, c := range parent.Commands() {
+		if c.Name() == name || c.HasAlias(name) {
+			return c
+		}
+	}
+	return nil
+}

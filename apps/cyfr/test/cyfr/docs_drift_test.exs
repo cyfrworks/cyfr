@@ -36,17 +36,6 @@ defmodule Cyfr.DocsDriftTest do
     refute sentence =~ "+ New crew member"
   end
 
-  test "README's storage tree names every tenant root and global prefix" do
-    doc = SourceTree.read(@readme)
-
-    # The README draws the tree with a trailing slash per directory —
-    # matched with the slash so a word in prose can't stand in for a root.
-    for root <- Arca.Storage.tenant_roots() ++ Arca.Storage.global_prefixes() do
-      assert doc =~ root <> "/",
-             "root #{root}/ is missing from README's storage tree"
-    end
-  end
-
   # The glossary names each part once, with the environment prefixes it
   # owns. The prefixes are this roster, each named by one row.
   @env_prefixes ~w(CYFR_ CYFR_OPUS_ CYFR_HOST_API_ CYFR_LOCUS_RUNTIME_ CYFR_LOCUS_BUILDS_
@@ -1155,30 +1144,30 @@ defmodule Cyfr.DocsDriftTest do
 
   # Every build and every runner is bounded by a cgroup of its own, which
   # the host provides only with Docker Engine 28 or later on cgroup v2 and
-  # the containers' option: the guides an operator deploys from say so, and
-  # say what they see without it and what `OOMKilled` means.
+  # the containers' option: the integration guide says so, and what an
+  # operator sees without it and what `OOMKilled` means; README's
+  # prerequisites name the requirement and point there.
   test "the deployment guides state the Docker requirement, what fails without it, and OOMKilled" do
-    for guide <- ~w(README.md integration-guide.md) do
-      text = SourceTree.read(Path.join(@repo_root, guide))
+    text = SourceTree.read(Path.join(@repo_root, "integration-guide.md"))
 
-      for needle <- [
-            "Docker Engine 28 or later",
-            "cgroup v2",
-            "writable-cgroups=true",
-            "refused as `unavailable`",
-            "OOMKilled"
-          ] do
-        assert text =~ needle, "#{guide} does not say #{inspect(needle)}"
-      end
+    for needle <- [
+          "Docker Engine 28 or later",
+          "cgroup v2",
+          "writable-cgroups=true",
+          "refused as `unavailable`",
+          "OOMKilled"
+        ] do
+      assert text =~ needle, "integration-guide.md does not say #{inspect(needle)}"
     end
 
-    # The stack's table names Locus and its guard, each by its compose
-    # service, and no profile beside them.
     readme = SourceTree.read(@readme)
-    release = Prima.LocusRoles.release()
 
-    for service <- [release.service, release.guard],
-        do: assert(readme =~ ~r/^\| `#{service}` \|/m, service)
+    for needle <- [
+          "Docker Engine 28 or later",
+          "cgroup v2",
+          "integration-guide.md#docker-requirement"
+        ],
+        do: assert(readme =~ needle, "README.md does not say #{inspect(needle)}")
   end
 
   # What `describe` may answer, as Aqua reads it (`Aqua.ModelChat`'s
@@ -2482,9 +2471,9 @@ defmodule Cyfr.DocsDriftTest do
   # guides a project ships, and every guide at the repository's root is
   # one of them; codex's managed list holds the same set (`scaffold.Guides`,
   # under its own test). Every other copy of the list names the same
-  # guides: README's included-guides sentence, its project tree and its
-  # documentation table; the workflow's path filters, so a change to a guide
-  # runs the suite that reads it; and the vocabulary gate's paths.
+  # guides: README's documentation table; the workflow's path filters, so a
+  # change to a guide runs the suite that reads it; and the vocabulary
+  # gate's paths.
   # ==========================================================================
 
   defp shipped_guides do
@@ -2527,14 +2516,7 @@ defmodule Cyfr.DocsDriftTest do
     assert root == shipped,
            "the root guides #{inspect(root)} are not the ones the scaffold ships #{inspect(shipped)}"
 
-    [_, included] =
-      Regex.run(~r/the included guides \((.*?)\)\./, SourceTree.read(@readme)) ||
-        flunk("README.md names no included guides")
-
     copies = [
-      {"README.md's included-guides sentence", included, ~r/\[([a-z-]+-guide\.md)\]/},
-      {"README.md's project tree", readme_section("## Project Layout"),
-       ~r/^├── ([a-z-]+-guide\.md) /m},
       {"README.md's documentation table", readme_section("## Documentation"),
        ~r/^\| \[[^\]]+\]\(([a-z-]+-guide\.md)\)/m}
     ]

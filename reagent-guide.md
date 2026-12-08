@@ -143,7 +143,7 @@ world reagent {
 }
 ```
 
-It runs as built: `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
+It runs once you grant it, with **Grant access** on the Compendium page: `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` then answers `"Hello, world!"`.
 
 You can also set up the directory by hand — the sections below describe each file.
 
