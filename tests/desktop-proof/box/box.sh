@@ -236,16 +236,24 @@ if [ "${1:-}" = --session ]; then
   # account not made says which.
   typed boxperson && key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Tab && key space && key Return ||
     broke "wtype did not type"
+  # The box's key names the account the setup page made.
+  named() { python3 -I -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("identifier") else 1)' ~/.cyfr/device/holder.json 2>/dev/null; }
   if ! within 60 sees "saved it"; then
-    ! sees "accept the terms" || broke "the setup page made no account: the account service's terms were not accepted"
-    ! sees "could not be reached" || broke "the setup page made no account: the account service could not be reached"
-    # Which of the setup page's own words it shows instead: the words this
-    # proof reads on that page, never what the screen read (screen.py seen).
-    broke "the setup page did not show the recovery code; of its own words it showed: $(screen seen "Show the passphrase" "Your name, yours for life" "saved it" "accept the terms" "could not be reached" | paste -sd / -)"
+    # What it shows instead, by the shell's own words: the setup page's that
+    # this proof reads and every heading of the shell's pages (headings.txt,
+    # read from its pages as this proof starts), never what the screen read
+    # (screen.py seen); whether the box's key names an account, so whether
+    # the setup was made and only its page not read; and how many windows
+    # labwc shows. Read before any reason is given, so each carries it.
+    mapfile -t headings <"$FIX/headings.txt"
+    showed="of its own words it showed: $(screen seen "Show the passphrase" "Your name, yours for life" "saved it" "accept the terms" "could not be reached" "${headings[@]}" |
+      paste -sd / -); the box's key names an account: $(named && echo yes || echo no); windows shown: $(shown | wc -l)"
+    ! sees "accept the terms" || broke "the setup page made no account: the account service's terms were not accepted; $showed"
+    ! sees "could not be reached" || broke "the setup page made no account: the account service could not be reached; $showed"
+    broke "the setup page did not show the recovery code; $showed"
   fi
   push "saved it" || broke "I saved it could not be pressed"
-  within 60 sh -c 'python3 -I -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get(\"identifier\") else 1)" ~/.cyfr/device/holder.json 2>/dev/null' ||
-    broke "the box's key names no account"
+  within 60 named || broke "the box's key names no account"
   ID=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["identifier"])' ~/.cyfr/device/holder.json)
   within 90 live box -ge 1 || broke "This box holds no session of its first person: $(cat "$OUT/held-box" 2>/dev/null)"
   SHOWN=yes
@@ -462,6 +470,9 @@ printf '{host, {%s}, ["dir.test"]}.\n{lookup, [file, native]}.\n' "${GATEWAY//./
 cp "$HERE/box.sh" "$HERE/screen.py" "$HERE/../screen/tap.py" "$HERE/../screen/toplevels.py" "$HERE/../screen/login1.py" \
   "$HERE/../screen/login1.conf" "$ROOT/apps/codex/cmd/screen/rc.xml" "$ROOT/apps/codex/cmd/screen/menu.xml" "$FIX/"
 cp "$ROOT/apps/codex/internal/holder/bip39_english.txt" "$FIX/bip39.txt"
+# Every heading of the shell's pages, from the pages themselves, which the
+# shell's own tests read: a missed recovery code names the page shown.
+grep -o '<h1>[^<]*</h1>' "$ROOT/apps/codex/internal/shell/pages.go" | sed 's/<\/\{0,1\}h1>//g' | sort -u >"$FIX/headings.txt"
 chmod -R a+rX "$FIX"
 BOX_PORT="$(free_port)"
 SEED_MOUNTS="$FIX/authority.pem:/run/cyfr-proof/authority.pem:ro $FIX/inetrc:/run/cyfr-proof/inetrc:ro" \
