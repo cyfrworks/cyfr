@@ -3277,6 +3277,90 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
+    # The feed's reagent published and granted under the binding's
+    # profile, its runs answered by the scripted worker service.
+    defp runs_scripted!(ctx, name, output) do
+      reference = "r:local.markets"
+      configured = Application.get_env(:cyfr, :locus_runtime_workers)
+
+      Prima.Test.Env.put_app_env(
+        :cyfr,
+        :locus_runtime_workers,
+        Cyfr.Test.ScriptedWorker.workers(reference, configured)
+      )
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+        )
+      end)
+
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      start_supervised!({Cyfr.Test.ScriptedWorker, ref: reference, script: [output]})
+
+      {:ok, entry} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "markets", version: "1.0.0", manifest: "{}"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      profile_id = "prof_feed_#{name}"
+
+      :ok =
+        Sanctum.Test.ConsentFixtures.seed_head!(
+          ctx,
+          %{
+            id: profile_id,
+            kind: :owner,
+            source_ref: reference,
+            label: "default",
+            status: :active
+          },
+          %{
+            id: "consent-#{profile_id}",
+            revision: 1,
+            scope: :versionless,
+            pinned_version: "",
+            invoke_mode: :open_inert,
+            shape_digest: "sha256:shape-#{profile_id}",
+            commit_digest: "sha256:commit-#{profile_id}",
+            resolved_policy:
+              Jason.encode!(%{
+                "canonical" => "jcs-1",
+                "nodes" => %{
+                  reference => %{
+                    "limits" => Prima.Test.AuthorityFixtures.limits_map(%{}),
+                    "edges" => %{"@ingress" => %{}}
+                  }
+                }
+              }),
+            activation: %{reference => entry.release_digest},
+            vault_refs: []
+          }
+        )
+    end
+
+    test "from the visible live canvas, the run it starts is the canvas's, never the person's own",
+         %{conn: conn, ctx: ctx, btc: btc} do
+      runs_scripted!(ctx, "btc", %{"price" => 7.5})
+      view = shell!(conn)
+
+      canvas_verb!(view, canvas(view).id, :press, %{"binding" => btc, "action" => "refresh"})
+
+      assert [%{admission: "admitted", completion: "succeeded"}] = pressed(ctx)
+
+      assert ["tincture:local.markets"] =
+               Arca.Repo.all(
+                 from(e in Arca.Schemas.Execution,
+                   where: e.athanor_id == ^ctx.athanor_id and is_nil(e.parent_execution_id),
+                   select: e.caller
+                 )
+               )
+    end
+
     test "for an undeclared feed, a binding that is not live, or from a hidden or another frame, it is dropped",
          %{conn: conn, ctx: ctx, eth: eth, btc: btc, work: work} do
       view = shell!(conn)

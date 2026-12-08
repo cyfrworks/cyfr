@@ -52,7 +52,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       is prefilled from,
       and `return`, the grant it goes back to: `%{prompt, need}` for a need
       of the app, `%{prompt, from, dep, need}` for a dependency's. Any
-      other prompt names none of them, and nothing is prefilled;
+      other prompt names none of them, and nothing is prefilled; a
+      frame's own ask names `asker`, that frame (`asker?/1`), which the
+      prompt's title and sentence name;
     * `:share` — the sharing sheet (`PrismWeb.SystemLayer.Share`), under
       the action `:credential_sharing`: `entry_id` and `name`, the
       person's own vault entry it shares, and `threads`, the shared
@@ -76,9 +78,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `asker`, the frame that asked: exactly its `name`, as the person's
       listing names the tincture, and its `ref`, a tincture reference,
       `request`, the request's id, which the prompt decides
-      (`Cyfr.Requests.decide/3`) before it runs anything, and, for a
-      canvas control's call, `frame_thread` and `frame_ref` together: the
-      thread and tincture its frame's credential row named at the press,
+      (`Cyfr.Requests.decide/3`) before it runs anything, and, as the
+      shell raises it, `frame_thread` and `frame_ref` together: the
+      thread and tincture its frame's credential row named as it asked,
       which the call runs under (`Sanctum.Context`);
     * `:confirmation` — one pending confirmation as `confirmation.pending`
       lists it: its public `ref`, the `operation` and `action` it confirms,
@@ -320,10 +322,16 @@ defmodule PrismWeb.SystemLayer.Prompt do
        when is_binary(name) and name != "" do
     field = Map.get(subject, :field, @default_field)
     prefill = Map.take(subject, @prefill_keys)
+    asker = Map.get(subject, :asker)
 
-    if map_size(Map.drop(subject, [:name, :field | @prefill_keys])) == 0 and
-         is_binary(field) and Regex.match?(@field_name, field) and prefill?(prefill),
-       do: {:ok, %{name: name, field: field} |> Map.merge(prefill)},
+    if map_size(Map.drop(subject, [:name, :field, :asker | @prefill_keys])) == 0 and
+         is_binary(field) and Regex.match?(@field_name, field) and prefill?(prefill) and
+         (is_nil(asker) or asker?(asker)),
+       do:
+         {:ok,
+          %{name: name, field: field}
+          |> Map.merge(prefill)
+          |> Prima.MapUtil.put_present(:asker, asker)},
        else: {:error, :invalid_prompt}
   end
 

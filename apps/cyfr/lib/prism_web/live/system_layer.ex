@@ -2526,10 +2526,10 @@ defmodule PrismWeb.SystemLayer do
 
   # The call the request names, as the person approved it, which ends the
   # request once it answers. It runs under the person's context carrying
-  # the frame's thread and tincture a control's call was read with at its
-  # press, from the frame's credential row (`PrismWeb.ShellLive`), and
-  # neither for a frame's request. A refusal is reported and said, and
-  # marks the prompt decided: it offers nothing to approve again.
+  # the frame's thread and tincture read from the frame's credential row
+  # as it asked (`PrismWeb.ShellLive`), so what it starts is the frame's.
+  # A refusal is reported and said, and marks the prompt decided: it
+  # offers nothing to approve again.
   defp request_run(socket, %{subject: subject} = prompt) do
     ctx = %{
       socket.assigns.context
@@ -3693,6 +3693,9 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :credential_entry, subject: %{return: _return, provider: provider}}),
     do: "Paste your #{provider} API key"
 
+  defp title(%{kind: :credential_entry, subject: %{asker: %{name: asker}, name: name}}),
+    do: "#{asker} asks you to enter a credential for #{name}"
+
   defp title(%{kind: :credential_entry, subject: %{name: name}}),
     do: "Enter a credential for #{name}"
 
@@ -3769,6 +3772,11 @@ defmodule PrismWeb.SystemLayer do
     do:
       "Approve what this #{PrismWeb.ConsentSheetComponent.word(ref)} may use and reach, as " <>
         "listed below. Nothing is granted until you do."
+
+  defp description(%{kind: :credential_entry, subject: %{asker: %{name: asker}}}),
+    do:
+      "The value goes straight to your vault, sealed at rest. No tincture sees it, #{asker} " <>
+        "included, and it is never shown again."
 
   defp description(%{kind: :credential_entry}),
     do:

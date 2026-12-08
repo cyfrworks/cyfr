@@ -1414,6 +1414,37 @@ describe("a request, from an app's frame as from a canvas's", () => {
     }
   })
 
+  test("an app's credential reaches the view only on an input of the person's in the frame, carrying its ordinal; one dropped is told its prompt closed unsaved", async () => {
+    const bridge = connectBridge({reply: APP, frame: FRAME, app: true})
+    const port = bridge.load()
+    bridge.hook.lifespan = 0
+    const credential = {v: 1, verb: "credential", frame: FRAME, args: {name: "weather-api"}}
+
+    try {
+      await eventually(() => bridge.heard.length === 1)
+      activation("inactive")
+      focus(bridge.el)
+      await send(bridge, port, credential)
+      activation("active")
+      focus({id: "another element"})
+      await send(bridge, port, credential)
+      assert.deepEqual(forwarded(bridge.events), [])
+      assert.equal(bridge.hook.dropped, 2)
+      const closed = {v: 1, type: "cyfr:credential-closed", frame: FRAME, saved: false}
+      await eventually(() => bridge.heard.length === 3)
+
+      // The positive control: an input of the person's in the frame.
+      input(bridge.el)
+      await send(bridge, port, credential)
+      assert.deepEqual(forwarded(bridge.events), [credential])
+      assert.deepEqual(inputs(bridge.events), [1])
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.deepEqual(bridge.heard.slice(1), [closed, closed])
+    } finally {
+      bridge.close()
+    }
+  })
+
   test("an app's open under a call number it used already is dropped and answered nothing, whatever its input", async () => {
     const bridge = connectBridge({reply: APP, frame: FRAME, app: true})
     const port = bridge.load()

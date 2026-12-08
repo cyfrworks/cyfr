@@ -362,6 +362,34 @@ defmodule PrismWeb.ShellPromptsTest do
       refute render(view) =~ ~s(data-kind="credential_entry")
     end
 
+    test "with no input of the person's, or one already honoured, it asks nothing; on an input, the prompt names the tincture that asked",
+         %{conn: conn} do
+      view = shell!(conn)
+      open!(view, "keeper-dash")
+      keeper = full(view, "keeper-dash").id
+      message = Prima.TinctureWire.shell_message(:credential, keeper, %{"name" => "api"})
+
+      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
+      assert dropped(view) == 1
+      assert assigns(view).credential_prompts == %{}
+      refute render(view) =~ ~s(data-kind="credential_entry")
+
+      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message, "input" => 1})
+      assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
+      html = render(view)
+      assert html =~ "keeper-dash asks you to enter a credential for api"
+      assert html =~ "No tincture sees it, keeper-dash included"
+
+      view
+      |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
+      |> render_click()
+
+      assert_push_event(view, "frame_credential", %{frame: ^keeper, saved: false})
+      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message, "input" => 1})
+      assert dropped(view) == 2
+      assert assigns(view).credential_prompts == %{}
+    end
+
     test "a hidden frame with a background grant is not asked for either", %{conn: conn, ctx: ctx} do
       tincture!(ctx, "radio-dash", %{
         "actions" => ["vault.create"],
