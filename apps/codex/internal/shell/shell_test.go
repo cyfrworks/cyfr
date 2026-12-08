@@ -1037,6 +1037,10 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	if len(home.confirmed) != 0 || !strings.Contains(body(w), "not this device") {
 		t.Fatal("a wrong passphrase confirmed, or was not said")
 	}
+	// The same confirmation read again still says the passphrase was refused.
+	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "not this device") || !strings.Contains(page, "vault.create") {
+		t.Fatalf("the confirmation read again after a wrong passphrase:\n%s", page)
+	}
 	w = b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
 	if len(home.confirmed) != 1 || home.confirmed[0]["ref"] != "cnr_1" || !strings.Contains(body(w), "Confirmed on this device") {
 		t.Fatalf("confirmed %v", home.confirmed)
