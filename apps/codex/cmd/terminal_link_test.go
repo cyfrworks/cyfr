@@ -110,14 +110,16 @@ func TestTheLinkScriptIsFixedText(t *testing.T) {
 	saved := usrLocalLink
 	t.Cleanup(func() { usrLocalLink = saved })
 	usrLocalLink = "/usr/local/bin/cyfr"
-	want := `do shell script "/bin/mkdir -p '/usr/local/bin' && /bin/ln -s '/Applications/CYFR.app/Contents/Resources/cyfr' '/usr/local/bin/cyfr'" with prompt "CYFR links its cyfr command as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal." with administrator privileges`
+	want := `do shell script "/bin/mkdir -p '/usr/local/bin' && /bin/ln -s -n '/Applications/CYFR.app/Contents/Resources/cyfr' '/usr/local/bin/cyfr'" with prompt "CYFR links its cyfr command as /usr/local/bin/cyfr, so cyfr up, cyfr down and the rest work in Terminal." with administrator privileges`
 	if got := terminalLinkScript("/Applications/CYFR.app/Contents/Resources/cyfr"); got != want {
 		t.Errorf("the script is\n%s\nwant\n%s", got, want)
 	}
 }
 
 // The command root runs makes the folder and the link, and never replaces
-// a file: run where the link is, it fails and leaves it as it was.
+// a file: run where a file is, it fails and leaves it as it was; run where
+// a link to a folder is, as one may appear while the dialog waits, it
+// fails and writes nothing into that folder.
 func TestTheLinkCommandNeverReplacesAFile(t *testing.T) {
 	m := standInMacApp(t)
 	run := func() error { return exec.Command("/bin/sh", "-c", terminalLinkCommand(m.cyfr)).Run() }
@@ -138,5 +140,21 @@ func TestTheLinkCommandNeverReplacesAFile(t *testing.T) {
 	}
 	if held, err := os.ReadFile(m.link); err != nil || string(held) != "someone's cyfr" {
 		t.Errorf("the file there holds %q (%v)", held, err)
+	}
+	if err := os.Remove(m.link); err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	if err := os.Symlink(folder, m.link); err != nil {
+		t.Fatal(err)
+	}
+	if run() == nil {
+		t.Errorf("the command succeeded over a link to a folder")
+	}
+	if to, err := os.Readlink(m.link); err != nil || to != folder {
+		t.Errorf("the link there leads to %q (%v), want %q", to, err, folder)
+	}
+	if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
+		t.Errorf("root wrote %v into the folder the link leads to (%v)", entries, err)
 	}
 }

@@ -62,9 +62,12 @@ func terminalLinkScript(target string) string {
 
 // terminalLinkCommand is the shell command the script runs as root: it
 // makes usrLocalLink's folder where there is none and links target there,
-// failing where anything is at usrLocalLink already.
+// failing where anything is at usrLocalLink already. -n (BSD ln's -h)
+// takes a link there as the place itself, never the folder it leads to:
+// one to a folder that appears while the dialog waits is refused, and root
+// writes nothing into that folder.
 func terminalLinkCommand(target string) string {
-	return "/bin/mkdir -p " + shellQuote([]string{filepath.Dir(usrLocalLink)}) + " && /bin/ln -s " + shellQuote([]string{target, usrLocalLink})
+	return "/bin/mkdir -p " + shellQuote([]string{filepath.Dir(usrLocalLink)}) + " && /bin/ln -s -n " + shellQuote([]string{target, usrLocalLink})
 }
 
 // appleString is s as an AppleScript string literal.
