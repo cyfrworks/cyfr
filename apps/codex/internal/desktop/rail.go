@@ -310,6 +310,18 @@ func (s *Service) Erased(id uint64, ok bool) {
 	s.mu.Unlock()
 }
 
+// Name keeps name, the account confirmed with at home's passkey prompt
+// (main's name), in home's entry of the list, and tells every rail the
+// list changed.
+func (s *Service) Name(home, name string) {
+	if s.Homes.Name(home, name) != nil {
+		return
+	}
+	s.mu.Lock()
+	s.changed()
+	s.mu.Unlock()
+}
+
 // resumeForgets forgets again, at the service's start, every entry a
 // Forget that did not finish left marked.
 func (s *Service) resumeForgets() {

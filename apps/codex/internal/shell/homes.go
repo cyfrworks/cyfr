@@ -72,7 +72,8 @@ func DeviceFolder() (string, error) {
 // offered beside the passkey, a code the browser spent on the CYFR's
 // invitation page goes the same way: at that key's first admitted hello,
 // or with the entry. It is never shown or logged: the list's file is this
-// user's alone (Homes).
+// user's alone (Homes). Name is the account the person last confirmed
+// with at this CYFR's passkey prompt, by its handle (Homes.Name).
 type ClientRecord struct {
 	Project     string          `json:"project,omitempty"`
 	Directory   string          `json:"directory,omitempty"`
@@ -83,6 +84,7 @@ type ClientRecord struct {
 	Generation  uint64          `json:"generation"`
 	Ceremonies  []string        `json:"ceremonies,omitempty"`
 	Forgetting  bool            `json:"forgetting,omitempty"`
+	Name        string          `json:"name,omitempty"`
 }
 
 // errForgetting refuses a selection of an entry being forgotten.
@@ -584,6 +586,21 @@ func (f Homes) Forgetting(home string) (ClientRecord, bool, error) {
 		return true
 	})
 	return rec, held && err == nil, err
+}
+
+// Name keeps name, an account's handle, as the account confirmed with at
+// home's passkey prompt, in the entry the list holds at home; it adds
+// none.
+func (f Homes) Name(home, name string) error {
+	return f.Update(func(l *HomeList) bool {
+		rec, held := l.Homes[home]
+		if !held || rec.Name == name {
+			return false
+		}
+		rec.Name = name
+		l.Homes[home] = rec
+		return true
+	})
 }
 
 // Forgotten removes the entry at home, numbered generation, once every

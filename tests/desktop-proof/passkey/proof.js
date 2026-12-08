@@ -222,16 +222,19 @@ async function passkeyPhase() {
   })
 
   // passkey_sign_in: locked, then signed in again with the new passkey
-  // alone: the account window's assertion returns and Prism opens.
+  // alone: the app asks for no account, the account window's assertion
+  // returns and Prism opens.
   answerWith(() => 0)
   w = await toSignIn()
   a = await startSignIn(w)
   await armWindow(a, made.map((c) => held.get(c.credentialId)))
+  const asked = offered.length
   await usePasskey(a)
   w = await signedInPrism()
   const cookie = await sessionCookie(w)
-  row("passkey_sign_in", !!cookie && offered.at(-1)?.length === 1 && !accountWindow(),
-    "the new passkey signs in: the account window's assertion returns and Prism opens signed in", {offered: offered.at(-1)})
+  row("passkey_sign_in", !!cookie && offered.length === asked && !accountWindow(),
+    "the new passkey signs in with no account asked for: the account window's assertion returns and Prism opens signed in",
+    {offered: offered.slice(asked)})
 
   // devices: Your devices lists this sign-in as a passkey with its
   // description.
