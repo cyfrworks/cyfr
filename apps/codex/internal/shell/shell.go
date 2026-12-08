@@ -2305,8 +2305,12 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 		return
 	}
 	// A confirmation drawn anew opens on its own: what the one before it
-	// ended with is not said of it.
-	s.confirm, s.notice = p, ""
+	// ended with is not said of it. The one already drawn keeps what was
+	// said of it, a refused PIN among it, when its window reads it again.
+	if s.confirm == nil || s.confirm.Ref != p.Ref {
+		s.notice = ""
+	}
+	s.confirm = p
 }
 
 // pending reads ref's record from the CYFR: what this device draws

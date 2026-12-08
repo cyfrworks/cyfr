@@ -1037,6 +1037,10 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	if len(home.confirmed) != 0 || !strings.Contains(body(w), "not this device") {
 		t.Fatal("a wrong passphrase confirmed, or was not said")
 	}
+	// The same confirmation read again still says the passphrase was refused.
+	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "not this device") || !strings.Contains(page, "vault.create") {
+		t.Fatalf("the confirmation read again after a wrong passphrase:\n%s", page)
+	}
 	w = b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
 	if len(home.confirmed) != 1 || home.confirmed[0]["ref"] != "cnr_1" || !strings.Contains(body(w), "Confirmed on this device") {
 		t.Fatalf("confirmed %v", home.confirmed)
@@ -1060,6 +1064,23 @@ func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) 
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
 	if !strings.Contains(page, "key.create") || strings.Contains(page, "Confirmed on this device") {
 		t.Fatalf("the next confirmation opens with the last one's answer:\n%s", page)
+	}
+}
+
+// A wrong passphrase's sentence is said of the confirmation it was typed
+// into, and of no other drawn after it.
+func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *testing.T) {
+	home, b, p := confirmable(t)
+	b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
+	if w := b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {otherPassphrase(t, p)}}); !strings.Contains(body(w), "not this device") {
+		t.Fatalf("a wrong passphrase was not said:\n%s", body(w))
+	}
+	home.mu.Lock()
+	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"name": "deploy"}}
+	home.mu.Unlock()
+	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
+	if !strings.Contains(page, "key.create") || strings.Contains(page, "not this device") {
+		t.Fatalf("another confirmation opens with the first one's refused passphrase:\n%s", page)
 	}
 }
 

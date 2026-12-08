@@ -582,7 +582,9 @@ box_install() {
   for kind in 'tailnet' 'domain --domain <domain>' 'proxy --domain <domain> --proxy-hops <count>'; do
     check "it names cyfr access browser $kind, which adds a browser address" grep -qF -- "  cyfr access browser $kind: " "$GUEST_DIR/transcript-up.txt"
   done
-  check "it ends on cyfr access screen on" sh -c 'grep -B1 "^up exit status" "$1" | head -n 1 | grep -qxF "To show CYFR on this machine'"'"'s own screen, run cyfr access screen on."' sh "$GUEST_DIR/transcript-up.txt"
+  # This terminal's login lacks the docker group, so cyfr up reached Docker
+  # through it and says so last, after the screen's line.
+  check "it ends on cyfr access screen on, then on docker's new login" sh -c 'grep -B2 "^up exit status" "$1" | head -n 2 | tr "\n" "|" | grep -qxF "To show CYFR on this machine'"'"'s own screen, run cyfr access screen on.|Log in again before you run docker yourself: the docker group applies from your next login.|"' sh "$GUEST_DIR/transcript-up.txt"
   check "it names no optional next steps" sh -c '! grep -q "Optional next steps" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up
   running=$(guest_root_out "docker inspect -f '{{.Image}}' cyfr")
