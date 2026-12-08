@@ -113,15 +113,13 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // window.cyfr as the canvas uses it. Each stream open waits for the test
 // to open it (`accept`) or refuse it (`refuse`), and an open stream ends
 // when the test ends it (`end`); `send` tells the page a change of the
-// stream, as the SDK names it, by the stream's own name. A press or a
-// write of the preferences is answered with the next of `answers`' for it.
+// stream, as the SDK names it, by the stream's own name. A write of the
+// preferences or a card's act is answered with the next of `answers`' for it.
 function sdk(thread = null) {
   const opens = []
   const calls = {
     ready: 0,
     open: [],
-    grant: [],
-    press: [],
     prefs: [],
     settings: [],
     card: [],
@@ -131,7 +129,7 @@ function sdk(thread = null) {
     posture: null,
     canvas: null
   }
-  const answers = {press: [], prefs: [], card: []}
+  const answers = {prefs: [], card: []}
   const cyfr = {
     canvas: null,
     thread,
@@ -165,15 +163,8 @@ function sdk(thread = null) {
     open(ref) {
       calls.open.push(ref)
     },
-    grant(ref) {
-      calls.grant.push(ref)
-    },
     settings(name, ref = null) {
       calls.settings.push([name, ref])
-    },
-    press(control, value) {
-      calls.press.push([control, value])
-      return Promise.resolve(answers.press.shift())
     },
     prefs(document) {
       calls.prefs.push(document)
@@ -204,8 +195,8 @@ function started(thread = null) {
 // window.cyfr as the model's taps meet it: each call kept, and each answer
 // the next of its queue.
 function shell() {
-  const calls = {open: [], settings: [], prefs: [], press: [], card: [], show: []}
-  const answers = {open: [], prefs: [], press: [], card: []}
+  const calls = {open: [], settings: [], prefs: [], card: [], show: []}
+  const answers = {open: [], prefs: [], card: []}
   const cyfr = {
     card(acts) {
       calls.card.push(acts)
@@ -224,10 +215,6 @@ function shell() {
     prefs(document) {
       calls.prefs.push(document)
       return Promise.resolve(answers.prefs.shift())
-    },
-    press(control, value) {
-      calls.press.push([control, value])
-      return Promise.resolve(answers.press.shift())
     }
   }
   return {cyfr, calls, answers}
@@ -960,8 +947,7 @@ describe("the delivery contract", () => {
     }
   })
 
-  test("its types declare the SDK as it stands: request, settings at a ref, the handle's suspended state, and revision and at", () => {
-    assert.match(model(), /request\(operation: string, args\?: Record<string, unknown>\): Promise<Decided> & \{ requested: Promise<string \| null> \}/)
+  test("its types declare the SDK as it stands: settings at a ref, the handle's suspended state, and revision and at", () => {
     assert.match(model(), /settings\(page: string, ref\?: string \| null\): void/)
     assert.match(model(), /export type StreamState = "live" \| "unavailable" \| "suspended" \| "stale" \| "denied" \| "ended"/)
     assert.match(model(), /revision\?: number \| null;\s*at\?: string \| null;/)
@@ -1674,6 +1660,15 @@ describe("the thread's cards", () => {
     assert.match(line, /\{shown && \(/)
   })
 
+  test("finished cards the stream did not send are said: under the open line, and at once when none was sent to show", () => {
+    // Only closed_more: the line counts them, and nothing is drawn to show.
+    const none = board(foldAll(CARDS, [{kind: "thread", id: workspace.subject, title: "Move the blog", closed_more: 3}], bound(EMPTY, threadOf(workspace))))
+    assert.deepEqual([none.closed, none.finished, none.closedMore], [[], 3, 3])
+    const line = component("Finished")
+    assert.match(line, /\{cards\.length > 0 && \(\s*<button/)
+    assert.match(line, /\{more > 0 && \(shown \|\| cards\.length === 0\) && <p className="more">\{more\} more finished<\/p>\}/)
+  })
+
   test("a finished card draws no Dismiss and no Edit", () => {
     const view = finishing()
     // Each finished card's acts are drawn under !card.closed alone, and no
@@ -1903,7 +1898,7 @@ describe("the first steps", () => {
 })
 
 describe("nothing is pressed or written but by the page's own handlers", () => {
-  test("no stream event and no word of the shell presses a control, writes the preferences, opens, grants, acts on a card, shows a file or goes anywhere", async () => {
+  test("no stream event and no word of the shell writes the preferences, opens, acts on a card, shows a file or goes anywhere", async () => {
     const page = started({kind: "workspace", id: workspace.subject, title: "Move the blog"})
     await settle()
     for (const open of page.opens) open.accept()
@@ -1921,8 +1916,8 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
     assert.deepEqual(hidden(page.state()), ["runs"])
     assert.equal(page.state().runs.length, 1)
     assert.equal(page.state().cards.size, workspace.picture.length)
-    const said = [page.calls.press, page.calls.prefs, page.calls.open, page.calls.grant, page.calls.settings, page.calls.card, page.calls.show]
-    assert.deepEqual(said, [[], [], [], [], [], [], []])
+    const said = [page.calls.prefs, page.calls.open, page.calls.settings, page.calls.card, page.calls.show]
+    assert.deepEqual(said, [[], [], [], [], []])
     page.stop()
   })
 
@@ -2005,6 +2000,14 @@ describe("on the SDK itself", () => {
 describe("the desk's layout", () => {
   const columns = [{x: 32, width: 600}, {x: 654, width: 480}]
 
+  test("a run's row rule names its element, so a running dot and a strip's running square keep their own size", () => {
+    const css = readFileSync(new URL("src/index.css", VERSION), "utf8")
+    // `run` is the row's class and the running status of a dot and a square.
+    assert.match(page(), /<div className="run">\s*<Dot status=\{row\.status\} \/>/)
+    assert.match(css, /^div\.run \{\n  display: grid;/m)
+    assert.doesNotMatch(css, /^\.run \{/m)
+  })
+
   test("the page takes the whole width the canvas has", () => {
     const css = readFileSync(new URL("src/index.css", VERSION), "utf8")
     const main = css.match(/^main \{[^}]*\}/m)
@@ -2049,9 +2052,9 @@ describe("the manifest", () => {
     assert.equal("controls" in block, false)
     assert.deepEqual(block.data, STREAMS)
     assert.equal(block.chrome, "chrome.css")
-    // The SDK's verbs a control or a grant would use are not among those the
-    // page's types let it call.
-    assert.doesNotMatch(model(), /\b(press|grant)\(|interface Pressed/)
+    // The SDK's verbs a control, a grant or a request would use are not among
+    // those the page's types let it call: a canvas asks for nothing.
+    assert.doesNotMatch(model(), /\b(press|grant|request)\(|interface (Pressed|Decided)/)
   })
 
   test("declares the acts answer.words, dismiss and change.words, reading the cards, and no params", () => {

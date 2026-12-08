@@ -390,7 +390,8 @@ function CardItem({ card }: { card: CardView }) {
 
 // The finished cards of a list folded into one line, "Finished · n" and
 // their titles, which Show opens and Hide folds again; `more` counts those
-// the stream did not send, said once it is open.
+// the stream did not send, said once it is open, or at once when no
+// finished card was sent to show.
 function Finished({ cards, count, more = 0 }: { cards: CardView[]; count: number; more?: number }) {
   const [shown, setShown] = useState(false);
   if (count === 0) return null;
@@ -406,15 +407,13 @@ function Finished({ cards, count, more = 0 }: { cards: CardView[]; count: number
         )}
       </div>
       {shown && (
-        <>
-          <div className="items closed">
-            {cards.map((card) => (
-              <CardItem key={card.id} card={card} />
-            ))}
-          </div>
-          {more > 0 && <p className="more">{more} more finished</p>}
-        </>
+        <div className="items closed">
+          {cards.map((card) => (
+            <CardItem key={card.id} card={card} />
+          ))}
+        </div>
       )}
+      {more > 0 && (shown || cards.length === 0) && <p className="more">{more} more finished</p>}
     </div>
   );
 }

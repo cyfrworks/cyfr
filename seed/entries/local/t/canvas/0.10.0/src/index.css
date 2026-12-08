@@ -328,7 +328,9 @@ button.chip {
   color: var(--t3);
 }
 
-.run {
+/* A run's row. `run` is also the running status of a dot and a strip's
+   square, so the row's rule names its element. */
+div.run {
   display: grid;
   grid-template-columns: 9px minmax(0, 1fr) auto auto;
   align-items: start;
@@ -549,6 +551,9 @@ button.chip {
 
 .item {
   display: grid;
+  /* One column the card's own width, so a line that does not wrap, as a
+     fold's titles, shrinks to the card instead of widening it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   align-content: start;
   min-width: 0;

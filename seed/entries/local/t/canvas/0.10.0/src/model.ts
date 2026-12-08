@@ -18,8 +18,6 @@ export interface Sdk {
   // One of CYFR's own pages by its key, or `aqua` or `chat`, at the
   // record `ref` names where the page has one.
   settings(page: string, ref?: string | null): void;
-  // An act only the person may do, decided in CYFR's own prompt.
-  request(operation: string, args?: Record<string, unknown>): Promise<Decided> & { requested: Promise<string | null> };
   // Each widget the document names replaces that widget's whole entry, and
   // a `canvas` it names replaces the stored one whole.
   prefs(document: { widgets?: Record<string, { on: boolean }>; canvas?: Record<string, unknown> }): Promise<Written>;
@@ -81,12 +79,6 @@ export interface StreamHandle {
 // few seconds of the last spend of the person's activation.
 export interface Opened {
   outcome: "opened" | "refused" | "cancelled";
-  reason?: string;
-}
-
-// A request's decision: `approved` once what was asked ran.
-export interface Decided {
-  outcome: "approved" | "refused" | "cancelled";
   reason?: string;
 }
 
