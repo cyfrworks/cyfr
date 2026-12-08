@@ -96,6 +96,11 @@ type machineSeams struct {
 	applyInput func(commands []string, input []byte) error
 	// forget invalidates sudo's cached login.
 	forget func()
+	// cyfrInTerminal is whether a cyfr answers in a new terminal.
+	cyfrInTerminal func() bool
+	// asAdministrator runs AppleScript through osascript, its
+	// administrator dialog macOS's own.
+	asAdministrator func(script string) error
 }
 
 // machine is this machine, as cyfr observes and changes it. Tests stand
@@ -232,7 +237,11 @@ var machine = machineSeams{
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(input), os.Stdout, os.Stderr
 		return cmd.Run()
 	},
-	forget: func() { _ = exec.Command("sudo", "-k").Run() },
+	forget:         func() { _ = exec.Command("sudo", "-k").Run() },
+	cyfrInTerminal: cyfrInTerminal,
+	asAdministrator: func(script string) error {
+		return exec.Command(osascriptProgram, "-e", script).Run()
+	},
 }
 
 // rootPath is the PATH the commands run as root find their programs by,

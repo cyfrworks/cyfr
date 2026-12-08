@@ -940,6 +940,46 @@ func TestUninstallRemovesOrNamesTheInstalledApp(t *testing.T) {
 	}
 }
 
+// On macOS, cyfr uninstall run through the link the app makes for
+// Terminal, which macOS names this program by, removes that link with the
+// app, as root, and says so: it is the app's cyfr, run by its link.
+func TestUninstallRemovesTheMacAppsLinkItRunsThrough(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the app makes its link for Terminal on macOS alone (linkForTerminal)")
+	}
+	bundle, cyfr := appBundleLayout(t, t.TempDir())
+	savedSelf, savedLink, savedCask, savedMachine, savedCyfr := selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr
+	t.Cleanup(func() {
+		selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr = savedSelf, savedLink, savedCask, savedMachine, savedCyfr
+	})
+	usrLocalLink = filepath.Join(t.TempDir(), "cyfr")
+	if err := os.Symlink(cyfr, usrLocalLink); err != nil {
+		t.Fatal(err)
+	}
+	selfExecutable = func() (string, error) { return usrLocalLink, nil }
+	caskInstalled = func() bool { return false }
+	appCyfr = func() (string, error) { return cyfr, nil }
+	machine.appPresent = func() bool { return true }
+	t.Chdir(t.TempDir())
+	p, err := readUninstallPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.bundle != bundle || p.bundled != cyfr || p.self != "" || !p.link {
+		t.Fatalf("the plan removes the bundle %q, keeps %q as the app's, removes %q and the link %v; want the bundle, the app's cyfr in it and the link", p.bundle, p.bundled, p.self, p.link)
+	}
+	if got := p.rootCommands(); !slices.Equal(got, []string{linkRemoval()}) {
+		t.Errorf("the uninstall runs %q as root, want the link's removal", got)
+	}
+	var out strings.Builder
+	p.show(&out)
+	for _, want := range []string{"  the CYFR app, " + bundle + ", once it is closed, and this program inside it\n", "  the CYFR app's link " + usrLocalLink + "\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the plan does not say %q:\n%s", want, out.String())
+		}
+	}
+}
+
 // What CYFR made outside its folder is removed or named with the command
 // that removes it: the plan removes the tailnet join's network with the
 // stack's and the record of the newest release in ~/.cyfr, and ~/.cyfr

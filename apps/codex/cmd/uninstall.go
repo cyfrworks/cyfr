@@ -150,6 +150,14 @@ func readUninstallPlan() (*uninstallPlan, error) {
 	}
 	if !p.cask {
 		if self, err := selfExecutable(); err == nil {
+			// Run through the app's own link onto PATH, which macOS names
+			// this program by, this program is the app's cyfr, and the
+			// link is the link to it.
+			if self == usrLocalLink && isInstalledAppCyfr(self) {
+				if carried, err := appCyfr(); err == nil {
+					self = carried
+				}
+			}
 			owner, perr := packageOf(self)
 			real, rerr := filepath.EvalSymlinks(self)
 			inApp := rerr == nil && (appBundleOf(real) != "" || isInstalledAppCyfr(self))

@@ -66,7 +66,7 @@ Its first screen offers:
 - **Connect to a CYFR** that runs elsewhere: paste a new CYFR's setup link, or an invitation made for you, and press **Connect**. A plain link to a CYFR that has people waits for one of them to allow this computer ([devices guide](devices-guide.md#the-link)).
 - **Or set up CYFR on this computer**: **Set up and start** does what `cyfr up` does, then opens the first person's page. It is for a computer where Docker already answers (macOS and Windows with Docker Desktop): the app installs neither Docker nor the AppArmor profile and refuses without them. On Ubuntu 26.04, a first `cyfr up` in a terminal installs both and sets CYFR up.
 
-The app includes the `cyfr` command, so the same commands work in a terminal: Homebrew, the `.msi` and the `.deb` put it on your `PATH`; after the `.dmg`, link it ([devices guide](devices-guide.md#the-cyfr-app), **Its `cyfr` in a terminal**).
+The app includes the `cyfr` command, so the same commands work in a terminal: Homebrew, the `.msi` and the `.deb` put it on your `PATH`; after the `.dmg`, **Set up and start** links it for Terminal through macOS's administrator dialog, and a Mac that only connects to a CYFR elsewhere gets no link ([devices guide](devices-guide.md#the-cyfr-app), **Its `cyfr` in a terminal**).
 
 ### After either
 

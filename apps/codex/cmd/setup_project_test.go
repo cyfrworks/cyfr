@@ -31,10 +31,29 @@ import (
 //
 // A test's controls: workDeaf names a folder where the work writes its pid
 // and a child's, and then hears nothing; workStaleGroup has the work stand
-// on Linux, older than the docker group its account is in, with no sg.
+// on Linux, older than the docker group its account is in, with no sg;
+// workMacLink names a folder where the work stands on macOS as the
+// installed app's cyfr, its link to Terminal's place there, no cyfr in a
+// new terminal, and writes there what macOS's administrator dialog was
+// asked to run, refusing it where the folder holds refuse.
 func workStandIn() int {
 	if dir := os.Getenv(workDeaf); dir != "" {
 		return deafWork(dir)
+	}
+	if dir := os.Getenv(workMacLink); dir != "" {
+		machine.system = func() string { return "darwin" }
+		appCyfr = os.Executable
+		usrLocalLink = filepath.Join(dir, "cyfr")
+		machine.cyfrInTerminal = func() bool { return false }
+		machine.asAdministrator = func(script string) error {
+			if err := os.WriteFile(filepath.Join(dir, "script"), []byte(script), 0o600); err != nil {
+				return err
+			}
+			if fileExists(filepath.Join(dir, "refuse")) {
+				return errors.New("User canceled. (-128)")
+			}
+			return nil
+		}
 	}
 	if os.Getenv(workStaleGroup) != "" {
 		machine.system = func() string { return "linux" }
@@ -65,6 +84,7 @@ func workStandIn() int {
 const (
 	workDeaf       = "CYFR_CMD_TEST_DEAF_WORK"
 	workStaleGroup = "CYFR_CMD_TEST_STALE_GROUP"
+	workMacLink    = "CYFR_CMD_TEST_MAC_LINK"
 	// workRealEngine names the real docker whose Compose resolves the
 	// folder's configuration, for a run whose start goes through the real
 	// engine (workDocker hands it compose config).

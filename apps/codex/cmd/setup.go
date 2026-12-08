@@ -21,7 +21,7 @@ var setupCmd = &cobra.Command{
 	Use:     "setup",
 	Short:   "Set up CYFR in its folder from the CYFR app",
 	GroupID: "server",
-	Long: `Open the CYFR app, whose Or set up CYFR on this computer sets CYFR up in its folder: Set up and start does there what 'cyfr up' does at a terminal on a computer with no CYFR, asking nothing. A CYFR app already open is shown as it is.
+	Long: `Open the CYFR app, whose Or set up CYFR on this computer sets CYFR up in its folder: Set up and start does there what 'cyfr up' does at a terminal on a computer with no CYFR, asking nothing. On macOS, where nothing is at /usr/local/bin/cyfr and no cyfr answers in a new terminal, it first links the app's own cyfr there through macOS's administrator dialog, so cyfr works in Terminal; cancelled, the setup goes on and says how to link it. A CYFR app already open is shown as it is.
 
 cyfr setup needs the CYFR app installed: on Linux the cyfr-desktop package (/opt/cyfr/CYFR), on macOS CYFR.app in /Applications, on Windows the CYFR installer's install for this account. It refuses without it, and on a Linux machine with neither DISPLAY nor WAYLAND_DISPLAY set, which has no display for the app.
 
