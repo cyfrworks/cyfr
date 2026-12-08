@@ -72,9 +72,12 @@ vulnerabilities:
   # tar 7.5.22: denial of service, a link path's length (CVE-2026-140118)
   # or a deep symbolic link's (CVE-2026-140119) driving quadratic work in
   # the async extraction's path reservation until the heap is exhausted,
-  # which the process cannot catch. The memory is the spawn's, which its
-  # bound ends (above). Fixed at 8.0.0, which no npm release bundles. Lift
-  # once the npm the image's Node bundles carries 8.0.0 or later.
+  # which the process cannot catch. npm's installer drops an archive's
+  # hard and symbolic link entries before the extractor reserves a path
+  # for them (pacote's extraction filter), so the archives `npm ci` and
+  # `npx` extract do not reach it. Fixed at 8.0.0, which no npm release
+  # bundles. Lift once the npm the image's Node bundles carries 8.0.0 or
+  # later.
   - id: CVE-2026-140118
     # owner: @moonmoon69
     expired_at: 2027-01-15
