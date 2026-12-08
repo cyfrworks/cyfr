@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -121,19 +122,30 @@ func standInMachine(t *testing.T) *standIn {
 		}
 		return s.authErr
 	}
-	machine.applyInput = func(commands []string, input []byte) error {
-		s.applied = append(s.applied, commands)
-		s.input = append(s.input, input)
-		return s.applyErr
-	}
-	machine.apply = func(commands []string) error {
+	// A run joins the account to the docker group where it has usermod,
+	// loads the profile its apparmor_parser names where it succeeds, and
+	// leaves Docker answering as reachableAfter says where it installs
+	// Docker.
+	run := func(commands []string) error {
 		s.applied = append(s.applied, commands)
 		if slices.ContainsFunc(commands, func(c string) bool { return strings.HasPrefix(c, "usermod") }) {
 			s.member = append(s.member, dockerGroup)
 		}
-		s.reachable = s.reachableAfter
+		for _, c := range commands {
+			if profile, ok := strings.CutPrefix(c, "apparmor_parser -r -W /etc/apparmor.d/"); ok && s.applyErr == nil {
+				s.loaded = append(s.loaded, profile)
+			}
+		}
+		if !slices.Equal(commands, appArmorCommands(apparmor.ProfileName)) {
+			s.reachable = s.reachableAfter
+		}
 		return s.applyErr
 	}
+	machine.applyInput = func(commands []string, input []byte) error {
+		s.input = append(s.input, input)
+		return run(commands)
+	}
+	machine.apply = run
 	machine.forget = func() { s.forgotten++ }
 	return s
 }

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -108,6 +109,101 @@ func TestInitInstallsThroughOneSudoAndContinues(t *testing.T) {
 	}
 	if got := sgRan(t, record); !slices.Equal(got, []string{"up", "--no-pull"}) {
 		t.Errorf("sg ran cyfr up again as %q", got)
+	}
+}
+
+// A machine that lacks Docker and the AppArmor profile built into this cyfr
+// is told once what CYFR needs, shown every command once, Docker's and
+// then the profile's, and goes to sudo once: one prompt, one run of them
+// all with the profile on their input, one forgetting of the login. One
+// that lacks only Docker is told and given Docker's alone.
+func TestInitInstallsDockerAndTheProfileThroughOneSudo(t *testing.T) {
+	account := currentAccount(t)
+	docker := []string{
+		"apt-get update",
+		"apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor",
+		"systemctl enable --now docker",
+		"usermod -aG docker " + account,
+	}
+	target := apparmor.Target(apparmor.ProfileName)
+	both := append(slices.Clone(docker), "cat > "+target, "apparmor_parser -r -W "+target)
+	for name, c := range map[string]struct {
+		loaded      []string
+		want        []string
+		input       []byte
+		said        string
+		profileLeft bool
+	}{
+		"both lacking": {nil, both, apparmor.Profile,
+			"CYFR needs Docker on this machine.\n" +
+				"Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded.\n" +
+				"Installing what it lacks with these commands, as root, the profile built into this cyfr as the input of the last two:\n", false},
+		"only Docker lacking": {[]string{apparmor.ProfileName}, docker, nil,
+			"CYFR needs Docker on this machine.\nInstalling what it lacks with these commands, as root:\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := standInMachine(t)
+			s.appArmor, s.loaded = true, c.loaded
+			askInput = noInput{t}
+			sgStandIn(t, "0")
+			continued, out, err := prepare(t)
+			if !continued || err != nil {
+				t.Fatalf("continued %t, err %v\n%s", continued, err, out)
+			}
+			if s.authenticated != 1 || len(s.applied) != 1 || !slices.Equal(s.applied[0], c.want) || s.forgotten != 1 {
+				t.Fatalf("sudo asked %d times, ran %q, forgot %d times; want once each, running %q", s.authenticated, s.applied, s.forgotten, c.want)
+			}
+			if c.input != nil && (len(s.input) != 1 || !bytes.Equal(s.input[0], c.input)) {
+				t.Errorf("root was given %d inputs, want the profile built into this cyfr once", len(s.input))
+			}
+			if c.input == nil && s.input != nil {
+				t.Errorf("root was given an input where it loads no profile")
+			}
+			if want := c.said + "  " + strings.Join(c.want, "\n  ") + "\n" + passwordSentence + rootStepStop + "\n"; out != want {
+				t.Errorf("printed:\n%s\nwant:\n%s", out, want)
+			}
+			if !slices.Contains(s.loaded, apparmor.ProfileName) {
+				t.Errorf("the profile is not loaded after the step")
+			}
+		})
+	}
+}
+
+// The one step's failure says which of Docker and the profile is in place,
+// as the machine shows it after, and forgets the login.
+func TestInitSaysWhatIsInPlaceAfterTheOneStepFails(t *testing.T) {
+	for name, c := range map[string]struct {
+		docker, profile bool
+		said            string
+	}{
+		"neither":          {false, false, "neither Docker nor the AppArmor profile " + apparmor.ProfileName + " is in place"},
+		"Docker only":      {true, false, "Docker is in place, and the AppArmor profile " + apparmor.ProfileName + " is not"},
+		"the profile only": {false, true, "the AppArmor profile " + apparmor.ProfileName + " is in place, and Docker is not"},
+		"both":             {true, true, "Docker and the AppArmor profile " + apparmor.ProfileName + " are in place"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := standInMachine(t)
+			s.appArmor, s.applyErr = true, errors.New("exit status 100")
+			applied := machine.applyInput
+			machine.applyInput = func(commands []string, input []byte) error {
+				err := applied(commands, input)
+				if c.docker {
+					s.installed, s.running, s.member = append(s.installed, dockerPackages...), true, []string{dockerGroup}
+				}
+				if c.profile {
+					s.loaded = []string{apparmor.ProfileName}
+				}
+				return err
+			}
+			continued, out, err := prepare(t)
+			want := "Installing the requirements failed: " + c.said + ". Fix what is shown above, then run `cyfr up --no-pull` again"
+			if continued || err == nil || err.Error() != want {
+				t.Fatalf("continued %t, answered %v, want %q\n%s", continued, err, want, out)
+			}
+			if s.authenticated != 1 || len(s.applied) != 1 || s.forgotten != 1 {
+				t.Errorf("sudo asked %d times, ran %d times, forgot %d times", s.authenticated, len(s.applied), s.forgotten)
+			}
+		})
 	}
 }
 
@@ -262,6 +358,34 @@ func TestInitRunsTheRealSudo(t *testing.T) {
 	}
 }
 
+// On a machine lacking Docker and the profile, the real sudo program's
+// calls, a fake standing in for it, are one check whether it would ask,
+// one prompt, one run of every command as root, Docker's then the
+// profile's, and one -k.
+func TestInitRunsTheRealSudoOnceForDockerAndTheProfile(t *testing.T) {
+	production := realMachine
+	s := standInMachine(t)
+	s.appArmor = true
+	machine.passwordless, machine.authenticate = production.passwordless, production.authenticate
+	machine.applyInput, machine.forget = production.applyInput, production.forget
+	record := fakeSudo(t, "0")
+	continued, out, err := prepare(t)
+	if want := "Installing the requirements failed: neither Docker nor the AppArmor profile " + apparmor.ProfileName + " is in place. Fix what is shown above, then run `cyfr up --no-pull` again"; continued || err == nil || err.Error() != want {
+		t.Fatalf("continued = %t, err = %v\n%s", continued, err, out)
+	}
+	got, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := apparmor.Target(apparmor.ProfileName)
+	want := []string{"-n -v", "-v",
+		"/bin/sh -c PATH=" + rootPath + "; export PATH; apt-get update && apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor && systemctl enable --now docker && usermod -aG docker " + currentAccount(t) + " && cat > " + target + " && apparmor_parser -r -W " + target,
+		"-k"}
+	if lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"); !slices.Equal(lines, want) {
+		t.Fatalf("sudo ran %q, want %q", lines, want)
+	}
+}
+
 // The one sentence comes right after the answer and right before sudo's
 // own prompt, for Ubuntu's sudo group and its older admin group alike.
 func TestInitSaysWhosePasswordBeforeSudoAsks(t *testing.T) {
@@ -351,6 +475,36 @@ func TestInitTellsAnAccountOutsideTheSudoGroups(t *testing.T) {
 		t.Errorf("authenticated %d, applied %q", s.authenticated, s.applied)
 	}
 	emptyDir(t)
+}
+
+// An account outside the sudo and admin groups, on a machine lacking
+// Docker and the profile, is given one line for both, the profile built
+// into this cyfr on its input; nothing runs.
+func TestInitTellsAnAccountOutsideTheSudoGroupsBothCommands(t *testing.T) {
+	s := standInMachine(t)
+	s.appArmor = true
+	s.administrator, s.member = nil, []string{"users"}
+	account := currentAccount(t)
+	_, out, err := prepare(t)
+	if err == nil || err.Error() != "Nothing was changed. Run `cyfr up --no-pull` again once they have" {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	target := apparmor.Target(apparmor.ProfileName)
+	want := "CYFR needs Docker on this machine.\n" +
+		"Locus runs under the AppArmor profile " + apparmor.ProfileName + ", which this machine has not loaded.\n" +
+		"Your account, " + account + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
+		"  cyfr apparmor-profile | sudo sh -c " + shellQuote([]string{"apt-get update &&\n" +
+		"    apt-get install -y --no-install-recommends docker.io docker-compose-v2 apparmor &&\n" +
+		"    systemctl enable --now docker &&\n" +
+		"    usermod -aG docker " + account + " &&\n" +
+		"    cat > " + target + " &&\n" +
+		"    apparmor_parser -r -W " + target}) + "\n"
+	if out != want {
+		t.Errorf("printed:\n%s\nwant:\n%s", out, want)
+	}
+	if s.authenticated != 0 || s.applied != nil || s.forgotten != 0 {
+		t.Errorf("authenticated %d, applied %q, forgotten %d", s.authenticated, s.applied, s.forgotten)
+	}
 }
 
 // desktopStandIn is macOS or Windows (system) at a terminal, its Docker
@@ -499,6 +653,21 @@ func TestInitInterruptedAtSudoChangesNothing(t *testing.T) {
 	var out bytes.Buffer
 	_, err := prepareMachine(ctx, continuation{run: []string{"up", "--enterprise"}, said: []string{"up", "--enterprise"}}, &out, &out)
 	wantInterrupted(t, err, goOn(dockerStoppedAtSudo, "cyfr up --enterprise"))
+	if s.applied != nil || s.forgotten != 1 {
+		t.Errorf("applied %v, forgotten %d:\n%s", s.applied, s.forgotten, out.String())
+	}
+}
+
+// An interrupt at sudo's prompt for Docker and the profile together runs
+// nothing, says neither was installed, and forgets the login.
+func TestInitInterruptedAtSudoForBothChangesNothing(t *testing.T) {
+	s := standInMachine(t)
+	s.appArmor = true
+	askInput = noInput{t}
+	ctx := interruptAtSudo(t, &machine.authenticate)
+	var out bytes.Buffer
+	_, err := prepareMachine(ctx, continuation{run: []string{"up"}, said: []string{"up"}}, &out, &out)
+	wantInterrupted(t, err, goOn("Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed.", "cyfr up"))
 	if s.applied != nil || s.forgotten != 1 {
 		t.Errorf("applied %v, forgotten %d:\n%s", s.applied, s.forgotten, out.String())
 	}

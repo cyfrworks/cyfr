@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -265,16 +266,28 @@ func administrator() (string, bool, error) {
 
 // mayAdminister refuses, before anything asks, runs or is written, an
 // account outside Ubuntu's sudo and admin groups: it says what was checked
-// and shows forThem as one sudo line for whoever administers the machine,
-// again being the command to run once they have.
-func mayAdminister(forThem []string, out io.Writer, again string) error {
+// and shows forThem, one sudo line (rootLine), for whoever administers the
+// machine, again being the command to run once they have.
+func mayAdminister(forThem string, out io.Writer, again string) error {
 	account, administers, err := administrator()
 	if err != nil || administers {
 		return err
 	}
 	fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n", account)
-	fmt.Fprintf(out, "  sudo sh -c %s\n", shellQuote([]string{strings.Join(forThem, " &&\n    ")}))
+	fmt.Fprintf(out, "  %s\n", forThem)
 	return fmt.Errorf("Nothing was changed. Run `%s` again once they have", again)
+}
+
+// rootLine is commands as the one line a person runs them by as root: one
+// sudo sh -c, the commands joined by &&, a line each, and where
+// withProfile, the profile built into this cyfr on their input, as
+// `cyfr apparmor-profile` prints it.
+func rootLine(commands []string, withProfile bool) string {
+	line := "sudo sh -c " + shellQuote([]string{strings.Join(commands, " &&\n    ")})
+	if withProfile {
+		return "cyfr apparmor-profile | " + line
+	}
+	return line
 }
 
 // passwordRefused is sudo's own prompt refused: nothing has run.
@@ -419,11 +432,17 @@ func dockerNeeded(ctx context.Context, again string) error {
 		return errors.New(refusal)
 	}
 	commands, page := dockerRemedy()
+	// The line loads the profile too where this machine lacks it, as the
+	// first run at a terminal does (installRequirements).
+	profile := len(commands) > 0 && appArmorNeeded()
+	if profile {
+		commands = append(commands, appArmorCommands(apparmor.ProfileName)...)
+	}
 	switch {
 	case len(commands) > 0 && seen.absent:
-		return fmt.Errorf("%s. Run `%s` at a terminal, which installs it, or run this as root first:\n  sudo sh -c %s", refusal, again, shellQuote([]string{strings.Join(commands, " &&\n    ")}))
+		return fmt.Errorf("%s. Run `%s` at a terminal, which installs it, or run this as root first:\n  %s", refusal, again, rootLine(commands, profile))
 	case len(commands) > 0:
-		return fmt.Errorf("%s. Run `%s` at a terminal, which runs this as root itself, or run it as root first:\n  sudo sh -c %s", refusal, again, shellQuote([]string{strings.Join(commands, " &&\n    ")}))
+		return fmt.Errorf("%s. Run `%s` at a terminal, which runs this as root itself, or run it as root first:\n  %s", refusal, again, rootLine(commands, profile))
 	case page != "" && seen.absent:
 		return fmt.Errorf("%s. Install it (%s), then run `%s` again", refusal, page, again)
 	}
@@ -451,8 +470,9 @@ func requirementCommands(account string) []string {
 // this process the docker group (loginIsMissing) it says so and ends the first run,
 // at a terminal or not. Otherwise, at a terminal when this account cannot
 // reach Docker: on Ubuntu 26.04 it says it installs what is missing and
-// installs it through one sudo, asking nothing, since CYFR does not run
-// without Docker (mayAdminister, rootStep); on macOS and Windows it
+// installs it through one sudo, with the AppArmor profile where the
+// machine lacks that too, asking nothing, since CYFR does not run
+// without either (installRequirements); on macOS and Windows it
 // waits for Docker Desktop (awaitDockerDesktop). Where it installs nothing,
 // with no terminal or on another system, a Docker that does not answer
 // ends the first run there, saying so and how to get it (dockerNeeded),
@@ -486,18 +506,8 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 	if err != nil {
 		return false, err
 	}
-	commands := requirementCommands(account.Username)
-	if len(commands) > 0 {
-		fmt.Fprintln(out, "CYFR needs Docker on this machine.")
-		if err := mayAdminister(commands, out, again.typed()); err != nil {
-			return false, err
-		}
-		err = rootStep(ctx, out, "Installing what it lacks with these commands, as root:", commands, again.typed(), "Interrupted; Docker was not installed, so nothing was changed.")
-		if err == nil && machine.apply(commands) != nil {
-			err = fmt.Errorf("Installing the requirements failed. Fix what is shown above, then run `%s` again", again.typed())
-		}
-		machine.forget()
-		if err != nil {
+	if commands := requirementCommands(account.Username); len(commands) > 0 {
+		if err := installRequirements(ctx, out, account.Username, commands, again.typed()); err != nil {
 			return false, err
 		}
 		if machine.reachable(ctx) {
@@ -505,6 +515,61 @@ func prepareMachine(ctx context.Context, again continuation, out, errOut io.Writ
 		}
 	}
 	return continueWithGroup(ctx, again, account.Username, out, errOut)
+}
+
+// installRequirements is the first run's one root step on Ubuntu 26.04 at
+// a terminal: what account lacks of Docker (commands), and where this
+// machine lacks the AppArmor profile built into this cyfr
+// (appArmorNeeded), the profile's commands after them, which read it on
+// their input as ensureAppArmor's do, so the run's later offer of it
+// finds it loaded. It says once what CYFR needs, refuses an account that
+// does not administer the machine (mayAdminister), shows every command and
+// goes to sudo once (rootStep), runs them through one sudo, and forgets
+// sudo's login once, on every exit after mayAdminister. A failure says
+// which of Docker and the profile is in place (inPlace).
+func installRequirements(ctx context.Context, out io.Writer, account string, commands []string, again string) error {
+	profile := appArmorNeeded()
+	about, interrupted := "Installing what it lacks with these commands, as root:", "Interrupted; Docker was not installed, so nothing was changed."
+	fmt.Fprintln(out, "CYFR needs Docker on this machine.")
+	if profile {
+		fmt.Fprintln(out, appArmorLacking+".")
+		commands = append(slices.Clone(commands), appArmorCommands(apparmor.ProfileName)...)
+		about = "Installing what it lacks with these commands, as root, the profile built into this cyfr as the input of the last two:"
+		interrupted = "Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed."
+	}
+	if err := mayAdminister(rootLine(commands, profile), out, again); err != nil {
+		return err
+	}
+	defer machine.forget()
+	if err := rootStep(ctx, out, about, commands, again, interrupted); err != nil {
+		return err
+	}
+	if !profile {
+		if machine.apply(commands) != nil {
+			return fmt.Errorf("Installing the requirements failed. Fix what is shown above, then run `%s` again", again)
+		}
+		return nil
+	}
+	if machine.applyInput(commands, apparmor.Profile) != nil {
+		return fmt.Errorf("Installing the requirements failed: %s. Fix what is shown above, then run `%s` again", inPlace(account), again)
+	}
+	return nil
+}
+
+// inPlace says which of Docker and the AppArmor profile this machine
+// holds, as observed: Docker by nothing left of it to install for account
+// (requirementCommands), the profile by the kernel's own list.
+func inPlace(account string) string {
+	docker, profile := len(requirementCommands(account)) == 0, !appArmorNeeded()
+	switch {
+	case docker && profile:
+		return "Docker and the AppArmor profile " + apparmor.ProfileName + " are in place"
+	case docker:
+		return "Docker is in place, and the AppArmor profile " + apparmor.ProfileName + " is not"
+	case profile:
+		return "the AppArmor profile " + apparmor.ProfileName + " is in place, and Docker is not"
+	}
+	return "neither Docker nor the AppArmor profile " + apparmor.ProfileName + " is in place"
 }
 
 // dockerDesktopPage is where Docker offers Docker Desktop's installer for
