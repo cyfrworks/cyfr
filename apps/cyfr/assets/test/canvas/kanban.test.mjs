@@ -62,7 +62,7 @@ function sdk() {
   const calls = {ready: 0, card: [], show: []}
   const answers = []
   const cyfr = {
-    thread: {kind: "workspace", id: "thread_blog", title: "Move the blog"},
+    thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
     on: () => () => {},
     stream(name, subject, onEvent) {
       return new Promise((resolve, reject) => {
@@ -89,35 +89,50 @@ function sdk() {
   return {cyfr, opens, calls, answers}
 }
 
-// A thread's cards as the stream tells them, each item at its own
-// revision, then its snapshot: the thread's own item and its cards, with
-// params of every shape Aqua writes.
-const THREAD = "thread_blog"
-const item = (id, fields) => ({kind: "card", id, card_key: id.toUpperCase(), card_kind: "task", stands: "open", ...fields})
-const PICTURE = [
-  {kind: "thread", id: THREAD, title: "Move the blog", open_more: 1, closed_more: 2},
-  item("c1", {title: "Ship the site", card_kind: "group", params: {column: "doing", color: null}, done: 1, of: 3, order: 1}),
-  item("c2", {title: "Write the pages", inside: "c1", params: ["doing", 2], order: 2}),
-  item("c3", {title: "Pick the theme", inside: "c1", stands: "done", params: 0.75, order: 3, closed_at: "2026-12-05T09:30:00Z"}),
-  item("c4", {title: "Where should it run?", card_kind: "question", params: null, waits: true, question: "q1", asks: "one", choices: ["Fly", "Netlify"], order: 4}),
-  item("c5", {title: "Old addresses keep working", card_kind: "note", order: 5}),
-  item("c6", {title: "Walk at noon", card_kind: "habit", params: {streak: 4, days: [true, false], goal: 1.5}, order: 6}),
-  item("c7", {title: "Count the old pages", params: {column: "to_check"}, order: 7}),
-  item("c8", {title: "Sideways", params: {column: "done"}, order: 8}),
-  item("c9", {title: "Retire the old host", card_kind: "group", stands: "done", params: {column: "doing"}, order: 9}),
-  item("c10", {title: "Turn the old host off", inside: "c9", stands: "dropped", order: 10}),
-  {kind: "job", id: "job1", card: "c2", member: "Ada", status: "at work", asked_at: "2026-12-05T09:00:00Z"},
-  {kind: "file", id: "c2/page-01.md", card: "c2", name: "page-01.md"}
-]
+// The stream's vector (tests/fixtures/cards_stream.json), which the
+// shipped canvas's test reads too: its workspace thread's binding, whose
+// picture holds a group in Doing, a card inside it whose params are a
+// list, a finished one whose params are a number, two waiting questions,
+// a note with no params and a habit whose params are an object.
+const vector = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/cards_stream.json", import.meta.url), "utf8"))
+const {workspace} = vector.bindings
+const THREAD = workspace.subject
+const wire = (title) => workspace.picture.find((it) => it.kind === "card" && it.title === title)
 
+// What the vector does not carry, told after its picture at later
+// revisions: the thread's own item counting cards not sent, a card in To
+// check, one whose column the kanban does not know, and a finished group
+// holding a dropped card.
+const told = (id, revision, fields) => ({
+  ...wire("Old addresses keep working"), id, revision, card_key: "", text: "", card_kind: "task", order: revision, ...fields
+})
+const LATER = [
+  {...workspace.picture.find((it) => it.kind === "thread"), revision: 300, open_more: 1, closed_more: 2},
+  told("kb_check", 301, {title: "Check the old links", params: {column: "to_check"}}),
+  told("kb_sideways", 302, {title: "Sideways", params: {column: "done"}}),
+  told("kb_retire", 303, {title: "Retire the old host", card_kind: "group", mark: "done", stands: "done", params: {column: "doing"}}),
+  told("kb_off", 304, {title: "Turn the old host off", mark: "dropped", stands: "dropped", inside: "kb_retire"})
+]
+const PICTURE = [...workspace.picture, ...LATER]
+
+// The picture heard whole, as after an open: each item at its own
+// revision, then its snapshot.
 const pictured = (items = PICTURE) =>
-  snapshotted(items.reduce((held, it, i) => fold(held, it, i + 1), resynced(bound(EMPTY, {kind: "workspace", id: THREAD, title: "Move the blog"}))))
+  snapshotted(items.reduce((held, it) => fold(held, it, it.revision), resynced(bound(EMPTY, {kind: "workspace", id: THREAD, title: "Move the blog"}))))
 const titles = (cards) => cards.map((card) => card.title)
 const column = (view, id) => view.columns.find((c) => c.id === id)
 const card = (view, title) =>
   [...view.columns.flatMap((c) => c.cards), ...view.done, ...view.done.flatMap((c) => c.inside)].find((c) => c.title === title)
 
 describe("the stream", () => {
+  test("is read by the vector's envelope: an item named by its id, a reset never kept", () => {
+    assert.equal(vector.stream, CARDS)
+    assert.equal(vector.envelope.key, "id")
+    assert.deepEqual(vector.envelope.reread, ["reset"])
+    const state = pictured()
+    assert.equal(fold(state, {id: THREAD, kind: "reset", revision: 900, at: "2026-12-05T10:00:00Z"}, 900), state)
+  })
+
   test("is the thread's cards alone, opened once, and ready() follows its open, a refused one among them", async () => {
     const opened = sdk()
     const states = []
@@ -127,9 +142,10 @@ describe("the stream", () => {
     opened.opens[0].accept()
     await settle()
     assert.equal(opened.calls.ready, 1)
-    for (const [i, it] of PICTURE.entries()) opened.opens[0].send(CARDS, {...it, revision: i + 1})
+    for (const it of PICTURE) opened.opens[0].send(CARDS, it)
     opened.opens[0].send("snapshot")
     assert.equal(states.at(-1).told, true)
+    assert.equal(states.at(-1).cards.size, new Set(PICTURE.map((it) => it.id)).size)
     assert.equal(board(states.at(-1)).title, "Move the blog")
     stop()
 
@@ -154,16 +170,26 @@ describe("the columns", () => {
   test("each open card stands in its params' column: none, an unknown one or params of another shape stand in New, a waiting card first", () => {
     const view = board(pictured())
     assert.deepEqual(view.columns.map((c) => c.id), ["new", "next", "doing", "to_check"])
-    assert.deepEqual(titles(column(view, "new").cards), ["Where should it run?", "Write the pages", "Old addresses keep working", "Walk at noon", "Sideways"])
+    assert.deepEqual(titles(column(view, "new").cards), [
+      "Where should it run?",
+      "What comes over from the old blog?",
+      "Write the pages",
+      "Old addresses keep working",
+      "Walk at noon",
+      "Sideways"
+    ])
     assert.deepEqual(titles(column(view, "next").cards), [])
     assert.deepEqual(titles(column(view, "doing").cards), ["Ship the site"])
-    assert.deepEqual(titles(column(view, "to_check").cards), ["Count the old pages"])
+    assert.deepEqual(titles(column(view, "to_check").cards), ["Check the old links"])
     // A card inside another stands in its own column and names the one
     // that holds it.
     assert.equal(card(view, "Write the pages").within, "Ship the site")
-    assert.equal(card(view, "Ship the site").count, "1 of 3 tasks done")
+    assert.equal(card(view, "Ship the site").key, "C1")
+    assert.equal(card(view, "Ship the site").count, "1 of 2 tasks done")
     assert.equal(card(view, "Ship the site").dismiss, "Dismiss with all inside")
-    assert.equal(view.openCount, 7 + 1)
+    // A habit is a kind the kanban draws plain.
+    assert.equal(card(view, "Walk at noon").kind, "")
+    assert.equal(view.openCount, 8 + 1)
     assert.equal(view.openMore, 1)
   })
 
@@ -181,12 +207,20 @@ describe("a move", () => {
   test("is a change of the card's params alone: the params it read, with only the column changed", () => {
     const view = board(pictured())
     assert.deepEqual(moveAct(card(view, "Walk at noon"), "doing"), {
-      card: "c6",
+      card: wire("Walk at noon").id,
       act: "change",
-      set: {params: {streak: 4, days: [true, false], goal: 1.5, column: "doing"}}
+      set: {params: {streak: 4, days: [true, false, true], goal: 1.5, column: "doing"}}
     })
-    assert.deepEqual(moveAct(card(view, "Ship the site"), "next"), {card: "c1", act: "change", set: {params: {column: "next", color: null}}})
-    assert.deepEqual(moveAct(card(view, "Old addresses keep working"), "next"), {card: "c5", act: "change", set: {params: {column: "next"}}})
+    assert.deepEqual(moveAct(card(view, "Ship the site"), "next"), {
+      card: wire("Ship the site").id,
+      act: "change",
+      set: {params: {column: "next", color: null}}
+    })
+    assert.deepEqual(moveAct(card(view, "Old addresses keep working"), "next"), {
+      card: wire("Old addresses keep working").id,
+      act: "change",
+      set: {params: {column: "next"}}
+    })
     // To the column it stands in, nothing is sent.
     assert.equal(moveAct(card(view, "Ship the site"), "doing"), null)
   })
@@ -225,14 +259,14 @@ describe("a move", () => {
   test("a card moved stands where it was moved until its params read otherwise: the stream's move, or another change of Aqua's", () => {
     const state = pictured()
     const walk = card(board(state), "Walk at noon")
-    const moving = new Map([["c6", {column: "doing", from: paramsKey(walk.params)}]])
+    const moving = new Map([[walk.id, {column: "doing", from: paramsKey(walk.params)}]])
     assert.equal(card(board(state, moving), "Walk at noon").column, "doing")
     // The stream shows the move.
-    const shown = fold(state, item("c6", {title: "Walk at noon", card_kind: "habit", params: {...walk.params, column: "doing"}, order: 6}), 100)
+    const shown = fold(state, {...wire("Walk at noon"), params: {...walk.params, column: "doing"}, revision: 400}, 400)
     assert.equal(card(board(shown, moving), "Walk at noon").column, "doing")
     // Aqua changed the params before the move stood, dropping the column:
     // the card stands where its params now keep it.
-    const changed = fold(state, item("c6", {title: "Walk at noon", card_kind: "habit", params: {streak: 5}, order: 6}), 100)
+    const changed = fold(state, {...wire("Walk at noon"), params: {streak: 5}, revision: 400}, 400)
     assert.equal(card(board(changed, moving), "Walk at noon").column, "new")
     // The page lets a move go once the card's params read otherwise than it
     // was moved from, and at once when its send is refused.
@@ -300,19 +334,24 @@ describe("an open card's acts", () => {
     const {cyfr, calls, answers} = sdk()
     const view = board(pictured())
     const question = card(view, "Where should it run?")
-    assert.equal(await answerCard(cyfr, question, {picked: [0], words: " soon "}), null)
+    const note = card(view, "Old addresses keep working")
+    assert.equal(await answerCard(cyfr, question, {picked: [1], words: " soon "}), null)
     assert.equal(await answerCard(cyfr, question, BLANK), "Pick a choice or write an answer first")
-    assert.equal(await dismissCard(cyfr, card(view, "Sideways")), null)
+    assert.equal(await dismissCard(cyfr, note), null)
     answers.push({outcome: "refused", reason: "not_found", at: 0})
-    assert.equal(await dismissCard(cyfr, card(view, "Sideways")), "This card is gone")
+    assert.equal(await dismissCard(cyfr, note), "This card is gone")
     assert.deepEqual(calls.card, [
-      [{card: "c4", act: "answer", question: "q1", picked: [0], words: "soon"}],
-      [{card: "c8", act: "dismiss"}],
-      [{card: "c8", act: "dismiss"}]
+      [{card: question.id, act: "answer", question: wire("Where should it run?").question, picked: [1], words: "soon"}],
+      [{card: note.id, act: "dismiss"}],
+      [{card: note.id, act: "dismiss"}]
     ])
-    const edit = openEdit(card(view, "Sideways"))
-    assert.deepEqual(editAct(edit, {title: "Upright", text: ""}), {card: "c8", act: "change", set: {title: "Upright"}})
-    assert.equal(editAct(edit, {title: "Sideways", text: ""}), null)
+    const edit = openEdit(note)
+    assert.deepEqual(editAct(edit, {title: "Old links keep working", text: note.text}), {
+      card: note.id,
+      act: "change",
+      set: {title: "Old links keep working"}
+    })
+    assert.equal(editAct(edit, {title: note.title, text: note.text}), null)
   })
 })
 
