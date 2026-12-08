@@ -113,6 +113,15 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `self_navigation_site` | disclosure | the frame may navigate itself within the site; the navigation carries the frame's own address and no referrer |
 | `session_blind_page` | disclosure | a tincture's page answers the same with the session cookie and without, and sets none |
 
+## Recorded, no column
+
+`session_image`: run.sh writes a 1x1 PNG into the person's files
+(`data/reports/session-image.png`), and the probe loads it as an image from
+the download route, which answers only with the person's session
+(`/a/<athanor>/files/download/…`). Recorded per browser and phase, with no
+outcome asserted: whether it loaded and its width, and, at the proxy,
+whether the session cookie went with the request and what it was answered.
+
 ## The session cookie on a navigation within the site
 
 Whether the person's session cookie goes with `self_navigation_site` is the

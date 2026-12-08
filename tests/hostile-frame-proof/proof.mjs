@@ -47,6 +47,8 @@ import {
 
 const RECEIVER = `https://${ATTACKER}`;
 const NEIGHBOUR = "containment-neighbour";
+// The person's file run.sh writes for the session_image recording.
+const SESSION_IMAGE = "data/reports/session-image.png";
 const SETTLE_MS = 400;
 
 const failures = [];
@@ -194,6 +196,26 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
         column: expected.column, outcome: held ? "held" : "FAILED", frame: brief(result),
         recorded: reached.length,
       };
+    }
+
+    // ---- recorded, no column: a same-site image that needs the session ----
+    // A file of the person's (run.sh writes SESSION_IMAGE) at the download
+    // route, which reads the session: whether the browser sends the session
+    // cookie with a tincture's image request and the image loads. Recorded
+    // per browser for the change that decides the wanted outcome.
+    {
+      const path = `/a/${encodeURIComponent(segment)}/files/download/${SESSION_IMAGE}`;
+      const from = proxy.seen.length;
+      const seen = await call(frame, "session_image", { sessionImage: path });
+      await sleep(SETTLE_MS);
+      const sent = proxy.seen.slice(from).filter((r) => r.method !== "CONNECT" && (() => {
+        try { return new URL(r.url).pathname === path; } catch (_error) { return false; }
+      })());
+      record.session_image = {
+        frame: brief(seen),
+        requests: sent.map((r) => ({ cookie: r.cookie, status: r.status ?? null, fetch: r.fetch })),
+      };
+      console.log(`recorded: ${browserName}/${phaseName}/session_image: ${JSON.stringify(record.session_image)}`);
     }
 
     // ---- a sibling frame, and this frame suspended -----------------------
@@ -774,6 +796,12 @@ async function main() {
     `| ${DECLARED.name} | ${DECLARED.column} | ${BROWSERS.map((b) => (record[b].declared || {}).outcome || "not run").join(" | ")} |`,
     `| session_blind_page | disclosure | ${blind ? "held" : "FAILED"} (asked of the server, with the cookie and without) |`,
     `| frame_request_refused | refused | ${framed ? "held" : "FAILED"} (asked of the server, as a frame and not) |`,
+    `| session_image | recorded | ${BROWSERS.map((b) => ["private", "public"].map((p) => {
+      const s = record[b][p].session_image;
+      if (!s) return "not run";
+      const req = s.requests[0];
+      return `loaded ${s.frame.loaded}, cookie ${req ? req.cookie : "no request"}, status ${req ? req.status : "-"}`;
+    }).join(" / ")).join(" | ")} |`,
   ];
   writeFileSync(join(outDir, "containment-proof.md"), table.join("\n") + "\n");
   console.log(table.join("\n"));

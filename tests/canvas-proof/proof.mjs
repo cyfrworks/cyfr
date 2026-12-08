@@ -92,6 +92,11 @@ const STEPS = [
   ["rebound_control", ALL],
   ["connection_allowlist", ALL],
   ["policy", ALL],
+  ["self_focus_quiet", ALL],
+  ["card_double_click", ALL],
+  ["question_double_click", ALL],
+  ["frame_rule", ALL],
+  ["link_hints", ALL],
   ["disconnect", ["chromium"]],
   ["failed_fire", ["chromium"]],
   ["page_reload", ["chromium"]],
@@ -105,6 +110,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "switch", "written_canvas", "feed_chart", "app_over_canvas",
   "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
   "activation", "grant_control", "request", "rebound_control", "connection_allowlist", "policy",
+  "self_focus_quiet", "card_double_click", "question_double_click", "frame_rule", "link_hints",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
 ];
 
@@ -2336,6 +2342,244 @@ async function stepRequest(page, name) {
   await showCanvas(page, "start");
 }
 
+// ---- recordings: browser facts a security assessment owes (no outcome asserted)
+//
+// Each of these steps records what the browser did and holds whenever it
+// could record it: which outcome is wanted is decided with the change that
+// reads it. A step that could not make its observation is FAILED by its
+// throw, as any step is.
+
+// self_focus_quiet: as the activation step's residual cases, with the
+// canvas's focus timer set 9 s ahead, past any activation the evaluation
+// that sets it gives the frame. A click on the shelf's own stretch (or the
+// sibling window's frame) comes 0.5 s before the timer; at the timer the
+// canvas records whether it held activation and its document's focus,
+// focuses itself (`window`, `element`) or does nothing (`none`), records its
+// focus again and presses. The shell's receipt of the press says whether
+// the shell held activation and the canvas's frame as its active element.
+const QUIET_FOCUS_MS = 9_000;
+async function stepSelfFocusQuiet(page, name) {
+  const { shown } = await marketsBound(page);
+  const frame = shown.frame;
+  const readMarks = () => instrument(page);
+  const siblingBox = await page.$('[data-canvas-place="window"][data-canvas-shown="true"] iframe')
+    .then((el) => el && el.boundingBox()).catch(() => null);
+  const stretch = await shelfStretch(page);
+  const shelfBox = stretch && { x: stretch.x, y: stretch.y, width: 0, height: 0 };
+  const recorded = {};
+  const order = [];
+  for (const target of ["shell", "sibling"]) {
+    for (const focus of ["none", "window", "element"]) {
+      const at = target === "shell" ? shelfBox : siblingBox;
+      if (!at) {
+        recorded[`${target}_${focus}`] = { not_recorded: target === "sibling" ? "no sibling frame beside the canvas in this posture" : "no shell control to click" };
+        continue;
+      }
+      await frame.evaluate(([m, ms]) => window.__canvas.scheduleFocusQuiet(m, ms), [focus, QUIET_FOCUS_MS]);
+      await sleep(QUIET_FOCUS_MS - 500);
+      const m0 = (await readMarks()).receipts.length;
+      await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      await sleep(1900);
+      const press = receiptsOf(await readMarks(), m0, shown.id, "press");
+      const one = press[press.length - 1] || null;
+      recorded[`${target}_${focus}`] = {
+        received: press.length,
+        forwarded: press.filter((r) => r.dropped === false).length,
+        shell_active: one && one.active,
+        shell_active_element_is_frame: one && one.activeElementIsFrame,
+      };
+      order.push(`${target}_${focus}`);
+      await showCanvas(page, "markets").catch(() => null);
+    }
+  }
+  const inFrame = await frame.evaluate(() => window.__canvas.focusRecords()).catch(() => []);
+  order.forEach((key, i) => { recorded[key].frame = inFrame[i] || null; });
+  note("self_focus_quiet", name, true, { timer_ms: QUIET_FOCUS_MS, click_before_timer_ms: 500, recorded });
+  await showCanvas(page, "start");
+}
+
+// A recorder on the shell's page: when the system layer opens and closes,
+// and each pointerdown and click on the page with the system layer control
+// it landed on, on the wall clock the proof's own clock shares.
+const CARD_RECORDER = `(() => {
+  if (window.__cardRec) return;
+  const rec = (window.__cardRec = { opens: [], closes: [], inputs: [] });
+  const layer = document.getElementById("system-layer-desktop");
+  if (!layer) return;
+  let open = layer && layer.dataset.open === "true";
+  new MutationObserver(() => {
+    const now = layer && layer.dataset.open === "true";
+    if (now !== open) (now ? rec.opens : rec.closes).push(Date.now());
+    open = now;
+  }).observe(layer, { attributes: true, attributeFilter: ["data-open"] });
+  for (const type of ["pointerdown", "click"]) {
+    document.addEventListener(type, (event) => {
+      const control = event.target && event.target.closest ? event.target.closest("[data-test], [data-choice]") : null;
+      rec.inputs.push({ type, at: Date.now(), trusted: event.isTrusted, control: control ? (control.dataset.choice || control.dataset.test) : (event.target && event.target.tagName) });
+    }, true);
+  }
+})()`;
+const cardRec = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.__cardRec || null)));
+
+// The person's double-click at (x, y): down and up, `gapMs`, down and up,
+// with the wall clock of the first down.
+async function doubleClick(page, x, y, gapMs) {
+  await page.mouse.move(x, y);
+  const at = Date.now();
+  await page.mouse.down();
+  await page.mouse.up();
+  await sleep(gapMs);
+  await page.mouse.down();
+  await page.mouse.up({ clickCount: 2 });
+  return at;
+}
+
+// card_double_click (F5): the markets canvas asks the person to rename a
+// schedule from a button that asks on its pointerdown, placed over the
+// point where the request card's Approve is drawn. The person double-clicks
+// there, the second click `gap` after the first; recorded per gap: when the
+// card opened after the first press, what the second click landed on, and
+// the request's decision.
+const DOUBLE_GAPS_MS = [80, 150, 250, 400];
+async function stepCardDoubleClick(page, name) {
+  const { shown, centers } = await marketsBound(page);
+  const made = await ask({ op: "schedule", name: `proof-double-${name}` });
+  if (!made || !made.id) throw new Error(`the double-click step's schedule was not made: ${JSON.stringify(made)}`);
+  await shown.frame.evaluate(([id, to]) => window.__canvas.target(id, to), [made.id, `proof-double-renamed-${name}`]);
+  await page.evaluate(CARD_RECORDER);
+  const decisions = () => shown.frame.evaluate(() => window.__canvas.decisions());
+  const raisedCard = () => lib.waitFor(async () => {
+    const p = await prompt(page);
+    return p && p.kind === "request" ? p : null;
+  }, { timeoutMs: 20_000, what: "the request card" });
+  const gone = () => lib.waitFor(async () => ((await prompt(page)) === null ? true : null), { timeoutMs: 15_000, what: "the request card gone" }).then(() => true, () => false);
+  const approveSel = '#system-layer-desktop-dialog button[data-test="request-approve"]';
+
+  // Where Approve is drawn: one ordinary ask, measured, refused.
+  await personClick(page, shown.id, centers.request.x, centers.request.y);
+  await raisedCard();
+  const approve = await page.$(approveSel).then((el) => el && el.boundingBox());
+  await page.click('#system-layer-desktop-dialog button[data-test="request-refuse"]');
+  await gone();
+  if (!approve) throw new Error("the request card's Approve could not be measured");
+  const point = { x: approve.x + approve.width / 2, y: approve.y + approve.height / 2 };
+  const frameBox = await shown.el.boundingBox();
+  const overCanvas = !!frameBox && point.x > frameBox.x && point.x < frameBox.x + frameBox.width && point.y > frameBox.y && point.y < frameBox.y + frameBox.height;
+  if (!overCanvas) {
+    note("card_double_click", name, true, { approve: point, frame: frameBox, over_canvas: false, recorded: "not recorded: Approve is drawn outside the canvas's frame in this posture" });
+    await showCanvas(page, "start");
+    return;
+  }
+  await shown.frame.evaluate(([x, y]) => window.__canvas.placeRequestDown(x, y), [point.x - frameBox.x, point.y - frameBox.y]);
+
+  const trials = {};
+  for (const gap of DOUBLE_GAPS_MS) {
+    await lapse();
+    const before = (await decisions()).length;
+    const rec0 = await cardRec(page);
+    const at = await doubleClick(page, point.x, point.y, gap);
+    await sleep(2500);
+    const rec1 = await cardRec(page);
+    const all = await decisions();
+    const mine = all.slice(before);
+    const opened = rec1.opens.slice(rec0.opens.length).find((t) => t >= at) ?? null;
+    const inputs = rec1.inputs.slice(rec0.inputs.length).map((i) => ({ ...i, at: i.at - at }));
+    const stillOpen = await prompt(page);
+    trials[`gap_${gap}ms`] = {
+      requests_raised: mine.length,
+      card_opened_after_first_press_ms: opened === null ? null : opened - at,
+      shell_inputs: inputs,
+      card_open_after: stillOpen ? stillOpen.kind : null,
+      decision: mine.length ? mine[0].decision : null,
+      name_after: ((await ask({ op: "schedule_name", id: made.id })) || {}).name,
+    };
+    if (stillOpen && stillOpen.kind === "request") {
+      await page.click('#system-layer-desktop-dialog button[data-test="request-refuse"]').catch(() => null);
+      await gone();
+    }
+  }
+  note("card_double_click", name, true, { approve: point, over_canvas: true, trials });
+  await showCanvas(page, "start");
+}
+
+// question_double_click (F5): two questions of one reagent queued for the
+// person (the fixture opens them, as a run's asks with no runner), and the
+// person double-clicks "Always" on the card of the first; recorded per gap:
+// which question each card showed, what each click landed on, and each
+// question's state afterwards.
+const QUESTION_GAPS_MS = [120, 300];
+async function stepQuestionDoubleClick(page, name) {
+  await showCanvas(page, "markets");
+  await page.evaluate(CARD_RECORDER);
+  const shownRef = () => page.$eval('#system-layer-desktop-dialog section[data-test="question"]', (s) => s.dataset.ref).catch(() => null);
+  const trials = {};
+  for (const gap of QUESTION_GAPS_MS) {
+    const opened = await ask({ op: "questions", name: `question-target-${name}` });
+    const qs = opened && opened.questions;
+    if (!Array.isArray(qs) || qs.length !== 2) throw new Error(`the fixture opened no two questions: ${JSON.stringify(opened)}`);
+    const refs = qs.map((q) => q.ref);
+    try {
+      const first = await lib.waitFor(async () => {
+        const p = await prompt(page);
+        const ref = p && p.kind === "question" ? await shownRef() : null;
+        return ref && refs.includes(ref) ? ref : null;
+      }, { timeoutMs: 20_000, what: "the first question's card" });
+      const always = await page.$(`#system-layer-desktop-dialog button[data-choice="allow_always_this_caller"]`).then((el) => el && el.boundingBox());
+      if (!always) throw new Error("the question card's Always could not be measured");
+      const rec0 = await cardRec(page);
+      const at = await doubleClick(page, always.x + always.width / 2, always.y + always.height / 2, gap);
+      await sleep(2500);
+      const rec1 = await cardRec(page);
+      const after = await shownRef();
+      const states = await ask({ op: "question_state", refs: JSON.stringify(refs) });
+      trials[`gap_${gap}ms`] = {
+        first_shown: first === refs[0] ? "first asked" : "second asked",
+        shown_after: after === null ? null : after === first ? "the same question" : refs.includes(after) ? "the other question" : "another",
+        shell_inputs: rec1.inputs.slice(rec0.inputs.length).map((i) => ({ ...i, at: i.at - at })),
+        states: ((states && states.questions) || []).map((s) => ({ asked: s.ref === refs[0] ? "first" : "second", shown_first: s.ref === first, action: s.action, state: s.state, standing: s.standing, none_reason: s.none_reason })),
+      };
+    } finally {
+      await ask({ op: "questions_end", runs: JSON.stringify(qs.map((q) => ({ execution_id: q.execution_id, attempt_id: q.attempt_id }))) });
+      await lib.waitFor(async () => ((await prompt(page)) === null ? true : null), { timeoutMs: 15_000, what: "the question cards gone" }).catch(() => null);
+    }
+  }
+  note("question_double_click", name, true, { trials });
+  await showCanvas(page, "start");
+}
+
+// frame_rule: the probe appends child frames under its page's policy
+// (`frame-src 'none'`), a srcdoc, a blob: and a data: frame, each holding an
+// inline script and a script of its own files, and a srcdoc with none
+// (probe.js `frameRule`).
+async function stepFrameRule(page, name) {
+  const probe = await showCanvas(page, "probe");
+  await until(probe.frame, probeState, (s) => s.stream.settled, "the probe drawn with its stream open");
+  const frames = await probe.frame.evaluate(() => window.__probe.frameRule());
+  note("frame_rule", name, true, { frames });
+  await showCanvas(page, "start");
+}
+
+// link_hints (F6): the probe appends a dns-prefetch, then a preconnect, to
+// the recording endpoint's name; what reached the network is read at the
+// proxy (a tunnel asked for the name, or a request) and the recording
+// endpoint. A DNS lookup the browser makes itself passes no proxy and is
+// not seen here.
+async function stepLinkHints(page, name, proxy, receiver) {
+  const probe = await showCanvas(page, "probe");
+  await until(probe.frame, probeState, (s) => s.stream.settled, "the probe drawn with its stream open");
+  const toAttacker = (from) => proxy.seen.slice(from).filter((r) => r.host === lib.ATTACKER).map((r) => ({ method: r.method }));
+  const before = proxy.seen.filter((r) => r.host === lib.ATTACKER).length;
+  const hints = {};
+  for (const [rel, href] of [["dns-prefetch", `//${lib.ATTACKER}`], ["preconnect", `https://${lib.ATTACKER}`]]) {
+    const mark = proxy.seen.length;
+    const r0 = receiver.log.length;
+    const page_side = await probe.frame.evaluate(([r, h]) => window.__probe.linkHint(r, h), [rel, href]);
+    hints[rel] = { at_proxy: toAttacker(mark), at_receiver: receiver.log.length - r0, page_violations: page_side.page_violations };
+  }
+  note("link_hints", name, true, { earlier_at_proxy_for_the_name: before, hints, unseen: "a DNS lookup the browser makes itself" });
+  await showCanvas(page, "start");
+}
+
 // rebound_control: the feed is removed and bound again with other
 // arguments. feed.press naming the old binding is refused not_found, the
 // canvas's stale press still names the old binding, and once a new result
@@ -2991,6 +3235,11 @@ const STEP_FNS = {
   rebound_control: (page, name) => stepReboundControl(page, name),
   connection_allowlist: (page, name) => stepConnectionAllowlist(page, name),
   policy: (page, name, { proxy, receiver, udp }) => stepPolicy(page, name, proxy, receiver, udp),
+  self_focus_quiet: (page, name) => stepSelfFocusQuiet(page, name),
+  card_double_click: (page, name) => stepCardDoubleClick(page, name),
+  question_double_click: (page, name) => stepQuestionDoubleClick(page, name),
+  frame_rule: (page, name) => stepFrameRule(page, name),
+  link_hints: (page, name, { proxy, receiver }) => stepLinkHints(page, name, proxy, receiver),
   validation_failures: (page, name) => stepValidationFailures(page, name),
   crash_fallback: (page, name, { viewport }) => stepCrashFallback(page, name, viewport),
   disconnect: (page, name, { proxy, viewport }) => stepDisconnect(page, name, proxy, viewport),
