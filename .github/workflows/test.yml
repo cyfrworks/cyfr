@@ -1252,7 +1252,8 @@ jobs:
   # architecture by the desktop-package jobs, installed in a client
   # container with no Docker, and every tracked tests/desktop-proof/*/run.sh
   # run against a CYFR and an account directory from this run's app image
-  # of the same architecture; beside them the setup proof and the box's
+  # of the same architecture, in two legs that run every other script
+  # (home.sh's PROOF_PART); beside them the setup proof and the box's
   # screen with two CYFRs, each a leg of its own on a runner of its own.
   # On Ubuntu 26.04, the box's own, whose AppArmor holds the profile the
   # box's screen needs (tests/desktop-proof/screen/app.sh). One job per
@@ -1305,19 +1306,17 @@ jobs:
   desktop-home:
     name: CYFR app against a real CYFR (Linux ${{ matrix.arch }}, ${{ matrix.title }})
     runs-on: ubuntu-26.04
-    # The longest leg, the proofs, runs two homes and every script.
+    # The longest legs, the proofs, run two homes and every other script.
     timeout-minutes: 60
     needs: [desktop-package, app-image]
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64]
-        artifact: [app-image]
-        proof: [home, setup, box]
         include:
-          - {proof: home, title: the proofs}
-          - {proof: setup, title: the setup proof}
-          - {proof: box, title: the box's screen}
+          - {arch: amd64, artifact: app-image, proof: home, part: 1, title: "the proofs, 1 of 2"}
+          - {arch: amd64, artifact: app-image, proof: home, part: 2, title: "the proofs, 2 of 2"}
+          - {arch: amd64, artifact: app-image, proof: setup, title: the setup proof}
+          - {arch: amd64, artifact: app-image, proof: box, title: the box's screen}
     steps: &desktop-proof-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
@@ -1358,6 +1357,7 @@ jobs:
         if: matrix.proof == 'home'
         env:
           PROOF_OUT: ${{ runner.temp }}/desktop-proof
+          PROOF_PART: ${{ matrix.part }}/2
         run: bash tests/desktop-proof/home.sh "apps/codex/desktop/dist/cyfr-desktop_0.0.0-ci_linux_${{ matrix.arch }}.deb" cyfr:push
       # The same DEB sets CYFR up on this computer, with the runner's own
       # Docker behind a client of Ubuntu 26.04 (tests/setup-proof/app.sh),
@@ -1392,7 +1392,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: desktop-proof-${{ matrix.arch }}-${{ matrix.proof }}
+          name: desktop-proof-${{ matrix.arch }}-${{ matrix.proof }}${{ matrix.part }}
           path: ${{ runner.temp }}/desktop-proof
           if-no-files-found: ignore
           retention-days: 7
@@ -1405,33 +1405,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64]
-        artifact: [app-image-arm64]
-        proof: [home, setup, box]
         include:
-          - {proof: home, title: the proofs}
-          - {proof: setup, title: the setup proof}
-          - {proof: box, title: the box's screen}
+          - {arch: arm64, artifact: app-image-arm64, proof: home, part: 1, title: "the proofs, 1 of 2"}
+          - {arch: arm64, artifact: app-image-arm64, proof: home, part: 2, title: "the proofs, 2 of 2"}
+          - {arch: arm64, artifact: app-image-arm64, proof: setup, title: the setup proof}
+          - {arch: arm64, artifact: app-image-arm64, proof: box, title: the box's screen}
     steps: *desktop-proof-steps
 
+  # The Builder image's suites in two jobs side by side on the same image
+  # and the same preparation: its lock lifecycle, isolation, boot and scan,
+  # and the bounds and builds builder-image-bounds runs.
   builder-image:
-    name: Builder image (lock lifecycle, isolation, memory bound, headroom)
+    name: Builder image (lock lifecycle, isolation, boot, scan)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: locus-image
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &builder-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       # Every Locus container runs under the AppArmor profile cyfr-locus,
       # which a host loads at install (cyfr up) and this runner here.
-      - name: Load the Locus containers' AppArmor profile
+      - &builder-apparmor
+        name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
       # The service bounds every build with a cgroup of its own, which needs
       # the security option writable-cgroups=true: Docker Engine 28 or later
       # on a cgroup v2 host. Without either every case below fails for a
       # reason the suite does not name, so this names it first.
-      - name: Docker Engine 28 or later on cgroup v2
+      - &builder-docker
+        name: Docker Engine 28 or later on cgroup v2
         run: |
           set -euo pipefail
           version="$(docker version --format '{{.Server.Version}}')"
@@ -1448,12 +1452,14 @@ jobs:
           fi
           exit "$fail"
       # The Locus image this run built once (the locus-image job).
-      - name: Fetch the Locus image
+      - &builder-fetch
+        name: Fetch the Locus image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: locus-image
           path: ${{ runner.temp }}/locus-image
-      - name: Load the Locus image
+      - &builder-load
+        name: Load the Locus image
         run: |
           set -euo pipefail
           zstd -dc "$RUNNER_TEMP/locus-image/cyfr-locus.tar.zst" | docker load
@@ -1485,6 +1491,34 @@ jobs:
       - name: The Locus image boots as the release checks it
         run: scripts/ci/image-boots.sh cyfr-locus cyfr-locus:smoke
 
+      - name: Whether the advisory checks block this run
+        id: world
+        run: scripts/ci/world-checks.sh
+
+      # The same scan release.yml runs before publishing the Locus image.
+      - name: Scan the image
+        continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: cyfr-locus:smoke
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+
+  builder-image-bounds:
+    name: Builder image (memory bound, headroom, lockfile, embedding)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: locus-image
+    steps:
+      - *builder-checkout
+      - *builder-apparmor
+      - *builder-docker
+      - *builder-fetch
+      - *builder-load
       # Every case: the keeper's own bound in the running service, and a
       # hostile JavaScript, Rust build.rs, process-tree and home-filling
       # build each ended at its 1 GiB bound as the wire's `memory` class
@@ -1515,23 +1549,6 @@ jobs:
       # library's bytes, found by their digest.
       - name: A reagent that embeds libraries is composed with them
         run: python3 tests/builder-image/embedding.py cyfr-locus:smoke
-
-      - name: Whether the advisory checks block this run
-        id: world
-        run: scripts/ci/world-checks.sh
-
-      # The same scan release.yml runs before publishing the Locus image.
-      - name: Scan the image
-        continue-on-error: ${{ steps.world.outputs.informational == 'true' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          version: v0.77.0
-          image-ref: cyfr-locus:smoke
-          format: table
-          exit-code: '1'
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          trivyignores: .trivyignore.yaml
 
   locus-runtime-image:
     name: Runtime image (runner kills, memory bound, settlement, cleanup, credential canary)
@@ -1648,14 +1665,19 @@ jobs:
   # under the locus service's own settings. The suites
   # run here, in the workflow release.yml calls before it publishes, so the
   # release gates on them.
+  # The Backends image's suites in jobs side by side on the same image and
+  # the same preparation: this one's, locus-backends-drivers' (Aqua's
+  # browser, the brain drivers and the three roles) and locus-machine-image's
+  # (a person's machine).
   locus-backends-image:
-    name: Backends image (isolation, refusals, residue, memory bound, kept homes, Aqua's browser, brain drivers, network list, three roles)
+    name: Backends image (isolation, refusals, residue, memory bound, kept homes, packs, network list)
     runs-on: ubuntu-latest
-    # The longest of these suites, Aqua's browser, takes about two minutes.
+    # The longest of these suites, isolation, takes about two minutes.
     timeout-minutes: 45
     needs: locus-image
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &backends-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every Locus container runs under the AppArmor profile cyfr-locus,
       # which a host loads at install (cyfr up) and this runner here.
       - &backends-apparmor
@@ -1754,6 +1776,33 @@ jobs:
       - name: A person's packs
         run: python3 tests/locus-backends-image/packs.py cyfr-locus:backends
 
+      # A program's network list: a row's hosts admitted for its uid at the
+      # guard, pooled or kept, its listed host reached and an unlisted
+      # address refused on its own chain over IPv4 and IPv6, on every
+      # packet (a reused UDP tuple of another uid refused); a second uid,
+      # its row naming none, unaffected; a name resolving to nothing
+      # refused hosts_unresolved; the guard's check holding the chains to
+      # what it admitted; a retirement clearing them and the keeper's loss
+      # refusing them.
+      - name: A program's network list
+        run: python3 tests/locus-backends-image/egress.py cyfr-locus:backends
+
+  locus-backends-drivers:
+    name: Backends image (Aqua's browser, brain drivers, three roles)
+    runs-on: ubuntu-latest
+    # The longest of these suites, Aqua's browser, takes about two minutes.
+    timeout-minutes: 45
+    needs: locus-image
+    steps:
+      - *backends-checkout
+      - *backends-apparmor
+      - *backends-docker
+      - *backends-fetch
+      - *backends-load
+
+      # Each suite drives the backends role as locus-backends-image's do,
+      # through the scripted control plane its comment names.
+
       # Aqua's browser: cyfr-browser on a terminal in a kept home, driving
       # the image's Chromium headless shell over its debugging pipe, framed
       # as tests/fixtures/browser_frames.json says: a megabyte read whole in
@@ -1829,17 +1878,6 @@ jobs:
       # the sign-in on the wire, and the program unchanged on a terminal.
       - name: Cursor's brain driver
         run: python3 tests/locus-backends-image/brain_cursor.py cyfr-locus:backends
-
-      # A program's network list: a row's hosts admitted for its uid at the
-      # guard, pooled or kept, its listed host reached and an unlisted
-      # address refused on its own chain over IPv4 and IPv6, on every
-      # packet (a reused UDP tuple of another uid refused); a second uid,
-      # its row naming none, unaffected; a name resolving to nothing
-      # refused hosts_unresolved; the guard's check holding the chains to
-      # what it admitted; a retirement clearing them and the keeper's loss
-      # refusing them.
-      - name: A program's network list
-        run: python3 tests/locus-backends-image/egress.py cyfr-locus:backends
 
       # The one Locus with all three keys (tests/locus-backends-image/roles.py):
       # healthy by the image's probe, a run, a build and a program answered;

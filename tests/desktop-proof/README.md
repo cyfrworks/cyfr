@@ -32,7 +32,8 @@ box's.
 
 **`*/run.sh`, against a real CYFR**: every tracked `tests/desktop-proof/*/run.sh`,
 in sorted order, run by `home.sh` (the Test workflow's `desktop-home` jobs, on
-Linux amd64 and arm64):
+Linux amd64 and arm64, each in two legs that run every other script by
+`PROOF_PART=1/2` and `2/2`):
 
     tests/desktop-proof/home.sh DEB IMAGE
 
