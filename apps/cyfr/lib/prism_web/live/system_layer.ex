@@ -3434,6 +3434,7 @@ defmodule PrismWeb.SystemLayer do
       prompt_id={@prompt.id}
       pairing={@pairing}
       shell={@shell}
+      administrator={match?(%Context{platform_admin: true}, @context)}
       myself={@myself}
       button_class={button_class(false)}
     />

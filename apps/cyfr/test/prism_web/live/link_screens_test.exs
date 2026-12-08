@@ -464,14 +464,38 @@ defmodule PrismWeb.LinkScreensTest do
     end
 
     # An app's request allowed here becomes the allower's own device, so the
-    # panel says it is for one's own devices and where another person's goes.
-    test "says it lets in your own devices, and that another person gets an invitation link",
-         %{view: view} do
+    # panel says it is for one's own devices; the administrator, who alone
+    # makes invitation links in Settings, also reads where another person's
+    # way in is made.
+    test "says it lets in your own devices, and tells the administrator where invitation links are made",
+         %{conn: conn, view: view} do
       help = view |> element(~s([data-test="pairing-install-help"])) |> render()
-      assert help =~ "This is for your own devices"
+      assert help =~ "This is for your own devices."
+      refute help =~ "Invitation links"
+
+      admin = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(admin.user_id)
+      conn = log_in_user(conn, admin)
+
+      {:ok, admin_view, _html} =
+        live_isolated(conn, Host, session: view_session(%{"athanor_id" => seated_athanor().id}))
+
+      send(
+        admin_view.pid,
+        {:prompt, %{id: "pairing-1", kind: :pairing, action: :pairing_revocation, subject: %{}}}
+      )
+
+      wait_until(
+        fn -> has_element?(admin_view, ~s([data-test="pairing-install-help"])) end,
+        2_000,
+        "the administrator's Devices panel"
+      )
+
+      help = admin_view |> element(~s([data-test="pairing-install-help"])) |> render()
+      assert help =~ "This is for your own devices."
 
       assert help =~
-               ~r/to let another\s+person in, make an invitation link for them in Settings, under Invitation\s+links/
+               ~r/To let another person in, make an invitation link for them in Settings, under\s+Invitation links\./
     end
 
     # A passkey's proof given from this client, as the account pages
