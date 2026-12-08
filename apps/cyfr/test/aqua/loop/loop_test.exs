@@ -482,6 +482,10 @@ defmodule Aqua.LoopTest do
   test "a schedule's turn and a crew member's turn offer the filled form as a link that " <>
          "opens nothing",
        %{ctx: ctx, thread: daily} do
+    # A schedule's turn runs in a filled athanor, as a member's turn does
+    # (asked!/4): an unfilled one would start its fill under the turn,
+    # which publishes under aqua/ while the member below is indexed.
+    Sanctum.TestContext.ready!(ctx.athanor_id)
     user = ctx.user_id
 
     {:ok, %{turn: scheduled}} =

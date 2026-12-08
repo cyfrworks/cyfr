@@ -69,13 +69,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Two jobs side by side: the suite as the runner's user, and the same
+  # suite again as root on the real kernel, each about five to eight
+  # minutes, which one job ran one after the other.
   keeper:
     name: vet + test (cyfr-locus)
     runs-on: ubuntu-latest
-    # A bound on a hung job, not on a slow one: the job passed in 9:04 to
-    # 9:20 on main, where cmd/cyfr-acp's race-built stand-ins alone take
-    # about four minutes, and a person's VM's tests, as this user and again
-    # as root, add about a minute more.
+    # A bound on a hung job, not on a slow one: its go test step takes about
+    # five minutes, cmd/cyfr-acp's race-built stand-ins about four of them.
     timeout-minutes: 20
     defaults:
       run:
@@ -112,7 +113,7 @@ jobs:
 
       # TestRunnerFilterInstalls holds the runner's filter against what the
       # kernel answers with no filter at all, so it skips under one, as in
-      # the real-kernel step below, where seccomp/keeper.json already refuses
+      # the real-kernel job, keeper-kernel, where seccomp/keeper.json already refuses
       # unshare and clone3. Here, as the runner's user, no filter covers the
       # tests: the control is the kernel's own, and the test must pass.
       - name: go test (the runner filter against an unfiltered control)
@@ -133,6 +134,22 @@ jobs:
           if grep -q 'bubblewrap made the binds' "$RUNNER_TEMP/device-binds.log"; then how="through bubblewrap: the runner refused the test's own user namespace"; else how="in the test's own user and mount namespace"; fi
           echo "The device's bind test ran $how." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Static build
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/cyfr-locus" .
+
+  keeper-kernel:
+    name: go test as root on the real kernel (cyfr-locus)
+    runs-on: ubuntu-latest
+    # A bound on a hung job, not on a slow one: its one test step takes
+    # about eight minutes, the suite built with the race detector in a
+    # container of its own and run as root, a person's VM's tests among it.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/locus/keeper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       # Every space builds its files under the AppArmor profile cyfr-locus,
       # which the real-kernel tests' container runs under, as every Locus
       # container does.
@@ -148,7 +165,7 @@ jobs:
       # seccomp profile and this release's AppArmor profile, by the name
       # apps/codex/internal/apparmor/name holds, with its system
       # paths unmasked, and given /dev/net/tun, where a machine's route makes
-      # its tap. As the runner's user above they skip; here they run
+      # its tap. As the runner's user, in the job keeper, they skip; here they run
       # as root in a Go container started with those options, and a skip
       # for want of root or of a bound fails the step.
       - name: go test as root with writable-cgroups=true (the real kernel)
@@ -177,6 +194,3 @@ jobs:
             exit 1
           fi
           for t in TestTheProbeProvesTheSpaceWhereTheHostAllowsIt TestARelaySpaceHasItsOwnNamespacesAndNoCapability TestARelaySpacesRelayIsCarriedOnceOpened TestARelaySpacesRelayIsSilentUnopened TestASpaceRunsInItsBoundedGroup TestTwoSessionsOfOneFolderSeeAndSignalOnlyTheirOwn TestASpacesProcessesEndWithItsCommand TestASignalReachesTheCommandInsideItsSpace TestNoThreadOfASpaceHoldsACapability TestTheProbeRefusesAHostThatCannotBuildASpacesFiles TestTheProfileDeniesWhatDockerMasks TestTheWaiterNeverSignalsAPidItReaped TestARoleRunsInItsOwnSpace TestARoleNamesOnlyItsOwn TestEachRolesGroupReadsItsLimits TestAPoolOfNoWorkStartsItsRolesAndRefusesEachSpawn TestARoleThatEndsStartsAgainAloneWhileTheOtherRunsOn TestARoleKilledStartsAgain TestTheGuardsLossUnderARoleEndsTheKeeper TestTheKeeperEndsOnceItsLostGuardsSuccessorGreets TestAStopTakenBeforeTheGuardsLossEndsTheKeeperWithoutTheWait TestEachRolesRunFolderIsItsOwn TestAMachinesRouteJoinsItsTapToTheGuardsEnd TestAGuestsForgedSourcesCarryNothingOut TestAGuestsCardIsSetAsItsMachineRouteExpects TestADisksImageIsASparseExt4FileMadeOnce TestAFailedMakingLeavesNoImage TestAnImageDiskIsRecordedAndMadeWithNoFolder TestAPersonsMachineSpaceHasTheTunDeviceAtItsOwnPath TestAPersonsMachineSpaceHoldsNoIPv6 TestAMachinesRouteLetsOnlyAWholeIPv4PacketIn TestTheGuardsStartTriesAMachinesIngressFilter TestAMachinesRouteIsRecordedAndWithdrawnAsTheKernelListsIt TestAVMMsStageIsStartedAndReapedByItsKeepersStart TestAGoRolesRunnerSpawnCarriesItsControlChannelAndRelay TestASpawnTheKeeperRefusesIsItsRefusal TestAReleaseAskedBeforeTheSpawnWasMadeFollowsItsSpawned TestARelaysConnectionIsReadOnlyOnItsOwnersWord TestARelayThatStopsReadingIsClosedAtTheWriteBound TestAFifthWriteWaitingForAConnectionIsRefusedAtOnce TestAWriteBeforeTheAttachIsWrittenOnceItAttaches TestTheKeepersChannelLostAnswersEveryCallerAndOwner TestARunnersLastLineReadBeforeAFailedWriteReachesItsOwnerFirst TestARunnersLineUnreadWhenAWriteFailsIsLostWithTheConnection TestARunnersLastFramesReachItsOwnerBeforeItsRelease TestAnOwnerThatTakesNothingOnceTheEndBeganLosesWhatWasUnread TestNoCredentialOnAGoRolesExitPaths TestAGoRoleThatLosesItsChannelEndsAndStartsAgainAlone TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper TestARunnersLastLinesReachAPromptOwnerAfterAFreshRead TestARunnersLastLinesReachAPromptOwnerLongAfterItsFirstRead TestASpawnOfMuchMarkupIsAnsweredByTheKeeper TestARelayAttachedAfterItsReleaseStillDeliversItsOutput TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound TestABuildsStdinIsWrittenWithinItsBoundAtTheBuildsCap TestABuildCancelledOrPastItsDeadlineIsReleasedAndAnsweredAtItsRelease TestABuildsPlaceIsMadeBeforeItIsPreparedNamedByItsSpawnAndFreed TestABuildHandlersPanicMidStreamFailsItsRequestAloneUnderTheKeeper TestTheBuildsRoleUnderTheKeeperEndsAtItsChannelsLossAndStartsAgainAlone TestAResizeReachesATerminalsProcess TestAHomeIsMadeMeasuredListedResetAndRetiredByAsk TestPacksAreHeldAndPutByAsk TestADiskIsRemovedByAskAndAnswersTheSameAgain TestABackendsSessionIsPlacedSpawnedAndReleasedOnTheKeeper TestAClosePastItsWaitLeavesThePlaceInTheKeepersAccount TestAHomeResetBesideAMakeInFlightIsConflict TestAHomeMessageMakesNoDiskAndTouchesNoOtherAthanorsHome TestAHomeOnOneDiskIsRefusedToAnother TestAnotherAthanorIsRefusedAtOnceWhileTheHomesOwnWorkHoldsItsLock TestAnotherAthanorIsRefusedAHomeOnADiskBeingRemovedAsBadRequest TestAMakeWaitingOnTheHomesLockIsRefusedOnceAnotherAthanorHasMadeTheHome TestAHomeNoDiskHoldsIsAnsweredAndNothingIsMade TestTheHomesListGathersEveryPage TestADisksRemovalEndsItsSessionsFirstAndAnswersTheSameAgain TestPacksAreHeldPutAndSeenByAnOpen TestTheBackendsRoleUnderTheKeeperEndsAtItsChannelsLossAndStartsAgainAlone; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/keeper-kernel.log" || { echo "::error::the real-kernel test $t did not run and pass"; exit 1; }; done
-
-      - name: Static build
-        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/cyfr-locus" .

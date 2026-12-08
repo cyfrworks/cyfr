@@ -1528,7 +1528,7 @@ planted 'python3 -I tests/stage-probe.py --self-check # no image'
 
 begin "the keeper's Go row's paths are its workflow's pull_request paths, each named Go row is a step its workflow always runs from its folder for a change there, the Test workflow runs for every app and test change, each new handoff row of the real table runs for its own sources alone, no change runs a named row, and --reproduce runs the named Go rows"
 cat >"$S/go-guard.py" <<'PY'
-import sys, yaml
+import re, sys, yaml
 table, workflows = sys.argv[1:3]
 rows = {f[1]: f[5] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
 commands = {f[1]: f[6] for f in (l.rstrip("\n").split("\t") for l in open(table)) if len(f) == 7 and f[0] == "handoff"}
@@ -1559,14 +1559,34 @@ def proven(check, workflow, same):
         here = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", ".")
         for step in job.get("steps", []):
             first = step.get("run", "").splitlines()[:1]
-            if step.get("working-directory", here) == folder and not {"if", "continue-on-error"} & (step.keys() | job.keys()) and unconditional(spec["jobs"], name) and first and same(first[0].strip(), command):
+            if step.get("working-directory", here) == folder and not {"if", "continue-on-error"} & (step.keys() | job.keys()) and unconditional(spec["jobs"], name) and first and same(first[0].strip(), command, job):
                 return
     sys.exit(f"no step of {workflow} runs {check}'s '{command}' from {folder}")
-# The runtime role's tagged Go tests are the Test workflow's command itself.
-proven("runner-launch-go", "test.yml", lambda line, command: line == command)
+# The runtime role's tagged Go tests are the Test workflow's command
+# followed by its leg's selection, where the job's legs are exactly two, one
+# -run and one -skip of the same pattern, so that the two run every test once
+# between them and the row runs both at once. A pattern holds no slash: Go
+# matches a slashed pattern level by level, and a test whose first level
+# matches would run in both legs.
+def split_in_two(line, command, job):
+    if line != command + " ${{ matrix.tests }}":
+        return False
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    legs = [re.fullmatch(r"-(run|skip) '([^'/]+)'", str(leg.get("tests", ""))) for leg in matrix.get("include") or []]
+    return set(matrix) == {"include"} and len(legs) == 2 and all(legs) and \
+        sorted(leg[1] for leg in legs) == ["run", "skip"] and legs[0][2] == legs[1][2]
+proven("runner-launch-go", "test.yml", split_in_two)
+# And every job that runs the row's command runs it so, each architecture's
+# alike: one job's legs whole do not stand for another's.
+command = commands["runner-launch-go"].partition(" && ")[2]
+for name, job in load("test.yml")[0]["jobs"].items():
+    for step in job.get("steps", []):
+        first = (step.get("run", "").splitlines() or [""])[0].strip()
+        if first.startswith(command) and not split_in_two(first, command, job):
+            sys.exit(f"test.yml's {name} runs runner-launch-go's '{command}' otherwise than in two legs of one -run and -skip pattern")
 # The Codex module's whole go test, which Codex CI runs with the race
 # detector and coverage besides.
-def whole_module(line, command):
+def whole_module(line, command, job):
     return all(words[:2] == ["go", "test"] and "./..." in words for words in (line.split(), command.split()))
 proven("go-codex", "codex-ci.yml", whole_module)
 # The Test workflow, whose jobs prove the app against a real CYFR, runs
@@ -1619,6 +1639,22 @@ go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
   $'  runtime-service:\n' $'  runtime-service:\n    if: false\n' $'  runtime-service-arm64:\n' $'  runtime-service-arm64:\n    if: false\n'
 go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
   $'  locus-bins:\n' $'  locus-bins:\n    if: false\n' $'  locus-bins-arm64:\n' $'  locus-bins-arm64:\n    if: false\n'
+# The runtime service's two legs: a -skip of another pattern than the -run,
+# a leg with neither, or a third leg each leaves a test that may run in no
+# leg, or twice.
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
+  "tests: \"-skip '^(TestTheCountUnderLoad" "tests: \"-skip '^(TestTheCountUnderLoadKeeps"
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
+  "tests: \"-skip '^(TestTheCountUnderLoad.*|TestNoOrderOfEventsBreaksThePoolsRules)\$'\"" 'tests: "-v"'
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' \
+  "          - {title: the rest, tests:" "          - {title: again, tests: \"-run 'x'\"}"$'\n'"          - {title: the rest, tests:"
+# One architecture given the -run leg alone, beside the other's two whole;
+# the selection taken out of the command, each leg running every test; and
+# a pattern with a slash, which Go matches level by level.
+go_mutant test.yml "test.yml's runtime-service-arm64 runs runner-launch-go's" \
+  '    strategy: *runtime-service-legs' $'    strategy:\n      matrix:\n        include:\n          - {title: the count, tests: "-run \'^(TestTheCountUnderLoad.*|TestNoOrderOfEventsBreaksThePoolsRules)$\'"}'
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' ' ./internal/role/ ${{ matrix.tests }}' ' ./internal/role/'
+go_mutant test.yml 'no step of test.yml runs runner-launch-go' 'TestNoOrderOfEventsBreaksThePoolsRules)$' 'TestNoOrderOfEventsBreaksThePoolsRules)$/x'
 real="$S/real-repo"
 git init -q -b main "$real"
 mkdir -p "$real/scripts"
