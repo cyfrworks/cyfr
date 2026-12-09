@@ -5836,7 +5836,7 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx} do
       soul_on_open!(ctx)
 
-      publish_brain!(ctx, "keyed", %{
+      publish_brain!(ctx, "openrouter", %{
         "api_key" => %{
           "type" => "api_key:keyed.test",
           "reason" => "to call the model with your key",
@@ -5865,7 +5865,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute render(view) =~ "not in your grant"
       refute render(view) =~ "not granted"
 
-      view |> element(~s(#aqua-key-keyed [data-test="add-key"]), "Add key") |> render_click()
+      view |> element(~s(#aqua-key-openrouter [data-test="add-key"]), "Add key") |> render_click()
       assert has_element?(view, ~s(#system-layer-dialog [data-test="grant-needs"]))
       assert render(view) =~ "to call the model with your key"
       Cyfr.Test.Sandbox.end_views()
