@@ -18,14 +18,17 @@ afterEach(() => {
   for (const hook of hooks.splice(0)) hook.destroyed()
 })
 
-// The hook mounted on a frame element, with the view played by `pushEvent`:
-// the handshake is answered with `reply`, and every event is recorded. What
-// the shell posts to the frame's window is recorded in `posted`.
+// The hook mounted on an app's frame element drawn in its shown wrapper,
+// with the view played by `pushEvent`: the handshake is answered with
+// `reply`, and every event is recorded. What the shell posts to the frame's
+// window is recorded in `posted`.
 function mountBridge({reply = {credential: CREDENTIAL_VALUE}} = {}) {
   const posted = []
   const events = []
   const el = new EventTarget()
   el.dataset = {frameId: FRAME}
+  const wrapper = {dataset: {canvasShown: "true"}}
+  el.closest = (selector) => (selector === "[data-canvas-shown]" ? wrapper : null)
   el.contentWindow = {postMessage: (data, origin, transfer) => posted.push({data, origin, transfer})}
 
   const hook = Object.assign(Object.create(IframeBridge), {
@@ -119,7 +122,7 @@ describe("what the port carries", () => {
   // A send of acts on cards is a canvas's alone (below), and a key goes
   // to the page's chord; every other verb of an app's, its request and
   // credential among them, needs no input of the person's.
-  test("each shell verb but a key and a send of acts reaches the view as frame_verb for this frame, with no input", async () => {
+  test("each shell verb but a key and a send of acts reaches the view as frame_verb for this shown frame, with no input", async () => {
     const {port, events} = await connected()
     // A frame numbers its calls upward, one count for all.
     let call = 0
@@ -423,6 +426,38 @@ describe("a canvas's send of acts on cards", () => {
       assert.deepEqual(keys, [[true, {direction: "previous"}], [true, {direction: "next"}]], `app ${app}`)
       assert.deepEqual(forwarded(frame), [], `app ${app}`)
     }
+  })
+
+  test("an app live but not shown sends no request, key or credential: the request is answered cancelled, naming no reason, the credential its prompt closed unsaved, the key reaches no chord; shown, each goes", async () => {
+    const app = await frameOf({reply: {credential: LIVE.reply.credential}, app: true})
+    const keys = []
+    app.el.addEventListener(FRAME_KEY_EVENT, (event) => keys.push(event.detail.direction))
+    const ask = (call) => ({...shellArgs("request"), call})
+    const credential = {name: "weather-api"}
+
+    app.el.wrapper.dataset.canvasShown = "false"
+    await send(app, "request", ask(1))
+    await send(app, "credential", credential)
+    await send(app, "key", {direction: "next"})
+    // The positive control: its title still reaches the view.
+    await send(app, "title", {title: "Lisbon"})
+    await settle()
+    assert.deepEqual(forwarded(app).map(({message}) => message.verb), ["title"])
+    assert.equal(app.hook.dropped, 3)
+    assert.deepEqual(keys, [])
+    assert.deepEqual(app.heard, [
+      {v: 1, verb: "decided", frame: CANVAS, args: {call: 1, outcome: "cancelled"}},
+      {v: 1, type: "cyfr:credential-closed", frame: CANVAS, saved: false}
+    ])
+
+    app.el.wrapper.dataset.canvasShown = "true"
+    await send(app, "request", ask(2))
+    await send(app, "credential", credential)
+    app.port.postMessage({v: 1, verb: "key", frame: CANVAS, args: {direction: "next"}})
+    await eventually(() => keys.length === 1)
+    assert.deepEqual(forwarded(app).map(({message}) => message.verb), ["title", "request", "credential"])
+    assert.deepEqual(keys, ["next"])
+    assert.equal(app.hook.dropped, 3)
   })
 
   test("each of a canvas's other verbs goes with no input while it is shown and live; hidden, it is dropped and an open or a write answered cancelled, naming no reason", async () => {

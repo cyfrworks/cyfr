@@ -347,8 +347,9 @@ defmodule PrismWeb.ShellLive do
   ## Prompts
 
   A frame never asks for a secret. Its `credential` verb, honoured only
-  from a live, visible frame whose version declares `vault.create`, sends the system layer a credential-entry
-  prompt naming the tincture that asked; when the prompt closes the
+  from a live, visible frame whose version declares `vault.create`, sends
+  the system layer a credential-entry prompt naming the tincture that
+  asked; when the prompt closes the
   frame is told, through `frame_credential` and its bridge, whether an
   entry was saved and nothing else. A frame refused because the person
   has not granted what its tincture declares now is offered the grant

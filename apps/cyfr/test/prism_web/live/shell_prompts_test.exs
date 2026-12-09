@@ -409,6 +409,53 @@ defmodule PrismWeb.ShellPromptsTest do
       assert assigns(view).credential_prompts == %{}
     end
 
+    test "a hidden frame with a background grant is not asked for a request: it is told cancelled, naming no reason; shown, it is asked",
+         %{conn: conn, ctx: ctx, user: user} do
+      tincture!(ctx, "radio-dash", %{"frame" => %{"background" => true}})
+
+      {:ok, schedule} =
+        Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+          user_id: user.user_id,
+          athanor_id: ctx.athanor_id,
+          name: "digest",
+          cron_expression: "0 3 * * *",
+          reference: "r:local.digest",
+          resolved_reference: "r:local.digest:1.0.0",
+          profile_id: "prof-digest",
+          next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+          cap: 0
+        })
+
+      rename = fn call ->
+        %{
+          "operation" => "schedule.update",
+          "args" => %{"schedule_id" => schedule.id, "name" => "renamed"},
+          "call" => call
+        }
+      end
+
+      view = shell!(conn)
+      open!(view, "radio-dash")
+      radio = full(view, "radio-dash").id
+      open!(view, "plain-dash")
+      assert %{state: :live, visible: false} = full(view, "radio-dash")
+
+      verb!(view, radio, :request, rename.(1))
+
+      assert_push_event(view, "canvas_answer", %{frame: ^radio, verb: "decided", args: args})
+      assert args == %{"call" => 1, "outcome" => "cancelled"}
+      assert assigns(view).requests == %{}
+      refute render(view) =~ ~s(data-kind="request")
+
+      open!(view, "radio-dash")
+      assert %{state: :live, visible: true} = full(view, "radio-dash")
+      verb!(view, radio, :request, rename.(2))
+
+      assert_push_event(view, "canvas_answer", %{frame: ^radio, verb: "requested", args: args})
+      assert %{"call" => 2} = args
+      assert [_asked] = Map.values(assigns(view).requests)
+    end
+
     test "dismissed, the frame is told only that nothing was saved", %{conn: conn} do
       view = shell!(conn)
       open!(view, "keeper-dash")

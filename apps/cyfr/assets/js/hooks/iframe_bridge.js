@@ -36,6 +36,10 @@ const FROM_CANVAS = Object.freeze({
 // and posted again after its handshake, in this order.
 const TOLD = TOLD_VERBS
 
+// An app's verbs that move the person's screen or ask the person, which
+// reach the view only from its shown frame.
+const APP_SHOWN = Object.freeze(["request", "key", "credential"])
+
 // The verbs the bridge answers when it drops one, by the frame's kind: a
 // canvas's open, write and send of acts; an app's open, request and
 // credential.
@@ -81,8 +85,8 @@ const ANSWERED = Object.freeze({
  * only `ready` and `failed`. A canvas's `ready` and `failed` are forwarded
  * whatever its shown state; its other verbs while the frame is shown and
  * acting. From an app every verb but `card` reaches the view while it
- * acts; which of its requests and credentials the shell asks the person
- * for is the shell's. No verb waits on an input of the person's. A `key`
+ * acts, and its `request`, `key` and `credential` only while it is also
+ * shown. No verb waits on an input of the person's. A `key`
  * the bridge forwards, from any frame, goes to no view: it is the chord of
  * its arrow on this page, handed to the `Canvas` hook as `cyfr:frame-key`
  * from the frame's element, so it does what the same keys pressed on the
@@ -326,12 +330,16 @@ const IframeBridge = {
 
   // Whether a verb this frame posted reaches the view, which it can only
   // while the socket is up: of an app's frame, every verb but a send of
-  // acts while it acts; of a canvas's, those its mode sends, `ready` and
-  // `failed` whether it is shown or hidden, and the rest only on the
-  // shown, acting frame.
+  // acts while it acts, a request, key or credential only while it is
+  // also shown; of a canvas's, those its mode sends, `ready` and `failed`
+  // whether it is shown or hidden, and the rest only on the shown, acting
+  // frame.
   _forwards(verb) {
     if (!this._standing.connected) return false
-    if (!this._canvas) return verb !== "card" && acting(this._standing)
+    if (!this._canvas) {
+      if (verb === "card" || !acting(this._standing)) return false
+      return !APP_SHOWN.includes(verb) || this._shown()
+    }
     if (!(FROM_CANVAS[this._mode] || []).includes(verb)) return false
     return verb === "ready" || verb === "failed" || (acting(this._standing) && this._shown())
   },
