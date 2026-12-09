@@ -56,8 +56,10 @@ defmodule Prima.Layout do
       In the struct a tincture carries all three of `geometry`, `side` and
       `share`, each `nil` where its placement takes none.
     * `playground`, optional, is where the daily thread's playground window
-      stands: a view, a placement as a tincture takes one without its
-      `tincture`.
+      stands: a view. A view is a window: its `placement` is `window`,
+      with its `geometry`, `order` and `minimised` as a tincture's window
+      has them, and no `tincture`; a view placed full or as a tile is
+      refused.
 
   A tincture reference is a versionless tincture reference in its
   canonical spelling (`t:local.canvas`), of any publisher: a code change
@@ -70,9 +72,9 @@ defmodule Prima.Layout do
 
   A workspace thread's arrangement (`validate_thread_arrangement/1`) is
   that thread's own, kept in its row (`Arca.ThreadArrangements`): its
-  `postures` in the grammar above, and two optional views: `browser`, the
-  placement of the thread's browser view, and `playground`, that of its
-  playground window.
+  `postures` in the grammar above, and two optional views, each a window:
+  `browser`, the thread's browser view, and `playground`, its playground
+  window.
 
   `validate/1` reads the JSON form (string keys) and answers the struct
   with each posture's tinctures in `{order, tincture}` order; `to_json/1`
@@ -154,7 +156,7 @@ defmodule Prima.Layout do
 
   @typedoc """
   Where a view stands, a workspace thread's browser view or a thread's
-  playground window: a tincture's placement without the tincture.
+  playground window: a window, as a tincture's, without the tincture.
   """
   @type view :: %{
           placement: placement(),
@@ -241,7 +243,7 @@ defmodule Prima.Layout do
   A workspace thread's arrangement in the JSON form held to its shape:
   exactly `postures`, in the layout's grammar (each posture's tinctures in
   `{order, tincture}` order), and optionally `browser` and `playground`,
-  each a placement as a tincture takes one, without its `tincture`. The
+  each a view, a window (the moduledoc's). The
   first shape that is wrong is the refusal.
   """
   @spec validate_thread_arrangement(term()) :: {:ok, thread_arrangement()} | {:error, error()}
@@ -438,12 +440,23 @@ defmodule Prima.Layout do
   defp app(where, _other), do: refuse("#{where}: a tincture must be an object")
 
   # A view, the browser view or the playground window, where the document
-  # names one.
+  # names one: a window, never full or a tile, which no shell draws a view
+  # as.
   defp view(document, key, where) do
     case Map.fetch(document, key) do
-      {:ok, %{} = placed} -> placed_entry(where, @view_keys, placed)
-      {:ok, _other} -> refuse("#{where} must be an object of its placement")
-      :error -> {:ok, nil}
+      {:ok, %{"placement" => "window"} = placed} ->
+        placed_entry(where, @view_keys, placed)
+
+      {:ok, %{} = placed} ->
+        refuse(
+          "#{where}: the placement must be window, got #{show(Map.get(placed, "placement"))}"
+        )
+
+      {:ok, _other} ->
+        refuse("#{where} must be an object of its placement")
+
+      :error ->
+        {:ok, nil}
     end
   end
 

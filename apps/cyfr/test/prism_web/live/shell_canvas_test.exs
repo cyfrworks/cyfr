@@ -4729,8 +4729,10 @@ defmodule PrismWeb.ShellCanvasTest do
       tag = playground_tag(render(view))
       assert get(build_conn(), attribute(tag, "src")).resp_body == "<p>rewritten"
 
-      # A write of another file, or of another thread's page, reloads nothing.
-      page!(ctx, Prima.UUID7.generate_id("thread"), "<p>theirs")
+      # A write of another file, or of another thread's page, reloads
+      # nothing, and no credential is minted for a page not drawn.
+      other = Prima.UUID7.generate_id("thread")
+      page!(ctx, other, "<p>theirs")
 
       {:ok, _} =
         Arca.Files.write(Sanctum.Context.actor(ctx), "data/playground/daily/notes.html", "x")
@@ -4741,6 +4743,8 @@ defmodule PrismWeb.ShellCanvasTest do
       {:ok, _} = Arca.Files.delete(Sanctum.Context.actor(ctx), "data/playground")
       settle!(view, fn -> playground_id(view) == nil end)
       refute render(view) =~ ~s(id="canvas-playground")
+      # The bridge announces in order, so the other page's write was read.
+      refute Map.has_key?(assigns(view).playground_pages, other)
     end
 
     test "a canvas that declares none draws no window, whatever page stands",
@@ -4753,6 +4757,35 @@ defmodule PrismWeb.ShellCanvasTest do
 
       refute render(view) =~ ~s(id="canvas-playground")
       assert assigns(view).playground_pages["daily"]
+    end
+
+    # A view is a window: the shell draws one only in a window's box, so an
+    # edit placing the playground full is refused and the shell that mounts
+    # after it draws the window where the canvas declares it.
+    test "a layout edit placing the playground full is refused, and the shell mounts after it",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      playground_canvas!(ctx, user, athanor)
+      page!(ctx, "daily", @page)
+      person = person(user, athanor)
+      {:ok, %{revision: revision}} = Compendium.Providers.Layout.read(person)
+
+      edited =
+        Compendium.Providers.Layout.handle("layout", person, %{
+          "action" => "edit",
+          "document" => %{
+            "version" => 4,
+            "daily" => "t:local.play-canvas",
+            "workspace" => "t:local.play-canvas",
+            "postures" => %{},
+            "playground" => %{"placement" => "full", "order" => 0, "minimised" => false}
+          },
+          "revision" => revision
+        })
+
+      view = shell!(conn)
+      assert render(view) =~ ~s(data-canvas-geometry="6000 500 3500 6000")
+      assert {:error, {:invalid_argument, said}} = edited
+      assert said =~ "the layout's playground: the placement must be window"
     end
 
     test "is moved, resized, minimised and restored as the person's, written to the layout",

@@ -333,10 +333,11 @@ defmodule Prima.LayoutTest do
     end
 
     test "a workspace thread's stands beside its browser view, each kept apart" do
-      browser = %{"placement" => "full", "order" => 2, "minimised" => true}
+      browser = %{@playground | "order" => 2, "minimised" => true}
       json = %{"postures" => %{}, "browser" => browser, "playground" => @playground}
 
-      assert {:ok, %{browser: %{placement: :full}, playground: playground} = arrangement} =
+      assert {:ok,
+              %{browser: %{placement: :window, order: 2}, playground: playground} = arrangement} =
                Layout.validate_thread_arrangement(json)
 
       assert playground.geometry == %{x: 6000, y: 500, w: 3500, h: 6000}
@@ -361,6 +362,33 @@ defmodule Prima.LayoutTest do
 
         assert sentence =~ says, inspect(playground)
       end
+    end
+
+    # A view is a window: the shell draws a view only in a window's box, so
+    # a view placed full or as a tile is refused for either key.
+    test "a view placed full or as a tile is refused for either key" do
+      full = %{"placement" => "full", "order" => 0, "minimised" => false}
+
+      tile = %{
+        "placement" => "tile",
+        "order" => 0,
+        "side" => "right",
+        "share" => 5000,
+        "minimised" => false
+      }
+
+      for key <- ["browser", "playground"], {placed, name} <- [{full, "full"}, {tile, "tile"}] do
+        assert {:error, {:invalid_layout, sentence}} =
+                 Layout.validate_thread_arrangement(%{"postures" => %{}, key => placed})
+
+        assert sentence ==
+                 "the arrangement's #{key}: the placement must be window, got \"#{name}\""
+      end
+
+      assert {:error, {:invalid_layout, sentence}} =
+               Layout.validate(Map.put(vectors()["valid"], "playground", full))
+
+      assert sentence == "the layout's playground: the placement must be window, got \"full\""
     end
   end
 end

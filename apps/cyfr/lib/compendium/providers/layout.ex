@@ -97,8 +97,8 @@ defmodule Compendium.Providers.Layout do
                   "canvas, workspace: the canvas of a workspace thread that names none, " <>
                   "postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, " <>
                   "order, minimised, and for a window geometry: {x, y, w, h}, for a tile " <>
-                  "side: left|right and share}]}}, playground: the daily thread's playground " <>
-                  "window placed the same way without its tincture, optional}, each canvas a " <>
+                  "side: left|right and share}]}}, playground: the daily thread's playground, " <>
+                  "as a window without its tincture, optional}, each canvas a " <>
                   "versionless tincture reference, positions and sizes in hundredths of a " <>
                   "percent of the viewport"
             ),
@@ -128,7 +128,7 @@ defmodule Compendium.Providers.Layout do
                   "[{tincture, placement: window|tile|full, order, minimised, and for a window " <>
                   "geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser " <>
                   "and playground: the thread's browser view and playground window, each " <>
-                  "placed the same way without its tincture, optional}"
+                  "as a window without its tincture, optional}"
             ),
             Arg.new("revision", :integer,
               required: true,

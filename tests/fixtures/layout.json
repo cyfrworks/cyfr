@@ -218,6 +218,14 @@
     {
       "why": "a playground window wider than the viewport",
       "document": {"version": 4, "daily": "t:local.canvas", "workspace": "t:local.canvas", "postures": {}, "playground": {"placement": "window", "order": 0, "geometry": {"x": 0, "y": 0, "w": 10001, "h": 5000}, "minimised": false}}
+    },
+    {
+      "why": "a playground placed full: a view is a window",
+      "document": {"version": 4, "daily": "t:local.canvas", "workspace": "t:local.canvas", "postures": {}, "playground": {"placement": "full", "order": 0, "minimised": false}}
+    },
+    {
+      "why": "a playground placed as a tile: a view is a window",
+      "document": {"version": 4, "daily": "t:local.canvas", "workspace": "t:local.canvas", "postures": {}, "playground": {"placement": "tile", "order": 0, "side": "right", "share": 5000, "minimised": false}}
     }
   ],
   "unsupported": [

@@ -127,9 +127,9 @@ defmodule PrismWeb.ShellLive do
   (`Sanctum.TinctureAuth.mint_playground_credential/2`). The shell reads
   whether the page stands when it comes to show a thread
   (`Cyfr.Providers.Files.file/2`) and then follows the athanor's files
-  topic (`Cyfr.Bus.FileListed`): each write of the page mints the
-  credential again and reloads the frame, once per write, and its
-  removal, or its folder's, takes the window away. The window takes the
+  topic (`Cyfr.Bus.FileListed`): each write of the shown thread's page
+  mints the credential again and reloads the frame, once per write, and
+  its removal, or its folder's, takes the window away. The window takes the
   browser view's gestures, written to the arrangement as the browser
   view's are.
 
@@ -2461,17 +2461,17 @@ defmodule PrismWeb.ShellLive do
   defp put_playground(socket, subject, page),
     do: update(socket, :playground_pages, &Map.put(&1, subject, page))
 
-  # A file event that names a playground page: written, it loads again;
-  # removed, it or a folder above it, its window goes.
-  defp playground_changed(socket, %Cyfr.Bus.FileListed{kind: :file, id: id}) do
+  # A file event that names a playground page: the shown thread's written,
+  # it loads again (another thread's is read when the screen comes to show
+  # it, `read_playground/2`, so no credential is minted for a window not
+  # drawn); removed, it or a folder above it, its window goes.
+  defp playground_changed(
+         %{assigns: %{shown: shown}} = socket,
+         %Cyfr.Bus.FileListed{kind: :file, id: id}
+       ) do
     case String.split(id, "/") do
-      ["data", "playground", subject, "index.html"] ->
-        if Prima.TinctureUrl.playground_thread?(subject),
-          do: playground_page(socket, subject),
-          else: socket
-
-      _other ->
-        socket
+      ["data", "playground", ^shown, "index.html"] -> playground_page(socket, shown)
+      _other -> socket
     end
   end
 

@@ -275,7 +275,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 
 - **The system layer** alone presents consent, on Sanctum's preview, drawing every grant, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its granted acts and published cards, reaching Aqua in the server's voice. Aqua's playground page reaches no address, data or shell.
+- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its granted acts and published cards, reaching Aqua in the server's voice. Aqua's playground page reaches no data or shell.
 - **A public tincture** runs under its own profile, never a viewer's session.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 

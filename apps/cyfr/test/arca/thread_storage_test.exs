@@ -523,7 +523,8 @@ defmodule Arca.ThreadStorageTest do
     assert hd(Threads.blob_root("thread_x")) in Arca.Storage.tenant_roots()
   end
 
-  test "delete removes the messages and the attachment blobs too", %{ctx: ctx} do
+  test "delete removes the messages, the attachment blobs and the playground page too",
+       %{ctx: ctx} do
     {:ok, thread} = Days.thread(ctx)
 
     {:ok, msg} =
@@ -531,11 +532,17 @@ defmodule Arca.ThreadStorageTest do
 
     blob = Threads.blob_root(thread.id) ++ [msg.id, "0-a.txt"]
     :ok = Arca.put(ctx, blob, "bytes")
+    page = Prima.TinctureUrl.playground_file(thread.id)
+    :ok = Arca.put(ctx, page, "<p>made")
+    kept = Prima.TinctureUrl.playground_file("daily")
+    :ok = Arca.put(ctx, kept, "<p>today's")
 
     {:ok, %{cancelled: []}} = Threads.delete(ctx, thread.id)
     assert Threads.messages(ctx, thread.id) == []
     assert {:error, :not_found} = Threads.get(ctx, thread.id)
     refute Arca.exists?(ctx, blob)
+    refute Arca.exists?(ctx, page)
+    assert Arca.exists?(ctx, kept)
   end
 
   test "a deleted daily thread frees its date: the next call makes the day anew", %{ctx: ctx} do
