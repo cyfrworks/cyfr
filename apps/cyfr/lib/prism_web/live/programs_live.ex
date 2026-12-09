@@ -1273,8 +1273,10 @@ defmodule PrismWeb.ProgramsLive do
           <.empty_state message="No programs or external MCP servers yet" />
         </div>
         <div :if={!@loading && @servers != []} class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-800" id="programs">
-            <thead>
+          <table class="block w-full divide-y divide-gray-800 md:table md:min-w-full" id="programs">
+            <%!-- Below the medium width a row is a grid: its name over its
+                 state, its buttons beside them. --%>
+            <thead class="hidden md:table-header-group">
               <tr>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">Program</th>
                 <th class="hidden px-4 py-3 text-left text-xs font-medium text-gray-500 md:table-cell">
@@ -1287,11 +1289,15 @@ defmodule PrismWeb.ProgramsLive do
                 <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-800">
+            <tbody class="block divide-y divide-gray-800 md:table-row-group">
               <%= for server <- @servers do %>
-                <tr data-test="program-row" data-name={server[:name]}>
-                  <td class="px-4 py-3 text-sm">
-                    <span class="font-medium text-gray-100 break-all" data-test="program-name">
+                <tr
+                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 md:table-row md:py-0"
+                  data-test="program-row"
+                  data-name={server[:name]}
+                >
+                  <td class="col-start-1 row-start-1 px-4 py-1 text-sm md:py-3">
+                    <span class="font-medium text-gray-100 break-words" data-test="program-name">
                       {title(server)}
                     </span>
                     <span
@@ -1311,7 +1317,10 @@ defmodule PrismWeb.ProgramsLive do
                         driven program has no MCP client, so it says only
                         that it runs, while it does, or that it is
                         disabled. --%>
-                  <td class="px-4 py-3 text-sm whitespace-nowrap" data-test="status">
+                  <td
+                    class="col-start-1 row-start-2 px-4 py-1 text-sm md:py-3 md:whitespace-nowrap"
+                    data-test="status"
+                  >
                     <span
                       :if={program = brain_program(server)}
                       class={SetUpComponent.state_class(program, known(server))}
@@ -1345,8 +1354,8 @@ defmodule PrismWeb.ProgramsLive do
                   >
                     {memory_of(@memory, server[:name])}
                   </td>
-                  <td class="px-4 py-3">
-                    <div class="flex flex-wrap items-center justify-end gap-2">
+                  <td class="col-start-2 row-span-2 row-start-1 self-center px-4 py-1 md:py-3">
+                    <div class="flex flex-col items-end gap-1 whitespace-nowrap md:flex-row md:flex-wrap md:items-center md:justify-end md:gap-2">
                       <SetUpComponent.row_button
                         :if={program = brain_program(server)}
                         program={program}
@@ -1378,10 +1387,10 @@ defmodule PrismWeb.ProgramsLive do
                 </tr>
                 <tr
                   :if={@expanded_name == server[:name]}
-                  class="bg-gray-900/60"
+                  class="block bg-gray-900/60 md:table-row"
                   data-settings={server[:name]}
                 >
-                  <td colspan="5" class="px-4 py-4">
+                  <td colspan="5" class="block px-4 py-4 md:table-cell">
                     <.row_settings
                       server={server}
                       detail={@detail}
