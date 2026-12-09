@@ -273,9 +273,9 @@ defmodule Opus.Programs.Definition do
   lists them: each a driven row with a kept folder, named `name`, whose
   command is `command`. `sign_in` says whether the program answers only
   once signed in to the person's own plan (`:required`), or also unsigned,
-  on models of its own that cost nothing (`:optional`). The one source of a brain's install: the Programs
-  page's form is prefilled from it (`/programs?add=<name>`) for the person
-  to confirm or change, and it runs nothing itself.
+  on models of its own that cost nothing (`:optional`). The one source of a brain's install: Set up
+  (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its
+  row from it once the person confirms it, and it runs nothing itself.
   """
   @spec brains() :: [brain()]
   def brains, do: @brains
