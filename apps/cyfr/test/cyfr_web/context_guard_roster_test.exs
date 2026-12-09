@@ -93,16 +93,18 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     "live/shell_live.ex" => {2, [{"live/shell_live.ex", :deliver}]},
     # A brain's install, answered to the page; each open
     # editor's options; the person's MCP servers asked, each answer sent
-    # to the section as it lands and the batch's end; and the judgement of
-    # what a turn would hand, answered to the agents section itself.
+    # to the section as it lands and the batch's end; the judgement of
+    # what a turn would hand; and a shipped canvas's pull, the last two
+    # answered to the agents section itself.
     "live/aqua_live/agents_component.ex" =>
-      {4,
+      {5,
        [
          {"live/aqua_live.ex", :brain_installed},
          {"live/aqua_live/agents_component.ex", :brain_options},
          {"live/aqua_live/agents_component.ex", :offered},
          {"live/aqua_live/agents_component.ex", :offerings},
-         {"live/aqua_live/agents_component.ex", :judgement}
+         {"live/aqua_live/agents_component.ex", :judgement},
+         {"live/aqua_live/agents_component.ex", :canvas_pull}
        ]},
     # A brain's one `models` call after its grant, the one task out at a
     # time, which is a program's listing a press asked for or the start of

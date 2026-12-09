@@ -18,7 +18,8 @@ defmodule Compendium.Provenance do
   the tree's answer (`Arca.Overlay.unit_status/2`). A row can cache the
   answer for display, but the tree wins.
 
-  `shipped_versions/3` lists bundled versions for a kind and name;
+  `shipped_versions/3` lists bundled versions for a kind and name, and
+  `shipped_canvases/1` the canvases the seed ships at their newest;
   `status/2` compares the tenant copy with its shipped counterpart. The
   seed tree mirrors the entry tree under `seed/`
   (`seed/entries/local/{kind}/{name}/{version}/`).
@@ -271,6 +272,51 @@ defmodule Compendium.Provenance do
     with :ok <- valid_kind(kind),
          {:ok, entries} <- Arca.list_typed(Prima.Actor.system(instance), prefix) do
       {:ok, sort_versions_desc(for {version, :dir} <- entries, do: version)}
+    end
+  end
+
+  @doc """
+  The canvases this install's seed bundle ships: each local tincture name
+  whose newest shipped version declares the canvas block
+  (`Prima.Manifest.Tincture.canvas?/1`), with that version, by name —
+  the release catalog of canvases, read from the seed tree as
+  `shipped_versions/3` reads one name's. A seed tree or a manifest that
+  cannot be read answers `{:error, term}`, never a shorter list.
+  """
+  @spec shipped_canvases(Prima.Instance.t()) ::
+          {:ok, [%{name: String.t(), version: String.t()}]} | {:error, term()}
+  def shipped_canvases(%Prima.Instance{} = instance) do
+    system = Prima.Actor.system(instance)
+    publisher = EntryPath.default_publisher()
+
+    with {:ok, entries} <- Arca.list_typed(system, seed_path(EntryPath.kind_dir("t", publisher))) do
+      names = Enum.sort(for {name, :dir} <- entries, do: name)
+
+      Enum.reduce_while(names, {:ok, []}, fn name, {:ok, canvases} ->
+        with {:ok, [newest | _]} <- shipped_versions(instance, "t", name),
+             {:ok, manifest} <-
+               Arca.get_json(
+                 system,
+                 seed_path(EntryPath.manifest_path("t", publisher, name, newest))
+               ) do
+          {:cont, {:ok, canvases ++ canvas(manifest, name, newest)}}
+        else
+          {:ok, []} -> {:cont, {:ok, canvases}}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
+    end
+  end
+
+  defp canvas(manifest, name, version) do
+    case Compendium.tincture_declaration(manifest) do
+      {:ok, declaration} ->
+        if Prima.Manifest.Tincture.canvas?(declaration),
+          do: [%{name: name, version: version}],
+          else: []
+
+      {:error, _no_canvas} ->
+        []
     end
   end
 
