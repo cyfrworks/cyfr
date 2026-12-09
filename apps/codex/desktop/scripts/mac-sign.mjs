@@ -22,10 +22,11 @@
 // secure timestamp, the bundled cyfr first: checked again as the verified
 // one, signed, and its signed bytes' SHA-256 kept, which the finished app
 // must hold. CYFR.app gets the main entitlements (V8's JIT, the
-// application and team identifiers and the WebAuthn group, which the
-// profile must authorise); the four helper apps get the JIT alone;
-// everything else, the bundled cyfr among it, gets none. No file gets a
-// camera, microphone or other device entitlement.
+// application and team identifiers, the WebAuthn group, which the
+// profile must authorise, and the camera, which the Connect page's code
+// reader alone is granted, src/policy.js grants); the four helper apps get
+// the JIT alone; everything else, the bundled cyfr among it, gets none. No
+// file gets a microphone or other device entitlement.
 //
 //   node scripts/mac-sign.mjs check DMG|APP --cyfr-sha256 HEX [--rehearsed]
 //
@@ -138,7 +139,8 @@ export function entitlements(team, group) {
       "com.apple.security.cs.allow-jit": true,
       "com.apple.application-identifier": `${team}.${APP_ID}`,
       "com.apple.developer.team-identifier": team,
-      "keychain-access-groups": [group]
+      "keychain-access-groups": [group],
+      "com.apple.security.device.camera": true
     },
     helper: {"com.apple.security.cs.allow-jit": true},
     none: {}

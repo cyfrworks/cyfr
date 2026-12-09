@@ -4,11 +4,15 @@
 package setup
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/boombuler/barcode/qr"
 )
 
 // A link is drawn as a QR code a reader finds: a square of 21+4k modules,
@@ -181,6 +185,74 @@ func TestQRTextDecodesToTheSameText(t *testing.T) {
 		}
 		if got != text {
 			t.Errorf("the code drawn for\n %q\ndecodes to\n %q", text, got)
+		}
+	}
+}
+
+// tests/fixtures/link_code.json is cyfr's drawing of a setup link as long
+// as a real one, which the CYFR app's code reader reads back (the
+// chooser's test): each of its codes is the link's modules at that level,
+// M as QRPath draws it for the app's Ways in and L as QRText draws it at a
+// terminal, since the code at M is wider than one.
+func TestTheLinkCodeVectorIsCyfrsDrawingOfItsLink(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	var vector struct {
+		Link  string `json:"link"`
+		Codes []struct {
+			Level   string   `json:"level"`
+			Version int      `json:"version"`
+			Rows    []string `json:"rows"`
+		} `json:"codes"`
+	}
+	raw, err := os.ReadFile("../../../../tests/fixtures/link_code.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatal(err)
+	}
+	rows := func(m [][]bool) []string {
+		out := make([]string, len(m))
+		for y, row := range m {
+			for _, dark := range row {
+				out[y] += map[bool]string{true: "1", false: "0"}[dark]
+			}
+		}
+		return out
+	}
+	drawn := map[string][]string{}
+	size, path, err := QRPath(vector.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := make([][]bool, size-2*quietZone)
+	for y := range m {
+		m[y] = make([]bool, size-2*quietZone)
+	}
+	for _, at := range strings.Split(path, "z")[:strings.Count(path, "z")] {
+		var x, y int
+		if _, err := fmt.Sscanf(at, "M%d %dh1v1h-1", &x, &y); err != nil {
+			t.Fatalf("QRPath drew %q", at)
+		}
+		m[y-quietZone][x-quietZone] = true
+	}
+	drawn["M"] = rows(m)
+	text, err := QRText(vector.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawn["L"] = rows(drawnModules(t, text))
+	levels := map[string]qr.ErrorCorrectionLevel{"M": qr.M, "L": qr.L}
+	if len(vector.Codes) != len(levels) {
+		t.Fatalf("the vector holds %d codes", len(vector.Codes))
+	}
+	for _, code := range vector.Codes {
+		m, err := qrModulesAt(vector.Link, levels[code.Level])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(rows(m), code.Rows) || !slices.Equal(drawn[code.Level], code.Rows) || code.Version != (len(m)-17)/4 {
+			t.Errorf("the vector's code at %s is not cyfr's drawing of its link", code.Level)
 		}
 	}
 }

@@ -3,9 +3,11 @@
 <section id="choose">
 <img class="mark" src="{logo}" alt="" width="56" height="56">
 <h1>Connect to a CYFR</h1>
-<p class="lead">Paste its link or address.</p>
+<p class="lead">Paste its link or address, or show the app its code.</p>
 <form id="connect"><fieldset id="connecting" class="bare"><label for="address">Link or address</label>
 <div class="line"><input id="address" autocomplete="url" placeholder="cyfr://… or https://cyfr.example.com" autofocus required><button>Connect</button></div></fieldset></form>
+<div class="reader"><p>Have its code? Drop or paste a picture of it here.</p><div class="ways"><button id="camera" class="quiet">Use the camera</button><button id="browse" class="quiet">Choose a picture</button></div><input id="picture" type="file" accept="image/*" hidden>
+<video id="seen" autoplay muted playsinline aria-label="What the camera sees" hidden></video><p id="read" role="status"></p></div>
 <button id="reopen" hidden>Try again</button>
 <p class="or">No CYFR yet? <button id="here" class="link">Set one up on this computer</button></p>
 </section>
@@ -81,8 +83,8 @@
 <aside id="from" aria-labelledby="fromtitle">
 <h2 id="fromtitle">Where the link comes from</h2>
 <dl>
-<div><dt>A CYFR you started</dt><dd><code>cyfr up</code> ends with a code and the link. Copy the link and paste it here. <code>cyfr access link show</code> prints both again.</dd></div>
-<div><dt>Someone else's CYFR</dt><dd>They send you an invitation link. Paste it here.</dd></div>
+<div><dt>A CYFR you started</dt><dd><code>cyfr up</code> ends with a code and the link. Copy the link, or photograph the code and drop the picture here. <code>cyfr access link show</code> prints both again.</dd></div>
+<div><dt>Someone else's CYFR</dt><dd>They send you an invitation link or its code. Paste or drop it here.</dd></div>
 <div class="onhere"><dt>On this computer</dt><dd>Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.</dd></div>
 </dl>
 </aside>

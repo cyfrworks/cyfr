@@ -71,6 +71,52 @@ $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address
 // Connect is in flight takes none. A filled field shown selected would not
 // hold, since a click in it drops the selection.
 $("address").addEventListener("paste",()=>$("address").select());
+// The code reader: a picture of a CYFR's code dropped on the page, pasted
+// or chosen, or the camera's frames, read here by jsQR, which this script
+// carries (jsqr.js), so nothing is fetched to read one. What a code holds
+// is as untrusted as a paste: text that is not a CYFR link, cyfr: as cyfr
+// tells one (desktop/link.go linkOf), is said to be none and goes nowhere;
+// a link is put in the field as a paste puts it, for Connect to take by
+// the one road, and is followed by nothing else. Only text is written.
+// Bounds: a file over 20 MB is not opened; the engine decodes a picture
+// off the page's thread and refuses one it cannot; a picture or a frame is
+// read at 1600 pixels on its longer side at most, four frames a second;
+// what a code holds is bounded by QR's own capacity, under 3 KB; a read
+// that fails reads as no code. A
+// connection in flight takes no code, as its field takes no paste. The
+// camera is asked for video alone, and its stream stops once a link is
+// read, the camera is closed, the page leaves Connect or is hidden, or
+// the document goes.
+const LARGEST=20e6,SIDE=1600;let stream=null,watch=0;
+function told(t,bad){$("read").textContent=t||"";$("read").className=bad?"bad":""}
+function decoded(source,w,h){try{const s=Math.min(1,SIDE/Math.max(w,h)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
+const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(source,0,0,c.width,c.height);const r=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height);return r?r.data:null}catch{return null}}
+function took(text){if($("connecting").disabled)return false;if(!/^\s*cyfr:/i.test(text)){told("That code holds no CYFR link.",true);return false}
+shut();$("address").value=text.trim();told("The link from the code is in the field above. Press Connect.");return true}
+function picture(file){if(!file||$("connecting").disabled)return;if(file.size>LARGEST){told("That picture is over 20 MB. Use a smaller one.",true);return}told("Reading the picture\u2026");
+createImageBitmap(file).then(b=>{const t=decoded(b,b.width,b.height);b.close();if(t==null)told("No code could be read in that picture. Use one with the whole code in it, in focus.",true);else took(t)},()=>told("That file is not a picture the app can open.",true))}
+const connectShown=()=>!$("choose").hidden&&!document.hidden;
+function camera(){if(stream){shut();told("");return}const no=++watch;$("camera").disabled=true;told("Starting the camera\u2026");
+navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false}).then(s=>{$("camera").disabled=false;if(no!==watch||!connectShown()){s.getTracks().forEach(t=>t.stop());if(no===watch)told("");return}
+stream=s;$("seen").srcObject=s;$("seen").hidden=false;$("camera").textContent="Close the camera";told("Hold the code up to the camera.");look(no)},
+e=>{if(no!==watch)return;$("camera").disabled=false;const n=e&&e.name;told(n==="NotFoundError"?"This computer has no camera.":n==="NotAllowedError"?"The camera was refused. Allow the CYFR app to use it in this computer's settings, or drop a picture of the code.":"The camera did not start. Another app may be using it.",true)})}
+function look(no){if(no!==watch)return;if(!connectShown()){shut();told("");return}const v=$("seen");if(v.videoWidth){const t=decoded(v,v.videoWidth,v.videoHeight);if(t!=null&&took(t))return}setTimeout(()=>look(no),250)}
+function shut(){watch++;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$("seen").srcObject=null;$("seen").hidden=true;$("camera").disabled=false;$("camera").textContent="Use the camera"}
+// The camera is not offered on a box's screen, nor where the engine has no
+// way to one.
+if(main.box||!navigator.mediaDevices)$("camera").hidden=true;
+$("camera").addEventListener("click",camera);
+$("browse").addEventListener("click",()=>$("picture").click());
+$("picture").addEventListener("change",()=>{picture($("picture").files[0]);$("picture").value=""});
+// A paste that carries a picture and no text is read, wherever it lands on
+// Connect; a file dropped anywhere on the page is read there, and never
+// opened in its place.
+document.addEventListener("paste",e=>{const d=e.clipboardData,f=d&&!d.getData("text/plain")&&[...(d.files||[])].find(x=>/^image\//.test(x.type));if(f&&!$("choose").hidden){e.preventDefault();picture(f)}});
+const files=e=>!!e.dataTransfer&&[...e.dataTransfer.types].includes("Files");
+document.addEventListener("dragover",e=>{if(files(e))e.preventDefault()});
+document.addEventListener("drop",e=>{if(!files(e))return;e.preventDefault();if(!$("choose").hidden)picture(e.dataTransfer.files[0])});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream){shut();told("")}});
+addEventListener("pagehide",shut);
 function here(){say("");$("choose").hidden=true;$("setup").hidden=false;check()}
 $("here").addEventListener("click",here);
 $("recheck").addEventListener("click",check);

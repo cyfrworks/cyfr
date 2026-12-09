@@ -18,7 +18,12 @@ import {initial, step} from "../src/states.js"
 const asset = (name) => readFileSync(new URL(`../../internal/desktop/assets/${name}`, import.meta.url), "utf8")
 const script = asset("chooser.js")
 const page = asset("chooser.html")
-assert.ok(script && page, "the chooser's script and page")
+// The QR code reader the page's one script carries before the chooser's own
+// (bootstrap.go).
+const reader = asset("jsqr.js")
+assert.ok(script && page && reader, "the chooser's script and page, and its code reader")
+// cyfr's drawing of a setup link as long as a real one (link_code.json).
+const vector = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/link_code.json", import.meta.url), "utf8"))
 
 const HOME = "https://cyfr.example.com"
 // The passkey's way on: an address main alone answers, opening the CYFR's
@@ -36,8 +41,14 @@ const ROAD = "#road=passkey"
 // holds `saved`. The page holds no credential: main adds the run token to
 // its requests, so what the page stores, sends and names is recorded
 // (stored, bodies, headers) to show none of it is one.
+// The code reader's engine, stood in for: `camera` is the camera the
+// engine offers (null: none at all), refusing with the error named
+// `refuse`, and `decoder`, when given, reads codes in place of the
+// vendored one. A file a test gives the page is {name, size, picture},
+// its picture {width, height, pixels} as the engine decodes it, or none
+// for a file that is no picture.
 async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (notice ? `&notice=${notice}` : ""),
-  {type = "navigate", saved = null, docker = [], setup = {}, refused = {}, copy = true} = {}) {
+  {type = "navigate", saved = null, docker = [], setup = {}, refused = {}, copy = true, camera = null, decoder = null} = {}) {
   const elements = new Map()
   for (const [tag, id] of page.matchAll(/<[a-z0-9]+\b[^>]*\bid="([a-z]+)"[^>]*>/g)) {
     // getElementById answers the first element with an id, as here.
@@ -46,6 +57,9 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
     elements.set(id, {hidden: /\shidden[\s>]/.test(tag), textContent: "", value: "", onclick: null,
       addEventListener: (type, f) => { listeners[type] = f },
       fire: (type) => listeners[type]?.({preventDefault() {}}),
+      // The file chooser opened, and the video element's stream and frame.
+      click() { this.clicked = (this.clicked ?? 0) + 1 },
+      files: [], srcObject: null, videoWidth: 0, videoHeight: 0,
       selected: false,
       select() { this.selected = true },
       // A paste as the browser makes it: the page's listener first, then,
@@ -62,8 +76,21 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   }
   // What the page makes of an answer (Ways in's kinds): an element with its
   // children, made by no list of the page's own.
-  const made = (tag) => ({tag, hidden: false, textContent: "", children: [], attributes: {}, append(...c) { this.children.push(...c) },
+  const made = (tag) => tag === "canvas" ? canvas() : ({tag, hidden: false, textContent: "", children: [], attributes: {}, append(...c) { this.children.push(...c) },
     setAttribute(k, v) { this.attributes[k] = String(v) }, addEventListener() {}})
+  // A canvas the reader draws a picture or a frame on and reads back: what
+  // was drawn at its own size, or nothing where it was drawn smaller, each
+  // read's size recorded (went.read).
+  const canvas = () => {
+    const c = {tag: "canvas", width: 0, height: 0, getContext: () => ({
+      drawImage(from, _x, _y, w, h) { c.from = from; went.read.push([w, h]) },
+      getImageData(_x, _y, w, h) {
+        const whole = c.from.pixels && w === (c.from.width ?? c.from.videoWidth) && h === (c.from.height ?? c.from.videoHeight)
+        return {data: whole ? c.from.pixels : new Uint8ClampedArray(w * h * 4)}
+      }
+    })}
+    return c
+  }
   const went = {byItself: [], pressed: [], asked: []}
   const stored = new Map()
   went.stored = stored
@@ -73,14 +100,34 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   went.timers = []
   // What the page writes to the clipboard; `copy` refuses it when false.
   went.copied = []
-  vm.runInNewContext(script, {
+  // The files the engine was asked to open, the sizes the reader read at,
+  // what the camera was asked for and its tracks, and the listeners of the
+  // document and the window.
+  Object.assign(went, {opened: [], read: [], cameraAsked: [], tracks: [], on: {}, onWindow: {}})
+  const mediaDevices = camera && {getUserMedia: async (asked) => {
+    went.cameraAsked.push(asked)
+    if (camera.refuse) throw Object.assign(new Error("refused"), {name: camera.refuse})
+    const track = {kind: "video", stopped: false, stop() { this.stopped = true }}
+    went.tracks.push(track)
+    return {getTracks: () => [track]}
+  }}
+  const document = {getElementById: (id) => elements.get(id), createElement: made, createElementNS: (_ns, tag) => made(tag),
+    hidden: false, addEventListener: (type, f) => { went.on[type] = f }}
+  went.document = document
+  const context = vm.createContext({
     navigator: {clipboard: {writeText: async (text) => {
       if (copy === false) throw new Error("refused")
       went.copied.push(text)
-    }}},
+    }}, ...(mediaDevices ? {mediaDevices} : {})},
+    createImageBitmap: async (file) => {
+      went.opened.push(file.name)
+      if (!file.picture) throw new Error("The source image could not be decoded.")
+      return {...file.picture, close() {}}
+    },
+    addEventListener: (type, f) => { went.onWindow[type] = f },
     setTimeout: (f, ms) => { went.timers.push({f, ms}) },
     URLSearchParams,
-    document: {getElementById: (id) => elements.get(id), createElement: made, createElementNS: (_ns, tag) => made(tag)},
+    document,
     sessionStorage: {getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v)},
     history: {state: saved, replaceState: (entry, _title, to) => { went.entry = entry; went.address = to }},
     performance: {getEntriesByType: () => [{type}]},
@@ -100,6 +147,9 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
       return {ok: true, status: 200, json: async () => (path === "/bootstrap/state" ? state : path === "/bootstrap/docker" ? docker.shift() : setup[path] ? setup[path].shift() : connected)}
     }
   })
+  vm.runInContext(reader, context)
+  if (decoder) context.jsQR = decoder
+  vm.runInContext(script, context)
   await settled()
   return {$: (id) => elements.get(id), went}
 }
@@ -1105,8 +1155,9 @@ test("the Connect screen says where the link comes from, as the terminal does", 
   }
   const from = (page.match(/<aside id="from"[\s\S]*?<\/aside>/)?.[0] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
   assert.equal(from, "Where the link comes from " +
-    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here. cyfr access link show prints both again. " +
-    "Someone else's CYFR They send you an invitation link. Paste it here. " +
+    "A CYFR you started cyfr up ends with a code and the link. Copy the link, or photograph the code and drop the picture here. " +
+    "cyfr access link show prints both again. " +
+    "Someone else's CYFR They send you an invitation link or its code. Paste or drop it here. " +
     "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
 })
 
@@ -1118,4 +1169,221 @@ test("a refused link's sentence draws in the warning colour, and one that says n
   assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", ""])
   await settled()
   assert.deepEqual([$("notice").textContent, $("notice").className], [refused.error, "bad"])
+})
+
+// ---- the code reader ----
+
+// A picture of `rows` as a QR code is shown: `scale` pixels a module, in a
+// light quiet zone of four, dark on light, or light on dark (`light`) as a
+// terminal draws one.
+function codePicture(rows, {scale = 3, light = false} = {}) {
+  const side = (rows.length + 8) * scale
+  const pixels = new Uint8ClampedArray(side * side * 4)
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const dark = rows[Math.floor(y / scale) - 4]?.[Math.floor(x / scale) - 4] === "1"
+      const v = dark !== light ? 20 : 235
+      pixels.set([v, v, v, 255], (y * side + x) * 4)
+    }
+  }
+  return {width: side, height: side, pixels}
+}
+const file = (picture, {size = 40_000, name = "code.png", type = "image/png"} = {}) => ({name, size, type, picture})
+// The three ways a person gives the page a picture: dropped on it, pasted
+// on it (a picture with no text), or chosen with Choose a picture.
+const given = {
+  dropped: ($, went, f) => went.on.drop({dataTransfer: {types: ["Files"], files: [f]}, preventDefault() { this.prevented = true }}),
+  pasted: ($, went, f) => went.on.paste({clipboardData: {getData: () => "", files: [f]}, preventDefault() { this.prevented = true }}),
+  chosen: ($, _went, f) => {
+    $("browse").fire("click")
+    assert.equal($("picture").clicked, 1, "Choose a picture opens the file chooser")
+    $("picture").files = [f]
+    $("picture").fire("change")
+  }
+}
+const READ = "The link from the code is in the field above. Press Connect."
+const said = ($) => [$("read").textContent, $("read").className ?? ""]
+
+// The link the terminal and Ways in show as a code reaches the field as a
+// paste puts it, whichever way the picture comes and however the code is
+// drawn, and goes to cyfr only by Connect, as the field's text does.
+test("a picture of a CYFR's code puts its link in the field, for Connect to take as a pasted one", async () => {
+  assert.equal(vector.link.length, 340)
+  assert.deepEqual(vector.codes.map((c) => [c.level, c.version]), [["M", 14], ["L", 12]])
+  for (const code of vector.codes) {
+    for (const light of [false, true]) {
+      for (const [how, give] of Object.entries(given)) {
+        const why = `${code.level}, ${light ? "light on dark" : "dark on light"}, ${how}`
+        const {$, went} = await chooser("", {})
+        give($, went, file(codePicture(code.rows, {light})))
+        assert.deepEqual(said($), ["Reading the picture…", ""], why)
+        await settled()
+        assert.equal($("address").value, vector.link, why)
+        assert.deepEqual(said($), [READ, ""], why)
+        assert.deepEqual(went.asked, [], `${why}: nothing is asked of cyfr before Connect`)
+        $("connect").fire("submit")
+        await settled()
+        assert.deepEqual(went.asked, [["/bootstrap/connect", {address: vector.link}]], why)
+      }
+    }
+  }
+})
+
+// What a code holds is untrusted: anything but a CYFR link (cyfr:, as cyfr
+// tells one) is said to be none and goes nowhere, written as text; a text
+// that names cyfr: but is no whole link goes to the field and is refused
+// by cyfr at Connect, in the warning colour, as a pasted one is.
+test("a code that holds no CYFR link connects nothing and says so; a broken one is refused at Connect as a paste is", async () => {
+  for (const text of ["https://cyfr.example.com", "<b>cyfr</b>://link", "WIFI:S:home;T:WPA;P:x;;", " javascript:alert(1)", ""]) {
+    const {$, went} = await chooser("", {}, OPEN, "#road=words", {decoder: () => ({data: text})})
+    $("address").value = "typed"
+    given.dropped($, went, file(codePicture(vector.codes[0].rows)))
+    await settled()
+    assert.deepEqual(said($), ["That code holds no CYFR link.", "bad"], JSON.stringify(text))
+    assert.equal($("address").value, "typed", "the field keeps what it held")
+    assert.deepEqual(went.asked, [])
+  }
+  const broken = "cyfr://link/1/4000/tc-cut-short"
+  const refusal = {error: "That is not a whole CYFR link. Copy it again, whole."}
+  const {$, went} = await chooser("", {}, refusal, "#road=words", {decoder: () => ({data: broken})})
+  given.dropped($, went, file(codePicture(vector.codes[0].rows)))
+  await settled()
+  assert.equal($("address").value, broken)
+  $("connect").fire("submit")
+  await settled()
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: broken}]])
+  assert.deepEqual([$("notice").textContent, $("notice").className], [refusal.error, "bad"])
+})
+
+// Bounds: a file over 20 MB is not opened; one the engine cannot decode,
+// a picture with no code and a decoder that fails are each said beside
+// the reader; a picture is read at 1600 pixels on its longer side at most.
+test("a picture with no code, a file that is no picture and one over 20 MB are refused beside the reader", async () => {
+  const cases = [
+    ["no code", file({width: 640, height: 480, pixels: new Uint8ClampedArray(640 * 480 * 4).fill(200)}), {},
+      "No code could be read in that picture. Use one with the whole code in it, in focus."],
+    ["no picture", file(null, {name: "notes.txt", type: "text/plain"}), {}, "That file is not a picture the app can open."],
+    ["a decoder that fails", file(codePicture(vector.codes[0].rows)), {decoder: () => { throw new RangeError("no") }},
+      "No code could be read in that picture. Use one with the whole code in it, in focus."]
+  ]
+  for (const [why, f, over, sentence] of cases) {
+    const {$, went} = await chooser("", {}, OPEN, "#road=words", over)
+    given.dropped($, went, f)
+    await settled()
+    assert.deepEqual(said($), [sentence, "bad"], why)
+    assert.deepEqual([$("address").value, went.asked], ["", []], why)
+  }
+  const {$, went} = await chooser("", {})
+  given.dropped($, went, file(codePicture(vector.codes[0].rows), {size: 20e6 + 1}))
+  await settled()
+  assert.deepEqual(said($), ["That picture is over 20 MB. Use a smaller one.", "bad"])
+  assert.deepEqual(went.opened, [], "never opened")
+  given.dropped($, went, file({width: 4032, height: 3024, pixels: null}, {size: 20e6}))
+  await settled()
+  assert.deepEqual(went.read, [[1600, 1200]], "a large picture is read at 1600 pixels on its longer side")
+})
+
+// A Connect in flight takes no code, as its field takes no paste; a drop
+// that carries no file is the field's own, and the page never opens a file
+// in its place.
+test("a picture given while a Connect is in flight is not read, and a drop of text is the field's", async () => {
+  const {$, went} = await chooser("", {})
+  $("connecting").disabled = true
+  given.dropped($, went, file(codePicture(vector.codes[0].rows)))
+  await settled()
+  assert.deepEqual([said($), went.opened, $("address").value], [["", ""], [], ""])
+  const text = {dataTransfer: {types: ["text/plain"], files: []}, prevented: false, preventDefault() { this.prevented = true }}
+  went.on.dragover(text)
+  went.on.drop(text)
+  assert.equal(text.prevented, false, "a drop of text is left to the field")
+  const picture = {dataTransfer: {types: ["Files"], files: []}, prevented: false, preventDefault() { this.prevented = true }}
+  went.on.dragover(picture)
+  assert.equal(picture.prevented, true, "a file is the page's to read, never opened in its place")
+})
+
+// The camera: asked for video alone, its frames read while Connect shows;
+// a link seen is taken as a picture's is and the camera stops, its tracks
+// ended, its preview gone.
+test("the camera reads a code it is shown, then stops", async () => {
+  const {$, went} = await chooser("", {}, OPEN, "#road=words", {camera: {}})
+  assert.equal($("camera").hidden, false, "offered where the engine has a camera")
+  $("camera").fire("click")
+  assert.deepEqual([said($), $("camera").disabled], [["Starting the camera…", ""], true])
+  await settled()
+  assert.deepEqual(JSON.parse(JSON.stringify(went.cameraAsked)), [{video: {width: {ideal: 1280}, height: {ideal: 720}}, audio: false}], "video alone")
+  assert.deepEqual([$("seen").hidden, $("camera").textContent, $("camera").disabled], [false, "Close the camera", false])
+  assert.deepEqual(said($), ["Hold the code up to the camera.", ""])
+  assert.equal(await wait(went), 250, "no frame yet: it looks again")
+  Object.assign($("seen"), codePicture(vector.codes[1].rows, {light: true}))
+  $("seen").videoWidth = $("seen").videoHeight = $("seen").width
+  delete $("seen").width
+  delete $("seen").height
+  assert.equal(await wait(went), 250)
+  assert.equal($("address").value, vector.link)
+  assert.deepEqual(said($), [READ, ""])
+  assert.deepEqual(went.tracks.map((t) => t.stopped), [true], "the camera stopped")
+  assert.deepEqual([$("seen").hidden, $("seen").srcObject, $("camera").textContent], [true, null, "Use the camera"])
+  assert.equal(await wait(went), null, "and looks no more")
+  assert.deepEqual(went.asked, [], "nothing asked of cyfr before Connect")
+})
+
+// A code the camera sees that holds no CYFR link is said beside it, and
+// the camera keeps looking.
+test("the camera shown a code that holds no CYFR link keeps looking", async () => {
+  const {$, went} = await chooser("", {}, OPEN, "#road=words", {camera: {}, decoder: () => ({data: "https://example.com"})})
+  $("camera").fire("click")
+  await settled()
+  Object.assign($("seen"), {videoWidth: 640, videoHeight: 480, pixels: new Uint8ClampedArray(640 * 480 * 4)})
+  assert.equal(await wait(went), 250)
+  assert.deepEqual(said($), ["That code holds no CYFR link.", "bad"])
+  assert.deepEqual([went.tracks[0].stopped, went.timers.length, $("address").value], [false, 1, ""])
+})
+
+// The stream stops, and with it the camera's light, when the person closes
+// the camera, when the page leaves Connect, when the page is hidden and
+// when its document goes; a stream that arrives after Connect was left is
+// stopped at once.
+test("the camera stops when it is closed, when Connect is left or hidden, and when the page goes", async () => {
+  const leave = {
+    closed: ($) => $("camera").fire("click"),
+    "Connect left": async ($, went) => { $("choose").hidden = true; await wait(went) },
+    hidden: ($, went) => { went.document.hidden = true; went.on.visibilitychange() },
+    "the page gone": ($, went) => went.onWindow.pagehide()
+  }
+  for (const [why, left] of Object.entries(leave)) {
+    const {$, went} = await chooser("", {}, OPEN, "#road=words", {camera: {}})
+    $("camera").fire("click")
+    await settled()
+    assert.deepEqual(went.tracks.map((t) => t.stopped), [false], why)
+    await left($, went)
+    assert.deepEqual(went.tracks.map((t) => t.stopped), [true], why)
+    assert.deepEqual([$("seen").hidden, $("seen").srcObject, $("camera").textContent], [true, null, "Use the camera"], why)
+    if (why !== "the page gone") assert.deepEqual(said($), ["", ""], why)
+    went.timers.length = 0
+  }
+  const {$, went} = await chooser("", {}, OPEN, "#road=words", {camera: {}})
+  $("camera").fire("click")
+  $("choose").hidden = true
+  await settled()
+  assert.deepEqual([went.tracks.map((t) => t.stopped), $("seen").hidden, $("camera").disabled], [[true], true, false],
+    "a stream that came after Connect was left")
+})
+
+// A camera refused, absent or busy is said beside its button; a box's
+// screen, and an engine with no way to a camera, offer none.
+test("a refused camera, or none, is said beside its button, and a box's screen offers none", async () => {
+  for (const [name, sentence] of [
+    ["NotAllowedError", "The camera was refused. Allow the CYFR app to use it in this computer's settings, or drop a picture of the code."],
+    ["NotFoundError", "This computer has no camera."],
+    ["NotReadableError", "The camera did not start. Another app may be using it."]
+  ]) {
+    const {$, went} = await chooser("", {}, OPEN, "#road=words", {camera: {refuse: name}})
+    $("camera").fire("click")
+    await settled()
+    assert.deepEqual(said($), [sentence, "bad"], name)
+    assert.deepEqual([$("seen").hidden, $("camera").disabled, went.tracks], [true, false, []], name)
+  }
+  assert.equal((await chooser("", {}, OPEN, "#road=words&box=1", {camera: {}})).$("camera").hidden, true, "a box's screen")
+  assert.equal((await chooser("", {})).$("camera").hidden, true, "no way to a camera")
+  assert.equal((await chooser("", {}, OPEN, "#road=words&box=1")).$("browse").hidden, false, "a picture is read everywhere")
 })

@@ -278,7 +278,8 @@ function fromPartition(partition) {
       partition,
       webRequest: {onHeadersReceived(handler) { ses.received = handler },
         onBeforeSendHeaders(handler) { ses.sending = handler }, onBeforeRedirect(handler) { ses.redirecting = handler }},
-      setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {},
+      setPermissionRequestHandler(handler) { ses.permitting = handler }, setPermissionCheckHandler(handler) { ses.checking = handler },
+      setDevicePermissionHandler() {},
       setDisplayMediaRequestHandler() {},
       jar: [...(world.disk.get(partition) ?? [])],
       cookies: Object.assign(new EventEmitter(), {
@@ -1816,6 +1817,37 @@ test("main adds the run token to the chooser's own requests alone", async () => 
   await chooser.webContents.loadURL("http://127.0.0.1:7340/")
   await chooser.webContents.loadURL("http://127.0.0.1:7340/bootstrap/#road=passkey")
   assert.deepEqual(sent(), {...bare, "Cyfr-Run": RUN_TOKEN}, "the chooser main loaded again")
+})
+
+// The camera is the chooser's code reader's: main grants it to the top
+// frame of the document its own load of the chooser committed, for video
+// alone, when asked and when checked, and to nothing else it shows.
+test("main grants the camera to the chooser's own document alone", async () => {
+  const media = (wc, {url = wc.url, top = true, kinds = ["video"]} = {}) => {
+    let granted
+    wc.session.permitting(wc, "media", (g) => { granted = g }, {isMainFrame: top, requestingUrl: url, mediaTypes: kinds})
+    const checked = kinds.length === 1 ? wc.session.checking(wc, "media", new URL(url).origin, {isMainFrame: top, requestingUrl: url, mediaType: kinds[0]}) : granted
+    assert.equal(checked, granted, "checked as asked")
+    return granted
+  }
+  await started(true)
+  const chooser = content().webContents
+  assert.match(chooser.url, /^http:\/\/127\.0\.0\.1:7340\/bootstrap\//)
+  assert.equal(media(chooser), true, "the chooser's own")
+  for (const [why, over] of [["the microphone", {kinds: ["audio"]}], ["with the microphone", {kinds: ["video", "audio"]}],
+    ["a frame of it", {top: false}], ["from another of cyfr's addresses", {url: "http://127.0.0.1:7340/"}]]) {
+    assert.equal(media(chooser, over), false, why)
+  }
+  assert.equal(media(rail().webContents), false, "the rail")
+  // Another document of cyfr's in the view is not the chooser's, nor once
+  // it changes its address to the chooser's within itself.
+  await chooser.loadURL("http://127.0.0.1:7340/")
+  chooser.url = "http://127.0.0.1:7340/bootstrap/"
+  chooser.emit("did-navigate-in-page", {}, chooser.url, true)
+  assert.equal(media(chooser), false, "a document that made the chooser's address its own")
+  await signedIn()
+  assert.equal(media(content().webContents), false, "a CYFR's page")
+  assert.equal(media(content().webContents, {url: "http://127.0.0.1:7340/bootstrap/"}), false, "a CYFR's page naming the chooser's address")
 })
 
 test("cyfr's own locked naming a CYFR main never kept to leaves it keeping to none", async () => {
