@@ -393,6 +393,8 @@ defmodule Cyfr.Test.StepBench do
   # A person chatting in Prism: each bench turn is an interactive one.
   defp athanor!(port) do
     ctx = Sanctum.TestContext.local(:prism)
+    # A describe is a root of its own, admitted only in a filled athanor.
+    _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
