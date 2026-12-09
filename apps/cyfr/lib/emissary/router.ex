@@ -263,6 +263,13 @@ defmodule Emissary.Router do
         get "/_c/v1/:credential/:frame_id", CanvasController, :show,
           metadata: %{auth: :tincture_handler_auth},
           log: false
+
+        # A thread's playground page, under the playground credential
+        # (`Prima.TinctureUrl.playground_path/1`), redacted and unlogged as
+        # a canvas's page is.
+        get "/_p/v1/:credential", CanvasController, :playground,
+          metadata: %{auth: :tincture_handler_auth},
+          log: false
       end
 
       # Health check endpoint

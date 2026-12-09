@@ -205,6 +205,21 @@ defmodule Emissary.Web.TinctureAssets do
     end
   end
 
+  @doc """
+  A thread's playground page: the athanor's one file
+  `data/playground/<thread>/index.html` (`Prima.TinctureUrl.playground_file/1`),
+  read through `Arca` under `ctx` and answered byte for byte as Aqua wrote
+  it. No other file of the folder is read here. `:error` when it cannot be
+  read.
+  """
+  @spec playground_page(Sanctum.Context.t(), String.t()) :: {:ok, binary()} | :error
+  def playground_page(%Sanctum.Context{} = ctx, thread) do
+    case Arca.get(Sanctum.Context.actor(ctx), Prima.TinctureUrl.playground_file(thread)) do
+      {:ok, content} -> {:ok, content}
+      {:error, _} -> :error
+    end
+  end
+
   defp canvas_prefix(base, sdk_src) do
     "<!doctype html>" <>
       ~s(<base href="#{Plug.HTML.html_escape(base)}">) <>

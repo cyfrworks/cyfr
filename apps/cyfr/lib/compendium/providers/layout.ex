@@ -8,7 +8,7 @@ defmodule Compendium.Providers.Layout do
   threads and, per posture, the daily thread's apps and where each
   stands; and each workspace thread's own arrangement
   (`Arca.ThreadArrangements`), the tinctures per posture and the browser
-  view's placement on that thread.
+  view's and playground window's placements on that thread.
 
     * `get` answers the caller's document, its revision and digest, or the
       shipped default when they have never arranged one (at revision 0) or
@@ -97,8 +97,10 @@ defmodule Compendium.Providers.Layout do
                   "canvas, workspace: the canvas of a workspace thread that names none, " <>
                   "postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, " <>
                   "order, minimised, and for a window geometry: {x, y, w, h}, for a tile " <>
-                  "side: left|right and share}]}}}, each canvas a versionless tincture " <>
-                  "reference, positions and sizes in hundredths of a percent of the viewport"
+                  "side: left|right and share}]}}, playground: the daily thread's playground " <>
+                  "window placed the same way without its tincture, optional}, each canvas a " <>
+                  "versionless tincture reference, positions and sizes in hundredths of a " <>
+                  "percent of the viewport"
             ),
             Arg.new("revision", :integer,
               required: true,
@@ -124,9 +126,9 @@ defmodule Compendium.Providers.Layout do
               description:
                 "arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: " <>
                   "[{tincture, placement: window|tile|full, order, minimised, and for a window " <>
-                  "geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser: " <>
-                  "the thread's browser view placed the same way without its tincture, " <>
-                  "optional}"
+                  "geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser " <>
+                  "and playground: the thread's browser view and playground window, each " <>
+                  "placed the same way without its tincture, optional}"
             ),
             Arg.new("revision", :integer,
               required: true,

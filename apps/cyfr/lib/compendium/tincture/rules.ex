@@ -555,6 +555,14 @@ defmodule Compendium.Tincture.Rules do
   @spec canvas_connection_allowlist() :: String.t()
   def canvas_connection_allowlist, do: "(response-origin)"
 
+  @doc """
+  The playground page's `Connection-Allowlist` header value, `()`: the
+  page may open no connection, not even to the origin that served it.
+  Chromium alone reads the header, as `canvas_connection_allowlist/0` says.
+  """
+  @spec playground_connection_allowlist() :: String.t()
+  def playground_connection_allowlist, do: "()"
+
   @doc "The templates a tincture starts from: vanilla, Vite and React."
   @spec templates() :: [template()]
   def templates, do: @templates

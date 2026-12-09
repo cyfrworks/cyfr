@@ -144,6 +144,15 @@
         },
         %{
           verb: "GET",
+          path: "/_p/v1/:credential",
+          plug: "Emissary.Web.CanvasController",
+          plug_opts: ":playground",
+          auth: "tincture_handler_auth",
+          live_view: nil,
+          pipe_through: ["tincture_asset"]
+        },
+        %{
+          verb: "GET",
           path: "/_s/*path",
           plug: "Emissary.Web.TinctureController",
           plug_opts: ":served",

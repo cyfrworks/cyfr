@@ -79,6 +79,7 @@ defmodule Cyfr do
       OtelTenantHandler,
       Platform.Settings,
       Platform.Settings.Roster,
+      Providers.Files,
       Providers.Threads,
       ReleaseChannel,
       Requests,

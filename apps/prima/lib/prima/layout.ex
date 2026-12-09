@@ -15,6 +15,7 @@ defmodule Prima.Layout do
         version: 4,
         daily: ref,
         workspace: ref,
+        playground: view | nil,
         postures: %{
           "desk" | "hand" => %{
             apps: [
@@ -54,6 +55,9 @@ defmodule Prima.Layout do
         is shown.
       In the struct a tincture carries all three of `geometry`, `side` and
       `share`, each `nil` where its placement takes none.
+    * `playground`, optional, is where the daily thread's playground window
+      stands: a view, a placement as a tincture takes one without its
+      `tincture`.
 
   A tincture reference is a versionless tincture reference in its
   canonical spelling (`t:local.canvas`), of any publisher: a code change
@@ -66,9 +70,9 @@ defmodule Prima.Layout do
 
   A workspace thread's arrangement (`validate_thread_arrangement/1`) is
   that thread's own, kept in its row (`Arca.ThreadArrangements`): its
-  `postures` in the grammar above, and at most one `browser`, the
-  placement of the thread's browser view, which takes a tincture's keys
-  but its `tincture`.
+  `postures` in the grammar above, and two optional views: `browser`, the
+  placement of the thread's browser view, and `playground`, that of its
+  playground window.
 
   `validate/1` reads the JSON form (string keys) and answers the struct
   with each posture's tinctures in `{order, tincture}` order; `to_json/1`
@@ -92,9 +96,9 @@ defmodule Prima.Layout do
 
   @document_keys ~w(daily postures version workspace)
   @posture_keys ~w(tinctures)
-  @browser_keys ~w(minimised order placement)
-  @app_keys @browser_keys ++ ["tincture"]
-  @thread_arrangement_keys ~w(browser postures)
+  @view_keys ~w(minimised order placement)
+  @app_keys @view_keys ++ ["tincture"]
+  @thread_arrangement_keys ~w(browser playground postures)
   @placement_keys %{window: ~w(geometry), tile: ~w(share side), full: []}
   @geometry_keys ~w(h w x y)
 
@@ -148,8 +152,11 @@ defmodule Prima.Layout do
               minimised: boolean()
             }
 
-  @typedoc "Where a workspace thread's browser view stands: a tincture's placement without the tincture."
-  @type browser :: %{
+  @typedoc """
+  Where a view stands, a workspace thread's browser view or a thread's
+  playground window: a tincture's placement without the tincture.
+  """
+  @type view :: %{
           placement: placement(),
           order: non_neg_integer(),
           geometry: geometry() | nil,
@@ -161,10 +168,11 @@ defmodule Prima.Layout do
   @typedoc "One posture's tinctures over a thread's canvas."
   @type posture :: %{apps: [app()]}
 
-  @typedoc "A workspace thread's arrangement: its tinctures per posture and its browser view's placement."
+  @typedoc "A workspace thread's arrangement: its tinctures per posture and its two views."
   @type thread_arrangement :: %{
           postures: %{posture_name() => posture()},
-          browser: browser() | nil
+          browser: view() | nil,
+          playground: view() | nil
         }
 
   @typedoc "A layout document."
@@ -172,11 +180,12 @@ defmodule Prima.Layout do
           version: pos_integer(),
           daily: ref(),
           workspace: ref(),
+          playground: view() | nil,
           postures: %{posture_name() => posture()}
         }
 
   @enforce_keys [:daily, :workspace]
-  defstruct version: @version, daily: nil, workspace: nil, postures: %{}
+  defstruct version: @version, daily: nil, workspace: nil, playground: nil, postures: %{}
 
   @typedoc "A refusal: the tag and a sentence."
   @type error :: {:invalid_layout, String.t()}
@@ -231,9 +240,9 @@ defmodule Prima.Layout do
   @doc """
   A workspace thread's arrangement in the JSON form held to its shape:
   exactly `postures`, in the layout's grammar (each posture's tinctures in
-  `{order, tincture}` order), and optionally `browser`, a placement as a
-  tincture takes one, without its `tincture`. The first shape that is
-  wrong is the refusal.
+  `{order, tincture}` order), and optionally `browser` and `playground`,
+  each a placement as a tincture takes one, without its `tincture`. The
+  first shape that is wrong is the refusal.
   """
   @spec validate_thread_arrangement(term()) :: {:ok, thread_arrangement()} | {:error, error()}
   def validate_thread_arrangement(%{} = arrangement) do
@@ -242,18 +251,19 @@ defmodule Prima.Layout do
     with :ok <- known_keys(arrangement, @thread_arrangement_keys, where),
          :ok <- required(arrangement, ~w(postures), where),
          {:ok, postures} <- postures(where, Map.get(arrangement, "postures")),
-         {:ok, browser} <- browser(arrangement) do
-      {:ok, %{postures: postures, browser: browser}}
+         {:ok, browser} <- view(arrangement, "browser", "the arrangement's browser"),
+         {:ok, playground} <- view(arrangement, "playground", "the arrangement's playground") do
+      {:ok, %{postures: postures, browser: browser, playground: playground}}
     end
   end
 
   def validate_thread_arrangement(_other), do: refuse("the arrangement must be an object")
 
-  @doc "A workspace thread's arrangement in the JSON form: `browser` only where it has one."
+  @doc "A workspace thread's arrangement in the JSON form: each view only where it has one."
   @spec thread_arrangement_to_json(thread_arrangement()) :: map()
-  def thread_arrangement_to_json(%{postures: postures, browser: browser}) do
-    json = %{"postures" => postures_json(postures)}
-    if browser, do: Map.put(json, "browser", placement_json(browser)), else: json
+  def thread_arrangement_to_json(%{postures: postures} = arrangement) do
+    %{"postures" => postures_json(postures)}
+    |> views_json(arrangement, [:browser, :playground])
   end
 
   @doc """
@@ -264,14 +274,21 @@ defmodule Prima.Layout do
   @spec validate(term()) :: {:ok, t()} | {:error, error()}
   def validate(%{} = document) do
     with :ok <- document_version(Map.get(document, "version")),
-         :ok <- known_keys(document, @document_keys, "the layout"),
+         :ok <- known_keys(document, ["playground" | @document_keys], "the layout"),
          :ok <- required(document, @document_keys, "the layout"),
          {:ok, daily} <- tincture(Map.get(document, "daily"), "the daily thread's canvas"),
          {:ok, workspace} <-
            tincture(Map.get(document, "workspace"), "the workspace threads' canvas"),
+         {:ok, playground} <- view(document, "playground", "the layout's playground"),
          {:ok, postures} <- postures("the layout", Map.get(document, "postures")) do
       {:ok,
-       %__MODULE__{version: @version, daily: daily, workspace: workspace, postures: postures}}
+       %__MODULE__{
+         version: @version,
+         daily: daily,
+         workspace: workspace,
+         playground: playground,
+         postures: postures
+       }}
     end
   end
 
@@ -298,7 +315,7 @@ defmodule Prima.Layout do
     end
   end
 
-  @doc "The JSON form: string keys, every posture the document names."
+  @doc "The JSON form: string keys, every posture the document names, `playground` only where placed."
   @spec to_json(t()) :: map()
   def to_json(%__MODULE__{} = layout) do
     %{
@@ -307,6 +324,7 @@ defmodule Prima.Layout do
       "workspace" => layout.workspace,
       "postures" => postures_json(layout.postures)
     }
+    |> views_json(layout, [:playground])
   end
 
   @doc "The canonical JSON bytes (`Prima.JCS`) of the document."
@@ -339,6 +357,15 @@ defmodule Prima.Layout do
   end
 
   defp app_json(app), do: Map.put(placement_json(app), "tincture", app.tincture)
+
+  defp views_json(json, document, views) do
+    Enum.reduce(views, json, fn view, json ->
+      case Map.fetch!(document, view) do
+        nil -> json
+        placed -> Map.put(json, Atom.to_string(view), placement_json(placed))
+      end
+    end)
+  end
 
   defp placement_json(placed) do
     %{
@@ -410,16 +437,18 @@ defmodule Prima.Layout do
   defp app(where, %{} = app), do: placed_entry("#{where}: a tincture", @app_keys, app)
   defp app(where, _other), do: refuse("#{where}: a tincture must be an object")
 
-  defp browser(%{"browser" => %{} = browser}),
-    do: placed_entry("the arrangement's browser", @browser_keys, browser)
+  # A view, the browser view or the playground window, where the document
+  # names one.
+  defp view(document, key, where) do
+    case Map.fetch(document, key) do
+      {:ok, %{} = placed} -> placed_entry(where, @view_keys, placed)
+      {:ok, _other} -> refuse("#{where} must be an object of its placement")
+      :error -> {:ok, nil}
+    end
+  end
 
-  defp browser(%{"browser" => _other}),
-    do: refuse("the arrangement's browser must be an object of its placement")
-
-  defp browser(%{}), do: {:ok, nil}
-
-  # A tincture's entry, or the browser view's, which is one without its
-  # `tincture`: `keys` says which of the two `entry` is.
+  # A tincture's entry, or a view's, which is one without its `tincture`:
+  # `keys` says which of the two `entry` is.
   defp placed_entry(where, keys, entry) do
     with {:ok, placement} <- placement(where, Map.get(entry, "placement")),
          keys = keys ++ Map.fetch!(@placement_keys, placement),

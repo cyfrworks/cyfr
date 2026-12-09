@@ -4648,4 +4648,157 @@ defmodule PrismWeb.ShellCanvasTest do
 
     _ = render(view)
   end
+
+  describe "the playground" do
+    @declared %{"x" => 6000, "y" => 500, "w" => 3500, "h" => 6000}
+    @page ~s(<!doctype html><p id="made">Aqua made this</p>)
+
+    # A canvas that declares the playground's window, as the daily thread's.
+    defp playground_canvas!(ctx, user, athanor, declared \\ @declared) do
+      desktop = %{"data" => ["runs.changes"], "playground" => declared}
+      canvas!(ctx, "play-canvas", "1.0.0", desktop)
+      versions!(ctx, "play-canvas", %{working: "1.0.0"})
+      layout!(user, athanor, "t:local.play-canvas")
+    end
+
+    defp page_path(thread), do: Enum.join(Prima.TinctureUrl.playground_file(thread), "/")
+
+    # The page written as Aqua's files hand writes it; the bridge
+    # announces the write on the athanor's files topic.
+    defp page!(ctx, thread, content) do
+      {:ok, _} = Arca.Files.write(Sanctum.Context.actor(ctx), page_path(thread), content)
+    end
+
+    defp playground_id(view) do
+      case playground_tag(render(view)) do
+        nil -> nil
+        tag -> attribute(tag, "id")
+      end
+    end
+
+    defp playground_tag(html) do
+      case Regex.run(~r/<iframe[^>]*id="canvas-playground-\d+"[^>]*>/, html) do
+        [tag] -> tag
+        nil -> nil
+      end
+    end
+
+    test "opens where the canvas declares it, its page under its own credential, with no bridge",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      playground_canvas!(ctx, user, athanor)
+      page!(ctx, "daily", @page)
+      view = shell!(conn)
+
+      html = render(view)
+      assert html =~ ~s(id="canvas-playground")
+      assert html =~ ~s(data-canvas-frame="playground")
+      assert html =~ ~s(data-canvas-geometry="6000 500 3500 6000")
+
+      tag = playground_tag(html)
+      assert attribute(tag, "id") == "canvas-playground-0"
+      assert attribute(tag, "sandbox") == "allow-scripts"
+      assert "/_p/v1/" <> _ = src = attribute(tag, "src")
+
+      # No bridge: no hook, no frame id or kind, nothing the shell holds.
+      for name <- ~w(phx-hook data-frame-id data-frame-kind allow),
+          do: assert(attribute(tag, name) == nil, name)
+
+      refute Enum.any?(opened(view), &(&1.src == src))
+      render_hook(view, "frame_handshake", %{"frame" => "canvas-playground-0"})
+      assert_reply(view, %{error: _})
+
+      # The page's address serves the page under its policy.
+      served = get(build_conn(), src)
+      assert {served.status, served.resp_body} == {200, @page}
+      assert [policy] = get_resp_header(served, "content-security-policy")
+      assert policy =~ "connect-src 'none'"
+    end
+
+    test "is drawn only while the canvas declares it and the thread has its page; each write " <>
+           "loads it once more, and its removal takes the window",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      playground_canvas!(ctx, user, athanor)
+      view = shell!(conn)
+      refute render(view) =~ ~s(id="canvas-playground")
+
+      page!(ctx, "daily", @page)
+      settle!(view, fn -> playground_id(view) == "canvas-playground-0" end)
+
+      page!(ctx, "daily", "<p>rewritten")
+      settle!(view, fn -> playground_id(view) == "canvas-playground-1" end)
+      tag = playground_tag(render(view))
+      assert get(build_conn(), attribute(tag, "src")).resp_body == "<p>rewritten"
+
+      # A write of another file, or of another thread's page, reloads nothing.
+      page!(ctx, Prima.UUID7.generate_id("thread"), "<p>theirs")
+
+      {:ok, _} =
+        Arca.Files.write(Sanctum.Context.actor(ctx), "data/playground/daily/notes.html", "x")
+
+      assert attribute(playground_tag(render(view)), "id") == "canvas-playground-1"
+
+      # The folder deleted whole, which the bridge announces by its path.
+      {:ok, _} = Arca.Files.delete(Sanctum.Context.actor(ctx), "data/playground")
+      settle!(view, fn -> playground_id(view) == nil end)
+      refute render(view) =~ ~s(id="canvas-playground")
+    end
+
+    test "a canvas that declares none draws no window, whatever page stands",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      layout!(user, athanor, "t:local.markets")
+      page!(ctx, "daily", @page)
+      view = shell!(conn)
+
+      refute render(view) =~ ~s(id="canvas-playground")
+      assert assigns(view).playground_pages["daily"]
+    end
+
+    test "is moved, resized, minimised and restored as the person's, written to the layout",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      playground_canvas!(ctx, user, athanor)
+      page!(ctx, "daily", @page)
+      view = shell!(conn)
+      moved = %{"x" => 1000, "y" => 1200, "w" => 4000, "h" => 3000}
+
+      render_hook(view, "frame_move", %{"frame" => "playground", "geometry" => moved})
+
+      render_hook(view, "frame_resize", %{
+        "frame" => "playground",
+        "geometry" => %{moved | "w" => 4500}
+      })
+
+      assert render(view) =~ ~s(data-canvas-geometry="1000 1200 4500 3000")
+
+      render_hook(view, "frame_minimise", %{"frame" => "playground"})
+      html = render(view)
+      assert html =~ ~s(data-canvas-shelf-app="playground")
+
+      render_hook(view, "app_restore", %{"ref" => "playground"})
+      refute render(view) =~ ~s(data-canvas-shelf-app="playground")
+
+      send(view.pid, :write_layout)
+      _ = render(view)
+
+      {:ok, %{document: stored}} = Compendium.layout(person(user, athanor), "desk")
+
+      assert stored.playground == %{
+               placement: :window,
+               order: 0,
+               geometry: %{x: 1000, y: 1200, w: 4500, h: 3000},
+               side: nil,
+               share: nil,
+               minimised: false
+             }
+
+      # A window the canvas places is a window the shell holds: its
+      # tile, full and close are refused, and nothing is written for them.
+      for event <- ~w(frame_full frame_close frame_raise) do
+        render_hook(view, event, %{"frame" => "playground"})
+      end
+
+      assert assigns(view).pending == []
+    end
+  end
 end

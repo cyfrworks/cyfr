@@ -45,6 +45,18 @@ defmodule Emissary.Web.CanvasController do
 
   The SDK is served to anyone at its one path, whose name is its digest,
   and cached as immutable; any other name under that prefix is 404.
+
+  A thread's playground page, `GET /_p/v1/<playground credential>`
+  (`playground/2`), is the one file Aqua wrote for that thread
+  (`Emissary.Web.TinctureAssets.playground_page/2`), served only for a
+  playground credential that stands
+  (`Sanctum.TinctureAuth.verify_playground_credential/3`), from the
+  credential's athanor and thread: nothing of the path but the credential
+  names what is read. It is sent byte for byte under the playground's
+  policy (`Compendium.tincture_playground_page_csp/1`), which names no
+  address but the shell that frames it, and an empty
+  `Connection-Allowlist`, never cached. Its refusals are the page's: 404
+  with an empty body, or 503 for a store that could not say.
   """
 
   use Emissary.Web, :controller
@@ -221,6 +233,51 @@ defmodule Emissary.Web.CanvasController do
       :error ->
         not_found(conn)
     end
+  end
+
+  @doc "The playground page of the thread the path's credential names."
+  @spec playground(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def playground(conn, %{"credential" => credential}) do
+    instance = CyfrWeb.Ingress.instance!(conn)
+    client_ip = Sanctum.ClientIp.resolve(conn)
+    entry = Sanctum.ClientIp.ingress(conn)
+
+    with true <- Prima.TinctureUrl.credential?(credential),
+         {:ok, authority} <-
+           Sanctum.TinctureAuth.verify_playground_credential(instance, credential,
+             client_ip: client_ip,
+             entry: entry
+           ),
+         ctx = asset_context(instance, authority, client_ip, entry),
+         {:ok, body} <- TinctureAssets.playground_page(ctx, authority.thread) do
+      send_playground(conn, body)
+    else
+      {:error, reason} when reason in [:unavailable, :identity_stale] -> unavailable(conn, reason)
+      _refused -> not_found(conn)
+    end
+  end
+
+  # The page as Aqua wrote it, under the playground's policy; the body is
+  # the athanor's own file, served to the shell's sandboxed frame under a
+  # policy that runs it at an opaque origin reaching nothing, so Sobelow's
+  # send_resp finding does not apply here.
+  # sobelow_skip ["XSS.SendResp"]
+  defp send_playground(conn, body) do
+    policy =
+      Compendium.tincture_playground_page_csp(%{shell: TinctureAssets.endpoint_origin(conn)})
+
+    conn
+    |> put_resp_header("x-content-type-options", "nosniff")
+    |> put_resp_header("referrer-policy", "no-referrer")
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_header("x-frame-options", "SAMEORIGIN")
+    |> put_resp_header("content-security-policy", policy)
+    |> put_resp_header(
+      "connection-allowlist",
+      Compendium.tincture_playground_connection_allowlist()
+    )
+    |> put_resp_header("content-type", "text/html; charset=utf-8")
+    |> send_resp(200, body)
   end
 
   defp entry_dir(entry) do

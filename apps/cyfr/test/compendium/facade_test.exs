@@ -166,6 +166,7 @@ defmodule Compendium.FacadeTest do
     tincture_invokes?: 2,
     tincture_lockfile_required?: 1,
     tincture_media: 2,
+    tincture_playground_connection_allowlist: 0,
     tincture_playground_page_csp: 1,
     tincture_playground_sandbox_tokens: 0,
     tincture_request_operation: 1,

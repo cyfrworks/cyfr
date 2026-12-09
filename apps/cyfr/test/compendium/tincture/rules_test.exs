@@ -734,6 +734,12 @@ defmodule Compendium.Tincture.RulesTest do
       assert d["style-src"] == ["'unsafe-inline'"]
       refute Map.has_key?(d, "worker-src")
 
+      # In Chromium no connection leaves either, not even to CYFR's origin,
+      # which a canvas page's allowlist admits.
+      assert Rules.playground_connection_allowlist() == "()"
+      assert Compendium.tincture_playground_connection_allowlist() == "()"
+      refute Rules.playground_connection_allowlist() == Rules.canvas_connection_allowlist()
+
       assert d["sandbox"] == Rules.playground_sandbox_tokens()
       assert Rules.playground_sandbox_tokens() == ["allow-scripts"]
       assert Compendium.tincture_playground_sandbox_tokens() == ["allow-scripts"]
