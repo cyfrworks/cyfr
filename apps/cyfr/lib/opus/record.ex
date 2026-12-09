@@ -6,8 +6,8 @@ defmodule Opus.Record do
   Struct and storage for execution records.
 
   Execution records capture the complete state of a run for auditing,
-  debugging, and forensic replay purposes: a reagent's run, a turn's root
-  or an outbound tool call (`kind`).
+  debugging, and forensic replay purposes: a reagent's run or an outbound
+  tool call (`kind`).
 
   ## Storage
 
@@ -61,8 +61,8 @@ defmodule Opus.Record do
   @type json :: map() | list() | String.t() | number() | boolean() | nil
 
   @typedoc """
-  What a row is (`Arca.Schemas.Execution`): a reagent's run, the logical
-  root of a turn, or an outbound tool call (`Emissary.External.Proxy`).
+  What a row is (`Arca.Schemas.Execution`): a reagent's run or an
+  outbound tool call (`Emissary.External.Proxy`).
   """
   @type kind :: String.t()
 
@@ -120,7 +120,7 @@ defmodule Opus.Record do
     :reference,
     :resolved_from,
     # The canonical name of the function a reagent's run calls, from its
-    # call document (`Prima.Call`); nil for a turn or a tool call.
+    # call document (`Prima.Call`); nil for a tool call.
     :function,
     :reference_digest,
     :input,
@@ -146,8 +146,9 @@ defmodule Opus.Record do
     # The attempt that owns the row (`Arca.ExecutionAttempts`): minted with
     # the record, opened at admission, named by every later write.
     :attempt,
-    # What the row is (`reagent | turn | tool_call`) and the turn it
-    # belongs to; a turn root is admitted by `Opus.TurnRoot`.
+    # What the row is (`reagent | tool_call`) and the turn of Aqua's it
+    # belongs to: the one a root names at its admission, copied into each
+    # descendant's row at its own.
     :kind,
     :turn_id,
     # The schedule or feed this root runs for (`Opus.Schedules`), when
@@ -174,8 +175,8 @@ defmodule Opus.Record do
   Create a new execution record when starting execution.
 
   Options:
-  - `:kind` - What the row is: `"reagent"` (the default), or `"turn"` for a
-    turn's root (`Opus.TurnRoot`).
+  - `:kind` - What the row is: `"reagent"`, the default.
+  - `:turn_id` - The turn of Aqua's a root runs for.
   - `:function` - The function a reagent's run calls, its canonical name
     (`Prima.Call`); a reagent's row requires one and no other row has one.
   - `:execution_id` - The row's id, when its caller minted it.
@@ -187,9 +188,9 @@ defmodule Opus.Record do
 
   A root's read threads are seeded from what admitted it, never from an
   argument: a launch's stamp (`:launch`, `%{read_threads}`, which
-  `Opus.Admission` takes off the context `Aqua.Launch` builds alone) seeds
-  the turn's read threads; any other root starts with none until it
-  reads. A child's are its parent's.
+  `Opus.Admission` takes off the context Aqua stamps for a run its turn
+  starts) seeds the turn's read threads; any other root starts with none
+  until it reads. A child's are its parent's.
 
   A root's caller (`Prima.Question.Caller`) is derived here, once, from
   what admitted it, and never from an argument a caller of the gate
@@ -200,9 +201,9 @@ defmodule Opus.Record do
   or webhook its ingress
   hands in (`:caller`, a `{:tincture, %{publisher, name}}` or
   `{:webhook, id}` alone, which `Opus.Tincture`, whose run's context is
-  the tincture's own, and the webhook controller pass); the agent a turn's
-  own root runs (`kind: "turn"`, its reference); the agent a launch's
-  stamp names; the schedule or feed it fired for (`:schedule_id`); the
+  the tincture's own, and the webhook controller pass); the agent a launch's
+  stamp names, for every run a turn starts; the schedule or feed it fired
+  for (`:schedule_id`); the
   key, or the paired device after its proof, on the context; or a
   person's own sign-in, on a page or the HTTP API. Where several apply
   the nearest wins (`Prima.Question.Caller.nearest/1`); none is
@@ -220,8 +221,7 @@ defmodule Opus.Record do
       id: id,
       instance: ctx.instance,
       request_id: ctx.request_id,
-      admitted:
-        admitted(ctx.call_id, ctx.origin, starter(ctx, reference, opts), parent_execution_id),
+      admitted: admitted(ctx.call_id, ctx.origin, starter(ctx, opts), parent_execution_id),
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,
       reference: reference,
@@ -261,13 +261,12 @@ defmodule Opus.Record do
 
   # Every starter that applies, the nearest of them the caller, which
   # `admitted/4` keeps for a root alone. The agent's name comes from a
-  # turn root's own reference or a launch's stamp, never from `:caller`,
-  # which names a tincture or a webhook alone.
-  defp starter(%Context{} = ctx, reference, opts) do
+  # launch's stamp, never from `:caller`, which names a tincture or a
+  # webhook alone.
+  defp starter(%Context{} = ctx, opts) do
     Prima.Question.Caller.nearest([
       frame(ctx),
       handed_caller(Keyword.get(opts, :caller)),
-      turn_agent(Keyword.get(opts, :kind), reference),
       launch_agent(Keyword.get(opts, :launch)),
       named(:schedule, Keyword.get(opts, :schedule_id)),
       named(:key, ctx.api_key_id),
@@ -308,15 +307,6 @@ defmodule Opus.Record do
 
   defp tincture(_other), do: nil
 
-  defp turn_agent("turn", reference) do
-    case Prima.EntryRef.parse(reference) do
-      {:ok, %Prima.EntryRef{kind: "agent", name: name}} -> named(:agent, name)
-      _not_an_agent -> nil
-    end
-  end
-
-  defp turn_agent(_kind, _reference), do: nil
-
   defp launch_agent(%{agent: name}), do: named(:agent, name)
   defp launch_agent(_none), do: nil
 
@@ -344,7 +334,7 @@ defmodule Opus.Record do
   The class a run's payloads are kept under when its admission names none
   (`Arca.Retention.Payloads` and its siblings): derived from the caller —
   `webhook` for a webhook identity, `system` for the server's own context,
-  else `api`. A turn's own dispatches name `chat_step`.
+  else `api`. A turn's runs name `chat_step`.
   """
   @spec default_retention_class(Context.t()) :: String.t()
   def default_retention_class(%Context{} = ctx),
@@ -998,10 +988,12 @@ defmodule Opus.Record do
   Load an execution record by ID.
 
   Options:
-  - `:chain` - the root of the chain an in-chain caller is scoped to (nil,
-    the default, scopes nothing). A row that is neither that root nor
-    stamped with it is `{:error, :outside_chain}`, judged on its stored id
-    and root before the rest of the row is read, so a row outside the
+  - `:chain` - the chain an in-chain caller is scoped to (nil, the
+    default, scopes nothing): `{:root, id}`, a reagent run's chain, holds
+    that root and the rows stamped with it; `{:turn, id}`, a turn's, holds
+    the rows that name that turn, its runs and their descendants. A row
+    outside it is `{:error, :outside_chain}`, judged on its stored id,
+    root and turn before the rest of the row is read, so a row outside the
     chain answers the same whether it is intact or damaged.
   """
   @spec get(Context.t(), String.t(), keyword()) :: {:ok, t()} | {:error, term()}
@@ -1074,13 +1066,11 @@ defmodule Opus.Record do
   Options:
   - `:limit` - Maximum number of records (default: 20)
   - `:status` - Filter by status (:running, :completed, :failed, :all)
-  - `:chain` - the root of the chain an in-chain caller is scoped to (nil,
-    the default, scopes nothing): of the rows the limit takes, only that
-    root and the rows stamped with it, judged on their stored id and root
+  - `:chain` - the chain an in-chain caller is scoped to, as `get/3`
+    takes it (nil, the default, scopes nothing): of the rows the limit
+    takes, only those in it, judged on their stored id, root and turn
     before any row is read, so a row outside the chain, intact or
     damaged, is never read
-  - `:turns` - `false` leaves out every turn's root before the limit takes
-    its rows (`Arca.Execution.list/2`); the default, `true`, keeps them
   """
   @spec list(Context.t(), keyword()) :: {:ok, [t()]} | {:error, term()}
   def list(%Context{} = ctx, opts \\ []) do
@@ -1088,7 +1078,7 @@ defmodule Opus.Record do
     status_filter = Keyword.get(opts, :status, :all)
     chain = Keyword.get(opts, :chain)
 
-    opts = [limit: limit, turns: Keyword.get(opts, :turns, true)]
+    opts = [limit: limit]
 
     opts =
       if status_filter != :all,
@@ -1127,12 +1117,15 @@ defmodule Opus.Record do
     end
   end
 
-  # Whether a stored row is the chain's root or stamped with it, read on
-  # its id and root columns alone, which a row damaged elsewhere still holds.
+  # Whether a stored row is in the caller's chain, read on its id, root
+  # and turn columns alone, which a row damaged elsewhere still holds: a
+  # reagent run's chain is its root and the rows stamped with it; a turn's
+  # is every row that names the turn.
   defp in_chain(_result, nil), do: :ok
-  defp in_chain(%{id: root}, root), do: :ok
-  defp in_chain(%{root_execution_id: root}, root), do: :ok
-  defp in_chain(_result, _root), do: {:error, :outside_chain}
+  defp in_chain(%{id: root}, {:root, root}), do: :ok
+  defp in_chain(%{root_execution_id: root}, {:root, root}), do: :ok
+  defp in_chain(%{turn_id: turn}, {:turn, turn}) when is_binary(turn), do: :ok
+  defp in_chain(_result, _chain), do: {:error, :outside_chain}
 
   # ===========================================================================
   # Private - Struct Conversion

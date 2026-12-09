@@ -22,7 +22,8 @@ defmodule Opus do
   authority the caller's authority steps to, bound or zero. `run_child/5`
   runs it on a worker service and waits for it; `admit_child/5` admits a
   reagent's child for the runner that runs the reagent, which runs it.
-  `claim_turn_root/3` takes a turn's root without a guest. Every decision
+  A turn of Aqua's holds no execution: each run it starts is a root of
+  `run_root/5`, naming its turn and its step. Every decision
   is taken before the run is dispatched (`Opus.Dispatch.run/4`,
   `Opus.Dispatch.claim/4`); a refusal runs nothing.
 
@@ -77,8 +78,7 @@ defmodule Opus do
     Dispatch,
     Events,
     Record,
-    StepSpans,
-    TurnRoot
+    StepSpans
   }
 
   alias Sanctum.Context
@@ -128,6 +128,16 @@ defmodule Opus do
   a name the ingress does not bind is `{:error, :connection_not_granted}`
   with nothing run; a `:consent_id` roots it only at that consent
   revision, else `{:error, :retry_grant_moved}` with nothing run.
+
+  A run a turn of Aqua's starts (a hand, a model's call or describe, a
+  launched app) is rooted here like any other, on its reagent's own
+  grant, keyed by its athanor and counted against its cap: `:turn_id`
+  names the turn, which its row and every descendant's carry, and
+  `:step` (`%{id, generation}`) the turn's step it is bound to in its
+  own admission (`Arca.TurnStorage.bind_child!/4`), refused
+  `:step_superseded` when that step moved on. Its read threads and its
+  caller, the agent, come from the launch stamp its context carries
+  (`Sanctum.Context.stamp_launch/2`), as a launch's do.
   Remaining options pass through to `Opus.Dispatch.run/4`.
   """
   @spec run_root(Context.t(), RootSelect.selector(), String.t(), map(), keyword()) ::
@@ -650,41 +660,8 @@ defmodule Opus do
   end
 
   @doc """
-  Claim a turn's logical root: the `kind: "turn"` execution, its attempt,
-  its reservation and a `:root` slot on the calling process, with the
-  agent's authority loaded under its default profile and no guest
-  started. `opts`: `:turn_id`, `:envelope` (the input keys the row
-  records) and `:tick_ms`. Answers the claim the loop keeps
-  (`t:Opus.TurnRoot.claim/0`).
-  """
-  @spec claim_turn_root(Context.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  defdelegate claim_turn_root(ctx, agent_ref, opts), to: TurnRoot, as: :claim
-
-  @doc """
-  Pause the turn root: keeper stopped, rows moved, slot released
-  (`:turn_id`, `:fence`, `:reason`, `:launch_step_id`, `:claim`). With
-  `:uncertain` (`%{step_id, generation, reason, content}`) the pause is
-  the uncertain boundary: the step's mark, the covering aborted row and
-  the pause in one transaction; the answer carries the `aborted` row.
-  """
-  @spec pause_turn_root(Context.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  defdelegate pause_turn_root(ctx, execution_id, opts), to: TurnRoot, as: :pause
-
-  @doc "Resume a paused turn root from the calling process: slot first, then the rows, then a keeper (`:turn_id`, `:fence`)."
-  @spec resume_turn_root(Context.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  defdelegate resume_turn_root(ctx, execution_id, opts), to: TurnRoot, as: :resume
-
-  @doc "Adopt a turn root whose attempt a takeover already opened: slot and keeper only (`:attempt`)."
-  @spec adopt_turn_root(Context.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  defdelegate adopt_turn_root(ctx, execution_id, opts), to: TurnRoot, as: :adopt
-
-  @doc "Local cleanup after the turn's terminal write: keeper stopped, slot released (`:claim`)."
-  @spec release_turn_root(Context.t(), String.t(), keyword()) :: :ok
-  defdelegate release_turn_root(ctx, execution_id, opts), to: TurnRoot, as: :release
-
-  @doc """
-  What follows the commit of a turn's end, for the descendants its one
-  terminal write settled (`Arca.TurnStorage.finish/4`'s `settled`): each
+  What follows the commit of a turn's end, for the runs its one terminal
+  write cancelled (`Arca.TurnStorage.finish/4`'s `settled`): each
   announced, its budget slot given back by its charge and what runs it
   stopped (`Opus.Dispatch.settled/2`). `instance` is the CYFR the turn ran in.
   """
@@ -702,14 +679,14 @@ defmodule Opus do
 
   @doc """
   Aqua's one way to end the occurrence a turn of a schedule's line ran:
-  through the scheduler's one ending, as the turn's root execution row
-  says (`execution_id`), or, for a turn that never started, as a claim
-  this boot holds that did not start (`reason`). It decides nothing the
-  caller says: see `Opus.Schedules.Scheduler.end_turn/4`.
+  through the scheduler's one ending, as the turn's row says (`turn_id`),
+  or, for a turn that never started, as a claim this boot holds that did
+  not start (`reason`). It decides nothing the caller says: see
+  `Opus.Schedules.Scheduler.end_turn/4`.
   """
   @spec end_schedule_turn(Prima.Actor.t(), String.t(), String.t() | nil, String.t() | nil) ::
           {:ok, String.t()} | {:error, term()}
-  defdelegate end_schedule_turn(actor, occurrence_id, execution_id, reason),
+  defdelegate end_schedule_turn(actor, occurrence_id, turn_id, reason),
     to: Opus.Schedules.Scheduler,
     as: :end_turn
 
@@ -854,7 +831,7 @@ defmodule Opus do
   Opus's modules that hold work for an opening of a CYFR between requests
   or have work due for it (`Prima.InstanceParticipant`), for the owner of
   the openings: runs and their attempts, handed-over and admitted runs,
-  turns and their leases, event buffers and sequences, the sweeps, the
+  their leases, event buffers and sequences, the sweeps, the
   worker and archive watches, usage reads, brain-row cleanup, browsers,
   terminals and programs, and schedules.
   """
@@ -863,7 +840,6 @@ defmodule Opus do
     [
       Opus.Attempt,
       Opus.Dispatch,
-      Opus.TurnRoot,
       Opus.LeaseWatch,
       Opus.Events,
       Opus.Events.Sequence,

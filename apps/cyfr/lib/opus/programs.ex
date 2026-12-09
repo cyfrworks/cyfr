@@ -6,7 +6,10 @@ defmodule Opus.Programs do
   The programs controller: what the backends service runs, its sessions and
   its kept homes. Programs are the `mcp_servers` rows whose transport is
   `program`, marked `mcp` (Emissary speaks MCP to them) or `driven` (a
-  person or a brain drives them).
+  person or a brain drives them). CYFR's side of a program is always a
+  holder (`Opus.Brain`, `Opus.Browser`), with a driver, on Opus's own
+  wire, only where CYFR must act on what it says. A session belongs to
+  the person, turn or thread it was opened for.
 
   It is shaped per box: one `Opus.Programs.Box` per backends service, each
   with its own owner table and lease loop, found by name in this
@@ -738,10 +741,10 @@ defmodule Opus.Programs do
   @typedoc """
   Who calls: a person at a screen, as a `Sanctum.Context` the gate reads as
   interactive, or a turn of Aqua's, as `{:turn, context, lineage}`: the
-  guest-planed context of a call in that turn's chain and the lineage the
-  gate stamped on it (`"thread_id"`, `"root_execution_id"`,
-  `"parent_execution_id"`), which `turn/2` takes from a provider's
-  arguments.
+  guest-planed context of a call in that turn's chain and the turn
+  lineage the gate stamped on it (`"turn_id"`, `"fence"`, `"step_id"`,
+  `"thread_id"`, `"called_by_page"`), which `turn/2` takes from a
+  provider's arguments.
   """
   @type caller ::
           Sanctum.Context.t()
@@ -828,9 +831,7 @@ defmodule Opus.Programs do
   """
   @spec turn(Sanctum.Context.t(), map()) :: caller()
   def turn(%Sanctum.Context{} = ctx, args) when is_map(args),
-    do:
-      {:turn, ctx,
-       Map.take(args, ~w(thread_id root_execution_id parent_execution_id called_by_page))}
+    do: {:turn, ctx, Map.take(args, ~w(turn_id fence step_id thread_id called_by_page))}
 
   @doc """
   The person's browser as a caller: the owner of the session Aqua's
@@ -1445,10 +1446,10 @@ defmodule Opus.Programs do
   # from) that the gate reads as interactive there
   # (`Sanctum.Consent.authorize_interactive_in_chain/1`, a person's own
   # sign-in; a key's chain is not); the call is the turn's own, not a
-  # reagent's it started (the lineage's parent is its root); its person
-  # stands; and the store holds a running turn of the lineage's thread, in
-  # the context's athanor, whose root is the lineage's root and which that
-  # person asked for. A turn that is paused, ending or not yet
+  # reagent's it started (the lineage is a turn's); its person stands; and
+  # the store holds the lineage's turn open in its thread, in the
+  # context's athanor, at the lineage's fence, and that person asked for
+  # it. A turn that is paused, ending or not yet
   # running again is a stranger to its own sessions: they stay and go on
   # printing, and it uses them once it runs. The lineage is the gate's
   # (`Sanctum.Dispatch` drops what a guest sends under its names and stamps

@@ -180,18 +180,18 @@ defmodule Opus.Schedules.Scheduler do
   the fire (`[:cyfr, :schedules, :fired]`) and wakes Aqua's turn consumer
   (`Cyfr.Bus.schedule_turns/0`). That consumer starts a turn of Aqua as
   the schedule's person in their daily thread current when it fires
-  (`Aqua.ScheduleTurns`), whose root's admission starts the occurrence and
-  records the fire's decision (`Opus.TurnRoot.claim/3`). A recovered claim
-  of such a row is woken again, never run here.
+  (`Aqua.ScheduleTurns`), whose start moves the occurrence to `started`
+  under the turn (`turn_id`). A recovered claim of such a row is woken
+  again, never run here.
 
   Its end is `end_turn/4`, this module's one public end of an occurrence
   besides `complete/5`, which Aqua reaches through the execution domain's
   facade alone (`Opus.end_schedule_turn/4`): the occurrence ends through
-  the same one ending, as its turn's root execution row says, so the
-  caller decides nothing recovery would not read from that row itself. A
-  turn that never started ends only a claim this opening still holds. The
-  failed or completed event follows, as for a reagent's run, and with
-  it the schedule's attention item.
+  the same one ending, as its turn's row says, so the caller decides
+  nothing recovery would not read from that row itself. A turn that never
+  started ends only a claim this opening still holds. The failed or
+  completed event follows, as for a reagent's run, and with it the
+  schedule's attention item.
 
   The scheduler arms a timer for every active row of each open CYFR: at
   its opening, and again at every standing pass, which holds each timer to
@@ -1108,28 +1108,28 @@ defmodule Opus.Schedules.Scheduler do
                 acc
 
               still_ours?(generation) ->
-                Logger.warning(
-                  "[Opus.Schedules.Scheduler] occurrence #{occurrence.id} of #{occurrence.schedule_id} started " <>
-                    "and its execution ended without it: uncertain"
-                )
-
                 # Ended only as it was read: a row another writer moved since
                 # is `:stale`, and left alone; an opening whose lease is gone
                 # (`:not_owner`) ends nothing and leaves it to the holder. An
                 # end whose summary could not be written ended nothing, and
                 # the next pass ends both.
-                instance
-                |> end_occurrence(
-                  occurrence,
-                  occurrence.claimed_by,
-                  occurrence.execution_id,
-                  "uncertain",
-                  nil
-                )
-                |> case do
-                  {:ok, _ended} -> acc
-                  {:error, reason} when reason in [:stale, :not_owner] -> acc
-                  {:error, _not_ended} -> recover_later(acc, instance)
+                case recovered_end(instance, occurrence) do
+                  {:ok, run, state} ->
+                    Logger.warning(
+                      "[Opus.Schedules.Scheduler] occurrence #{occurrence.id} of #{occurrence.schedule_id} started " <>
+                        "and its run ended without it: #{state}"
+                    )
+
+                    instance
+                    |> end_occurrence(occurrence, occurrence.claimed_by, run, state, nil)
+                    |> case do
+                      {:ok, _ended} -> acc
+                      {:error, reason} when reason in [:stale, :not_owner] -> acc
+                      {:error, _not_ended} -> recover_later(acc, instance)
+                    end
+
+                  {:error, :running} ->
+                    recover_later(acc, instance)
                 end
 
               true ->
@@ -1168,6 +1168,19 @@ defmodule Opus.Schedules.Scheduler do
 
       left_open(state, instance)
   end
+
+  # The end recovery writes for an occurrence its run left open: a turn's
+  # as its turn ended (`turn_state/2`), which Aqua would have written; a
+  # reagent run's `uncertain`, since its execution may have had its effect
+  # though its end was never written.
+  defp recovered_end(instance, %{turn_id: turn_id} = occurrence) when is_binary(turn_id) do
+    actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
+
+    with {:ok, state} <- turn_state(actor, turn_id), do: {:ok, {:turn, turn_id}, state}
+  end
+
+  defp recovered_end(_instance, occurrence),
+    do: {:ok, occurrence.execution_id, "uncertain"}
 
   # The occurrence is taken from its abandoned claimant in one statement
   # before anything is run under it: of two recoverers reading the same
@@ -2130,69 +2143,83 @@ defmodule Opus.Schedules.Scheduler do
   event, so the schedule's attention item comes or goes as for a
   reagent's run. `actor` is the schedule's athanor.
 
-  With `execution_id`, the turn's root: the occurrence must be `started`
-  under that execution, which must have ended; the occurrence ends
-  `completed` when that execution's row says completed and `failed`
-  otherwise, compared and set on the claimant the occurrence stores and
-  that execution, and the schedule's summary is read from the same row
-  (`said/3`). The caller names which run, never how it went: this is the
-  end recovery would write from that row two ticks later
-  (`recover_occurrences/2`), but `completed` or `failed` where recovery
-  says `uncertain`. A turn Aqua recovered on another boot still ends it,
-  since the execution, not the boot, proves the run.
+  With `turn_id`, the turn: the occurrence must be `started` under that
+  turn, which must have ended; the occurrence ends `completed` when the
+  turn's row says completed and `failed` otherwise, compared and set on
+  the claimant the occurrence stores and that turn, and the schedule's
+  summary is read from the same row (`said/3`). The caller names which
+  turn, never how it went: this is the end recovery would write from that
+  row two ticks later (`recover_occurrences/2`). A turn Aqua recovered on
+  another boot still ends it, since the turn, not the boot, proves the
+  run.
 
   With nil, a turn that never started: only an occurrence still `claimed`
   by this opening with no execution ends, `failed` with `reason` ("Last run
   did not start: ...").
 
   Refused `:not_an_aqua_line` for any occurrence whose schedule holds no
-  line for Aqua, `:running` while the execution is open, `:stale` when the
-  occurrence is not open under that execution (or that claim), and as
+  line for Aqua, `:running` while the turn is open, `:stale` when the
+  occurrence is not open under that turn (or that claim), and as
   the end itself refuses (`:not_owner` on an opening that lost its lease).
   Answers the state written.
   """
   @spec end_turn(Prima.Actor.t(), String.t(), String.t() | nil, String.t() | nil) ::
           {:ok, String.t()}
           | {:error, :not_an_aqua_line | :running | :stale | :not_owner | :not_found | term()}
-  def end_turn(actor, occurrence_id, execution_id, reason \\ nil)
+  def end_turn(actor, occurrence_id, turn_id, reason \\ nil)
 
-  def end_turn(%Prima.Actor{athanor_id: athanor_id} = actor, occurrence_id, execution_id, reason)
+  def end_turn(%Prima.Actor{athanor_id: athanor_id} = actor, occurrence_id, turn_id, reason)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(occurrence_id) and
-             (is_binary(execution_id) or is_nil(execution_id)) do
+             (is_binary(turn_id) or is_nil(turn_id)) do
     with {:ok, occurrence} <- ScheduleOccurrences.get(actor, occurrence_id),
          {:ok, schedule} <- CronSchedule.get(actor, occurrence.schedule_id),
          :ok <- if(aqua_line?(schedule), do: :ok, else: {:error, :not_an_aqua_line}),
-         {:ok, claimed_by, state} <- turn_end(actor, occurrence, execution_id) do
-      ended = end_occurrence(actor.instance, occurrence, claimed_by, execution_id, state, reason)
+         {:ok, claimed_by, state} <- turn_end(actor, occurrence, turn_id) do
+      ended =
+        end_occurrence(actor.instance, occurrence, claimed_by, turn_run(turn_id), state, reason)
 
       with {:ok, _moved} <- ended do
-        said_ended(actor.instance, schedule, occurrence, execution_id, state)
+        said_ended(actor.instance, schedule, occurrence, state)
         {:ok, state}
       end
     end
   end
 
+  # The run an occurrence of an Aqua line names: its turn, or none for a
+  # turn that never started.
+  defp turn_run(nil), do: nil
+  defp turn_run(turn_id), do: {:turn, turn_id}
+
   # Which end a turn's answer comes to, read from the rows alone.
   defp turn_end(actor, _occurrence, nil), do: {:ok, claimant(actor.instance), "failed"}
 
-  defp turn_end(actor, %{state: "started", execution_id: id} = occurrence, id) do
-    case Arca.Execution.get_tenant(actor, id) do
-      %{status: "completed"} ->
-        {:ok, occurrence.claimed_by, "completed"}
+  defp turn_end(actor, %{state: "started", turn_id: id} = occurrence, id) do
+    with {:ok, state} <- turn_state(actor, id), do: {:ok, occurrence.claimed_by, state}
+  end
 
-      %{status: status} ->
-        if status in Prima.ExecutionState.open_statuses(),
+  defp turn_end(_actor, _occurrence, _turn_id), do: {:error, :stale}
+
+  # The one reading of how a turn of an Aqua line went, for its own end
+  # and for recovery's: `completed` when its row says completed, `failed`
+  # for any other end, a turn gone or unread included, and `:running`
+  # while it is open.
+  defp turn_state(actor, turn_id) do
+    case Arca.TurnStorage.get(actor, turn_id) do
+      {:ok, %{status: "completed"}} ->
+        {:ok, "completed"}
+
+      {:ok, %{status: status}} ->
+        if status in Prima.TurnState.open_statuses(),
           do: {:error, :running},
-          else: {:ok, occurrence.claimed_by, "failed"}
+          else: {:ok, "failed"}
 
       _gone_or_unread ->
-        {:ok, occurrence.claimed_by, "failed"}
+        {:ok, "failed"}
     end
   end
 
-  defp turn_end(_actor, _occurrence, _execution_id), do: {:error, :stale}
-
-  defp said_ended(instance, schedule, occurrence, execution_id, "completed") do
+  # A turn is no execution: its events name the occurrence and no execution.
+  defp said_ended(instance, schedule, occurrence, "completed") do
     ctx = context_of(instance, schedule)
 
     :telemetry.execute(
@@ -2204,7 +2231,7 @@ defmodule Opus.Schedules.Scheduler do
         kind: schedule.kind,
         occurrence_id: occurrence.id,
         reference: schedule.resolved_reference,
-        execution_id: execution_id,
+        execution_id: nil,
         instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         user_id: ctx.user_id
@@ -2212,20 +2239,14 @@ defmodule Opus.Schedules.Scheduler do
     )
   end
 
-  defp said_ended(instance, schedule, occurrence, execution_id, "failed") do
+  defp said_ended(instance, schedule, occurrence, "failed") do
     reason =
       case CronSchedule.get(Prima.Actor.in_athanor(instance, schedule.athanor_id), schedule.id) do
         {:ok, %{last_error: said}} when is_binary(said) -> said
         _unread -> "turn_failed"
       end
 
-    emit_schedule_failed(
-      schedule,
-      context_of(instance, schedule),
-      reason,
-      occurrence,
-      execution_id
-    )
+    emit_schedule_failed(schedule, context_of(instance, schedule), reason, occurrence)
   end
 
   defp record_outcome(instance, %{occurrence: occurrence} = finished, read_before, output) do
@@ -2351,15 +2372,17 @@ defmodule Opus.Schedules.Scheduler do
   # the occurrence open for the next recovery pass. The summary is read
   # there from the outcome the run's row stores (`summary/3`); `reason` is
   # the caller's, for a run that never started or a result refused after
-  # its run. The schedule is announced once both committed.
-  defp end_occurrence(instance, occurrence, claimed_by, execution_id, state, reason, opts \\ [])
+  # its run. `run` is the occurrence's run: an execution's id, an Aqua
+  # line's `{:turn, turn_id}`, or nil for none. The schedule is announced
+  # once both committed.
+  defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, opts \\ [])
 
   # No opening holds the lease: nothing is ended, as for an opening that
   # lost it.
-  defp end_occurrence(_instance, _occurrence, :none, _execution_id, _state, _reason, _opts),
+  defp end_occurrence(_instance, _occurrence, :none, _run, _state, _reason, _opts),
     do: {:error, :not_owner}
 
-  defp end_occurrence(instance, occurrence, claimed_by, execution_id, state, reason, opts) do
+  defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, opts) do
     actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
     own = Keyword.get(opts, :also, fn _finished -> :ok end)
 
@@ -2370,14 +2393,10 @@ defmodule Opus.Schedules.Scheduler do
     ended =
       case state do
         :dead ->
-          ScheduleOccurrences.settle_dead(actor, occurrence.id, claimed_by, execution_id,
-            also: also
-          )
+          ScheduleOccurrences.settle_dead(actor, occurrence.id, claimed_by, run, also: also)
 
         state ->
-          ScheduleOccurrences.finish(actor, occurrence.id, claimed_by, execution_id, state,
-            also: also
-          )
+          ScheduleOccurrences.finish(actor, occurrence.id, claimed_by, run, state, also: also)
       end
       |> logged_stale(occurrence)
 
@@ -2502,6 +2521,26 @@ defmodule Opus.Schedules.Scheduler do
   # lapsed (`Opus.Lapse`, or a declared restore), never closed, as a runner
   # that died leaves it whether the lapse or this read comes first; and an
   # occurrence that started no run, with the caller's reason.
+  # An Aqua line's occurrence is said from its turn's row the same way.
+  defp said(actor, %{turn_id: turn_id, state: state}, reason) when is_binary(turn_id) do
+    case Arca.TurnStorage.get(actor, turn_id) do
+      {:ok, %{status: "completed"}} when state in ["completed", "uncertain"] ->
+        :completed
+
+      {:ok, %{status: "completed"}} ->
+        sentence("Last run failed", reason)
+
+      {:ok, %{status: "failed"} = turn} ->
+        sentence("Last run failed", kept(turn, reason))
+
+      {:ok, %{status: "cancelled"} = turn} ->
+        sentence("Last run was cancelled", kept(turn, reason))
+
+      _open_uncertain_gone_or_unread ->
+        @unknown_end
+    end
+  end
+
   defp said(_actor, %{execution_id: nil}, reason), do: sentence("Last run did not start", reason)
 
   defp said(actor, %{execution_id: execution_id, state: state}, reason) do
@@ -2533,6 +2572,10 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   defp kept(%{error_message: message}, _reason) when is_binary(message) and message != "",
+    do: Sanctum.Refusals.render(message)
+
+  # A turn's row keeps its error as `error`.
+  defp kept(%{error: message}, _reason) when is_binary(message) and message != "",
     do: Sanctum.Refusals.render(message)
 
   defp kept(_row, reason), do: reason
