@@ -148,6 +148,37 @@ defmodule Prima.Authority do
   end
 
   @doc """
+  A turn's whole authority: the soul's tool list and nothing else.
+
+  Bound to `agent_ref`, it reaches the catalog actions `tools` names,
+  `"native_search"` among them only when named, and the outside tools
+  `tool_servers` match, as given. It reads no profile, consent, source or
+  policy node (`policy: :none`): no consent stands behind a turn. Its
+  budget is an unreserved one of `Prima.Limits`' default
+  `max_concurrent_tasks`. A turn is no execution, so this authority is
+  never asked its limits (`limits/1`) nor carried on the wire.
+  """
+  @spec turn(String.t(), [String.t()], [Blob.Edge.tool_server()]) :: t()
+  def turn(agent_ref, tools, tool_servers)
+      when is_binary(agent_ref) and agent_ref != "" and is_list(tools) and
+             is_list(tool_servers) do
+    %__MODULE__{
+      profile_id: nil,
+      consent_id: nil,
+      source_ref: nil,
+      profile_kind: nil,
+      policy: :none,
+      activation: %{},
+      invoke_mode: :edge_only,
+      cursor: {:bound, agent_ref},
+      resources: %Blob.Edge{tools: tools, tool_servers: tool_servers},
+      chain: [agent_ref],
+      depth: 0,
+      budget: Budget.new(Limits.defaults().max_concurrent_tasks)
+    }
+  end
+
+  @doc """
   The ZeroAuthority limit constants.
   """
   @spec zero_limits() :: Limits.t()
@@ -291,9 +322,9 @@ defmodule Prima.Authority do
   @doc """
   The limits governing this execution: the current node's clamped limits
   when bound, the ZeroAuthority constants when unbound. A bound Authority
-  whose cursor names no node of its policy is unrepresentable — the
-  constructors never build one and `from_wire/1` refuses one — so there is
-  deliberately no clause for it.
+  whose cursor names no node of its policy is a turn's (`turn/3`), which
+  is no execution and is never asked; no other constructor builds one and
+  `from_wire/1` refuses one, so there is deliberately no clause for it.
   """
   @spec limits(t()) :: Limits.t()
   def limits(%__MODULE__{cursor: {:bound, node}, policy: %Blob{} = blob}) do
@@ -551,9 +582,11 @@ defmodule Prima.Authority do
   # A bound cursor stands on a node of the policy: `limits/1` answers from
   # the blob and has no clause for a bound Authority that carries none, so
   # the pairing is refused here rather than raising at the first read of
-  # what the wire handed back. The constructors cannot build either shape —
-  # a root fetches its source node from the blob, an unbound child drops the
-  # cursor with the policy — so nothing is lost by refusing them.
+  # what the wire handed back. Only a turn's authority (`turn/3`) is bound
+  # with no policy, and a turn is no execution, so no assignment carries
+  # one; the other constructors build neither shape — a root fetches its
+  # source node from the blob, an unbound child drops the cursor with the
+  # policy — so nothing is lost by refusing them.
   defp wire_bound_node(:unbound, _policy), do: :ok
 
   defp wire_bound_node({:bound, ref}, %Blob{} = blob) do

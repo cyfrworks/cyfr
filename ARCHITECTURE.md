@@ -85,23 +85,21 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - Entries: reagents and tinctures, their manifests, the registry, activation, provenance and builds over Locus.
 - The tincture rules (`Compendium.Tincture.Rules`): what a tincture may serve and declare, the frame and playground policies, and what a frame may ask.
-- The assistant's files, and the source of its one grant (`Compendium.AgentSource`).
 
 ### Aqua: the assistant
 
-- A person's daily, workspace and crew threads, each driven by one runner, their cards runs of their rows, and notes (`Aqua.Notes`).
-- The crew: the soul and a person's members, each on a brain: a model reagent or a program Opus holds.
-- Every crew turn runs under Aqua's grant, one caller toward CYFR; a model reagent's call under its own; a program brain's turn starts its program by its row.
+- A person's daily, workspace and crew threads, each driven by one runner, and notes (`Aqua.Notes`).
+- The crew: the soul and a person's members, each on a model reagent or a program Opus holds, and their files (`Aqua.Files`).
+- A turn is Aqua's: admitted under its athanor's standing, slotted apart from reagents (`Aqua.Slots`) and reaching what the soul's tool list names; each reagent it runs is its own run.
 - Nothing leaves an athanor for a shared thread but what its person says aloud (`Aqua.Aloud`).
-- Opus never calls Aqua: a schedule's fire and a page's call reach it as events, a canvas's sends as one message a batch, delivered as openings are.
+- Opus never calls Aqua: schedules, page calls and canvas sends reach it as events, and a program session takes Aqua's packs through a port.
 
 ### Opus: execution
 
 - Admission of executions, attempts and accounting, schedules and feeds.
 - The HostAPI server and the WorkerAPI client, its side of the wires to Locus.
 - Guest storage, guest egress (§5.6), the attached request (§5.5), a guest's ask and output masking.
-- Programs, their sessions and kept folders (`Opus.Programs`). CYFR's side of a program is always a holder (`Opus.Brain`, `Opus.Browser`), with a driver, on Opus's own wire, only where CYFR must act on what it says.
-- A session belongs to the person, turn or thread it was opened for.
+- Programs, their sessions and kept folders (`Opus.Programs`).
 
 ### Emissary: external application protocols
 
@@ -125,7 +123,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - One container whose keeper runs each keyed role under its own uid, run folder and bounds: the runtime, whose runners have no network, and builds and backends.
 - The keeper, `cyfr-locus`, which starts every child under a pooled uid or its person's disk's, and the egress guard (§5.7).
-- Each person's Arca packs, read only, in their sessions.
+- Each person's Aqua packs, read only, in their sessions.
 - A program's driver, between the program's own protocol and Opus's wire.
 - Opus, Compendium and Emissary decide what runs; Locus only runs it, for one caller, the BEAM.
 - *Not built yet:* a computer per athanor, and perception bodies with their display and pointer-input contracts.
@@ -201,11 +199,11 @@ Identity and standing are established at the authentication boundary (`Sanctum.C
 
 ### 5.3 One gate
 
-The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
+The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain, a reagent run's open attempt or an Aqua turn at its fence, each carrying its effect only under the athanor's standing it was admitted at; a call inside a turn sees only that turn's runs. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
 
 ### 5.4 Consent
 
-A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, nor does what a turn is offered or a harness's access setting, and a card put away decides nothing: the gate admits every call under the authority standing when it is made. The one consent no person gives is provisioning's, for shipped seed entries, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their unlocked protected device, signing the home's request naming the stored record.
+A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, nor does a harness's access setting; a turn reaches only what its soul's tool list names, and a card put away decides nothing: the gate admits every call under the authority standing when it is made. The one consent no person gives is provisioning's, for shipped seed entries, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their unlocked protected device, signing the home's request naming the stored record.
 
 ### 5.5 Credentials
 
@@ -245,7 +243,7 @@ The gate records a decision for every admission but the reads its catalog lists 
 
 ### 6.5 Attempts and outcomes
 
-Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants, and every exit releases its attempt's holds and stops its dependents in order. A reagent's result completes its run; only CYFR's own errors fail one.
+Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order. A reagent's result completes its run; only CYFR's own errors fail one.
 
 ### 6.6 Revocation bounds
 
