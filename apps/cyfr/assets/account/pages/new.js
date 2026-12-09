@@ -247,11 +247,7 @@ export async function run(doc, env) {
   accept.addEventListener("change", ready)
   ready()
 
-  const finish = () => {
-    if (!request) return only(doc, "done")
-    $(doc, "continue").textContent = `Continue to ${request.audience}`
-    only(doc, "done-return")
-  }
+  const finish = () => only(doc, request ? "done-return" : "done")
 
   const proceed = async () => {
     only(doc, "working")

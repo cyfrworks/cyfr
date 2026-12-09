@@ -12,8 +12,9 @@ import vm from "node:vm"
 const script = readFileSync(new URL("../../internal/desktop/assets/rail.js", import.meta.url), "utf8")
 
 function element() {
-  return {hidden: false, textContent: "", className: "", style: {setProperty() {}}, setAttribute() {}, append() {},
-    addEventListener() {}, replaceChildren() {}, parentElement: {hidden: false}}
+  return {hidden: false, textContent: "", className: "", style: {setProperty() {}}, attributes: {}, children: [],
+    setAttribute(k, v) { this.attributes[k] = v }, append(...c) { this.children.push(...c) },
+    addEventListener() {}, replaceChildren(...c) { this.children = c }, parentElement: {hidden: false}}
 }
 
 async function railShowing(answers) {
@@ -36,7 +37,11 @@ async function railShowing(answers) {
     document: {getElementById: (id) => ids[id], createElement: () => element()}
   })
   await done
-  return {setup: ids.setup.parentElement.hidden, update: ids.update.parentElement.hidden}
+  // Each row as it reads: its tile, the name under it (without the breaks
+  // it may take), its title and what it says to a screen reader.
+  const rows = ids.cyfrs.children.map((li) => li.children[0]).map((a) => ({tile: a.children[0].textContent,
+    name: a.children[1].textContent.replaceAll("\u200b", ""), title: a.title, label: a.attributes["aria-label"]}))
+  return {setup: ids.setup.parentElement.hidden, update: ids.update.parentElement.hidden, rows}
 }
 
 const BOX = {cyfr: "http://127.0.0.1:7340", box: true, folder: "/home/ana/cyfr"}
@@ -45,10 +50,37 @@ const BOX = {cyfr: "http://127.0.0.1:7340", box: true, folder: "/home/ana/cyfr"}
 // box is unlocked: nothing of Update CYFR shows on a locked box. On a
 // desktop both show.
 test("the rail's foot offers Update on a box only while it is unlocked, and Set up never", async () => {
-  assert.deepEqual(await railShowing([{cyfrs: [BOX], locked: true, seq: 1}]), {setup: true, update: true}, "a locked box")
-  assert.deepEqual(await railShowing([{cyfrs: [BOX], locked: true, seq: 1}, {cyfrs: [BOX], seq: 2}]), {setup: true, update: false},
+  const foot = async (answers) => {
+    const {setup, update} = await railShowing(answers)
+    return {setup, update}
+  }
+  assert.deepEqual(await foot([{cyfrs: [BOX], locked: true, seq: 1}]), {setup: true, update: true}, "a locked box")
+  assert.deepEqual(await foot([{cyfrs: [BOX], locked: true, seq: 1}, {cyfrs: [BOX], seq: 2}]), {setup: true, update: false},
     "the box unlocked")
-  assert.deepEqual(await railShowing([{cyfrs: [BOX], seq: 1}, {cyfrs: [BOX], locked: true, seq: 2}]), {setup: true, update: true},
+  assert.deepEqual(await foot([{cyfrs: [BOX], seq: 1}, {cyfrs: [BOX], locked: true, seq: 2}]), {setup: true, update: true},
     "the box locked again")
-  assert.deepEqual(await railShowing([{cyfrs: [], seq: 1}]), {setup: false, update: false}, "a desktop")
+  assert.deepEqual(await foot([{cyfrs: [], seq: 1}]), {setup: false, update: false}, "a desktop")
+})
+
+// A CYFR elsewhere reads the account the person confirmed with there, and
+// "CYFR" before any; a CYFR on this computer keeps its folder's name,
+// whatever account it holds. Two of the same name read their hosts beside
+// it, so they are told apart by more than colour, and every row's title
+// stays its address.
+test("each CYFR reads its account's name, CYFR before one, its folder on this computer, and two alike read their hosts", async () => {
+  const local = "http://h-xeypbemm44chehc5.localhost:4000"
+  const {rows} = await railShowing([{seq: 1, cyfrs: [
+    {cyfr: local, folder: "/home/ana/cyfr", name: "ana"},
+    {cyfr: "https://cyfr.example.com"},
+    {cyfr: "https://home.example.com", name: "moonmoon"},
+    {cyfr: "https://work.example.org", name: "moonmoon"},
+    {cyfr: "https://ada.example.net", name: "ada-lovelace"}
+  ]}])
+  assert.deepEqual(rows, [
+    {tile: "C", name: "cyfr", title: local, label: "cyfr, " + local},
+    {tile: "C", name: "CYFR", title: "https://cyfr.example.com", label: "CYFR, https://cyfr.example.com"},
+    {tile: "M", name: "moonmoon · home", title: "https://home.example.com", label: "moonmoon · home, https://home.example.com"},
+    {tile: "M", name: "moonmoon · work", title: "https://work.example.org", label: "moonmoon · work, https://work.example.org"},
+    {tile: "AL", name: "ada-lovelace", title: "https://ada.example.net", label: "ada-lovelace, https://ada.example.net"}
+  ])
 })

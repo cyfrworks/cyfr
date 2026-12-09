@@ -176,7 +176,7 @@ export async function finishAccount(page, keys, begun, { timeoutMs = STEP_MS } =
   return { ...ended, code: begun.code };
 }
 
-// "Continue to <CYFR>" on the new page's last section: the passkey asked
+// "Open your CYFR" on the new page's last section: the passkey asked
 // once more, and the browser sent to the request's return.
 export async function continueToCyfr(page, keys, home, { timeoutMs = STEP_MS } = {}) {
   await keys.attach(page);

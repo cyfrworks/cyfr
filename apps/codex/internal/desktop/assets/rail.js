@@ -17,11 +17,13 @@ function hue(address) {
   for (const c of address) h = (h * 31 + c.codePointAt(0)) >>> 0
   return h % 360
 }
-// What each row is called, shortest first: a CYFR elsewhere by its host's
-// first label, then more of its host, then its port and its scheme, the
-// whole address last; a CYFR on this computer by its folder's name, then
-// more of the folder's path. labels picks for each row the shortest that
-// no other row reads too, so two rows never differ by colour alone.
+// What each row is called, shortest first: a CYFR on this computer by its
+// folder's name, then more of the folder's path; a CYFR elsewhere by the
+// account the person last confirmed with there, a handle cyfr checked
+// (shell.ClientRecord.Name), or "CYFR" before any, then that name beside
+// its host's first label, more of its host, then its port; the whole
+// address last. labels picks for each row the shortest that no other row
+// reads too, so two rows never differ by colour alone.
 function names(c) {
   const u = new URL(c.cyfr)
   if (c.folder) {
@@ -30,10 +32,11 @@ function names(c) {
     for (let n = 1; n <= parts.length; n++) out.push(parts.slice(-n).join("/"))
     return [...out, c.cyfr]
   }
+  const name = c.name || "CYFR"
   const labels = u.hostname.split(".")
-  const out = []
-  for (let n = 1; n <= labels.length; n++) out.push(labels.slice(0, n).join("."))
-  if (u.port) out.push(u.host)
+  const out = [name]
+  for (let n = 1; n <= labels.length; n++) out.push(name + " · " + labels.slice(0, n).join("."))
+  if (u.port) out.push(name + " · " + u.host)
   return [...out, c.cyfr]
 }
 function labels(cyfrs) {
@@ -57,11 +60,11 @@ function labels(cyfrs) {
 }
 // A label may break after a dot, a slash or a colon, never inside a word.
 const breakable = (name) => name.replace(/([./:])/g, "$1\u200b")
-// A tile's initials: the first letters of its first name's words, or its
-// first two letters.
+// A tile's initials: the first letters of its first name's first two
+// words, or of its one word.
 function initials(c) {
   const words = names(c)[0].split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase()
+  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?")[0]).toUpperCase()
 }
 // This box, the box's own CYFR, first on a box's screen: pressed, it opens
 // whatever its folder names now (the chooser asks cyfr), or shows it where
@@ -93,7 +96,7 @@ function row(c, name, quiet) {
   a.href = "/rail/select?cyfr=" + encodeURIComponent(c.cyfr)
   a.title = c.cyfr
   const state = c.failed ? ", not forgotten: open its menu to try again" : c.forgetting ? ", being forgotten" : ""
-  a.setAttribute("aria-label", c.cyfr + state)
+  a.setAttribute("aria-label", name + ", " + c.cyfr + state)
   if (c.open) a.setAttribute("aria-current", "page")
   a.style.setProperty("--hue", String(hue(c.cyfr)))
   const tile = document.createElement("span")
