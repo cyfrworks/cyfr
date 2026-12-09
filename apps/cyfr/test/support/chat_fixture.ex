@@ -634,6 +634,21 @@ defmodule Cyfr.Test.ChatFixture do
   defp flat(value) when is_binary(value), do: value
   defp flat(value), do: inspect(value, limit: :infinity, printable_limit: :infinity)
 
+  @doc """
+  Every binary `term` holds, raw and joined, as the process keeps them,
+  for `leaks/2`: `inspect/1` escapes a control or direction character, so
+  a scan of the term itself never finds a raw value holding one.
+  """
+  @spec held(term()) :: String.t()
+  def held(term), do: term |> binaries() |> Enum.join("\n")
+
+  defp binaries(term) when is_binary(term), do: [term]
+  defp binaries(%_{} = struct), do: struct |> Map.from_struct() |> binaries()
+  defp binaries(term) when is_map(term), do: Enum.flat_map(term, &binaries/1)
+  defp binaries([head | tail]), do: binaries(head) ++ binaries(tail)
+  defp binaries(term) when is_tuple(term), do: term |> Tuple.to_list() |> binaries()
+  defp binaries(_other), do: []
+
   defp tables do
     %{rows: rows} =
       Arca.Repo.query!(

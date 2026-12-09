@@ -21,6 +21,8 @@ defmodule PrismWeb.AquaLiveTest do
   use PrismWeb.ConnCase, async: false
 
   import ExUnit.CaptureLog, only: [with_log: 2]
+  import Cyfr.Test.ChatFixture, only: [held: 1]
+  import Cyfr.Test.ScriptedBackends, only: [drives!: 4, hello: 1, sent!: 1]
 
   alias Cyfr.Test.{ChatFixture, ScriptedBackends}
 
@@ -5268,8 +5270,10 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # A program whose last check was not answered says so as its row's
-    # state, in amber, never Ready above the check's sentence.
-    test "a program signed in whose last check was not answered says so as its row's state",
+    # state, in amber, never Ready above the check's sentence, and offers
+    # Check.
+    test "a program signed in whose last check was not answered says so as its row's state " <>
+           "and offers Check",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "claude-code")
@@ -5284,6 +5288,12 @@ defmodule PrismWeb.AquaLiveTest do
                view,
                program <> ~s( [data-test="program-state"].text-amber-300),
                "Did not answer"
+             )
+
+      assert has_element?(
+               view,
+               program <> ~s( button[data-test="check"][phx-value-start="check"]),
+               "Check"
              )
 
       refute has_element?(view, program, "Ready")
@@ -7366,71 +7376,6 @@ defmodule PrismWeb.AquaLiveTest do
   # above `@listing`.
   defp listing, do: @listing
 
-  # A driver's hello, as the row's driver says it once its session stands.
-  defp hello(row),
-    do: %{
-      "t" => "hello",
-      "v" => Opus.Brain.Wire.version(),
-      "driver" => Arca.McpServerStorage.driver(row),
-      "boot" => "b#{System.unique_integer([:positive])}"
-    }
-
-  # The next command of `type` a driver of the page's was sent, decoded,
-  # with the session it was sent in.
-  defp sent!(type) do
-    assert_receive {:session, "send", %{"lines" => [line], "session" => session}, _fields}, 5_000
-
-    case Jason.decode!(line) do
-      %{"t" => ^type} = command -> {session, command}
-      _other -> sent!(type)
-    end
-  end
-
-  # Plays the driver of `row` for every process the page opens in its
-  # folder until `shown` holds: its hello once each session stands, then
-  # for each command the answer `answers` gives by the command's `t`. A
-  # command it has no answer for, or whose answer is nil, waits for a
-  # later step's.
-  defp drives!(fake, row, shown, answers),
-    do: drives!(fake, row, shown, answers, System.monotonic_time(:millisecond) + 10_000, [])
-
-  defp drives!(fake, row, shown, answers, deadline, kept) do
-    cond do
-      shown.() ->
-        kept |> Enum.reverse() |> Enum.each(&send(self(), &1))
-
-      System.monotonic_time(:millisecond) > deadline ->
-        flunk("the page did not show what its program's driver said")
-
-      true ->
-        kept =
-          receive do
-            {:session, "recv", %{"after" => 0, "session" => session}, _fields} ->
-              if match?(%{^session => %{running: true}}, ScriptedBackends.sessions(fake, row.id)),
-                do: ScriptedBackends.write_session(fake, session, Jason.encode!(hello(row)))
-
-              kept
-
-            {:session, "send", %{"lines" => [line], "session" => session}, _fields} = sent ->
-              command = Jason.decode!(line)
-              answer = answers[command["t"]]
-
-              case answer && answer.(command) do
-                nil ->
-                  [sent | kept]
-
-                said ->
-                  ScriptedBackends.write_session(fake, session, Jason.encode!(said))
-                  kept
-              end
-          after
-            100 -> kept
-          end
-
-        drives!(fake, row, shown, answers, deadline, kept)
-    end
-  end
-
   # The athanor's program rows of `name`.
   defp rows(ctx, name) do
     {:ok, rows} = Arca.McpServerStorage.list(Sanctum.Context.actor(ctx))
@@ -7454,26 +7399,6 @@ defmodule PrismWeb.AquaLiveTest do
     )
   end
 
-  # Every binary `term` holds, raw and joined, as the process keeps them:
-  # `inspect/1` escapes a control or direction character, so a scan of the
-  # term itself never finds a raw value holding one.
-  defp held(term), do: term |> binaries() |> Enum.join("\n")
-
-  defp binaries(term) when is_binary(term), do: [term]
-  defp binaries(%_{} = struct), do: struct |> Map.from_struct() |> binaries()
-  defp binaries(term) when is_map(term), do: Enum.flat_map(term, &binaries/1)
-  defp binaries([head | tail]), do: binaries(head) ++ binaries(tail)
-  defp binaries(term) when is_tuple(term), do: term |> Tuple.to_list() |> binaries()
-  defp binaries(_other), do: []
-
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
-
-  # The Set up window's own assigns, as its component holds them.
-  defp set_up_assigns(view) do
-    %{components: {components, _ids, _cids}} = :sys.get_state(view.pid)
-
-    for {_cid, {PrismWeb.SetUpComponent, "set-up", assigns, _private, _prints}} <- components,
-        do: assigns
-  end
 end

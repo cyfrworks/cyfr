@@ -132,6 +132,8 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   import Plug.Conn
 
+  require ExUnit.Assertions
+
   alias Prima.LocusBackends
 
   @doc "Start the service for the calling test, reporting to `test` and keyed by `root`."
@@ -417,6 +419,81 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   @doc "Write `line` into every running session of `server`, as its program would."
   def write(fake, server, line), do: write_lines(fake, server, [line])
+
+  @doc "A driver's hello, as the driver of `row` says it once its session stands."
+  @spec hello(map()) :: map()
+  def hello(row),
+    do: %{
+      "t" => "hello",
+      "v" => Opus.Brain.Wire.version(),
+      "driver" => Arca.McpServerStorage.driver(row),
+      "boot" => "b#{System.unique_integer([:positive])}"
+    }
+
+  @doc """
+  The next command of `type` a page's driver was sent, decoded, with the
+  session it was sent in; the test process reads it from its mailbox.
+  """
+  @spec sent!(String.t()) :: {String.t(), map()}
+  def sent!(type) do
+    ExUnit.Assertions.assert_receive(
+      {:session, "send", %{"lines" => [line], "session" => session}, _fields},
+      5_000
+    )
+
+    case Jason.decode!(line) do
+      %{"t" => ^type} = command -> {session, command}
+      _other -> sent!(type)
+    end
+  end
+
+  @doc """
+  Plays the driver of `row` for every process a page opens in its folder
+  until `shown` holds: its hello once each session stands, then for each
+  command the answer `answers` gives by the command's `t`. A command it
+  has no answer for, or whose answer is nil, is put back in the test
+  process's mailbox for a later step's.
+  """
+  @spec drives!(map(), map(), (-> boolean()), %{String.t() => (map() -> map() | nil)}) :: :ok
+  def drives!(fake, row, shown, answers),
+    do: drives!(fake, row, shown, answers, System.monotonic_time(:millisecond) + 10_000, [])
+
+  defp drives!(fake, row, shown, answers, deadline, kept) do
+    cond do
+      shown.() ->
+        kept |> Enum.reverse() |> Enum.each(&send(self(), &1))
+
+      System.monotonic_time(:millisecond) > deadline ->
+        ExUnit.Assertions.flunk("the page did not show what its program's driver said")
+
+      true ->
+        kept =
+          receive do
+            {:session, "recv", %{"after" => 0, "session" => session}, _fields} ->
+              if match?(%{^session => %{running: true}}, sessions(fake, row.id)),
+                do: write_session(fake, session, Jason.encode!(hello(row)))
+
+              kept
+
+            {:session, "send", %{"lines" => [line], "session" => session}, _fields} = sent ->
+              command = Jason.decode!(line)
+              answer = answers[command["t"]]
+
+              case answer && answer.(command) do
+                nil ->
+                  [sent | kept]
+
+                said ->
+                  write_session(fake, session, Jason.encode!(said))
+                  kept
+              end
+          after
+            100 -> kept
+          end
+
+        drives!(fake, row, shown, answers, deadline, kept)
+    end
+  end
 
   @doc """
   Write `line` into the running session `session` alone, as its program

@@ -500,54 +500,55 @@ defmodule PrismWeb.SetUpComponent do
 
   attr :program, :map, required: true
   attr :known, :map, required: true
+  attr :disabled, :boolean, default: false
 
   @doc """
   A program row's one button, its next step, which opens the window
   through the page's `set_up` event: Set up on its steps, Sign in on its
-  sign-in started, Check on its check. A program with no sign-in step has
-  its check left until a check answered; a row that stands as none of
-  these has none.
+  sign-in started, Check on its check. A row whose last check was not
+  answered offers Check; a program with no sign-in step has its check
+  left until a check answered; a row that stands as none of these has
+  none. `disabled` while the page works.
   """
   def row_button(assigns) do
+    assigns = assign(assigns, :next, next_step(assigns.program, assigns.known))
+
     ~H"""
-    <%= case state(@program, @known) do %>
-      <% "installed" when @program.sign_in == :optional -> %>
-        <button
-          :if={not match?(%{ready: true}, get_in(@known, [@program.name, :checked]))}
-          type="button"
-          phx-click="set_up"
-          phx-value-program={@program.name}
-          phx-value-start="check"
-          data-test="check"
-          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
-        >
-          Check
-        </button>
-      <% state when state in ["program_missing", "not_checked"] -> %>
-        <button
-          type="button"
-          phx-click="set_up"
-          phx-value-program={@program.name}
-          data-test="set-up"
-          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
-        >
-          Set up
-        </button>
-      <% state when state in ["signed_out", "installed"] -> %>
-        <button
-          type="button"
-          phx-click="set_up"
-          phx-value-program={@program.name}
-          phx-value-start="sign_in"
-          data-test="sign-in"
-          class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-xs font-medium text-white"
-        >
-          Sign in
-        </button>
-      <% _none -> %>
-    <% end %>
+    <button
+      :if={@next}
+      type="button"
+      phx-click="set_up"
+      phx-value-program={@program.name}
+      phx-value-start={if @next != :set_up, do: @next}
+      disabled={@disabled}
+      data-test={@next |> to_string() |> String.replace("_", "-")}
+      class={[
+        "rounded px-3 py-1 text-xs font-medium disabled:opacity-50",
+        if(@next == :sign_in,
+          do: "bg-indigo-600 text-white hover:bg-indigo-500",
+          else: "border border-gray-700 text-gray-100 hover:bg-gray-800"
+        )
+      ]}
+    >
+      {next_words(@next)}
+    </button>
     """
   end
+
+  defp next_step(program, known) do
+    case {state(program, known), get_in(known, [program.name, :checked])} do
+      {state, %{ready: false}} when state in ["signed_in", "installed"] -> :check
+      {"installed", %{ready: true}} when program.sign_in == :optional -> nil
+      {"installed", _checked} when program.sign_in == :optional -> :check
+      {state, _checked} when state in ["program_missing", "not_checked"] -> :set_up
+      {state, _checked} when state in ["signed_out", "installed"] -> :sign_in
+      _none -> nil
+    end
+  end
+
+  defp next_words(:check), do: "Check"
+  defp next_words(:set_up), do: "Set up"
+  defp next_words(:sign_in), do: "Sign in"
 
   @doc """
   The page's half of the install: the row of the program brain `name`

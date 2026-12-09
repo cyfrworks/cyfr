@@ -103,8 +103,8 @@ defmodule PrismWeb.ProgramsLive do
   same rule and a dash otherwise. An expanded row's own line says the
   list's word, never what its details said when they were read, with the
   program's crashes as of that read. Below the medium width a row shows
-  its name, kind, state and buttons; who uses it and its memory show from
-  that width up.
+  its name and kind, its state, its buttons, and on a third line who uses
+  it and its memory, each named.
 
   A brain's row (`mcp_servers.list`'s `brain`, `Opus.Brain.brain_row?/1`)
   says its program's state in the words the Aqua page gives it
@@ -228,7 +228,6 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:lines, %{})
       # The name the program form's chosen program would take, which a row
       # already has; nil when it is free.
-      |> assign(:taken, nil)
       # The program brain Set up shows (`PrismWeb.SetUpComponent`), the
       # step it opens on, and why its own terminal did not open.
       |> assign(:set_up, nil)
@@ -258,7 +257,6 @@ defmodule PrismWeb.ProgramsLive do
      |> assign(:show_add, show)
      |> assign(:form_error, nil)
      |> assign(:prefill, %{})
-     |> assign(:taken, nil)
      |> assign(:adding_browser, false)
      |> assign(:editing, nil)}
   end
@@ -305,7 +303,6 @@ defmodule PrismWeb.ProgramsLive do
          socket
          |> assign(:show_add, form)
          |> assign(:form_error, nil)
-         |> assign(:taken, nil)
          |> assign(:adding_browser, false)
          |> assign(:editing, %{name: name, epoch: epoch, config: read})
          |> assign(:prefill, Map.put(prefill, "name", name))}
@@ -995,7 +992,6 @@ defmodule PrismWeb.ProgramsLive do
     |> assign(:show_add, "program")
     |> assign(:form_error, nil)
     |> assign(:editing, nil)
-    |> assign(:taken, nil)
     |> assign(:adding_browser, chrome)
     |> assign(:prefill, %{
       "mark" => browser["mark"],
@@ -1262,7 +1258,8 @@ defmodule PrismWeb.ProgramsLive do
         <div :if={!@loading && @servers != []} class="overflow-x-auto">
           <table class="block w-full divide-y divide-gray-800 md:table md:min-w-full" id="programs">
             <%!-- Below the medium width a row is a grid: its name over its
-                 state, its buttons beside them. --%>
+                 state, its buttons beside them, who uses it and its memory
+                 under both. --%>
             <thead class="hidden md:table-header-group">
               <tr>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">Program</th>
@@ -1295,7 +1292,12 @@ defmodule PrismWeb.ProgramsLive do
                       {kind(server)}
                     </span>
                   </td>
-                  <td class="hidden px-4 py-3 text-sm text-gray-400 md:table-cell" data-test="used-by">
+                  <%!-- Stacked, who uses it and its memory are the row's third
+                        line, each named, since no header stands above them. --%>
+                  <td
+                    class="col-start-1 row-start-3 px-4 pb-2 text-xs text-gray-400 before:mr-1 before:text-gray-500 before:content-['Used_by'] md:py-3 md:text-sm md:before:content-none"
+                    data-test="used-by"
+                  >
                     {used_by(server)}
                   </td>
                   <%!-- A brain's program by what is known of it, in the
@@ -1336,7 +1338,7 @@ defmodule PrismWeb.ProgramsLive do
                     </span>
                   </td>
                   <td
-                    class="hidden px-4 py-3 text-sm text-gray-400 whitespace-nowrap md:table-cell"
+                    class="col-start-2 row-start-3 px-4 pb-2 text-right text-xs text-gray-400 whitespace-nowrap before:mr-1 before:text-gray-500 before:content-['Memory'] md:py-3 md:text-left md:text-sm md:before:content-none"
                     data-test="memory-used"
                   >
                     {memory_of(@memory, server[:name])}
@@ -1347,6 +1349,7 @@ defmodule PrismWeb.ProgramsLive do
                         :if={program = brain_program(server)}
                         program={program}
                         known={known(server)}
+                        disabled={@working != nil}
                       />
                       <.button
                         :if={server[:transport] == "program" and server[:enabled] != false}
@@ -1394,7 +1397,6 @@ defmodule PrismWeb.ProgramsLive do
                         prefill={@prefill}
                         editing={@editing}
                         adding_browser={@adding_browser}
-                        taken={@taken}
                         form_error={@form_error}
                         working={@working}
                         placeholder_env={@placeholder_env}
@@ -1416,7 +1418,14 @@ defmodule PrismWeb.ProgramsLive do
       </.card>
 
       <.card :if={@show_add in ~w(add program config) and !@editing}>
-        <section id="add-a-program" class="space-y-3">
+        <%!-- Opened, its first control takes focus, which scrolls it into
+             view below a long list, as Set up's "Use an API key instead"
+             brings #aqua-keys. --%>
+        <section
+          id="add-a-program"
+          class="space-y-3"
+          phx-mounted={Phoenix.LiveView.JS.focus_first()}
+        >
           <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3 class="text-sm font-medium text-gray-100">Add a program</h3>
             <p class="text-xs text-gray-400">
@@ -1439,6 +1448,7 @@ defmodule PrismWeb.ProgramsLive do
                 size="sm"
                 phx-click="set_up"
                 phx-value-program={brain.name}
+                disabled={@working != nil}
                 data-test="set-up"
               >
                 Set up
@@ -1466,7 +1476,6 @@ defmodule PrismWeb.ProgramsLive do
                 prefill={@prefill}
                 editing={nil}
                 adding_browser={@adding_browser}
-                taken={@taken}
                 form_error={@form_error}
                 working={@working}
                 placeholder_env={@placeholder_env}
@@ -1803,7 +1812,6 @@ defmodule PrismWeb.ProgramsLive do
   attr :prefill, :map, required: true
   attr :editing, :any, required: true
   attr :adding_browser, :any, required: true
-  attr :taken, :any, required: true
   attr :form_error, :any, required: true
   attr :working, :any, required: true
   attr :placeholder_env, :string, required: true
@@ -1857,9 +1865,6 @@ defmodule PrismWeb.ProgramsLive do
           placeholder="github"
           class="max-w-xs font-mono"
         />
-        <p :if={@taken} class="text-xs text-yellow-300 mt-1" data-test="name-taken">
-          <code>{@taken}</code> is taken: name this row.
-        </p>
       </div>
       <div>
         <label class="block text-xs text-gray-500 uppercase mb-1">Command</label>

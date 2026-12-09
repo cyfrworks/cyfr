@@ -24,6 +24,9 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   alias Cyfr.Test.HTTPStub
 
+  import Cyfr.Test.ChatFixture, only: [held: 1]
+  import Cyfr.Test.ScriptedBackends, only: [drives!: 4, sent!: 1]
+
   setup %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
@@ -1545,6 +1548,56 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute has_element?(view, ~s(tr[data-settings="openai-codex"] [data-test="update-line"]))
     end
 
+    # While the page works, a row's next step and Add a program's Set up
+    # are drawn disabled, as every other row button is, and stand again
+    # once the call answered.
+    test "a row's next step and Add a program's Set up are disabled while the page works",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(button[data-test="add-a-program"])) |> render_click()
+      step = ~s(tr[data-name="claude-code"] button[phx-click="set_up"])
+      add = ~s(#add-a-program [data-name="openai-codex"] button[data-test="set-up"])
+      assert has_element?(view, step <> ":not([disabled])")
+      assert has_element?(view, add <> ":not([disabled])")
+
+      render_click(view, "upgrade", %{
+        "name" => row.name,
+        "id" => to_string(row.id),
+        "epoch" => to_string(row.epoch)
+      })
+
+      assert has_element?(view, ~s([data-test="programs-working"]), "Updating claude-code…")
+      assert has_element?(view, step <> "[disabled]")
+      assert has_element?(view, add <> "[disabled]")
+
+      id = updating!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.337"})
+      answered(view)
+      assert has_element?(view, step <> ":not([disabled])")
+      assert has_element?(view, add <> ":not([disabled])")
+    end
+
+    # A program signed in whose last check was not answered offers Check,
+    # its way out on this page as on Aqua's.
+    test "a program signed in whose last check was not answered offers Check",
+         %{conn: conn, athanor: athanor} do
+      controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :account, :signed_in)
+      known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: false})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+      assert cell(view, "claude-code", "state") == "Did not answer"
+
+      assert has_element?(
+               view,
+               ~s(tr[data-name="claude-code"] button[data-test="check"][phx-value-start="check"]),
+               "Check"
+             )
+    end
+
     test "an Update of a row changed since the page read it runs nothing and says so",
          %{conn: conn, athanor: athanor} do
       controller!()
@@ -1603,6 +1656,10 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       view |> element(~s(button[data-test="add-a-program"])) |> render_click()
 
+      # Opened, its first control takes focus, which brings it into view
+      # below a long list.
+      assert has_element?(view, ~s(#add-a-program[phx-mounted*="focus_first"]))
+
       offered =
         view
         |> render()
@@ -1654,7 +1711,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       pasted = "code-canary-2b7e#state-canary-6d10"
       Prima.Test.Env.configure_logger(level: :debug)
 
-      {{waiting, ended, assigns, line}, log} =
+      {{waiting, held_waiting, ended, assigns, line}, log} =
         ExUnit.CaptureLog.with_log([level: :debug], fn ->
           {view, _html} = mount_athanor(conn, "/programs", athanor)
           view |> element(~s(tr[data-name="claude-code"] [data-test="sign-in"])) |> render_click()
@@ -1666,6 +1723,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
           assert has_element?(view, ~s(#set-up-code a[data-test="set-up-open"][href="#{page}"]))
           waiting = render(view)
+          held_waiting = held(set_up_assigns(view))
           view |> form("#set-up-code", %{"code" => pasted}) |> render_submit()
           {session, line} = sent!("code")
 
@@ -1692,7 +1750,7 @@ defmodule PrismWeb.ProgramsLiveTest do
           ended = render(view)
           assigns = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
           Cyfr.Test.Sandbox.end_views()
-          {waiting, ended, assigns, line}
+          {waiting, held_waiting, ended, assigns, line}
         end)
 
       assert line["code"] == pasted
@@ -1710,9 +1768,10 @@ defmodule PrismWeb.ProgramsLiveTest do
                canary
       end
 
-      # The scan finds what is there: the page was drawn while the person
-      # used it, and the code reached the login.
+      # The scan finds what is there: the page was drawn and held while
+      # the person used it, and the code reached the login.
       assert Cyfr.Test.ChatFixture.leaks(page, page: waiting) == [{:term, :page}]
+      assert Cyfr.Test.ChatFixture.leaks(page, assigns: held_waiting) == [{:term, :assigns}]
       assert Cyfr.Test.ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
     end
 
@@ -1762,80 +1821,6 @@ defmodule PrismWeb.ProgramsLiveTest do
         "account" => "signed_in",
         "plan" => "Max"
       }
-
-    # A driver's hello, as the row's driver says it once its session stands.
-    defp hello(row),
-      do: %{
-        "t" => "hello",
-        "v" => Opus.Brain.Wire.version(),
-        "driver" => Arca.McpServerStorage.driver(row),
-        "boot" => "b#{System.unique_integer([:positive])}"
-      }
-
-    # The next command of `type` a driver of the page's was sent, decoded,
-    # with the session it was sent in.
-    defp sent!(type) do
-      assert_receive {:session, "send", %{"lines" => [line], "session" => session}, _fields},
-                     5_000
-
-      case Jason.decode!(line) do
-        %{"t" => ^type} = command -> {session, command}
-        _other -> sent!(type)
-      end
-    end
-
-    # Plays the driver of `row` for every process the page opens in its
-    # folder until `shown` holds: its hello once each session stands, then
-    # for each command the answer `answers` gives by the command's `t`.
-    defp drives!(fake, row, shown, answers),
-      do: drives!(fake, row, shown, answers, System.monotonic_time(:millisecond) + 10_000)
-
-    defp drives!(fake, row, shown, answers, deadline) do
-      cond do
-        shown.() ->
-          :ok
-
-        System.monotonic_time(:millisecond) > deadline ->
-          flunk("the page did not show what its program's driver said")
-
-        true ->
-          receive do
-            {:session, "recv", %{"after" => 0, "session" => session}, _fields} ->
-              if match?(%{^session => %{running: true}}, Scripted.sessions(fake, row.id)),
-                do: Scripted.write_session(fake, session, Jason.encode!(hello(row)))
-
-            {:session, "send", %{"lines" => [line], "session" => session}, _fields} ->
-              command = Jason.decode!(line)
-              answer = answers[command["t"]]
-
-              if answer,
-                do: Scripted.write_session(fake, session, Jason.encode!(answer.(command)))
-          after
-            100 -> :ok
-          end
-
-          drives!(fake, row, shown, answers, deadline)
-      end
-    end
-
-    # Every binary `term` holds, raw and joined: `inspect/1` escapes a
-    # control character, so a scan of the term itself never finds one.
-    defp held(term), do: term |> binaries() |> Enum.join("\n")
-
-    defp binaries(term) when is_binary(term), do: [term]
-    defp binaries(%_{} = struct), do: struct |> Map.from_struct() |> binaries()
-    defp binaries(term) when is_map(term), do: Enum.flat_map(term, &binaries/1)
-    defp binaries([head | tail]), do: binaries(head) ++ binaries(tail)
-    defp binaries(term) when is_tuple(term), do: term |> Tuple.to_list() |> binaries()
-    defp binaries(_other), do: []
-
-    # The Set up window's own assigns, as its component holds them.
-    defp set_up_assigns(view) do
-      %{components: {components, _ids, _cids}} = :sys.get_state(view.pid)
-
-      for {_cid, {PrismWeb.SetUpComponent, "set-up", assigns, _private, _prints}} <- components,
-          do: assigns
-    end
   end
 
   test "the program form keeps what the person chose when the page reads its memory again",
@@ -3261,7 +3246,8 @@ defmodule PrismWeb.ProgramsLiveTest do
              |> Enum.join(" ") =~ "Terminal " <> opened
     end
 
-    test "below the medium width a row is its name, its kind, its state and its buttons",
+    test "below the medium width a row is its name and kind, its state, its buttons, and who " <>
+           "uses it and its memory, each named",
          %{conn: conn, athanor: athanor} do
       _row = driven_row!(athanor)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -3284,11 +3270,25 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert shown.(~s(tr[data-name="claude"] td)) == [
                {"claude driven program", false},
-               {"—", true},
                {"—", false},
-               {"—", true},
+               {"—", false},
+               {"—", false},
                {"Open terminal Settings", false}
              ]
+
+      # With no header above them, who uses it and its memory are named,
+      # by the page's style alone, up to the medium width.
+      for {test, name} <- [{"used-by", "Used_by"}, {"memory-used", "Memory"}] do
+        class =
+          list
+          |> LazyHTML.query(~s(tr[data-name="claude"] td[data-test="#{test}"]))
+          |> LazyHTML.attribute("class")
+          |> hd()
+          |> String.split()
+
+        assert "before:content-['#{name}']" in class
+        assert "md:before:content-none" in class
+      end
 
       # What is hidden shows again from the medium width.
       for selector <- ["thead th", ~s(tr[data-name="claude"] td)],
