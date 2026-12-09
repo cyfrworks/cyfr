@@ -119,14 +119,10 @@ defmodule Sanctum.Consent.Bootstrap do
   immutable, and its caps are auditable once at build time rather than per
   athanor.
 
-  The crew's one grant, Aqua's agent source (`agent:local.aqua`, read
-  through the entry-facts port), is a source here too, minted after
-  the reagents it runs on: its closure holds the hands its tools name
-  and no brain, since a turn's model call runs under the brain's own
-  grant. A crew member is no source. A source is minted only while it is
-  vouched for — the seed's own bytes, or a head that already names it
-  unchanged. A person-made entry, and an edited shipped copy,
-  consent through the walk.
+  Aqua is no source: no consent stands behind a turn. A source is
+  minted only while it is vouched for — the seed's own bytes, or a head
+  that already names it unchanged. A person-made entry, and an edited
+  shipped copy, consent through the walk.
 
   Bootstrap consent applies only to the operator's seed bundle.
   Entries discovered by `entry.register` require explicit consent.
@@ -233,9 +229,8 @@ defmodule Sanctum.Consent.Bootstrap do
   end
 
   defp walk(ctx, claim) do
-    with {:ok, agents} <- agent_rows(ctx),
-         {:ok, local} <- executable_local_entries(ctx),
-         entries = sources(local, agents),
+    with {:ok, local} <- executable_local_entries(ctx),
+         entries = sources(local),
          # The releases the seed itself ships, at the seed's own digest —
          # never the athanor's copy; an edited shipped unit is absent from
          # the map. With the facts unreadable the walk refuses rather than
@@ -248,15 +243,11 @@ defmodule Sanctum.Consent.Bootstrap do
   end
 
   # Dependencies before the sources that select them: an entry that
-  # names no dependency, then one that does, then the agents, each by
-  # kind and name.
-  defp sources(local, agents) do
-    entries =
-      Enum.sort_by(local, fn row ->
-        {names_dependency?(row), row.kind, row.name}
-      end)
-
-    entries ++ Enum.sort_by(agents, & &1.name)
+  # names no dependency, then one that does, each by kind and name.
+  defp sources(local) do
+    Enum.sort_by(local, fn row ->
+      {names_dependency?(row), row.kind, row.name}
+    end)
   end
 
   defp names_dependency?(row) do
@@ -287,28 +278,6 @@ defmodule Sanctum.Consent.Bootstrap do
        revised: Enum.reverse(revised),
        skipped: Enum.reverse(skipped)
      }}
-  end
-
-  # An athanor whose Aqua file cannot be read bootstraps no agent and
-  # goes on: the entries are a separate roster and a transient tree
-  # read must not hold them up. Facts that are not configured at all are
-  # a different thing and refuse the walk — see `run/2`.
-  defp agent_rows(ctx) do
-    case Entries.agent_rows(ctx) do
-      {:ok, rows} ->
-        {:ok, rows}
-
-      {:error, :entry_facts_unavailable = reason} ->
-        {:error, {:entry_facts, reason}}
-
-      {:error, reason} ->
-        Logger.error(
-          "[Sanctum.Consent.Bootstrap] agent listing failed for " <>
-            "#{ctx.athanor_id}: #{inspect(reason)}; bootstrapping no agent"
-        )
-
-        {:ok, []}
-    end
   end
 
   # A listing that cannot answer refuses the walk, as unreadable entry
