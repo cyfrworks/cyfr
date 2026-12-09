@@ -60,8 +60,8 @@ defmodule Sanctum.Consent.Plan do
   ask no longer names it (`Sanctum.Consent.ShapeDiff`, read against the
   ask the narrowing is); and `head_decisions`, what the head decided that
   no choice of a walk restates, in the decisions' wire shape: its
-  `invoke_mode` and, for an entry, whose tool servers are the caller's
-  choice, its `tool_servers` by name and patterns, which a re-grant sends
+  `invoke_mode` and its `tool_servers` by name and patterns, the
+  caller's choice, which a re-grant sends
   with its own choices so it renews them as they were, never as the
   defaults; and `head_tool_servers_gone`, by name, each of those servers
   the athanor can no longer grant (gone from it, or its configuration no
@@ -298,7 +298,7 @@ defmodule Sanctum.Consent.Plan do
          {:ok, head_narrowing} <- held_narrowing(stored, source_ref, asked),
          {:ok, shape_diff} <- held_shape_diff(ctx, stored, shape_digest, source_ref, asked),
          servers = head_servers(stored, source_ref),
-         {:ok, chosen} <- chosen_servers(ctx, servers, {source_ref, manifest}),
+         {:ok, chosen} <- split_servers(ctx, servers, {[], []}),
          {:ok, plan_token} <-
            mint_token(ctx, shape_digest, profile_id, expected_revision) do
       # A head binding is read as the commit reads it (`Commit.head_place/2`),
@@ -334,7 +334,7 @@ defmodule Sanctum.Consent.Plan do
          head_tool_servers_gone: head_tool_servers_gone(chosen),
          shape_diff: shape_diff,
          candidates: candidates,
-         tool_server_candidates: tool_server_candidates(ctx, source_ref, manifest),
+         tool_server_candidates: Sanctum.Proxy.impl!().consent_candidates(ctx),
          warnings: need_warnings(needs, provided_notes),
          defaults: %{scope: :versionless, kind: kind, label: label, invoke_mode: :open_inert}
        }}
@@ -342,53 +342,6 @@ defmodule Sanctum.Consent.Plan do
   end
 
   def plan(_ctx, _params), do: {:error, {:invalid_plan, :ref_required}}
-
-  @doc false
-  # Shared with the commit path: the tool servers an agent source's own
-  # tools name, each `server:tool` (`Compendium.AgentSource`), each server
-  # with exactly the tools named as its patterns. They are its grant's
-  # tool-server decisions, shown and chosen by no caller. Nil for an
-  # entry, whose grant's servers are the caller's choice among the
-  # athanor's.
-  @spec declared_tool_servers(String.t(), map()) ::
-          [%{server_name: String.t(), tool_patterns: [String.t()]}] | nil
-  def declared_tool_servers(source_ref, manifest) do
-    case Prima.EntryRef.parse(source_ref) do
-      {:ok, %Prima.EntryRef{kind: "agent"}} -> servers_of(declared_tools(manifest))
-      _entry -> nil
-    end
-  end
-
-  defp servers_of(tools) do
-    pairs =
-      for key when is_binary(key) <- tools,
-          [server, tool] <- [String.split(key, ":", parts: 2)],
-          do: {server, tool}
-
-    pairs
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {server, tools} ->
-      %{server_name: server, tool_patterns: tools |> Enum.uniq() |> Enum.sort()}
-    end)
-    |> Enum.sort_by(& &1.server_name)
-  end
-
-  defp declared_tools(%{"caps" => %{"tools" => tools}}) when is_list(tools), do: tools
-  defp declared_tools(_manifest), do: []
-
-  # What a plan offers a grant's tool servers from: an agent source's own,
-  # or, for an entry, every server of the athanor.
-  defp tool_server_candidates(ctx, source_ref, manifest) do
-    case declared_tool_servers(source_ref, manifest) do
-      nil ->
-        Sanctum.Proxy.impl!().consent_candidates(ctx)
-
-      declared ->
-        for %{server_name: name} <- declared,
-            {:ok, candidate} <- [Sanctum.Proxy.impl!().consent_candidate(ctx, name)],
-            do: candidate
-    end
-  end
 
   @doc false
   # Shared with the commit path: which profile (if any) this grant would
@@ -1304,44 +1257,25 @@ defmodule Sanctum.Consent.Plan do
         do: %{name: server.server_name, digest: server.server_digest, record: server.record}
   end
 
-  # The head's invoke mode, and an entry's tool servers as the caller
-  # chose them, each the athanor can still grant: an agent source's are
-  # its tools' own (`declared_tool_servers/2`), derived again by every
-  # walk.
+  # The head's invoke mode, and its tool servers as the caller chose
+  # them, each the athanor can still grant.
   defp head_decisions(:none, _chosen), do: %{}
 
-  defp head_decisions({:ok, head, _profile_id}, chosen) do
-    held = %{"invoke_mode" => Atom.to_string(head.invoke_mode)}
+  defp head_decisions({:ok, head, _profile_id}, {kept, _gone}) do
+    servers =
+      for server <- kept,
+          do: %{"server_name" => server.server_name, "tool_patterns" => server.tool_patterns}
 
-    case chosen do
-      nil ->
-        held
-
-      {kept, _gone} ->
-        servers =
-          for server <- kept,
-              do: %{"server_name" => server.server_name, "tool_patterns" => server.tool_patterns}
-
-        Map.put(held, "tool_servers", servers)
-    end
+    %{"invoke_mode" => Atom.to_string(head.invoke_mode), "tool_servers" => servers}
   end
 
   defp head_tool_servers_gone({_kept, gone}), do: Enum.map(gone, & &1.server_name)
-  defp head_tool_servers_gone(nil), do: []
 
-  # An entry's head servers, split into those the athanor can still
-  # grant and those it cannot, by the read a commit verifies a server by
+  # The head's servers, split into those the athanor can still grant and
+  # those it cannot, by the read a commit verifies a server by
   # (`held_server_digest/2`): gone when the athanor holds no such row or
   # its configuration no longer digests; a read that failed refuses the
-  # plan, never reads as gone. Nil for an agent source, whose servers no
-  # caller chooses.
-  defp chosen_servers(ctx, servers, {source_ref, manifest}) do
-    case declared_tool_servers(source_ref, manifest) do
-      nil -> split_servers(ctx, servers, {[], []})
-      _declared -> {:ok, nil}
-    end
-  end
-
+  # plan, never reads as gone.
   defp split_servers(_ctx, [], {kept, gone}), do: {:ok, {Enum.reverse(kept), Enum.reverse(gone)}}
 
   defp split_servers(ctx, [server | rest], {kept, gone}) do
