@@ -1231,13 +1231,14 @@ defmodule PrismWeb.ShellDesktopTest do
       assert_push_event(view, "navigate", %{to: ^to})
     end
 
-    test "settings of aqua_setup opens Aqua's setup over the desktop, the canvas still held",
+    test "settings of aqua_setup opens the Aqua page at its programs over the desktop, the " <>
+           "canvas still held",
          %{conn: conn, athanor: athanor} do
       view = shell!(conn)
       main = canvas(view).id
 
       verb!(view, main, :settings, %{"page" => "aqua_setup"})
-      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua?setup=1"
+      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua#aqua-programs"
       assert_push_event(view, "navigate", %{to: ^to})
       assert %{id: ^main, state: :live} = canvas(view)
       assert dropped(view) == 0

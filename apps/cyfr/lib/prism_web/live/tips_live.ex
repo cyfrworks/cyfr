@@ -19,7 +19,7 @@ defmodule PrismWeb.TipsLive do
   # Each tip's "Show me", by the tip's id: a path under the athanor,
   # linked through `PrismWeb.Nav.href/2`.
   @show_me [
-    {"aqua", "/aqua?setup=1"},
+    {"aqua", "/aqua#aqua-programs"},
     {"canvases", "/aqua?canvases=1"},
     {"cards", "/"},
     {"modes", "/settings"},

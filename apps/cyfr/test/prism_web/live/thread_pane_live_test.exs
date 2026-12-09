@@ -2311,7 +2311,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
         assert has_element?(
                  pane,
-                 ~s(a[data-test="model-connect"][href="#{athanor_path("/aqua?setup=1", athanor)}"])
+                 ~s(a[data-test="model-connect"][href="#{athanor_path("/aqua", athanor)}"])
                )
 
         Cyfr.Test.Sandbox.end_views()
@@ -2357,10 +2357,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert render(pane) =~ "has no model yet"
 
-      # The way to a model is a link to Aqua's setup.
+      # The way to a model is a link to the Aqua page's programs and keys.
       assert has_element?(
                pane,
-               ~s(a[data-test="model-connect"][href="#{athanor_path("/aqua?setup=1", athanor)}"]),
+               ~s(a[data-test="model-connect"][href="#{athanor_path("/aqua#aqua-programs", athanor)}"]),
                @connect
              )
 
@@ -2389,7 +2389,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     assert has_element?(
              pane,
-             ~s(a[href="#{athanor_path("/aqua?setup=1", athanor)}"]),
+             ~s(a[href="#{athanor_path("/aqua#aqua-keys", athanor)}"]),
              "Grant it on your Aqua page."
            )
 
@@ -2757,15 +2757,16 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute render(pane) =~ "anything."
     refute render(pane) =~ @connect
 
-    # The soul's card: each crew member's card says its own brain's state.
+    # The Aqua page says it where what Aqua may use is granted, with
+    # nothing to press there, never reads Aqua ready, and offers no model
+    # to connect and no key to add over the consent that exists.
     {panel, _html} = mount_athanor(conn, "/aqua", athanor)
-    assert has_element?(panel, "#aqua-card-aqua span", sentence)
-    refute has_element?(panel, "#aqua-card-aqua", "Model connected")
-    refute has_element?(panel, "#aqua-card-aqua", "the model has no key yet")
-
-    refute has_element?(panel, ~s(#aqua-card-aqua a[data-test="connect"]))
-
-    refute has_element?(panel, "#aqua-card-aqua button[phx-click=open_consent]", "Change the key")
+    assert has_element?(panel, ~s(#aqua-may-use [data-test="aqua-grant"]), sentence)
+    refute has_element?(panel, ~s(#aqua-may-use button[phx-click="open_consent"]))
+    refute has_element?(panel, ~s(#aqua-header [data-test="aqua-state"]), "Ready")
+    refute render(panel) =~ "the model has no key yet"
+    refute has_element?(panel, ~s(a[data-test="connect"]))
+    refute has_element?(panel, ~s([data-test="add-key"]))
 
     Cyfr.Test.Sandbox.end_views()
   end

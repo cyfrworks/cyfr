@@ -193,7 +193,7 @@ end
 defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
   @moduledoc """
   The consent the Aqua page asks for (`open_consent`, which its
-  consent status rows and its setup's steps both send) opens on the plan's
+  consent status rows and its key rows both send) opens on the plan's
   suggestion: the model's one key is bound before the person does
   anything, and that is what the grant commits.
   """
@@ -302,10 +302,8 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
         disclose: true
       })
 
-    {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-
-    view |> element("#aqua-setup-brain-openai input") |> render_click()
-    view |> element("#aqua-setup-step-openai button", "Enter the key") |> render_click()
+    {view, _html} = mount_athanor(conn, "/aqua")
+    view |> element(~s(#aqua-key-openai [data-test="add-key"]), "Add key") |> render_click()
 
     # Nothing picked: the plan's suggestion is already the binding.
     assert has_element?(

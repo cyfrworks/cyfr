@@ -114,7 +114,7 @@ defmodule Aqua.PacksRefusalTest do
     # ask meets a refusal of its own, the second armed once the first ended.
     Scripted.refuse_once(fake, "packs_hold", "unavailable")
     conn = log_in_user(conn, user)
-    {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+    {view, _html} = mount_athanor(conn, "/aqua")
 
     Prima.Test.Wait.wait_until(
       fn ->
