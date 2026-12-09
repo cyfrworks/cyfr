@@ -4,7 +4,7 @@
 defmodule Prima.AttachedRequestTest do
   @moduledoc """
   An attached request as the worker service posts it: a canonical call id,
-  a need name, a method, an absolute http or https URL, header pairs with
+  the request's number, a need name, a method, an absolute http or https URL, header pairs with
   no credential header, an optional base64 body within the wire's bound
   and a purpose. Each member outside its grammar is refused by name; a
   credential header, in any case, is refused as one; and what reads writes
@@ -21,6 +21,7 @@ defmodule Prima.AttachedRequestTest do
     Map.merge(
       %{
         "call_id" => @call_id,
+        "ask_no" => 4,
         "connection" => "api_key",
         "method" => "POST",
         "url" => "https://api.openai.com/v1/chat/completions",
@@ -38,6 +39,7 @@ defmodule Prima.AttachedRequestTest do
 
     assert request == %AttachedRequest{
              call_id: @call_id,
+             ask_no: 4,
              connection: "api_key",
              method: "POST",
              url: "https://api.openai.com/v1/chat/completions",
@@ -218,6 +220,17 @@ defmodule Prima.AttachedRequestTest do
     end
   end
 
+  test "a number is an integer of 1 to 2^53 - 1, a guarded call's" do
+    assert {:ok, %AttachedRequest{ask_no: 9_007_199_254_740_991}} =
+             AttachedRequest.read(args(%{"ask_no" => 9_007_199_254_740_991}))
+
+    for bad <- [0, -4, 9_007_199_254_740_992, "4", 4.0, nil] do
+      assert AttachedRequest.read(args(%{"ask_no" => bad})) ==
+               {:error, {:invalid_field, "ask_no"}},
+             inspect(bad)
+    end
+  end
+
   test "a method, a URL, headers and a body encoding outside their grammar" do
     for method <- ["TRACE", "get", "CONNECT"] do
       assert {:error, {:invalid_field, "method"}} =
@@ -257,7 +270,7 @@ defmodule Prima.AttachedRequestTest do
   end
 
   test "a member missing, or one it does not carry, is refused by name" do
-    for member <- ~w(call_id connection method url headers purpose) do
+    for member <- ~w(call_id ask_no connection method url headers purpose) do
       assert AttachedRequest.read(Map.delete(args(), member)) ==
                {:error, {:missing_field, member}}
     end
@@ -269,7 +282,10 @@ defmodule Prima.AttachedRequestTest do
   test "an attached request's own pin is recorded as its own kind, which no runner asks for" do
     refute :attached in Prima.PinnedTarget.purposes()
 
-    assert Prima.PinnedTarget.read_request(%{"url" => "https://x.test/", "purpose" => "attached"}) ==
-             {:error, :malformed}
+    assert Prima.PinnedTarget.read_request(%{
+             "url" => "https://x.test/",
+             "purpose" => "attached",
+             "ask_no" => 4
+           }) == {:error, :malformed}
   end
 end

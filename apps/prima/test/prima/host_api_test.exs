@@ -21,10 +21,15 @@ defmodule Prima.HostAPITest do
   a fresh header; a child is admitted with the call document of its
   `function` and `args`, whose bytes its assignment's `input_digest` signs;
   a child's `connection` is an optional member of its
-  `admit_child` args, an account its edge lacks is refused
-  `connection_not_granted`, and a key repeated naming another connection
-  is refused `invalid_request`; and every `egress_pin` case's args and answer
-  read through `Prima.PinnedTarget`.
+  `admit_child` args naming a vault entry, a name that is none of the
+  person's own live entries is refused `connection_not_granted` and one of
+  them admitted, and a key repeated naming another connection is refused
+  `invalid_request`; every `egress_pin` case's args and answer read through
+  `Prima.PinnedTarget`, each naming its number; and a guarded call names
+  one number on every decision, its retry and repeat and the keeper's
+  recheck, and is refused by it as `asked`, `line_denied`, `spent` or
+  `call_mismatch`, an attached fetch's repeat keeping its number under a
+  fresh `call_id`.
 
   Every `egress_policy` case reproduces and reads the same way, and its
   answer is the policy's: pinned only for a host its `domains` match
@@ -32,8 +37,8 @@ defmodule Prima.HostAPITest do
   origin of the pin it follows (`Prima.Network.same_origin?/2`).
 
   The `attached_fetch` call reads as a `Prima.AttachedRequest`, carries no
-  single answer and is refused only by sealed guest errors naming its
-  call id; every frame case reads frame by frame to its expected frames
+  single answer and is refused only by sealed guest errors and refusals by
+  its number naming its call id; every frame case reads frame by frame to its expected frames
   and refusal; and an `egress_pin` naming the purpose CYFR alone takes is
   refused `malformed`.
   """
@@ -415,10 +420,10 @@ defmodule Prima.HostAPITest do
       assert HostAPI.retry(:admit_child) == :keyed
     end
 
-    test "a child's connection crosses as an optional member, and a key names the connection " <>
-           "its child was admitted with" do
+    test "a child's connection crosses as an optional member naming a vault entry, and a key " <>
+           "names the connection its child was admitted with" do
       cases = @vectors["connection_cases"]
-      assert Enum.map(cases, & &1["name"]) == ~w(omitted named reused)
+      assert Enum.map(cases, & &1["name"]) == ~w(omitted named entry reused)
 
       played =
         Map.new(cases, fn call ->
@@ -428,7 +433,7 @@ defmodule Prima.HostAPITest do
           {call["name"], %{args: args, answer: answer}}
         end)
 
-      %{"omitted" => omitted, "named" => named, "reused" => reused} = played
+      %{"omitted" => omitted, "named" => named, "entry" => entry, "reused" => reused} = played
 
       refute Map.has_key?(omitted.args, "connection")
       assert {:ok, %{"assignment" => token, "input" => input}} = omitted.answer
@@ -456,26 +461,46 @@ defmodule Prima.HostAPITest do
       assert Refusal.classify({:guest_error, "connection_not_granted", "x"}).class ==
                :setup_required
 
-      # The repeat is omitted's call under its key, naming an account.
+      # One of the person's own live entries is admitted, under a key of its own.
+      assert entry.args["connection"] == "Personal"
+
+      assert Map.drop(entry.args, ["connection", "child_key"]) ==
+               Map.delete(omitted.args, "child_key")
+
+      refute entry.args["child_key"] in [omitted.args["child_key"], named.args["child_key"]]
+      assert {:ok, %{"assignment" => _, "input" => ^input}} = entry.answer
+
+      # The repeat is omitted's call under its key, naming an entry.
       assert Map.delete(reused.args, "connection") == omitted.args
       assert reused.args["connection"] == "Work"
       assert {:error, "guest_error", %{"type" => "invalid_request"}} = reused.answer
       assert HostAPI.retry(:admit_child) == :keyed
     end
 
-    test "an ask's cases cross in the order one attempt asks, each answered a success of its shape" do
+    test "an ask's cases cross in the order one attempt asks, each answered a success of its " <>
+           "shape but an unwatched run's, refused asked" do
       %{"cases" => cases, "request_digests" => digests} = @vectors["question_cases"]
 
       assert Enum.map(cases, & &1["name"]) ==
-               ~w(opened keyed_replay changed paced paced_admitted unattended invalid
+               ~w(opened keyed_replay changed paced paced_admitted unwatched invalid
                   wait_timed_out allowed denied unavailable)
 
       played =
         Map.new(cases, fn call ->
           {fields, args, answer} = reproduces(call)
           assert call["why"] != "", call["name"]
-          assert {:ok, wire} = answer, call["name"]
-          assert is_integer(args["ask_no"]) and args["ask_no"] > 0, call["name"]
+          assert HostAPI.valid_ask_no?(args["ask_no"]), call["name"]
+
+          ask_no = args["ask_no"]
+
+          answer =
+            case answer do
+              {:ok, wire} ->
+                answered(wire)
+
+              {:error, "asked", %{"ask_no" => ^ask_no} = named} when map_size(named) == 1 ->
+                :asked
+            end
 
           case call["callback"] do
             "question_ask" ->
@@ -487,8 +512,7 @@ defmodule Prima.HostAPITest do
               assert args["max_wait_ms"] in 0..HostAPI.max_question_wait_ms()
           end
 
-          {call["name"],
-           %{fields: fields, args: args, answer: answered(wire), body: call["body"]}}
+          {call["name"], %{fields: fields, args: args, answer: answer, body: call["body"]}}
         end)
 
       # A lost answer's repeat is the same body under a fresh header.
@@ -511,13 +535,12 @@ defmodule Prima.HostAPITest do
       answers = for {_name, %{answer: {:answer, answer}}} <- played, uniq: true, do: answer
 
       assert Enum.sort(answers) ==
-               Enum.sort([
-                 :allowed,
-                 :denied,
-                 {:none, :invalid},
-                 {:none, :unattended},
-                 {:none, :unavailable}
-               ])
+               Enum.sort([:allowed, :denied, {:none, :invalid}, {:none, :unavailable}])
+
+      # An unwatched run's ask no standing answer covers is refused asked,
+      # as a guarded call's line is: none(unattended) is no answer.
+      assert played["unwatched"].answer == :asked
+      assert HostAPI.answer_from_wire(%{"none" => "unattended"}) == :error
 
       assert played["opened"].answer == :pending
       assert played["wait_timed_out"].answer == :pending
@@ -538,15 +561,19 @@ defmodule Prima.HostAPITest do
         {fields, args, answer} = reproduces(call)
         assert call["callback"] == "egress_pin"
         assert {:ok, request} = PinnedTarget.read_request(args), name
+        refute request.recheck
 
         assert {:ok, ^args} =
-                 PinnedTarget.request_args(request.url, request.purpose, request.from)
+                 PinnedTarget.request_args(request.url, request.purpose, request.ask_no,
+                   from: request.from
+                 )
 
         case answer do
           {:ok, wire} ->
             assert {:ok, pin} = PinnedTarget.read(wire), name
             assert PinnedTarget.to_wire(pin) == wire
             assert pin.expires_at == fields.ts + WorkerAuth.window_ms()
+            assert pin.ask_no == request.ask_no, name
             uri = URI.parse(request.url)
             assert pin.scheme == uri.scheme and pin.port == uri.port, name
             assert String.trim(pin.host, "[") |> String.trim("]") == uri.host, name
@@ -566,6 +593,140 @@ defmodule Prima.HostAPITest do
         assert request.purpose == :redirect
         assert request.from == answer_of(cases["fetch"])["id"]
       end
+    end
+
+    test "a guarded call names one number on every decision, and is refused by it by name" do
+      seqs = @vectors["guarded_cases"]
+      assert Enum.sort(Map.keys(seqs)) == ~w(attached pin pin_denied secret storage)
+
+      played =
+        Map.new(seqs, fn {seq, calls} ->
+          # Each sequence is one attempt's calls, in order.
+          assert calls |> Enum.map(& &1["fields"]["attempt"]) |> Enum.uniq() |> length() == 1,
+                 seq
+
+          {seq,
+           Map.new(calls, fn call ->
+             {fields, args, answer} = reproduces(call)
+             assert call["why"] != "", call["name"]
+             assert HostAPI.valid_ask_no?(args["ask_no"]), call["name"]
+
+             # A refusal by the number names the call's own number.
+             with {:error, refusal, named}
+                  when refusal in ~w(asked line_denied spent call_mismatch) <-
+                    answer,
+                  do: assert(named["ask_no"] == args["ask_no"], call["name"])
+
+             {call["name"], %{fields: fields, args: args, answer: answer, body: call["body"]}}
+           end)}
+        end)
+
+      attempts = for {_seq, [call | _]} <- seqs, uniq: true, do: call["fields"]["attempt"]
+      assert length(attempts) == map_size(seqs)
+
+      asked = {:error, "asked", %{"ask_no" => 3}}
+      pin = played["pin"]
+
+      assert Enum.map(seqs["pin"], & &1["name"]) ==
+               ~w(first retried waited allowed allowed_retried mismatched recheck recheck_spent)
+
+      assert {:ok, %{ask_no: 3, recheck: false}} = PinnedTarget.read_request(pin["first"].args)
+      assert pin["first"].answer == asked
+
+      # A retry after a lost reply is the same body under a fresh header.
+      assert pin["retried"].body == pin["first"].body
+      refute pin["retried"].fields.nonce == pin["first"].fields.nonce
+      assert pin["retried"].answer == asked
+      assert pin["waited"].args == %{"ask_no" => 3, "max_wait_ms" => 20_000}
+      assert pin["waited"].answer == {:ok, %{"answer" => "allowed"}}
+
+      # The repeat after the allow is the pin, carrying the number; its retry
+      # the same pin while the number is unspent.
+      assert pin["allowed"].body == pin["first"].body
+      assert {:ok, wire} = pin["allowed"].answer
+      assert {:ok, %PinnedTarget{ask_no: 3}} = PinnedTarget.read(wire)
+      assert pin["allowed_retried"].body == pin["first"].body
+      assert pin["allowed_retried"].answer == pin["allowed"].answer
+
+      # The number is bound to its request: another URL is call_mismatch.
+      assert {:ok, %{ask_no: 3, url: other}} = PinnedTarget.read_request(pin["mismatched"].args)
+      refute other == pin["first"].args["url"]
+      assert pin["mismatched"].answer == {:error, "call_mismatch", %{"ask_no" => 3}}
+
+      # The keeper's recheck is the request with recheck true, and spends it.
+      assert Map.delete(pin["recheck"].args, "recheck") == pin["first"].args
+      assert {:ok, %{ask_no: 3, recheck: true}} = PinnedTarget.read_request(pin["recheck"].args)
+      assert {:ok, rechecked} = pin["recheck"].answer
+      assert {:ok, %PinnedTarget{ask_no: 3}} = PinnedTarget.read(rechecked)
+      assert pin["recheck_spent"].body == pin["recheck"].body
+      assert pin["recheck_spent"].answer == {:error, "spent", %{"ask_no" => 3}}
+      assert HostAPI.retry(:egress_pin) == :idempotent
+
+      denied = played["pin_denied"]
+      assert Enum.map(seqs["pin_denied"], & &1["name"]) == ~w(first waited denied)
+      assert denied["first"].answer == asked
+      assert denied["waited"].answer == {:ok, %{"answer" => "denied"}}
+      assert denied["denied"].body == denied["first"].body
+      assert denied["denied"].answer == {:error, "line_denied", %{"ask_no" => 3}}
+
+      storage = played["storage"]
+      assert Enum.map(seqs["storage"], & &1["name"]) == ~w(asked waited admitted spent)
+
+      assert %{"action" => "write", "ask_no" => 6, "path" => "data/notes/a.md", "content" => _} =
+               storage["asked"].args
+
+      assert storage["asked"].answer == {:error, "asked", %{"ask_no" => 6}}
+      assert storage["waited"].answer == {:ok, %{"answer" => "allowed"}}
+      assert storage["admitted"].body == storage["asked"].body
+      assert {:ok, %{"written" => true}} = storage["admitted"].answer
+      assert storage["spent"].body == storage["asked"].body
+      assert storage["spent"].answer == {:error, "spent", %{"ask_no" => 6}}
+
+      # An attached fetch's repeat keeps its number and stable members under
+      # a fresh call_id, and is admitted: the digest leaves call_id out.
+      attached = played["attached"]
+      assert Enum.map(seqs["attached"], & &1["name"]) == ~w(asked waited admitted)
+      assert {:ok, first} = AttachedRequest.read(attached["asked"].args)
+      assert {:ok, repeat} = AttachedRequest.read(attached["admitted"].args)
+
+      assert attached["asked"].answer ==
+               {:error, "asked", %{"ask_no" => first.ask_no, "call_id" => first.call_id}}
+
+      assert repeat.ask_no == first.ask_no
+      refute repeat.call_id == first.call_id
+      assert %{repeat | call_id: first.call_id} == first
+      assert attached["admitted"].answer == nil
+
+      secret = played["secret"]
+
+      assert Enum.map(seqs["secret"], & &1["name"]) ==
+               ~w(disclosed undeclared attach_only asked_again)
+
+      assert Enum.all?(seqs["secret"], &(&1["callback"] == "secret_get"))
+
+      for {_name, %{args: args}} <- secret,
+          do: assert(Enum.sort(Map.keys(args)) == ~w(ask_no field))
+
+      assert secret["disclosed"].answer == {:ok, "s3cr3t"}
+
+      assert secret["undeclared"].answer ==
+               {:error, "guest_error", %{"type" => "secret_denied", "message" => "other"}}
+
+      assert secret["attach_only"].answer ==
+               {:error, "guest_error", %{"type" => "disclosure_refused", "message" => "bearer"}}
+
+      # "This time only" covers the one number it answered: the next get asks.
+      assert secret["asked_again"].args["field"] == secret["disclosed"].args["field"]
+      refute secret["asked_again"].args["ask_no"] == secret["disclosed"].args["ask_no"]
+      assert secret["asked_again"].answer == {:error, "asked", %{"ask_no" => 7}}
+    end
+
+    test "secret_get is a runner's call, never retried, and uncertain when its answer is lost" do
+      assert :secret_get in HostAPI.callbacks()
+      assert HostAPI.retry(:secret_get) == :never
+      assert :secret_get in RunnerRelay.ops()
+      assert "secret_get" in HostAPI.uncertain_ops()
+      assert WorkerWire.host_route(:secret_get) == "/host/v1/secret_get"
     end
   end
 
@@ -695,10 +856,11 @@ defmodule Prima.HostAPITest do
     test "every attached request is posted with its vector's args, which read back to it" do
       for c <- cases!(@vectors["attached_requests"], 3) do
         %{"request" => r, "args" => args} = strict!(c, ~w(why request args))
-        strict!(r, ~w(call_id connection method url headers body_b64 purpose))
+        strict!(r, ~w(call_id ask_no connection method url headers body_b64 purpose))
 
         request = %Prima.AttachedRequest{
           call_id: r["call_id"],
+          ask_no: r["ask_no"],
           connection: r["connection"],
           method: r["method"],
           url: r["url"],
@@ -720,7 +882,8 @@ defmodule Prima.HostAPITest do
         scheme: "https",
         port: 443,
         host: "h",
-        expires_at: 0
+        expires_at: 0,
+        ask_no: 1
       }
 
       for c <- cases!(@vectors["pin_expiry"], 6) do
@@ -730,11 +893,19 @@ defmodule Prima.HostAPITest do
         assert Prima.PinnedTarget.expired?(%{pin | expires_at: at}, now) === expired
       end
 
-      for c <- cases!(@vectors["pin_requests"], 15) do
+      for c <- cases!(@vectors["pin_requests"], 26) do
         strict!(c, ~w(why args read))
+        read = Prima.PinnedTarget.read_request(c["args"])
+        assert match?({:ok, _}, read) === c["read"], c["why"]
 
-        assert match?({:ok, _}, Prima.PinnedTarget.read_request(c["args"])) === c["read"],
-               c["why"]
+        with {:ok, request} <- read do
+          assert {:ok, c["args"]} ===
+                   Prima.PinnedTarget.request_args(request.url, request.purpose, request.ask_no,
+                     from: request.from,
+                     recheck: request.recheck
+                   ),
+                 c["why"]
+        end
       end
     end
 
@@ -837,6 +1008,30 @@ defmodule Prima.HostAPITest do
 
   defp answer_result(call), do: call["answer"] |> Jason.decode!() |> WorkerWire.read_answer()
 
+  # A sealed guest error refusing an attached request before admission,
+  # naming its call id, by its type.
+  defp attached_guest_error(answer, refusal, args) do
+    assert {:error, "guest_error", %{"type" => type, "message" => message, "call_id" => id}} =
+             answer
+
+    assert id == args["call_id"] and refusal["call_id"] == id
+
+    credential = Enum.find(Refusal.credential_reasons(), &(Atom.to_string(&1) == type))
+
+    # A credential refusal reads as its fixed sentence; an egress,
+    # rate or size refusal as the sentence a guest's own fetch is
+    # refused with, naming the host and never the URL.
+    if credential do
+      assert message == Refusal.message(credential)
+    else
+      assert type in @attached_guest_types
+      refute message =~ args["url"]
+      assert Refusal.classify({:guest_error, type, message}).class != :internal
+    end
+
+    type
+  end
+
   defp args_of(call), do: Jason.decode!(call["body"])["args"]
   defp answer_of(call), do: Jason.decode!(call["answer"])["ok"]
 
@@ -850,8 +1045,13 @@ defmodule Prima.HostAPITest do
   defp refusal_of?("egress_pin", name),
     do: name in Enum.map(PinnedTarget.refusals(), &Atom.to_string/1)
 
+  # A guarded call's line: its question waits, or the person said no.
   defp refusal_of?(callback, name)
-       when callback in ~w(oauth_token take_rate storage admit_child tool_call attached_fetch),
+       when callback in ~w(oauth_token storage attached_fetch secret_get),
+       do: name in ~w(guest_error asked line_denied)
+
+  defp refusal_of?(callback, name)
+       when callback in ~w(take_rate admit_child tool_call),
        do: name == "guest_error"
 
   defp refusal_of?(_callback, _name), do: false
@@ -922,7 +1122,8 @@ defmodule Prima.HostAPITest do
       assert request.purpose == :stream and request.body == ~s({"q":1})
     end
 
-    test "is refused only by sealed guest errors naming its call id", %{call: call} do
+    test "is refused only by sealed guest errors and refusals by its number, naming its call id",
+         %{call: call} do
       {fields, args, nil} = reproduces(call)
       keys = keys!(fields)
 
@@ -930,29 +1131,20 @@ defmodule Prima.HostAPITest do
         for refusal <- call["refusals"] do
           opened = sealed_answer(refusal, keys, fields)
 
-          assert {:error, "guest_error", %{"type" => type, "message" => message, "call_id" => id}} =
-                   opened |> Jason.decode!() |> WorkerWire.read_answer()
+          case opened |> Jason.decode!() |> WorkerWire.read_answer() do
+            {:error, line, %{"ask_no" => ask_no, "call_id" => id} = named}
+            when line in ~w(asked line_denied) and map_size(named) == 2 ->
+              assert ask_no == args["ask_no"] and id == args["call_id"]
+              assert refusal["call_id"] == id
+              line
 
-          assert id == args["call_id"] and refusal["call_id"] == id
-
-          credential = Enum.find(Refusal.credential_reasons(), &(Atom.to_string(&1) == type))
-
-          # A credential refusal reads as its fixed sentence; an egress,
-          # rate or size refusal as the sentence a guest's own fetch is
-          # refused with, naming the host and never the URL.
-          if credential do
-            assert message == Refusal.message(credential)
-          else
-            assert type in @attached_guest_types
-            refute message =~ args["url"]
-            assert Refusal.classify({:guest_error, type, message}).class != :internal
+            answer ->
+              attached_guest_error(answer, refusal, args)
           end
-
-          type
         end
 
       assert types ==
-               ~w(credential_header_refused connection_not_granted destination_mismatch
+               ~w(credential_header_refused asked line_denied destination_mismatch
                   connection_cap domain_blocked owner_not_standing)
 
       refute Enum.any?(call["refusals"], &(&1["answer"] =~ "attach_unavailable"))
@@ -1047,7 +1239,7 @@ defmodule Prima.HostAPITest do
     assert args["purpose"] == "attached"
     assert answer == {:error, "malformed", %{}}
     assert PinnedTarget.read_request(args) == {:error, :malformed}
-    assert PinnedTarget.request_args(args["url"], :attached) == :error
+    assert PinnedTarget.request_args(args["url"], :attached, args["ask_no"]) == :error
     refute :attached in PinnedTarget.purposes()
   end
 
