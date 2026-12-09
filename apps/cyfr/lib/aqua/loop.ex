@@ -1993,6 +1993,7 @@ defmodule Aqua.Loop do
       call_id: spec.call_id,
       attempt: state.turn.attempt,
       thread_id: state.turn.thread_id,
+      playground: Aqua.Hands.playground_folder(spec.thread),
       # A page's call is the page's, not the turn's own: the gate stamps it.
       called_by_page: step.purpose == "page",
       charge: Binding.charge(step, state.turn),

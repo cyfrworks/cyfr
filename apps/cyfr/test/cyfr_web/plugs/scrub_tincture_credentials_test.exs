@@ -61,6 +61,30 @@ defmodule CyfrWeb.Plugs.ScrubTinctureCredentialsTest do
     end
   end
 
+  test "a playground page's credential is redacted, by shape" do
+    page = Prima.TinctureUrl.playground_path(@credential)
+    assert String.starts_with?(page, Prima.TinctureUrl.playground_prefix())
+
+    conn = run(page)
+    assert conn.request_path == Prima.TinctureUrl.playground_prefix() <> "[REDACTED]"
+    refute conn.request_path =~ @credential
+    assert conn.path_info == ["_p", "v1", @credential]
+
+    for path <- [
+          "/_p/v1/#{@credential}!not-a-credential",
+          "/_p/v1/#{@credential}/extra",
+          "/_p//v1//#{@credential}",
+          "/%5Fp/%76%31/#{@credential}"
+        ] do
+      scrubbed = run(path).request_path
+      refute scrubbed =~ @credential, path
+      assert scrubbed =~ "[REDACTED]", path
+    end
+
+    for path <- ["/_p", "/_p/v1", "/_p/v2/#{@credential}"],
+        do: assert(run(path).request_path == path)
+  end
+
   test "redact_path/1 names the served-file prefix of the URL grammar" do
     path = Prima.TinctureUrl.asset_path(@credential, ["local", "game", "1.0.0", "index.html"])
     assert ScrubTinctureCredentials.redact_path(path) =~ "/_s/[REDACTED]/"

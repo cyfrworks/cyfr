@@ -225,6 +225,119 @@ defmodule Sanctum.TinctureAuthTest do
     end
   end
 
+  describe "the playground credential" do
+    setup do
+      Arca.Cache.init()
+      settings!(3_600, 3_600)
+      user = frame_person!()
+      {session, ctx} = session_ctx!(user)
+      {:ok, user: user, session: session, source: ctx, thread: Prima.UUID7.generate_id("thread")}
+    end
+
+    test "opens its person's athanor and thread, and has at most the window left", %{
+      source: ctx,
+      thread: thread
+    } do
+      assert {:ok, %{credential: credential, expires_at: expires_at}} =
+               TinctureAuth.mint_playground_credential(ctx, thread)
+
+      assert Prima.TinctureUrl.credential?(credential)
+      assert Prima.TinctureUrl.playground_path(credential) == "/_p/v1/" <> credential
+      refute credential =~ ctx.user_id
+
+      assert {:ok, opened} =
+               TinctureAuth.verify_playground_credential(instance(), credential,
+                 client_ip: "127.0.0.1",
+                 entry: :loopback
+               )
+
+      assert opened.user_id == ctx.user_id
+      assert opened.athanor_id == ctx.athanor_id
+      assert opened.thread == thread
+      assert opened.expires_at == expires_at
+      assert opened.remaining_s > 1_800 and opened.remaining_s <= 3_600
+      refute Map.has_key?(opened, :version_digest)
+
+      # The daily thread's playground is `daily`.
+      {:ok, %{credential: daily}} = TinctureAuth.mint_playground_credential(ctx, "daily")
+
+      assert {:ok, %{thread: "daily"}} =
+               TinctureAuth.verify_playground_credential(instance(), daily, entry: :loopback)
+    end
+
+    test "names one thread: another thread's is another credential, and a thread outside the grammar none",
+         %{source: ctx, thread: thread} do
+      {:ok, %{credential: one}} = TinctureAuth.mint_playground_credential(ctx, thread)
+      {:ok, %{credential: again}} = TinctureAuth.mint_playground_credential(ctx, thread)
+      assert one == again
+
+      {:ok, %{credential: other}} =
+        TinctureAuth.mint_playground_credential(ctx, Prima.UUID7.generate_id("thread"))
+
+      refute other == one
+
+      for bad <- [
+            "",
+            "../daily",
+            "thread_x",
+            "daily/..",
+            "thread_" <> String.duplicate("a", 36),
+            nil
+          ] do
+        assert {:error, :invalid_thread} = TinctureAuth.mint_playground_credential(ctx, bad)
+        refute Prima.TinctureUrl.playground_thread?(bad)
+      end
+
+      assert Prima.TinctureUrl.playground_file(thread) ==
+               ["data", "playground", thread, "index.html"]
+
+      assert_raise ArgumentError, fn -> Prima.TinctureUrl.playground_file("../daily") end
+    end
+
+    test "is no asset or frame credential, and neither of those is one", %{
+      source: ctx,
+      thread: thread
+    } do
+      {:ok, %{credential: playground}} = TinctureAuth.mint_playground_credential(ctx, thread)
+      {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(ctx, @digest)
+
+      {:ok, %{credential: bearer}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, "frm_playground_not")
+
+      for other <- [asset, bearer, playground <> "x"] do
+        assert {:error, :invalid_credential} =
+                 TinctureAuth.verify_playground_credential(instance(), other, entry: :loopback)
+      end
+
+      assert {:error, :invalid_credential} =
+               TinctureAuth.verify_asset_credential(instance(), playground, entry: :loopback)
+    end
+
+    test "a retired source, or a standing transition, refuses every later fetch", %{
+      source: ctx,
+      session: session,
+      user: user,
+      thread: thread
+    } do
+      {:ok, %{credential: credential}} = TinctureAuth.mint_playground_credential(ctx, thread)
+
+      assert {:ok, _} =
+               TinctureAuth.verify_playground_credential(instance(), credential, entry: :loopback)
+
+      end_session!(session)
+
+      assert {:error, :not_standing} =
+               TinctureAuth.verify_playground_credential(instance(), credential, entry: :loopback)
+
+      {_session, fresh} = session_ctx!(user)
+      {:ok, %{credential: second}} = TinctureAuth.mint_playground_credential(fresh, thread)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), user)
+
+      assert {:error, _retired} =
+               TinctureAuth.verify_playground_credential(instance(), second, entry: :loopback)
+    end
+  end
+
   describe "a credential minted under a session at one address" do
     setup do
       Arca.Cache.init()
@@ -971,9 +1084,13 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, source: ctx}
     end
 
-    test "every asset, frame and validation credential is a signed token the sanitizer redacts",
+    test "every asset, playground, frame and validation credential is a signed token the sanitizer redacts",
          %{source: ctx} do
       {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(ctx, @digest)
+      {:ok, %{credential: playground}} = TinctureAuth.mint_playground_credential(ctx, "daily")
+
+      assert Prima.Sanitizer.sanitize(%{"path" => Prima.TinctureUrl.playground_path(playground)}) ==
+               %{"path" => "/_p/v1/[REDACTED]"}
 
       {:ok, %{credential: live}} =
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
@@ -981,7 +1098,7 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, %{credential: validation}} =
         TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame_id())
 
-      for credential <- [asset, live, validation] do
+      for credential <- [asset, playground, live, validation] do
         assert Prima.CredentialShape.match?(:signed_token, credential)
 
         [_header, payload, _signature] = String.split(credential, ".")

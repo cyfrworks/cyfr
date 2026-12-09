@@ -242,7 +242,7 @@ defmodule Prima.ManifestTinctureTest do
   describe "the blocks" do
     test "the blocks are frame, streams, actions and canvas" do
       assert Tincture.blocks() == ~w(frame streams actions canvas)
-      assert Tincture.desktop_keys() == ~w(data feeds prefs chrome params acts)
+      assert Tincture.desktop_keys() == ~w(data feeds prefs chrome params acts playground)
     end
 
     # A canvas runs no operation: a block that names controls, an
@@ -461,6 +461,56 @@ defmodule Prima.ManifestTinctureTest do
             )
           ] do
         assert desktop_digest(same) == base, inspect(same["params"])
+      end
+    end
+
+    @playground %{"x" => 6000, "y" => 500, "w" => 3500, "h" => 6000}
+
+    test "playground is where the playground's window opens: a rectangle in hundredths, " <>
+           "bounded as a layout window is" do
+      {:ok, decl} =
+        Tincture.from_manifest(manifest(desktop(Map.put(@desktop, "playground", @playground))))
+
+      assert decl.desktop.playground == %{x: 6000, y: 500, w: 3500, h: 6000}
+
+      {:ok, bare} = Tincture.from_manifest(manifest(desktop(@desktop)))
+      assert bare.desktop.playground == nil
+
+      edge = %{"x" => 0, "y" => 0, "w" => 10_000, "h" => 10_000}
+      {:ok, whole} = Tincture.from_manifest(manifest(desktop(%{"playground" => edge})))
+      assert whole.desktop.playground == %{x: 0, y: 0, w: 10_000, h: 10_000}
+
+      sentence =
+        "tincture.canvas.playground must be exactly x, y, w and h in hundredths of a " <>
+          "percent: x and y whole numbers from 0, w and h from 1, each to 10000"
+
+      for rect <- [
+            Map.put(@playground, "w", 10_001),
+            Map.put(@playground, "x", -1),
+            Map.put(@playground, "h", 0),
+            Map.put(@playground, "y", 5.5),
+            Map.put(@playground, "x", "60"),
+            Map.delete(@playground, "h"),
+            Map.put(@playground, "z", 1),
+            Map.put(@playground, "x", nil),
+            [6000, 500, 3500, 6000],
+            "right",
+            true
+          ] do
+        assert refused(desktop(Map.put(@desktop, "playground", rect))) == sentence, inspect(rect)
+      end
+    end
+
+    test "playground stays out of the digest: a canvas that gains or moves it is not asked " <>
+           "its grant again" do
+      base = desktop_digest(@desktop)
+
+      for rect <- [@playground, %{"x" => 0, "y" => 0, "w" => 10_000, "h" => 10_000}] do
+        block = Map.put(@desktop, "playground", rect)
+        assert desktop_digest(block) == base, inspect(rect)
+
+        {:ok, decl} = Tincture.from_manifest(manifest(desktop(block)))
+        refute Map.has_key?(Tincture.canonical(decl)["canvas"], "playground")
       end
     end
 
