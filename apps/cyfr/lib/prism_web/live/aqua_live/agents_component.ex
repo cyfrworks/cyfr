@@ -11,8 +11,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   takes; while that member does not stand, the header says why in the
   sentence Aqua's turn is refused with. Choosing Aqua's member, making a
   member or picking its brain or model asks nothing, and a member is
-  ready once its brain is connected. A crew member has a brain, what it is good at and
-  what to avoid, and no prompt: CYFR briefs it and the job says what to
+  ready once its brain is connected. A crew member has a brain, what it
+  is good at and what to avoid, and no prompt: CYFR briefs it and the job says what to
   do. A crew member whose file still holds a prompt is
   refused, and the sentence that says what to change stands in place of
   its card.
@@ -70,8 +70,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   once what it offers (`Aqua.offerings/3`), and its group fills in when
   its own answer comes. Why a turn would not hand each entry is judged
   from the answers held, again after every write of the list. The
-  Browser group's switch is the
-  person's browser setting, read and written through the `browser` tool
+  Browser group's switch is the person's browser setting, read and written through the `browser` tool
   as the person: the browser's own actions follow it, so the group leaves
   them out. While either of Aqua's browsers, the person's or the second
   for work kept apart, is not added, the group offers to add it on the
@@ -304,12 +303,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # name a member holds already is refused as a member that exists), on
   # the program or key chosen, with a model that one lists and each option
   # picked from that one's own listing and what the person wrote it is
-  # good at and should avoid. Making one asks nothing. Each option must be one the brain declares
-  # for that model, cast to its kind and checked as a turn checks the
-  # options a member sets (`Prima.Model.check_chat_request/2`): an effort
-  # another model offered, an access its program does not list, or one
-  # asked before the brain's own choices answered, writes nothing, and the
-  # form then shows the brain's own choices.
+  # good at and should avoid. Making one asks nothing. Each option must
+  # be one the brain declares for that model, cast to its kind and checked
+  # as a turn checks the options a member sets
+  # (`Prima.Model.check_chat_request/2`): an effort another model offered,
+  # an access its program does not list, or one asked before the brain's
+  # own choices answered, writes nothing, and the form then shows the
+  # brain's own choices.
   def handle_event("make_member", params, socket) do
     name = String.trim(params["name"] || "")
     brain = params["brain"] || ""
@@ -957,11 +957,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   # Why a turn would not hand each entry of the list, from the answers
-  # held: the answered servers read again,
-  # which answer from what they hold. A judgement asked while another
-  # reads replaces it: the other runs to its end, since it only reads and
-  # a kill landing in a read takes its connection with it, and LiveView
-  # drops a replaced task's result, so the page shows the newest.
+  # held: the answered servers read again, which answer from what they
+  # hold. A judgement asked while another reads replaces it: the other
+  # runs to its end, since it only reads and a kill landing in a read
+  # takes its connection with it, and LiveView drops a replaced task's
+  # result, so the page shows the newest.
   defp judge(%{assigns: %{soul: %{"tools" => tools}}} = socket) do
     %{context: ctx, answers: answers} = socket.assigns
     answered = for {name, %{}} <- answers, do: name

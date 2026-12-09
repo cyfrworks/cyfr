@@ -1683,9 +1683,9 @@ defmodule PrismWeb.ThreadPaneLive do
   defp retry_text(_socket, _message_id), do: nil
 
   # A grant opened for a launch's account offers its turn's message
-  # again, as a new turn: that turn ended, so nothing is cut, and with no message of that
-  # turn to offer the pane only says so. Any other grant cuts the running
-  # turn for the new consent.
+  # again, as a new turn: that turn ended, so nothing is cut, and with no
+  # message of that turn to offer the pane only says so. Any other grant
+  # cuts the running turn for the new consent.
   defp after_grant(%{assigns: %{grant_retry: {kind, message_id}}} = socket) do
     socket = assign(socket, :grant_retry, nil)
 
