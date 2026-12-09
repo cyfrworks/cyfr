@@ -57,7 +57,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # is new: the scan reaches the module because the feed tool reads
     # `Prima.TinctureWire.max_function_name_bytes/0`, the one definition of
     # that ceiling. The number may only go down.
-    "apps/prima/lib/prima/tincture_wire.ex" => 47,
+    "apps/prima/lib/prima/tincture_wire.ex" => 40,
     # A malformed blob's `{:invalid_resource, node, edge, kind, message}`
     # says what is wrong with the stored resource, and nothing branches on
     # the sentence; a vault binding's scope, binding key, destination,

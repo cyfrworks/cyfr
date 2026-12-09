@@ -16,7 +16,7 @@ defmodule Compendium.Providers.Canvas do
       its revision.
     * `write` writes a new canvas version whole, its page's files on the
       vanilla or the React template and the parts of its canvas block it
-      uses (what it reads, its controls, its preferences and its chrome),
+      uses (what it reads, its preferences and its chrome),
       built first
       when it is React, after allocating its version number, and
       registers it. It never edits a version, opens no stream and
@@ -104,11 +104,6 @@ defmodule Compendium.Providers.Canvas do
               description:
                 "write: the canvas block's feeds, the names of the bound feeds the page " <>
                   "reads; omit when it reads none"
-            ),
-            Arg.new("controls", :json,
-              description:
-                "write: the canvas block's controls, [{id, label, operation, args, pick}], " <>
-                  "each run by the shell on the person's tap; omit when it offers none"
             ),
             Arg.new("prefs", :json,
               description:

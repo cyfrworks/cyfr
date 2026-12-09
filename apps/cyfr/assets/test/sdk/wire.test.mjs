@@ -383,6 +383,16 @@ describe("what does not decode", () => {
     assert.throws(() => shellMessage("focus", frame))
   })
 
+  test("press and grant are no verb, refused as any unknown verb is, and request is none of a canvas's", () => {
+    for (const verb of ["press", "grant"]) {
+      const refused = fixture.shell_invalid.filter(({message}) => message.verb === verb)
+      assert.equal(refused.length, 1, verb)
+      assert.deepEqual(decodeShellMessage(refused[0].message), {ok: false, error: "unknown verb"}, verb)
+      assert.throws(() => shellMessage(verb, frame), TypeError, verb)
+    }
+    assert.ok(!CANVAS_VERBS.includes("request"))
+  })
+
   test("a credential that is empty or carries whitespace is no bearer", () => {
     assert.throws(() => bearer(""))
     assert.throws(() => bearer("a b"))

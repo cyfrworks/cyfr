@@ -12,8 +12,8 @@ The Tincture Guide's "Tincture or Canvas" and "The canvas declaration" give
 every key of the block, its bounds and the chrome grammar; the write
 takes the keys as its arguments. CYFR puts its SDK,
 `cyfr`, in the page before the page's own scripts run. The page reads
-only the streams its version declares and changes nothing: it runs no
-reagent, takes no action and fetches nothing but its own files and
+only the streams its version declares and runs no operation: it calls
+no reagent, takes no action and fetches nothing but its own files and
 streams.
 
 ### The rules
@@ -29,30 +29,15 @@ streams.
   `dangerouslySetInnerHTML`.
 - Every key of the block is optional. Pass only the ones the page uses:
   `data` for the streams it opens, `feeds` for the feeds it reads, and
-  `controls`, `prefs`, `chrome`, `params` or `acts` only when the person
-  asked for them.
+  `prefs`, `chrome`, `params` or `acts` only when the person asked for
+  them.
 - Declare each feed by name in `feeds`: the page reads a feed's results
   from the stream `feed.results`, with the feed's name as its subject.
-- A control runs `feed.press`, `execution.retry` or a write the person
-  makes directly on the person's tap. Any other execute, a destructive
-  or external operation, or one of the person's own acts (a schedule's
-  create or update, a feed's binding or removal, the layout, an
-  operation that asks for their confirmation) asks the person first:
-  the tap opens CYFR's own prompt showing what would run, and it runs
-  only once they approve. Some of the person's own acts no frame asks
-  for, by a control or a request: answering a reagent's question and
-  giving or removing its standing answers (`question.answer`,
-  `question.set`, `question.forget`), removing a device
-  (`pairing.remove`), deleting a vault entry (`vault.delete`) and
-  turning on your browser (`browser.turn_on`); the person makes them on
-  CYFR's own pages. Publish refuses those, a read, an administrator's
-  operation, one that runs only inside a run and the `profile` tool's,
-  naming why. A `feed.press` control's pick fills its `pick` argument, for a
-  feed action that names a `pick`. A retry control picks a failed run
-  from `runs.changes` at `/execution_id` into `execution_id`; only a
-  run a schedule or a feed started, and known to have failed, is run
-  again. Its press is accepted once the new run starts; show the new
-  run's outcome from `runs.changes`, never as the press's answer.
+- Beyond its streams and feeds, the page acts on its thread's cards,
+  writes its preferences, opens tinctures and CYFR's pages, asks you
+  about a widget and shows a file, as the Tincture Guide gives them. It
+  asks the person for nothing: what the person wants run from it, such
+  as a schedule paused, they ask of you, and your tools do it.
 - Write with `canvas.write` what the person asked for, and declare only
   the streams the page opens.
 - Each thread is shown on a canvas: the daily thread on the one the
@@ -85,12 +70,12 @@ streams.
    `feed.results`. `feed(action: "list")` — the feeds the
    person bound, with their result shapes and actions.
 2. Write the page's files, as the page and the SDK below say.
-3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], controls: [...], prefs: {...}, chrome: "...", params: {...}, acts: [...])` —
+3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], prefs: {...}, chrome: "...", params: {...}, acts: [...])` —
    `template` is `vanilla` or `react`; `files` maps each file's relative
    path to its text; `data` lists every stream the page opens but a
    feed's, by name, and `feeds` the name of every feed it reads;
-   `controls`, `prefs`, `chrome` (the path of its `chrome.css` among
-   `files`), `params` and `acts` are as the Tincture Guide gives them.
+   `prefs`, `chrome` (the path of its `chrome.css` among `files`),
+   `params` and `acts` are as the Tincture Guide gives them.
    Leave out every one the page does not use. Each write is the next
    version, whole; nothing is ever edited in place.
 4. When the person asks for a canvas on their daily thread, or as the
@@ -147,26 +132,9 @@ names the canvas by its reference with no version, of any publisher:
   a tile beside the canvas narrows the page instead, and a full tincture hides
   it) and `state` (`live` or `frozen`). The latest value, when one came, is
   handed over first.
-- `cyfr.open(ref)` opens an installed tincture, `cyfr.press(binding,
-  action)` presses an action of a feed the page declares, `binding`
-  from that feed's latest `feed.results` event, and `cyfr.grant(ref)` asks
-  the person to grant an installed reagent (`r:local.openai`),
-  which they confirm in CYFR's own prompt, never in the page. The browser
-  forwards each only within moments of the person's own input, never from
-  a script on its own.
-- `cyfr.request(operation, args)` asks the person for one of their own
-  acts the page composes when it asks, such as `schedule.create` with a
-  name and a time from a form, or `grant` with `{ref}`: CYFR shows what
-  would run in its own prompt, above every frame, and runs it only once
-  they approve. It resolves with `{outcome, reason}`: `approved`,
-  `refused` (`declined` by the person, or a refusal's class) or
-  `cancelled` (`busy` while another request of the page waits, `expired`
-  after five minutes or when the confirmation its call needed expired,
-  `dismissed` or `too_soon`; a cancelled confirmation carries no reason);
-  its `requested` promise holds the request's id while it waits. Declare a control instead for a
-  fixed act the canvas offers on a tap: the person sees it in the
-  canvas's grant before it ever runs. Never put a secret in a request,
-  nor an operation no frame asks for.
+- `cyfr.open(ref)` opens an installed tincture. The browser forwards it
+  only within moments of the person's own input, never from a script on
+  its own.
 - `cyfr.settings(page, ref)` opens one of CYFR's pages; an
   `attention.changes` item whose `destination` names a page (a run, a
   schedule or a file offer) opens with

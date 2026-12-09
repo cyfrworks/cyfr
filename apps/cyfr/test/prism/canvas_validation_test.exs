@@ -470,10 +470,7 @@ defmodule Prism.CanvasValidationTest do
 
       verb!(view, trial.id, :open, %{"ref" => "t:local.markets", "call" => 1})
 
-      verb!(view, trial.id, :press, %{
-        "binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d",
-        "action" => "refresh"
-      })
+      verb!(view, trial.id, :prefs, %{"document" => %{"widgets" => %{}}, "call" => 2})
 
       verb!(view, trial.id, :title, %{"title" => "Markets"})
       verb!(view, trial.id, :credential, %{"name" => "api"})
@@ -481,12 +478,6 @@ defmodule Prism.CanvasValidationTest do
 
       assert Frames.dropped(frames(view)) == 5
       assert [%{key: {:validation, "daily"}}] = Frames.list(frames(view))
-
-      assert Arca.Repo.all(
-               from(d in Arca.Schemas.DecisionLog,
-                 where: d.athanor_id == ^ctx.athanor_id and d.tool == "feed"
-               )
-             ) == []
 
       assert stored(ctx).revision == 0
     end

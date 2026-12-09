@@ -13,10 +13,9 @@ defmodule Compendium.Tincture.Rules do
   `Prima.Manifest.Tincture.canvas?/1`) is held tighter: it is its
   version's own page on the vanilla or the react template, its
   declaration reaches nothing of its own, it reads only canvas-readable
-  streams, which no other declaration names (`check_streams/2`), its
-  controls run directly only what the person may run directly and ask the
-  person for the rest, and its chrome holds to its grammar
-  (`check_desktop/2`, `check_chrome/2`), its frame's
+  streams, which no other declaration names (`check_streams/2`), it runs
+  and asks for no operation, its chrome holds to its grammar
+  (`check_chrome/2`), its frame's
   sandbox is `allow-scripts` alone (`canvas_sandbox_tokens/0`), and its
   page's one policy, which its workers inherit, is `canvas_page_csp/1`.
 
@@ -146,23 +145,16 @@ defmodule Compendium.Tincture.Rules do
   @feed_press "feed.press"
   @persons_actions Enum.uniq(Caps.agent_only_tools() ++ [@feed_press])
 
-  # The one `execute` a desktop's control runs directly besides a feed's
-  # press, by its exact name: a retry runs again a run the person already
-  # ran, with its reagent, input and the grant revision it ran under
-  # (`Opus.Provider`), so it composes nothing the person has not approved.
-  # Every other `execute` asks the person first.
-  @execution_retry "execution.retry"
-
   # The consent walk's own tool, whose operations a grant's prompt takes.
   @consent_tool "profile."
 
   # The one operation on a card a frame reaches, and only through
   # `cyfr.card`, which the shell checks against the canvas's declared
-  # acts and the stream of its thread's cards before it runs: no control
-  # runs it and no request asks for it, so no prompt is drawn for it.
+  # acts and the stream of its thread's cards before it runs: no request
+  # asks for it, so no prompt is drawn for it.
   @card_act "card.act"
 
-  # The person's own acts no frame names, by control or request, though
+  # The person's own acts no app's request names, though
   # each asks for the person's confirmation: a reagent's questions and
   # standing answers, which a frame's request would show the person on
   # CYFR's generic card as a raw preview whose standing answer reads as a
@@ -174,9 +166,9 @@ defmodule Compendium.Tincture.Rules do
   # The person's own acts: each tool only an agent asks for, which binds
   # or ends a feed, schedules or rearranges the screen, and, beside them,
   # every operation that asks for the person's own confirmation (consent
-  # `interactive`). A frame never runs one; it asks the person, who
-  # decides on CYFR's preview (`control_runs/1`, `request_operation/1`).
-  @persons_controls Caps.agent_only_tools()
+  # `interactive`). A frame never runs one; an app asks the person, who
+  # decides on CYFR's preview (`request_operation/1`).
+  @persons_acts Caps.agent_only_tools()
 
   @origin ~r/\Ahttps?:\/\/(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?\z/
   @nonce ~r/\A[A-Za-z0-9+\/_=-]{16,128}\z/
@@ -548,10 +540,9 @@ defmodule Compendium.Tincture.Rules do
   says which.
 
   A manifest that declares none of the blocks answers the empty
-  declaration. Which streams exist, and that only a desktop names one that
-  declares a shape, is `check_streams/2`'s; what a desktop reads and which
-  operations its controls run is `check_desktop/2`'s; its chrome is
-  `check_chrome/2`'s.
+  declaration. Which streams exist, that only a desktop names one that
+  declares a shape, and what a desktop reads are `check_streams/2`'s; its
+  chrome is `check_chrome/2`'s.
   """
   @spec validate_declaration(term()) :: {:ok, Tincture.t()} | {:error, refusal()}
   def validate_declaration(manifest) do
@@ -618,8 +609,8 @@ defmodule Compendium.Tincture.Rules do
   `:thread`), whose subject the gate supplies;
   `"*"` or a literal its grammar admits for any other.
 
-  A stream whose entry carries a `shape` is what a canvas reads
-  (`check_desktop/2`), and a canvas alone declares one: a declaration
+  A stream whose entry carries a `shape` is what a canvas reads, and a
+  canvas alone declares one: a declaration
   without the canvas block naming such a stream is refused, whatever its
   subject. A desktop's streams are its `data` and `feeds`
   (`Prima.Manifest.Tincture`).
@@ -716,89 +707,9 @@ defmodule Compendium.Tincture.Rules do
       )
 
   @doc """
-  Whether a desktop's controls are ones it may offer, read against the
-  operation table (`Sanctum.Catalog.operations/0`) and `streams`, as
-  `check_streams/2` takes them. Each control's operation is looked up by
-  name and runs as `control_runs/1` reads it: directly, or once the
-  person approved it; an operation it refuses is refused here, naming
-  which. A control's `pick` names a stream the desktop reads (a
-  name in `data`, or `#{"feed.results"}` with a feed in `feeds`), a
-  `field` that resolves in that stream's shape to a string, a list of
-  strings or an enum the shape declares (never a `json` value, beneath
-  which it declares nothing), or for `#{"feed.results"}` any pointer
-  beneath `/result/`, the feed's own value, admitted by its form: the
-  choices are the strings the stream publishes there across its current
-  state, which the shell reads again at each press
-  (`Compendium.Desktop.control/4`). And an `arg` the operation takes. A
-  declaration without the canvas block holds nothing here. Publish runs
-  it beside `check_streams/2`.
-  """
-  @spec check_desktop(Tincture.t(), [Prima.Provider.Stream.t()]) :: :ok | {:error, refusal()}
-  def check_desktop(%Tincture{desktop: %Tincture.Desktop{} = desktop}, streams)
-      when is_list(streams) do
-    each(desktop.controls, &control(&1, desktop, streams))
-  end
-
-  def check_desktop(%Tincture{}, streams) when is_list(streams), do: :ok
-
-  defp control(%Tincture.Control{id: id, operation: operation, pick: pick}, desktop, streams) do
-    where = "tincture.canvas.controls #{id}"
-
-    with {:ok, declared, _runs} <- control_operation(catalogued(operation), operation, where) do
-      pick(pick, declared, desktop, streams, where)
-    end
-  end
-
-  @doc """
-  How a desktop's control of `operation` runs, read against the operation
-  table: `{:ok, :direct}` when the shell runs it on the person's tap
-  (`#{@feed_press}`, `#{@execution_retry}`, or a `write` the person makes
-  directly), and `{:ok, :asks}` when the shell asks the person first, on
-  CYFR's preview of exactly what it runs, and runs it only once they
-  approve: every other `execute`, every `destructive` and `external`
-  operation, and every person-only act (a tool only an agent asks for,
-  `#{Enum.join(@persons_controls, "`, `")}`, or an operation that asks
-  for the person's own confirmation). Refused, naming which: an
-  operation no provider declares, a step of a grant's consent walk
-  (`consent: :staging`, or the `profile` tool's; a desktop asks for a
-  grant itself), one no frame asks for
-  (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's
-  (`scope: :platform` or the `admin` permission), one
-  reachable only inside a run, every `read`, and `#{@card_act}`, which a
-  canvas sends with `cyfr.card` alone.
-  """
-  @spec control_runs(String.t()) :: {:ok, :direct | :asks} | {:error, refusal()}
-  def control_runs(operation) when is_binary(operation) do
-    with {:ok, _declared, runs} <-
-           control_operation(catalogued(operation), operation, "a control") do
-      {:ok, runs}
-    end
-  end
-
-  defp control_operation(_declared, @card_act, where),
-    do: refuse("#{where} runs #{@card_act}, #{card_act_sentence()}")
-
-  defp control_operation(nil, operation, where),
-    do: refuse("#{where} runs #{operation}, which no provider declares")
-
-  defp control_operation(%Prima.Operation{} = declared, operation, where) do
-    cond do
-      operation in [@feed_press, @execution_retry] ->
-        {:ok, declared, :direct}
-
-      true ->
-        with :ok <- askable(declared, operation, "#{where} runs #{operation}") do
-          if declared.kind == :write and not persons?(operation, declared),
-            do: {:ok, declared, :direct},
-            else: {:ok, declared, :asks}
-        end
-    end
-  end
-
-  @doc """
-  Whether a frame may ask the person for `operation` through a request
+  Whether an app may ask the person for `operation` through a request
   (`Prima.TinctureWire`'s `request`): one of the person's own acts, a tool
-  only an agent asks for (`#{Enum.join(@persons_controls, "`, `")}`) or
+  only an agent asks for (`#{Enum.join(@persons_acts, "`, `")}`) or
   an operation that asks for the person's own confirmation, which is
   neither a read, a step of a grant's consent walk, one no frame asks
   for (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's nor
@@ -823,8 +734,8 @@ defmodule Compendium.Tincture.Rules do
             do: :ok,
             else:
               refuse(
-                "#{where} names an operation that is not the person's own act: a frame asks " <>
-                  "for #{Enum.join(@persons_controls, ", ")}, a grant, or an operation that " <>
+                "#{where} names an operation that is not the person's own act: an app asks " <>
+                  "for #{Enum.join(@persons_acts, ", ")}, a grant, or an operation that " <>
                   "asks for the person's confirmation"
               )
         end
@@ -842,7 +753,7 @@ defmodule Compendium.Tincture.Rules do
     cond do
       declared.consent == :staging or String.starts_with?(operation, @consent_tool) ->
         refuse(
-          "#{where}, a step of a grant's consent walk: a canvas asks for a grant itself, " <>
+          "#{where}, a step of a grant's consent walk: an app requests the grant itself, " <>
             "and the person grants in CYFR's grant prompt"
         )
 
@@ -860,11 +771,7 @@ defmodule Compendium.Tincture.Rules do
         refuse("#{where}, which runs only inside a run")
 
       declared.kind == :read ->
-        refuse(
-          "#{where}, which is a read: a control runs a write, #{@feed_press} or " <>
-            "#{@execution_retry} directly, and asks the person before any other " <>
-            "execute, destructive or external operation and any of the person's own acts"
-        )
+        refuse("#{where}, which is a read: a request asks for one of the person's own acts")
 
       true ->
         :ok
@@ -875,114 +782,7 @@ defmodule Compendium.Tincture.Rules do
     do: "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
 
   defp persons?(operation, declared),
-    do: operation in @persons_controls or declared.consent == :interactive
-
-  defp pick(nil, _declared, _desktop, _streams, _where), do: :ok
-
-  defp pick(%Tincture.Pick{} = pick, declared, desktop, streams, where) do
-    where = "#{where}: the pick"
-
-    with :ok <- picked_stream(pick, desktop, where),
-         {:ok, %Prima.Provider.Stream{shape: shape}} <-
-           Prima.Provider.fetch_stream(streams, pick.stream),
-         {:ok, segments} <- Tincture.pointer_segments(pick.field) |> pointer(where),
-         :ok <- picked_field(pick.stream, shape, segments, pick.field, where) do
-      if Enum.any?(declared.args, &(&1.name == pick.arg)),
-        do: :ok,
-        else:
-          refuse(
-            "#{where} fills #{pick.arg}, which #{declared.tool}.#{declared.action} takes " <>
-              "no argument named"
-          )
-    else
-      {:error, :undeclared_stream} ->
-        refuse("#{where} reads #{pick.stream}, which no provider declares")
-
-      {:error, _} = refusal ->
-        refusal
-    end
-  end
-
-  defp picked_stream(%Tincture.Pick{stream: stream, subject: nil}, desktop, where) do
-    if stream in desktop.data,
-      do: :ok,
-      else: picked_refuse(where, stream)
-  end
-
-  defp picked_stream(%Tincture.Pick{stream: stream, subject: subject}, desktop, where) do
-    if stream == Tincture.feed_results() and subject in desktop.feeds,
-      do: :ok,
-      else: picked_refuse(where, stream)
-  end
-
-  defp picked_refuse(where, stream),
-    do:
-      refuse(
-        "#{where} reads #{stream}, which the canvas does not: a pick reads a stream in " <>
-          "tincture.canvas.data, or #{Tincture.feed_results()} with a feed in tincture.canvas.feeds"
-      )
-
-  defp pointer({:ok, segments}, _where), do: {:ok, segments}
-
-  defp pointer(:error, where),
-    do: refuse("#{where}'s field is no RFC 6901 pointer")
-
-  # A feed's result is the feed's own, a json value whose shape the rules
-  # never see, so a pick from `feed.results` is admitted by its pointer's
-  # form under /result/ and the press checks the value against the feed's
-  # current result. Every other stream's pointer resolves in its shape.
-  defp picked_field(stream, shape, segments, field, where) do
-    cond do
-      stream != Tincture.feed_results() ->
-        resolves(shape, segments, field, where)
-
-      match?(["result", _ | _], segments) ->
-        :ok
-
-      true ->
-        refuse(
-          "#{where}'s field #{field} is outside /result/: a pick from " <>
-            "#{Tincture.feed_results()} reads beneath the feed's result"
-        )
-    end
-  end
-
-  # A pointer walks an object's fields, and resolves only where it ends on
-  # a string, a list of strings or an enum the shape declares. A `json` node declares
-  # nothing beneath it, so a pointer that reaches one, or reaches past it,
-  # resolves to nothing a pick can offer.
-  defp resolves(%{"type" => "json"}, _segments, field, where),
-    do:
-      refuse(
-        "#{where}'s field #{field} reaches a json value in the stream's shape, which " <>
-          "declares no string, list of strings or enum: a pick takes one the shape declares"
-      )
-
-  defp resolves(%{"type" => "enum"}, [], _field, _where), do: :ok
-
-  defp resolves(%{"type" => "string"}, [], _field, _where), do: :ok
-
-  defp resolves(%{"type" => "list", "of" => %{"type" => "string"}}, [], _field, _where), do: :ok
-
-  defp resolves(%{"type" => type}, [], field, where),
-    do:
-      refuse(
-        "#{where}'s field #{field} is #{article(type)} #{type} in the stream's shape: " <>
-          "a pick takes a string, a list of strings or an enum"
-      )
-
-  defp resolves(%{"type" => "object", "fields" => fields}, [segment | rest], field, where) do
-    case Map.fetch(fields, segment) do
-      {:ok, shape} -> resolves(shape, rest, field, where)
-      :error -> refuse("#{where}'s field #{field} names no field of the stream's shape")
-    end
-  end
-
-  defp resolves(_shape, _segments, field, where),
-    do: refuse("#{where}'s field #{field} names no field of the stream's shape")
-
-  defp article(type) when type in ~w(enum integer object), do: "an"
-  defp article(_type), do: "a"
+    do: operation in @persons_acts or declared.consent == :interactive
 
   @doc """
   Whether a canvas's chrome declaration holds: for a declaration whose
@@ -1262,7 +1062,7 @@ defmodule Compendium.Tincture.Rules do
   defp present?(_value), do: true
 
   # Binding, removing or pressing a feed is the person's alone: a bind or a
-  # removal they approve, a press of a control Prism draws. The layout is
+  # removal they approve, a press from the command line or the API. The layout is
   # the person's arrangement of their screen, and Prism alone places frames
   # from it: a tincture that could write it could place, size or raise
   # itself or any other tincture, or take a canvas off the person's screen.

@@ -474,7 +474,7 @@ describe("what a canvas frame is told", () => {
     const seen = told(frame)
     const elsewhere = told(app)
     const {handlers} = mountCanvas(canvasElement({frames: [frame, app]}))
-    const args = {control: "pause-digest", outcome: "accepted"}
+    const card = {call: 1, outcome: "accepted"}
     const prefs = {call: 2, outcome: "saved", document: {}, revision: 1}
     const requested = {call: 3, request: "req_9fKd02LmQpZx7Yt1Rw5sVa"}
     const decided = {call: 3, outcome: "approved"}
@@ -483,8 +483,8 @@ describe("what a canvas frame is told", () => {
     seen.splice(0)
     handlers.canvas_answer({frame: OTHER, verb: "opened", args: opened})
     handlers.canvas_answer({frame: FRAME, verb: "opened", args: opened})
-    handlers.canvas_answer({frame: FRAME, verb: "pressed", args})
-    handlers.canvas_answer({frame: OTHER, verb: "pressed", args})
+    handlers.canvas_answer({frame: FRAME, verb: "card", args: card})
+    handlers.canvas_answer({frame: OTHER, verb: "card", args: card})
     handlers.canvas_answer({frame: OTHER, verb: "prefs", args: prefs})
     handlers.canvas_answer({frame: OTHER, verb: "requested", args: requested})
     handlers.canvas_answer({frame: OTHER, verb: "decided", args: decided})
@@ -495,7 +495,7 @@ describe("what a canvas frame is told", () => {
 
     assert.deepEqual(seen, [
       {verb: "opened", args: opened},
-      {verb: "pressed", args},
+      {verb: "card", args: card},
       {verb: "decided", args: decided}
     ])
     assert.deepEqual(elsewhere, [
@@ -644,9 +644,9 @@ describe("a canvas frame's bridge", () => {
   const {handshake: HANDSHAKES, to_frame: TO_FRAME} = fixture.canvas
   const [{frame: CANVAS, reply: LIVE}] = HANDSHAKES.valid
   const VALIDATION = HANDSHAKES.valid.find(({reply}) => reply.canvas.mode === "validation").reply
-  const PRESS = fixture.shell.find((vector) => vector.verb === "press").message.args
   const OPEN = {ref: "t:local.vault", call: 1}
-  const GRANT = fixture.shell.find((vector) => vector.verb === "grant").message.args
+  const ASK = {widget: "runs"}
+  const SETTINGS = {page: "schedules"}
 
   const connect = ({reply = LIVE, state = "live", frame = CANVAS} = {}) => connectBridge({reply, state, frame})
 
@@ -740,8 +740,8 @@ describe("a canvas frame's bridge", () => {
     const other = {id: "another element"}
     const asks = [
       {v: 1, verb: "open", frame: CANVAS, args: OPEN},
-      {v: 1, verb: "press", frame: CANVAS, args: PRESS},
-      {v: 1, verb: "grant", frame: CANVAS, args: GRANT}
+      {v: 1, verb: "ask", frame: CANVAS, args: ASK},
+      {v: 1, verb: "settings", frame: CANVAS, args: SETTINGS}
     ]
     // An open's call is used once: each one sent carries the next.
     let call = 0
@@ -791,7 +791,6 @@ describe("a canvas frame's bridge", () => {
     const port = bridge.load()
     bridge.hook.lifespan = 0
     const open = (call) => ({v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call}})
-    const press = (call) => ({v: 1, verb: "press", frame: CANVAS, args: {control: "pause-digest", call}})
     const answered = () => bridge.heard.slice(3)
 
     try {
@@ -821,17 +820,17 @@ describe("a canvas frame's bridge", () => {
       // verb is dropped once the wait is over, told it did not run.
       focus({tagName: "IFRAME", id: "another frame"})
       const started = Date.now()
-      port.postMessage(press(2))
+      port.postMessage(open(2))
       await eventually(() => bridge.hook.dropped === 1, {tries: 200})
       assert.ok(Date.now() - started >= FOCUS_WAIT_MS)
       await eventually(() => answered().length === 1)
       assert.deepEqual(answered(), [
-        {v: 1, verb: "pressed", frame: CANVAS, args: {control: "pause-digest", call: 2, outcome: "cancelled"}}
+        {v: 1, verb: "opened", frame: CANVAS, args: {call: 2, outcome: "cancelled"}}
       ])
 
       // Held, and hidden before the focus comes: dropped, never forwarded.
       focus({id: "the composer"})
-      port.postMessage(press(3))
+      port.postMessage(open(3))
       await new Promise((resolve) => setTimeout(resolve, 40)) // sleep-ok: the verb is held, and no event marks that
       stand(bridge.el, "hidden")
       focus(bridge.el)
@@ -847,35 +846,35 @@ describe("a canvas frame's bridge", () => {
     const bridge = connect()
     const port = bridge.load()
     bridge.hook.lifespan = 200
-    const control = (call) => ({v: 1, verb: "press", frame: CANVAS, args: {control: "pause-digest", call}})
+    const open = (call) => ({v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call}})
     const answered = () => bridge.heard.slice(3)
 
     try {
       await eventually(() => bridge.heard.length === 3)
       input(bridge.el)
-      await send(bridge, port, control(1))
-      assert.deepEqual(forwarded(bridge.events), [control(1)])
+      await send(bridge, port, open(1))
+      assert.deepEqual(forwarded(bridge.events), [open(1)])
 
-      // A press, a write and an open inside the lifespan of the first's
-      // spend, the page still holding activation: each dropped at once and
-      // told so, and nothing goes later on its own.
-      await send(bridge, port, control(2))
+      // A second open, a write and a third open inside the lifespan of the
+      // first's spend, the page still holding activation: each dropped at
+      // once and told so, and nothing goes later on its own.
+      await send(bridge, port, open(2))
       await send(bridge, port, {v: 1, verb: "prefs", frame: CANVAS, args: {document: {}, call: 3}})
-      await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call: 5}})
+      await send(bridge, port, open(5))
       assert.equal(bridge.hook.dropped, 3)
       await eventually(() => answered().length === 3)
       assert.deepEqual(answered(), [
-        {v: 1, verb: "pressed", frame: CANVAS, args: {control: "pause-digest", call: 2, outcome: "cancelled", reason: "too_soon"}},
+        {v: 1, verb: "opened", frame: CANVAS, args: {call: 2, outcome: "cancelled", reason: "too_soon"}},
         {v: 1, verb: "prefs", frame: CANVAS, args: {call: 3, outcome: "cancelled", reason: "too_soon", ...LIVE.canvas.prefs}},
         {v: 1, verb: "opened", frame: CANVAS, args: {call: 5, outcome: "cancelled", reason: "too_soon"}}
       ])
       await new Promise((resolve) => setTimeout(resolve, 260))
-      assert.deepEqual(forwarded(bridge.events), [control(1)])
+      assert.deepEqual(forwarded(bridge.events), [open(1)])
 
       // Past the lifespan, the next input's verb goes, as the next input.
       input(bridge.el)
-      await send(bridge, port, control(6))
-      assert.deepEqual(forwarded(bridge.events), [control(1), control(6)])
+      await send(bridge, port, open(6))
+      assert.deepEqual(forwarded(bridge.events), [open(1), open(6)])
       assert.deepEqual(
         bridge.events.filter(({event}) => event === "frame_verb").map(({payload}) => payload.input),
         [1, 2]
@@ -891,7 +890,7 @@ describe("a canvas frame's bridge", () => {
     const bridge = connect()
     const port = bridge.load()
     bridge.hook.lifespan = 200
-    const press = {v: 1, verb: "press", frame: CANVAS, args: PRESS}
+    const ask = {v: 1, verb: "ask", frame: CANVAS, args: ASK}
 
     try {
       // The person presses the chrome; the frame takes focus itself and
@@ -899,14 +898,14 @@ describe("a canvas frame's bridge", () => {
       activation("active")
       chromePress()
       focus(bridge.el)
-      await send(bridge, port, press)
+      await send(bridge, port, ask)
       assert.equal(bridge.hook.dropped, 1)
 
       // A press in the frame right after another press in the chrome too.
       await new Promise((resolve) => setTimeout(resolve, 220))
       input(bridge.el)
       chromePress()
-      await send(bridge, port, press)
+      await send(bridge, port, ask)
       assert.equal(bridge.hook.dropped, 2)
 
       assert.deepEqual(forwarded(bridge.events), [])
@@ -923,65 +922,62 @@ describe("a canvas frame's bridge", () => {
     const bridge = connect()
     const port = bridge.load()
     bridge.hook.lifespan = 200
-    const press = {v: 1, verb: "press", frame: CANVAS, args: PRESS}
+    const ask = {v: 1, verb: "ask", frame: CANVAS, args: ASK}
 
     try {
       focus(bridge.el)
-      await send(bridge, port, press)
+      await send(bridge, port, ask)
       assert.equal(bridge.hook.dropped, 1)
       assert.deepEqual(forwarded(bridge.events), [])
 
       // A fresh input of the person's past the lifespan carries the next.
       await new Promise((resolve) => setTimeout(resolve, 220))
       input(bridge.el)
-      await send(bridge, port, press)
-      assert.deepEqual(forwarded(bridge.events), [press])
+      await send(bridge, port, ask)
+      assert.deepEqual(forwarded(bridge.events), [ask])
     } finally {
       bridge.close()
       port.close()
     }
   })
 
-  test("a press of a control, a write or an open dropped for want of input is told it did not run, naming no reason; the shell's answers are posted once", async () => {
+  test("a write or an open dropped for want of input is told it did not run, naming no reason; the shell's answers are posted once", async () => {
     const bridge = connect()
     const {el} = bridge
     const tell = (verb, args) => el.dispatchEvent(new CustomEvent(TO_CANVAS_EVENT, {detail: {verb, args}}))
-    const pressed = {control: "pause-digest", call: 4, outcome: "accepted"}
+    const accepted = {call: 4, outcome: "accepted"}
 
     // An answer before the handshake is held for nothing.
-    tell("pressed", pressed)
+    tell("card", accepted)
     const port = bridge.load()
 
     try {
       await eventually(() => bridge.heard.length === 3)
       activation("inactive")
-      const press = {control: "pause-digest", value: "sch_1", call: 1}
-      await send(bridge, port, {v: 1, verb: "press", frame: CANVAS, args: press})
       await send(bridge, port, {v: 1, verb: "prefs", frame: CANVAS, args: {document: {widgets: {}}, call: 2}})
       // An open with the page holding activation but another element its
       // active element for the whole of the wait for the frame's focus.
       activation("active")
       focus({id: "another element"})
       await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call: 3}})
-      await eventually(() => bridge.heard.length === 6)
-      assert.equal(bridge.hook.dropped, 3)
+      await eventually(() => bridge.heard.length === 5)
+      assert.equal(bridge.hook.dropped, 2)
       assert.deepEqual(forwarded(bridge.events), [])
       // Each told it did not run under the call it was sent with.
       assert.deepEqual(bridge.heard.slice(3), [
-        {v: 1, verb: "pressed", frame: CANVAS, args: {control: "pause-digest", call: 1, outcome: "cancelled"}},
         {v: 1, verb: "prefs", frame: CANVAS, args: {call: 2, outcome: "cancelled", ...LIVE.canvas.prefs}},
         {v: 1, verb: "opened", frame: CANVAS, args: {call: 3, outcome: "cancelled"}}
       ])
 
       // The shell's answer, once; a write's answer moves what the bridge
       // holds for the next one it answers itself.
-      tell("pressed", pressed)
+      tell("card", accepted)
       const saved = {call: 5, outcome: "saved", document: {widgets: {runs: {on: false}}, canvas: {}}, revision: 9}
       tell("prefs", saved)
       await send(bridge, port, {v: 1, verb: "prefs", frame: CANVAS, args: {document: {}, call: 6}})
-      await eventually(() => bridge.heard.length === 9)
-      assert.deepEqual(bridge.heard.slice(6), [
-        {v: 1, verb: "pressed", frame: CANVAS, args: pressed},
+      await eventually(() => bridge.heard.length === 8)
+      assert.deepEqual(bridge.heard.slice(5), [
+        {v: 1, verb: "card", frame: CANVAS, args: accepted},
         {v: 1, verb: "prefs", frame: CANVAS, args: saved},
         {v: 1, verb: "prefs", frame: CANVAS, args: {...saved, call: 6, outcome: "cancelled"}}
       ])
@@ -1027,18 +1023,18 @@ describe("a canvas frame's bridge", () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
 
-  test("duplicate page call cannot cancel a pending real press", async () => {
+  test("duplicate page call cannot cancel a pending real open", async () => {
     const page = await connectPage()
     page.hook.lifespan = 0
 
     try {
       input(page.el)
       let settled
-      const pressing = page.api.press("pause-digest", "sch_first").then((answer) => (settled = answer))
+      const opening = page.api.open("t:local.vault").then((answer) => (settled = answer))
       await eventually(() => forwarded(page.events).length === 1)
       const [message] = forwarded(page.events)
 
-      // The page posts the press again: under no input, and under one.
+      // The page posts the open again: under no input, and under one.
       activation("inactive")
       await forge(page, message)
       assert.equal(settled, undefined)
@@ -1046,14 +1042,14 @@ describe("a canvas frame's bridge", () => {
       await forge(page, message)
       assert.equal(forwarded(page.events).length, 1)
 
-      page.tell("pressed", {control: "pause-digest", call: message.args.call, outcome: "accepted"})
-      assert.deepEqual({...(await pressing)}, {outcome: "accepted"})
+      page.tell("opened", {call: message.args.call, outcome: "opened"})
+      assert.deepEqual({...(await opening)}, {outcome: "opened"})
     } finally {
       page.close()
     }
   })
 
-  test("forged page press with pending write call cannot settle that write", async () => {
+  test("forged page open with pending write call cannot settle that write", async () => {
     const page = await connectPage()
 
     try {
@@ -1064,7 +1060,7 @@ describe("a canvas frame's bridge", () => {
       const [{args: {call}}] = forwarded(page.events)
 
       activation("inactive")
-      await forge(page, {v: 1, verb: "press", frame: CANVAS, args: {control: "pause-digest", call}})
+      await forge(page, {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call}})
       assert.equal(settled, undefined)
 
       const document = {widgets: {runs: {on: false}}, canvas: {}}
@@ -1079,25 +1075,25 @@ describe("a canvas frame's bridge", () => {
     const bridge = connect()
     const port = bridge.load()
     bridge.hook.lifespan = 0
-    const press = {v: 1, verb: "press", frame: CANVAS, args: PRESS}
-    const grant = {v: 1, verb: "grant", frame: CANVAS, args: GRANT}
+    const ask = {v: 1, verb: "ask", frame: CANVAS, args: ASK}
+    const settings = {v: 1, verb: "settings", frame: CANVAS, args: SETTINGS}
 
     try {
       input(bridge.el)
       bridge.el.wrapper.inert = true
-      await send(bridge, port, press)
-      await send(bridge, port, grant)
+      await send(bridge, port, ask)
+      await send(bridge, port, settings)
       bridge.el.wrapper.inert = false
       bridge.el.wrapper.dataset.canvasShown = "false"
-      await send(bridge, port, press)
-      await send(bridge, port, grant)
+      await send(bridge, port, ask)
+      await send(bridge, port, settings)
       assert.equal(forwarded(bridge.events).length, 0)
 
-      // The positive control: shown and not inert, the same press and grant pass.
+      // The positive control: shown and not inert, the same ask and settings pass.
       bridge.el.wrapper.dataset.canvasShown = "true"
-      await send(bridge, port, press)
-      await send(bridge, port, grant)
-      assert.deepEqual(forwarded(bridge.events), [press, grant])
+      await send(bridge, port, ask)
+      await send(bridge, port, settings)
+      assert.deepEqual(forwarded(bridge.events), [ask, settings])
     } finally {
       bridge.close()
       port.close()
@@ -1202,13 +1198,13 @@ describe("a canvas frame's bridge", () => {
     })
   }
 
-  test("a validation frame's open, press and grant are dropped, pressed or not; its ready and failed reach the view", async () => {
+  test("a validation frame's open, ask and settings are dropped, pressed or not; its ready and failed reach the view", async () => {
     const bridge = connect({reply: VALIDATION})
     const port = bridge.load()
     const asks = [
       {v: 1, verb: "open", frame: CANVAS, args: OPEN},
-      {v: 1, verb: "press", frame: CANVAS, args: PRESS},
-      {v: 1, verb: "grant", frame: CANVAS, args: GRANT}
+      {v: 1, verb: "ask", frame: CANVAS, args: ASK},
+      {v: 1, verb: "settings", frame: CANVAS, args: SETTINGS}
     ]
     const passes = [
       {v: 1, verb: "ready", frame: CANVAS, args: {}},
@@ -1221,6 +1217,38 @@ describe("a canvas frame's bridge", () => {
       for (const message of [...asks, ...passes]) await send(bridge, port, message)
       assert.deepEqual(forwarded(bridge.events), passes)
       assert.equal(bridge.hook.dropped, asks.length)
+    } finally {
+      bridge.close()
+      port.close()
+    }
+  })
+
+  test("a canvas's request, grant and press reach no view and are answered nothing, whatever the person's input", async () => {
+    const bridge = connect()
+    const port = bridge.load()
+    bridge.hook.lifespan = 0
+    const [request] = fixture.shell.filter(({verb}) => verb === "request").map(({message}) => ({...message, frame: CANVAS}))
+    const asks = [
+      request,
+      {v: 1, verb: "grant", frame: CANVAS, args: {ref: "r:local.openai"}},
+      {v: 1, verb: "press", frame: CANVAS, args: {control: "pause-digest", call: 1}}
+    ]
+
+    try {
+      await eventually(() => bridge.heard.length === 3)
+      for (const state of ["inactive", "active"]) {
+        activation(state)
+        focus(bridge.el)
+        for (const message of asks) await send(bridge, port, message)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: room for a stray answer to arrive
+      assert.deepEqual(forwarded(bridge.events), [])
+      assert.equal(bridge.hook.dropped, 2 * asks.length)
+      assert.deepEqual(bridge.heard.slice(3), [])
+
+      // The positive control: on the same input, the canvas's open reaches the view.
+      await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: OPEN})
+      assert.deepEqual(forwarded(bridge.events), [{v: 1, verb: "open", frame: CANVAS, args: OPEN}])
     } finally {
       bridge.close()
       port.close()
@@ -1242,7 +1270,7 @@ describe("a canvas frame's bridge", () => {
     bridge.hook.lifespan = 0
     const pressed = () => {
       input(bridge.el)
-      api.press(PRESS.binding, PRESS.action)
+      api.ask(ASK.widget)
     }
 
     try {
@@ -1262,7 +1290,7 @@ describe("a canvas frame's bridge", () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
 
       assert.deepEqual(states, ["live", "frozen", "live"])
-      assert.deepEqual(forwarded(bridge.events), [{v: 1, verb: "press", frame: CANVAS, args: PRESS}])
+      assert.deepEqual(forwarded(bridge.events), [{v: 1, verb: "ask", frame: CANVAS, args: ASK}])
       assert.equal(bridge.hook.dropped, 1)
     } finally {
       bridge.close()
@@ -1284,13 +1312,9 @@ describe("a canvas frame's bridge", () => {
   })
 })
 
-describe("a request, from an app's frame as from a canvas's", () => {
-  const [{frame: CANVAS, reply: LIVE}] = fixture.canvas.handshake.valid
+describe("a request, from an app's frame", () => {
   const APP = {credential: "frm.v1.app"}
-  const KINDS = [
-    {kind: "app", frame: FRAME, reply: APP, app: true, opened: 1},
-    {kind: "canvas", frame: CANVAS, reply: LIVE, app: false, opened: 3}
-  ]
+  const KINDS = [{kind: "app", frame: FRAME, reply: APP, app: true, opened: 1}]
   const [ASK] = fixture.shell.filter(({verb}) => verb === "request").map(({message}) => message.args)
   const request = (frame, call) => ({v: 1, verb: "request", frame, args: {...ASK, call}})
   const cancelled = (frame, call, reason = null) => ({
@@ -1490,7 +1514,7 @@ describe("a request, from an app's frame as from a canvas's", () => {
     try {
       await eventually(() => bridge.heard.length === 1)
       for (const {verb, args} of rows) tell(verb, args)
-      tell("pressed", {control: "pause-digest", call: 3, outcome: "accepted"})
+      tell("card", {call: 3, outcome: "accepted"})
       tell("prefs", {call: 3, outcome: "saved", document: {}, revision: 1})
       tell("posture", {posture: "desk"})
       tell("decided", {call: 3, outcome: "approved", reason: "declined"})

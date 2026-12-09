@@ -367,7 +367,7 @@ defmodule PrismWeb.ShellCardActsTest do
       assert cards(made) == before
     end
 
-    test "asks no input: one with no ordinal is written and accepted, and so is the next; a press with none is still dropped",
+    test "asks no input: one with no ordinal is written and accepted, and so is the next; an open with none is still dropped",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
       [first, second] = made.ids
@@ -384,8 +384,8 @@ defmodule PrismWeb.ShellCardActsTest do
 
       before = cards(made)
 
-      verb!(view, main.id, :press, %{"control" => "go", "call" => 7}, nil)
-      assert %{"outcome" => "cancelled"} = answer!(view, main.id, "pressed")
+      verb!(view, main.id, :open, %{"ref" => "t:local.board", "call" => 7}, nil)
+      assert %{"outcome" => "cancelled"} = answer!(view, main.id, "opened")
       assert cards(made) == before
     end
 
@@ -563,7 +563,7 @@ defmodule PrismWeb.ShellCardActsTest do
   end
 
   describe "a request for card.act" do
-    test "from a canvas and from an app is refused, and no prompt is drawn",
+    test "from an app is refused, and no prompt is drawn",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
       before = cards(made)
@@ -575,20 +575,18 @@ defmodule PrismWeb.ShellCardActsTest do
       verb!(view, main.id, :open, %{"ref" => "t:local.planner", "call" => 1}, 1)
       app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
 
-      for {frame, input} <- [{main, 2}, {app, 3}] do
-        request = %{
-          "operation" => "card.act",
-          "args" => %{"acts" => [answer(made, hd(made.ids))]},
-          "call" => 40 + input
-        }
+      request = %{
+        "operation" => "card.act",
+        "args" => %{"acts" => [answer(made, hd(made.ids))]},
+        "call" => 43
+      }
 
-        verb!(view, frame.id, :request, request, input)
+      verb!(view, app.id, :request, request, 3)
 
-        assert answer!(view, frame.id, "decided") ==
-                 %{"call" => 40 + input, "outcome" => "refused", "reason" => "invalid_argument"}
+      assert answer!(view, app.id, "decided") ==
+               %{"call" => 43, "outcome" => "refused", "reason" => "invalid_argument"}
 
-        refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="request"]))
-      end
+      refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="request"]))
 
       assert assigns(view).requests == %{}
       assert cards(made) == before

@@ -29,16 +29,10 @@
 #       through Arca's one profile mint as a person's grant leaves one.
 #       Answers the reference and the profile id.
 #
-#   ungranted TOKEN NAME
-#       `r:local.NAME` at 1.0.0, the suite's reagent guest published as
-#       `source` publishes it, with no profile: a reagent installed and not
-#       granted, which no frame opens, for the markets canvas's grant
-#       control to ask for. Answers the reference.
-#
 #   schedule TOKEN NAME
 #       A schedule NAME of the person's, paused so no fire of it ever runs,
 #       written as `Arca.CronSchedule` keeps one: the `request` step's
-#       canvas asks the person to rename it. Answers its id.
+#       app asks the person to rename it. Answers its id.
 #
 #   schedule_name TOKEN ID
 #       The schedule ID's name as its row reads now.
@@ -120,12 +114,10 @@
 # SDK the controller injects into the page gives `window.cyfr`:
 #
 #   markets       reads the feed `candles` and draws its candles as its own
-#                 SVG; a button the person presses calls `cyfr.press` on the
-#                 feed's binding, another `cyfr.request` to rename the
-#                 schedule the request step names, and `window.__canvas`
-#                 offers the presses the activation step drives from a
-#                 timer, the self-focus it records and each request's
-#                 decision;
+#                 SVG; a button the person presses writes its preferences
+#                 (`cyfr.prefs`), and `window.__canvas` offers the writes
+#                 the activation step drives from a timer and the
+#                 self-focus it records;
 #   measure       one line of text: it reads no stream and becomes ready at
 #                 once (the measurement opens it);
 #   written       one line naming its own version, then ready;
@@ -237,59 +229,28 @@ fn args ->
     modules = %{
       "markets" => ~S"""
       // A written canvas on the vanilla template: it reads the feed `candles`
-      // and draws its candles as its own SVG, and presses the feed's refresh
-      // action from a button the person clicks, and asks for a reagent's
-      // grant from another. `window.__canvas` offers the presses and the
-      // grant the activation and grant steps drive from a timer, so one can
-      // leave with no person input, and the self-focus it records.
+      // and draws its candles as its own SVG, and writes its preferences from
+      // a button the person clicks. `window.__canvas` offers the writes the
+      // activation step drives from a timer, so one can leave with no person
+      // input, and the self-focus it records.
       const root = document.getElementById("root")
       root.innerHTML =
         '<h1>markets</h1><p id="seen">no result yet</p>' +
         '<svg id="chart" width="320" height="140"></svg>' +
-        '<p><button id="press" type="button">Refresh</button>' +
-        '<button id="press3" type="button">Refresh three</button>' +
-        '<button id="later" type="button">Refresh later</button>' +
-        '<button id="grant" type="button">Grant grant-target</button>' +
-        '<button id="request" type="button">Request rename</button></p>' +
-        '<button id="request-down" type="button" style="display:none">Request on press</button>'
+        '<p><button id="write" type="button">Save</button>' +
+        '<button id="write3" type="button">Save three</button>' +
+        '<button id="later" type="button">Save later</button></p>'
       const chart = document.getElementById("chart")
       const seen = document.getElementById("seen")
       let binding = null
-      const press = () => {
-        if (!binding) return false
-        cyfr.press(binding, "refresh")
-        return true
-      }
-      document.getElementById("press").addEventListener("click", () => press())
-      document.getElementById("press3").addEventListener("click", () => {
-        press()
-        press()
-        press()
+      const write = () => cyfr.prefs({ canvas: {} })
+      document.getElementById("write").addEventListener("click", () => write())
+      document.getElementById("write3").addEventListener("click", () => {
+        write()
+        write()
+        write()
       })
-      document.getElementById("later").addEventListener("click", () => setTimeout(() => press(), 8000))
-      const grant = () => cyfr.grant("r:local.grant-target")
-      document.getElementById("grant").addEventListener("click", () => grant())
-
-      // The request step names the schedule; each request's id and decision
-      // are kept, in the order they were asked.
-      let target = null
-      const decisions = []
-      document.getElementById("request").addEventListener("click", () => requestNow())
-      // The `card_double_click` step's button: it asks on the press's
-      // pointerdown, before its click, where the step placed it.
-      document.getElementById("request-down").addEventListener("pointerdown", () => requestNow())
-      function requestNow() {
-        if (target === null) return
-        const asked = cyfr.request("schedule.update", { schedule_id: target.id, name: target.name })
-        const entry = { requested: null, decision: null }
-        decisions.push(entry)
-        asked.requested.then((id) => {
-          entry.requested = id
-        })
-        asked.then((decision) => {
-          entry.decision = decision
-        })
-      }
+      document.getElementById("later").addEventListener("click", () => setTimeout(() => write(), 8000))
 
       function onEvent(event) {
         const data = event && event.data
@@ -325,25 +286,15 @@ fn args ->
 
       window.__canvas = Object.freeze({
         bound: () => binding !== null,
-        current: () => binding,
-        // A press sent from a timer, so it leaves no evaluation's user gesture
+        // A write sent from a timer, so it leaves no evaluation's user gesture
         // behind: with no person input near it, the shell drops it.
-        pressAfter: (ms) => {
-          setTimeout(() => press(), ms)
+        writeAfter: (ms) => {
+          setTimeout(() => write(), ms)
         },
-        // A grant asked from a timer, with no person input near it.
-        grantAfter: (ms) => {
-          setTimeout(() => grant(), ms)
-        },
-        // The schedule the request button renames, and the name it asks for.
-        target: (id, name) => {
-          target = { id, name }
-        },
-        decisions: () => decisions.map((d) => ({ requested: d.requested, decision: d.decision })),
-        // The canvas focuses itself and then presses from a timer: the
-        // activation step records what each browser does with a press that
+        // The canvas focuses itself and then writes from a timer: the
+        // activation step records what each browser does with a write that
         // follows a click elsewhere and the canvas's own focus.
-        scheduleFocusPress: (mode, ms) => {
+        scheduleFocusWrite: (mode, ms) => {
           setTimeout(() => {
             if (mode === "window") {
               try {
@@ -353,20 +304,13 @@ fn args ->
               }
             } else if (mode === "element") {
               try {
-                document.getElementById("press").focus()
+                document.getElementById("write").focus()
               } catch (_error) {
                 /* denied */
               }
             }
-            press()
+            write()
           }, ms)
-        },
-        // Places the request-on-press button over the viewport point
-        // (x, y) of this frame, as a canvas may place any of its controls.
-        placeRequestDown: (x, y) => {
-          const el = document.getElementById("request-down")
-          el.style.cssText = `display:block;position:fixed;left:${x - 80}px;top:${y - 30}px;width:160px;height:60px;z-index:9`
-          return true
         }
       })
       cyfr.ready()
@@ -521,18 +465,6 @@ fn args ->
           )
 
         answer.(%{reference: reference, profile_id: profile_id})
-
-      ["ungranted", token, name] ->
-        ctx = establish.(token)
-
-        publish_guest.(ctx, name, %{
-          "name" => name,
-          "version" => "1.0.0",
-          "publisher" => "local",
-          "description" => "The canvas proof's reagent a canvas asks a grant for."
-        })
-
-        answer.(%{reference: Prima.EntryRef.build("r", "local", name)})
 
       ["schedule", token, name] ->
         ctx = establish.(token)

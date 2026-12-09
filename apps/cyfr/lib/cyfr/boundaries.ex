@@ -471,8 +471,8 @@ defmodule Cyfr.Boundaries do
           "its own checks, so the gate answers the wait early only then (`waiting/0`). " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
           "checks read and the kinds and actions an agent's tools read, and " <>
-          "`Sanctum.Streams` the subject an opening admits, which a control's pick " <>
-          "reads its stream for (`admitted_subject/3`), and " <>
+          "`Sanctum.Streams` the subject an opening admits, which a canvas's acts on " <>
+          "cards read their thread's cards for (`admitted_subject/3`), and " <>
           "`Sanctum.Refusals` renders a refusal's one sentence. `Sanctum.VirtualTools` " <>
           "declares the virtual tools an agent's source and the assistant's agent read. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
@@ -1939,9 +1939,9 @@ defmodule Cyfr.Boundaries do
       revalidate_session: 1,
       stands?: 2
     ],
-    # `authorize_stream/2`: a desktop's control with a pick reads the
-    # picked stream's current state at the press, admitted as the
-    # stream's open would be (`Compendium.Desktop`). `validate_arguments/2`:
+    # `authorize_stream/2`: a canvas's acts on cards read their thread's
+    # cards' current state, admitted as the stream's open would be
+    # (`Compendium.Desktop`). `validate_arguments/2`:
     # a frame's request is held to its operation's declaration before the
     # person is asked, so an approval never meets a refusal the request
     # could have had. `follows_setting?/2`: the actions that follow the

@@ -1737,11 +1737,9 @@ defmodule Cyfr.DocsDriftTest do
     end
   end
 
-  # A feed's press is an external operation and nothing narrower: the shell
-  # sends a canvas's press to it, and the CLI and the API reach it as any
-  # external operation, never from a chain. So the tincture guide says that
-  # from a canvas only a press the shell forwards on the person's own input
-  # runs it, and the integration guide's press row says who reaches it.
+  # A feed's press is an external operation and nothing narrower: the CLI
+  # and the API reach it as any external operation, never from a chain, and
+  # the integration guide's press row says who reaches it.
   test "a feed's press is an external operation" do
     %Prima.Operation{planes: planes} = Map.fetch!(operations("feed"), "press")
 
@@ -1754,26 +1752,20 @@ defmodule Cyfr.DocsDriftTest do
           backquoted(action) == ["press"],
           do: row
 
-    assert SourceTree.read(Path.join(@repo_root, "tincture-guide.md")) =~
-             "From a canvas, a feed's action runs only on a press the shell forwards within " <>
-               "moments of the person's own input, never from a script on its own",
-           "tincture-guide.md does not say that from a canvas only a press forwarded on the " <>
-             "person's own input runs a feed's action"
-
     assert [row] = press, "integration-guide.md's feed table has no single `press` row"
 
     assert List.last(row) =~ "the CLI and the API reach it",
            "integration-guide.md's `press` row does not say the CLI and the API reach it"
   end
 
-  # The bridge forwards a canvas's `open` or `press` while the shell holds
-  # the person's activation and the canvas's frame is focused: neither
-  # names the input as the canvas's, so a click elsewhere in the shell or
-  # in a sibling frame can precede it. What the canvas skill, the guides
-  # and the SDK's `open` and `press` say of it is that much and no more;
-  # and no text of the canvas's rules says a canvas runs only while shown,
-  # since a hidden canvas's script runs on and only its reads and acts stop.
-  test "a canvas's open and press are said to pass only within moments of the person's own input" do
+  # The bridge forwards a canvas's `open` while the shell holds the
+  # person's activation and the canvas's frame is focused: it does not name
+  # the input as the canvas's, so a click elsewhere in the shell or in a
+  # sibling frame can precede it. What the canvas skill says of it is that
+  # much, and neither it, the guides nor the SDK say more; and no text of
+  # the canvas's rules says a canvas runs only while shown, since a hidden
+  # canvas's script runs on and only its reads and acts stop.
+  test "a canvas's open is said to pass only within moments of the person's own input" do
     said = "within moments of the person's own input, never from a script on its own"
 
     claims = [
@@ -1787,8 +1779,10 @@ defmodule Cyfr.DocsDriftTest do
       "runs only while"
     ]
 
+    skill = "seed/aqua/scrolls/cyfr/skills/canvas/SKILL.md"
+
     for file <- [
-          "seed/aqua/scrolls/cyfr/skills/canvas/SKILL.md",
+          skill,
           "tincture-guide.md",
           "integration-guide.md",
           "apps/cyfr/assets/js/sdk/client.js"
@@ -1799,11 +1793,11 @@ defmodule Cyfr.DocsDriftTest do
         |> SourceTree.read()
         |> String.replace(~r/[ \t]*\n[ \t]*(\*[ \t]+)?/, " ")
 
-      assert text =~ said, "#{file} does not say a canvas's open and press pass only #{said}"
+      if file == skill,
+        do: assert(text =~ said, "#{file} does not say a canvas's open passes only #{said}")
 
       for claim <- claims,
-          do:
-            refute(text =~ claim, "#{file} says a canvas's open or press comes from \"#{claim}\"")
+          do: refute(text =~ claim, "#{file} says a canvas's open comes from \"#{claim}\"")
     end
 
     rules =
@@ -2002,8 +1996,6 @@ defmodule Cyfr.DocsDriftTest do
     open: "ref, subject",
     title: "title",
     credential: "name",
-    press: "control, value",
-    grant: "ref",
     prefs: "document",
     ask: "widget",
     settings: "page, ref",
@@ -2064,9 +2056,6 @@ defmodule Cyfr.DocsDriftTest do
       "| `canvas` | #{list.(keys.(%Prima.Manifest.Tincture.Desktop{}))}, each optional |",
       "| `canvas.data[]`, `canvas.feeds[]` | at most #{bounds.names} each: a stream's name, " <>
         "a feed's name |",
-      "| `canvas.controls[]` | #{list.(keys.(%Prima.Manifest.Tincture.Control{id: "", label: "", operation: ""}))}: " <>
-        "at most #{bounds.controls}; `label` 1 to #{bounds.label_points} code points |",
-      "| `canvas.controls[].pick` | #{list.(keys.(%Prima.Manifest.Tincture.Pick{stream: "", field: "", arg: ""}))} |",
       "| `canvas.prefs` | `canvas`, `widgets`: at most #{bounds.widgets} widgets, each section " <>
         "at most #{bounds.fields} `fields` of #{list.(Prima.Manifest.Tincture.field_types())}; " <>
         "`string` `max` #{string_from} to #{string_to}; `enum` #{values_from} to #{values_to} " <>

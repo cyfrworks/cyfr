@@ -123,13 +123,6 @@ defmodule Prima.TinctureWire do
       non-empty string as the vault takes it. The value is typed into the
       shell and goes to the vault; the frame is told only that the prompt
       closed and whether an entry was saved;
-    * `press` — press a feed's action: `args.binding`, a binding id
-      (`Prima.Feed.binding_id?/1`), and `args.action`, the action's name
-      (`Prima.Feed.name?/1`), exactly those two; or press a control the
-      desktop declares: `args.control`, its id (`control?/1`), `args.call`,
-      the number the frame gives this press (`call?/1`), which its answer
-      carries back, and, for a control with a pick, `args.value`, the
-      picked string (`press_value?/1`);
     * `prefs` — write the desktop's preferences: `args.document`, an
       object (what it may hold is `Prima.CanvasPrefs`'), and `args.call`,
       the number its answer carries back;
@@ -139,17 +132,12 @@ defmodule Prima.TinctureWire do
       (`page?/1`), and optionally `args.ref` (`subject_id?/1`), the record
       on that page to open at; which pages exist, and which take a record,
       are Prism's;
-    * `grant` — ask for the person's grant to an entry: `args.ref`, an
-      entry's reference (`Prima.EntryRef`), a reagent's or a
-      tincture's, at a version or none, and nothing else. Which entry it
-      names, and whether the person is asked, are the shell's; the person
-      confirms in CYFR's own prompt;
-    * `request` — ask the person for an act only they may do:
+    * `request` — an app's: ask the person for an act only they may do:
       `args.operation`, `grant` or an operation's name (`tool.action`,
       `request_operation?/1`), `args.args`, its arguments (an object; for
-      a grant exactly `ref`, an entry's reference as `grant` takes one),
+      a grant exactly `ref`, an entry's reference, `Prima.EntryRef`),
       and `args.call`, the number its answers carry back (`call?/1`).
-      Which operations a frame may ask for, what the person is shown and
+      Which operations an app may ask for, what the person is shown and
       what runs are the shell's: the frame performs nothing;
     * `failed` — the page failed: `args.stage`, `load` or `runtime`
       (`stages/0`);
@@ -182,13 +170,13 @@ defmodule Prima.TinctureWire do
   asks the shell for the person's own chord, which tiles the active
   tincture or moves threads, and which frame is shown is otherwise the
   shell's and the person's. Which verbs the shell acts on is the shell's,
-  by the frame's kind: `press`, `failed`, `grant`, `prefs`, `ask`,
-  `settings`, `show` and `card` only from a canvas (`canvas_verbs/0`), and
-  `request` and `key` from any frame.
+  by the frame's kind: `failed`, `prefs`, `ask`, `settings`, `show` and
+  `card` only from a canvas (`canvas_verbs/0`), `request` only from an
+  app, and `key` from any frame. A canvas runs no operation and asks the
+  person for none.
 
-  The shell answers a frame's `request`, and a canvas's press of a
-  control whose operation the person approves first, over the frame's
-  port under the call's number: `requested` (`requested/2`), exactly
+  The shell answers an app's `request` over the frame's port under the
+  call's number: `requested` (`requested/2`), exactly
   `call` and `request`, the request's id (`request_id?/1`), once the
   person is asked; then `decided` (`decided/3`), exactly `call` and
   `outcome` (`request_outcomes/0`), with `reason` exactly when the
@@ -238,25 +226,22 @@ defmodule Prima.TinctureWire do
   and `thread` from the frame's credential, never from anything a frame or
   a page sends. The
   shell's later messages to a canvas over its port (`canvas`, `posture`,
-  `covered`, `installed`, `state`, `pressed`, `prefs` and `card`) are JavaScript
-  on both ends; `pressed` answers a control's press, exactly `control`,
-  the press's `call` and `outcome` (`press_outcomes/0`), with `reason`, a
-  refusal's class (`Prima.Refusal.classes/0`), exactly when refused;
-  `prefs` answers a `prefs` write, exactly its `call`, `outcome`
+  `covered`, `installed`, `state`, `prefs` and `card`) are JavaScript
+  on both ends; `prefs` answers a `prefs` write, exactly its `call`, `outcome`
   (`prefs_outcomes/0`), `document` and `revision` (the stored document as
   the shell now holds it), with `reason` exactly when refused; `card`
   answers a `card` send, exactly its `call` and `outcome` (`accepted`,
   `refused` or `cancelled`), with `reason`, a refusal's class, and `at`, the
-  index of the entry refused, exactly when refused. A press or a write,
-  `cancelled`, may name `too_soon` (`cancel_reasons/0`): the shell's end
+  index of the entry refused, exactly when refused. A write, `cancelled`,
+  may name `too_soon` (`cancel_reasons/0`): the shell's end
   of the port forwards a canvas's verb for the person only while the
   shell's page holds activation that no input in its chrome and no
   earlier verb has spent, and drops one sent within the activation's
   lifespan of the last spend at once, never holding it. A `card` needs no
   input of the person's and spends none: the shell's end of the port
   forwards it from the shown, live canvas, and answers one it drops
-  `cancelled`, never naming a reason. A frame numbers its presses of a
-  control, its writes and its sends upward, one count for all, and the
+  `cancelled`, never naming a reason. A frame numbers its opens, its
+  writes and its sends upward, one count for all, and the
   shell's end of its port drops one numbered no higher than the last,
   unanswered; the frame matches each answer to the call it is still
   waiting on by `call` and the answer's verb, never by order, and an
@@ -267,8 +252,8 @@ defmodule Prima.TinctureWire do
   `max_installed_icon/0` code points or null; and `open`, whether the
   tincture is open over the canvas.
 
-  A tincture's frame is answered `requested` and `decided` over its port as a
-  canvas is, and nothing else of a canvas's messages.
+  An app's frame is answered `requested` and `decided` over its port, and
+  none of a canvas's messages.
 
   `tests/fixtures/tincture_wire.json` holds one example of each request,
   one public request, one refusal, the stream connection's messages each
@@ -294,8 +279,8 @@ defmodule Prima.TinctureWire do
   @idle_ms 60_000
   @close_codes %{unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000, closing: 1001}
 
-  @verbs ~w(open close title ready credential press failed grant prefs ask settings request show card key)a
-  @canvas_verbs ~w(press failed grant prefs ask settings show card)a
+  @verbs ~w(open close title ready credential failed prefs ask settings request show card key)a
+  @canvas_verbs ~w(failed prefs ask settings show card)a
   @stages ~w(load runtime)
   @key_directions ~w(previous next)
 
@@ -314,11 +299,9 @@ defmodule Prima.TinctureWire do
   @appearance_modes ~w(light dark)
   @max_safe_area 512
   @max_person_name 128
-  @max_press_value 256
   @max_file_id 512
   @max_call 2_147_483_647
   @open_outcomes ~w(opened refused cancelled)
-  @press_outcomes ~w(accepted refused cancelled)
   @prefs_outcomes ~w(saved stale refused cancelled)
   @card_outcomes ~w(accepted refused cancelled)
   @card_set_fields ~w(title text params)
@@ -345,7 +328,7 @@ defmodule Prima.TinctureWire do
                  )
   # CYFR's own ceiling on a canonical name, not WIT's.
   @max_function_name_bytes 512
-  # A control's or a widget's id, as the canvas block spells them.
+  # A widget's id, as the canvas block spells it.
   @desktop_id ~r/\A[a-z][a-z0-9_-]{0,62}\z/
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
   @subject_id ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@\/-]{0,255}\z/
@@ -368,9 +351,7 @@ defmodule Prima.TinctureWire do
           | :title
           | :ready
           | :credential
-          | :press
           | :failed
-          | :grant
           | :prefs
           | :ask
           | :settings
@@ -435,9 +416,8 @@ defmodule Prima.TinctureWire do
   def verbs, do: @verbs
 
   @doc """
-  The shell verbs the shell takes from a canvas alone, `press`, `failed`,
-  `grant`, `prefs`, `ask`, `settings`, `show` and `card`: from any other
-  frame it drops them.
+  The shell verbs the shell takes from a canvas alone, `failed`, `prefs`,
+  `ask`, `settings`, `show` and `card`: from any other frame it drops them.
   """
   @spec canvas_verbs() :: [verb()]
   def canvas_verbs, do: @canvas_verbs
@@ -446,28 +426,17 @@ defmodule Prima.TinctureWire do
   @spec stages() :: [String.t()]
   def stages, do: @stages
 
-  @doc "Whether `id` is a canvas control's id, as the canvas block spells one."
-  @spec control?(term()) :: boolean()
-  def control?(id), do: is_binary(id) and Regex.match?(@desktop_id, id)
-
   @doc "Whether `id` is a widget's id, as the canvas block's `prefs` spells one."
   @spec widget?(term()) :: boolean()
-  def widget?(id), do: control?(id)
+  def widget?(id), do: is_binary(id) and Regex.match?(@desktop_id, id)
 
   @doc "Whether `page` is a page's key as Prism names its pages: a lowercase name."
   @spec page?(term()) :: boolean()
   def page?(page), do: is_binary(page) and Regex.match?(@page, page)
 
   @doc """
-  Whether `value` is a value a press picks: text of 1 to
-  #{@max_press_value} code points with no control character.
-  """
-  @spec press_value?(term()) :: boolean()
-  def press_value?(value), do: bounded_text?(value, @max_press_value)
-
-  @doc """
-  Whether `call` numbers a frame's press or write: a whole number from 1
-  to #{@max_call}, which the answer to it carries back.
+  Whether `call` numbers a frame's open, write, send or request: a whole
+  number from 1 to #{@max_call}, which the answer to it carries back.
   """
   @spec call?(term()) :: boolean()
   def call?(call), do: is_integer(call) and call >= 1 and call <= @max_call
@@ -510,10 +479,6 @@ defmodule Prima.TinctureWire do
   @spec max_person_name() :: pos_integer()
   def max_person_name, do: @max_person_name
 
-  @doc "The most code points a pressed value takes."
-  @spec max_press_value() :: pos_integer()
-  def max_press_value, do: @max_press_value
-
   @doc """
   What an `open` comes to, as `opened` tells the frame: the shell opened
   the tincture (`opened`), refused it (`refused`, with the refusal's
@@ -527,16 +492,6 @@ defmodule Prima.TinctureWire do
   def open_outcomes, do: @open_outcomes
 
   @doc """
-  What a control's press comes to, as `pressed` tells the canvas: the gate
-  ran it (`accepted`), it was refused (`refused`, with the refusal's
-  class), or it did not run because no input of the person's carried it,
-  it came too soon after the last spend of the activation (`cancelled`
-  naming `too_soon`) or the desktop was not shown live (`cancelled`).
-  """
-  @spec press_outcomes() :: [String.t()]
-  def press_outcomes, do: @press_outcomes
-
-  @doc """
   What a `prefs` write comes to, as `prefs` tells the canvas: written
   (`saved`), not written because another write came first (`stale`, with
   the stored document), refused (`refused`, with the refusal's class), or
@@ -548,7 +503,7 @@ defmodule Prima.TinctureWire do
   def prefs_outcomes, do: @prefs_outcomes
 
   @doc """
-  Why a press or a write was cancelled, when its answer says: `too_soon`,
+  Why an open or a write was cancelled, when its answer says: `too_soon`,
   sent while the activation its input gave was spent already.
   """
   @spec cancel_reasons() :: [String.t()]
@@ -1176,21 +1131,6 @@ defmodule Prima.TinctureWire do
   end
 
   @doc """
-  The `pressed` message's arguments: press `call` of control `control`
-  came to `outcome`, with the refusal's class `reason` exactly when
-  refused, or `too_soon` when cancelled for it. A value outside the wire
-  raises.
-  """
-  @spec pressed(String.t(), pos_integer(), String.t(), String.t() | nil) :: map()
-  def pressed(control, call, outcome, reason \\ nil) do
-    unless control?(control), do: raise(ArgumentError, "pressed names a control id")
-    unless call?(call), do: raise(ArgumentError, "pressed names the press's call")
-
-    %{"control" => control, "call" => call, "outcome" => outcome}
-    |> answered(outcome, reason, @press_outcomes)
-  end
-
-  @doc """
   The `prefs` message's arguments: write `call` came to `outcome`, and
   the shell now holds `document` at `revision`, with the refusal's class
   `reason` exactly when refused, or `too_soon` when cancelled for it. A
@@ -1474,29 +1414,6 @@ defmodule Prima.TinctureWire do
 
   defp shell_args(:credential, _args), do: {:error, "credential names a vault entry"}
 
-  defp shell_args(:press, %{"binding" => binding, "action" => action} = args)
-       when map_size(args) == 2 do
-    cond do
-      not Prima.Feed.binding_id?(binding) -> {:error, "press names a binding id"}
-      not Prima.Feed.name?(action) -> {:error, "press names an action by its name"}
-      true -> {:ok, args}
-    end
-  end
-
-  defp shell_args(:press, %{"control" => control, "call" => call} = args)
-       when map_size(args) in [2, 3] do
-    cond do
-      not control?(control) -> {:error, "press names a control by its id"}
-      not call?(call) -> {:error, "a press's call is a whole number from 1 to #{@max_call}"}
-      map_size(args) == 2 -> {:ok, args}
-      press_value?(Map.get(args, "value")) -> {:ok, args}
-      true -> {:error, "a press's value is text of 1 to #{@max_press_value} code points"}
-    end
-  end
-
-  defp shell_args(:press, _args),
-    do: {:error, "press names a binding id and an action, or a control and its call"}
-
   defp shell_args(:prefs, %{"document" => document, "call" => call} = args)
        when map_size(args) == 2 and is_map(document) do
     if call?(call),
@@ -1549,10 +1466,6 @@ defmodule Prima.TinctureWire do
 
   defp shell_args(:request, _args),
     do: {:error, "request carries exactly an operation, its args and its call"}
-
-  defp shell_args(:grant, args) do
-    if grant_args?(args), do: {:ok, args}, else: {:error, "grant names an entry's reference"}
-  end
 
   defp shell_args(:show, args) do
     if show_args?(args), do: {:ok, args}, else: {:error, Prima.Refusal.message(:invalid_params)}

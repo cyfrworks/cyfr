@@ -858,8 +858,6 @@ defmodule Compendium.Tincture.RulesTest do
       ok = desktop_of(%{"data" => ["runs.changes"], "feeds" => ["btc", "eth"]})
       assert Rules.check_streams(ok, table) == :ok
       assert Compendium.tincture_check_streams(ok, table) == :ok
-      assert Rules.check_desktop(ok, table) == :ok
-      assert Compendium.tincture_check_desktop(ok, table) == :ok
 
       subjected = %Prima.Provider.Stream{
         name: "notes.changes",
@@ -1018,156 +1016,7 @@ defmodule Compendium.Tincture.RulesTest do
     end
   end
 
-  describe "a desktop's controls" do
-    defp controls_of(controls, block \\ %{}) do
-      {:ok, declaration} =
-        Rules.validate_declaration(%{
-          "tincture" => %{
-            "entry" => "index.html",
-            "canvas" => Map.merge(%{"data" => ["runs.changes"], "controls" => controls}, block)
-          }
-        })
-
-      declaration
-    end
-
-    defp control(operation, extra \\ %{}),
-      do: Map.merge(%{"id" => "c1", "label" => "Go", "operation" => operation}, extra)
-
-    defp control_check(controls, block \\ %{}, streams \\ Sanctum.Catalog.streams()),
-      do: Rules.check_desktop(controls_of(controls, block), streams)
-
-    test "run feed.press or a write the person makes directly" do
-      for operation <- ["feed.press", "schedule.pause", "schedule.resume", "file.write"] do
-        assert control_check([control(operation)]) == :ok, operation
-      end
-
-      assert Compendium.tincture_check_desktop(controls_of([control("schedule.pause")]), []) ==
-               :ok
-
-      # A declaration with no canvas block holds nothing here.
-      {:ok, app} = Rules.validate_declaration(manifest(%{}))
-      assert Rules.check_desktop(app, []) == :ok
-    end
-
-    test "run execution.retry by its exact name, picking the run from runs.changes" do
-      retry =
-        control("execution.retry", %{
-          "pick" => %{
-            "stream" => "runs.changes",
-            "field" => "/execution_id",
-            "arg" => "execution_id"
-          }
-        })
-
-      assert control_check([retry]) == :ok
-      assert control_check([control("execution.retry")]) == :ok
-    end
-
-    test "ask the person before any execute but feed.press and execution.retry" do
-      executes =
-        for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
-            %Prima.Operation{kind: :execute, action: action} = op <- operations,
-            :external in op.planes,
-            is_nil(op.consent),
-            op.scope != :platform,
-            op.permission != :admin,
-            name = "#{tool}.#{action}",
-            name not in Prima.Manifest.Caps.agent_only_tools(),
-            do: name
-
-      # A positive control: the roster this reads is the one the rule reads.
-      assert "execution.retry" in executes
-      assert "feed.press" in executes
-      assert "execution.run" in executes
-
-      for operation <- ["execution.retry", "feed.press"] do
-        assert Rules.control_runs(operation) == {:ok, :direct}, operation
-      end
-
-      for operation <- executes -- ["execution.retry", "feed.press"] do
-        assert control_check([control(operation)]) == :ok, operation
-        assert Rules.control_runs(operation) == {:ok, :asks}, operation
-      end
-    end
-
-    test "run a write directly, and ask before a person-only, destructive or external act" do
-      for operation <- ["schedule.pause", "schedule.resume", "file.write"] do
-        assert Rules.control_runs(operation) == {:ok, :direct}, operation
-      end
-
-      for operation <- [
-            "schedule.create",
-            "schedule.update",
-            "feed.bind",
-            "feed.remove",
-            "layout.edit",
-            "vault.create",
-            "thread.archive",
-            "execution.run",
-            "schedule.delete"
-          ] do
-        assert control_check([control(operation)]) == :ok, operation
-        assert Rules.control_runs(operation) == {:ok, :asks}, operation
-      end
-
-      # Every tool only an agent asks for is among the person's, and asks.
-      for tool <- Prima.Manifest.Caps.agent_only_tools() do
-        assert Rules.control_runs(tool) == {:ok, :asks}, tool
-      end
-    end
-
-    test "never run an unknown, administrator's, in-run, consent-walk or read operation" do
-      walk =
-        "a step of a grant's consent walk: a canvas asks for a grant itself, and the " <>
-          "person grants in CYFR's grant prompt"
-
-      for {operation, why} <- [
-            {"nothing.here", "which no provider declares"},
-            {"profile.commit", walk},
-            {"profile.grant", walk},
-            {"entry.register", walk},
-            {"settings.set", "which is an administrator's"},
-            {"key.create", "which is an administrator's"},
-            {"source.write", "which runs only inside a run"},
-            {"athanor.get",
-             "which is a read: a control runs a write, feed.press or execution.retry " <>
-               "directly, and asks the person before any other execute, destructive or " <>
-               "external operation and any of the person's own acts"}
-          ] do
-        assert control_check([control("schedule.pause", %{"id" => "ok"}), control(operation)]) ==
-                 {:error,
-                  {:invalid_tincture, "tincture.canvas.controls c1 runs #{operation}, #{why}"}},
-               operation
-
-        assert {:error, {:invalid_tincture, "a control runs " <> _}} =
-                 Rules.control_runs(operation),
-               operation
-      end
-    end
-
-    test "never run card.act, at publish or at the press of a canvas installed with one, while thread.send still asks" do
-      sentence =
-        "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
-
-      assert control_check([control("schedule.pause", %{"id" => "ok"}), control("card.act")]) ==
-               {:error,
-                {:invalid_tincture, "tincture.canvas.controls c1 runs card.act, #{sentence}"}}
-
-      assert Rules.control_runs("card.act") ==
-               {:error, {:invalid_tincture, "a control runs card.act, #{sentence}"}}
-
-      # The press of a canvas installed with one reads the control again
-      # against the rule, and is refused before anything runs.
-      desktop = controls_of([control("card.act")]).desktop
-
-      assert Compendium.desktop_control(Sanctum.TestContext.local(), desktop, "c1", nil) ==
-               {:error,
-                {:invalid_argument, "tincture.canvas.controls c1 runs card.act, #{sentence}"}}
-
-      assert Rules.control_runs("thread.send") == {:ok, :asks}
-    end
-
+  describe "an app's requests" do
     test "a request never names card.act, while thread.send is still asked for" do
       assert Rules.request_operation("card.act") ==
                {:error,
@@ -1178,7 +1027,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.request_operation("thread.send") == :ok
     end
 
-    test "no frame runs or asks for a reagent's questions and standing answers, a device's removal, a vault entry's deletion or Aqua's browser" do
+    test "no app's request asks for a reagent's questions and standing answers, a device's removal, a vault entry's deletion or Aqua's browser" do
       refused =
         ~w(question.answer question.set question.forget browser.turn_on vault.delete pairing.remove)
 
@@ -1206,24 +1055,6 @@ defmodule Compendium.Tincture.RulesTest do
       end
 
       for operation <- refused do
-        assert control_check([control("schedule.pause", %{"id" => "ok"}), control(operation)]) ==
-                 {:error,
-                  {:invalid_tincture, "tincture.canvas.controls c1 runs #{operation}, #{why}"}},
-               operation
-
-        assert Rules.control_runs(operation) ==
-                 {:error, {:invalid_tincture, "a control runs #{operation}, #{why}"}},
-               operation
-
-        # The press of a canvas installed with one reads the control again
-        # against the rule, and is refused before anything is asked.
-        desktop = controls_of([control(operation)]).desktop
-
-        assert Compendium.desktop_control(Sanctum.TestContext.local(), desktop, "c1", nil) ==
-                 {:error,
-                  {:invalid_argument, "tincture.canvas.controls c1 runs #{operation}, #{why}"}},
-               operation
-
         assert Rules.request_operation(operation) ==
                  {:error, {:invalid_tincture, "a request for #{operation}, #{why}"}},
                operation
@@ -1250,7 +1081,8 @@ defmodule Compendium.Tincture.RulesTest do
             {"schedule.pause", "names an operation that is not the person's own act"},
             {"execution.run", "names an operation that is not the person's own act"},
             {"schedule.delete", "names an operation that is not the person's own act"},
-            {"profile.grant", "a step of a grant's consent walk"},
+            {"profile.grant",
+             "a step of a grant's consent walk: an app requests the grant itself"},
             {"profile.commit", "a step of a grant's consent walk"},
             {"mcp_servers.create", "which is an administrator's"},
             {"thread.list", "which is a read"},
@@ -1262,234 +1094,6 @@ defmodule Compendium.Tincture.RulesTest do
         assert sentence =~ "a request for #{operation}", operation
         assert sentence =~ why, operation
       end
-    end
-
-    test "pick from a stream the desktop reads, at a string, a list of strings or an enum, into an argument" do
-      tags = %Prima.Provider.Stream{
-        name: "tags.changes",
-        topic: :tags,
-        projection: ["tags", "name", "meta"],
-        deadline_bound: 600,
-        shape:
-          (fn ->
-             {:ok, shape} =
-               Prima.Canvas.Shape.validate(%{
-                 "type" => "object",
-                 "fields" => %{
-                   "tags" => %{"type" => "list", "of" => %{"type" => "string"}},
-                   "counts" => %{"type" => "list", "of" => %{"type" => "integer"}},
-                   "name" => %{"type" => "string"},
-                   "meta" => %{"type" => "json"}
-                 }
-               })
-
-             shape
-           end).()
-      }
-
-      streams = [tags | Sanctum.Catalog.streams()]
-
-      pick = fn fields ->
-        %{"pick" => Map.merge(%{"stream" => "runs.changes", "arg" => "schedule_id"}, fields)}
-      end
-
-      check = fn fields, block ->
-        control_check([control("schedule.pause", pick.(fields))], block, streams)
-      end
-
-      both = %{"data" => ["runs.changes", "tags.changes"], "feeds" => ["vpn"]}
-
-      # An enum, nested under a nullable object, a list of strings, and a
-      # string, whose choices are the values the stream publishes there.
-      assert check.(%{"field" => "/kind"}, both) == :ok
-      assert check.(%{"field" => "/error/class"}, both) == :ok
-      assert check.(%{"stream" => "tags.changes", "field" => "/tags"}, both) == :ok
-      assert check.(%{"field" => "/execution_id"}, both) == :ok
-      assert check.(%{"stream" => "tags.changes", "field" => "/name"}, both) == :ok
-
-      where = "tincture.canvas.controls c1: the pick"
-
-      for {fields, block, sentence} <- [
-            {%{"stream" => "tags.changes", "field" => "/counts"}, both,
-             "#{where}'s field /counts is a list in the stream's shape: a pick takes a string, a list of strings or an enum"},
-            {%{"field" => "/error"}, both,
-             "#{where}'s field /error is an object in the stream's shape: a pick takes a string, a list of strings or an enum"},
-            {%{"field" => "/nothing"}, both,
-             "#{where}'s field /nothing names no field of the stream's shape"},
-            {%{"field" => "/kind/deeper"}, both,
-             "#{where}'s field /kind/deeper names no field of the stream's shape"},
-            # A json value declares nothing a pick can offer, at it or beneath
-            # it, on any stream but a feed's results.
-            {%{"stream" => "tags.changes", "field" => "/meta"}, both,
-             "#{where}'s field /meta reaches a json value in the stream's shape, which declares " <>
-               "no string, list of strings or enum: a pick takes one the shape declares"},
-            {%{"stream" => "tags.changes", "field" => "/meta/servers"}, both,
-             "#{where}'s field /meta/servers reaches a json value in the stream's shape, which " <>
-               "declares no string, list of strings or enum: a pick takes one the shape declares"},
-            {%{"stream" => "tags.changes", "field" => "/tags"}, %{},
-             "#{where} reads tags.changes, which the canvas does not: a pick reads a stream in " <>
-               "tincture.canvas.data, or feed.results with a feed in tincture.canvas.feeds"},
-            {%{"stream" => "feed.results", "subject" => "weather", "field" => "/result"}, both,
-             "#{where} reads feed.results, which the canvas does not: a pick reads a stream in " <>
-               "tincture.canvas.data, or feed.results with a feed in tincture.canvas.feeds"},
-            {%{"stream" => "feed.results", "field" => "/result"}, both,
-             "#{where} reads feed.results, which the canvas does not: a pick reads a stream in " <>
-               "tincture.canvas.data, or feed.results with a feed in tincture.canvas.feeds"},
-            {%{"field" => "/kind", "arg" => "server"}, both,
-             "#{where} fills server, which schedule.pause takes no argument named"}
-          ] do
-        assert check.(fields, block) == {:error, {:invalid_tincture, sentence}}, inspect(fields)
-      end
-    end
-
-    # A feed's result is the feed's own json value: publish admits a pick
-    # beneath /result/ by its pointer's form, and the press checks the
-    # value against the feed's current result.
-    test "a feed.results pick is admitted beneath /result/ and refused anywhere else" do
-      block = fn field, arg ->
-        %{
-          "feeds" => ["vpn"],
-          "controls" => [
-            control("schedule.pause", %{
-              "pick" => %{
-                "stream" => "feed.results",
-                "subject" => "vpn",
-                "field" => field,
-                "arg" => arg
-              }
-            })
-          ]
-        }
-      end
-
-      publish = fn block ->
-        manifest = %{
-          "tincture" => %{"entry" => "index.html", "canvas" => block}
-        }
-
-        Compendium.Tincture.check_version(manifest, [{"index.html", 1}])
-      end
-
-      for field <- ["/result/servers", "/result/does/not/exist", "/result/", "/result/a~1b"] do
-        block = block.(field, "schedule_id")
-        assert control_check(block["controls"], block) == :ok, field
-        assert publish.(block) == {:ok, 1}, field
-      end
-
-      for field <- [
-            "/result",
-            "/feed",
-            "/label",
-            "/actions",
-            "/actions/0/name",
-            "/resultx/a",
-            "/result~1a"
-          ] do
-        block = block.(field, "schedule_id")
-
-        sentence =
-          "tincture.canvas.controls c1: the pick's field #{field} is outside /result/: a pick " <>
-            "from feed.results reads beneath the feed's result"
-
-        assert control_check(block["controls"], block) == {:error, {:invalid_tincture, sentence}},
-               field
-
-        assert publish.(block) == {:error, sentence}, field
-      end
-
-      # The pick is otherwise held as any other: a pointer by its form, and
-      # an argument the operation takes.
-      for field <- ["", "result/servers"] do
-        assert {:error, sentence} = publish.(block.(field, "schedule_id"))
-        assert sentence =~ "must be an RFC 6901 pointer", inspect(field)
-      end
-
-      block = block.("/result/servers", "server")
-
-      assert control_check(block["controls"], block) ==
-               {:error,
-                {:invalid_tincture,
-                 "tincture.canvas.controls c1: the pick fills server, which schedule.pause takes " <>
-                   "no argument named"}}
-    end
-
-    test "a feed.press pick fills its pick argument from an enum of a stream the desktop reads" do
-      block = %{
-        "data" => ["runs.changes"],
-        "controls" => [
-          control("feed.press", %{
-            "args" => %{"binding" => "fb_1", "action_name" => "connect"},
-            "pick" => %{"stream" => "runs.changes", "field" => "/kind", "arg" => "pick"}
-          })
-        ]
-      }
-
-      assert control_check(block["controls"], block) == :ok
-
-      manifest = %{
-        "tincture" => %{"entry" => "index.html", "canvas" => block}
-      }
-
-      assert {:ok, _size} = Compendium.Tincture.check_version(manifest, [{"index.html", 1}])
-    end
-
-    # The plan's canvas block, its two controls among them: the vpn
-    # control picks a server from the feed's result into feed.press's pick
-    # argument.
-    test "the plan's vpn example publishes" do
-      block = %{
-        "data" => ["runs.changes", "schedules.changes", "attention.changes"],
-        "feeds" => ["weather", "vpn"],
-        "controls" => [
-          %{
-            "id" => "pause-digest",
-            "label" => "Pause",
-            "operation" => "schedule.pause",
-            "args" => %{"schedule_id" => "sch_1"}
-          },
-          %{
-            "id" => "vpn-connect",
-            "label" => "Connect",
-            "operation" => "feed.press",
-            "args" => %{"binding" => "fb_1", "action_name" => "connect"},
-            "pick" => %{
-              "stream" => "feed.results",
-              "subject" => "vpn",
-              "field" => "/result/servers",
-              "arg" => "pick"
-            }
-          }
-        ],
-        "prefs" => %{
-          "widgets" => %{
-            "weather" => %{"fields" => %{"units" => %{"type" => "enum", "values" => ["c", "f"]}}}
-          },
-          "canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}
-        },
-        "chrome" => "chrome.css"
-      }
-
-      assert control_check(block["controls"], block) == :ok
-
-      manifest = %{
-        "tincture" => %{"entry" => "index.html", "canvas" => block}
-      }
-
-      chrome = ":root { --chrome-radius: 8px; }"
-
-      assert {:ok, _size} =
-               Compendium.Tincture.check_version(manifest, [
-                 {"index.html", 1},
-                 {"chrome.css", byte_size(chrome)}
-               ])
-
-      {:ok, declaration} = Compendium.tincture_declaration(manifest)
-
-      assert {:ok, %{"radius" => 8}} =
-               Compendium.tincture_check_chrome(
-                 declaration,
-                 &Map.fetch(%{"chrome.css" => chrome}, &1)
-               )
     end
   end
 

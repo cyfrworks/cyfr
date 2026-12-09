@@ -17,8 +17,7 @@ defmodule PrismWeb.ShellCanvasTest do
   over a canvas freezes it; moving to another thread freezes the canvas
   left and its apps, and shows that thread's, with no wrap.
   A canvas's `open` places a listed tincture where its arrangement puts
-  it, and its `press` reaches `feed.press` only from the visible live
-  canvas whose version reads that feed. A canvas shown and not ready
+  it. A canvas shown and not ready
   within the whole period from its showing, one that fails before its
   ready, one whose frame dies and one refused at open fall back: the
   shipped canvas in its place, every app kept, one line offering to try
@@ -1674,17 +1673,14 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{"error" => %{"class" => "forbidden"}} = canvas_stream_ended(socket, 1)
       wait_until(fn -> held_by.(first) == [] end, 5_000)
 
-      # A later read is refused, and its open and press are dropped.
+      # A later read is refused, and its open and ask are dropped.
       assert %{"type" => "ended", "error" => %{"class" => "forbidden"}} =
                canvas_stream(socket, 2, bearer, "runs.changes")
 
       before = dropped(view)
       canvas_verb!(view, main.id, :open, %{"ref" => "t:local.app-dash"})
 
-      canvas_verb!(view, main.id, :press, %{
-        "binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d",
-        "action" => "refresh"
-      })
+      canvas_verb!(view, main.id, :ask, %{"widget" => "runs"})
 
       assert dropped(view) == before + 2
       refute Enum.any?(opened(view), &match?(%{key: {:app, _, "t:local.app-dash"}}, &1))
@@ -2785,7 +2781,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert answer!(view, main, "opened") == %{"call" => 44, "outcome" => "cancelled"}
     end
 
-    test "a canvas's title, close and credential are dropped: it acts only on ready, failed, open and press",
+    test "a canvas's title, close and credential are dropped: they are an app's verbs",
          %{conn: conn} do
       view = shell!(conn)
       main = canvas(view).id
@@ -2814,14 +2810,31 @@ defmodule PrismWeb.ShellCanvasTest do
           })
       })
 
-      # A press with arguments its verb does not take, and a failure at no stage.
-      canvas_verb!(view, main, :press, %{"binding" => "btc", "action" => "refresh"})
+      # An ask with arguments its verb does not take, and a failure at no stage.
+      canvas_verb!(view, main, :ask, %{"widget" => "runs", "binding" => "btc"})
       canvas_verb!(view, main, :failed, %{"stage" => "boot"})
 
       assert dropped(view) == 3
       assert %{state: :live} = canvas(view)
       assert assigns(view).fallbacks == %{}
       refute Enum.any?(opened(view), &match?(%{key: {:app, _, "t:local.loose-dash"}}, &1))
+    end
+
+    test "a canvas's verb or a failure from a frame that is no canvas's is dropped",
+         %{conn: conn} do
+      view = shell!(conn)
+      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.loose-dash"})
+
+      assert %{id: app, state: :live, visible: true} =
+               Frames.get(frames(view), {:app, "daily", "t:local.loose-dash"})
+
+      before = dropped(view)
+      canvas_verb!(view, app, :ask, %{"widget" => "runs"})
+      canvas_verb!(view, app, :failed, %{"stage" => "runtime"})
+
+      assert dropped(view) == before + 2
+      assert assigns(view).fallbacks == %{}
+      assert %{state: :live} = canvas(view)
     end
   end
 
@@ -2927,12 +2940,12 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
-  describe "a canvas's grant" do
+  describe "an app's request for a grant" do
     # A reagent installed in the athanor, which no frame opens, with no
     # grant of the person's yet, and `manifest`'s declarations. Answers its
     # versionless reference.
     defp reagent!(ctx, manifest \\ %{}) do
-      name = "canvas-grant-#{System.unique_integer([:positive])}"
+      name = "app-grant-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(
@@ -2941,7 +2954,7 @@ defmodule PrismWeb.ShellCanvasTest do
           %{
             name: name,
             version: "0.1.0",
-            description: "A reagent a canvas asks a grant for",
+            description: "A reagent an app asks a grant for",
             manifest: Jason.encode!(manifest)
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
@@ -2970,11 +2983,27 @@ defmodule PrismWeb.ShellCanvasTest do
     }
 
     setup %{ctx: ctx, user: user, athanor: athanor} do
-      work = two_canvases!(ctx, user, athanor, %{"desk" => posture([]), "hand" => posture([])})
+      tincture!(ctx, "asker")
+      placed = posture([app("t:local.asker", "window")])
+      work = two_canvases!(ctx, user, athanor, %{"desk" => placed, "hand" => placed})
       {:ok, reagent: reagent!(ctx), work: work}
     end
 
-    test "a grant whose account binding has passed its until is offered again from the canvas, to renew it",
+    # The request the app placed on the daily thread, a frame the person
+    # sees, makes for the grant of `ref` under `call`. Answers its frame.
+    defp grant!(view, ref, call) do
+      %{id: asker, visible: true} = app_frame(view, "asker")
+
+      canvas_verb!(view, asker, :request, %{
+        "operation" => "grant",
+        "args" => %{"ref" => ref},
+        "call" => call
+      })
+
+      asker
+    end
+
+    test "a grant whose account binding has passed its until is offered again, to renew it",
          %{conn: conn, ctx: ctx} do
       reagent = reagent!(ctx, @needs_account)
       view = shell!(conn)
@@ -3037,7 +3066,8 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:ok, %{consent: %{ready: false}}} =
                Compendium.Entry.setup_plan(person, reagent)
 
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
+      asker = grant!(view, reagent, 1)
+      assert %{"call" => 1} = answer!(view, asker, "requested")
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
       assert dropped(view) == 0
     end
@@ -3045,7 +3075,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "confirmed, the grant is made and no frame opens, even after a switch of thread",
          %{conn: conn, reagent: reagent, work: work} do
       view = shell!(conn)
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
+      grant!(view, reagent, 2)
       render_hook(view, "switch_canvas", %{"canvas" => work})
       before = Enum.map(opened(view), & &1.id)
 
@@ -3063,30 +3093,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
-    test "a validation frame's grant is dropped", %{conn: conn, ctx: ctx, reagent: reagent} do
-      canvas!(ctx, "markets", "1.0.1")
-      view = shell!(conn)
-      assert trial = validation(view)
-
-      canvas_verb!(view, trial.id, :grant, %{"ref" => reagent})
-
-      assert assigns(view).grant_prompts == %{}
-      assert dropped(view) == 1
-      refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-    end
-
-    test "a canvas frozen under a full app cannot ask for a grant",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor, reagent: reagent} do
-      view = hidden_canvas!(conn, ctx, user, athanor, :full_frame)
-      assert %{state: :frozen} = main = canvas(view)
-
-      canvas_verb!(view, main.id, :grant, %{"ref" => reagent})
-
-      assert assigns(view).grant_prompts == %{}
-      assert dropped(view) == 1
-    end
-
-    test "an offer open for an app the canvas opened is the one offer: the canvas's grant for it is dropped",
+    test "an offer open for an app the canvas opened is the one offer: a request for its grant is cancelled busy",
          %{conn: conn, ctx: ctx} do
       tincture!(ctx, "grant-app")
       owner_head!(ctx, "grant-app", :needs_consent)
@@ -3097,9 +3104,12 @@ defmodule PrismWeb.ShellCanvasTest do
       assert map_size(assigns(view).grant_prompts) == 1
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
 
-      canvas_verb!(view, main, :grant, %{"ref" => "t:local.grant-app"})
+      asker = grant!(view, "t:local.grant-app", 5)
+
+      assert answer!(view, asker, "decided") ==
+               %{"call" => 5, "outcome" => "cancelled", "reason" => "busy"}
+
       assert map_size(assigns(view).grant_prompts) == 1
-      assert dropped(view) == 1
 
       # Dismissed, no second offer stands behind it.
       dismiss!(view)
@@ -3109,10 +3119,10 @@ defmodule PrismWeb.ShellCanvasTest do
     test "for an installed reagent with no frame, the system layer offers the grant, and its outcome opens no frame",
          %{conn: conn, reagent: reagent} do
       view = shell!(conn)
-      main = canvas(view).id
       before = Enum.map(opened(view), & &1.id)
 
-      canvas_verb!(view, main, :grant, %{"ref" => reagent})
+      asker = grant!(view, reagent, 6)
+      assert %{"call" => 6} = answer!(view, asker, "requested")
 
       assert [{_prompt, {{:entry, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
@@ -3128,7 +3138,8 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.map(opened(view), & &1.id) == before
       assert %{state: :live} = canvas(view)
 
-      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":0.1.0"})
+      grant!(view, reagent <> ":0.1.0", 7)
+      assert %{"call" => 7} = answer!(view, asker, "requested")
 
       assert [{_prompt, {{:entry, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
@@ -3141,22 +3152,26 @@ defmodule PrismWeb.ShellCanvasTest do
       reagent: reagent
     } do
       view = shell!(conn)
-      main = canvas(view).id
+      asker = grant!(view, reagent, 8)
+      assert %{"call" => 8} = answer!(view, asker, "requested")
+      grant!(view, reagent <> ":0.1.0", 9)
 
-      canvas_verb!(view, main, :grant, %{"ref" => reagent})
-      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":0.1.0"})
+      assert answer!(view, asker, "decided") ==
+               %{"call" => 9, "outcome" => "cancelled", "reason" => "busy"}
 
       assert map_size(assigns(view).grant_prompts) == 1
-      assert dropped(view) == 1
     end
 
-    test "a reference that names nothing installed, or a reagent granted with nothing its grant needs missing, is dropped and offers nothing",
+    test "a reference that names nothing installed, or a reagent granted with nothing its grant needs missing, is refused and offers nothing",
          %{conn: conn, reagent: reagent} do
       view = shell!(conn)
-      main = canvas(view).id
 
-      canvas_verb!(view, main, :grant, %{"ref" => "r:local.nobody"})
-      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":9.9.9"})
+      for {ref, call} <- [{"r:local.nobody", 10}, {reagent <> ":9.9.9", 11}] do
+        asker = grant!(view, ref, call)
+
+        assert answer!(view, asker, "decided") ==
+                 %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
+      end
 
       # Granted through the walk, and needing nothing more: its setup plan
       # reads ready, as its run stands on the grant.
@@ -3177,11 +3192,13 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:ok, %{consent: %{ready: true}}} = Compendium.Entry.setup_plan(person, reagent)
       assert {:ok, _authority} = Opus.Admission.authority_for(person, :default, reagent)
 
-      canvas_verb!(view, main, :grant, %{"ref" => reagent})
+      asker = grant!(view, reagent, 12)
+
+      assert answer!(view, asker, "decided") ==
+               %{"call" => 12, "outcome" => "refused", "reason" => "conflict"}
 
       assert assigns(view).grant_prompts == %{}
       refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-      assert dropped(view) == 3
     end
 
     test "a reagent granted with the account it needs missing is offered again, the sheet asking for the account",
@@ -3195,7 +3212,8 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:ok, %{consent: %{ready: false}}} =
                Compendium.Entry.setup_plan(person_of(view), reagent)
 
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
+      asker = grant!(view, reagent, 13)
+      assert %{"call" => 13} = answer!(view, asker, "requested")
 
       assert [{_prompt, {{:entry, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
@@ -3203,208 +3221,6 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
       assert render(view) =~ "api_key"
       assert dropped(view) == 0
-    end
-
-    test "from a canvas the glass does not show, it is dropped",
-         %{conn: conn, reagent: reagent, work: work} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      render_hook(view, "switch_canvas", %{"canvas" => work})
-      canvas_verb!(view, main, :grant, %{"ref" => reagent})
-
-      assert assigns(view).grant_prompts == %{}
-      assert dropped(view) == 1
-    end
-  end
-
-  describe "a canvas's press" do
-    # A live feed of the athanor, `name`, with one refresh action.
-    defp feed!(ctx, name) do
-      {:ok, binding} =
-        Prima.Feed.Binding.validate(%{
-          "name" => name,
-          "label" => "A feed",
-          "reference" => "r:local.quotes",
-          "function" => "quote",
-          "args" => %{},
-          "interval_minutes" => 5,
-          "result_shape" => %{"type" => "json"},
-          "actions" => [%{"name" => "refresh", "label" => "Refresh", "kind" => "refresh"}]
-        })
-
-      {:ok, row} =
-        Arca.CronSchedule.create_feed(Sanctum.Context.actor(ctx), %{
-          binding: binding,
-          resolved_reference: "r:local.quotes:1.0.0",
-          profile_id: "prof_feed_#{name}",
-          cap: 10
-        })
-
-      row.id
-    end
-
-    defp pressed(ctx) do
-      Arca.Repo.all(
-        from(d in Arca.Schemas.DecisionLog,
-          where: d.athanor_id == ^ctx.athanor_id and d.tool == "feed" and d.action == "press"
-        )
-      )
-    end
-
-    setup %{ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets", "1.0.0", %{"data" => ["runs.changes"], "feeds" => ["btc"]})
-
-      canvas!(ctx, "notes-canvas")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-
-      layout!(user, athanor, "t:local.markets", workspace: "t:local.notes-canvas")
-      work = thread!(ctx, "Work")
-
-      {:ok, btc: feed!(ctx, "btc"), eth: feed!(ctx, "eth"), work: work}
-    end
-
-    test "from the visible live canvas whose version reads the feed, it reaches feed.press",
-         %{conn: conn, ctx: ctx, btc: btc} do
-      view = shell!(conn)
-
-      # An action the binding does not declare: feed.press refuses it, the
-      # refusal is logged by class, and the canvas is told nothing.
-      canvas_verb!(view, canvas(view).id, :press, %{"binding" => btc, "action" => "zap"})
-
-      assert [%{admission: "admitted"}] = pressed(ctx)
-      assert dropped(view) == 0
-    end
-
-    # The feed's reagent, named apart from the canvas that presses it,
-    # published and granted under the binding's profile, its runs answered
-    # by the scripted worker service.
-    defp runs_scripted!(ctx, name, output) do
-      reference = "r:local.quotes"
-      configured = Application.get_env(:cyfr, :locus_runtime_workers)
-
-      Prima.Test.Env.put_app_env(
-        :cyfr,
-        :locus_runtime_workers,
-        Cyfr.Test.ScriptedWorker.workers(reference, configured)
-      )
-
-      on_exit(fn ->
-        Prima.Test.Slots.clear_unreaped(
-          Opus.Slots,
-          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
-        )
-      end)
-
-      Cyfr.Test.Sandbox.stop_work_on_exit()
-      start_supervised!({Cyfr.Test.ScriptedWorker, ref: reference, script: [output]})
-
-      {:ok, entry} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          Cyfr.Test.Guests.wasm(:reagent),
-          %{name: "quotes", version: "1.0.0", manifest: "{}"},
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
-      profile_id = "prof_feed_#{name}"
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          ctx,
-          %{
-            id: profile_id,
-            kind: :owner,
-            source_ref: reference,
-            label: "default",
-            status: :active
-          },
-          %{
-            id: "consent-#{profile_id}",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: "sha256:shape-#{profile_id}",
-            commit_digest: "sha256:commit-#{profile_id}",
-            resolved_policy:
-              Jason.encode!(%{
-                "canonical" => "jcs-1",
-                "nodes" => %{
-                  reference => %{
-                    "limits" => Prima.Test.AuthorityFixtures.limits_map(%{}),
-                    "edges" => %{"@ingress" => %{}}
-                  }
-                }
-              }),
-            activation: %{reference => entry.release_digest},
-            vault_refs: []
-          }
-        )
-    end
-
-    test "from the visible live canvas, the run it starts is the canvas's, never the person's own",
-         %{conn: conn, ctx: ctx, btc: btc} do
-      runs_scripted!(ctx, "btc", %{"price" => 7.5})
-      view = shell!(conn)
-
-      canvas_verb!(view, canvas(view).id, :press, %{"binding" => btc, "action" => "refresh"})
-
-      assert [%{admission: "admitted", completion: "succeeded"}] = pressed(ctx)
-
-      assert ["tincture:local.markets"] =
-               Arca.Repo.all(
-                 from(e in Arca.Schemas.Execution,
-                   where: e.athanor_id == ^ctx.athanor_id and is_nil(e.parent_execution_id),
-                   select: e.caller
-                 )
-               )
-    end
-
-    test "for an undeclared feed, a binding that is not live, or from a hidden or another frame, it is dropped",
-         %{conn: conn, ctx: ctx, eth: eth, btc: btc, work: work} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      # A feed the served version does not read.
-      canvas_verb!(view, main, :press, %{"binding" => eth, "action" => "refresh"})
-
-      # A binding id that is no live feed of the athanor.
-      gone = "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d"
-      canvas_verb!(view, main, :press, %{"binding" => gone, "action" => "refresh"})
-
-      # From a frozen, hidden canvas.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
-      canvas_verb!(view, main, :press, %{"binding" => btc, "action" => "refresh"})
-
-      # From a canvas whose version reads no feed.
-      canvas_verb!(view, canvas(view, work).id, :press, %{
-        "binding" => btc,
-        "action" => "refresh"
-      })
-
-      assert dropped(view) == 4
-      assert pressed(ctx) == []
-    end
-
-    test "a press or a failure from a frame that is no canvas's is dropped",
-         %{conn: conn, ctx: ctx, btc: btc} do
-      tincture!(ctx, "app-dash")
-      view = shell!(conn)
-      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.app-dash"})
-
-      assert %{id: app, state: :live, visible: true} =
-               Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
-
-      before = dropped(view)
-      canvas_verb!(view, app, :press, %{"binding" => btc, "action" => "refresh"})
-      canvas_verb!(view, app, :failed, %{"stage" => "runtime"})
-
-      assert dropped(view) == before + 2
-      assert pressed(ctx) == []
-      assert assigns(view).fallbacks == %{}
-      assert %{state: :live} = canvas(view)
     end
   end
 

@@ -152,14 +152,6 @@ defmodule Compendium do
   defdelegate tincture_check_streams(declaration, streams), to: Rules, as: :check_streams
 
   @doc """
-  Whether a desktop's controls run only what it may offer and each pick
-  reads what the desktop reads (`Compendium.Tincture.Rules.check_desktop/2`).
-  """
-  @spec tincture_check_desktop(Prima.Manifest.Tincture.t(), [Prima.Provider.Stream.t()]) ::
-          :ok | {:error, Rules.refusal()}
-  defdelegate tincture_check_desktop(declaration, streams), to: Rules, as: :check_desktop
-
-  @doc """
   A desktop's chrome declaration held to its grammar and the files it
   names, answered as its tokens (`Compendium.Tincture.Rules.check_chrome/2`).
   """
@@ -308,23 +300,6 @@ defmodule Compendium do
   defdelegate canvas_versions(ctx, reference), to: Compendium.Canvas, as: :versions
 
   @doc """
-  The call a desktop's control `id` makes when the person presses it with
-  `value`, run directly or once the person approves it, or its refusal
-  (`Compendium.Desktop.control/4`): checked against the served version's
-  declaration, the control rule and, for a pick, the stream's current
-  state. Nothing is run.
-  """
-  @spec desktop_control(
-          Context.t(),
-          Prima.Manifest.Tincture.Desktop.t() | nil,
-          String.t(),
-          String.t() | nil
-        ) ::
-          {:ok, {:direct, Compendium.Desktop.call()} | {:asks, Compendium.Desktop.ask()}}
-          | {:error, term()}
-  defdelegate desktop_control(ctx, desktop, id, value), to: Compendium.Desktop, as: :control
-
-  @doc """
   A canvas's send of acts on cards held to what its frame may send: its
   thread, its credential's standing on the release and grant in
   `standing`, its declared acts, the cards and choices its thread's stream
@@ -340,22 +315,13 @@ defmodule Compendium do
   defdelegate desktop_card(ctx, desktop, acts, standing), to: Compendium.Desktop, as: :card
 
   @doc """
-  What a frame's request asks the person for, a grant of an installed
+  What an app's request asks the person for, a grant of an installed
   reagent or one of their own acts with the preview they approve it
   on, or its refusal (`Compendium.Desktop.request/3`). Nothing is run.
   """
   @spec desktop_request(Context.t(), String.t(), map()) ::
           {:ok, {:grant, String.t()} | {:asks, Compendium.Desktop.ask()}} | {:error, term()}
   defdelegate desktop_request(ctx, operation, args), to: Compendium.Desktop, as: :request
-
-  @doc """
-  How a desktop's control of `operation` runs: directly on the person's
-  tap, or once the person approves it, or its refusal
-  (`Compendium.Tincture.Rules.control_runs/1`).
-  """
-  @spec tincture_control_runs(String.t()) ::
-          {:ok, :direct | :asks} | {:error, Rules.refusal()}
-  defdelegate tincture_control_runs(operation), to: Rules, as: :control_runs
 
   @doc """
   The builds service's report of who used what after `after_rev`, for
@@ -366,7 +332,7 @@ defmodule Compendium do
   defdelegate builds_pool(after_rev), to: Compendium.Builds.Client, as: :pool
 
   @doc """
-  Whether a frame may ask the person for `operation` through a request
+  Whether an app may ask the person for `operation` through a request
   (`Compendium.Tincture.Rules.request_operation/1`).
   """
   @spec tincture_request_operation(String.t()) :: :ok | {:error, Rules.refusal()}

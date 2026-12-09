@@ -37,9 +37,9 @@ const COVERING = ["window"]
  * pushes (a frame's rotated credential) as `cyfr:frame-bearer` on the one
  * frame they name, its `canvas_installed` pushes to the canvas frame
  * they name, its `canvas_answer` pushes to the bridge of the frame each
- * names, which posts each once: the outcome of a canvas's press of a
- * control or write of its preferences to a canvas frame alone, and the
- * answers to a request (`requested`, `decided`) to any frame; and its
+ * names, which posts each once: the outcome of a canvas's write of its
+ * preferences to a canvas frame alone, and the answers to a request
+ * (`requested`, `decided`) to any frame; and its
  * `frame_subject` pushes (an app opened again on another subject) to the
  * app frame they name.
  *

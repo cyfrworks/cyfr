@@ -29,8 +29,8 @@ defmodule Prima.Manifest.Tincture do
 
   `from_manifest/1` reads the blocks' shapes, the part every manifest
   write holds them to (`Prima.Manifest.validate/2`). The rules over them —
-  which capability names exist, which streams a desktop reads and which
-  operations its controls run — are the Compendium's
+  which capability names exist and which streams a desktop reads — are
+  the Compendium's
   (`Compendium.Tincture.Rules.validate_declaration/1`), which answers this
   struct.
 
@@ -39,9 +39,8 @@ defmodule Prima.Manifest.Tincture do
   consent shape carries it as `tincture_digest`
   (`Sanctum.Consent.ShapeDerivation`), and a stream grant binds to it, so
   a version that declares more asks again. Of a desktop it covers `data`
-  and `feeds`, through the streams derived from them, `controls` and the
-  `acts` it sends on a card, sorted, and omitted when it declares none, so
-  a block without them keeps the digest it had before the key existed;
+  and `feeds`, through the streams derived from them, and the `acts` it
+  sends on a card, sorted, and omitted when it declares none;
   `params`, `prefs` and `chrome` carry no authority and stay out, as
   `frame.size` and `subjects` do.
 
@@ -91,45 +90,11 @@ defmodule Prima.Manifest.Tincture do
     defstruct [:name, subject: nil]
   end
 
-  defmodule Pick do
-    @moduledoc """
-    A control's one enumerated argument: the stream it is picked from
-    (`stream`, with the feed's name as `subject` for a feed's results),
-    the RFC 6901 pointer `field` into that stream's shape where the
-    choices are, and the operation's argument `arg` the choice fills.
-    """
-    @type t :: %__MODULE__{
-            stream: String.t(),
-            subject: String.t() | nil,
-            field: String.t(),
-            arg: String.t()
-          }
-    @enforce_keys [:stream, :field, :arg]
-    defstruct [:stream, :field, :arg, subject: nil]
-  end
-
-  defmodule Control do
-    @moduledoc """
-    A control a desktop offers, which the shell runs on the person's tap:
-    its `id`, the `label` it shows, the `operation` (`tool.action`) it
-    runs, its fixed `args` and at most one `pick`.
-    """
-    @type t :: %__MODULE__{
-            id: String.t(),
-            label: String.t(),
-            operation: String.t(),
-            args: map(),
-            pick: Prima.Manifest.Tincture.Pick.t() | nil
-          }
-    @enforce_keys [:id, :label, :operation]
-    defstruct [:id, :label, :operation, args: %{}, pick: nil]
-  end
-
   defmodule Desktop do
     @moduledoc """
     The canvas block, every key optional: the canvas-readable streams it
-    reads (`data`), the feeds it reads by name (`feeds`), the controls it
-    offers (`controls`), the schema of its preferences document (`prefs`:
+    reads (`data`), the feeds it reads by name (`feeds`), the schema of its
+    preferences document (`prefs`:
     `widgets`, each widget id to its fields, and `canvas`, the canvas's
     own fields, each field name to its normalized type), the path of its
     chrome declaration (`chrome`, read by `Prima.Manifest.Chrome`), what
@@ -146,7 +111,6 @@ defmodule Prima.Manifest.Tincture do
     @type t :: %__MODULE__{
             data: [String.t()],
             feeds: [String.t()],
-            controls: [Prima.Manifest.Tincture.Control.t()],
             prefs: prefs(),
             chrome: String.t() | nil,
             params: Prima.Canvas.Shape.t() | nil,
@@ -154,7 +118,6 @@ defmodule Prima.Manifest.Tincture do
           }
     defstruct data: [],
               feeds: [],
-              controls: [],
               prefs: %{widgets: %{}, desktop: %{}},
               chrome: nil,
               params: nil,
@@ -184,10 +147,8 @@ defmodule Prima.Manifest.Tincture do
   @aspect_parts 1..100
   @tiles ~w(left right)
   @stream_keys ~w(name subject)
-  @desktop_keys ~w(data feeds controls prefs chrome params acts)
+  @desktop_keys ~w(data feeds prefs chrome params acts)
   @card_acts ~w(answer.words dismiss change.words change.params)
-  @control_keys ~w(id label operation args pick)
-  @pick_keys ~w(stream subject field arg)
   @prefs_keys ~w(widgets canvas)
   @widget_keys ~w(fields)
   @subject_kinds ~w(run thread schedule entry file)
@@ -218,8 +179,6 @@ defmodule Prima.Manifest.Tincture do
   @max_actions 64
   @max_capabilities 16
   @max_desktop_names 32
-  @max_controls 32
-  @max_label_points 32
   @max_widgets 32
   @max_fields 16
 
@@ -229,9 +188,6 @@ defmodule Prima.Manifest.Tincture do
   @stream_name ~r/\A[a-z][a-z0-9_]{0,62}(\.[a-z][a-z0-9_]{0,62})+\z/
   @subject ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}\z/
   @control_characters ~r/[\x{0}-\x{1F}\x{7F}-\x{9F}]/u
-  # An RFC 6901 pointer that names a member: `/` then segments, each with
-  # `~` only as `~0` or `~1`.
-  @pointer ~r/\A(\/([^~\/]|~[01])*)+\z/u
   @chrome_extension ".css"
 
   @doc "The `tincture` keys this module reads as the declaration."
@@ -279,15 +235,13 @@ defmodule Prima.Manifest.Tincture do
 
   @doc """
   The bounds of the canvas block: names in `data` and in `feeds`,
-  controls, a label's code points, widgets, fields per widget or section,
+  widgets, fields per widget or section,
   a string field's `max`, and an enum field's values and their code points.
   """
   @spec desktop_bounds() :: %{atom() => pos_integer() | Range.t()}
   def desktop_bounds,
     do: %{
       names: @max_desktop_names,
-      controls: @max_controls,
-      label_points: @max_label_points,
       widgets: @max_widgets,
       fields: @max_fields,
       string_max: @string_max,
@@ -301,25 +255,6 @@ defmodule Prima.Manifest.Tincture do
   @spec canvas?(t()) :: boolean()
   def canvas?(%__MODULE__{desktop: %Desktop{}}), do: true
   def canvas?(%__MODULE__{}), do: false
-
-  @doc """
-  Whether `pointer` is an RFC 6901 pointer naming a member (never `""`,
-  the whole value), and its unescaped segments.
-  """
-  @spec pointer_segments(term()) :: {:ok, [String.t()]} | :error
-  def pointer_segments(pointer) when is_binary(pointer) do
-    if Regex.match?(@pointer, pointer) do
-      {:ok,
-       pointer
-       |> String.split("/")
-       |> tl()
-       |> Enum.map(&(&1 |> String.replace("~1", "/") |> String.replace("~0", "~")))}
-    else
-      :error
-    end
-  end
-
-  def pointer_segments(_pointer), do: :error
 
   @doc "The subject a declared stream names for any subject its provider's grammar admits."
   @spec any_subject() :: String.t()
@@ -422,9 +357,9 @@ defmodule Prima.Manifest.Tincture do
   The canonical JSON-shaped map `digest/1` hashes: string keys, sets
   sorted and deduplicated, absent optional fields omitted, and the frame's
   size hint and the subjects left out. A canvas's `data` and `feeds` are
-  in it as the streams derived from them, and its `controls`, by id, and
-  the `acts` it declares, sorted and only when it declares any, under
-  `canvas`; its `params`, `prefs` and `chrome` are not.
+  in it as the streams derived from them, and the `acts` it declares,
+  sorted and only when it declares any, under `canvas`; its `params`,
+  `prefs` and `chrome` are not.
   """
   @spec canonical(t()) :: map()
   def canonical(%__MODULE__{} = declaration) do
@@ -445,32 +380,12 @@ defmodule Prima.Manifest.Tincture do
 
   defp canonical_desktop(nil), do: nil
 
-  defp canonical_desktop(%Desktop{controls: controls, acts: acts}) do
-    %{"controls" => controls |> Enum.map(&canonical_control/1) |> Enum.sort_by(& &1["id"])}
-    |> put_present("acts", canonical_acts(acts))
-  end
+  defp canonical_desktop(%Desktop{acts: acts}),
+    do: put_present(%{}, "acts", canonical_acts(acts))
 
-  # A block that declares no act canonicalises as one without the key, so
-  # its digest, and every grant bound to it, stays what it was.
+  # A block that declares no act canonicalises as one without the key.
   defp canonical_acts([]), do: nil
   defp canonical_acts(acts), do: Enum.sort(acts)
-
-  defp canonical_control(%Control{} = control) do
-    %{
-      "id" => control.id,
-      "label" => control.label,
-      "operation" => control.operation,
-      "args" => control.args
-    }
-    |> put_present("pick", canonical_pick(control.pick))
-  end
-
-  defp canonical_pick(nil), do: nil
-
-  defp canonical_pick(%Pick{} = pick),
-    do:
-      %{"stream" => pick.stream, "field" => pick.field, "arg" => pick.arg}
-      |> put_present("subject", pick.subject)
 
   @doc "The declaration's digest: `sha256:` over the JCS encoding of `canonical/1`."
   @spec digest(t()) :: String.t()
@@ -659,7 +574,6 @@ defmodule Prima.Manifest.Tincture do
     with :ok <- no_extra_keys(desktop, @desktop_keys, "tincture.canvas"),
          {:ok, data} <- desktop_names(Map.get(desktop, "data"), "data", &stream_name?/1),
          {:ok, feeds} <- desktop_names(Map.get(desktop, "feeds"), "feeds", &Prima.Feed.name?/1),
-         {:ok, controls} <- controls(Map.get(desktop, "controls")),
          {:ok, prefs} <- prefs(Map.get(desktop, "prefs")),
          {:ok, chrome} <- chrome(Map.get(desktop, "chrome")),
          {:ok, params} <- params(Map.get(desktop, "params")),
@@ -668,7 +582,6 @@ defmodule Prima.Manifest.Tincture do
        %Desktop{
          data: data,
          feeds: feeds,
-         controls: controls,
          prefs: prefs,
          chrome: chrome,
          params: params,
@@ -718,109 +631,6 @@ defmodule Prima.Manifest.Tincture do
 
   defp desktop_names(_other, key, _grammar),
     do: refuse("tincture.canvas.#{key} must be a list of names")
-
-  # ---- canvas.controls -------------------------------------------------------
-
-  defp controls(nil), do: {:ok, []}
-
-  defp controls(list) when is_list(list) do
-    if length(list) > @max_controls do
-      refuse("tincture.canvas.controls declares at most #{@max_controls} controls")
-    else
-      with {:ok, controls} <- collect(list, &control/1) do
-        ids = Enum.map(controls, & &1.id)
-
-        if Enum.uniq(ids) == ids,
-          do: {:ok, controls},
-          else: refuse("tincture.canvas.controls declares each id once")
-      end
-    end
-  end
-
-  defp controls(_other), do: refuse("tincture.canvas.controls must be a list of objects")
-
-  defp control(%{} = control) do
-    id = Map.get(control, "id")
-    label = Map.get(control, "label")
-    operation = Map.get(control, "operation")
-    args = Map.get(control, "args", %{})
-
-    cond do
-      not (is_binary(id) and Regex.match?(@control_id, id)) ->
-        refuse(
-          "a tincture.canvas.controls entry's id must be an identifier " <>
-            "(lowercase letters, digits, _ and -), got #{show(id)}"
-        )
-
-      (extra = extra_keys(control, @control_keys)) != [] ->
-        refuse(
-          "tincture.canvas.controls #{id} declares unknown key(s): #{Enum.join(extra, ", ")}"
-        )
-
-      not label?(label) ->
-        refuse(
-          "tincture.canvas.controls #{id}: the label is text of 1 to #{@max_label_points} " <>
-            "code points with no control character"
-        )
-
-      not operation_name?(operation) ->
-        refuse(
-          "tincture.canvas.controls #{id}: the operation must be an operation name " <>
-            "(tool.action), got #{show(operation)}"
-        )
-
-      not (is_map(args) and not is_struct(args)) ->
-        refuse("tincture.canvas.controls #{id}: args must be an object")
-
-      true ->
-        with {:ok, pick} <- pick(Map.get(control, "pick"), id) do
-          {:ok, %Control{id: id, label: label, operation: operation, args: args, pick: pick}}
-        end
-    end
-  end
-
-  defp control(_other), do: refuse("a tincture.canvas.controls entry must be an object")
-
-  defp label?(label) do
-    is_binary(label) and String.valid?(label) and code_points(label) in 1..@max_label_points and
-      not Regex.match?(@control_characters, label)
-  end
-
-  defp pick(nil, _id), do: {:ok, nil}
-
-  defp pick(%{} = pick, id) do
-    stream = Map.get(pick, "stream")
-    subject = Map.get(pick, "subject")
-    field = Map.get(pick, "field")
-    arg = Map.get(pick, "arg")
-    where = "tincture.canvas.controls #{id}: the pick"
-
-    cond do
-      (extra = extra_keys(pick, @pick_keys)) != [] ->
-        refuse("#{where} declares unknown key(s): #{Enum.join(extra, ", ")}")
-
-      not stream_name?(stream) ->
-        refuse("#{where}'s stream must be a dotted stream name, got #{show(stream)}")
-
-      not (is_nil(subject) or Prima.Feed.name?(subject)) ->
-        refuse("#{where}'s subject must be a feed's name, got #{show(subject)}")
-
-      pointer_segments(field) == :error ->
-        refuse(
-          "#{where}'s field must be an RFC 6901 pointer into the stream's shape " <>
-            "(such as /result/servers), got #{show(field)}"
-        )
-
-      not name?(arg) ->
-        refuse("#{where}'s arg must name an argument of the operation, got #{show(arg)}")
-
-      true ->
-        {:ok, %Pick{stream: stream, subject: subject, field: field, arg: arg}}
-    end
-  end
-
-  defp pick(_other, id),
-    do: refuse("tincture.canvas.controls #{id}: the pick must be an object")
 
   # ---- canvas.prefs ----------------------------------------------------------
 

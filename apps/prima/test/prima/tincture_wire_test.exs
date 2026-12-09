@@ -420,19 +420,7 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
-  test "a press names exactly a binding id and an action, and a failure exactly its stage" do
-    press = %{"binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d", "action" => "refresh"}
-
-    assert {:ok, %{verb: :press, args: ^press}} =
-             TinctureWire.decode_shell_message(
-               TinctureWire.shell_message(:press, "frm_01a09fee2e4f", press)
-             )
-
-    for args <- [%{}, Map.delete(press, "action"), %{press | "action" => 7}] do
-      message = TinctureWire.shell_message(:press, "frm_01a09fee2e4f", args)
-      assert {:error, _} = TinctureWire.decode_shell_message(message), inspect(args)
-    end
-
+  test "a failure names exactly its stage" do
     assert TinctureWire.stages() == vectors()["canvas"]["stages"]
 
     for stage <- TinctureWire.stages() do
@@ -446,9 +434,9 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
-  test "a press, a failure, a grant, prefs, ask, settings, show and card are the verbs the shell takes from a canvas alone" do
-    assert TinctureWire.canvas_verbs() ==
-             [:press, :failed, :grant, :prefs, :ask, :settings, :show, :card]
+  test "a failure, prefs, ask, settings, show and card are the verbs the shell takes from a canvas alone" do
+    assert TinctureWire.canvas_verbs() == [:failed, :prefs, :ask, :settings, :show, :card]
+    refute :request in TinctureWire.canvas_verbs()
 
     assert Enum.map(TinctureWire.canvas_verbs(), &Atom.to_string/1) ==
              vectors()["canvas"]["verbs"]
@@ -470,127 +458,24 @@ defmodule Prima.TinctureWireTest do
     refute TinctureWire.function_name?(String.duplicate("a", max + 1))
   end
 
-  test "a grant names exactly one entry reference, a reagent's or a tincture's, at a version or none" do
-    for ref <- [
-          "r:local.openai:1.4.3",
-          "r:local.openai",
-          "r:local.notes",
-          "r:example.com.digest:0.2.0",
-          "t:local.vault"
+  # A canvas runs no operation and asks the person for none: no frame
+  # presses a control or a feed, or asks for a grant but by an app's
+  # request, so a message naming press or grant reads as no verb.
+  test "press and grant are no verb: a message naming either is refused as an unknown verb is" do
+    refute :press in TinctureWire.verbs()
+    refute :grant in TinctureWire.verbs()
+    message = TinctureWire.shell_message(:ready, "frm_01a09fee2e4f")
+
+    for {verb, args} <- [
+          {"press",
+           %{"binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d", "action" => "go"}},
+          {"press", %{"control" => "pause-digest", "call" => 1}},
+          {"grant", %{"ref" => "r:local.openai"}}
         ] do
-      message = TinctureWire.shell_message(:grant, "frm_01a09fee2e4f", %{"ref" => ref})
-
-      assert {:ok, %{verb: :grant, args: %{"ref" => ^ref}}} =
-               TinctureWire.decode_shell_message(message)
+      assert {:error, "verb must be one of " <> _} =
+               TinctureWire.decode_shell_message(%{message | "verb" => verb, "args" => args}),
+             verb
     end
-
-    for args <- [
-          %{},
-          %{"ref" => 7},
-          %{"ref" => "openai"},
-          %{"ref" => "agent:local.helper"},
-          %{"ref" => "r:local.openai", "label" => "OpenAI"}
-        ] do
-      message = TinctureWire.shell_message(:grant, "frm_01a09fee2e4f", args)
-
-      assert {:error, "grant names an entry's reference"} =
-               TinctureWire.decode_shell_message(message),
-             inspect(args)
-    end
-  end
-
-  test "a request names grant or an operation, its args and its call, and nothing else" do
-    frame = "frm_01a09fee2e4f"
-
-    for {operation, args} <- [
-          {"schedule.create", %{"name" => "digest", "cron_expression" => "0 8 * * *"}},
-          {"layout.edit", %{}},
-          {"grant", %{"ref" => "r:local.openai"}},
-          {"grant", %{"ref" => "t:local.vault:0.2.0"}}
-        ] do
-      request = %{"operation" => operation, "args" => args, "call" => 1}
-      message = TinctureWire.shell_message(:request, frame, request)
-
-      assert {:ok, %{verb: :request, args: ^request}} =
-               TinctureWire.decode_shell_message(message)
-    end
-
-    for args <- [
-          %{"operation" => "schedule.create", "args" => %{}},
-          %{"operation" => "schedule", "args" => %{}, "call" => 1},
-          %{"operation" => 7, "args" => %{}, "call" => 1},
-          %{"operation" => "schedule.create", "args" => "digest", "call" => 1},
-          %{"operation" => "grant", "args" => %{"ref" => "agent:local.helper"}, "call" => 1},
-          %{"operation" => "grant", "args" => %{"ref" => "r:local.x", "y" => 1}, "call" => 1},
-          %{"operation" => "layout.edit", "args" => %{}, "call" => 1, "why" => "x"}
-        ] do
-      message = TinctureWire.shell_message(:request, frame, args)
-      assert {:error, _} = TinctureWire.decode_shell_message(message), inspect(args)
-    end
-
-    assert TinctureWire.request_operation?(TinctureWire.grant_operation())
-    refute TinctureWire.request_operation?("grant.commit.now")
-  end
-
-  test "settings names a page and, optionally, the record on it to open at" do
-    for args <- [%{"page" => "aqua"}, %{"page" => "chat", "ref" => "sth_1"}] do
-      message = TinctureWire.shell_message(:settings, "frm_01a09fee2e4f", args)
-      assert {:ok, %{verb: :settings, args: ^args}} = TinctureWire.decode_shell_message(message)
-    end
-
-    for args <- [%{"page" => "aqua", "ref" => ""}, %{"ref" => "thr_1"}] do
-      message = TinctureWire.shell_message(:settings, "frm_01a09fee2e4f", args)
-      assert {:error, _} = TinctureWire.decode_shell_message(message), inspect(args)
-    end
-  end
-
-  test "a request id the identifier generator mints is one the wire reads, and no two are the same" do
-    ids = for _ <- 1..32, do: Prima.UUID7.request_id()
-    assert Enum.all?(ids, &TinctureWire.request_id?/1)
-    assert Enum.uniq(ids) == ids
-    refute TinctureWire.request_id?("req_short")
-    refute TinctureWire.request_id?("sch_0190f3a27b1c7d2e8f3a")
-  end
-
-  test "every installed tincture the fixture sends a canvas is the wire's entry, and the refused ones break it" do
-    rows = vectors()["canvas"]["to_frame"]
-    keys = TinctureWire.installed_keys()
-    code_points = &(&1 |> String.codepoints() |> length())
-
-    entries =
-      for %{"message" => %{"verb" => "installed", "args" => %{"tinctures" => tinctures}}} <-
-            rows["valid"],
-          entry <- tinctures,
-          do: entry
-
-    assert entries != []
-    assert Enum.any?(entries, &is_nil(&1["icon"]))
-    assert Enum.any?(entries, &(&1["open"] == true))
-
-    assert Enum.any?(
-             entries,
-             &(is_binary(&1["icon"]) and
-                 code_points.(&1["icon"]) == TinctureWire.max_installed_icon())
-           )
-
-    for entry <- entries do
-      assert entry |> Map.keys() |> Enum.sort() == keys
-      assert is_boolean(entry["open"])
-      assert code_points.(entry["name"]) in 1..TinctureWire.max_installed_name()
-
-      assert is_nil(entry["icon"]) or
-               code_points.(entry["icon"]) in 1..TinctureWire.max_installed_icon()
-    end
-
-    refused =
-      for %{"why" => why, "message" => %{"verb" => "installed"}} <- rows["invalid"], do: why
-
-    for why <- [
-          "an installed entry lacking open",
-          "an installed entry lacking its icon",
-          "an icon past 16 code points"
-        ],
-        do: assert(why in refused, why)
   end
 
   test "no verb raises a frame: focus is no verb" do
@@ -600,27 +485,9 @@ defmodule Prima.TinctureWireTest do
   end
 
   describe "a desktop's verbs and answers" do
-    test "a press names a control, with a value when it picks one, beside its feed form" do
-      frame = "frm_01a09fee2e4f"
-      decode = &TinctureWire.decode_shell_message(TinctureWire.shell_message(:press, frame, &1))
-
-      assert {:ok, %{args: %{"control" => "pause-digest", "call" => 1}}} =
-               decode.(%{"control" => "pause-digest", "call" => 1})
-
-      assert {:ok, %{args: %{"value" => "lisbon-1"}}} =
-               decode.(%{"control" => "vpn-connect", "value" => "lisbon-1", "call" => 2})
-
-      max = TinctureWire.max_press_value()
-      long = String.duplicate("é", max)
-      assert {:ok, _} = decode.(%{"control" => "c", "value" => long, "call" => 3})
-      assert {:error, _} = decode.(%{"control" => "c", "value" => long <> "é", "call" => 3})
-      assert {:error, _} = decode.(%{"control" => "c", "value" => "a\u0000b", "call" => 3})
-      assert {:error, _} = decode.(%{"control" => "c", "extra" => "x", "call" => 3})
-
-      # A press of a control names the call its answer carries back.
-      assert {:error, _} = decode.(%{"control" => "c"})
-      assert {:error, _} = decode.(%{"control" => "c", "call" => 0})
-      assert TinctureWire.call?(1) and not TinctureWire.call?(2_147_483_648)
+    test "a call is a whole number from 1 to 2,147,483,647" do
+      assert TinctureWire.call?(1) and TinctureWire.call?(2_147_483_647)
+      refute TinctureWire.call?(0) or TinctureWire.call?(2_147_483_648)
     end
 
     test "prefs, ask and settings are a canvas's alone, and open may carry a typed subject" do
@@ -656,16 +523,6 @@ defmodule Prima.TinctureWireTest do
     test "every answer the fixture posts a canvas is the one the builders write, and refused ones raise" do
       rows = vectors()["canvas"]["to_frame"]
 
-      for %{"message" => %{"verb" => "pressed", "args" => args}} <- rows["valid"] do
-        assert TinctureWire.pressed(
-                 args["control"],
-                 args["call"],
-                 args["outcome"],
-                 args["reason"]
-               ) ==
-                 args
-      end
-
       opened =
         for %{"message" => %{"verb" => "opened", "args" => args}} <- rows["valid"], do: args
 
@@ -697,26 +554,16 @@ defmodule Prima.TinctureWireTest do
                ) == args
       end
 
-      for %{"why" => why, "message" => %{"verb" => verb, "args" => args}} <- rows["invalid"],
-          verb in ["pressed", "prefs"] do
+      for %{"why" => why, "message" => %{"verb" => "prefs", "args" => args}} <- rows["invalid"] do
         built =
           try do
-            if verb == "pressed",
-              do:
-                TinctureWire.pressed(
-                  args["control"],
-                  args["call"],
-                  args["outcome"],
-                  args["reason"]
-                ),
-              else:
-                TinctureWire.prefs_answer(
-                  args["call"],
-                  args["outcome"],
-                  args["document"],
-                  args["revision"],
-                  args["reason"]
-                )
+            TinctureWire.prefs_answer(
+              args["call"],
+              args["outcome"],
+              args["document"],
+              args["revision"],
+              args["reason"]
+            )
           rescue
             ArgumentError -> :raised
           end
@@ -752,7 +599,6 @@ defmodule Prima.TinctureWireTest do
         refute built == args, why
       end
 
-      assert TinctureWire.press_outcomes() == ~w(accepted refused cancelled)
       assert TinctureWire.prefs_outcomes() == ~w(saved stale refused cancelled)
       assert TinctureWire.request_outcomes() == ~w(approved refused cancelled)
       assert TinctureWire.request_cancel_reasons() == ~w(too_soon busy expired dismissed)

@@ -35,9 +35,7 @@
     "title",
     "ready",
     "credential",
-    "press",
     "failed",
-    "grant",
     "prefs",
     "ask",
     "settings",
@@ -46,12 +44,11 @@
     "card",
     "key"
   ]);
-  var CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings", "show", "card"]);
-  var PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show", "key"]);
+  var CANVAS_VERBS = Object.freeze(["failed", "prefs", "ask", "settings", "show", "card"]);
+  var PERSON_VERBS = Object.freeze(["open", "prefs", "ask", "settings", "show", "key"]);
   var KEY_DIRECTIONS = Object.freeze(["previous", "next"]);
   var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
-  var PRESS_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
   var PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cancelled"]);
   var CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
   var CARD_SET_FIELDS = Object.freeze(["title", "text", "params"]);
@@ -72,12 +69,10 @@
   var FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/;
   var ENTRY_REF = /^(r|t):\S+$/;
   var MAX_TITLE = 120;
-  var DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/;
   var SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
   var OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/;
   var GRANT_OPERATION = "grant";
   var REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/;
-  var MAX_PRESS_VALUE = 256;
   var MAX_CALL = 2147483647;
   var ACCENT = /^#[0-9a-f]{6}$/;
   var LOCALE = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,7}$/;
@@ -115,8 +110,6 @@
     return code <= 31 || code >= 127 && code <= 159;
   };
   var isBoundedText = (value, max) => isText(value) && value !== "" && codePointCount(value) <= max && !Array.from(value).some(isControl);
-  var isDesktopId = (id) => typeof id === "string" && DESKTOP_ID.test(id);
-  var isPressValue = (value) => isBoundedText(value, MAX_PRESS_VALUE);
   var isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL;
   var isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null;
   var isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id);
@@ -262,7 +255,6 @@
     "installed",
     "state",
     "opened",
-    "pressed",
     "prefs",
     "requested",
     "decided",
@@ -272,7 +264,6 @@
   var TOLD_VERBS = Object.freeze(["posture", "covered", "installed", "state"]);
   var ANSWER_OF = Object.freeze({
     open: Object.freeze(["opened"]),
-    press: Object.freeze(["pressed", "requested", "decided"]),
     prefs: Object.freeze(["prefs"]),
     request: Object.freeze(["requested", "decided"]),
     card: Object.freeze(["card"])
@@ -329,10 +320,6 @@
     return !("reason" in args);
   };
   var withReason = (args, keys) => "reason" in args ? [...keys, "reason"] : keys;
-  function pressedError(args) {
-    const keys = withReason(args, ["control", "call", "outcome"]);
-    return sameKeys(args, keys) && isDesktopId(args.control) && isCall(args.call) && isOutcome(args, PRESS_OUTCOMES) ? null : "pressed is exactly a control, its call and its outcome, with a reason when refused or cancelled too soon";
-  }
   function prefsAnswerError(args) {
     const keys = withReason(args, ["call", "outcome", "document", "revision"]);
     return sameKeys(args, keys) && isCall(args.call) && isObject(args.document) && isRevision(args.revision) && isOutcome(args, PREFS_OUTCOMES) ? null : "prefs is exactly a call, an outcome, a document and its revision, with a reason when refused or cancelled too soon";
@@ -359,8 +346,6 @@
         return sameKeys(args, ["state"]) && SHELL_STATES.includes(args.state) ? null : "state is live or frozen";
       case "opened":
         return sameKeys(args, withReason(args, ["call", "outcome"])) && isCall(args.call) && isOutcome(args, OPEN_OUTCOMES) ? null : "opened is exactly a call and its outcome, with a reason when refused or cancelled too soon";
-      case "pressed":
-        return pressedError(args);
       case "prefs":
         return prefsAnswerError(args);
       case "requested":
@@ -396,8 +381,6 @@
   var REOPEN_MOST_MS = 3e4;
   var ANSWER_TIMEOUT_MS = 3e4;
   var DECISION_TIMEOUT_MS = 10 * 60 * 1e3;
-  var BINDING_ID = /^feed_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-  var ACTION_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
   var BENIGN_ERRORS = Object.freeze([
     "ResizeObserver loop completed with undelivered notifications.",
     "ResizeObserver loop limit exceeded"
@@ -503,7 +486,7 @@
       if (told2 === "requested") return asked(args.call, args.request);
       if (told2 === "decided" || told2 === "opened") return answered(told2, args.call, answerOf(args));
       if (kind !== "canvas") return;
-      if (told2 === "pressed" || told2 === "card") return answered(told2, args.call, answerOf(args));
+      if (told2 === "card") return answered(told2, args.call, answerOf(args));
       if (told2 === "prefs") {
         const settle2 = take(told2, args.call);
         if (!settle2) return;
@@ -600,8 +583,8 @@
       port.postMessage(shellMessage(name, frame, args));
     }
     function send(name, args) {
-      if (kind === "canvas" ? name === "ready" && failure === "load" : CANVAS_VERBS.includes(name)) {
-        if (name === "press" && "control" in args) answered("pressed", args.call, CANCELLED);
+      if (kind === "canvas" ? name === "request" || name === "ready" && failure === "load" : CANVAS_VERBS.includes(name)) {
+        if (name === "request") answered("decided", args.call, CANCELLED);
         if (name === "prefs") answered("prefs", args.call, CANCELLED);
         if (name === "card") answered("card", args.call, CANCELLED);
         return;
@@ -1027,36 +1010,6 @@
         return awaitAnswer("open", on === null ? { ref } : { ref, subject: on });
       },
       /**
-       * On a canvas, press a control it declares: the control's id, and for
-       * a control with a pick the value picked, one the picked stream
-       * publishes. The shell runs it as the person, only for an input of the
-       * person's, and answers its outcome: `{outcome: "accepted"}`,
-       * `{outcome: "refused", reason}` with the refusal's class, or
-       * `{outcome: "cancelled"}` when no input of the person's carried it or
-       * the canvas was not shown, with `reason: "too_soon"` when it came
-       * within a few seconds of the last spend of the activation. A control
-       * whose operation the person approves first settles once they decide,
-       * as `cyfr.request` does: `{outcome: "approved"}`, `{outcome:
-       * "refused", reason}` (`declined` when the person refused it, or a
-       * refusal's class) or `{outcome: "cancelled"}`, perhaps with its
-       * `reason`. Nothing is tried again.
-       *
-       * Its first argument a binding id (as a `feed.results` event carries
-       * one) and its second an action's name, it presses that feed's action
-       * instead, answering nothing.
-       * @returns {Promise<{outcome: string, reason?: string}> | undefined}
-       */
-      press(control, value = null) {
-        if (typeof control === "string" && BINDING_ID.test(control) && typeof value === "string" && ACTION_NAME.test(value)) {
-          verb("press", { binding: control, action: value });
-          return void 0;
-        }
-        if (!isDesktopId(control)) return invalid("a control is named by its id");
-        if (value !== null && !isPressValue(value)) return invalid("a pressed value is text of 1 to 256 code points");
-        if (!framed) return Promise.resolve(CANCELLED);
-        return awaitAnswer("press", value === null ? { control } : { control, value });
-      },
-      /**
        * On a canvas, write the person's preferences for it: `document`,
        * `{widgets: {<id>: {on, rect, <field>…}}, canvas: {<field>…}}`, each
        * widget it names replacing that widget's whole entry, over the
@@ -1098,7 +1051,8 @@
        * CYFR's own prompt, never in the frame, and the frame performs
        * nothing: CYFR runs what they approve. Which operations a frame may
        * ask for, and what the person is shown, are CYFR's. Only for an input
-       * of the person's, from any frame.
+       * of the person's, from an app's frame: a canvas asks for nothing, and
+       * its request settles `{outcome: "cancelled"}` at once.
        * @param {string} operation - "tool.action", or "grant"
        * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
        * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
@@ -1157,16 +1111,6 @@
         }
         if (!framed) return Promise.resolve(CANCELLED);
         return awaitAnswer("card", { acts });
-      },
-      /**
-       * On a canvas, ask the person to grant an entry: its reference, e.g.
-       * "r:local.openai". The person confirms in CYFR's own prompt, never in
-       * the canvas. The shell acts on it only within moments of the person's
-       * own input, never from a script on its own, and only for an entry the
-       * athanor has installed.
-       */
-      grant(ref) {
-        verb("grant", { ref });
       },
       /**
        * On a canvas, hear what the shell tells it: `installed` (the installed

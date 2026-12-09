@@ -377,9 +377,9 @@ describe("the manifest", () => {
     assert.deepEqual(shape.fields.column.labels, Object.fromEntries(COLUMNS.map((c) => [c.id, c.label])))
   })
 
-  test("declares no control, feed or preference, and the page asks the SDK for nothing but the cards, their acts and a file", () => {
+  test("declares no feed or preference, and the page asks the SDK for nothing but the cards, their acts and a file", () => {
     const block = manifest().tincture
-    for (const key of ["controls", "feeds", "prefs", "chrome", "widgets"]) {
+    for (const key of ["feeds", "prefs", "chrome", "widgets"]) {
       assert.equal(block[key], undefined, key)
       assert.equal(block.canvas[key], undefined, key)
     }

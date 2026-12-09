@@ -13,8 +13,8 @@ defmodule Opus.Providers.FeedTest do
   `refresh` publishes its accepted result on the athanor's feeds topic
   once the accept committed, a `run` publishes nothing, a press carries a
   picked value exactly when its action names a pick, and a binding id
-  that is no longer live refuses, so a control drawn before a rebind
-  never presses the new binding. A refused, stale or fenced-off result
+  that is no longer live refuses, so a press naming a binding since
+  rebound never presses the new one. A refused, stale or fenced-off result
   publishes nothing.
 
   Presses run with the scripted worker service: everything but the

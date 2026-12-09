@@ -64,25 +64,22 @@ const FROM_APP_PERSON = Object.freeze(["request", "key", "credential"])
  * then its credential as every frame is, then the latest `posture`,
  * `covered`, `installed` and `state` the shell told it, and each one
  * after as it comes: the canvas hook's (`cyfr:to-canvas`), and each change
- * of its shell state. The shell's answers to its press of a control, its
- * write of its preferences, its send of acts on cards and its request
- * (`pressed`, `prefs`, `card`, `requested`, `decided`) are posted once as
- * they come, never held for a
- * later handshake. An app's frame is posted the answers to its request
- * (`requested`, `decided`) once its port is open, and nothing else of a
- * canvas's messages. A value the wire refuses is never posted. An app's
- * frame opened on a subject is posted it (`subject`) before its
- * credential, and a new one as the app is opened again on it
- * (`cyfr:to-canvas` with `subject`).
+ * of its shell state. The shell's answers to its write of its preferences
+ * and its send of acts on cards (`prefs`, `card`) are posted once as they
+ * come, never held for a later handshake. An app's frame is posted the
+ * answers to its request (`requested`, `decided`) once its port is open,
+ * and nothing else of a canvas's messages. A value the wire refuses is
+ * never posted. An app's frame opened on a subject is posted it
+ * (`subject`) before its credential, and a new one as the app is opened
+ * again on it (`cyfr:to-canvas` with `subject`).
  *
  * From a canvas only `ready`, `failed`, `card` and the person's verbs
- * (`open`, `press`, `grant`, `prefs`, `ask`, `settings`, `request`,
- * `show`, `key`) reach the view, and from a validation frame only `ready` and
- * `failed`. A canvas's `ready` and `failed` are forwarded whatever its
- * shown state, needing no input. A live canvas's `card` is forwarded while
- * the frame is shown and acting, needing no input: it carries no input's
- * ordinal and spends nothing, so the person's next verb is judged as if it
- * had not been sent. One the bridge drops is answered `cancelled` at once,
+ * (`open`, `prefs`, `ask`, `settings`, `show`, `key`) reach the view, and
+ * from a validation frame only `ready` and `failed`. A canvas's `ready` and
+ * `failed` are forwarded whatever its shown state, needing no input. A
+ * live canvas's `card` is forwarded while the frame is shown and acting,
+ * needing no input: it carries no input's ordinal and spends nothing, so
+ * the person's next verb is judged as if it had not been sent. One the bridge drops is answered `cancelled` at once,
  * never `too_soon`. From an app every verb but `card` reaches the view
  * while it acts, its `request`, `key` and `credential` held to the person's
  * input as a canvas's person's verb is. A `key` the bridge honours, from any frame,
@@ -109,9 +106,9 @@ const FROM_APP_PERSON = Object.freeze(["request", "key", "credential"])
  * shell to say "Tap again in a moment" whichever frame it came from; the
  * verb forwarded carries the ordinal of the input it came with
  * (`input`), by which the view honours one verb per input too. A person's
- * verb dropped is counted, and an open, a press of a control, a write of
- * the preferences or a request is answered `cancelled` over the port (as
- * `opened`, `pressed`, `prefs` or `decided`), under its call number, naming
+ * verb dropped is counted, and an open, a write of the preferences or an
+ * app's request is answered `cancelled` over the port (as `opened`,
+ * `prefs` or `decided`), under its call number, naming
  * `too_soon` when it came within that lifespan, and an app's credential as
  * its prompt closed with nothing saved; one whose call number is
  * no higher than the last the frame used is a replay or a forgery of
@@ -204,9 +201,9 @@ const IframeBridge = {
     this._spentAt = activated() ? now() : -Infinity
     // The spend a too-soon drop was last told to the view for: once each.
     this._toldSoon = null
-    // The highest call number the frame has numbered a press, a write or a
-    // request with: a frame numbers its calls upward, so one not above it
-    // was used already, pending or answered.
+    // The highest call number the frame has numbered an open, a write, a
+    // send or a request with: a frame numbers its calls upward, so one not
+    // above it was used already, pending or answered.
     this._lastCall = 0
     // The preferences the frame holds as the shell last told it, for a
     // write the bridge answers itself.
@@ -268,11 +265,11 @@ const IframeBridge = {
     }
   },
 
-  // A verb the bridge dropped that waits for an answer: an open, a press of
-  // a control, a write of the preferences, a send of acts and a request are
-  // told they did not run, and why when `reason` names it (`too_soon`,
-  // which a send, needing no input, never is); an app's credential, as its
-  // prompt closed with nothing saved, so its page may ask again.
+  // A verb the bridge dropped that waits for an answer: an open, a write of
+  // the preferences, a send of acts and an app's request are told they did
+  // not run, and why when `reason` names it (`too_soon`, which a send,
+  // needing no input, never is); an app's credential, as its prompt closed
+  // with nothing saved, so its page may ask again.
   _cancelled(message, reason = null) {
     const {verb, args} = message
     const why = reason === null ? {} : {reason}
@@ -280,8 +277,6 @@ const IframeBridge = {
       this._tell("opened", {call: args.call, outcome: "cancelled", ...why})
     } else if (verb === "request") {
       this._tell("decided", {call: args.call, outcome: "cancelled", ...why})
-    } else if (verb === "press" && "control" in args) {
-      this._tell("pressed", {control: args.control, call: args.call, outcome: "cancelled", ...why})
     } else if (verb === "prefs" && this._prefs) {
       this._tell("prefs", {call: args.call, outcome: "cancelled", ...why, ...this._prefs})
     } else if (verb === "card") {

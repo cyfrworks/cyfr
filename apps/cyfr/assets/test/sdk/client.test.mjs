@@ -21,7 +21,7 @@ import {credentialOf, eventually, fixture, frameWindow, nextMessage, stubServer,
 // CLI read too: what the page sends and reads back follows its cases.
 const jsonForm = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/json_form.json", import.meta.url), "utf8"))
 
-const GRANT = fixture.shell.find((vector) => vector.verb === "grant").message.args.ref
+const GRANT = fixture.shell.find(({verb, message}) => verb === "request" && message.args.operation === "grant").message.args.args.ref
 
 const FRAME = "frm_01a09fee2e4f"
 const CREDENTIAL_VALUE = credentialOf(fixture.requests[0].headers.authorization)
@@ -401,7 +401,7 @@ const keyPress = (key, held = {}) => ({
 })
 
 describe("shell verbs go over the port", () => {
-  // A canvas's own verbs, `press`, `failed` and `grant`, are its page's alone (below).
+  // A canvas's own verbs (`CANVAS_VERBS`) are its page's alone (below).
   test("each verb is the wire's message for this frame", async () => {
     const {api, handshake, onKeydown} = await frameClient()
     const shell = handshake()
@@ -463,17 +463,14 @@ describe("shell verbs go over the port", () => {
     assert.deepEqual([early.prevented, right.prevented, left.prevented], [false, true, true])
   })
 
-  test("a page that is no canvas sends no press, no failure and no grant", async () => {
+  test("a page that is no canvas sends no failure", async () => {
     const {api, handshake, onPageError} = await frameClient()
     const shell = handshake()
     const received = []
     shell.onmessage = (event) => received.push(event.data)
-    const press = fixture.shell.find((vector) => vector.verb === "press").message.args
 
     onPageError({message: "the page's own bug"})
-    api.press(press.binding, press.action)
-    api.grant(GRANT)
-    // The positive control: a verb after them arrives, alone.
+    // The positive control: a verb after it arrives, alone.
     api.ready()
 
     await eventually(() => received.length === 1)
@@ -866,7 +863,6 @@ describe("a public tincture's top-level page names itself", () => {
 const [{frame: CANVAS, reply: OPEN}] = fixture.canvas.handshake.valid
 const [{socket_path: SOCKET}] = fixture.canvas.paths.valid.filter(({frame}) => frame === CANVAS)
 const DECLARED = OPEN.canvas.streams[0]
-const PRESS = fixture.shell.find((vector) => vector.verb === "press").message.args
 
 // What the bridge tells a shown canvas after its credential: its state.
 const SHOWN = [["state", {state: "live"}]]
@@ -1420,42 +1416,6 @@ describe("a canvas hidden with its streams open has them again once it is shown"
   })
 })
 
-describe("a canvas asks the shell", () => {
-  test("press is the wire's press for this frame", async () => {
-    const {api, open, heard} = await canvasClient()
-    open()
-    await eventually(() => api.frame === CANVAS)
-
-    api.press(PRESS.binding, PRESS.action)
-    api.open("t:local.weather-lookup")
-    api.ready()
-
-    await eventually(() => heard.length === 3)
-    const call = heard[1].args.call
-    assert.ok(Number.isInteger(call) && call > 0)
-    assert.deepEqual(heard, [
-      {v: 1, verb: "press", frame: CANVAS, args: PRESS},
-      {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.weather-lookup", call}},
-      {v: 1, verb: "ready", frame: CANVAS, args: {}}
-    ])
-  })
-
-  test("grant is the wire's grant for this frame", async () => {
-    const {api, open, heard} = await canvasClient()
-    open()
-    await eventually(() => api.frame === CANVAS)
-
-    api.grant(GRANT)
-    api.ready()
-
-    await eventually(() => heard.length === 2)
-    assert.deepEqual(heard, [
-      {v: 1, verb: "grant", frame: CANVAS, args: {ref: GRANT}},
-      {v: 1, verb: "ready", frame: CANVAS, args: {}}
-    ])
-  })
-})
-
 describe("a canvas hears what the shell tells it", () => {
   const [installed] = fixture.canvas.to_frame.valid.filter(({message}) => message.verb === "installed")
   const [covered] = fixture.canvas.to_frame.valid.filter(
@@ -1734,35 +1694,6 @@ describe("a canvas's verbs and data", () => {
     assert.deepEqual({...(await refused)}, {outcome: "refused", reason: "not_found"})
   })
 
-  test("a press of a control posts the wire's message and settles with the shell's answer; a feed's press answers nothing", async () => {
-    const client = await canvasClient()
-    const port = client.open(SHOWN)
-    const {api, heard} = client
-
-    const accepted = api.press("pause-digest")
-    const picked = api.press("vpn-connect", "lisbon-1")
-    await eventually(() => sent(heard, "press").length === 2)
-    assert.deepEqual(
-      sent(heard, "press").map(({args}) => args),
-      [
-        {control: "pause-digest", call: 1},
-        {control: "vpn-connect", value: "lisbon-1", call: 2}
-      ]
-    )
-
-    answerOn(port, "pressed", {control: "vpn-connect", call: 2, outcome: "refused", reason: "invalid_argument"})
-    answerOn(port, "pressed", {control: "pause-digest", call: 1, outcome: "accepted"})
-    assert.deepEqual({...(await accepted)}, {outcome: "accepted"})
-    assert.deepEqual({...(await picked)}, {outcome: "refused", reason: "invalid_argument"})
-
-    assert.equal(api.press(PRESS.binding, PRESS.action), undefined)
-    await eventually(() => sent(heard, "press").length === 3)
-    assert.deepEqual(sent(heard, "press")[2].args, PRESS)
-
-    await assert.rejects(api.press("Not An Id"), {code: "invalid_argument"})
-    await assert.rejects(api.press("pause-digest", ""), {code: "invalid_argument"})
-  })
-
   test("a write of the preferences settles with the answer, and canvas follows the document the shell holds", async () => {
     const client = await canvasClient()
     const port = client.open(SHOWN)
@@ -1782,26 +1713,6 @@ describe("a canvas's verbs and data", () => {
     assert.deepEqual(api.canvas.prefs, {document: current, revision: 8})
 
     await assert.rejects(api.prefs([]), {code: "invalid_argument"})
-  })
-
-  test("a cancelled later press cannot answer an earlier press of the same control still running", async () => {
-    const client = await canvasClient()
-    const port = client.open(SHOWN)
-    const {api, heard} = client
-
-    const first = api.press("pause-digest", "sch_first")
-    const second = api.press("pause-digest", "sch_second")
-    await eventually(() => sent(heard, "press").length === 2)
-    const [one, two] = sent(heard, "press").map(({args}) => args.call)
-
-    // The second is told it did not run before the first's run ends.
-    answerOn(port, "pressed", {control: "pause-digest", call: two, outcome: "cancelled"})
-    answerOn(port, "pressed", {control: "pause-digest", call: one, outcome: "accepted"})
-
-    assert.deepEqual(
-      (await Promise.all([first, second])).map((answer) => ({...answer})),
-      [{outcome: "accepted"}, {outcome: "cancelled"}]
-    )
   })
 
   test("a cancelled later write cannot answer an earlier write still pending", async () => {
@@ -1896,7 +1807,7 @@ describe("a canvas's verbs and data", () => {
     )
   })
 
-  test("an app opened on a subject reads it; a page that is no canvas presses no control and writes nothing", async () => {
+  test("an app opened on a subject reads it; a page that is no canvas writes nothing", async () => {
     const {api, onWindowMessage, win} = await frameClient()
     const channel = new MessageChannel()
     cleanups.push(() => channel.port1.close())
@@ -1910,7 +1821,6 @@ describe("a canvas's verbs and data", () => {
     await eventually(() => api.frame === FRAME && api.subject !== null)
 
     assert.deepEqual({...api.subject}, subject)
-    assert.deepEqual({...(await api.press("pause-digest"))}, {outcome: "cancelled"})
     assert.deepEqual({...(await api.prefs({widgets: {}}))}, {outcome: "cancelled"})
     api.ready()
     await eventually(() => heard.length === 1)
@@ -1918,10 +1828,11 @@ describe("a canvas's verbs and data", () => {
   })
 })
 
-// ---- a request for the person, from any frame -----------------------------------
+// ---- a request for the person, from an app's frame -------------------------------
 
-describe("a request asks the person, from any frame", () => {
+describe("a request asks the person from an app's frame, and from a canvas's sends nothing", () => {
   const [ASK] = fixture.shell.filter(({verb}) => verb === "request").map(({message}) => message)
+  const [{acts: ACTS}] = fixture.shell.filter(({verb}) => verb === "card").map(({message}) => message.args)
   // The fixture's answers to an app frame's request, both under one call.
   const APP_ANSWERS = fixture.canvas.to_frame.valid
     .map(({message}) => message)
@@ -1942,7 +1853,7 @@ describe("a request asks the person, from any frame", () => {
     return {...client, port, heard}
   }
 
-  test("an app's press and write go nowhere but take their calls; its request is the wire's, hears requested and settles with decided", async () => {
+  test("an app's write and send go nowhere but take their calls; its request is the wire's, hears requested and settles with decided", async () => {
     assert.deepEqual(
       APP_ANSWERS.map(({verb}) => verb),
       ["requested", "decided"]
@@ -1950,8 +1861,8 @@ describe("a request asks the person, from any frame", () => {
     const [requested, decided] = APP_ANSWERS
     const {api, port, heard} = await appClient()
 
-    assert.deepEqual({...(await api.press("pause-digest"))}, {outcome: "cancelled"})
     assert.deepEqual({...(await api.prefs({widgets: {}}))}, {outcome: "cancelled"})
+    assert.deepEqual({...(await api.card(ACTS))}, {outcome: "cancelled"})
     const asking = api.request(ASK.args.operation, ASK.args.args)
     await eventually(() => heard.length === 1)
     assert.deepEqual(heard, [{...ASK, args: {...ASK.args, call: requested.args.call}}])
@@ -1969,7 +1880,7 @@ describe("a request asks the person, from any frame", () => {
     const {call} = heard[0].args
     assert.deepEqual(heard[0].args, {operation: "grant", args: {ref: GRANT}, call})
 
-    answerOn(port, "pressed", {control: "pause-digest", call, outcome: "accepted"}, FRAME)
+    answerOn(port, "card", {call, outcome: "accepted"}, FRAME)
     answerOn(port, "prefs", {call, outcome: "saved", document: {}, revision: 1}, FRAME)
     answerOn(port, "decided", {call: call + 1, outcome: "approved"}, FRAME)
     answerOn(port, "decided", {call, outcome: "approved"}, "frm_02b10aaa3f5e")
@@ -1981,49 +1892,51 @@ describe("a request asks the person, from any frame", () => {
     assert.equal(await asking.requested, null)
   })
 
-  test("a canvas numbers its presses, writes and requests from one count, and its request settles as an app's does", async () => {
+  test("a canvas numbers its opens, writes and sends from one count", async () => {
     const client = await canvasClient()
     const port = client.open(SHOWN)
     const {api, heard} = client
 
-    const pressing = api.press("pause-digest")
+    const opening = api.open("t:local.vault")
     const writing = api.prefs({widgets: {}})
-    const asking = api.request(ASK.args.operation, ASK.args.args)
-    await eventually(() => sent(heard, ["press", "prefs", "request"]).length === 3)
+    const sending = api.card(ACTS)
+    await eventually(() => sent(heard, ["open", "prefs", "card"]).length === 3)
     assert.deepEqual(
-      sent(heard, ["press", "prefs", "request"]).map(({verb, args}) => [verb, args.call]),
+      sent(heard, ["open", "prefs", "card"]).map(({verb, args}) => [verb, args.call]),
       [
-        ["press", 1],
+        ["open", 1],
         ["prefs", 2],
-        ["request", 3]
+        ["card", 3]
       ]
     )
 
-    answerOn(port, "requested", {call: 3, request: REQUEST_ID})
-    answerOn(port, "decided", {call: 3, outcome: "cancelled", reason: "busy"})
-    answerOn(port, "pressed", {control: "pause-digest", call: 1, outcome: "accepted"})
+    answerOn(port, "card", {call: 3, outcome: "accepted"})
+    answerOn(port, "opened", {call: 1, outcome: "opened"})
     answerOn(port, "prefs", {call: 2, outcome: "saved", document: {widgets: {}}, revision: 1})
-    assert.equal(await asking.requested, REQUEST_ID)
-    assert.deepEqual({...(await asking)}, {outcome: "cancelled", reason: "busy"})
-    assert.deepEqual({...(await pressing)}, {outcome: "accepted"})
+    assert.deepEqual({...(await opening)}, {outcome: "opened"})
     assert.equal((await writing).outcome, "saved")
+    assert.deepEqual({...(await sending)}, {outcome: "accepted"})
   })
 
-  test("a press of a control the person approves first is answered requested, then decided", async () => {
+  test("a canvas's request sends nothing and settles cancelled at once, before its open as after; it has no press and no grant", async () => {
     const client = await canvasClient()
-    const port = client.open(SHOWN)
     const {api, heard} = client
+    const started = Date.now()
+    const early = api.request(ASK.args.operation, ASK.args.args)
+    client.open(SHOWN)
+    await eventually(() => api.frame === CANVAS)
+    const late = api.request("grant", {ref: GRANT})
 
-    const declined = api.press("pause-digest")
-    const approved = api.press("vpn-connect", "lisbon-1")
-    await eventually(() => sent(heard, ["press"]).length === 2)
-
-    answerOn(port, "requested", {call: 1, request: REQUEST_ID})
-    answerOn(port, "requested", {call: 2, request: OTHER_ID})
-    answerOn(port, "decided", {call: 2, outcome: "approved"})
-    answerOn(port, "decided", {call: 1, outcome: "refused", reason: "declined"})
-    assert.deepEqual({...(await approved)}, {outcome: "approved"})
-    assert.deepEqual({...(await declined)}, {outcome: "refused", reason: "declined"})
+    for (const asking of [early, late]) {
+      assert.deepEqual({...(await asking)}, {outcome: "cancelled"})
+      assert.equal(await asking.requested, null)
+    }
+    assert.ok(Date.now() - started < 1000)
+    assert.equal(api.press, undefined)
+    assert.equal(api.grant, undefined)
+    // The positive control: a verb after them arrives, alone.
+    await settled(client)
+    assert.deepEqual(heard, [{v: 1, verb: "ready", frame: CANVAS, args: {}}])
   })
 
   test("outside a frame a request is cancelled; arguments outside the wire are refused before anything is sent", async () => {
@@ -2054,11 +1967,8 @@ describe("a request asks the person, from any frame", () => {
     assert.deepEqual(heard, [{v: 1, verb: "ready", frame: FRAME, args: {}}])
   })
 
-  test("an unanswered request settles refused uncertain after 30 s; once the person is asked, a request or a press waits 10 minutes", async (t) => {
-    const client = await canvasClient()
-    const port = client.open(SHOWN)
-    const {api, heard} = client
-    await settled(client)
+  test("an unanswered request settles refused uncertain after 30 s; once the person is asked, it waits 10 minutes", async (t) => {
+    const {api, port, heard} = await appClient()
     const ANSWER_MS = 30_000
     const DECISION_MS = 10 * 60_000
 
@@ -2073,14 +1983,14 @@ describe("a request asks the person, from any frame", () => {
 
       const unanswered = api.request(ASK.args.operation, ASK.args.args)
       const asked = api.request(ASK.args.operation, ASK.args.args)
-      const pressed = api.press("pause-digest")
-      for (const [name, handle] of Object.entries({unanswered, asked, pressed})) watch(name, handle)
-      await drained(() => sent(heard, ["press", "request"]).length === 3)
-      const [, two, three] = sent(heard, ["press", "request"]).map(({args}) => args.call)
+      const approved = api.request(ASK.args.operation, ASK.args.args)
+      for (const [name, handle] of Object.entries({unanswered, asked, approved})) watch(name, handle)
+      await drained(() => sent(heard, ["request"]).length === 3)
+      const [, two, three] = sent(heard, ["request"]).map(({args}) => args.call)
 
-      // The port delivers in order: once the request hears its id, the press has heard its own.
-      answerOn(port, "requested", {call: three, request: OTHER_ID})
-      answerOn(port, "requested", {call: two, request: REQUEST_ID})
+      // The port delivers in order: once the second hears its id, the third has heard its own.
+      answerOn(port, "requested", {call: three, request: OTHER_ID}, FRAME)
+      answerOn(port, "requested", {call: two, request: REQUEST_ID}, FRAME)
       assert.equal(await asked.requested, REQUEST_ID)
 
       t.mock.timers.tick(ANSWER_MS - 1)
@@ -2094,9 +2004,9 @@ describe("a request asks the person, from any frame", () => {
       t.mock.timers.tick(DECISION_MS - ANSWER_MS - 1)
       await flush()
       assert.equal(outcomes.size, 1)
-      answerOn(port, "decided", {call: three, outcome: "approved"})
-      await drained(() => outcomes.has("pressed"))
-      assert.deepEqual(outcomes.get("pressed"), {outcome: "approved"})
+      answerOn(port, "decided", {call: three, outcome: "approved"}, FRAME)
+      await drained(() => outcomes.has("approved"))
+      assert.deepEqual(outcomes.get("approved"), {outcome: "approved"})
 
       t.mock.timers.tick(1)
       await drained(() => outcomes.has("asked"))

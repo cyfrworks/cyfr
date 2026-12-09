@@ -2047,13 +2047,12 @@ describe("the manifest", () => {
     assert.equal(typeof declared.tincture, "object")
   })
 
-  test("declares no control, so no tap on it runs an operation, and reads the five streams", () => {
+  test("reads the five streams, and the page's types call no press, grant or request", () => {
     const {canvas: block} = manifest().tincture
-    assert.equal("controls" in block, false)
     assert.deepEqual(block.data, STREAMS)
     assert.equal(block.chrome, "chrome.css")
-    // The SDK's verbs a control, a grant or a request would use are not among
-    // those the page's types let it call: a canvas asks for nothing.
+    // The SDK's press, grant and request are not among those the page's
+    // types let it call: a canvas asks for nothing.
     assert.doesNotMatch(model(), /\b(press|grant|request)\(|interface (Pressed|Decided)/)
   })
 
