@@ -180,14 +180,16 @@ if [ "${1:-}" = --session ]; then
   # rail's left, two tiles of its ways' colour (#1a1a2e): This box and
   # Connect, with no Set up, which a box does not offer. Whether the
   # window has a frame the screen's labwc does not show (no decorations):
-  # the app's tests hold it.
+  # the app's tests hold it. What it last saw is in saw, for a FAIL line.
   painted() {
-    grim -t ppm "$OUT/screen.ppm" 2>/dev/null && python3 -I - "$OUT/screen.ppm" "${1:-device}" <<'PY'
+    echo "no picture of the output" >"$OUT/saw"
+    grim -t ppm "$OUT/screen.ppm" 2>/dev/null && python3 -I - "$OUT/screen.ppm" "${1:-device}" >"$OUT/saw" <<'PY'
 import sys
 data = open(sys.argv[1], "rb").read()
 head, rest = data.split(b"\n", 3)[:3], data.split(b"\n", 3)[3]
 w, h = map(int, head[1].split())
 if (w, h) != (1600, 900):
+    print(f"an output of {w}x{h}")
     sys.exit(1)
 px = lambda x, y: tuple(rest[(y * w + x) * 3:(y * w + x) * 3 + 3])
 page = {"device": (11, 20, 24), "chooser": (15, 15, 26)}[sys.argv[2]]
@@ -197,10 +199,10 @@ runs, run = 0, 0
 for y in range(h):
     run = run + 1 if px(20, y) == way else 0
     runs += run == 25
-if runs != 2:
-    sys.exit(1)
 colours = {px(x, y) for y in range(0, h // 2, 7) for x in range(0, w, 7)}
-sys.exit(0 if corners and len(colours) > 2 else 1)
+print(f"the rail's corner {px(4, 4)}, the top right {px(w - 5, 4)} for {sys.argv[2]}'s {page}, "
+      f"{runs} tiles of the ways' colour, {len(colours)} colours")
+sys.exit(0 if corners and runs == 2 and len(colours) > 2 else 1)
 PY
   }
   # The keyboard as the output shows it: the bottom of the output is not
@@ -250,7 +252,7 @@ PY
   if within 30 painted; then
     verdict PASS "the page is painted, the rail at its left offering This box and Connect and no Set up, and the window covers the output"
   else
-    verdict FAIL "the page is not painted, the rail is not at its left or shows other than This box and Connect at its foot, or the window does not cover the output"
+    verdict FAIL "the page is not painted, the rail is not at its left or shows other than This box and Connect at its foot, or the window does not cover the output: the paint check last saw $(cat "$OUT/saw" 2>/dev/null)"
   fi
 
   # A press on the rail at X Y of the output (1600x900), which tap.py
@@ -265,17 +267,18 @@ PY
   # box shows, the window shown closes within HIDE_MS of the press,
   # confirmed by labwc's list as a lock's hide is (cmd/screen_app.go), and a
   # newer one shows the chooser, the CYFR elsewhere not answering; This
-  # box pressed opens it again in a fresh window, with no departure
-  # (nothing was open); neither ends the app.
+  # box pressed opens its page again, painted, with no departure (nothing
+  # was open), so the next row starts from it; neither ends the app.
   switched() {
     local was before ended opened
     was=$(shown | head -n 1) before=$(departures) ended=$(ends)
     press $OTHER_AT
     within 20 sh -c "[ \$(grep -c '^CYFR: left: the person chose another\$' $OUT/app.log) -gt $before ]" || { echo "no departure" >"$OUT/why"; return 1; }
-    hidden "$was" "$(cat "$OUT/pressed")" chooser || { echo "the window shown ($was) did not close within $HIDE_MS ms of the press (took $(cat "$OUT/took" 2>/dev/null))" >"$OUT/why"; return 1; }
+    hidden "$was" "$(cat "$OUT/pressed")" chooser || { echo "the window shown ($was) did not close within $HIDE_MS ms of the press (took $(cat "$OUT/took" 2>/dev/null)), or the chooser was not painted in a newer one; the paint check last saw $(cat "$OUT/saw" 2>/dev/null)" >"$OUT/why"; return 1; }
     opened=$(proposals)
     press $BOX_AT
     within 30 sh -c "[ \$(grep -c '^CYFR: home: http://h-xeypbemm44chehc5\.localhost:4321\$' $OUT/app.log) -gt $opened ]" || { echo "This box was not proposed" >"$OUT/why"; return 1; }
+    within 30 painted || { echo "This box's page did not show again; the paint check last saw $(cat "$OUT/saw")" >"$OUT/why"; return 1; }
     [ "$(ends)" = "$ended" ] || { echo "the app ended" >"$OUT/why"; return 1; }
   }
   within 30 sh -c "[ \$(grep -c '^CYFR: home: http://h-xeypbemm44chehc5\.localhost:4321\$' $OUT/app.log) -ge 1 ]"
@@ -295,7 +298,7 @@ PY
     verdict PASS "a watch lost closes the window shown $(cat "$OUT/took") ms after the loss, and a new one shows the shell's page"
     echo "watch lost to window closed: $(cat "$OUT/took") ms" >>"$OUT/timing"
   else
-    verdict FAIL "a watch lost did not close the window shown (${was:-none}) within $HIDE_MS ms (it took $(cat "$OUT/took" 2>/dev/null || echo more)): $(tail -n 5 "$OUT/app.log" | tr '\n' ' ')"
+    verdict FAIL "a watch lost did not close the window shown (${was:-none}) within $HIDE_MS ms (it took $(cat "$OUT/took" 2>/dev/null || echo more)), or the shell's page was not painted in a newer one; the paint check last saw $(cat "$OUT/saw" 2>/dev/null): $(tail -n 5 "$OUT/app.log" | tr '\n' ' ')"
   fi
 
   # The keyboard killed: watched as the watches are, it locks the screen in
@@ -307,7 +310,7 @@ PY
   if [ -n "$was" ] && hidden "$was" "$since" && within 30 keyboard; then
     verdict PASS "the keyboard killed closes the window shown $(cat "$OUT/took") ms after, and the keyboard is shown again"
   else
-    verdict FAIL "the keyboard killed: the window shown (${was:-none}) $(closed "${was:-none}" && echo "closed after $(cat "$OUT/took") ms, the bound $HIDE_MS" || echo 'did not close'), the keyboard $(keyboard && echo shown || echo 'not shown'), $(pgrep -c -u proof -x wvkbd-mobintl) running: $(grep -a 'keyboard' "$OUT/app.log" | tail -n 3 | tr '\n' ' ')"
+    verdict FAIL "the keyboard killed: the window shown (${was:-none}) $(closed "${was:-none}" && echo "closed after $(cat "$OUT/took") ms, the bound $HIDE_MS, the paint check last saw $(cat "$OUT/saw" 2>/dev/null)" || echo 'did not close'), the keyboard $(keyboard && echo shown || echo 'not shown'), $(pgrep -c -u proof -x wvkbd-mobintl) running: $(grep -a 'keyboard' "$OUT/app.log" | tail -n 3 | tr '\n' ' ')"
   fi
 
   cyfr_killed 1
