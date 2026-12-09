@@ -39,9 +39,6 @@ defmodule Sanctum.Consent.CommitTest do
     defdelegate get_entry(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
 
     @impl true
-    defdelegate agent_rows(ctx), to: Compendium.ConsentFacts
-
-    @impl true
     defdelegate shipped_nodes(ctx, rows), to: Compendium.ConsentFacts
 
     @impl true

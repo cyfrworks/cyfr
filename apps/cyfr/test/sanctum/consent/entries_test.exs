@@ -104,7 +104,6 @@ defmodule Sanctum.Consent.EntriesTest do
     without_facts(fn ->
       assert {:error, :entry_facts_unavailable} = Entries.resolve(ctx, row)
       assert {:error, :entry_facts_unavailable} = Entries.resolve_verified(ctx, row)
-      assert {:error, :entry_facts_unavailable} = Entries.agent_rows(ctx)
       assert {:error, :entry_facts_unavailable} = Entries.shipped_nodes(ctx, [row])
 
       assert {:error, :entry_facts_unavailable} =

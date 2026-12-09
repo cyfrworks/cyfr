@@ -853,9 +853,6 @@ defmodule Sanctum.Consent.PlanTest do
         end)
 
     @impl true
-    def agent_rows(ctx), do: real().agent_rows(ctx)
-
-    @impl true
     def shipped_nodes(ctx, rows), do: real().shipped_nodes(ctx, rows)
 
     @impl true

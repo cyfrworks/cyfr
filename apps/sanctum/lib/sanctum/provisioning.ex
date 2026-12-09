@@ -872,8 +872,7 @@ defmodule Sanctum.Provisioning do
 
   A skip for "already bootstrapped", "not vouched" (a member-authored
   or edited source) or "revoked" (a grant its person revoked) is not a
-  provisioning failure: those consent through the walk. An agent whose closure the bundle does not resolve is
-  re-minted by a later sync once it does.
+  provisioning failure: those consent through the walk.
   """
   @spec bootstrap_consents(Context.t(), claim()) ::
           {:ok, Sanctum.Consent.Bootstrap.result()}
@@ -910,9 +909,8 @@ defmodule Sanctum.Provisioning do
   end
 
   defp all_minted(%{skipped: skipped}) do
-    case Enum.reject(skipped, fn {ref, reason} ->
-           reason in [:already_bootstrapped, :not_vouched, :revoked] or
-             Prima.AgentRef.agent_ref?(ref)
+    case Enum.reject(skipped, fn {_ref, reason} ->
+           reason in [:already_bootstrapped, :not_vouched, :revoked]
          end) do
       [] -> :ok
       unminted -> {:unminted, unminted}

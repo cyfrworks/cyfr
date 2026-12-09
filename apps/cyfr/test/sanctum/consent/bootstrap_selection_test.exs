@@ -8,11 +8,9 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
   the key a person binds on the dependency is what the dependent runs it
   with. The repository's seed ships no reagent that names another, so the
   seed here ships one of the test's, `r:local.lister`, naming the brain
-  `r:local.openai`, as an operator's seed may. Aqua's grant names no
-  brain, so it selects none: a turn's model call runs under the brain's
-  own grant. The repository's seed names no crew member Aqua runs on, so
-  the seed here seats it on one (`Cyfr.Test.SeedBundle.seat!/2`). A
-  person's own reagent is not machine-minted. A boot re-mints a
+  `r:local.openai`, as an operator's seed may. Aqua is no source and is
+  minted nothing: no consent stands behind a turn. A person's own reagent
+  is not machine-minted. A boot re-mints a
   bootstrap-only consent that lacks the selections its dependencies
   offer, or whose closure the seed moved, and leaves a person's consent
   and a person's closure alone.
@@ -39,8 +37,6 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
     seed_dir = Path.join(test_dir, "seed")
     copy_bundle!(Path.join(seed_dir, "entries"))
     ship_lister!(Path.join([seed_dir, "entries", "local", "r", "lister", "1.0.0"]))
-    File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
-    :ok = Cyfr.Test.SeedBundle.seat!(seed_dir)
 
     prev_seed = Application.get_env(:arca, :seed_path)
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
@@ -67,9 +63,7 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
       )
 
     {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
-    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "aqua")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
 
     {:ok, ctx: ctx}
   end
@@ -86,10 +80,11 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
     edge
   end
 
-  test "a shipped reagent selects its dependency's default profile; Aqua's grant selects no brain",
+  test "a shipped reagent selects its dependency's default profile; Aqua is minted nothing",
        %{ctx: ctx} do
     {:ok, %{minted: minted, revised: []}} = Bootstrap.run(ctx)
-    assert @aqua in minted and @brain in minted and @list in minted
+    assert @brain in minted and @list in minted
+    refute @aqua in minted
 
     {brain, brain_head, brain_refs} = head!(ctx, @brain)
     assert brain.label == "default" and brain.kind == :owner
@@ -109,13 +104,6 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
 
     edge = edge!(list_head.resolved_policy, @list, @brain)
     assert edge.vault == %{via: %{label: "default", binding_digest: nil}}
-
-    # Aqua's grant names no brain and binds nothing; a dependency without
-    # a credential need is not selected.
-    {_aqua, aqua_head, aqua_refs} = head!(ctx, @aqua)
-    assert aqua_refs == []
-    refute Map.has_key?(Jason.decode!(aqua_head.resolved_policy)["nodes"], @brain)
-    assert edge!(aqua_head.resolved_policy, @aqua, "r:local.files").vault == nil
 
     # Idempotent: nothing to mint or revise on the next boot.
     assert {:ok, %{minted: [], revised: []}} = Bootstrap.run(ctx)
@@ -171,7 +159,6 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
     ctx: ctx
   } do
     {:ok, _} = Bootstrap.run(ctx)
-    {_aqua, aqua_first, _} = head!(ctx, @aqua)
     {_, first, _} = head!(ctx, @list)
     old_digest = first.activation |> Jason.decode!() |> Map.fetch!(@brain)
 
@@ -205,12 +192,9 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
 
     # The brain's own head re-mints too: its new release widened its
     # caps, and that closure is the seed's alone. The reagent whose
-    # closure holds the brain moves with it; Aqua's grant, which names no
-    # brain, does not.
+    # closure holds the brain moves with it.
     {:ok, %{minted: [], revised: revised}} = Bootstrap.run(ctx)
     assert Enum.sort(revised) == Enum.sort([@brain, @list])
-    {_, aqua_still, _} = head!(ctx, @aqua)
-    assert aqua_still.revision == aqua_first.revision
 
     {_, healed, _} = head!(ctx, @list)
     assert healed.revision == first.revision + 1

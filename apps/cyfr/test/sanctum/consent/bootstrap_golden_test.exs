@@ -4,9 +4,9 @@
 defmodule Sanctum.Consent.BootstrapGoldenTest do
   @moduledoc """
   What baseline consent grants, pinned: every athanor is minted from the
-  tracked bundle, and each local entry and each shipped agent gets one
-  consent whose blob (`resolved_policy`, already JCS) is a pure function
-  of the bundle's manifests and the shipped agent files. This compares
+  tracked bundle, and each local entry gets one consent whose blob
+  (`resolved_policy`, already JCS) is a pure function of the bundle's
+  manifests. Aqua is no source: no consent stands behind a turn. This compares
   those blobs byte for byte against
   `test/support/fixtures/consent_golden.json` — a diff is a deliberate
   change to what strangers on a `*` server are granted, and is bumped by
@@ -47,7 +47,6 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
     seed_dir = Path.join(test_dir, "seed")
     bundle_dir = Path.join(seed_dir, "entries")
     copy_bundle!(bundle_dir)
-    File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
     prev_seed = Application.get_env(:arca, :seed_path)
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
@@ -84,7 +83,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
   end
 
   # The athanor filled as a fill fills it: the bundle copied in and the
-  # scan minting its rows, the Aqua tree copied in and indexed.
+  # scan minting its rows.
   defp fill!(athanor_id) do
     ctx =
       Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
@@ -95,8 +94,6 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
 
     {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "aqua")
-    {:ok, _rows} = Compendium.AgentIndex.sync(ctx)
     ctx
   end
 
@@ -151,6 +148,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
     seeded = filled!("Golden")
     {:ok, %{minted: minted}} = Bootstrap.run(seeded)
     assert minted != []
+    refute "agent:local.aqua" in minted
     without = blobs!(seeded, minted, "system:bootstrap")
 
     # A person's first sign-in to their own athanor while the platform
