@@ -176,7 +176,10 @@ if [ "${1:-}" = --session ]; then
   # corner and the page's at the top right, the shell's page (#0b1418) or
   # the chooser (#0f0f1a, with chooser), so the window covers
   # the output's whole width with the rail beside the page, and more than
-  # one colour above the keyboard, so the page is painted; and down the
+  # one colour above the keyboard, so the page is painted. The chooser's
+  # ground is the window's and the rail's too, so it is told apart by the
+  # line only it draws: the border (#2d2d4a) down the left of Where the link
+  # comes from, the same column of the page in three rows; and down the
   # rail's left, two tiles of its ways' colour (#1a1a2e): This box and
   # Connect, with no Set up, which a box does not offer. Whether the
   # window has a frame the screen's labwc does not show (no decorations):
@@ -200,9 +203,18 @@ for y in range(h):
     run = run + 1 if px(20, y) == way else 0
     runs += run == 25
 colours = {px(x, y) for y in range(0, h // 2, 7) for x in range(0, w, 7)}
+# The page's columns, right of the rail (72 px), holding the border's
+# colour in row y.
+border = bytes((45, 45, 74))
+def columns(y):
+    row = rest[y * w * 3:(y + 1) * w * 3]
+    return {x for x in range(72, w) if row[x * 3:x * 3 + 3] == border}
+line = columns(h // 8) & columns(h // 4) & columns(3 * h // 8)
+mark = page != rail or bool(line)
 print(f"the rail's corner {px(4, 4)}, the top right {px(w - 5, 4)} for {sys.argv[2]}'s {page}, "
-      f"{runs} tiles of the ways' colour, {len(colours)} colours")
-sys.exit(0 if corners and runs == 2 and len(colours) > 2 else 1)
+      f"{runs} tiles of the ways' colour, {len(colours)} colours" +
+      (f", the chooser's border down {len(line)} columns" if page == rail else ""))
+sys.exit(0 if corners and mark and runs == 2 and len(colours) > 2 else 1)
 PY
   }
   # The keyboard as the output shows it: the bottom of the output is not
@@ -315,12 +327,21 @@ PY
 
   cyfr_killed 1
 
+  # The app killed: the cyfr it started ends within 5 s. Where it has not,
+  # what runs then (held), the system's log since the kill and when that
+  # cyfr did end are in the FAIL line.
   shell=$(pgrep -u proof -f -- '^/opt/cyfr/resources/cyfr internal screen-shell$')
+  logged=$(stat -c %s /run/syslog.txt 2>/dev/null || echo 0)
+  killed=$(date +%s.%N)
   pkill -KILL -u proof -o -f -- '^/opt/cyfr/CYFR --screen-project='
   if within 5 sh -c "! kill -0 $shell 2>/dev/null" && locked_start 3; then
     verdict PASS "the app killed ends its cyfr within 5 s, and the next start is locked, with one screen shell"
   else
-    verdict FAIL "after the app was killed: its cyfr $(kill -0 "$shell" 2>/dev/null && echo 'still runs' || echo ended), $(shells) screen shells, $(starts) starts"
+    at5="its cyfr ($shell) $(kill -0 "$shell" 2>/dev/null && echo 'still runs' || echo ended), $(shells) screen shells, $(starts) starts"
+    held >"$OUT/held"
+    within 30 sh -c "! kill -0 $shell 2>/dev/null"
+    lasted=$(kill -0 "$shell" 2>/dev/null && echo 'had not ended' || python3 -I -c 'import sys, time; print(f"ended {time.time() - float(sys.argv[1]):.1f} s")' "$killed")
+    verdict FAIL "after the app was killed: $at5; that cyfr $lasted after the kill; the system's log since the kill: $(tail -c +$((logged + 1)) /run/syslog.txt 2>/dev/null | tr '\n' ' '); what ran then: $(tr '\n' ' ' <"$OUT/held")"
   fi
 
   # A lock the app cannot answer: its main process stopped, as a main
