@@ -25,6 +25,18 @@ assert.ok(script && page && reader, "the chooser's script and page, and its code
 // cyfr's drawing of a setup link as long as a real one (link_code.json).
 const vector = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/link_code.json", import.meta.url), "utf8"))
 
+// The page's elements marked for the code reader (data-reader), each as
+// its extent in the page, its opening tag to its own closing tag.
+const readerMarks = [...page.matchAll(/<([a-z]+)\b[^>]*\bdata-reader\b[^>]*>/g)].map((m) => {
+  const tag = new RegExp(`<(/?)${m[1]}\\b[^>]*>`, "g")
+  tag.lastIndex = m.index + m[0].length
+  for (let depth = 1, t; (t = tag.exec(page));) if ((depth += t[1] ? -1 : 1) === 0) return [m.index, t.index + t[0].length]
+  throw new Error(`the ${m[1]} marked for the reader is never closed`)
+})
+assert.ok(readerMarks.length > 0, "the reader's elements are marked")
+// The page's words, as a person reads them: a span is part of its sentence.
+const words = (html) => html.replace(/<\/?span[^>]*>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+
 const HOME = "https://cyfr.example.com"
 // The passkey's way on: an address main alone answers, opening the CYFR's
 // own view at its sign-in page.
@@ -111,7 +123,15 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
     went.tracks.push(track)
     return {getTracks: () => [track]}
   }}
+  // The elements marked for the reader, found as the page finds them; one
+  // removed takes every element inside it out of the page with it.
+  went.removed = []
+  const marked = readerMarks.map(([from, to]) => ({remove() {
+    went.removed.push([from, to])
+    for (const [, id] of page.slice(from, to).matchAll(/\bid="([a-z]+)"/g)) elements.delete(id)
+  }}))
   const document = {getElementById: (id) => elements.get(id), createElement: made, createElementNS: (_ns, tag) => made(tag),
+    querySelectorAll: (selector) => selector === "[data-reader]" ? marked : [],
     hidden: false, addEventListener: (type, f) => { went.on[type] = f }}
   went.document = document
   const context = vm.createContext({
@@ -1153,9 +1173,9 @@ test("the Connect screen says where the link comes from, as the terminal does", 
     assert.match(form, new RegExp(`<button>${button}</button>`), "the form's button is the one the terminal names")
     assert.match(rail, new RegExp(`<span class="name">${button}</span>`), "the rail's way is the one the terminal names")
   }
-  const from = (page.match(/<aside id="from"[\s\S]*?<\/aside>/)?.[0] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+  const from = words(page.match(/<aside id="from"[\s\S]*?<\/aside>/)?.[0] ?? "")
   assert.equal(from, "Where the link comes from " +
-    "A CYFR you started cyfr up ends with a code and the link. Copy the link, or photograph the code and drop the picture here. " +
+    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here, or drop a photograph of the code. " +
     "cyfr access link show prints both again. " +
     "Someone else's CYFR They send you an invitation link or its code. Paste or drop it here. " +
     "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
@@ -1301,6 +1321,25 @@ test("a picture given while a Connect is in flight is not read, and a drop of te
   assert.equal(picture.prevented, true, "a file is the page's to read, never opened in its place")
 })
 
+// A picture still being read when Connect is pressed, or when the page
+// leaves Connect, says nothing once its read ends: no reading left behind,
+// and its link goes nowhere.
+test("a picture's read that ends after Connect was pressed or left leaves no sentence and fills nothing", async () => {
+  const moved = {
+    "Connect pressed": ($) => { $("connecting").disabled = true },
+    "Connect left": ($) => { $("choose").hidden = true }
+  }
+  for (const [why, move] of Object.entries(moved)) {
+    const {$, went} = await chooser("", {})
+    $("address").value = "typed"
+    given.dropped($, went, file(codePicture(vector.codes[0].rows)))
+    assert.deepEqual(said($), ["Reading the picture…", ""], why)
+    move($)
+    await settled()
+    assert.deepEqual([said($), $("address").value, went.opened], [["", ""], "typed", ["code.png"]], why)
+  }
+})
+
 // The camera: asked for video alone, its frames read while Connect shows;
 // a link seen is taken as a picture's is and the camera stops, its tracks
 // ended, its preview gone.
@@ -1339,6 +1378,19 @@ test("the camera shown a code that holds no CYFR link keeps looking", async () =
   assert.deepEqual([went.tracks[0].stopped, went.timers.length, $("address").value], [false, 1, ""])
 })
 
+// A camera unplugged while it reads closes the reader, saying what a
+// computer with no camera is told, and looks no more.
+test("a camera that goes while it reads closes the reader and says there is no camera", async () => {
+  const {$, went} = await chooser("", {}, OPEN, "#road=words", {camera: {}})
+  $("camera").fire("click")
+  await settled()
+  went.tracks[0].onended()
+  assert.deepEqual(said($), ["This computer has no camera.", "bad"])
+  assert.deepEqual([$("seen").hidden, $("seen").srcObject, $("camera").textContent], [true, null, "Use the camera"])
+  assert.equal(await wait(went), 250, "the look already set")
+  assert.equal(await wait(went), null, "and none after it")
+})
+
 // The stream stops, and with it the camera's light, when the person closes
 // the camera, when the page leaves Connect, when the page is hidden and
 // when its document goes; a stream that arrives after Connect was left is
@@ -1369,9 +1421,9 @@ test("the camera stops when it is closed, when Connect is left or hidden, and wh
     "a stream that came after Connect was left")
 })
 
-// A camera refused, absent or busy is said beside its button; a box's
-// screen, and an engine with no way to a camera, offer none.
-test("a refused camera, or none, is said beside its button, and a box's screen offers none", async () => {
+// A camera refused, absent or busy is said beside its button; an engine
+// with no way to a camera offers none.
+test("a refused camera, or none, is said beside its button, and an engine with no camera offers none", async () => {
   for (const [name, sentence] of [
     ["NotAllowedError", "The camera was refused. Allow the CYFR app to use it in this computer's settings, or drop a picture of the code."],
     ["NotFoundError", "This computer has no camera."],
@@ -1383,7 +1435,28 @@ test("a refused camera, or none, is said beside its button, and a box's screen o
     assert.deepEqual(said($), [sentence, "bad"], name)
     assert.deepEqual([$("seen").hidden, $("camera").disabled, went.tracks], [true, false, []], name)
   }
-  assert.equal((await chooser("", {}, OPEN, "#road=words&box=1", {camera: {}})).$("camera").hidden, true, "a box's screen")
   assert.equal((await chooser("", {})).$("camera").hidden, true, "no way to a camera")
-  assert.equal((await chooser("", {}, OPEN, "#road=words&box=1")).$("browse").hidden, false, "a picture is read everywhere")
+  assert.equal((await chooser("", {})).$("browse").hidden, false, "a picture is read there all the same")
+})
+
+// A box's screen shows Connect before anyone has given a PIN: it offers no
+// reader at all, so no file chooser opens the box's own files there by a
+// press, a key or a script, nothing given the page is read, and Connect
+// reads as it did before the reader, the pasted link's alone.
+test("a box's screen offers no reader: no file chooser, nothing read, and Connect in the pasted link's words alone", async () => {
+  const {$, went} = await chooser("", {}, OPEN, "#road=words&box=1", {camera: {}})
+  for (const id of ["reader", "camera", "browse", "picture", "seen", "read"]) assert.equal($(id), undefined, `no ${id} in the page`)
+  assert.deepEqual([went.on.paste, went.on.drop, went.on.dragover, went.onWindow.pagehide], [undefined, undefined, undefined, undefined],
+    "nothing given the page is read")
+  const shown = went.removed.toSorted((a, b) => b[0] - a[0]).reduce((html, [from, to]) => html.slice(0, from) + html.slice(to), page)
+  assert.doesNotMatch(shown, /data-reader|type="file"|<video/, "every element of the reader is gone")
+  assert.equal(words(shown.match(/<p class="lead">[\s\S]*?<\/p>/)[0]), "Paste its link or address.")
+  assert.equal(words(shown.match(/<aside id="from"[\s\S]*?<\/aside>/)[0]), "Where the link comes from " +
+    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here. cyfr access link show prints both again. " +
+    "Someone else's CYFR They send you an invitation link. Paste it here. " +
+    "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
+  $("address").value = vector.link
+  $("connect").fire("submit")
+  await settled()
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: vector.link}]], "a pasted link connects as before")
 })

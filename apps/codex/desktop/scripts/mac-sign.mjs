@@ -23,8 +23,8 @@
 // one, signed, and its signed bytes' SHA-256 kept, which the finished app
 // must hold. CYFR.app gets the main entitlements (V8's JIT, the
 // application and team identifiers, the WebAuthn group, which the
-// profile must authorise, and the camera, which the Connect page's code
-// reader alone is granted, src/policy.js grants); the four helper apps get
+// profile must authorise, and the camera, which src/policy.js grants to
+// the Connect page's code reader alone); the four helper apps get
 // the JIT alone; everything else, the bundled cyfr among it, gets none. No
 // file gets a microphone or other device entitlement.
 //
