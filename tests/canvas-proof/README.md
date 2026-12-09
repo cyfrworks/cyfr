@@ -136,6 +136,12 @@ no push.
   archive: its React page draws six figures, the questions that wait
   answered in place, the open cards, the crew seen in the thread's jobs,
   today's lanes and the finished cards folded.
+- **The shipped village** `t:local.village` (1.0.0), the `village`
+  thread's, which `village_layout` and `village_act` open and archive:
+  its React page draws the thread's cards as a village of pixel art,
+  each card a thing with its key on a label and a button over it whose
+  press opens the card, the crew beside what they work on and Aqua
+  beside the newest built thing.
 - `canvas-full`: an ordinary tincture, opened full over the daily thread's
   canvas from the shipped canvas's launcher tile, and on the desk the
   window over `markets`, the sibling frame the `activation` step clicks
@@ -202,6 +208,8 @@ the verbs the click sent.
 | `kanban_move` | on the shipped kanban, its cards stream answered as in `kanban_layout` with cards of its own, a card dragged with the pointer from New to Next (the frame wheeled while the card is held, where Next is out of view) sends one `card` verb, a change of its params alone, with the column beside what they held; a card let go over Done sends nothing and says "Only Aqua moves a card to Done"; with the keyboard, Move pressed with Enter opens the other columns with the focus on the first, Next, and Enter there sends the move; in the hand a tap on Move and a tap on To check send it; a finished card offers no Move. The cards are the stream's answer, not the server's, so the shell refuses each move it forwards, and the step reads what the page sent |
 | `overview_layout` | the shipped overview on a new thread that names it, its cards stream answered with a waiting question with a long choice, one asking for words with a long unbroken title, a group holding open cards, a card with a long unbroken title, a note, twelve more open cards, two members at work and two free with a day of jobs, a finished group holding two finished cards and a card finished on an earlier day, draws its six figures and its sections, and with both folds opened every figure, row, lane and control stands inside its section and the page, with nothing scrolling sideways |
 | `overview_answer` | on the shipped overview, a choice and Answer pressed on a waiting question send one `card` verb, its answer with the choice picked, and the shell's refusal is said on the question's row; words typed into the other question and Enter send its answer with the words; Clear on two notes, one after the other, sends a dismissal of each, and a task offers no Clear; in the hand each press is a tap. The cards are the stream's answer, not the server's, so the shell refuses each act it forwards, and the step reads what the page sent |
+| `village_layout` | the shipped village on a new thread that names it, its cards stream answered with an open group holding a waiting question with a long choice and a card with a long unbroken title, a note, a second waiting question, fourteen more open cards, two members at work and one free, a finished group holding a finished and a dropped card and a card finished on an earlier day, draws its twenty-one things and three members and says "3 built · 19 open · 2 builders at work · 2 wait for you"; with the first question's card opened, every thing, member and label stands inside the page, no two cross and none lies under the heading, the heading, the strip and every control of the card stand inside the page, and nothing scrolls sideways; then, the village being taller than the window, the second question's lamp scrolled to the window's top and pressed opens its card with every control inside the window |
+| `village_act` | on the shipped village, a press on a waiting question's lamp opens its card, and a choice and Answer send one `card` verb, its answer with the choice picked, and the shell's refusal is said in the card; Escape closes the card and gives the lamp its focus back; Enter on a note's board opens its card and Enter on Dismiss sends its dismissal; in the hand each press is a tap. The cards are the stream's answer, not the server's, so the shell refuses each act it forwards, and the step reads what the page sent |
 | `switch` | a swipe rightward along the shelf (from markets, whose window on the desk is the active tincture, which the chord would tile), `Ctrl+Alt+ArrowLeft` and `Ctrl+Alt+ArrowRight` (at the daily thread, which has no active tincture), and a swipe each way along the shelf (a touch swipe in the hand, a pointer drag on the desk) each move to the thread before or after, resuming the frame a thread held; the canvas left is frozen and inert; leftward at the daily thread, the first, does nothing, so nothing wraps |
 | `written_canvas` | a canvas written with `canvas.write` at 0.1.0 and named for a new workspace thread is validated in its own frame (ending on `ready`), activated (working 0.1.0, nothing failed) and opened live at that version on that thread, drawing its version |
 | `feed_chart` | the feed `candles`' fixed result is drawn by the probe page as six candles at the accepted revision; the observation says the result is fixed and no run executed |
@@ -225,9 +233,9 @@ the verbs the click sent.
 | `failed_fire` | a feed bound at one minute for this step alone: the fixture claims a seq, the scheduler's own fire at the due minute claims a later one and ends with an error, having run nothing and accepted nothing, and the fixture's claim is then accepted; the step records the seqs, the fires' runs and errors, and whether the accepted seq moved, and the binding is removed. Why a fire failed is not observable: the store keeps no reason for a fire's error |
 | `page_reload` | with `markets` shown at its own address, Settings opened from the shelf's gear and the page reloaded: Settings stands at its own address with `markets`' canvas under it, not the daily thread's, and Settings' close leaves `markets`' address with its canvas shown and no page over it |
 
-The steps run in this order in each browser: the first sixteen on the
-daily thread's shipped canvas, the shipped kanban and overview and the
-workspace threads' probe and written canvases, then `activation`,
+The steps run in this order in each browser: the first eighteen on the
+daily thread's shipped canvas, the shipped kanban, overview and village
+and the workspace threads' probe and written canvases, then `activation`,
 `grant_control`, `request`, `rebound_control`, `connection_allowlist`, `policy`,
 `card_double_click` and `question_double_click`, then the steps on `canvas-broken` (whose validation fails or whose frame
 dies into the fallback), the socket cut and the scheduler's fire.
