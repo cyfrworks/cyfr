@@ -577,14 +577,16 @@ box_install() {
   pane_step up 'cyfr up' 900
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it asks nothing" sh -c '! grep -qE "\(yes/no\)|^Choose " "$1"' sh "$GUEST_DIR/transcript-up.txt"
+  check "it says CYFR is running" transcript_has up '^CYFR is running\.$'
+  # On the machine's own terminal, not over SSH, its private address and
+  # the setup link there are said.
   check "it starts CYFR at its private address" transcript_has up '^  Prism on this computer: http://h-[a-z2-7]{16}\.localhost:4000/$'
   check "it gives the setup link on this computer" transcript_has up '^Open http://h-[a-z2-7]{16}\.localhost:4000/setup#[0-9a-f]{64} to set up its first person\.$'
-  for kind in 'tailnet' 'domain --domain <domain>' 'proxy --domain <domain> --proxy-hops <count>'; do
-    check "it names cyfr access browser $kind, which adds a browser address" grep -qF -- "  cyfr access browser $kind: " "$GUEST_DIR/transcript-up.txt"
-  done
+  check "it names cyfr access browser among the other ways in, in one short line" grep -qxF -- "  cyfr access browser      use a web browser instead of the app" "$GUEST_DIR/transcript-up.txt"
   # This terminal's login lacks the docker group, so cyfr up reached Docker
-  # through it and says so last, after the screen's line.
-  check "it ends on cyfr access screen on, then on docker's new login" sh -c 'grep -B2 "^up exit status" "$1" | head -n 2 | tr "\n" "|" | grep -qxF "To show CYFR on this machine'"'"'s own screen, run cyfr access screen on.|Log in again before you run docker yourself: the docker group applies from your next login.|"' sh "$GUEST_DIR/transcript-up.txt"
+  # through it and says so last, apart, after the screen's line, the last
+  # of the other ways in with the link off.
+  check "it ends on cyfr access screen on, then on docker's new login" sh -c 'grep -B3 "^up exit status" "$1" | head -n 3 | tr "\n" "|" | grep -qxF "  cyfr access screen on    show CYFR on this computer'"'"'s own screen||Before you run docker yourself, log in again: the docker group applies from your next login.|"' sh "$GUEST_DIR/transcript-up.txt"
   check "it names no optional next steps" sh -c '! grep -q "Optional next steps" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up
   running=$(guest_root_out "docker inspect -f '{{.Image}}' cyfr")

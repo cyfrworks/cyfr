@@ -385,7 +385,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := shownLink(reachLine, l.String()); !reflect.DeepEqual(now.Link, want) {
+	if want := shownLink(linkLine, l.String()); !reflect.DeepEqual(now.Link, want) {
 		t.Fatalf("look showed the link %+v, want %+v", now.Link, want)
 	}
 	// The look reads the link under the lock and recovers nothing: a change
@@ -450,7 +450,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	if n := rpcs() - before; n != 2 {
 		t.Errorf("turning the link on read the endpoint's link %d times, want once as the change ends and once in the look", n)
 	}
-	if want := shownLink(reachLine, l.String()); made.Error != "" || !reflect.DeepEqual(made.Said, []string{"Done. CYFR is reached " + reached + "."}) || !reflect.DeepEqual(made.Link, want) {
+	if want := shownLink(linkLine, l.String()); made.Error != "" || !reflect.DeepEqual(made.Said, []string{"Done. CYFR is reached " + reached + "."}) || !reflect.DeepEqual(made.Link, want) {
 		t.Fatalf("turning the link on answered %+v, the link %+v", *made, made.Link)
 	}
 	if got := envAssignments(".env")["CYFR_LINK"]; got != access.LinkOn || len(s.engine.switches) != 2 || s.engine.switches[1].Target.Link != access.LinkOn {
@@ -458,7 +458,7 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	}
 
 	s.answer("logs.out", notSetUp)
-	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(setupLine, l.String()+"/setup#"+linkSetupToken)) {
+	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(linkLine, l.String()+"/setup#"+linkSetupToken)) {
 		t.Fatalf("a look at a CYFR no one is set up on answered %+v, %v", setUp.Link, err)
 	}
 	s.answer("rpc.out", linkMarker+"\n")
