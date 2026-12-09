@@ -172,6 +172,7 @@ defmodule Sanctum.Context do
           auth_method: auth_method(),
           request_id: String.t() | nil,
           call_id: String.t() | nil,
+          execution_id: String.t() | nil,
           api_key_id: String.t() | nil,
           session_token_hash: binary() | nil,
           session_address: String.t() | nil,
@@ -211,6 +212,12 @@ defmodule Sanctum.Context do
     :auth_method,
     :request_id,
     :call_id,
+    # The id of the run a frame's invoke starts (`exec_<uuid7>`), minted
+    # by the tincture endpoint before it calls the gate, so the frame's
+    # stream hears that run alone; nil on every other context. Only
+    # `CyfrWeb.Plugs.CallIdentity.stamp/2` sets it, from the endpoint's
+    # assign: no argument a caller sends carries it.
+    :execution_id,
     :api_key_id,
     # The session row's key, when a Sanctum session token authenticated the
     # request. It is the SHA-256 of the token, so it addresses the row

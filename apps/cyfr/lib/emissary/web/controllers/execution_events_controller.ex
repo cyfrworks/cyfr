@@ -137,12 +137,9 @@ defmodule Emissary.Web.ExecutionEventsController do
     stream = {execution_id, scope, watch}
     deadline = arm_deadline(ctx)
 
-    case drain(conn, execution_id, scope, cursor) do
-      {conn, _cursor, true} ->
-        close(conn, stream, deadline)
-
-      {conn, cursor, false} ->
-        event_loop(conn, stream, cursor, deadline)
+    case deliver(conn, execution_id, scope, cursor, :replay, &send_sse_event/2) do
+      {conn, cursor, :open} -> event_loop(conn, stream, cursor, deadline)
+      {conn, _cursor, _ended} -> close(conn, stream, deadline)
     end
   end
 
@@ -173,35 +170,78 @@ defmodule Emissary.Web.ExecutionEventsController do
     end
   end
 
-  # Everything after the cursor, in order: the durable
-  # rows first, then the deltas under the last of them. Answers the
-  # cursor delivered to, and whether a terminal event ended the stream.
-  defp drain(conn, execution_id, scope, cursor) do
+  @typedoc "Where a reader has delivered to: the last durable event and, under it, the last delta."
+  @type cursor :: {non_neg_integer(), non_neg_integer()}
+
+  @typedoc """
+  Whether a stream goes on: `:open`, `:terminal` once its run's terminal
+  event went out, `:gone` once a send failed.
+  """
+  @type delivered :: :open | :terminal | :gone
+
+  @doc """
+  The order rule every reader of an execution's events delivers by: this
+  stream, and a frame's invoke (`Emissary.Web.TinctureDataController`).
+
+  `event` is a live event of `execution_id`'s stream, as
+  `Cyfr.Bus.ExecutionEvent.event/1` projects it, or `:replay`. The live
+  event that immediately follows `cursor` goes straight out, and one
+  already delivered (an older prefix, or a delta the replay covered) is
+  dropped. Anything else means rows the notification overtook, or a
+  prefix this reader has not reached, and everything after the cursor is
+  read instead, as `:replay` reads it (`Opus.events_since/4`): the
+  durable rows in order, each followed by the deltas still buffered
+  under it. So delivery is in commit order whatever order publications
+  arrive in, and nothing is sent twice.
+
+  `send` writes one event to `acc` and answers `{:ok, acc}`, or
+  `{:error, reason}` when it could not. Answers `acc`, the cursor
+  delivered to, and whether the stream goes on.
+  """
+  @spec deliver(
+          acc,
+          String.t(),
+          Prima.Actor.t(),
+          cursor(),
+          map() | :replay,
+          (acc, map() -> {:ok, acc} | {:error, term()})
+        ) :: {acc, cursor(), delivered()}
+        when acc: term()
+  def deliver(acc, execution_id, scope, cursor, :replay, send) do
     scope.instance
     |> Opus.events_since(execution_id, cursor, scope.athanor_id)
-    |> Enum.reduce_while({conn, cursor, false}, fn event, {acc_conn, acc_cursor, _} ->
-      case send_sse_event(acc_conn, event) do
-        {:ok, new_conn} ->
-          cursor = cursor_after(event, acc_cursor)
-
-          if terminal_event?(event),
-            do: {:halt, {new_conn, cursor, true}},
-            else: {:cont, {new_conn, cursor, false}}
-
-        {:error, _} ->
-          {:halt, {acc_conn, acc_cursor, true}}
+    |> Enum.reduce_while({acc, cursor, :open}, fn event, {acc, cursor, :open} ->
+      case sent(acc, cursor, event, send) do
+        {acc, cursor, :open} -> {:cont, {acc, cursor, :open}}
+        ended -> {:halt, ended}
       end
     end)
   end
 
-  # A live event is a trigger. The one that immediately follows the
-  # cursor goes straight out; anything else means rows the notification
-  # overtook, or a prefix this client has not reached, and everything
-  # after the cursor is read instead — so delivery is in
-  # commit order whatever order publications arrive in, and nothing is
-  # sent twice. The deadline message bounds a stream whose execution
-  # never reaches a terminal event — the client reconnects with
-  # Last-Event-ID and misses nothing.
+  def deliver(acc, execution_id, scope, {durable, n} = cursor, event, send) do
+    cond do
+      # Already delivered: an older prefix, or a delta the replay covered.
+      behind?(event, cursor) -> {acc, cursor, :open}
+      # The next durable row, or the next delta under the current prefix.
+      next?(event, durable, n) -> sent(acc, cursor, event, send)
+      true -> deliver(acc, execution_id, scope, cursor, :replay, send)
+    end
+  end
+
+  defp sent(acc, cursor, event, send) do
+    case send.(acc, event) do
+      {:ok, acc} ->
+        {acc, cursor_after(event, cursor), if(terminal_event?(event), do: :terminal, else: :open)}
+
+      {:error, _} ->
+        {acc, cursor, :gone}
+    end
+  end
+
+  # A live event is a trigger, delivered by the order rule (`deliver/6`).
+  # The deadline message bounds a stream whose execution never reaches a
+  # terminal event — the client reconnects with Last-Event-ID and misses
+  # nothing.
   #
   # The caller's standing is watched the whole time: a standing
   # announcement about them, or the watch's periodic recheck, revalidates,
@@ -212,12 +252,11 @@ defmodule Emissary.Web.ExecutionEventsController do
         close(conn, stream, deadline)
 
       %Cyfr.Bus.ExecutionEvent{} = live ->
-        case forward(conn, execution_id, scope, cursor, Cyfr.Bus.ExecutionEvent.event(live)) do
-          {conn, _cursor, true} ->
-            close(conn, stream, deadline)
+        event = Cyfr.Bus.ExecutionEvent.event(live)
 
-          {conn, cursor, false} ->
-            event_loop(conn, stream, cursor, deadline)
+        case deliver(conn, execution_id, scope, cursor, event, &send_sse_event/2) do
+          {conn, cursor, :open} -> event_loop(conn, stream, cursor, deadline)
+          {conn, _cursor, _ended} -> close(conn, stream, deadline)
         end
 
       message when ContextGuard.standing_message(message) ->
@@ -235,24 +274,6 @@ defmodule Emissary.Web.ExecutionEventsController do
           {:error, _} ->
             close(conn, stream, deadline)
         end
-    end
-  end
-
-  defp forward(conn, execution_id, scope, {durable, n} = cursor, event) do
-    cond do
-      # Already delivered: an older prefix, or a delta the replay covered.
-      behind?(event, cursor) ->
-        {conn, cursor, false}
-
-      # The next durable row, or the next delta under the current prefix.
-      next?(event, durable, n) ->
-        case send_sse_event(conn, event) do
-          {:ok, conn} -> {conn, cursor_after(event, cursor), terminal_event?(event)}
-          {:error, _} -> {conn, cursor, true}
-        end
-
-      true ->
-        drain(conn, execution_id, scope, cursor)
     end
   end
 

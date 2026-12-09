@@ -358,6 +358,49 @@ export function decodeAnswer(kind, body) {
   return invalid
 }
 
+// An answer read as the lines it is (`Prima.TinctureWire.line/1`): one JSON
+// object per line, each ended by a newline. A frame's invoke whose run was
+// admitted answers a stream of them, every line but the last an event of
+// its run and the last the answer, the only line that carries `ok`; any
+// other answer is its one object, which reads as a stream of that one line.
+// `read(text)` takes the body's next text and answers what each line it
+// completes holds, in order: `{event}`, or `{answer}` as `decodeAnswer`
+// reads it. `end()` answers what a last line with no newline holds. A line
+// that is no JSON object, or one after the answer, reads as an answer that
+// is not the wire's.
+export function answerLines(kind) {
+  let rest = ""
+  let answered = false
+  const invalid = {answer: {ok: false, invalid: true}}
+
+  const take = (line) => {
+    if (answered) return invalid
+    let object
+    try {
+      object = JSON.parse(line)
+    } catch (_error) {
+      return invalid
+    }
+    if (!isObject(object)) return invalid
+    if (!Object.prototype.hasOwnProperty.call(object, "ok")) return {event: object}
+    answered = true
+    return {answer: decodeAnswer(kind, object)}
+  }
+
+  return {
+    read(text) {
+      const lines = (rest + text).split("\n")
+      rest = lines.pop()
+      return lines.map(take)
+    },
+    end() {
+      const line = rest
+      rest = ""
+      return line === "" ? [] : [take(line)]
+    }
+  }
+}
+
 // ---- the stream connection ---------------------------------------------------
 
 // A tincture's stream connection; a canvas's is `socketPath/1`.

@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `failed`, `show` and `card` among them, which the shell takes from a canvas alone, `request`, which it takes from an app's frame alone, and `key`, which it takes from any frame; each `card` send with `told`, whether Aqua is told of it, false for a send of params changes alone, Prima.TinctureWire.told?/1), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
+  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; a frame's invoke answered as the stream of lines it is (`streams`): each case's `body` the stream's text, its `events` the run's events as its execution stream carries them, durable rows and deltas under them, in order, and its `answer` the last line, a result or a refusal; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `failed`, `show` and `card` among them, which the shell takes from a canvas alone, `request`, which it takes from an app's frame alone, and `key`, which it takes from any frame; each `card` send with `told`, whether Aqua is told of it, false for a send of params changes alone, Prima.TinctureWire.told?/1), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every stream reads back as its events and its answer, and is heard through invoke's onEvent, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
   "version": 1,
   "bearer_header": "authorization",
   "routes": {
@@ -92,6 +92,133 @@
       }
     }
   },
+  "streams": [
+    {
+      "why": "a run's events of both kinds, its start, two deltas under it and its end, then its result",
+      "kind": "invoke",
+      "events": [
+        {
+          "type": "execution.started",
+          "execution_id": "exec_vector_stream",
+          "sequence": "1",
+          "durable": 1,
+          "delta": null,
+          "timestamp": "2026-11-09T10:00:00.000001Z",
+          "data": {
+            "attempt": 1,
+            "reference": "r:local.weather:1.0.0"
+          },
+          "origin": "host"
+        },
+        {
+          "type": "emit",
+          "execution_id": "exec_vector_stream",
+          "sequence": "1.1",
+          "durable": 1,
+          "delta": 1,
+          "timestamp": "2026-11-09T10:00:00.200001Z",
+          "data": {
+            "text": "Sun",
+            "type": "text.delta"
+          },
+          "origin": "guest",
+          "node": "r:local.weather:1.0.0"
+        },
+        {
+          "type": "emit",
+          "execution_id": "exec_vector_stream",
+          "sequence": "1.2",
+          "durable": 1,
+          "delta": 2,
+          "timestamp": "2026-11-09T10:00:00.400001Z",
+          "data": {
+            "text": "ny",
+            "type": "text.delta"
+          },
+          "origin": "guest",
+          "node": "r:local.weather:1.0.0"
+        },
+        {
+          "type": "execution.completed",
+          "execution_id": "exec_vector_stream",
+          "sequence": "2",
+          "durable": 2,
+          "delta": null,
+          "timestamp": "2026-11-09T10:00:01.500001Z",
+          "data": {
+            "duration_ms": 1500,
+            "status": "completed"
+          },
+          "origin": "host"
+        }
+      ],
+      "answer": {
+        "v": 1,
+        "ok": true,
+        "result": {
+          "temperature": 21
+        }
+      },
+      "body": "{\"data\":{\"attempt\":1,\"reference\":\"r:local.weather:1.0.0\"},\"delta\":null,\"durable\":1,\"execution_id\":\"exec_vector_stream\",\"origin\":\"host\",\"sequence\":\"1\",\"timestamp\":\"2026-11-09T10:00:00.000001Z\",\"type\":\"execution.started\"}\n{\"data\":{\"text\":\"Sun\",\"type\":\"text.delta\"},\"delta\":1,\"durable\":1,\"execution_id\":\"exec_vector_stream\",\"node\":\"r:local.weather:1.0.0\",\"origin\":\"guest\",\"sequence\":\"1.1\",\"timestamp\":\"2026-11-09T10:00:00.200001Z\",\"type\":\"emit\"}\n{\"data\":{\"text\":\"ny\",\"type\":\"text.delta\"},\"delta\":2,\"durable\":1,\"execution_id\":\"exec_vector_stream\",\"node\":\"r:local.weather:1.0.0\",\"origin\":\"guest\",\"sequence\":\"1.2\",\"timestamp\":\"2026-11-09T10:00:00.400001Z\",\"type\":\"emit\"}\n{\"data\":{\"duration_ms\":1500,\"status\":\"completed\"},\"delta\":null,\"durable\":2,\"execution_id\":\"exec_vector_stream\",\"origin\":\"host\",\"sequence\":\"2\",\"timestamp\":\"2026-11-09T10:00:01.500001Z\",\"type\":\"execution.completed\"}\n{\"ok\":true,\"result\":{\"temperature\":21},\"v\":1}\n"
+    },
+    {
+      "why": "a run's events, its start, a delta under it and its failure, then CYFR's refusal",
+      "kind": "invoke",
+      "events": [
+        {
+          "type": "execution.started",
+          "execution_id": "exec_vector_stream",
+          "sequence": "1",
+          "durable": 1,
+          "delta": null,
+          "timestamp": "2026-11-09T10:00:00.000001Z",
+          "data": {
+            "attempt": 1,
+            "reference": "r:local.weather:1.0.0"
+          },
+          "origin": "host"
+        },
+        {
+          "type": "emit",
+          "execution_id": "exec_vector_stream",
+          "sequence": "1.1",
+          "durable": 1,
+          "delta": 1,
+          "timestamp": "2026-11-09T10:00:00.200001Z",
+          "data": {
+            "text": "Fetching the forecast",
+            "type": "text.delta"
+          },
+          "origin": "guest",
+          "node": "r:local.weather:1.0.0"
+        },
+        {
+          "type": "execution.failed",
+          "execution_id": "exec_vector_stream",
+          "sequence": "2",
+          "durable": 2,
+          "delta": null,
+          "timestamp": "2026-11-09T10:00:30.000001Z",
+          "data": {
+            "duration_ms": 30000,
+            "error": "Execution timeout after 30000ms",
+            "status": "failed"
+          },
+          "origin": "host"
+        }
+      ],
+      "answer": {
+        "v": 1,
+        "ok": false,
+        "error": {
+          "class": "timeout",
+          "message": "The operation timed out",
+          "stage": "execution"
+        }
+      },
+      "body": "{\"data\":{\"attempt\":1,\"reference\":\"r:local.weather:1.0.0\"},\"delta\":null,\"durable\":1,\"execution_id\":\"exec_vector_stream\",\"origin\":\"host\",\"sequence\":\"1\",\"timestamp\":\"2026-11-09T10:00:00.000001Z\",\"type\":\"execution.started\"}\n{\"data\":{\"text\":\"Fetching the forecast\",\"type\":\"text.delta\"},\"delta\":1,\"durable\":1,\"execution_id\":\"exec_vector_stream\",\"node\":\"r:local.weather:1.0.0\",\"origin\":\"guest\",\"sequence\":\"1.1\",\"timestamp\":\"2026-11-09T10:00:00.200001Z\",\"type\":\"emit\"}\n{\"data\":{\"duration_ms\":30000,\"error\":\"Execution timeout after 30000ms\",\"status\":\"failed\"},\"delta\":null,\"durable\":2,\"execution_id\":\"exec_vector_stream\",\"origin\":\"host\",\"sequence\":\"2\",\"timestamp\":\"2026-11-09T10:00:30.000001Z\",\"type\":\"execution.failed\"}\n{\"error\":{\"class\":\"timeout\",\"message\":\"The operation timed out\",\"stage\":\"execution\"},\"ok\":false,\"v\":1}\n"
+    }
+  ],
   "connection": {
     "comment": "A frame's stream connection: one WebSocket per frame, at `paths.tincture` for a tincture and at a canvas open's `socket_path` (`canvas.paths`) for a canvas, one JSON text frame per message. `from_frame` are the messages a frame sends: a subscribe carries the subscription's number, the newest frame credential, the stream and its subject; an unsubscribe its number alone. `to_frame` are the endpoint's answers, in the order one connection sends them, and `heard` what the page's handler hears of them, `{id, event, data}` per event in order, then whether each subscription ended: an `ended` before `subscribed` is that subscription's refusal (see `stream_rejections`), and one after it carrying `error` is heard as a last event named `refusal`, its data the error. `refused` are frame messages the endpoint refuses, each for the reason `why` gives: `subscription` when the message's number reads, so only that subscription is refused (answered `ended` with an invalid_argument error), `connection` when it does not, so the connection closes with the code `unreadable`. A connection carries at most `max_subscriptions` subscriptions at once, takes no frame message over `max_message_bytes` payload bytes, counted across every WebSocket frame it arrives in (closing with `too_big`), and closes when it has held none for `idle_ms`, and when its CYFR's opening is closing (`closing`, WebSocket's going-away). `close_codes` are the codes it closes with, by reason (Prima.TinctureWire.close_code/1, the SDK's CLOSE_CODES), and `final_close_codes` those after which the SDK opens nothing again (its FINAL_CLOSE_CODES): the endpoint closed the connection for what the frame sent or for a newer connection of the same frame; after any other a canvas's streams open again, as after a broken connection.",
     "paths": {

@@ -45,9 +45,10 @@
           {Credo.Check.Warning.OperationWithConstantResult, []},
           {Credo.Check.Warning.RaiseInsideRescue, []},
           {Credo.Check.Warning.SpecWithStruct, []},
-          # 33 is the field count of Sanctum.Context, the widest struct:
-          # every caller's identity, standing and the frame a call came from.
-          {Credo.Check.Warning.StructFieldAmount, [max_fields: 33]},
+          # 34 is the field count of Sanctum.Context, the widest struct:
+          # every caller's identity, standing, the frame a call came from and
+          # the run a frame's invoke starts.
+          {Credo.Check.Warning.StructFieldAmount, [max_fields: 34]},
           {Credo.Check.Warning.UnsafeExec, []},
           {Credo.Check.Warning.UnsafeToAtom, []},
           {Credo.Check.Warning.UnusedEnumOperation, []},

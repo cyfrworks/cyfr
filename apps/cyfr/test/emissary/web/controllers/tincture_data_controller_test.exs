@@ -731,6 +731,327 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     end
   end
 
+  # ---------------------------------------------------------------------------
+  # A frame's invoke: its run as it happens
+  # ---------------------------------------------------------------------------
+
+  describe "a frame's invoke" do
+    # A frame of a tincture declaring the scripted reagent, run under the
+    # tincture's owner profile, whose runs play `script`.
+    defp streaming!(source, name, script) do
+      reference = chat_dep!(source)
+      :ok = Cyfr.Test.ScriptedWorker.script(script)
+      dep = "r:local.qualified-dep"
+      node = "t:local.#{name}"
+      digest = tincture!(source, name, %{}, [%{"ref" => dep, "reason" => "chat"}])
+      owner_profile!(source, node, dep)
+      {reference, frame!(source, name, digest, 1)}
+    end
+
+    defp invoke!(frame, reference, args \\ %{"request" => "hello"}) do
+      body = TinctureWire.request(:invoke, %{ref: reference, function: @qualified, args: args})
+      data(:invoke, body, bearer: frame.bearer)
+    end
+
+    defp streamed(conn) do
+      assert conn.status == 200
+      assert {:ok, events, answer} = TinctureWire.decode_stream(:invoke, conn.resp_body)
+      {events, answer}
+    end
+
+    defp delta(text), do: %{"type" => "text.delta", "text" => text}
+
+    test "streams its run's events, the deltas between its durable ones in order, then its result",
+         %{source: source} do
+      {reference, frame} =
+        streaming!(source, "stream-dash", [
+          {:emit, [delta("Sun"), delta("ny")]},
+          {:output, %{"temperature" => 21}}
+        ])
+
+      conn = invoke!(frame, reference)
+      assert [type] = get_resp_header(conn, "content-type")
+      assert String.starts_with?(type, TinctureWire.stream_type())
+      assert {events, {:ok, %{"temperature" => 21}}} = streamed(conn)
+
+      # Every event of its run, each once, in the order a reader of its
+      # stream reads them, the deltas still buffered among them. (A live
+      # durable event's data is what its writer published, which a row
+      # need not hold whole.)
+      assert [%{"type" => "execution.started", "execution_id" => id} | _] = events
+      assert %{"type" => "execution.completed"} = List.last(events)
+
+      replayed =
+        Arca.Test.SuiteBoot.instance()
+        |> Opus.events_since(id, {0, 0}, source.athanor_id)
+        |> Jason.encode!()
+        |> Jason.decode!()
+
+      fields = &Map.take(&1, ~w(execution_id type sequence durable delta))
+      assert Enum.map(events, fields) == Enum.map(replayed, fields)
+
+      # The two deltas under the durable event before them, then a durable
+      # one after them.
+      {before, [first, second, next | _]} = Enum.split_while(events, &(&1["type"] != "emit"))
+      %{"durable" => durable, "delta" => nil} = List.last(before)
+      assert %{"sequence" => sequence, "data" => %{"text" => "Sun"}} = first
+      assert sequence == "#{durable}.1"
+      assert %{"sequence" => sequence, "data" => %{"text" => "ny"}} = second
+      assert sequence == "#{durable}.2"
+      assert %{"delta" => nil} = next
+    end
+
+    test "a run of more deltas than its replay keeps, its answer taken before any event, " <>
+           "streams every event once, in order, before its result",
+         %{source: source} do
+      texts = Enum.map(1..60, &Integer.to_string/1)
+
+      {reference, frame} =
+        streaming!(source, "stream-many", [
+          {:emit, Enum.map(texts, &delta/1)},
+          {:output, %{"done" => true}}
+        ])
+
+      # Let go once the gate's answer is in its mailbox, behind every event
+      # of the run, the endpoint takes the answer before any event.
+      endpoint = held!(frame, reference, "stream-many")
+      true = :erlang.resume_process(endpoint.pid)
+      assert {events, {:ok, %{"done" => true}}} = streamed(Task.await(endpoint, @answer_ms))
+
+      assert [%{"type" => "execution.started", "execution_id" => id} | _] = events
+      assert %{"type" => "execution.completed"} = List.last(events)
+      assert for(%{"type" => "emit", "data" => %{"text" => text}} <- events, do: text) == texts
+      assert Enum.uniq_by(events, & &1["sequence"]) == events
+
+      # The replay alone holds fewer of them.
+      replayed = Opus.events_since(Arca.Test.SuiteBoot.instance(), id, {0, 0}, source.athanor_id)
+      assert Enum.count(replayed, &(&1.type == "emit")) < length(texts)
+    end
+
+    test "a frame whose standing ends while its run's events wait in the endpoint reads those " <>
+           "events, then the refusal",
+         %{source: source} do
+      # Its context stays fresh throughout, so the news alone ends it.
+      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
+
+      {reference, frame} =
+        streaming!(source, "stream-drain", [
+          {:emit, [delta("a"), delta("b")]},
+          {:output, %{"done" => true}}
+        ])
+
+      # The news comes behind the run's events and the gate's answer.
+      endpoint = held!(frame, reference, "stream-drain")
+      {:ok, _} = TinctureAuth.suspend_frame(source, frame.id)
+
+      Prima.Test.Wait.wait_until(
+        fn -> waiting?(endpoint.pid, &match?(%Cyfr.Bus.FrameCredential{}, &1)) end,
+        @answer_ms,
+        "the frame credential's news in the endpoint's mailbox"
+      )
+
+      true = :erlang.resume_process(endpoint.pid)
+
+      assert {events, {:refused, %{class: "forbidden"}}} =
+               streamed(Task.await(endpoint, @answer_ms))
+
+      assert [%{"type" => "execution.started"} | _] = events
+      assert %{"type" => "execution.completed"} = List.last(events)
+
+      assert for(%{"type" => "emit", "data" => %{"text" => text}} <- events, do: text) == [
+               "a",
+               "b"
+             ]
+    end
+
+    test "two frames' runs at once: each frame's stream carries its own run's events and none " <>
+           "of the other's",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+      digest = tincture!(source, "two-dash", %{}, [%{"ref" => dep, "reason" => "chat"}])
+      owner_profile!(source, "t:local.two-dash", dep)
+      [first, second] = for _ <- 1..2, do: frame!(source, "two-dash", digest, 1)
+
+      # The first run holds while the second runs its whole course.
+      :ok =
+        Cyfr.Test.ScriptedWorker.script([
+          {:hold, self()},
+          {:emit, [delta("second")]},
+          {:output, %{"run" => "second"}},
+          {:emit, [delta("first")]},
+          {:output, %{"run" => "first"}}
+        ])
+
+      held = Task.async(fn -> invoke!(first, reference) end)
+      assert_receive {:scripted_probe, player, first_id}, @answer_ms
+      assert {second_events, {:ok, %{"run" => "second"}}} = streamed(invoke!(second, reference))
+      send(player, :continue)
+      assert {first_events, {:ok, %{"run" => "first"}}} = streamed(Task.await(held, @answer_ms))
+
+      assert [%{"execution_id" => second_id} | _] = second_events
+      assert second_id != first_id
+
+      for {events, id, text} <- [
+            {first_events, first_id, "first"},
+            {second_events, second_id, "second"}
+          ] do
+        assert Enum.all?(events, &(&1["execution_id"] == id)), text
+        assert %{"type" => "execution.completed"} = List.last(events)
+        assert for(%{"type" => "emit", "data" => %{"text" => t}} <- events, do: t) == [text]
+      end
+    end
+
+    test "a frame credential suspended mid-run ends the stream, and the run goes on to its end",
+         %{source: source} do
+      {reference, frame} =
+        streaming!(source, "stream-held", [
+          {:emit, [delta("before")]},
+          {:hold, self()},
+          {:output, %{"done" => true}}
+        ])
+
+      endpoint = Task.async(fn -> invoke!(frame, reference) end)
+      assert_receive {:scripted_probe, player, execution_id}, @answer_ms
+
+      {:ok, _} = TinctureAuth.suspend_frame(source, frame.id)
+      conn = Task.await(endpoint, @answer_ms)
+      send(player, :continue)
+
+      # The frame is told why, and nothing of the run after it.
+      assert {events, {:refused, %{class: "forbidden"}}} = streamed(conn)
+      assert [%{"type" => "execution.started", "execution_id" => ^execution_id} | _] = events
+      refute Enum.any?(events, &(&1["type"] == "execution.completed"))
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          match?(
+            %{status: "completed"},
+            Arca.Execution.get_tenant(Sanctum.Context.actor(source), execution_id)
+          )
+        end,
+        @answer_ms,
+        "the run completed"
+      )
+    end
+
+    test "a declared call the gate refuses before admission is answered its refusal at its status, " <>
+           "as one object",
+         %{source: source} do
+      # A version of a reagent the tincture declares by name that is not
+      # installed: the gate refuses it before any run is admitted.
+      frame = frame!(source, "unrun-dash", declared!(source, "unrun-dash"))
+
+      body =
+        TinctureWire.request(:invoke, %{ref: "r:local.echo:2.0.0", function: "api#run", args: %{}})
+
+      conn = data(:invoke, body, bearer: frame.bearer)
+      assert {:refused, %{class: class}} = answer(conn, :invoke)
+      assert conn.status == Prima.Refusal.http_status(String.to_existing_atom(class))
+      assert conn.status >= 400
+      assert Enum.any?(decisions("tincture"), &(&1.action == "invoke_protected"))
+      assert Arca.Repo.all(Arca.Schemas.Execution) == []
+    end
+
+    test "an argument past a stream message's bound and within a request body's runs",
+         %{source: source} do
+      {reference, frame} = streaming!(source, "stream-large", [{:output, %{"done" => true}}])
+      request = String.duplicate("a", TinctureWire.max_message_bytes() * 4)
+      args = %{"request" => request}
+
+      assert {_events, {:ok, %{"done" => true}}} = streamed(invoke!(frame, reference, args))
+      assert [%{input: %{"args" => ^args}}] = Cyfr.Test.ScriptedWorker.calls()
+    end
+  end
+
+  # A frame's invoke and its stream connection hold a frame alike: each
+  # reads which standing news is about it by the one definition, and keeps
+  # no rule of its own.
+  test "a frame's invoke and its stream connection read a frame's standing news by one rule" do
+    for holder <- [Emissary.Web.FrameSocket, Emissary.Web.TinctureDataController] do
+      {:ok, {^holder, [imports: imports, locals: locals]}} =
+        :beam_lib.chunks(:code.which(holder), [:imports, :locals])
+
+      assert {Emissary.Web.FrameAdmission, :about?, 2} in imports, inspect(holder)
+      refute {:about?, 2} in locals, inspect(holder)
+    end
+
+    ctx = %Sanctum.Context{
+      instance: Arca.Test.SuiteBoot.instance(),
+      user_id: "usr_frame",
+      athanor_id: "ath_frame",
+      frame: %{id: "frc_frame"}
+    }
+
+    news = [
+      {%Cyfr.Bus.Session{kind: :revoked, user_id: "usr_frame"}, true},
+      {%Cyfr.Bus.Session{kind: :created, user_id: "usr_frame"}, false},
+      {%Cyfr.Bus.Session{kind: :revoked, user_id: "usr_other"}, false},
+      {%Cyfr.Bus.AthanorArchived{kind: :archived, athanor_id: "ath_frame"}, true},
+      {%Cyfr.Bus.AthanorArchived{kind: :archived, athanor_id: "ath_other"}, false},
+      {%Cyfr.Bus.CallerInvalidated{kind: :invalidated, session_key: "key"}, true},
+      {%Cyfr.Bus.FrameCredential{kind: :suspended, user_id: "usr_frame", id: "frc_frame"}, true},
+      {%Cyfr.Bus.FrameCredential{kind: :revoked, user_id: "usr_frame", id: "frc_other"}, false}
+    ]
+
+    for {message, about} <- news do
+      assert Emissary.Web.FrameAdmission.about?(message, ctx) == about, inspect(message)
+    end
+  end
+
+  # The run of the invoke of `ref` tells the test before it is admitted,
+  # and waits for its word.
+  @doc false
+  def held_invoke(_event, _measurements, %{tincture_ref: ref}, %{ref: ref} = config) do
+    :telemetry.detach(config.handler)
+    send(config.test, {:invoke_starting, self()})
+
+    receive do
+      :admit -> :ok
+    after
+      @answer_ms -> :ok
+    end
+  end
+
+  def held_invoke(_event, _measurements, _meta, _config), do: :ok
+
+  # The endpoint of a frame's invoke of `name`'s tincture, held from its
+  # run's start until the gate's answer is in its mailbox, behind every
+  # event of the run: the run waits at its start for the endpoint to be
+  # held. The test lets it go.
+  defp held!(frame, reference, name) do
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:cyfr, :opus, :tincture, :invoke, :start],
+        &__MODULE__.held_invoke/4,
+        %{ref: Prima.EntryRef.build("t", "local", name), test: self(), handler: handler}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    endpoint = Task.async(fn -> invoke!(frame, reference) end)
+    assert_receive {:invoke_starting, run}, @answer_ms
+    true = :erlang.suspend_process(endpoint.pid)
+    send(run, :admit)
+
+    Prima.Test.Wait.wait_until(
+      fn -> waiting?(endpoint.pid, &match?({ref, {:ok, _result}} when is_reference(ref), &1)) end,
+      @answer_ms,
+      "the gate's answer in the endpoint's mailbox"
+    )
+
+    endpoint
+  end
+
+  # Whether a message `pid` has not yet read matches.
+  defp waiting?(pid, matches?) do
+    {:messages, messages} = Process.info(pid, :messages)
+    Enum.any?(messages, matches?)
+  end
+
   describe "a public tincture's page" do
     setup %{source: source} do
       declared!(source, "pub-data")

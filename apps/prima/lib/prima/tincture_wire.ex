@@ -35,6 +35,17 @@ defmodule Prima.TinctureWire do
   projection of a `Prima.Refusal` a frame may read, never its reason
   term, at the HTTP status its class answers with.
 
+  A frame's `invoke` whose run the gate admitted is answered `200` as a
+  stream of lines (`stream_type/0`), one JSON object per line, each
+  ended by a newline (`line/1`). Every line but the last is an event of
+  the run that invoke started, exactly as the run's execution stream
+  carries it, its `sequence` `<durable>` or `<durable>.<n>`: in that
+  stream's order, each once, every event up to the run's terminal one.
+  The last line is the answer, the only line that carries `ok`. Any
+  other answer, a refusal before admission, a public page's invoke or
+  an action, is the one answer object, which reads as a stream of that
+  one line (`decode_stream/2`).
+
   ## The stream connection
 
   A frame reads every stream it opens over one WebSocket, its stream
@@ -259,6 +270,7 @@ defmodule Prima.TinctureWire do
 
   @version 1
   @bearer_header "authorization"
+  @stream_type "application/x-ndjson"
 
   @routes %{
     invoke: "/_f/v1/invoke",
@@ -769,6 +781,49 @@ defmodule Prima.TinctureWire do
   end
 
   defp read_projection(_error), do: :error
+
+  @doc "The content type of an answer streamed as lines."
+  @spec stream_type() :: String.t()
+  def stream_type, do: @stream_type
+
+  @doc "One line of an answer streamed as lines: `object` as JSON, ended by a newline."
+  @spec line(map()) :: String.t()
+  def line(object) when is_map(object), do: Jason.encode!(object) <> "\n"
+
+  @doc """
+  An answer read back as the stream of lines it is: `{:ok, events,
+  answer}`, the objects of every line before the last, none of which
+  carries `ok`, and the last read as `decode_answer/2` reads it. A body
+  with a line that is not a JSON object, an event that carries `ok`, or
+  a last line that is no answer is `{:error, :invalid_answer}`.
+  """
+  @spec decode_stream(kind(), String.t()) ::
+          {:ok, [map()], {:ok, term()} | {:refused, refusal_projection()}}
+          | {:error, :invalid_answer}
+  def decode_stream(kind, body) when is_map_key(@routes, kind) and is_binary(body) do
+    with {:ok, objects} <- objects(String.split(body, "\n"), []),
+         {events, [last]} <- Enum.split(objects, -1),
+         false <- Enum.any?(events, &is_map_key(&1, "ok")) do
+      case decode_answer(kind, last) do
+        {:error, :invalid_answer} -> {:error, :invalid_answer}
+        answer -> {:ok, events, answer}
+      end
+    else
+      _invalid -> {:error, :invalid_answer}
+    end
+  end
+
+  # Each line's object, the text after the last newline being a last line
+  # only when it is not empty.
+  defp objects([""], acc), do: {:ok, Enum.reverse(acc)}
+  defp objects([], acc), do: {:ok, Enum.reverse(acc)}
+
+  defp objects([line | rest], acc) do
+    case Jason.decode(line) do
+      {:ok, %{} = object} -> objects(rest, [object | acc])
+      _not_an_object -> :error
+    end
+  end
 
   # ---- the stream connection -------------------------------------------------
 

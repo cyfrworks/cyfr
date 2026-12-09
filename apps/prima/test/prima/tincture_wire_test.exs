@@ -6,7 +6,9 @@ defmodule Prima.TinctureWireTest do
   The frame's wire as data: every request body of
   `tests/fixtures/tincture_wire.json` decodes and encodes back to itself
   and carries its credential as a bearer, and the public request names its
-  tincture in place of one; every answer reads back; the refusal is a
+  tincture in place of one; every answer reads back; every stream of a
+  frame's invoke reads back as its events and its answer, line by line;
+  the refusal is a
   `Prima.Refusal`'s projection and nothing more; the stream connection's
   messages are the ones the encoders write, each refused one is refused
   for the subscription or the connection, and each rejection's refusal
@@ -318,6 +320,37 @@ defmodule Prima.TinctureWireTest do
 
     assert TinctureWire.result(%{"temperature" => 21}) ==
              Enum.find(vectors()["answers"], &(&1["kind"] == "invoke"))["body"]
+  end
+
+  test "every stream reads back as its events and its answer, each line as line/1 writes it" do
+    for %{"kind" => name, "body" => body, "events" => events, "answer" => answer} = stream <-
+          vectors()["streams"] do
+      assert {:ok, ^events, decoded} = TinctureWire.decode_stream(kind(name), body), stream["why"]
+      assert decoded == TinctureWire.decode_answer(kind(name), answer)
+      refute Enum.any?(events, &Map.has_key?(&1, "ok"))
+      assert Enum.map_join(events ++ [answer], &TinctureWire.line/1) == body
+    end
+
+    # One answer object reads as a stream of its one line.
+    for %{"kind" => name, "body" => answer} <- vectors()["answers"] do
+      assert {:ok, [], {:ok, _value}} =
+               TinctureWire.decode_stream(kind(name), Jason.encode!(answer))
+    end
+
+    # Nothing, a line that is no object, an empty line, an event that
+    # carries `ok`, and a stream cut before its answer read as no answer.
+    [%{"body" => body, "events" => [event | _]} | _] = vectors()["streams"]
+    cut = body |> String.split("\n", trim: true) |> Enum.drop(-1) |> Enum.map_join(&(&1 <> "\n"))
+
+    for bad <- [
+          "",
+          "[]\n",
+          "\n" <> body,
+          TinctureWire.line(Map.put(event, "ok", true)) <> body,
+          cut
+        ] do
+      assert TinctureWire.decode_stream(:invoke, bad) == {:error, :invalid_answer}, inspect(bad)
+    end
   end
 
   test "the refusal is the projection of a Prima.Refusal: its class, message and stage, never its reason" do

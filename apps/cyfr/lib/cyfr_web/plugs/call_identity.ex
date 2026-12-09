@@ -83,14 +83,17 @@ defmodule CyfrWeb.Plugs.CallIdentity do
 
   @doc """
   The context carrying the request's identity: its `request_id` and
-  `call_id` when the pipeline minted them, its own otherwise.
+  `call_id` when the pipeline minted them, and the `execution_id` the
+  tincture endpoint minted for a frame's invoke
+  (`Emissary.Web.TinctureDataController`), its own otherwise.
   """
   @spec stamp(Plug.Conn.t(), Context.t()) :: Context.t()
   def stamp(%Plug.Conn{assigns: assigns}, %Context{} = ctx) do
     %{
       ctx
       | request_id: Map.get(assigns, :request_id) || ctx.request_id,
-        call_id: Map.get(assigns, :call_id) || ctx.call_id
+        call_id: Map.get(assigns, :call_id) || ctx.call_id,
+        execution_id: Map.get(assigns, :execution_id) || ctx.execution_id
     }
   end
 
