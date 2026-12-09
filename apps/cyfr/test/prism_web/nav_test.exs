@@ -109,6 +109,7 @@ defmodule PrismWeb.NavTest do
     end
 
     assert Nav.page?(Nav.href("/executions?id=exec_a", "home"))
+    assert Nav.page?(Nav.href("/aqua#aqua-programs", "home"))
     assert Nav.page?(Nav.href("/compendium/r:local.weather:1.0.0", "home"))
     refute Nav.page?(Nav.href("/etc/passwd", "home"))
     refute Nav.page?(Nav.href("/compendium/not/a/page", "home"))

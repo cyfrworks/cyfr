@@ -24,6 +24,11 @@ defmodule PrismWeb.AquaLiveTest do
 
   alias Cyfr.Test.{ChatFixture, ScriptedBackends}
 
+  # What Aqua's header says while Aqua runs on no one: the steps on this
+  # page, without naming it.
+  @runs_on_none "Aqua isn't set up yet — set up a program or add a key, make a crew " <>
+                  "member and choose the one Aqua runs on"
+
   setup do
     test_path = Path.join(System.tmp_dir!(), "aqua_live_#{:rand.uniform(1_000_000)}")
     original = Application.get_env(:arca, :test_storage)
@@ -653,7 +658,7 @@ defmodule PrismWeb.AquaLiveTest do
       runs_here = ~s(#aqua-card-explorer [data-test="aqua-runs-here"])
       refute has_element?(view, runs_on)
       assert has_element?(view, ~s(#aqua-card-explorer [data-test="run-aqua-on"]), "Explorer")
-      assert said.(view) == Prima.Refusal.message({:aqua_runs_on, :none, nil})
+      assert said.(view) == @runs_on_none
 
       on_exit(fn ->
         Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
@@ -812,7 +817,10 @@ defmodule PrismWeb.AquaLiveTest do
     # OpenCode answers on its own free models with nothing signed in, and
     # its driver's listing names no account: the member's row and the
     # program's row say it needs no sign-in, never that it is signed in.
-    test "OpenCode's member and program rows say it needs no sign-in once it answered",
+    # Its row's one button is its check, which the window runs as it
+    # opens; answered, the row offers nothing more.
+    test "OpenCode's member and program rows say it needs no sign-in once it answered, and " <>
+           "its row offers its check, never a Sign in",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
@@ -824,6 +832,21 @@ defmodule PrismWeb.AquaLiveTest do
       lists!(fake, row, fn -> has_element?(view, state, "No sign-in needed") end)
       assert has_element?(view, brain <> ~s([data-state="installed"]), "No sign-in needed")
       refute has_element?(view, brain, "Ready")
+      refute has_element?(view, brain <> ~s( [data-test="sign-in"]))
+
+      view |> element(brain <> ~s( [data-test="check"]), "Check") |> render_click()
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, ~s(#set-up-check[data-done="true"])) and idle?(view) end,
+        %{
+          "check" => &%{"t" => "ready", "id" => &1["id"]},
+          "models" => &listed(&1["id"], listing(), row)
+        }
+      )
+
+      refute has_element?(view, brain <> " button")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2456,7 +2479,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"]),
-               Prima.Refusal.message({:aqua_runs_on, :none, nil})
+               @runs_on_none
              )
 
       # The brain's models call runs beside the page; it ends before the test does.
@@ -2489,11 +2512,15 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#aqua-new-member")
       refute has_element?(view, "#aqua-new-member-open")
 
+      # On the Aqua page itself the header says the steps without naming
+      # the page.
       assert has_element?(
                view,
                ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"]),
-               Prima.Refusal.message({:aqua_runs_on, :none, nil})
+               @runs_on_none
              )
+
+      refute render(view) =~ "on your Aqua page"
 
       # The daily thread's pane says it in Aqua's own sentence, with the way
       # to this page.
@@ -2511,7 +2538,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                pane,
-               ~s(a[data-test="model-connect"][href="#{athanor_path("/aqua?setup=1", athanor)}"]),
+               ~s(a[data-test="model-connect"][href="#{athanor_path("/aqua", athanor)}"]),
                "Open your Aqua page."
              )
 
@@ -3427,7 +3454,8 @@ defmodule PrismWeb.AquaLiveTest do
         assert get_agent(ctx, "mine") == {:ok, before}
 
         # Signed in, as its account member says; OpenCode's driver names
-        # none, so it needs no sign-in, which its row still offers.
+        # none, so it needs no sign-in, and its row offers its check, the
+        # step it has, never a Sign in.
         {answered, state} =
           if name == "opencode",
             do: {"installed", "No sign-in needed"},
@@ -3448,7 +3476,8 @@ defmodule PrismWeb.AquaLiveTest do
         )
 
         assert has_element?(view, brain <> ~s([data-state="#{answered}"]), state)
-        assert has_element?(view, brain <> ~s( [data-test="sign-in"])) == (name == "opencode")
+        refute has_element?(view, brain <> ~s( [data-test="sign-in"]))
+        assert has_element?(view, brain <> ~s( [data-test="check"])) == (name == "opencode")
         assert choices(view, offered) == [{"program:#{name}", title}]
         assert get_agent(ctx, "mine") == {:ok, before}
 
@@ -5046,7 +5075,7 @@ defmodule PrismWeb.AquaLiveTest do
         row,
         fn ->
           has_element?(view, ~s(#set-up-check[data-done="true"])) and
-            has_element?(view, program, "Ready · Max")
+            has_element?(view, program, "Ready · Max") and idle?(view)
         end,
         %{
           "code" => &%{"t" => "accepted", "id" => &1["id"]},
@@ -5100,6 +5129,164 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A program that signed in or answered here is installed, whatever ask
+    # the page runs of it next: with that ask held, the window keeps its
+    # install done, and its own terminal and Check again stay offered.
+    test "after a sign-in, the window keeps its install done while the page asks the program " <>
+           "again",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      program = "#aqua-program-claude-code"
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, program <> ~s([data-state="signed_out"])) end,
+        {:signed_out, @signed_out}
+      )
+
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
+        "sign_in" =>
+          &%{
+            "t" => "signing_in",
+            "id" => &1["id"],
+            "way" => "link_code",
+            "link" => "https://claude.ai/oauth/authorize?state=held"
+          }
+      })
+
+      view |> form("#set-up-code", %{"code" => "a-code"}) |> render_submit()
+
+      # The login's own listing answers; every later one is held.
+      first_listing = fn command ->
+        if Process.put(:listed_once, true), do: nil, else: listed(command["id"], listing(), row)
+      end
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          has_element?(view, "#set-up-sign-in", "Signed in") and
+            has_element?(view, ~s(#set-up-check[data-done="true"])) and not idle?(view)
+        end,
+        %{
+          "code" => &%{"t" => "accepted", "id" => &1["id"]},
+          "models" => first_listing,
+          "check" => &%{"t" => "ready", "id" => &1["id"]}
+        }
+      )
+
+      assert has_element?(view, ~s(#set-up-install[data-done="true"]))
+      refute has_element?(view, ~s([data-test="set-up-install"]))
+      assert has_element?(view, ~s{[data-test="set-up-terminal"]:not([disabled])})
+      assert has_element?(view, ~s(#set-up-check button[phx-click="check"]), "Check again")
+      refute idle?(view)
+
+      drives!(fake, row, fn -> idle?(view) end, %{
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A sign-in's page whose host is not plain ASCII (a look-alike of the
+    # vendor's) is not drawn, and a device code with nothing left once its
+    # control and direction characters are taken out draws no box: each is
+    # said as the window's own sentence.
+    test "a sign-in page of a look-alike host and a device code of nothing are said, never drawn",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      program = "#aqua-program-claude-code"
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, program <> ~s([data-state="signed_out"])) end,
+        {:signed_out, @signed_out}
+      )
+
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, ~s([data-test="set-up-said"])) end, %{
+        "sign_in" =>
+          &%{
+            "t" => "signing_in",
+            "id" => &1["id"],
+            "way" => "link_code",
+            "link" => "https://cl\u0430ude.ai/oauth/authorize?state=look-alike"
+          }
+      })
+
+      assert has_element?(view, "#set-up-sign-in", "The sign-in named a page CYFR does not open.")
+      refute has_element?(view, "#set-up-window a[href^='https://']")
+      refute has_element?(view, "#set-up-code")
+
+      view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, "#set-up-sign-in", "could not be shown here") end,
+        %{
+          "sign_in" =>
+            &%{
+              "t" => "signing_in",
+              "id" => &1["id"],
+              "way" => "device_code",
+              "link" => "https://claude.ai/device",
+              "code" => "\u202E\u0007"
+            }
+        }
+      )
+
+      refute has_element?(view, ~s([data-test="set-up-device-code"]))
+      ScriptedBackends.end_sessions(fake, row.id)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program whose last check was not answered says so as its row's
+    # state, in amber, never Ready above the check's sentence.
+    test "a program signed in whose last check was not answered says so as its row's state",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      program = "#aqua-program-claude-code"
+      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, %{at: DateTime.utc_now(), ready: false}, 600_000)
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      lists!(fake, row, fn -> has_element?(view, program <> ~s([data-state="signed_in"])) end)
+
+      assert has_element?(
+               view,
+               program <> ~s( [data-test="program-state"].text-amber-300),
+               "Did not answer"
+             )
+
+      refute has_element?(view, program, "Ready")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # With no key rows, the key rows' place says so and links where a
+    # model for a key is added, which "Use an API key instead" lands on.
+    test "with no key rows, the key rows' place links the Compendium" do
+      none = panel_html(%{providers: {:ok, []}}) |> LazyHTML.from_fragment()
+
+      assert none
+             |> LazyHTML.query(~s(#aqua-keys [data-test="no-keys"] a[href="/a/home/compendium"]))
+             |> LazyHTML.text()
+             |> String.trim() == "Add a model from the Compendium"
+
+      unread = panel_html(%{providers: nil}) |> LazyHTML.from_fragment()
+      assert unread |> LazyHTML.query(~s([data-test="no-keys"])) |> Enum.count() == 0
+    end
+
     # The sign-in's page and its code reach the person and the login, and
     # nothing else: the link only as an escaped href with its host apart,
     # a device code in its own box with control and right-to-left
@@ -5118,7 +5305,7 @@ defmodule PrismWeb.AquaLiveTest do
       sent_device = "WXYZ\u202E-12\u000734"
       Prima.Test.Env.configure_logger(level: :debug)
 
-      {{waiting, drawn_device, ended, assigns, line}, log} =
+      {{waiting, drawn_device, held_waiting, ended, assigns, line}, log} =
         with_log([level: :debug], fn ->
           {view, _html} = mount_athanor(conn, "/aqua")
 
@@ -5172,13 +5359,17 @@ defmodule PrismWeb.AquaLiveTest do
           )
 
           drawn_device = texts(view, ~s([data-test="set-up-device-code"] code))
+          held_waiting = held(set_up_assigns(view))
 
+          # Driven until the page asked the program again after the
+          # sign-in and the check, and holds no ask.
           drives!(
             fake,
             row,
             fn ->
               has_element?(view, "#set-up-sign-in", "Signed in") and
-                has_element?(view, ~s(#set-up-check[data-done="true"]))
+                has_element?(view, ~s(#set-up-check[data-done="true"])) and
+                has_element?(view, program <> ~s([data-state="signed_in"])) and idle?(view)
             end,
             %{
               "code" => &%{"t" => "accepted", "id" => &1["id"]},
@@ -5188,9 +5379,9 @@ defmodule PrismWeb.AquaLiveTest do
           )
 
           ended = render(view)
-          assigns = {:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)}
+          assigns = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
           Cyfr.Test.Sandbox.end_views()
-          {waiting, drawn_device, ended, assigns, line}
+          {waiting, drawn_device, held_waiting, ended, assigns, line}
         end)
 
       assert drawn_device == [device]
@@ -5212,8 +5403,10 @@ defmodule PrismWeb.AquaLiveTest do
       end
 
       # The scan finds what is there: the page was drawn while the person
-      # used it, and the code reached the login.
+      # used it, the window held the device code while it was shown, and
+      # the code reached the login.
       assert ChatFixture.leaks(page, page: waiting) == [{:term, :page}]
+      assert ChatFixture.leaks(device, assigns: held_waiting) == [{:term, :assigns}]
       assert ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
 
       # A reload offers a sign-in again, never the old code field.
@@ -7179,7 +7372,8 @@ defmodule PrismWeb.AquaLiveTest do
   # Plays the driver of `row` for every process the page opens in its
   # folder until `shown` holds: its hello once each session stands, then
   # for each command the answer `answers` gives by the command's `t`. A
-  # command it has no answer for waits for a later step's.
+  # command it has no answer for, or whose answer is nil, waits for a
+  # later step's.
   defp drives!(fake, row, shown, answers),
     do: drives!(fake, row, shown, answers, System.monotonic_time(:millisecond) + 10_000, [])
 
@@ -7202,13 +7396,14 @@ defmodule PrismWeb.AquaLiveTest do
 
             {:session, "send", %{"lines" => [line], "session" => session}, _fields} = sent ->
               command = Jason.decode!(line)
+              answer = answers[command["t"]]
 
-              case answers[command["t"]] do
+              case answer && answer.(command) do
                 nil ->
                   [sent | kept]
 
-                answer ->
-                  ScriptedBackends.write_session(fake, session, Jason.encode!(answer.(command)))
+                said ->
+                  ScriptedBackends.write_session(fake, session, Jason.encode!(said))
                   kept
               end
           after
@@ -7241,6 +7436,21 @@ defmodule PrismWeb.AquaLiveTest do
       "the confirmation used"
     )
   end
+
+  # Every binary `term` holds, raw and joined, as the process keeps them:
+  # `inspect/1` escapes a control or direction character, so a scan of the
+  # term itself never finds a raw value holding one.
+  defp held(term), do: term |> binaries() |> Enum.join("\n")
+
+  defp binaries(term) when is_binary(term), do: [term]
+  defp binaries(%_{} = struct), do: struct |> Map.from_struct() |> binaries()
+  defp binaries(term) when is_map(term), do: Enum.flat_map(term, &binaries/1)
+  defp binaries([head | tail]), do: binaries(head) ++ binaries(tail)
+  defp binaries(term) when is_tuple(term), do: term |> Tuple.to_list() |> binaries()
+  defp binaries(_other), do: []
+
+  # Whether the page holds no ask of a program, out or waiting.
+  defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
 
   # The Set up window's own assigns, as its component holds them.
   defp set_up_assigns(view) do

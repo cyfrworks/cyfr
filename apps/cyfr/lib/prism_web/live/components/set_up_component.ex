@@ -33,8 +33,10 @@ defmodule PrismWeb.SetUpComponent do
 
   The sign-in's page and code are the person's alone: the page is drawn
   only as the escaped address of a link the person opens, its host shown
-  apart from it with control and direction characters taken out; a device
-  code only in its own labelled box. Neither is put in a URL, a flash, an
+  apart from it, and only a host of plain ASCII letters, digits, dots and
+  hyphens; a device code only in its own labelled box, with control and
+  direction characters taken out, and none drawn when nothing is left.
+  Neither is put in a URL, a flash, an
   event's value, the page title or anything the page keeps, and both leave
   the window's assigns once the sign-in ends, whichever way. The pasted
   code is the form's `code` field, a parameter every log redacts
@@ -91,14 +93,22 @@ defmodule PrismWeb.SetUpComponent do
 
   # Another program, or none: what the last one was doing goes with it,
   # its login among it (`cancel_async/2` ends the call it watches). The
-  # row's Sign in opens the window on its sign-in, started.
+  # row's Sign in opens the window on its sign-in, started, and its Check
+  # on its check.
   def update(%{program: program} = assigns, socket) do
     opened? = name(program) != name(socket.assigns.program)
     socket = if opened?, do: socket |> cancel_all() |> fresh(), else: socket
     socket = assign(socket, Map.delete(assigns, :start))
 
-    if opened? and program != nil and assigns[:start] == :sign_in do
-      {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, sign_in(&1)})
+    step =
+      case assigns[:start] do
+        :sign_in -> &sign_in/1
+        :check -> &check/1
+        _none -> nil
+      end
+
+    if opened? and program != nil and step do
+      {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, step.(&1)})
       {:ok, socket}
     else
       {:ok, socket}
@@ -283,17 +293,22 @@ defmodule PrismWeb.SetUpComponent do
     do: assign(socket, :install, {:refused, error_message(reason)})
 
   defp signing_in(socket, {:ok, %{way: way, auth_link: link} = named}) do
+    code = plain(named[:code])
+
     case drawn(link) do
+      :error ->
+        assign(socket, :sign_in, {:refused, "The sign-in named a page CYFR does not open."})
+
+      {:ok, _host} when way == "device_code" and code in [nil, ""] ->
+        assign(socket, :sign_in, {:refused, "The sign-in's code could not be shown here."})
+
       {:ok, host} ->
-        page = %{way: way, link: link, host: host, code: plain(named[:code])}
+        page = %{way: way, link: link, host: host, code: code}
         socket = assign(socket, :sign_in, {:waiting, page})
 
         # A login that learns of the sign-in itself is waited on at once,
         # its page shown while it waits.
         if way == "link_code", do: socket, else: finish(socket, nil)
-
-      :error ->
-        assign(socket, :sign_in, {:refused, "The sign-in named a page CYFR does not open."})
     end
   end
 
@@ -333,10 +348,12 @@ defmodule PrismWeb.SetUpComponent do
 
   # A page drawn only as an https link with a host, the host shown with
   # no control or direction character in it.
+  # Only a host of plain letters, digits, dots and hyphens is drawn, so a
+  # look-alike of another alphabet never reads as the vendor's.
   defp drawn(link) when is_binary(link) do
     case URI.parse(link) do
-      %URI{scheme: "https", host: host} when is_binary(host) and host != "" ->
-        {:ok, plain(host)}
+      %URI{scheme: "https", host: host} when is_binary(host) ->
+        if host =~ ~r/\A[A-Za-z0-9.-]+\z/, do: {:ok, host}, else: :error
 
       _not_drawn ->
         :error
@@ -353,8 +370,11 @@ defmodule PrismWeb.SetUpComponent do
   # ————— what each step reads —————
 
   # The install is done once the program answered here, or this window's
-  # install did.
+  # install, sign-in or check did: an ask the page runs after a step says
+  # nothing yet, and never takes the install back.
   defp installed?(%{install: {:done, _version}}), do: true
+  defp installed?(%{sign_in: {:done, _plan}}), do: true
+  defp installed?(%{check: {:done, _at}}), do: true
   defp installed?(%{facts: facts}), do: facts[:installed] == true
 
   defp version(%{install: {:done, version}}), do: version

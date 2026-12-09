@@ -2506,13 +2506,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     <div class="flex flex-wrap items-center gap-2 text-[11px]">
       <%!-- Aqua runs on a crew member, whose brain, model and options it
             takes: while the member does not stand, the sentence Aqua's
-            turn is refused with says why. --%>
+            turn is refused with says why; with no member named, said here
+            as the steps on this page, which that sentence sends to. --%>
       <span
         :if={@is_soul and @agent["member_refusal"]}
         data-test="aqua-runs-on-refused"
         class="text-amber-300"
       >
-        {@agent["member_refusal"]}
+        {if @agent["member"] in [nil, ""],
+          do:
+            "Aqua isn't set up yet — set up a program or add a key, make a crew member and " <>
+              "choose the one Aqua runs on",
+          else: @agent["member_refusal"]}
       </span>
       <span :if={@down} data-test="member-down" class="text-amber-300">{@down}</span>
       <%!-- A real sign-out alone, as its driver read it: Sign in opens

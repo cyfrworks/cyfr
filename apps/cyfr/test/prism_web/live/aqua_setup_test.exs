@@ -246,7 +246,7 @@ defmodule PrismWeb.AquaSetupTest do
     assert has_element?(
              view,
              ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"]),
-             Prima.Refusal.message({:aqua_runs_on, :none, nil})
+             "Aqua isn't set up yet — set up a program or add a key"
            )
 
     wait_until(fn -> has_element?(view, new <> "-open") end, 10_000, "New crew member")

@@ -214,7 +214,13 @@ defmodule PrismWeb.AquaLive do
         {:noreply, socket}
 
       _brain ->
-        start = if params["start"] == "sign_in", do: :sign_in
+        start =
+          case params["start"] do
+            "sign_in" -> :sign_in
+            "check" -> :check
+            _none -> nil
+          end
+
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
   end
@@ -1345,6 +1351,15 @@ defmodule PrismWeb.AquaLive do
         </div>
 
         <div id="aqua-keys" class="divide-y divide-gray-800/70">
+          <p :if={@providers == {:ok, []}} data-test="no-keys" class="px-4 py-3 text-xs text-gray-400">
+            No key here yet ·
+            <.link
+              navigate={PrismWeb.Focus.path(@athanor, "/compendium")}
+              class="text-indigo-300 hover:underline"
+            >
+              Add a model from the Compendium
+            </.link>
+          </p>
           <div
             :for={key <- @keys}
             id={"aqua-key-" <> key.provider}
@@ -1388,10 +1403,23 @@ defmodule PrismWeb.AquaLive do
   attr :known, :map, required: true
   attr :athanor, :any, required: true
 
-  # A program row's one button: its next step.
+  # A program row's one button: its next step. A program with no sign-in
+  # step has its check left, until a check answered.
   defp program_button(assigns) do
     ~H"""
     <%= case program_state(@program, @known) do %>
+      <% "installed" when @program.sign_in == :optional -> %>
+        <button
+          :if={not match?(%{ready: true}, get_in(@known, [@program.name, :checked]))}
+          type="button"
+          phx-click="set_up"
+          phx-value-program={@program.name}
+          phx-value-start="check"
+          data-test="check"
+          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
+        >
+          Check
+        </button>
       <% state when state in ["program_missing", "not_checked"] -> %>
         <button
           type="button"
@@ -1516,9 +1544,17 @@ defmodule PrismWeb.AquaLive do
   defp need(%{sign_in: :optional}), do: "free models, no sign-in needed"
   defp need(_program), do: "your own plan"
 
-  # Ready only once the account answer said signed in, its plan a label.
+  # Ready only once the account answer said signed in, its plan a label;
+  # a program whose last check was not answered says that instead.
   defp state_words(program, known) do
-    case program_state(program, known) do
+    case {program_state(program, known), check_failed?(program, known)} do
+      {state, true} when state in ["signed_in", "installed"] -> "Did not answer"
+      {state, _check} -> program_words(state, program, known)
+    end
+  end
+
+  defp program_words(state, program, known) do
+    case state do
       "signed_in" ->
         case get_in(known, [program.name, :listing, :plan]) do
           plan when is_binary(plan) and plan != "" -> "Ready · " <> plan
@@ -1551,12 +1587,25 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
+  defp check_failed?(program, known),
+    do: match?(%{ready: false}, get_in(known, [program.name, :checked]))
+
   defp state_class(program, known) do
-    case program_state(program, known) do
-      "signed_in" -> "text-emerald-400"
-      state when state in ["signed_out", "program_disabled", "program_unfit"] -> "text-amber-300"
-      "model_unavailable" -> "text-amber-300"
-      _other -> "text-gray-400"
+    case {program_state(program, known), check_failed?(program, known)} do
+      {state, true} when state in ["signed_in", "installed"] ->
+        "text-amber-300"
+
+      {"signed_in", _check} ->
+        "text-emerald-400"
+
+      {state, _check} when state in ["signed_out", "program_disabled", "program_unfit"] ->
+        "text-amber-300"
+
+      {"model_unavailable", _check} ->
+        "text-amber-300"
+
+      _other ->
+        "text-gray-400"
     end
   end
 
@@ -1799,20 +1848,26 @@ defmodule PrismWeb.AquaLive do
   end
 
   # What Set up reads of its program from this page: whether its row
-  # stands, whether it answered here (so it is installed), its account as
-  # this page's ask or a finished sign-in answered, the version and plan
-  # it last named, its last check, and why its terminal did not open.
+  # stands, whether it answered here (so it is installed: an account
+  # answer, a version it named or a check, whatever ask runs now), its
+  # account as this page's ask or a finished sign-in answered, the version
+  # and plan it last named, its last check, and why its terminal did not
+  # open.
   defp set_up_facts(assigns, name, known) do
     row = Enum.find_value(assigns.programs || [], &(&1.name == name && &1.state))
     account = get_in(known, [name, :account])
+    version = get_in(known, [name, :version])
+    checked = get_in(known, [name, :checked])
 
     %{
       row: row,
-      installed: row == :ready and account in [:signed_in, :signed_out, nil],
+      installed:
+        row == :ready and
+          (account in [:signed_in, :signed_out, nil] or version != nil or checked != nil),
       account: account,
-      version: get_in(known, [name, :version]),
+      version: version,
       plan: get_in(known, [name, :listing, :plan]),
-      checked: get_in(known, [name, :checked]),
+      checked: checked,
       terminal_refused: assigns.terminal_refused
     }
   end
