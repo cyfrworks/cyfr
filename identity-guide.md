@@ -105,7 +105,7 @@ A CYFR records your name once the account service confirms the name is your acco
 
 ### Confirming a change
 
-A change that needs a fresh confirmation, such as making an API key, is confirmed by a key of your account: **Confirm with a passkey** opens `/account/sign` in a new tab, which says "Confirm a change at" that CYFR, and your passkey signs that one request; a device of yours confirms after its own unlock. A sign-in, however recent, confirms nothing. The [devices guide](devices-guide.md#fresh-confirmation) lists what needs one.
+A change that needs a fresh confirmation, such as making an API key, is confirmed by a key of your account: **Confirm with a passkey** opens `/account/sign` in a new tab, which says "Confirm a change to your CYFR", and your passkey signs that one request; a device of yours confirms after its own unlock. A sign-in, however recent, confirms nothing. The [devices guide](devices-guide.md#fresh-confirmation) lists what needs one.
 
 ### Joining by an invitation link
 

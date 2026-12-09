@@ -142,8 +142,8 @@ async function main(browser) {
     { timeout: 30_000 }).then(() => true).catch(() => false);
   record.confirm = { confirmed, key_shown: shown };
   if (!row("confirm",
-    confirmed.what === `Confirm a change at ${H.origin}` && confirmed.confirmed && confirmed.by === "closed" && shown,
-    "an API key the person asks for at H waits on a fresh confirmation; the sign page asks to confirm a change at H, the passkey " +
+    confirmed.what === "Confirm a change to your CYFR" && confirmed.confirmed && confirmed.by === "closed" && shown,
+    "an API key the person asks for at H waits on a fresh confirmation; the sign page asks to confirm a change to their CYFR, the passkey " +
       "signs it, the confirmation's tab closes itself, and the waiting page makes the key",
     record.confirm)) return;
 }

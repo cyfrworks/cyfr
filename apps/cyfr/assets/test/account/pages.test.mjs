@@ -282,7 +282,7 @@ describe("/account/sign", () => {
 
   test("says what is signed, naming no account", () => {
     assert.equal(describeRequest(signIn.requests.sign_in.request), "Sign in to https://alice.example")
-    assert.equal(describeRequest(signIn.requests.confirm.request), "Confirm a change at https://alice.example")
+    assert.equal(describeRequest(signIn.requests.confirm.request), "Confirm a change to your CYFR")
   })
 })
 

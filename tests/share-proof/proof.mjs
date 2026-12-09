@@ -614,7 +614,7 @@ async function proveOwn(page) {
 // Proven here, its tab closing itself as the system layer's confirmation
 // promises.
 const provenHere = (confirmation) =>
-  confirmation.confirmed && confirmation.by === "closed" && confirmation.what === `Confirm a change at ${base}`;
+  confirmation.confirmed && confirmation.by === "closed" && confirmation.what === "Confirm a change to your CYFR";
 
 // A key made on the Vault page: its name, kind, label and destination and
 // its one field typed in the create form, which the browser keeps and

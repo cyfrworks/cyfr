@@ -270,7 +270,7 @@ async function passkeyPhase() {
   await usePasskey(a)
   const shownKey = await waitFor(async () => (await js(w.webContents, `document.body.innerText`)).includes("It will not be shown again"),
     "the key shown")
-  row("confirm", what === `Confirm a change at ${HOME}` && shownKey,
+  row("confirm", what === "Confirm a change to your CYFR" && shownKey,
     "a key asked for in Prism is confirmed with the passkey in the account window, and Prism shows it", {what})
 
   // computer_lock: the computer's lock and sleep are not the app's.

@@ -1373,7 +1373,7 @@
   };
   function describe(request) {
     if (request.purpose === "sign_in") return `Sign in to ${request.audience}`;
-    if (request.purpose === "confirm") return `Confirm a change at ${request.audience}`;
+    if (request.purpose === "confirm") return "Confirm a change to your CYFR";
     const { operation, body, registry: registry2 } = request.registry_request;
     return OPERATIONS[operation](body, registry2);
   }
