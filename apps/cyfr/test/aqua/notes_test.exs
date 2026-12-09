@@ -252,13 +252,13 @@ defmodule Aqua.NotesStoreTest do
   end
 
   describe "what a chain keeps" do
-    test "a keep and a pin in a chain name the thread and the execution they were written in, " <>
-           "and keep no thread the chain read",
+    test "a keep and a pin in a turn's chain name the thread they were written in, no " <>
+           "execution, and keep no thread the chain read",
          %{ctx: ctx, actor: actor} do
       member!()
-      {thread, root} = chain!(ctx, actor, ["thr_read"])
+      {thread, turn} = chain!(ctx, actor, ["thr_read"])
       guest = Sanctum.Context.enter_guest(ctx)
-      lineage = %{"root_execution_id" => root, "thread_id" => thread}
+      lineage = %{"turn_id" => turn.id, "fence" => turn.fence, "thread_id" => thread}
 
       assert {:ok, %{kept: "clip"}} =
                Aqua.Providers.Notes.handle(
@@ -275,7 +275,7 @@ defmodule Aqua.NotesStoreTest do
                athanor_id: ctx.athanor_id,
                kept_by: Prima.Author.agent(),
                thread: thread,
-               execution: root,
+               execution: nil,
                revision: 1,
                from_deleted_thread: false
              }
@@ -301,7 +301,7 @@ defmodule Aqua.NotesStoreTest do
                athanor_id: ctx.athanor_id,
                kept_by: Prima.Author.agent(),
                thread: thread,
-               execution: root,
+               execution: nil,
                revision: 1
              }
 
@@ -392,9 +392,8 @@ defmodule Aqua.NotesStoreTest do
 
   # ---- helpers ---------------------------------------------------------------
 
-  # A turn of a thread of this athanor running on its own root execution,
-  # having read `threads`: written straight to its row, as the loop's step
-  # writes leave it.
+  # A turn of a thread of this athanor, having read `threads`: written
+  # straight to its row, as the loop's step writes leave it.
   defp chain!(ctx, actor, threads) do
     actor = Map.put(actor, :user_id, ctx.user_id)
     {:ok, thread} = Arca.Test.Days.thread(actor)
@@ -405,14 +404,12 @@ defmodule Aqua.NotesStoreTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
       })
 
-    root = "exec_notes_#{System.unique_integer([:positive])}"
-
     {1, _} =
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root, read_threads: Arca.ThreadStorage.threads_text(threads)]
+        set: [read_threads: Arca.ThreadStorage.threads_text(threads)]
       )
 
-    {thread.id, root}
+    {thread.id, turn}
   end
 
   # This member's slot, taken and recorded as the claimant takes it.
@@ -527,7 +524,7 @@ defmodule Aqua.NotesRunReadTest do
   end
 
   defp read(ctx, run, name),
-    do: Notes.read(ctx, name, root_execution_id: run.execution_id)
+    do: Notes.read(ctx, name, run: run.execution_id)
 
   test "the first read records the revision it answered, and a later read leaves it", %{ctx: ctx} do
     run = running!(ctx, ~s({"keep_outcome": true, "note_name": "nightly"}))
@@ -557,7 +554,7 @@ defmodule Aqua.NotesRunReadTest do
 
     assert {:ok, _} = read(ctx, run, "other")
     assert {:ok, _} = Notes.read(ctx, "nightly")
-    assert {:ok, _} = Notes.read(ctx, "nightly", root_execution_id: "exec_elsewhere")
+    assert {:ok, _} = Notes.read(ctx, "nightly", run: "exec_elsewhere")
     assert recorded(ctx, run) == nil
   end
 

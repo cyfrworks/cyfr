@@ -3,24 +3,28 @@
 
 defmodule Aqua.Loop do
   @moduledoc """
-  The agent loop: one turn, run by the process that holds its root.
+  The agent loop: one turn, run by the process that holds its slot.
 
   The loop decides and runs every call of a turn: each is decided
   (`Aqua.Loop.Policy`) and nothing is asked, a refusal is closed as its
   own result, reads run beside each other and everything else alone, each
   in a worker of its own. A launch stands on its reagent's grant:
-  `Aqua.Launch` consumes it while the root is paused around it, so the
-  application takes a root of its own, and holds it to what the decision
-  read; the pause ends when the launch does, and a continuation resumes
-  the turn from the rows. A launch naming an account its reagent's own
+  `Aqua.Launch` runs it as the turn's person while the turn holds its
+  slot, so the application takes a root of its own, held to what the
+  decision read, and the turn goes on when it ends. A launch naming an account its reagent's own
   profile does not bind ends the turn as setup required, naming the reagent
   and the account: the person grants it there, and the retry is a new
   turn, since this one's authority never widens.
 
-  Every turn, Aqua's and each crew member's, claims its root under the
-  crew's one grant, Aqua's (`Compendium.AgentSource`): toward CYFR the
+  A turn is no execution. It takes its slot (`Aqua.Slots`), captures its
+  athanor's standing and starts under it (`Arca.TurnStorage`'s "The
+  turn's standing"), and reaches exactly what its soul's tool list names
+  (`Prima.Authority.turn/3`), with no consent behind it: toward CYFR the
   caller is Aqua, and the member whose turn it is stays the worker the
-  turn's row, its posts and its usage name.
+  turn's row, its posts and its usage name. Each reagent it runs, a hand,
+  a model's call or describe, is a root of its own under the reagent's
+  own grant, naming the turn and its step; a catalog or outside call goes
+  through the gate with the turn's lineage.
 
   Every write goes through `Aqua.Tape` under the actor's guest-planed
   context; the loop process never runs a child on itself. A loop writes
@@ -107,17 +111,9 @@ defmodule Aqua.Loop do
   alias Aqua.{Reader, Tape}
   alias Sanctum.Context
 
-  # A root turn's holder on this boot registers here under its CYFR's id
+  # A turn's holder on this boot registers here under its CYFR's id
   # and the turn's (`holder/2`): two CYFRs' turns of one id are two holds.
   @holders Aqua.RunnerRegistry
-  # The source every turn of the crew claims its root under, Aqua's and
-  # each crew member's alike: the crew's one grant (`Compendium.AgentSource`).
-  # The member stays the worker the turn's row names (`turns.agent`).
-  @grant Prima.AgentRef.soul_ref()
-
-  # What a grant that does not cover the turn is said as (`moved/3`).
-  @moved [:agent_changed, :ungranted, :consent_moved, :consent_revoked]
-  @resume_backoff_ms [500, 2_000, 8_000]
   @aborted_content "a call's outcome is unknown; tools may have partially executed"
   # What a harness tells of its work that any of the loop's waits takes
   # (`harness_event/2`); an ask and an end wait for the harness's own wait.
@@ -155,7 +151,9 @@ defmodule Aqua.Loop do
     @type t :: %__MODULE__{}
     defstruct [
       :spec,
-      :claim,
+      # The turn's slot (`Aqua.Slots`), held from the start to every end;
+      # nil once an uncertain pause gave it back.
+      :slot,
       :turn,
       activity: [],
       # The places in `activity` of a program brain's own tools still shown
@@ -181,7 +179,7 @@ defmodule Aqua.Loop do
 
   @type result ::
           :completed
-          | {:paused, :launch | :uncertain}
+          | {:paused, :uncertain}
           | {:failed, term()}
           | :cancelled
           | {:uncertain, term()}
@@ -192,8 +190,8 @@ defmodule Aqua.Loop do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Run an accepted turn as its root: claim the root on this process,
-  start the turn with its pins, and loop. `opts`: `:ctx` (the actor's
+  Run an accepted turn: take its slot on this process, start the turn
+  with its pins under its athanor's standing, and loop. `opts`: `:ctx` (the actor's
   external-plane context), `:turn_id`. Ends the turn itself on every
   outcome but a pause: `{:unwritten, result}` is an end that could not be
   written, which its caller settles as a loop's that died. A turn another
@@ -217,44 +215,29 @@ defmodule Aqua.Loop do
               {:error, reason} -> conclude(state, {{:failed, reason}, state})
             end
 
-          {:error, {:after_claim, claim, turn, reason}} ->
-            never_ran(ctx, claim, turn, reason)
-
-          # The source has no consent to run under, or one that no longer
-          # answers for Aqua's file as it stands: said as the crew's grant
-          # by its state (`moved/3`).
-          {:error, :no_profile} ->
-            refused(ctx, turn, moved(ctx, turn, :ungranted))
-
-          {:error, {:consent_required, _}} ->
-            refused(ctx, turn, moved(ctx, turn, :agent_changed))
-
-          {:error, {:profile_unavailable, _}} ->
-            refused(ctx, turn, moved(ctx, turn, :ungranted))
+          {:error, {:after_slot, slot, turn, reason}} ->
+            never_ran(ctx, slot, turn, reason)
 
           {:error, reason} ->
-            refused(ctx, turn, unclaimed(ctx, turn, reason))
+            refused(ctx, turn, reason)
         end
       end
     end)
   end
 
-  # A turn refused before its root was claimed says why where the person
-  # can act on it (`say_unrun/3`) and ends failed in the same words.
+  # A turn refused before it took its slot says why where the person can
+  # act on it (`say_unrun/3`) and ends failed in the same words.
   defp refused(ctx, turn, reason) do
     say_unrun(ctx, turn, reason)
     finish = Tape.finish(ctx, turn, "failed", %{error: turn_words(reason)})
     unrun(turn, {:failed, reason}, finish)
   end
 
-  # Why a root was not claimed, as the person can act on it. Every turn of
-  # the crew claims under Aqua's grant, and Aqua's file that is refused has
-  # no row to grant (`Compendium.AgentSource` projects only what parses),
-  # so the root of every turn is refused as an unknown entry before a
-  # file is read: Aqua's own refusal is the reason then, and a file still
-  # holding the retired `tool_policy`, or a `tools` entry that names no
-  # one action, gets its line.
-  defp unclaimed(ctx, _turn, reason) do
+  # Why the member's file was not read, as the person can act on it: a
+  # crew member resolves under the soul's file, so a soul's file still
+  # holding the retired `tool_policy`, naming a brain of its own, or
+  # holding a `tools` entry that names no one action, gets its line.
+  defp unread_file(ctx, reason) do
     case Aqua.AgentConfig.roster_and_soul(ctx) do
       {:ok, _roster, refused} -> if soul_line?(refused), do: refused, else: reason
       _other -> reason
@@ -266,43 +249,30 @@ defmodule Aqua.Loop do
   defp soul_line?({:tools_invalid_entry, _entry}), do: true
   defp soul_line?(_refused), do: false
 
-  # The root is held but the turn never ran: ended with the actor's own
-  # context, since no spec was built to carry it, and the root closed by
-  # the release when the turn never came to carry it. A brain not set up
-  # is said as the brain's own state (`Aqua.Loop.Turn`), a line that
-  # points at the Aqua page.
-  defp never_ran(ctx, claim, turn, reason) do
+  # The slot is held but the turn never ran: ended with the actor's own
+  # context, since no spec was built to carry it, and the slot given back.
+  # A brain not set up is said as the brain's own state
+  # (`Aqua.Loop.Turn`), a line that points at the Aqua page.
+  defp never_ran(ctx, slot, turn, reason) do
     reason = moved(ctx, turn, reason)
     say_unrun(ctx, turn, reason)
-    end_unrun(ctx, claim, turn, reason)
+    end_unrun(ctx, slot, turn, reason)
   end
 
-  # A grant the turn holds to that does not cover it: Aqua's list changed
-  # since it was granted (`Aqua.Loop.Turn.consented/4`), one never given or
-  # revoked by its person (read from the record of who revoked it,
-  # `Opus.ungranted/2`, never inferred), or a pinned grant given
-  # again, taken back or revoked. Said as the member whose turn it is, with
-  # what starts it again where it is read (`source/2`).
-  defp moved(ctx, turn, reason) when reason in @moved do
+  # A brain's pinned grant given again, taken back or revoked: said as the
+  # member whose turn it is, with what starts it again where it is read
+  # (`source/2`).
+  defp moved(ctx, turn, :consent_moved = reason) do
     member =
-      case Compendium.agent_snapshot(ctx, turn.agent) do
+      case Aqua.Files.Index.snapshot(ctx, turn.agent) do
         {:ok, %{agent: %{title: title}}} when is_binary(title) -> title
         _unread -> turn.agent
       end
 
-    {revoked(ctx, reason), member, source(ctx, turn)}
+    {reason, member, source(ctx, turn)}
   end
 
   defp moved(_ctx, _turn, reason), do: reason
-
-  defp revoked(ctx, :ungranted) do
-    case Opus.ungranted(ctx, @grant) do
-      {:ok, :revoked} -> :grant_revoked
-      _never_or_unread -> :ungranted
-    end
-  end
-
-  defp revoked(_ctx, reason), do: reason
 
   # What starts the member again where its refusal is read
   # (`Aqua.Loop.Turn.again/1`), a message held to the person's own line
@@ -351,23 +321,8 @@ defmodule Aqua.Loop do
   defp say_unrun(ctx, turn, {:tools_invalid_entry, _entry} = reason),
     do: unrun_line(ctx, turn, turn_words(reason))
 
-  # A person's message refused for the crew's grant: its line says so,
-  # and the thread's view, open for that person, asks for Aqua's grant
-  # there and offers the message again once it is given.
-  defp say_unrun(ctx, turn, {grant, _member, :message} = reason)
-       when grant in [:agent_changed, :ungranted, :grant_revoked] do
-    unrun_line(ctx, turn, turn_words(reason))
-
-    Tape.announce(ctx, turn.thread_id, :consent_required, %{
-      ref: @grant,
-      user_id: ctx.user_id,
-      message_id: turn.message_id
-    })
-  end
-
-  defp say_unrun(ctx, turn, {moved, _member, _then} = reason)
-       when moved in [:agent_changed, :ungranted, :grant_revoked, :consent_moved],
-       do: unrun_line(ctx, turn, turn_words(reason))
+  defp say_unrun(ctx, turn, {:consent_moved, _member, _then} = reason),
+    do: unrun_line(ctx, turn, turn_words(reason))
 
   # The member's pinned settings moved while its start read its servers.
   defp say_unrun(ctx, turn, :agent_moved), do: unrun_line(ctx, turn, turn_words(:agent_moved))
@@ -376,16 +331,10 @@ defmodule Aqua.Loop do
 
   defp unrun_line(ctx, turn, line), do: Tape.append_line(ctx, turn, line)
 
-  defp end_unrun(ctx, claim, turn, reason) do
-    error = turn_words(reason)
-    Opus.suspend_lease_watch(claim.keeper)
-    finish = Tape.finish(ctx, turn, "failed", %{error: error})
+  defp end_unrun(ctx, slot, turn, reason) do
+    finish = Tape.finish(ctx, turn, "failed", %{error: turn_words(reason)})
     ended = unrun(turn, {:failed, reason}, finish)
-
-    # A root closed as failed takes no successor, and recovery adopts a
-    # turn whose end was not written by opening one.
-    failed = if match?({:unwritten, _result}, ended), do: nil, else: error
-    Opus.release_turn_root(ctx, claim.execution_id, claim: claim, failed: failed)
+    Aqua.Slots.give_back(slot)
     ended
   end
 
@@ -395,9 +344,9 @@ defmodule Aqua.Loop do
   defp unrun(turn, result, finish), do: finished(turn, "failed", result, finish)
 
   @doc """
-  Continue a turn on this process: `:resume` a paused turn (the root is
-  taken back first; a refusal leaves it paused), or `:adopt` a running
-  turn whose successor attempt a takeover already opened. `opts`: `:ctx`,
+  Continue a turn on this process, its slot taken first: `:resume` a
+  paused turn (a refusal leaves it paused), or `:adopt` a running
+  turn a takeover already moved to this runner. `opts`: `:ctx`,
   `:turn_id`, `:mode`. Open steps are settled before the loop goes on. A
   turn another process on this boot holds is refused `{:error, :held}`
   before anything is read (`holder/2`).
@@ -410,14 +359,14 @@ defmodule Aqua.Loop do
 
     hold(ctx, turn_id, fn ->
       with {:ok, turn} <- Tape.turn(ctx, turn_id),
-           {:ok, claim, turn} <- reclaim(ctx, turn, mode),
-           {:ok, spec} <- rebuilt(ctx, turn) do
+           {:ok, slot, turn} <- reclaim(ctx, turn, mode),
+           {:ok, spec} <- rebuilt(ctx, slot, turn) do
         turn = spec.turn
 
         state = %State{
           spec: spec,
           facts: Aqua.Harness.facts(spec),
-          claim: claim,
+          slot: slot,
           turn: turn
         }
 
@@ -431,28 +380,32 @@ defmodule Aqua.Loop do
     end)
   end
 
-  # The spec of a continued turn, built from its row alone. A pin that no
-  # longer loads, Aqua's or its brain's, bound again, taken back or revoked
+  # The spec of a continued turn, built from its row alone: its authority
+  # again from the soul's list at the pinned digest (`Turn.build/3`). A
+  # brain's pin that no longer loads, bound again, taken back or revoked
   # by its person, or the member's pinned settings moved, ends the turn
   # said in its thread as it is mid-turn (`moved/3`); the runner ends it
-  # with the same sentence as its error.
-  defp rebuilt(ctx, turn) do
-    with {:ok, authority} <- pinned_authority(ctx, turn),
-         {:ok, spec} <- Turn.build(ctx, turn, authority: authority, excerpt?: false) do
-      {:ok, spec}
-    else
-      {:error, reason} when reason in [:consent_moved, :consent_revoked, :agent_moved] ->
+  # with the same sentence as its error. A spec that cannot be built gives
+  # the slot back.
+  defp rebuilt(ctx, slot, turn) do
+    case Turn.build(ctx, turn, excerpt?: false) do
+      {:ok, spec} ->
+        {:ok, spec}
+
+      {:error, reason} when reason in [:consent_moved, :agent_moved] ->
+        Aqua.Slots.give_back(slot)
         said = moved(ctx, turn, reason)
         _ = unrun_line(ctx, turn, turn_words(said))
         {:error, said}
 
       refused ->
+        Aqua.Slots.give_back(slot)
         refused
     end
   end
 
   @doc """
-  The process on this boot that holds `instance`'s root turn `turn_id`,
+  The process on this boot that holds `instance`'s turn `turn_id`,
   or nil; a turn of the same id in another CYFR is never answered. A
   loop holds its turn from the moment `run/1` or `run_nested/1` is entered
   until it returns or its process ends; the pid answered may already be
@@ -654,179 +607,149 @@ defmodule Aqua.Loop do
   end
 
   # ---------------------------------------------------------------------------
-  # Claiming
+  # Starting
   # ---------------------------------------------------------------------------
 
   defp claim_and_start(ctx, turn) do
-    with {:ok, claim} <-
-           Opus.claim_turn_root(
-             ctx,
-             @grant,
-             [turn_id: turn.id, thread_id: turn.thread_id, envelope: %{"turn" => turn.id}] ++
-               fire_of(turn)
-           ) do
-      with {:ok, snapshot} <- Compendium.agent_snapshot(ctx, turn.agent),
-           # The list's servers read once for the turn's start: what it
-           # holds the grant to and what it hands are of that one reading.
-           reading = servers_read(ctx, snapshot.agent.tools),
-           :ok <- consented_release(ctx, claim.authority, snapshot, reading),
+    with {:ok, slot} <- Aqua.Slots.take(ctx) do
+      with {:ok, snapshot} <- snapshot(ctx, turn),
+           # The list's servers read once for the turn's start, before its
+           # pins: what its authority reaches and what it hands are of that
+           # one reading, and an edit made while they are read moves the
+           # pinned digest, which the build refuses.
+           reading = Turn.read_servers(ctx, snapshot.agent.tools),
            # A server's line that no longer stands as its turn first starts
            # asks no model: the turn ends with nothing run. A store that
-           # cannot say ends it as any store failure after the claim does.
+           # cannot say ends it as any store failure after the slot does.
            {:ok, stands?} <- Tape.line_stands(ctx, turn),
-           # The brain's own grant is on the turn's row from its start, in
-           # the write that holds Aqua's, so no runner's death leaves a
-           # started turn whose recovery could choose a brain grant: a turn
-           # that asks no model pins none and loads none.
+           # The brain's own grant is on the turn's row from its start, so
+           # no runner's death leaves a started turn whose recovery could
+           # choose a brain grant: a turn that asks no model pins none and
+           # loads none.
            {:ok, brain} <-
-             Turn.brain_pin(
-               ctx,
-               turn,
-               snapshot.agent,
-               claim.budget_id,
-               stands? and asks_model?(ctx, turn)
-             ),
+             Turn.brain_pin(ctx, turn, snapshot.agent, stands? and asks_model?(ctx, turn)),
+           # The athanor's standing now is the turn's admission: every write
+           # that carries its effect verifies it again.
+           {:ok, grant} <- Sanctum.ExecutionStanding.capture(ctx),
            {:ok, started} <-
-             Tape.start_turn(
-               ctx,
-               turn,
-               Map.merge(brain, %{
-                 root_execution_id: claim.execution_id,
-                 attempt: claim.attempt,
-                 budget_id: claim.budget_id,
-                 profile_id: claim.authority.profile_id,
-                 consent_id: claim.authority.consent_id,
-                 agent_revision_digest: snapshot.revision_digest,
-                 agent_capability_digest: snapshot.capability_digest,
-                 recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
-               })
-             ),
-           {:ok, spec} <- Turn.build(ctx, started, authority: claim.authority, reading: reading) do
+             fired(ctx, turn, fn ->
+               Tape.start_turn(
+                 ctx,
+                 turn,
+                 Map.merge(brain, %{
+                   agent_revision_digest: snapshot.revision_digest,
+                   agent_capability_digest: snapshot.capability_digest,
+                   recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts(),
+                   grant: grant
+                 })
+               )
+             end),
+           {:ok, spec} <- Turn.build(ctx, started, reading: reading) do
         {:ok,
          %State{
            facts: Aqua.Harness.facts(spec),
            spec: spec,
-           claim: claim,
+           slot: slot,
            turn: spec.turn
          }}
       else
-        {:error, reason} -> {:error, {:after_claim, claim, turn, reason}}
+        {:error, reason} -> {:error, {:after_slot, slot, turn, reason}}
       end
     end
   end
 
-  # A schedule's turn admits its root as that schedule's fire, which starts
-  # its occurrence (`Opus.TurnRoot`).
-  defp fire_of(turn) do
+  # The member's file as the turn pins it; a refusal says the soul's line
+  # where the soul's file is the cause (`unread_file/2`).
+  defp snapshot(ctx, turn) do
+    case Aqua.Files.Index.snapshot(ctx, turn.agent) do
+      {:ok, snapshot} -> {:ok, snapshot}
+      {:error, reason} -> {:error, unread_file(ctx, reason)}
+    end
+  end
+
+  # A schedule's turn is that schedule's fire: the fire's one admission
+  # decision (tool `schedule`, action `fire`, its input naming the schedule
+  # and the occurrence) is opened before the turn starts and closed with
+  # the start's answer, and the start moves the claimed occurrence to
+  # `started` with the turn (`Arca.TurnStorage.start/3`). So the record of
+  # why a turn with nobody present started is one line from the turn back
+  # to the fire. Any other turn starts with no decision of its own.
+  defp fired(ctx, turn, start) do
     case Tape.schedule_of(turn) do
       %{schedule_id: schedule_id, occurrence_id: occurrence_id} ->
-        [schedule_id: schedule_id, occurrence_id: occurrence_id]
+        decided(ctx, turn, schedule_id, occurrence_id, start)
 
       nil ->
-        []
+        start.()
     end
   end
 
-  defp reclaim(ctx, turn, :resume) do
-    case Opus.resume_turn_root(ctx, turn.root_execution_id,
-           turn_id: turn.id,
-           fence: turn.fence
-         ) do
-      {:ok, %{turn: resumed} = claim} -> {:ok, claim, resumed}
-      {:error, _} = error -> error
+  defp decided(ctx, turn, schedule_id, occurrence_id, start) do
+    call_id = Prima.UUID7.generate_id("call")
+    ctx = %{ctx | request_id: ctx.request_id || Prima.UUID7.request_id(), call_id: call_id}
+
+    Sanctum.Decisions.open(
+      ctx,
+      Prima.Decision.new(
+        call_id: call_id,
+        request_id: ctx.request_id,
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        plane: :external,
+        tool: "schedule",
+        action: "fire",
+        inserted_at: DateTime.utc_now(),
+        admission: :admitted
+      ),
+      %{
+        method: "cron/fire",
+        input: %{schedule_id: schedule_id, occurrence_id: occurrence_id, turn_id: turn.id}
+      }
+    )
+
+    began = System.monotonic_time()
+    answer = start.()
+
+    Sanctum.Decisions.close(ctx, call_id, %{
+      result:
+        case answer do
+          {:ok, started} -> {:ok, %{turn_id: started.id}}
+          {:error, _} = refused -> refused
+        end,
+      duration_ms:
+        System.convert_time_unit(System.monotonic_time() - began, :native, :millisecond),
+      routed_to: "aqua"
+    })
+
+    answer
+  end
+
+  # A continued turn takes its slot first: `:resume` then moves a paused
+  # turn's rows under its stored standing (a refusal leaves it paused and
+  # gives the slot back), `:adopt` takes a turn a takeover already moved.
+  defp reclaim(ctx, turn, mode) do
+    with {:ok, slot} <- Aqua.Slots.take(ctx) do
+      case continued(ctx, turn, mode) do
+        {:ok, turn} ->
+          {:ok, slot, turn}
+
+        {:error, _} = error ->
+          Aqua.Slots.give_back(slot)
+          error
+      end
     end
   end
 
-  defp reclaim(ctx, turn, :adopt) do
-    with {:ok, claim} <-
-           Opus.adopt_turn_root(ctx, turn.root_execution_id, attempt: turn.attempt) do
-      {:ok, claim, turn}
-    end
-  end
-
-  # The turn's pinned authority, loaded again: the profile at its head
-  # must still be at the pinned consent, and the budget is the turn's
-  # reservation.
-  defp pinned_authority(ctx, %{profile_id: profile_id} = turn) when is_binary(profile_id) do
-    case Opus.authority_for(ctx, {:id, profile_id}, @grant, budget_id: turn.budget_id) do
-      {:ok, %{consent_id: consent_id} = authority} when consent_id == turn.consent_id ->
-        {:ok, authority}
-
-      {:ok, _moved} ->
-        {:error, :consent_moved}
-
-      {:error, :not_found} ->
-        taken_back(ctx, profile_id)
-
-      {:error, {:not_found, _profile}} ->
-        taken_back(ctx, profile_id)
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp pinned_authority(_ctx, _turn), do: {:error, :no_pin}
-
-  # A pinned grant that no longer loads was taken back: revoked by its
-  # person when Aqua has no grant to stand on any more and the record of
-  # who revoked that very grant says so (`Opus.ungranted/2`, narrowed to
-  # the pinned profile, never the source's history), else taken back some
-  # other way, as a removal takes it, or given again.
-  defp taken_back(ctx, profile_id) do
-    with {:error, :no_profile} <- Opus.authority_for(ctx, :default, @grant),
-         {:ok, :revoked} <- Opus.ungranted(ctx, {:profile, profile_id}) do
-      {:error, :consent_revoked}
-    else
-      _standing_removed_or_unread -> {:error, :consent_moved}
-    end
-  end
-
-  # The tools the turn pinned must be those of the release the loaded
-  # grant names for its source, Aqua's, as the tree and the brains stand
-  # once the file is pinned, and the grant's tool servers exactly those
-  # its outside entries (`server:tool`) name, each with exactly the tools
-  # named of it that the server exposes now as its patterns, narrowed as
-  # consent narrows them (`Sanctum.Consent.Commit`): a server's exposure
-  # is no part of its digest, so one widened or narrowed since the grant
-  # asks for it again. Aqua's file edited past its
-  # grant is refused, never run under the old grant, whichever member's
-  # turn it is. A crew member's own file is in no grant, so its edit
-  # refuses nothing here.
-  # The grant's servers and the list's, as the one comparison the Aqua
-  # page asks too (`Aqua.Loop.Turn.consented/4`).
-  defp consented_release(ctx, authority, %{agent: agent}, reading),
-    do: Turn.consented(ctx, authority, agent.tools, reading)
-
-  # The list's servers as Sanctum's port reads them now, asking only those
-  # its entries name (`Sanctum.Proxy`'s `list_external_tools/2`): each that
-  # answers with what it exposes and offers, read once for the turn's
-  # start. A turn taken over or recovered is rebuilt from its row
-  # (`rebuilt/2`) and reads them again for what it hands alone, each entry
-  # within the turn's pinned grant: it asks nothing, and a server that
-  # widened meanwhile is asked for at the next turn's start, the one
-  # comparison that asks. A server that does not answer, or that the
-  # athanor no longer holds, is absent and exposes nothing.
-  defp servers_read(ctx, tools) do
-    case tools |> outside_entries() |> Enum.map(&elem(&1, 0)) |> Enum.uniq() do
-      [] -> []
-      servers -> Sanctum.Proxy.impl!().list_external_tools(ctx, servers)
-    end
-  end
-
-  defp outside_entries(tools),
-    do:
-      for(key <- tools, [server, tool] <- [String.split(key, ":", parts: 2)], do: {server, tool})
+  defp continued(ctx, turn, :resume), do: Tape.resume(ctx, turn)
+  defp continued(_ctx, turn, :adopt), do: {:ok, turn}
 
   # ---------------------------------------------------------------------------
   # Ending
   # ---------------------------------------------------------------------------
 
   # The one terminal transaction, then the local cleanup — from this
-  # process, which holds the slot. A paused turn already let it go. The
-  # keeper is suspended before the write, so no renewal finds the root
-  # ended and exits this process before the release stops it; a steer that
-  # keeps the turn going resumes it. Every return of the loop comes here,
+  # process, which holds the slot. A paused turn already let it go. Every
+  # return of the loop comes here,
   # and here alone decides what a write on the turn's path that was not
   # kept makes of it (`kept/2`). Public for the proof that no reason ends a
   # turn as its atom (`Aqua.RunnerTest`), which ends turns here.
@@ -845,6 +768,7 @@ defmodule Aqua.Loop do
       # killed would. Nothing of it can then be stopped in a write.
       :stopped ->
         unwatch(ended)
+        release(ended)
         :cancelled
 
       # A write on the turn's path that failed is never dropped: the runner
@@ -857,19 +781,16 @@ defmodule Aqua.Loop do
       result ->
         {status, error} = terminal(result)
         if status != "completed", do: skip_pages(ended)
-        suspend_keeper(ended)
 
         case Tape.finish(ctx(state), ended.turn, status, %{error: error}) do
           # A steer landed while the last answer was written: the turn goes
           # on to answer it.
           {:error, :steer_pending} ->
-            resume_keeper(ended)
             conclude(state, loop(ended))
 
           # A page's call was proposed after the last look: the turn goes
           # on to dispatch it.
           {:error, :call_pending} ->
-            resume_keeper(ended)
             conclude(state, loop(ended))
 
           finish ->
@@ -934,17 +855,9 @@ defmodule Aqua.Loop do
 
   defp unwatch(%State{}), do: :ok
 
-  defp release(%State{claim: %{execution_id: execution_id} = claim} = state) do
-    Opus.release_turn_root(ctx(state), execution_id, claim: claim)
-  end
-
-  defp release(_state), do: :ok
-
-  defp suspend_keeper(%State{claim: %{keeper: keeper}}), do: Opus.suspend_lease_watch(keeper)
-  defp suspend_keeper(_state), do: :ok
-
-  defp resume_keeper(%State{claim: %{keeper: keeper}}), do: Opus.resume_lease_watch(keeper)
-  defp resume_keeper(_state), do: :ok
+  # The turn's slot goes back on every end; a paused turn gave it back
+  # with its pause.
+  defp release(%State{slot: slot}), do: Aqua.Slots.give_back(slot)
 
   # ---------------------------------------------------------------------------
   # The loop
@@ -1988,17 +1901,13 @@ defmodule Aqua.Loop do
   defp dispatch_call(%State{spec: spec} = state, step, %Call{} = call) do
     Binding.dispatch(call, %{
       ctx: guest(state),
+      root_ctx: ctx(state),
       authority: spec.authority,
-      root_execution_id: state.turn.root_execution_id,
-      call_id: spec.call_id,
-      attempt: state.turn.attempt,
-      thread_id: state.turn.thread_id,
+      turn: state.turn,
       playground: Aqua.Hands.playground_folder(spec.thread),
       # A page's call is the page's, not the turn's own: the gate stamps it.
       called_by_page: step.purpose == "page",
-      charge: Binding.charge(step, state.turn),
       execution_id: step.child_execution_id,
-      step_id: step.id,
       step: %{id: step.id, generation: step.generation},
       cancel_handle: handle(state, step)
     })
@@ -2319,7 +2228,7 @@ defmodule Aqua.Loop do
   # Stopping on an unknown outcome
   # ---------------------------------------------------------------------------
 
-  # The one sequence for every path. A root turn: the durable stop first
+  # The one sequence for every path: the durable stop first
   # — the step's mark, the cancel-marks, the skips, the covering aborted
   # row and the pause in one transaction — then the siblings still
   # running are cancelled and settled against it, and the pause rides out
@@ -2339,47 +2248,24 @@ defmodule Aqua.Loop do
     end
   end
 
-  # The root held: the slot and the keeper go with the rows. The root
-  # already let go around a launch: the rows alone.
-  defp pause_uncertain(%State{claim: %{execution_id: id} = claim} = state, step, reason) do
-    uncertain = %{
-      step_id: step.id,
-      generation: step.generation,
-      reason: reason,
-      content: @aborted_content
-    }
-
-    case Opus.pause_turn_root(ctx(state), id,
-           claim: claim,
-           turn_id: state.turn.id,
-           fence: state.turn.fence,
-           reason: "uncertain",
-           uncertain: uncertain
-         ) do
-      {:ok, %{turn: paused} = moved} ->
-        if moved[:aborted],
-          do: announce(state, :message, moved.aborted)
-
-        {:ok, %{state | turn: paused, claim: nil}}
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp pause_uncertain(%State{claim: nil, turn: %{status: "paused"}} = state, step, reason) do
+  # The step's mark, the covering aborted row and the pause are one
+  # transaction; the slot goes back once the rows moved. A move that fails
+  # keeps the slot: the turn still runs.
+  defp pause_uncertain(%State{} = state, step, reason) do
     case Tape.pause_uncertain(guest(state), state.turn, %{
            step_id: step.id,
            generation: step.generation,
            reason: reason,
            content: @aborted_content
          }) do
-      {:ok, %{turn: paused}} -> {:ok, %{state | turn: paused}}
-      {:error, _} = error -> error
+      {:ok, %{turn: paused}} ->
+        release(state)
+        {:ok, %{state | turn: paused, slot: nil}}
+
+      {:error, _} = error ->
+        error
     end
   end
-
-  defp pause_uncertain(%State{} = state, _step, _reason), do: {:error, {:no_claim, state.turn.id}}
 
   # What the group still had in flight when it stopped: each worker killed
   # before its child execution is cancelled, since a cancelled child answers
@@ -2401,7 +2287,7 @@ defmodule Aqua.Loop do
   defp handle(%{id: turn_id}, step), do: {turn_id, step.id, step.generation}
 
   # ---------------------------------------------------------------------------
-  # Launches: the root is let go around the application's own root
+  # Launches: the application's own root, while the turn holds its slot
   # ---------------------------------------------------------------------------
 
   # A launch is decided again as it dispatches, as every call is
@@ -2422,26 +2308,21 @@ defmodule Aqua.Loop do
   defp run_launch(%State{} = state, item), do: launch_within(state, item)
 
   # What a launch's decision read rides to `Aqua.Launch`, which holds the
-  # run to it.
+  # run to it. The launch runs in a worker while the turn holds its slot,
+  # and the turn goes on once its step is closed.
   defp launch_within(%State{} = state, %{step: step, call: call} = item) do
-    guest = guest(state)
     decided = Map.get(item, :decided)
 
-    # The root is let go and the launch dispatched in one write, which the
-    # rows refuse while a step whose run is a child of the root runs: the
-    # launch stays proposed, and runs once the rows move
-    # (`Arca.TurnStorage.pause/3`).
-    case pause_root(state, :launch, step.id) do
-      {:ok, state} ->
-        step = %{step | dispatch_state: "dispatched"}
+    case Tape.mark_dispatched(guest(state), state.turn, step) do
+      {:ok, step} ->
         {answer, state} = worker(state, fn -> Aqua.Launch.run(ctx(state), step, decided) end)
 
         case answer do
           {:ok, {:ok, %{execution_id: id, result: result}}} ->
-            state |> close_launch(step, unwrap(call), {:ok, id, result}) |> resumed()
+            state |> close_launch(step, unwrap(call), {:ok, id, result}) |> landed()
 
           {:ok, {:refused, reason}} ->
-            state |> close_launch(step, unwrap(call), {:refused, reason}) |> resumed()
+            state |> close_launch(step, unwrap(call), {:refused, reason}) |> landed()
 
           # The application's run ended with its outcome unknown: the turn
           # stops here as it does on a launch whose start is not known.
@@ -2451,30 +2332,28 @@ defmodule Aqua.Loop do
                 launch_unknown(state, step, why)
 
               _failed ->
-                state |> close_launch(step, unwrap(call), {:error, reason}) |> resumed()
+                state |> close_launch(step, unwrap(call), {:error, reason}) |> landed()
             end
 
           # Whether the application started is not known: the turn stops
-          # here, its root already let go.
+          # here.
           {:exit, reason} ->
             launch_unknown(state, step, reason)
         end
 
-      {:error, reason} when reason in [:child_running, :not_proposed] ->
+      {:error, :not_proposed} ->
         {:ok, state}
 
-      # The root did not let go: the launch never started.
-      {:error, reason} ->
-        with {:ok, step} <- Tape.mark_dispatched(guest, state.turn, step),
-             do: close(state, step, unwrap(call), {:error, describe(reason)})
+      {:error, taken} when taken in @taken ->
+        {:halt, :cancelled, %{state | unkept: :taken}}
 
-        {:ok, state}
+      {:error, _unkept} ->
+        unkept(state)
     end
   end
 
   # A launch whose outcome is unknown: what its tree read joins the turn,
-  # from its root's row, and the turn stops on the step, its root already
-  # let go.
+  # from its root's row, and the turn stops on the step.
   defp launch_unknown(%State{} = state, step, reason) do
     _ = Tape.join_threads(guest(state), state.turn, read_threads(state, step.child_execution_id))
     stop_uncertain(state, step, describe(reason), [])
@@ -2550,76 +2429,14 @@ defmodule Aqua.Loop do
   defp unwrap({:ok, %Call{} = call}), do: call
   defp unwrap(_), do: nil
 
-  # The slot and the keeper go, then the rows: this process holds both.
-  defp pause_root(
-         %State{claim: %{execution_id: execution_id} = claim} = state,
-         reason,
-         launch_step_id
-       ) do
-    case Opus.pause_turn_root(ctx(state), execution_id,
-           claim: claim,
-           turn_id: state.turn.id,
-           fence: state.turn.fence,
-           reason: Atom.to_string(reason),
-           launch_step_id: launch_step_id
-         ) do
-      {:ok, %{turn: paused}} ->
-        {:ok, %{state | turn: paused, claim: nil}}
+  # The launch's step is closed and the group goes on. A launch's result
+  # the store did not keep ends the loop unwritten.
+  defp landed({{:ok, _closed}, %State{} = state}), do: {:ok, state}
 
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp pause_root(state, _reason, _step), do: {:error, {:no_claim, state.turn.id}}
-
-  # The launch's step is closed; the group goes on only once the root is
-  # taken back. A root that cannot be taken back leaves the turn paused
-  # around its launch, as its rows already say, and stops the group: no
-  # call after the launch, and no model round, runs without the root's
-  # slot. The runner continues the paused turn from its rows.
-  # The fence is announced again once the root is back, so the runner
-  # records a page's call it held while the turn was paused around the
-  # launch. A launch's result the store did not keep takes nothing back:
-  # the loop ends unwritten, the turn paused around the launch.
-  defp resumed({{:ok, _closed}, %State{} = state}), do: resumed(state)
-
-  defp resumed({{:error, taken}, %State{} = state}) when taken in @taken,
+  defp landed({{:error, taken}, %State{} = state}) when taken in @taken,
     do: {:halt, :cancelled, %{state | unkept: :taken}}
 
-  defp resumed({{:error, _unkept}, %State{} = state}), do: unkept(state)
-
-  defp resumed(%State{} = state) do
-    case resume_root(state, 0) do
-      {:ok, state} ->
-        Aqua.Loop.Stream.announce_fence(state.spec.guest, state.turn)
-        {:ok, state}
-
-      {:error, _reason} ->
-        {:halt, {:paused, :launch}, state}
-    end
-  end
-
-  defp resume_root(%State{} = state, tries) do
-    case Opus.resume_turn_root(ctx(state), state.turn.root_execution_id,
-           turn_id: state.turn.id,
-           fence: state.turn.fence
-         ) do
-      {:ok, %{turn: resumed} = claim} ->
-        {:ok, %{state | turn: resumed, claim: claim}}
-
-      {:error, _reason} when tries < length(@resume_backoff_ms) ->
-        Process.sleep(Enum.at(@resume_backoff_ms, tries))
-        resume_root(state, tries + 1)
-
-      {:error, reason} = error ->
-        Logger.warning(
-          "[Aqua.Loop] turn #{state.turn.id} stays paused after its launch: #{inspect(reason)}"
-        )
-
-        error
-    end
-  end
+  defp landed({{:error, _unkept}, %State{} = state}), do: unkept(state)
 
   # ---------------------------------------------------------------------------
   # A page's calls: steps the host proposed

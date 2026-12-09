@@ -591,7 +591,7 @@ defmodule Aqua.StreamsTest do
 
       assert {:ok, _, 0} = DateTime.from_iso8601(since)
 
-      running = rooted!(ada.ctx, turn)
+      running = started!(ada.ctx, turn)
       assert_receive %CrewActivity{kind: :started} = started
       assert %{"status" => "running", "since" => ^since} = read_as(started)
 
@@ -661,7 +661,7 @@ defmodule Aqua.StreamsTest do
       assert {:ok, [listed]} = Activity.open(ada.ctx, nil)
       assert %{"title" => "Risks"} = read_as(listed)
 
-      running = rooted!(ada.ctx, turn)
+      running = started!(ada.ctx, turn)
       assert_receive %CrewActivity{kind: :started} = started
       assert %{"title" => "Risks", "status" => "running"} = read_as(started)
 
@@ -798,17 +798,17 @@ defmodule Aqua.StreamsTest do
   end
 
   # Aqua's card that asks the person, put by its turn's own call, the
-  # turn rooted and started as the loop starts it. Answers the turn.
+  # turn started as the loop starts it. Answers the turn.
   defp asks!(person, turn, title) do
-    started = rooted!(person.ctx, turn)
+    started = started!(person.ctx, turn)
 
     {:ok, %{cards: [_]}} =
       Aqua.Providers.Card.handle("card", Sanctum.Context.enter_guest(person.ctx), %{
         "action" => "put",
         "cards" => [%{"title" => title, "asks" => "words"}],
         "thread_id" => started.thread_id,
-        "root_execution_id" => started.root_execution_id,
-        "parent_execution_id" => started.root_execution_id
+        "turn_id" => started.id,
+        "fence" => started.fence
       })
 
     started
@@ -943,33 +943,11 @@ defmodule Aqua.StreamsTest do
   defp foreign(ctx),
     do: %{ctx | athanor_id: "ath_streams_foreign", user_id: "usr_streams_stranger"}
 
-  # A turn rooted and started as the loop starts it.
-  defp rooted!(ctx, turn) do
-    n = System.unique_integer([:positive])
-
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_streams_#{n}",
-          reference: "agent:local.#{turn.agent}",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_streams_#{n}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
+  # A turn started as the loop starts it, under its athanor's standing.
+  defp started!(ctx, turn) do
     {:ok, started} =
       Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        profile_id: "prof_x",
-        consent_id: "consent_x",
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 

@@ -24,7 +24,6 @@ defmodule Aqua.Loop.ModelWaitTest do
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.Bootstrap
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @hand "r:local.files"
   @consented_ms 5_000
@@ -59,9 +58,8 @@ defmodule Aqua.Loop.ModelWaitTest do
 
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _} = Bootstrap.run(ctx)
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 

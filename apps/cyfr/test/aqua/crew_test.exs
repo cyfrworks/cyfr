@@ -238,18 +238,18 @@ defmodule Aqua.CrewTest do
   end
 
   # A crew member the athanor made, on the scripted model: it is offered
-  # the soul's tools, has no prompt, and holds no consent of its own: it
-  # runs under the crew's one grant, Aqua's, so making it asks nothing.
+  # the soul's tools, has no prompt, and holds no consent of its own, so
+  # making it asks nothing.
   defp member!(ctx, name) do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
           "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   # A member is its brain, its model and its effort together, and Aqua is
@@ -360,16 +360,16 @@ defmodule Aqua.CrewTest do
   # that says what to do.
   test "a member on a connected key that names no model takes no job and is left out of the crew",
        %{ctx: ctx, room: room} do
-    {:ok, planner} = Compendium.AquaAgent.get(ctx, "planner")
+    {:ok, planner} = Aqua.Files.Agent.get(ctx, "planner")
 
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file("planner"),
-        Compendium.AquaAgent.serialize(%{planner | model: nil})
+        Aqua.Files.Path.crew_file("planner"),
+        Aqua.Files.Agent.serialize(%{planner | model: nil})
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, roster} = Aqua.AgentConfig.roster(ctx)
     assert {:needs_model, _resolved} = Aqua.Models.model_status(ctx, roster)["planner"]
 
@@ -415,12 +415,12 @@ defmodule Aqua.CrewTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file("coder"),
+        Aqua.Files.Path.crew_file("coder"),
         "---\ntitle: coder\ndescription: Codes.\navoid: Planning.\n" <>
           "brain_ref: #{@openrouter}\nmodel: default\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
 
     {:ok, _row} =
       Arca.McpServerStorage.insert(actor(ctx), %{
@@ -508,13 +508,13 @@ defmodule Aqua.CrewTest do
       :ok =
         Arca.put(
           actor(ctx),
-          Compendium.AquaPath.crew_file(member),
+          Aqua.Files.Path.crew_file(member),
           "---\ntitle: #{member}\ndescription: Codes.\navoid: Nothing.\n" <>
             "program: #{program}\nmodel: opus\n---\n"
         )
     end
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, roster} = Aqua.AgentConfig.roster(ctx)
 
     assert %{"program" => "claude", "brain_ref" => nil} =
@@ -568,8 +568,6 @@ defmodule Aqua.CrewTest do
     assert rows(ctx, room.id) == []
   end
 
-  # A member holds no consent of its own: its brain's model changed, it
-  # takes a person's job at once, under the crew's one grant.
   # Aqua's request of `member` in `room`, delivered, its turn run to its
   # end and its reply delivered back, which opens Aqua's turn there: the
   # member's turn, once Aqua's has ended, whatever it ended with.
@@ -585,18 +583,15 @@ defmodule Aqua.CrewTest do
     elem(Tape.turn(ctx, turn_id), 1)
   end
 
-  # The crew's one grant names no brain: every member's job claims under
-  # Aqua's grant, and its model call runs under its brain's own grant, the
-  # profile the person (or, for a shipped brain, provisioning) gave that
-  # brain, so two members on two brains share Aqua's grant and nothing of
-  # each other's brain: neither its grant, its key nor its destination. A
-  # member made on a connected brain takes a job at once: nothing is asked
-  # and nothing is granted.
-  test "two members on different brains run under the one grant, each call under its own " <>
-         "brain's grant, key and destination alone",
+  # A member's job needs no grant, and its model call runs under its
+  # brain's own grant, the profile the person (or, for a shipped brain,
+  # provisioning) gave that brain, so two members on two brains share
+  # nothing of each other's brain: neither its grant, its key nor its
+  # destination. A member made on a connected brain takes a job at once:
+  # nothing is asked and nothing is granted.
+  test "two members on different brains run each call under its own brain's grant, key and " <>
+         "destination alone",
        %{ctx: ctx, room: room} do
-    {:ok, [grant]} = Arca.ConsentStorage.profiles(actor(ctx), "agent:local.aqua")
-    {:ok, head, _refs} = Arca.ConsentStorage.get_head(actor(ctx), grant.id)
     {:ok, openai} = Opus.authority_for(ctx, :default, @model)
 
     openrouter =
@@ -607,12 +602,12 @@ defmodule Aqua.CrewTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file("scout"),
+        Aqua.Files.Path.crew_file("scout"),
         "---\ntitle: scout\ndescription: Searches.\navoid: Building.\n" <>
           "brain_ref: #{@openrouter}\nmodel: gemini-pro-latest\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     assert {:ok, []} = Arca.ConsentStorage.profiles(actor(ctx), "agent:local.scout")
     assert :ok = Crew.ready(ctx, "scout")
 
@@ -632,11 +627,11 @@ defmodule Aqua.CrewTest do
           {found, "scout", @openrouter, openrouter_grant, "openrouter.ai"}
         ] do
       assert %{agent: ^member} = turn
-      assert turn.profile_id == grant.id
       assert {turn.brain_profile_id, turn.brain_consent_id} == {own.profile_id, own.consent_id}
 
+      # Each model call is a run of its own, rooted under its brain's grant.
       assert [%{authority: authority}] = member_chats(ctx, member)
-      assert authority.chain == [brain, brain]
+      assert authority.chain == [brain]
       assert {authority.profile_id, authority.consent_id} == {own.profile_id, own.consent_id}
       assert Map.keys(authority.policy.nodes) == [brain]
       assert authority.resources.vault.entry_id == own.resources.vault.entry_id
@@ -645,29 +640,22 @@ defmodule Aqua.CrewTest do
 
     refute openai.resources.vault.entry_id == openrouter.id
     assert openrouter_grant.resources.vault.entry_id == openrouter.id
-    assert planned.consent_id == found.consent_id
-
-    # Nothing was granted for either member: the head is the fill's.
-    {:ok, still, _refs} = Arca.ConsentStorage.get_head(actor(ctx), grant.id)
-    assert still.revision == head.revision
   end
 
   # A member's brain reads on its own setup alone: a key to connect, then
-  # ready the moment it is connected, with nothing asked of Aqua.
-  test "a member's brain reads a key to connect or ready by its own setup alone, and " <>
-         "connecting it asks nothing of Aqua",
+  # ready the moment it is connected.
+  test "a member's brain reads a key to connect or ready by its own setup alone",
        %{ctx: ctx} do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file("scout"),
+        Aqua.Files.Path.crew_file("scout"),
         "---\ntitle: scout\ndescription: Searches.\navoid: Building.\n" <>
           "brain_ref: #{@openrouter}\nmodel: gemini-pro-latest\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, roster} = Aqua.AgentConfig.roster(ctx)
-    {:ok, %{consent_id: aqua}} = Opus.authority_for(ctx, :default, "agent:local.aqua")
     assert {:needs_key, _resolved} = Aqua.Models.model_status(ctx, roster)["scout"]
 
     assert {:error, {:crew_unready, "scout", :no_key}} = Crew.ready(ctx, "scout")
@@ -677,27 +665,6 @@ defmodule Aqua.CrewTest do
     status = Aqua.Models.model_status(ctx, roster)
     assert {:ready, _resolved} = status["scout"]
     assert {:ready, _resolved} = status["planner"]
-    assert {:ok, %{consent_id: ^aqua}} = Opus.authority_for(ctx, :default, "agent:local.aqua")
-  end
-
-  # Aqua's own grant names no brain: given again as the page opens it,
-  # with openrouter not connected, it commits, and given after the person
-  # took it back it commits too.
-  test "Aqua's grant, given again or given as the page opens it, commits while a shipped " <>
-         "brain is not connected",
-       %{ctx: ctx} do
-    soul = "agent:local.aqua"
-    assert {:needs_key, _} = Aqua.Models.model_status(ctx, soul_on(@openrouter))["aqua"]
-
-    assert {:ok, %{status: "committed"}} = page_grant(ctx, soul)
-    {:ok, [grant]} = Arca.ConsentStorage.profiles(actor(ctx), soul)
-    {:ok, head, _refs} = Arca.ConsentStorage.get_head(actor(ctx), grant.id)
-    assert head.granted_via == "interactive"
-
-    {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, soul)
-    assert {:consent_absent, _} = Aqua.Models.model_status(ctx, soul_on(@model))["aqua"]
-    assert {:ok, %{status: "committed"}} = page_grant(ctx, soul)
-    assert {:ready, _} = Aqua.Models.model_status(ctx, soul_on(@model))["aqua"]
   end
 
   # What the person narrows on a brain's own grant is what every crew
@@ -723,12 +690,10 @@ defmodule Aqua.CrewTest do
 
   # Aqua's brains are a fixed list: a reagent of the person's own that
   # speaks the same interface, its key connected by the person, is no
-  # brain, so a crew member on it takes no job, nothing of it runs, and
-  # Aqua's grant never moved.
+  # brain, so a crew member on it takes no job and nothing of it runs.
   test "a reagent CYFR does not list as a brain, connected by the person, takes no member's " <>
-         "job, and Aqua's grant does not move",
+         "job",
        %{ctx: ctx} do
-    {:ok, before} = Opus.authority_for(ctx, :default, "agent:local.aqua")
     made = required_brain!(ctx, "made")
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, made, %{"MADE_API_KEY" => "m-1"})
     keeper!(ctx, made)
@@ -737,11 +702,6 @@ defmodule Aqua.CrewTest do
     assert Aqua.Models.model_status(ctx, roster)["keeper"] == {:missing, made}
     assert {:error, {:crew_unready, "keeper", :not_installed}} = Crew.ready(ctx, "keeper")
     assert {:ready, _} = Aqua.Models.model_status(ctx, soul_on(@model))["aqua"]
-
-    assert {:ok, %{consent_id: consent_id}} =
-             Opus.authority_for(ctx, :default, "agent:local.aqua")
-
-    assert consent_id == before.consent_id
   end
 
   # A reagent installed that nobody connected is granted by no machine
@@ -752,20 +712,17 @@ defmodule Aqua.CrewTest do
 
     {:ok, walk} = Sanctum.Consent.Bootstrap.run(ctx)
     assert {made, :not_vouched} in walk.skipped
-    refute "agent:local.aqua" in walk.minted
     assert {:ok, []} = Arca.ConsentStorage.profiles(actor(ctx), made)
 
     keeper!(ctx, made)
     assert {:error, {:crew_unready, "keeper", :not_installed}} = Crew.ready(ctx, "keeper")
   end
 
-  # A brain's key bound again, after the person granted Aqua themselves,
-  # with other destination restrictions: the crew's next turn runs with it,
-  # and nothing is asked.
-  test "a brain's key changed after the person granted Aqua reaches the crew's next turn",
+  # A brain's key bound again, with other destination restrictions: the
+  # crew's next turn runs with it, and nothing is asked.
+  test "a brain's key changed reaches the crew's next turn",
        %{ctx: ctx, room: room} do
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
-    assert {:ok, %{status: "committed"}} = page_grant(ctx, "agent:local.aqua")
 
     rebound =
       Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-2"},
@@ -954,12 +911,12 @@ defmodule Aqua.CrewTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file("keeper"),
+        Aqua.Files.Path.crew_file("keeper"),
         "---\ntitle: keeper\ndescription: Keeps.\navoid: Building.\n" <>
           "brain_ref: #{brain}\nmodel: keeper-1\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   # A grant as the page opens it and the person presses it: the page's
@@ -994,11 +951,11 @@ defmodule Aqua.CrewTest do
     end
   end
 
-  # Another athanor's crew runs under its own athanor's grant, read from the
-  # authenticated context, never this one's: revoking this athanor's grant
-  # leaves its member's job running there, and this one's refused.
-  test "another athanor's member runs under its own grant and reaches nothing of this one's",
-       %{ctx: ctx, room: room} do
+  # Another athanor's crew calls its model under its own athanor's brain
+  # grant, read from the authenticated context, never this one's.
+  test "another athanor's member runs under its own brain's grant and reaches nothing of " <>
+         "this one's",
+       %{ctx: ctx} do
     {other, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     elsewhere = Sanctum.Test.People.athanor!(user)
     other = %{other | athanor_id: elsewhere.id, origin: :interactive}
@@ -1015,15 +972,9 @@ defmodule Aqua.CrewTest do
     {:ok, their_room} = Arca.Test.Days.thread(Sanctum.Context.actor(other))
     :ok = Runner.subscribe(Instances.a(), their_room.id, other.athanor_id)
 
-    {:ok, [ours]} = Arca.ConsentStorage.profiles(actor(ctx), "agent:local.aqua")
-    {:ok, [theirs]} = Arca.ConsentStorage.profiles(actor(other), "agent:local.aqua")
-    refute ours.id == theirs.id
-
-    assert {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "agent:local.aqua")
     script!([reply("Theirs.")])
 
-    turn = job!(other, their_room, "planner", "plan it")
-    assert turn.profile_id == theirs.id
+    _done = job!(other, their_room, "planner", "plan it")
     {:ok, their_brain} = Opus.authority_for(other, :default, @model)
     {:ok, our_brain} = Opus.authority_for(ctx, :default, @model)
     refute their_brain.profile_id == our_brain.profile_id
@@ -1034,28 +985,18 @@ defmodule Aqua.CrewTest do
 
     assert {:error, {:not_found, _id}} =
              Opus.authority_for(other, {:id, our_brain.profile_id}, @model)
-
-    # Here the same member's job is refused for want of this athanor's grant.
-    %{id: request} = soul_request!(ctx, room, "planner", "plan it")
-
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
-    child = child!(ctx, room, "planner")
-    wait_until(fn -> delivered_turn(ctx, child, request) end, 30_000)
-    refused = delivered_turn(ctx, child, request)
-    await_status(ctx, refused, "failed")
-    assert {:ok, %{profile_id: nil, root_execution_id: nil}} = Tape.turn(ctx, refused)
   end
 
   test "a member whose model changed asks nothing and takes the job", %{ctx: ctx, room: room} do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file("planner"),
+        Aqua.Files.Path.crew_file("planner"),
         "---\ntitle: planner\ndescription: Plans.\navoid: Building.\n" <>
           "brain_ref: #{@model}\nmodel: claude-opus-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     script!([reply("Looked.")])
 
     request = soul_request!(ctx, room, "planner", "look into this")
@@ -1065,9 +1006,7 @@ defmodule Aqua.CrewTest do
     turn_id = delivered_turn(ctx, child, request.id)
     await_status(ctx, turn_id, "completed")
 
-    assert {:ok, %{agent: "planner", profile_id: profile_id}} = Tape.turn(ctx, turn_id)
-    {:ok, grant} = Opus.authority_for(ctx, :default, "agent:local.aqua")
-    assert profile_id == grant.profile_id
+    assert {:ok, %{agent: "planner"}} = Tape.turn(ctx, turn_id)
   end
 
   test "the soul's crew.ask of a member that is not ready is refused with why, and asks nobody",
@@ -1120,16 +1059,16 @@ defmodule Aqua.CrewTest do
     request = soul_request!(ctx, room, "planner", "check the logs")
 
     # The planner's brain leaves the athanor before the delivery comes.
-    {:ok, planner} = Compendium.AquaAgent.get(ctx, "planner")
+    {:ok, planner} = Aqua.Files.Agent.get(ctx, "planner")
 
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file("planner"),
-        Compendium.AquaAgent.serialize(%{planner | brain_ref: "r:local.nowhere"})
+        Aqua.Files.Path.crew_file("planner"),
+        Aqua.Files.Agent.serialize(%{planner | brain_ref: "r:local.nowhere"})
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
 
     assert {:ok, %{"refused" => 1}} = drain(ctx)
     assert Threads.children(actor(ctx), room.id) == []
@@ -1202,36 +1141,6 @@ defmodule Aqua.CrewTest do
     assert opened == reply.id
     await_status(ctx, aqua, "completed")
     assert pending_records(ctx) == []
-  end
-
-  # Aqua's list changed past the crew's grant: the member's turn is
-  # refused before it asks its model, said in its own thread, and its
-  # reply answers Aqua's request failed in the same words, which say
-  # where to grant it and to ask the member again.
-  test "with Aqua's list changed past its grant, Aqua's request is answered failed with " <>
-         "where to grant it, as the member's thread says",
-       %{ctx: ctx, room: room} do
-    script!([reply("Never.")])
-
-    :ok = Cyfr.Test.AquaTool.switch!(ctx, "native_search")
-
-    said =
-      "What Aqua and its crew members may use changed since you granted it. planner did " <>
-        "not do this job: grant it again on your Aqua page, then ask planner for it again."
-
-    %{id: request_id} = soul_request!(ctx, room, "planner", "plan the move")
-
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
-    child = child!(ctx, room, "planner")
-    turn_id = delivered_turn(ctx, child, request_id)
-    await_status(ctx, turn_id, "failed")
-    assert {:ok, %{error: ^said}} = Tape.turn(ctx, turn_id)
-    assert [^said] = for(%{kind: "system", content: text} <- rows(ctx, child.id), do: text)
-
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
-    reply = Enum.find(rows(ctx, room.id), &(&1.reply_to == request_id))
-    assert %{sent_by: "planner", addressee: "aqua", outcome: "failed", content: ^said} = reply
-    assert ScriptedWorker.calls() == []
   end
 
   # A room's view reads its crew threads as a request lands, before the
@@ -1340,7 +1249,7 @@ defmodule Aqua.CrewTest do
   # index of its scrolls.
   defp scroll_list(ctx) do
     {:ok, %{entries: [_ | _] = entries, more: 0}} =
-      Compendium.skills_index(ctx, Compendium.skills_index_limit())
+      Aqua.Files.Packs.index(ctx, Aqua.Files.Packs.index_limit())
 
     "\n\n---\n\n## Scrolls\n\nProcedures this athanor keeps, each named by its pack " <>
       "and its name. Read one with `aqua.skill_get` before doing what it describes; " <>
@@ -1351,8 +1260,8 @@ defmodule Aqua.CrewTest do
       Enum.map_join(entries, fn %{name: name, description: line} -> "- #{name} — #{line}\n" end)
   end
 
-  # The model calls of `name`'s turns: every call names the crew's one
-  # grant, Aqua's, so the worker is the turn the call's root holds.
+  # The model calls of `name`'s turns: each call is a run naming its turn,
+  # whose row names the worker.
   defp member_chats(ctx, name) do
     Enum.filter(
       ScriptedWorker.calls(),
@@ -1362,15 +1271,15 @@ defmodule Aqua.CrewTest do
 
   defp worker_of(ctx, %{execution_id: id}) do
     case Arca.Execution.get_tenant(actor(ctx), id) do
-      %{root_execution_id: root} ->
+      %{turn_id: turn_id} when is_binary(turn_id) ->
         Arca.Repo.one(
           from(t in Arca.Schemas.Turn,
-            where: t.athanor_id == ^ctx.athanor_id and t.root_execution_id == ^(root || id),
+            where: t.athanor_id == ^ctx.athanor_id and t.id == ^turn_id,
             select: t.agent
           )
         )
 
-      _another_athanors ->
+      _another_athanors_or_no_turn ->
         nil
     end
   end
@@ -1488,13 +1397,12 @@ defmodule Aqua.CrewTest do
     child = child!(ctx, room, "planner")
     await_status(ctx, delivered_turn(ctx, child, request.id), "completed")
 
-    # The member's job claims under the crew's one grant, Aqua's, as the
-    # soul's turn does, its model calls run under their brain's own grant,
-    # and it is offered every tool the soul is: nothing narrows one job
-    # below another.
+    # The member's job, as the soul's turn, needs no grant; its model calls
+    # run, each a root of its own, under their brain's own grant, and it is
+    # offered every tool the soul is: nothing narrows one job below another.
     chats = brain_chats()
     assert length(chats) >= 2
-    assert Enum.all?(chats, &(&1.authority.chain == [@model, @model]))
+    assert Enum.all?(chats, &(&1.authority.chain == [@model]))
     assert chats |> Enum.map(& &1.authority.consent_id) |> Enum.uniq() |> length() == 1
 
     offered =
@@ -1567,7 +1475,7 @@ defmodule Aqua.CrewTest do
   test "crew.ask hands a brought pack's scrolls by their full names, one kept from the model among them, and refuses a bare name",
        %{ctx: ctx, room: room} do
     archive =
-      Compendium.PackArchive.tar_gz([
+      Aqua.Files.PackArchive.tar_gz([
         {"pstack/.claude-plugin/plugin.json", ~s({"name": "pstack", "version": "1.0.0"}), false},
         {"pstack/skills/sharpen/SKILL.md",
          "---\nname: sharpen\ndescription: d\n---\n\nSharpen it.\n", false},
@@ -1576,10 +1484,10 @@ defmodule Aqua.CrewTest do
          false}
       ])
 
-    {:ok, sheet} = Compendium.Packs.sheet(ctx, archive, "pstack.tar.gz")
+    {:ok, sheet} = Aqua.Files.Packs.sheet(ctx, archive, "pstack.tar.gz")
 
     {:ok, "pstack"} =
-      Compendium.Packs.bring_in(ctx, archive, "pstack.tar.gz", %{
+      Aqua.Files.Packs.bring_in(ctx, archive, "pstack.tar.gz", %{
         "folder" => sheet.folder,
         "name" => sheet.name,
         "agreed" => sheet.agreed
@@ -1634,12 +1542,12 @@ defmodule Aqua.CrewTest do
     :ok =
       Arca.put(
         actor(other),
-        Compendium.AquaPath.scroll_manifest("mine", "theirs"),
+        Aqua.Files.Path.scroll_manifest("mine", "theirs"),
         ~s(---\nname: "theirs"\ndescription: "d"\n---\n\nTheir way.\n)
       )
 
     {:ok, %{content: "Their way."}} =
-      Compendium.Providers.Aqua.handle(other, %{"action" => "skill_get", "name" => "mine:theirs"})
+      Aqua.Providers.Aqua.handle(other, %{"action" => "skill_get", "name" => "mine:theirs"})
 
     for name <- ["mine:half-a", "mine:half-b"] do
       {:ok, _} =
@@ -1918,8 +1826,7 @@ defmodule Aqua.CrewTest do
     for {turn_id, agent} <- [{soul_turn, "aqua"}, {member_turn, "planner"}] do
       {:ok, pinned} = Tape.turn(ctx, turn_id)
       assert pinned.agent == agent
-      {:ok, authority} = Opus.authority_for(ctx, :default, "agent:local.aqua")
-      build = fn -> Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false) end
+      build = fn -> Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false) end
 
       assert {:ok, true} = Aqua.BrowserSetting.put(ctx, true)
       assert {:ok, built_on} = build.()
@@ -2027,7 +1934,6 @@ defmodule Aqua.CrewTest do
       {:ok, child} = Threads.crew_thread(actor(ctx), room.id, "planner")
       direct = direct_turn!(ctx, child, "fetch the plan")
       await_status(ctx, direct, "paused")
-      assert {:ok, %{paused_reason: "uncertain"}} = Tape.turn(ctx, direct)
 
       %{id: request} = person_request!(ctx, room, "planner", "and more")
       assert {:ok, %{"applied" => _}} = drain(ctx)
@@ -2122,8 +2028,18 @@ defmodule Aqua.CrewTest do
     assert runs_of(ctx, app) == [root]
     assert %{caller: "agent:aqua"} = Arca.Execution.get_tenant(actor(ctx), root)
 
-    assert %{reference: "agent:local.aqua", caller: "agent:aqua"} =
-             Arca.Execution.get_tenant(actor(ctx), turn.root_execution_id)
+    # The turn is no execution: each run it started names it, and records
+    # Aqua as its caller.
+    assert [_ | _] =
+             callers =
+             Arca.Repo.all(
+               from(e in Arca.Schemas.Execution,
+                 where: e.athanor_id == ^ctx.athanor_id and e.turn_id == ^turn.id,
+                 select: e.caller
+               )
+             )
+
+    assert Enum.uniq(callers) == ["agent:aqua"]
   end
 
   test "retiring cancels every open turn in its own transaction, the running one included, and leaves none open",
@@ -2838,7 +2754,8 @@ defmodule Aqua.CrewTest do
                "member" => "explorer",
                "task" => "help",
                "thread_id" => child.id,
-               "root_execution_id" => turn.root_execution_id || "none"
+               "turn_id" => turn.id,
+               "fence" => turn.fence
              })
 
     assert [%{id: id}] = Threads.pending_requests(actor(ctx), thread_id: room.id)
@@ -2968,7 +2885,7 @@ defmodule Aqua.CrewTest do
       assert_receive {:scripted_probe, worker, _}, 30_000
       {:ok, turn} = Tape.turn(ctx, id)
 
-      lineage = %{"thread_id" => room.id, "root_execution_id" => turn.root_execution_id}
+      lineage = %{"thread_id" => room.id, "turn_id" => turn.id, "fence" => turn.fence}
       asked = %{"member" => "planner", "task" => "read"}
 
       assert {:error, {:invalid_argument, "crew.ask takes 'files' as true or false"}} =
@@ -3713,11 +3630,7 @@ defmodule Aqua.CrewTest do
       [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
       {:ok, %{turn_id: paused}} = Runner.send_message(ctx, today.id, "fetch it")
 
-      assert_receive %ThreadEvent{
-                       kind: :turn_paused,
-                       data: %{turn_id: ^paused, reason: :uncertain}
-                     },
-                     60_000
+      assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^paused}}, 60_000
 
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
       :ok = aged!(ctx, today, 5)
@@ -3725,7 +3638,7 @@ defmodule Aqua.CrewTest do
       assert [%{turn_id: own}] = told(ctx, today)
       refute own == paused
 
-      assert %{paused: true, paused_reason: :uncertain, turn_id: ^paused, queued: 1} =
+      assert %{paused: true, turn_id: ^paused, queued: 1} =
                Runner.state(Instances.a(), today.id, ctx.athanor_id)
 
       assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, own)

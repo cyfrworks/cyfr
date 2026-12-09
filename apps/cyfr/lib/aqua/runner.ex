@@ -9,7 +9,7 @@ defmodule Aqua.Runner do
   `Aqua.RunnerSupervisor` and found through `Aqua.RunnerRegistry`. A
   browser session never owns a turn: the runner admits a send, accepts
   it on the tape with the turn it opens, runs the loop in a worker of
-  its own (`Aqua.Loop`, the process that holds the turn's root, which
+  its own (`Aqua.Loop`, the process that holds the turn's slot, which
   dies with the runner — `Aqua.Loop.Worker`), and keeps what a viewer
   joining now needs — whether a turn runs, the tool activity, the usage.
   Every row is the tape's; every viewer reads the same topic.
@@ -18,9 +18,10 @@ defmodule Aqua.Runner do
 
   A send is held to, in order: the text and its size; the sender's
   standing; the addressing (`Aqua.Runner.Admission`), which names the
-  agent whose turn it is; then the athanor being filled
-  (`:not_provisioned`, nothing written), the engine being up
-  (`:execution_unavailable`), and the queue having room (`:busy`). Only
+  agent whose turn it is; then Aqua's own files seeded
+  (`Aqua.Files.Seed`, `:not_provisioned`, nothing written) and the queue
+  having room (`:busy`). The reagent worker is not asked: a step that
+  runs a reagent meets it when it runs and fails as that step. Only
   then is the message accepted, atomically with the turn — or attached
   to the running or paused turn as a steer (`steer?/2`), or queued behind
   it as a turn of its own.
@@ -33,8 +34,8 @@ defmodule Aqua.Runner do
   ## Turns
 
   One turn runs at a time. The loop ends the turn itself on every
-  outcome but a pause; a turn paused around a launch or on an uncertain
-  outcome waits for what continues it — the tape tells the runner — and
+  outcome but a pause; a turn paused on an uncertain outcome waits for
+  what continues it — the tape tells the runner — and
   continues as the person who sent it
   (`Sanctum.Tenancy.continuation/4`), or ends uncertain when the athanor
   is no longer that person's. A runner whose one turn waits so on its
@@ -57,13 +58,22 @@ defmodule Aqua.Runner do
   stores an origin outside the vocabulary, damage a hand-edited or
   restored row can carry, is cancelled with that reason and never resumed.
 
+  ## A turn's budget, lease and runs
+
+  A turn's steps run ten at a time at most, the cap of its authority's
+  budget (`Prima.Authority.turn/3`); the rest wait their turn. Its lease
+  is its own: the runner its row names (`turns.runner_id`) and the
+  opening's lease, which recovery reads (`Aqua.RunnerRecovery`). A
+  model's call is a run of its brain naming its turn and step, a root of
+  its own under the brain's grant, as a hand's run is under its reagent's.
+  A program brain's turn starts its program by the program's own row.
+
   ## A page's calls
 
   A call a page in Aqua's browser made (`Aqua.PageCalls`) is held here
   until it is a step: while a turn of the thread runs, it is proposed
   into that turn (`Aqua.Tape.propose_call/3`) and the loop is told; while
-  the turn is paused, around a launch or on an uncertain outcome, it
-  waits, and is proposed once the turn runs again or opens work of its
+  the turn is paused on an uncertain outcome, it waits, and is proposed once the turn runs again or opens work of its
   own once the turn ends; with no turn, it opens a turn that asks no
   model, which runs as the person whose turn put the page, under that
   turn's origin, and is queued as any turn. At most `@queue_max` wait; past that a call is
@@ -129,8 +139,8 @@ defmodule Aqua.Runner do
   under a raised fence (the person's stop of a workspace thread, a
   deletion or an archive of its room, each committed in storage first
   and announced on the thread after) is stopped here then, as
-  `stop_cancelled/2` stops it in the writer's own process, not at its
-  root's next lease tick (`ended_elsewhere/1`).
+  `stop_cancelled/2` stops it in the writer's own process
+  (`ended_elsewhere/1`).
   """
 
   use GenServer, restart: :transient
@@ -509,7 +519,7 @@ defmodule Aqua.Runner do
   whatever its line names, it never steers a turn already there, its line
   is written in the server's voice, so the person's count counts it, and
   the turn it opens carries the schedule and the occurrence on its
-  options, which its root's admission reads (`Aqua.Loop`). No other
+  options, which its start reads as the schedule's fire (`Aqua.Loop`). No other
   caller passes it: the console and the thread tool build their options
   by name.
 
@@ -767,7 +777,7 @@ defmodule Aqua.Runner do
           thread: Map.take(thread, [:id, :kind, :parent_id, :agent]),
           # The running loop: its turn, task, sender and agent.
           live: nil,
-          # A turn paused around a launch or on an uncertain call, waiting here.
+          # A turn paused on an uncertain call, waiting here.
           paused: nil,
           # Turns accepted behind the running one, oldest first.
           queue: [],
@@ -929,11 +939,8 @@ defmodule Aqua.Runner do
       not own_turn?(opts) and steer?(state, ctx, name, opts) ->
         steer(state, ctx, name, text, opts)
 
-      Sanctum.Provisioning.ready(ctx) != :ok ->
+      Aqua.Files.Seed.ensure(ctx) != :ok ->
         {:reply, {:error, :not_provisioned}, state}
-
-      not Opus.available?() ->
-        {:reply, {:error, :execution_unavailable}, state}
 
       busy?(state) and length(state.queue) >= @queue_max ->
         {:reply, {:error, :busy}, state}
@@ -967,8 +974,7 @@ defmodule Aqua.Runner do
   # which acknowledges it (`acknowledge/2`); a post of the server's never
   # acknowledges one, so it is a turn of its own behind it.
   defp steer?(%{live: nil, paused: %{} = paused}, ctx, name, opts) do
-    not (Map.get(paused, :reason) == :uncertain and servers?(opts)) and
-      steer?(paused, send_of(ctx, name, opts))
+    not servers?(opts) and steer?(paused, send_of(ctx, name, opts))
   end
 
   defp steer?(_state, _ctx, _name, _opts), do: false
@@ -1080,7 +1086,7 @@ defmodule Aqua.Runner do
   # under the origin the turn records; a replayed earlier line is not
   # that, and neither is a line of another origin.
   defp acknowledge(
-         %{live: nil, paused: %{reason: :uncertain, turn_id: turn_id} = paused} = state,
+         %{live: nil, paused: %{turn_id: turn_id} = paused} = state,
          ctx
        ) do
     with true <- same_origin?(ctx, paused),
@@ -1161,14 +1167,11 @@ defmodule Aqua.Runner do
     end
   end
 
-  # What a server's line asks before it opens a turn: the athanor filled
-  # and the engine up, as a send's turn asks (`admit_turn/5`).
+  # What a server's line asks before it opens a turn: Aqua's own files
+  # seeded, as a send's turn asks (`admit_turn/5`). A step that runs a
+  # reagent meets the worker when it runs, and fails as that step.
   defp line_admitted(ctx) do
-    cond do
-      Sanctum.Provisioning.ready(ctx) != :ok -> {:error, :not_provisioned}
-      not Opus.available?() -> {:error, :execution_unavailable}
-      true -> :ok
-    end
+    if Aqua.Files.Seed.ensure(ctx) == :ok, do: :ok, else: {:error, :not_provisioned}
   end
 
   # A person's line is theirs; anything an agent sends is the agent's; a
@@ -1447,8 +1450,8 @@ defmodule Aqua.Runner do
        ),
        do: {:noreply, %{state | partials: Aqua.Loop.Stream.put_activity(state.partials, update)}}
 
-  # The loop announces its fence as it starts and as it takes its root
-  # back after a launch: a page's call waiting here becomes a step now.
+  # The loop announces its fence as it starts: a page's call waiting here
+  # becomes a step now.
   defp handle_owned_info(
          %ThreadEvent{kind: :turn_fence, data: %{turn_id: turn_id, fence: fence}},
          %{live: %{turn_id: turn_id}} = state
@@ -1486,11 +1489,6 @@ defmodule Aqua.Runner do
 
   defp handle_owned_info(%ThreadEvent{}, state), do: {:noreply, state}
 
-  defp handle_owned_info({:resume, turn_id}, %{paused: %{turn_id: turn_id}} = state),
-    do: {:noreply, settle_paused(state)}
-
-  defp handle_owned_info({:resume, _turn_id}, state), do: {:noreply, state}
-
   defp handle_owned_info({:recover, turn_id}, %{held: held} = state)
        when is_map_key(held, turn_id) and :erlang.map_get(turn_id, held) == nil,
        do: {:noreply, recover_held(state, turn_id)}
@@ -1527,7 +1525,7 @@ defmodule Aqua.Runner do
          :idle,
          %{
            live: nil,
-           paused: %{reason: :uncertain},
+           paused: %{},
            queue: [],
            held: held,
            pages: [],
@@ -1571,7 +1569,7 @@ defmodule Aqua.Runner do
     state = recount(%{state | live: nil})
 
     case result do
-      {:paused, reason} ->
+      {:paused, :uncertain} ->
         state = %{
           state
           | paused: %{
@@ -1581,12 +1579,11 @@ defmodule Aqua.Runner do
               job: live.job,
               agent: live.agent,
               origin: live.origin,
-              fence: live.fence,
-              reason: reason
+              fence: live.fence
             }
         }
 
-        broadcast(state, :turn_paused, %{turn_id: live.turn_id, reason: reason})
+        broadcast(state, :turn_paused, %{turn_id: live.turn_id})
         settle_paused(state)
 
       {:error, :held} ->
@@ -1601,7 +1598,7 @@ defmodule Aqua.Runner do
   # committed its stop before the process went: it is picked up as
   # paused and its local cleanup finished here. Otherwise what it left
   # is settled from the rows, the turn ended cancelled when a cancel
-  # asked for it and uncertain otherwise. The root's slot went with the
+  # asked for it and uncertain otherwise. The turn's slot went with the
   # process.
   defp crashed(%{live: live} = state, reason) do
     Logger.warning(
@@ -1618,12 +1615,11 @@ defmodule Aqua.Runner do
           job: live.job,
           agent: live.agent,
           origin: turn.origin,
-          fence: live.fence,
-          reason: pause_reason(turn)
+          fence: live.fence
         }
 
         state = %{state | live: nil, paused: paused}
-        broadcast(state, :turn_paused, %{turn_id: live.turn_id, reason: paused.reason})
+        broadcast(state, :turn_paused, %{turn_id: live.turn_id})
         {:noreply, settle_paused(state)}
 
       read ->
@@ -1657,23 +1653,15 @@ defmodule Aqua.Runner do
     %{state | usage: usage}
   end
 
-  # A paused turn: stopped on a call whose outcome is unknown it waits for
+  # A paused turn, stopped on a call whose outcome is unknown, waits for
   # its sender's next line, unless one is already on the tape past the
-  # stop; paused around a launch it continues as its sender.
+  # stop.
   defp settle_paused(%{paused: %{turn_id: turn_id} = paused} = state) do
     case Tape.turn(state.ctx, turn_id) do
-      {:ok, %{status: "paused", paused_reason: "uncertain"} = turn} ->
+      {:ok, %{status: "paused"} = turn} ->
         if Tape.steer_pending?(state.ctx, turn),
           do: continue(%{state | paused: nil}, entry_of(paused), :resume),
           else: touch(state)
-
-      {:ok, %{status: "paused"}} ->
-        continue(%{state | paused: nil}, entry_of(paused), :resume)
-
-      {:ok, %{status: "running"}} ->
-        # The loop is still taking the root back around its launch.
-        Process.send_after(self(), {:resume, turn_id}, @resume_retry_ms)
-        state
 
       _ ->
         # Ended meanwhile (a failed pin, a stop): nothing to continue.
@@ -1776,8 +1764,8 @@ defmodule Aqua.Runner do
   defp live?(%{live: %{turn_id: id}}, id), do: true
   defp live?(_state, _id), do: false
 
-  # The loop announces its fence as it starts and as it takes its root;
-  # a cancel before any announcement is another writer's.
+  # The loop announces its fence as it starts; a cancel before any
+  # announcement is another writer's.
   defp fence_passed?(%{partials: %{fence: fence}}, turn) when is_integer(fence),
     do: turn.fence > fence
 
@@ -2000,8 +1988,7 @@ defmodule Aqua.Runner do
           job: job_of(turn),
           agent: turn.agent,
           origin: turn.origin,
-          fence: turn.fence,
-          reason: pause_reason(turn)
+          fence: turn.fence
         }
 
         settle_paused(%{state | paused: paused})
@@ -2094,9 +2081,6 @@ defmodule Aqua.Runner do
         retry_timer({:recover, turn_id}, state)
     end
   end
-
-  defp pause_reason(%{paused_reason: "launch"}), do: :launch
-  defp pause_reason(%{paused_reason: "uncertain"}), do: :uncertain
 
   # A queued turn recovered from its row runs as its sender's
   # continuation, under the origin its row stores; one that cannot is
@@ -2210,8 +2194,7 @@ defmodule Aqua.Runner do
   # and runs as the person whose turn put the page, under that turn's
   # origin.
   defp open_call(state, call) do
-    with true <- Opus.available?() || {:error, :execution_unavailable},
-         {:ok, put} <- Tape.turn(state.ctx, call.put_turn_id),
+    with {:ok, put} <- Tape.turn(state.ctx, call.put_turn_id),
          {:ok, actor} <-
            Sanctum.Tenancy.continuation(
              state.instance,
@@ -2343,7 +2326,6 @@ defmodule Aqua.Runner do
     %{
       running: state.live != nil or state.held != %{},
       paused: state.paused != nil,
-      paused_reason: state.paused && state.paused.reason,
       athanor_id: state.athanor_id,
       turn_id: current && current.turn_id,
       # A viewer joining draws what a live pane draws, which clears a

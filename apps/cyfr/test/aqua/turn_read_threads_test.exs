@@ -31,7 +31,6 @@ defmodule Aqua.TurnReadThreadsTest do
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.{AthanorFixture, AttemptFixtures, ScriptedWorker}
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @http "r:local.http"
   @files "r:local.files"
@@ -72,12 +71,7 @@ defmodule Aqua.TurnReadThreadsTest do
       file = %{"filename" => "screenshot.png", "media_type" => "image/png", "bytes" => "PNG"}
       {:ok, shot, _ref} = Aqua.Attachments.draft(ctx, first, file, [seen.id])
 
-      lineage = %{
-        "thread_id" => thread.id,
-        "root_execution_id" => first.root_execution_id,
-        "parent_execution_id" => first.root_execution_id,
-        "attempt" => first.attempt
-      }
+      lineage = %{"thread_id" => thread.id, "turn_id" => first.id, "fence" => first.fence}
 
       guest = Sanctum.Context.enter_guest(ctx)
 
@@ -103,7 +97,8 @@ defmodule Aqua.TurnReadThreadsTest do
                  "action" => "search",
                  "q" => "moon tonight",
                  "thread_id" => reader.thread_id,
-                 "root_execution_id" => reader.root_execution_id
+                 "turn_id" => reader.id,
+                 "fence" => reader.fence
                })
 
       assert read_threads(ctx, reader) == Enum.sort([thread.id, seen.id])
@@ -1108,9 +1103,9 @@ defmodule Aqua.TurnReadThreadsTest do
       soul!(ctx, %{"tools_add" => ["execution.list"]})
       reader = accept!(ctx, daily, "@aqua fetch what the fares say, then list your runs")
 
-      # The fetch, a hand child of the turn's root, fails quoting the
-      # thread's words; the listing answers each run of the root's tree
-      # with its error.
+      # The fetch, a hand's run naming the turn, fails quoting the
+      # thread's words; the listing answers each run of the turn with its
+      # error.
       failure = "the fetch failed on: the fares rise on Monday"
 
       script!([
@@ -1189,33 +1184,14 @@ defmodule Aqua.TurnReadThreadsTest do
   # A model answer reporting the window as full.
   defp filling(answer), do: put_in(answer, ["usage", "input_tokens"], @full)
 
-  # A running turn on a root of its own, as the loop holds one.
+  # A running turn, started under its athanor's standing as the loop
+  # starts one.
   defp running!(ctx, thread) do
     turn = accept!(ctx, thread, "@aqua launch it")
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_src_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
     {:ok, turn} =
       Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        profile_id: "prof_src",
-        consent_id: "consent_src",
+        grant: AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 
@@ -1312,24 +1288,12 @@ defmodule Aqua.TurnReadThreadsTest do
   end
 
   # The soul's own file takes `edit` through the `aqua` tool, as the Aqua
-  # page edits it, and its grant is walked again for the capability that
-  # moved.
+  # page edits it: the next turn reaches what the list names.
   defp soul!(ctx, edit) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, Map.merge(%{"action" => "update", "name" => "aqua"}, edit))
 
-    decisions = %{ref: @soul}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, Map.take(decisions, [:ref, :label]))
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
+    :ok
   end
 
   # A run of the athanor's own whose launch stamped it with `threads`,

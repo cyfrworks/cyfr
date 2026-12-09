@@ -89,12 +89,12 @@ defmodule Aqua.WorkspaceStopTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
           "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @model, script: items})
@@ -241,7 +241,7 @@ defmodule Aqua.WorkspaceStopTest do
 
     %{
       state: state(ctx, workspace.id),
-      turn: Map.take(turn, [:status, :error, :paused_reason]),
+      turn: Map.take(turn, [:status, :error]),
       tape:
         for(
           row <- rows(ctx, workspace.id),

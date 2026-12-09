@@ -17,10 +17,9 @@ defmodule Aqua.Tape do
   guest-planed context writes here unchanged: the tape is a narrow
   interface, not a plane, and the tenant is the context's.
 
-  Pausing and resuming a turn are `Opus`'s
-  (`Opus.pause_turn_root/3`, `resume_turn_root/3`): they move
-  the rows with the root's slot and lease, which only the process holding
-  them can do.
+  A turn's pause on an unknown outcome (`pause_uncertain/3`) and its
+  resume (`resume/2`) are the loop's, which holds the turn's slot
+  (`Aqua.Slots`) and gives it back with the pause.
 
   ## The thread's claim
 
@@ -238,10 +237,7 @@ defmodule Aqua.Tape do
   # able to add one — the generic `append/3` asks the thread and would
   # have let a superseded loop rewrite its successor's projection.
   defp turn_row(%Context{} = ctx, turn, attrs) do
-    attrs =
-      attrs
-      |> Map.put(:execution_id, turn.root_execution_id)
-      |> Map.put(:fence, turn.fence)
+    attrs = Map.put(attrs, :fence, turn.fence)
 
     with {:ok, row} <- TurnStorage.append_turn_row(Sanctum.Context.actor(ctx), turn.id, attrs) do
       broadcast(ctx, turn.thread_id, :message, row)
@@ -272,10 +268,13 @@ defmodule Aqua.Tape do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Start an accepted turn with its root, attempt, budget and pins
-  (`TurnStorage.start/3`), taking the thread's claim with it and storing
+  Start an accepted turn with its pins (`TurnStorage.start/3`) under
+  `attrs.grant`, its athanor's standing the caller captured
+  (`Sanctum.ExecutionStanding.capture/1`), which the start verifies and
+  stores as the turn's own, taking the thread's claim with it and storing
   the recovery limit the caller's policy names (`:recovery_limit`), which
-  the turn is held to from then on.
+  the turn is held to from then on. A schedule's turn moves its claimed
+  occurrence to `started` with it.
 
   The claim names the consumed sequence read here, a moment before the
   statement that compares it: that read and that write are the
@@ -306,7 +305,13 @@ defmodule Aqua.Tape do
         {:error, _} -> attrs
       end
 
-    case TurnStorage.start(actor, turn.id, Map.put_new(attrs, :fence, turn.fence)) do
+    attrs =
+      attrs
+      |> Map.put_new(:fence, turn.fence)
+      |> Map.put(:verify, &Sanctum.ExecutionStanding.verify(ctx.instance, &1))
+      |> occurrence(turn)
+
+    case TurnStorage.start(actor, turn.id, attrs) do
       {:error, :stale} -> start_turn(ctx, turn, Map.delete(attrs, :turn_seq), tries - 1)
       other -> other
     end
@@ -325,9 +330,9 @@ defmodule Aqua.Tape do
 
   @doc """
   End a turn: the one terminal transaction (`TurnStorage.finish/4`),
-  under the grant its root's attempt stores, which settles every
-  descendant still open under the turn's root; once it commits, Opus
-  stops them (`Opus.descendants_settled/1`). Every program session the
+  under the stamp the turn stores, which cancels every run of the turn
+  still open; once it commits, Opus stops them
+  (`Opus.descendants_settled/2`). Every program session the
   turn started ends with it (`Opus.end_turn_programs/2`). A completion needs that
   grant to stand; a turn that fails, is cancelled or ends uncertain
   retires work and needs only the stored stamp. A turn with a reply
@@ -355,6 +360,15 @@ defmodule Aqua.Tape do
     end
   end
 
+  # A schedule's turn names its claimed occurrence, which its start moves
+  # to `started` with the turn, in the start's transaction.
+  defp occurrence(attrs, turn) do
+    case schedule_of(turn) do
+      %{occurrence_id: occurrence_id} -> Map.put(attrs, :occurrence_id, occurrence_id)
+      nil -> attrs
+    end
+  end
+
   @doc """
   The schedule and occurrence a turn a schedule's line started carries on
   its options (`Aqua.Runner`'s `:schedule`), or nil for any other turn.
@@ -374,11 +388,10 @@ defmodule Aqua.Tape do
   def schedule_of(_turn), do: nil
 
   # A schedule's turn that ended ends its occurrence, on the scheduler's
-  # one ending (`Opus.end_schedule_turn/4`), from the turn's
-  # root as its row now stands: here, after the turn's terminal write, is
-  # the one place every end of a turn passes. An end that does not land
-  # (the root still open, the slot lost) leaves the occurrence to the
-  # scheduler's recovery, which ends it from the same row.
+  # one ending (`Opus.end_schedule_turn/4`), by the turn as its row now
+  # stands: here, after the turn's terminal write, is the one place every
+  # end of a turn passes. An end that does not land leaves the occurrence
+  # to the scheduler's recovery, which ends it from the same row.
   # Whatever it meets, it never fails the turn's own end, which has
   # committed.
   defp end_fire(ctx, finished) do
@@ -396,7 +409,7 @@ defmodule Aqua.Tape do
       case Opus.end_schedule_turn(
              Sanctum.Context.actor(ctx),
              occurrence_id,
-             finished.root_execution_id,
+             finished.id,
              finished.error
            ) do
         {:ok, _state} ->
@@ -412,8 +425,8 @@ defmodule Aqua.Tape do
   end
 
   @doc """
-  Take over a turn another runner lost: the successor attempt, the new
-  fence and the recovery count (`TurnStorage.takeover/3`), from the fence
+  Take over a turn another runner lost: the new fence and the recovery
+  count (`TurnStorage.takeover/3`), from the fence
   `turn` was read with. Refused once the turn's stored limit is spent.
   """
   @spec bump_recovery(Context.t(), turn()) :: {:ok, turn()} | {:error, term()}
@@ -425,10 +438,24 @@ defmodule Aqua.Tape do
         standing(%{fence: turn.fence}, {:current, ctx.instance})
       )
 
-  # The grant a write on the turn's root attempt runs under: the stamp that
-  # attempt stores (`TurnStorage`'s "The root's grant"), which must still
-  # stand in the turn's CYFR, or — for a turn that retires its work —
-  # need only be carried.
+  @doc """
+  Resume a paused turn (`TurnStorage.resume/3`) under its stored
+  standing, which must still stand: a turn whose athanor was archived
+  since stays paused.
+  """
+  @spec resume(Context.t(), turn()) :: {:ok, turn()} | {:error, term()}
+  def resume(%Context{} = ctx, turn),
+    do:
+      TurnStorage.resume(
+        Sanctum.Context.actor(ctx),
+        turn.id,
+        standing(%{fence: turn.fence}, {:current, ctx.instance})
+      )
+
+  # The grant a write that carries the turn's effect runs under: the stamp
+  # the turn stores (`TurnStorage`'s "The turn's standing"), which must
+  # still stand in the turn's CYFR, or — for a write that retires the
+  # turn — need only be carried.
   defp standing(attrs, {:current, instance}),
     do:
       Map.merge(attrs, %{
@@ -447,7 +474,12 @@ defmodule Aqua.Tape do
   @doc "Renew the fence and cancel-mark the dispatched steps, before the loop is stopped."
   @spec supersede(Context.t(), turn()) :: {:ok, turn()} | {:error, term()}
   def supersede(%Context{} = ctx, turn),
-    do: TurnStorage.supersede(Sanctum.Context.actor(ctx), turn.id, %{fence: turn.fence})
+    do:
+      TurnStorage.supersede(
+        Sanctum.Context.actor(ctx),
+        turn.id,
+        standing(%{fence: turn.fence}, :retiring)
+      )
 
   # ---------------------------------------------------------------------------
   # Steps
@@ -537,7 +569,7 @@ defmodule Aqua.Tape do
   Propose a page's call as a step of the running `turn`, under its fence
   (`TurnStorage.put_step/3`): `attrs` as `Aqua.PageCalls.proposal/3`
   makes them, with the call's own row or the row the turn opened on. A
-  turn that is not running, paused around a launch among them, refuses
+  turn that is not running refuses
   it `{:error, :illegal_transition}`.
   """
   @spec propose_call(Context.t(), turn(), map()) :: {:ok, step()} | {:error, term()}
@@ -552,7 +584,12 @@ defmodule Aqua.Tape do
   @doc "Flip a proposed step to dispatched, in its own commit."
   @spec mark_dispatched(Context.t(), turn(), step()) :: {:ok, step()} | {:error, term()}
   def mark_dispatched(%Context{} = ctx, turn, step),
-    do: TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), step.id, %{fence: turn.fence})
+    do:
+      TurnStorage.dispatch_step(
+        Sanctum.Context.actor(ctx),
+        step.id,
+        standing(%{fence: turn.fence}, {:current, ctx.instance})
+      )
 
   @doc "Close a step with its result row, outcome and event, in one transaction."
   @spec close_step(Context.t(), turn(), step(), String.t(), map()) ::
@@ -563,7 +600,7 @@ defmodule Aqua.Tape do
              Sanctum.Context.actor(ctx),
              step.id,
              outcome,
-             Map.put_new(attrs, :fence, turn.fence)
+             attrs |> Map.put_new(:fence, turn.fence) |> standing({:current, ctx.instance})
            ) do
       if result, do: broadcast(ctx, turn.thread_id, :message, result)
       {:ok, closed}
@@ -688,7 +725,7 @@ defmodule Aqua.Tape do
       })
 
   @doc """
-  Stop a root turn on a call whose outcome is unknown: the step marked
+  Stop a turn on a call whose outcome is unknown: the step marked
   `uncertain`, its siblings settled and the turn paused `uncertain`, in one
   transaction (`TurnStorage.pause_uncertain/3`).
   `attrs`: `:step_id`, `:generation`, `:reason`, `:content`. The aborted
@@ -701,7 +738,7 @@ defmodule Aqua.Tape do
            TurnStorage.pause_uncertain(
              Sanctum.Context.actor(ctx),
              turn.id,
-             Map.put_new(attrs, :fence, turn.fence)
+             attrs |> Map.put_new(:fence, turn.fence) |> standing(:retiring)
            ) do
       broadcast(ctx, turn.thread_id, :message, aborted)
       {:ok, paused}
@@ -821,7 +858,7 @@ defmodule Aqua.Tape do
   @doc """
   Retire a child thread, its open turns cancelled with their replies in
   the same transaction (`Arca.ThreadStorage.retire/3`), under the stamp
-  each root's attempt stores: a cancel retires work. Viewers hear the
+  each turn stores: a cancel retires work. Viewers hear the
   turns end and the crew's delivery consumer is woken after the commit.
   The runtime still holding the cancelled turns, and then the descendants
   each turn's end settled, are the caller's to stop
@@ -854,7 +891,7 @@ defmodule Aqua.Tape do
   @doc """
   Delete a thread, and with a room its crew members' child threads, their
   open turns cancelled in the same transaction (`Arca.ThreadStorage.delete/3`)
-  under the stamp each root's attempt stores; the runtime still holding
+  under the stamp each turn stores; the runtime still holding
   them, and then the descendants each turn's end settled, are the
   caller's to stop (`Aqua.Runner.stop_cancelled/2`), and a
   runner on another member stops on hearing each cancelled turn's thread
@@ -899,7 +936,7 @@ defmodule Aqua.Tape do
   work ends in one transaction (`Arca.TurnStorage.stop_work/3`), a
   workspace thread's in it and in its crew members' threads, a crew
   member's thread's with the requests its jobs answer; each under the
-  stamp its root's attempt stores. A workspace thread's stored outcome is
+  stamp each turn stores. A workspace thread's stored outcome is
   then `stopped`; the person reads it `stopped`, or `needs_you` while a
   card of it waits. The runtime
   still holding the cancelled turns, and then the descendants each turn's
@@ -1204,18 +1241,18 @@ defmodule Aqua.Tape do
     do: TurnStorage.open_turns(Sanctum.Context.actor(ctx), thread_id)
 
   @doc """
-  The open turn a chain's call comes from: the one of the thread the gate's
-  lineage names (`args["thread_id"]`) whose root is the lineage's root
-  execution (`args["root_execution_id"]`), both stamped by the host and
-  never by the caller (`Sanctum.Dispatch`). A call with no open turn behind
-  it, such as a reagent's run started by a key, a webhook or a schedule,
-  answers `{:error, :not_addressable}`.
+  The open turn a chain's call comes from: the one the gate's turn
+  lineage names (`args["turn_id"]`) among the open turns of its thread
+  (`args["thread_id"]`), both stamped by the host and never by the caller
+  (`Sanctum.Dispatch`). A call with no turn lineage, such as a reagent's
+  run's, a key's, a webhook's or a schedule's, answers
+  `{:error, :not_addressable}`.
   """
   @spec calling_turn(Context.t(), map()) :: {:ok, turn()} | {:error, term()}
-  def calling_turn(%Context{} = ctx, %{"thread_id" => thread_id, "root_execution_id" => root})
-      when is_binary(thread_id) and is_binary(root) do
+  def calling_turn(%Context{} = ctx, %{"thread_id" => thread_id, "turn_id" => turn_id})
+      when is_binary(thread_id) and is_binary(turn_id) do
     with {:ok, turns} <- open_turns(ctx, thread_id) do
-      case Enum.find(turns, &(&1.root_execution_id == root)) do
+      case Enum.find(turns, &(&1.id == turn_id)) do
         nil -> {:error, :not_addressable}
         turn -> {:ok, turn}
       end
@@ -1226,29 +1263,22 @@ defmodule Aqua.Tape do
 
   @doc """
   The open turn a chain's call comes from (`calling_turn/2`), held by the
-  holder that made the call: a call the turn's root made itself names
-  the root's attempt in its lineage (`args["attempt"]`, stamped by the
-  host), and one whose attempt the turn no longer runs, a holder a
-  takeover replaced, is `{:error, :superseded}`. What a write under the
-  turn's fence takes it from, so a writer that lost the turn writes
-  nothing (`post/3`, `report_workspace/4`).
+  holder that made the call: the turn's lineage names the fence the call
+  was made under (`args["fence"]`, stamped by the host), and a call made
+  under a fence the turn no longer holds, a holder a takeover replaced,
+  is `{:error, :superseded}`. What a write under the turn's fence takes it
+  from, so a writer that lost the turn writes nothing (`post/3`,
+  `report_workspace/4`).
   """
   @spec held_turn(Context.t(), map()) :: {:ok, turn()} | {:error, term()}
   def held_turn(%Context{} = ctx, args) do
     with {:ok, turn} <- calling_turn(ctx, args) do
-      case args do
-        %{"parent_execution_id" => root, "root_execution_id" => root, "attempt" => attempt}
-        when is_binary(attempt) and attempt != turn.attempt ->
-          {:error, :superseded}
-
-        _held ->
-          {:ok, turn}
-      end
+      if args["fence"] == turn.fence, do: {:ok, turn}, else: {:error, :superseded}
     end
   end
 
   @doc """
-  Every thread with an open root turn, across tenants — the boot's
+  Every thread with an open turn, across tenants — the boot's
   recovery scan; `{:error, :unavailable}` when the database cannot answer.
   """
   @spec with_open_turns(Prima.Instance.t()) ::
@@ -1256,7 +1286,7 @@ defmodule Aqua.Tape do
   def with_open_turns(%Prima.Instance{} = instance), do: TurnStorage.with_open_turns(instance)
 
   @doc """
-  Whether `instance`'s file holds an open root turn in any of its
+  Whether `instance`'s file holds an open turn in any of its
   athanors, a running, paused or queued one (`Arca.TurnStorage.open_turn?/1`).
   `{:error, :unavailable}` when the database cannot answer.
   """

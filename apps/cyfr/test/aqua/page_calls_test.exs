@@ -36,7 +36,6 @@ defmodule Aqua.PageCallsTest do
   alias Cyfr.Test.ScriptedWorker
   alias Opus.Programs
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @http "r:local.http"
   @chat Aqua.ModelChat.functions().chat
@@ -78,8 +77,7 @@ defmodule Aqua.PageCallsTest do
     driver = Driver.start(self())
     Scripted.set(fake, :terminal, driver)
 
-    # Filled, as a person's athanor stands once its fill has run; the
-    # soul's consent is among what it minted.
+    # Filled, as a person's athanor stands once its fill has run.
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
@@ -164,11 +162,7 @@ defmodule Aqua.PageCallsTest do
     assert_receive {:scripted_probe, model, _child}, 60_000
     {:ok, turn} = Tape.turn(ctx, turn_id)
 
-    lineage = %{
-      "thread_id" => thread.id,
-      "root_execution_id" => turn.root_execution_id,
-      "parent_execution_id" => turn.root_execution_id
-    }
+    lineage = %{"thread_id" => thread.id, "turn_id" => turn.id, "fence" => turn.fence}
 
     args = page |> Map.merge(lineage) |> Map.put("action", "page")
     assert {:ok, _shown} = Provider.handle("browser", Sanctum.Context.enter_guest(ctx), args)
@@ -223,8 +217,7 @@ defmodule Aqua.PageCallsTest do
     profile_id
   end
 
-  # Aqua offered its tools less `tools`, as the Aqua page writes it, and
-  # its grant walked again for the shape that moved.
+  # Aqua offered its tools less `tools`, as the Aqua page writes it.
   defp unoffer!(ctx, tools) do
     assert {:ok, %{"updated" => "aqua"}} =
              Cyfr.Test.AquaTool.call(ctx, %{
@@ -232,8 +225,6 @@ defmodule Aqua.PageCallsTest do
                "name" => "aqua",
                "tools_remove" => tools
              })
-
-    walk!(ctx, %{ref: @soul})
   end
 
   # A tincture version in the athanor, declaring `deps` as its static
@@ -333,22 +324,6 @@ defmodule Aqua.PageCallsTest do
       10_000,
       "#{n} calls to be steps of the work"
     )
-  end
-
-  # Work of its own opened on the page's launch of `app`, the reagent's run
-  # held with the work paused around it, and a second launch of it
-  # waiting in the runner, no step yet. Answers the held run and the work.
-  defp held_launch!(ctx, driver, room, put, app) do
-    ScriptedWorker.script([{:hold, self()}, {:output, %{"run" => 1}}, {:output, %{"run" => 2}}])
-    invoke(driver, room, 1, app <> ":1.0.0")
-    assert_receive {:scripted_probe, launched, _child}, 60_000
-
-    assert [{%{id: work, status: "paused", paused_reason: "launch"}, _}] =
-             turns_after(ctx, room, put)
-
-    invoke(driver, room, 2, app <> ":1.0.0")
-    waiting!(room, 1)
-    {launched, work}
   end
 
   # The step at `seq` of `work` skipped.
@@ -929,28 +904,6 @@ defmodule Aqua.PageCallsTest do
     assert runs_of(ctx, app) == [] and app_runs() == 0
   end
 
-  test "a call waiting behind a launch when its browser is killed outright never becomes a " <>
-         "step, and runs nothing",
-       %{ctx: ctx, driver: driver} do
-    app = app!(ctx)
-    worker!([app])
-    room = workspace!(ctx)
-    put = put!(ctx, room, @html)
-    {launched, work} = held_launch!(ctx, driver, room, put, app)
-
-    kill_browser!(ctx, :person)
-    waiting!(room, 0)
-    send(launched, :continue)
-
-    # The launch already at work runs to its end; the one that waited
-    # leaves no row and no step.
-    assert %{status: "completed"} = ended!(ctx, work)
-    [launch] = requests(ctx, room)
-    assert steps!(ctx, work) == [page_step(1, work, launch, "execution.run", "ok")]
-    assert [%{kind: "page_call"}, %{kind: "page_result"}] = page_rows(ctx, room)
-    assert app_runs() == 1 and length(runs_of(ctx, app)) == 1
-  end
-
   test "in a thread kept apart, a page's call is the second Chrome's, and that browser killed " <>
          "outright skips its step, which never runs",
        %{ctx: ctx, driver: driver} do
@@ -989,8 +942,7 @@ defmodule Aqua.PageCallsTest do
     ScriptedWorker.script([{:crash, :before_response}])
     action(driver, room, 1, "http.get", @get)
 
-    assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: work, reason: :uncertain}},
-                   60_000
+    assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: work}}, 60_000
 
     action(driver, room, 2, "entry.list")
     waiting!(room, 1)
@@ -1045,39 +997,6 @@ defmodule Aqua.PageCallsTest do
   # ---------------------------------------------------------------------------
   # Found by these tests; each passes once its fix outside Aqua.PageCalls lands
   # ---------------------------------------------------------------------------
-
-  test "a call that waited while its work was paused around a launch runs once after it",
-       %{ctx: ctx, driver: driver} do
-    app = app!(ctx)
-    worker!([app])
-    room = workspace!(ctx)
-    put = put!(ctx, room, @html)
-    {launched, work} = held_launch!(ctx, driver, room, put, app)
-    send(launched, :continue)
-
-    assert answered!(1) == {200, result(%{"run" => 1})}
-    assert answered!(2) == {200, result(%{"run" => 2})}
-    settled!(ctx, room)
-    [first, second] = requests(ctx, room)
-
-    # It is a step of the work once that runs again, or, when the work
-    # ended first, of work of its own.
-    case turns_after(ctx, room, put) do
-      [{%{id: ^work}, _}] ->
-        assert steps!(ctx, work) == [
-                 page_step(1, work, first, "execution.run", "ok"),
-                 page_step(2, work, second, "execution.run", "ok")
-               ]
-
-      [{%{id: ^work}, _}, {%{id: own}, _}] ->
-        assert [steps!(ctx, work), steps!(ctx, own)] == [
-                 [page_step(1, work, first, "execution.run", "ok")],
-                 [page_step(1, own, second, "execution.run", "ok")]
-               ]
-    end
-
-    assert app_runs() == 2 and length(runs_of(ctx, app)) == 2
-  end
 
   test "a reagent with no grant is answered consent_required, and the thread asks for its grant",
        %{ctx: ctx, driver: driver} do

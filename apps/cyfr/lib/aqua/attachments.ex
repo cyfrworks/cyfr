@@ -196,9 +196,9 @@ defmodule Aqua.Attachments do
   Keep `file`, a picture a running turn took, as a draft: stored under a
   message id of its own that has not been sent, in the turn's thread, as
   `copy/4` stores, with its facts beside it under the same id (`draft`):
-  the turn and the attempt that took it, its thread, person and athanor,
+  the turn and the fence it was taken at, its thread, person and athanor,
   the file's ref and `read_threads`, the turn's when it was taken. Only
-  `drafted/3`, called by the same attempt of the same turn, publishes
+  `drafted/3`, called by the same turn at the same fence, publishes
   it. Answers the draft's id and the file's ref; a write that fails
   leaves nothing.
   """
@@ -211,7 +211,7 @@ defmodule Aqua.Attachments do
       facts =
         Jason.encode!(%{
           "turn" => turn.id,
-          "attempt" => turn.attempt,
+          "fence" => turn.fence,
           "thread" => turn.thread_id,
           "person" => ctx.user_id,
           "athanor" => ctx.athanor_id,
@@ -233,7 +233,7 @@ defmodule Aqua.Attachments do
   @doc """
   The file of the draft `id` (`draft/4`) for a copy (`copy/4`), with the
   read threads it was taken with, claimed for one publication: only a draft
-  of `turn`'s own attempt, thread, person and athanor that has not been
+  of `turn`'s own fence, thread, person and athanor that has not been
   sent and that no other publication holds. Any other is
   `{:error, :not_a_draft}`, and so is one whose bytes have gone. The
   caller ends the claim: `discard/3` of the draft once the post is
@@ -274,11 +274,11 @@ defmodule Aqua.Attachments do
     :ok
   end
 
-  # The draft's ref, when the draft is this attempt's of this turn, in its
+  # The draft's ref, when the draft is this turn's at its fence, in its
   # thread, of its person and athanor, and was kept with its read threads.
   defp own_draft(ctx, turn, %{"ref" => %{} = ref, "read_threads" => threads} = facts)
        when is_list(threads) do
-    if facts["turn"] == turn.id and facts["attempt"] == turn.attempt and
+    if facts["turn"] == turn.id and facts["fence"] == turn.fence and
          facts["thread"] == turn.thread_id and facts["person"] == ctx.user_id and
          facts["athanor"] == ctx.athanor_id,
        do: {:ok, ref},

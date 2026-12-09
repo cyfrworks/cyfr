@@ -207,8 +207,6 @@ defmodule Aqua.Loop.AbortTest do
            )
   end
 
-  # A runner records steps on a running turn only: these turns run
-  # rootless, which is all an abort needs.
   # A `notes.keep` call a model's response proposed, recorded with the
   # model step's close (`Arca.TurnStorage.commit_events/3`).
   defp proposed!(ctx, turn, model, id, name) do
@@ -244,12 +242,19 @@ defmodule Aqua.Loop.AbortTest do
     step
   end
 
+  # A runner records steps on a running turn only: these turns are
+  # started under their athanor's standing, with no loop, which is all an
+  # abort needs.
   defp started!(ctx, turn) do
     {:ok, started} =
-      TurnStorage.start(Sanctum.Context.actor(ctx), turn.id, %{
-        fence: turn.fence,
-        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
-      })
+      TurnStorage.start(
+        Sanctum.Context.actor(ctx),
+        turn.id,
+        Map.new(
+          [fence: turn.fence, recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()] ++
+            Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
+        )
+      )
 
     started
   end

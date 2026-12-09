@@ -32,7 +32,6 @@ defmodule Aqua.RunnerRecoveryTest do
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.Bootstrap
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
   @orphaned "the page's request ended with the runner that held it"
@@ -66,9 +65,9 @@ defmodule Aqua.RunnerRecoveryTest do
     ctx = %{ctx | origin: :interactive, athanor_id: Sanctum.Test.People.athanor!(user).id}
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    assert @model in minted
 
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
@@ -396,9 +395,9 @@ defmodule Aqua.RunnerRecoveryTest do
       _ = :sys.get_state(runner)
       :ok = DynamicSupervisor.terminate_child(Aqua.RunnerSupervisor, runner)
 
-      # A runner that is gone opened a turn on a page's call, ran it, and
-      # proposed the call as its step; its boot's slot and keeper went with
-      # it, and the rows say running.
+      # A runner that is gone opened a turn on a page's call, started it
+      # under its athanor's standing, and proposed the call as its step;
+      # the turn's slot went with it, and the rows say running.
       call = page_call(ctx, put, "notes.keep", %{"name" => "from-page", "content" => "x"})
 
       {:ok, %{turn: opened}} =
@@ -414,21 +413,17 @@ defmodule Aqua.RunnerRecoveryTest do
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
 
-      {:ok, claim} = Opus.claim_turn_root(ctx, @soul, turn_id: opened.id, thread_id: ws.id)
-
       {:ok, %{capability_digest: capability, revision_digest: revision}} =
-        Compendium.AgentIndex.snapshot(ctx, "aqua")
+        Aqua.Files.Index.snapshot(ctx, "aqua")
+
+      {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
       {:ok, running} =
         Tape.start_turn(ctx, opened, %{
-          root_execution_id: claim.execution_id,
-          attempt: claim.attempt,
-          budget_id: claim.budget_id,
-          profile_id: claim.authority.profile_id,
-          consent_id: claim.authority.consent_id,
           agent_revision_digest: revision,
           agent_capability_digest: capability,
-          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts(),
+          grant: grant
         })
 
       proposal =
@@ -437,7 +432,6 @@ defmodule Aqua.RunnerRecoveryTest do
       {:ok, %{id: step_id, dispatch_state: "proposed"}} =
         Tape.propose_call(ctx, running, proposal)
 
-      :ok = Opus.release_turn_root(ctx, claim.execution_id, claim: claim)
       assert Runner.whereis(Instances.a(), ws.id) == nil
 
       assert Runner.recover_all(acting(), wait_reported()) == :ok

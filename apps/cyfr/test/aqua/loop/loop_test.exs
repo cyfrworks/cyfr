@@ -47,9 +47,9 @@ end
 
 defmodule Aqua.LoopTest do
   @moduledoc """
-  The loop against the real root, the real hands and a scripted model:
-  the response lands before any call runs; hands run as children in
-  workers while the loop holds the root; every call is decided by the
+  The loop against the real hands and a scripted model: the response
+  lands before any call runs; hands run as roots of their own in workers
+  while the loop holds the turn's slot; every call is decided by the
   member's offered set and nothing is asked: what the member is offered
   runs; a worker that dies leaves an uncertain step, and the
   sender's next line continues the turn with reads only; a turn taken
@@ -70,7 +70,6 @@ defmodule Aqua.LoopTest do
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.{AthanorFixture, ScriptedWorker, StoreRefusal}
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
   @describe Aqua.ModelChat.functions().describe
@@ -141,10 +140,10 @@ defmodule Aqua.LoopTest do
     assert ended == :cancelled
   end
 
-  test "a turn refused its root for ownership reads the retry sentence and can be sent again",
+  test "a turn refused its start for ownership reads the retry sentence and can be sent again",
        %{ctx: ctx, thread: thread} do
     # The message is accepted, and then this server loses its slot: the
-    # root's admission is refused. A server that lost it accepts nothing.
+    # turn's start is refused. A server that lost it accepts nothing.
     turn = accept!(ctx, thread, "hello")
     Cyfr.Test.Lease.keep!()
     Arca.ControlPlane.record(Instances.a(), :lost)
@@ -165,7 +164,7 @@ defmodule Aqua.LoopTest do
   test "the brain's consented cap answers to a name, not to the ref the spec carries", %{
     ctx: ctx
   } do
-    # The brain's own grant consents its cap: Aqua's names no brain.
+    # The brain's own grant consents its cap.
     {:ok, authority} = Opus.authority_for(ctx, :default, @model)
 
     # What `Aqua.Models.release/2` resolves, and so what the spec holds.
@@ -192,35 +191,13 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(run(ctx, turn), 30_000)
 
     {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
 
     # The spec holds a versioned ref, and the graph is keyed by name. Read
     # with what the spec holds, the cap is nil and the size trigger never
     # fires, which from outside looks like a request that fits.
     assert String.starts_with?(spec.brain_ref, @model <> ":")
     assert is_integer(spec.request_cap) and spec.request_cap > 0
-  end
-
-  test "the spec a turn runs on names its root run's admission as the parent call of its calls",
-       %{ctx: ctx, thread: thread} do
-    # The gate names the admission a run starts under in its context; the
-    # turn's root row takes it from there.
-    ctx = %{ctx | call_id: "call_turn_root_admission"}
-    turn = accept!(ctx, thread, "hello")
-    script!([reply("hi")])
-    assert :completed = Task.await(run(ctx, turn), 30_000)
-
-    {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
-
-    root =
-      Arca.Repo.one!(
-        from(e in "executions", where: e.id == ^pinned.root_execution_id, select: e.call_id)
-      )
-
-    assert {root, spec.call_id} == {"call_turn_root_admission", "call_turn_root_admission"}
   end
 
   test "a turn has no deadline of its own: it completes, each answer of its brain held to the " <>
@@ -233,8 +210,7 @@ defmodule Aqua.LoopTest do
     # What still bounds it is each answer of its brain, held to the brain's
     # own consented timeout.
     {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
     {:ok, name_ref} = Prima.EntryRef.to_name_ref(spec.brain_ref)
     {:ok, brain} = Prima.Authority.node_limits(spec.brain_authority, name_ref)
     assert Prima.Limits.timeout_ms(brain) == {:ok, 3 * 60_000}
@@ -245,10 +221,7 @@ defmodule Aqua.LoopTest do
     thread: thread
   } do
     turn = accept!(ctx, thread, "hello")
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-
-    assert {:error, :no_pin} =
-             Aqua.Loop.Turn.build(ctx, turn, authority: authority, excerpt?: false)
+    assert {:error, :no_pin} = Aqua.Loop.Turn.build(ctx, turn, excerpt?: false)
   end
 
   # The shipped soul is offered `card.put`: its turn is told how to write
@@ -256,12 +229,11 @@ defmodule Aqua.LoopTest do
   # read as the turn is built.
   test "the soul's turn is told to write cards, and its facts count the room's open and waiting cards",
        %{ctx: ctx, thread: daily} do
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
     script!([reply("one"), reply("two")])
 
     spec = fn turn ->
       {:ok, pinned} = Tape.turn(ctx, turn.id)
-      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
+      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
       spec
     end
 
@@ -309,7 +281,6 @@ defmodule Aqua.LoopTest do
       })
       |> Arca.Repo.insert!()
 
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
     script!([reply("one"), reply("two")])
 
     asked =
@@ -335,7 +306,7 @@ defmodule Aqua.LoopTest do
     # Each room's prompt, read once both requests wait, lists its own.
     for {turn, request, task} <- asked do
       {:ok, pinned} = Tape.turn(ctx, turn.id)
-      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
+      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
       # What moves by itself is handed apart, and the model reads it with
       # the instructions in one system prompt (`Aqua.Harness.Api`).
       prompt = Aqua.Prompt.system(spec.system, spec.facts)
@@ -419,7 +390,8 @@ defmodule Aqua.LoopTest do
     end
   end
 
-  defp roots, do: Prima.Slots.status(Opus.Slots).root_active
+  # The turns holding a slot of Aqua's own (`Aqua.Slots`).
+  defp turn_slots, do: Prima.Slots.status(Aqua.Slots).root_active
 
   test "request_setup.open opens the setup form for its entry and the turn goes on",
        %{ctx: ctx, thread: thread} do
@@ -720,25 +692,25 @@ defmodule Aqua.LoopTest do
     end
   end
 
-  test "a reply lands as rows before the turn ends, and the root is let go", %{
+  test "a reply lands as rows before the turn ends, and the turn's slot is given back", %{
     ctx: ctx,
     thread: thread
   } do
     turn = accept!(ctx, thread, "@aqua hello")
     script!([{:probe, self()}, reply("hi there")])
-    before = roots()
+    before = turn_slots()
 
     task = run(ctx, turn)
 
-    # While the model answers, the loop holds the root on its own process.
+    # While the model answers, the loop holds the turn's slot on its own
+    # process and no execution's: the model's call is a root of its own.
     assert_receive {:scripted_probe, worker, _child}, 10_000
 
-    assert roots() == before + 1
-    holders = Prima.Slots.status(Opus.Slots).holders
+    assert turn_slots() == before + 1
+    holders = Prima.Slots.status(Aqua.Slots).holders
     assert Enum.any?(holders, &(&1.pid == inspect(task.pid) and &1.class == :root))
-    refute Enum.any?(holders, &(&1.pid == inspect(task.pid) and &1.class == :child))
-    assert {:ok, %{status: "running", root_execution_id: root}} = Tape.turn(ctx, turn.id)
-    assert is_binary(root)
+    refute Enum.any?(Prima.Slots.status(Opus.Slots).holders, &(&1.pid == inspect(task.pid)))
+    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
     send(worker, :continue)
 
     assert :completed = Task.await(task, 30_000)
@@ -747,7 +719,7 @@ defmodule Aqua.LoopTest do
              Tape.turn(ctx, turn.id)
 
     assert is_binary(digest)
-    assert roots() == before
+    assert turn_slots() == before
     assert_receive %ThreadEvent{kind: :message, data: %{kind: "text", content: "hi there"}}, 5_000
     assert_receive %ThreadEvent{kind: :usage, data: %{input: 10, output: 5}}, 5_000
     assert_receive %ThreadEvent{kind: :turn_finished}, 5_000
@@ -755,85 +727,18 @@ defmodule Aqua.LoopTest do
     assert {:ok, [%{kind: "model", dispatch_state: "closed", outcome: "ok"}]} =
              Tape.steps(ctx, turn)
 
-    assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, root)
-
     assert [%{execution_id: child}] =
              Enum.filter(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
-    assert %{status: "completed", parent_execution_id: ^root} =
+    turn_id = turn.id
+
+    assert %{status: "completed", parent_execution_id: nil, turn_id: ^turn_id} =
              Arca.Repo.get(Arca.Schemas.Execution, child)
   end
 
-  test "the keeper renews nothing from the turn's terminal write until the release stops it", %{
-    ctx: ctx,
-    thread: thread
-  } do
-    script!([])
-    Cyfr.Test.KeeperProbe.watch()
-
-    keeper_suspended_at_end!(fn ->
-      turn = accept!(ctx, thread, "@aqua hello")
-      ScriptedWorker.script([reply("hi there")])
-      assert :completed = Task.await(run(ctx, turn), 30_000)
-    end)
-  end
-
-  test "a turn that never ran ends with its keeper suspended too", %{ctx: ctx, thread: thread} do
-    start_supervised!(
-      {ScriptedWorker,
-       ref: @model,
-       script: [],
-       describe: {:declined, %{"kind" => "unknown-model", "message" => "not a model"}}}
-    )
-
-    Cyfr.Test.KeeperProbe.watch()
-
-    keeper_suspended_at_end!(fn ->
-      turn = accept!(ctx, thread, "@aqua hello")
-      assert {:failed, {:unknown_model, _}} = Task.await(run(ctx, turn), 30_000)
-    end)
-  end
-
-  @keeper_runs 5
-
-  # Runs `scenario`, a fresh turn each time, until the probe reads the one
-  # attempt-ending write's keeper as suspended. The probe answers `:unknown`
-  # when its look ran out before the keeper settled, which says neither, so
-  # the scenario runs again, at most `@keeper_runs` times; `:renewing`, or
-  # any other count of writes, fails at once.
-  defp keeper_suspended_at_end!(scenario, seen \\ []) do
-    scenario.()
-
-    case attempt_endings() do
-      [:suspended] ->
-        :ok
-
-      [:unknown] = observed when length(seen) + 1 < @keeper_runs ->
-        keeper_suspended_at_end!(scenario, [observed | seen])
-
-      [:unknown] = observed ->
-        flunk(
-          "the keeper's state at the attempt's end stayed inconclusive over " <>
-            "#{@keeper_runs} runs: #{inspect(Enum.reverse([observed | seen]))}"
-        )
-
-      observed ->
-        flunk(
-          "expected one attempt-ending write with its keeper suspended, read #{inspect(observed)}"
-        )
-    end
-  end
-
-  defp attempt_endings do
-    receive do
-      {:attempt_ended, state} -> [state | attempt_endings()]
-    after
-      0 -> []
-    end
-  end
-
   # The files hand is not scripted: it runs on the runtime's worker service.
-  test "hands run as children in workers, reads beside each other, and the response is persisted before they run",
+  test "hands run as roots of their own naming the turn, in workers, reads beside each other, " <>
+         "and the response is persisted before they run",
        %{
          ctx: ctx,
          thread: thread
@@ -862,16 +767,16 @@ defmodule Aqua.LoopTest do
              %{kind: "model"}
            ] = steps
 
+    turn_id = turn.id
+
     for step <- [list, tree] do
       assert step.dispatch_state == "closed"
       assert step.outcome == "ok"
       assert is_binary(step.result_message_id)
       assert is_binary(step.child_execution_id)
 
-      assert %{status: "completed", parent_execution_id: root} =
+      assert %{status: "completed", parent_execution_id: nil, turn_id: ^turn_id} =
                Arca.Repo.get(Arca.Schemas.Execution, step.child_execution_id)
-
-      assert root == turn_root(ctx, turn)
     end
 
     # The response's rows: the text, one tool_call per call, then results.
@@ -888,10 +793,69 @@ defmodule Aqua.LoopTest do
              "text"
            ]
 
-    # Nothing stays charged against the turn's reservation.
-    {:ok, %{budget_id: budget_id}} = Tape.turn(ctx, turn.id)
-    assert {:ok, []} = Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), budget_id)
     assert_receive %ThreadEvent{kind: :tool_activity, data: %{entries: [_ | _]}}, 5_000
+  end
+
+  # A turn's authority is its whole one (`Prima.Authority.turn/3`), whose
+  # budget caps the calls that run beside each other at ten: an eleventh
+  # read waits for one of the ten to end, then runs.
+  test "eleven reads beside each other all run at the turn's cap of ten, the eleventh once " <>
+         "one of the ten ends",
+       %{ctx: ctx, thread: thread} do
+    list = %{"action" => "list", "path" => "data"}
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.files"], script: []})
+
+    # Items are taken as each run plays: each of the first ten reads holds,
+    # the read let go first answers, the eleventh holds, and every read let
+    # go after it answers.
+    ScriptedWorker.script(
+      [calls(for n <- 1..11, do: {"c#{n}", "files", list})] ++
+        List.duplicate({:hold, self()}, 10) ++
+        [{:ok, []}, {:hold, self()}] ++
+        List.duplicate({:ok, []}, 10) ++ [reply("looked")]
+    )
+
+    turn = accept!(ctx, thread, "@aqua look around")
+    task = run(ctx, turn)
+    [{first, first_id} | others] = for _ <- 1..10, do: held_run!()
+
+    # The loop waits on the ten it started, the eleventh not started.
+    idle!(Aqua.Loop.holder(Instances.a(), turn.id))
+    {:ok, steps} = Tape.steps(ctx, turn)
+    {ten, [eleventh]} = steps |> Enum.filter(&(&1.kind == "tool")) |> Enum.split(10)
+    assert Enum.map(ten, & &1.dispatch_state) == List.duplicate("dispatched", 10)
+    assert eleventh.dispatch_state == "proposed"
+
+    assert Enum.sort([first_id | Enum.map(others, &elem(&1, 1))]) ==
+             Enum.sort(Enum.map(ten, & &1.child_execution_id))
+
+    # One of the ten ends, and only then does the eleventh run.
+    send(first, :continue)
+    {last, last_id} = held_run!()
+    assert last_id == eleventh.child_execution_id
+    {:ok, steps} = Tape.steps(ctx, turn)
+
+    assert %{dispatch_state: "closed", outcome: "ok"} =
+             Enum.find(steps, &(&1.child_execution_id == first_id))
+
+    for {runner, _id} <- [{last, last_id} | others], do: send(runner, :continue)
+    assert :completed = Task.await(task, 60_000)
+
+    {:ok, steps} = Tape.steps(ctx, turn)
+
+    assert for(%{kind: "tool"} = step <- steps, do: {step.dispatch_state, step.outcome}) ==
+             List.duplicate({"closed", "ok"}, 11)
+
+    # Ten is the cap of the turn's own authority.
+    {:ok, pinned} = Tape.turn(ctx, turn.id)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+    assert spec.authority.budget.cap == 10
+  end
+
+  # The next scripted run that holds: its player and its execution's id.
+  defp held_run! do
+    assert_receive {:scripted_probe, runner, execution_id}, 30_000
+    {runner, execution_id}
   end
 
   # ---------------------------------------------------------------------------
@@ -956,13 +920,13 @@ defmodule Aqua.LoopTest do
                line("text", agent, name, "tidied", turn_id)
              ]
 
-      # The note was kept in the turn's chain, on the guest plane: its
-      # provenance comes from the host's lineage, never from the call's
-      # own arguments, and it names Aqua as its keeper.
+      # The note was kept from the turn, on the guest plane: its provenance
+      # comes from the host's lineage, never from the call's own arguments.
+      # It names the turn's thread and no execution, since a turn is none,
+      # and Aqua as its keeper.
       room_id = room.id
-      root = turn.root_execution_id
 
-      assert {:ok, %{content: "all well", thread: ^room_id, execution: ^root, kept_by: ^agent}} =
+      assert {:ok, %{content: "all well", thread: ^room_id, execution: nil, kept_by: ^agent}} =
                Aqua.Notes.read(ctx, "status")
 
       # The hand's child ran the write.
@@ -987,18 +951,18 @@ defmodule Aqua.LoopTest do
 
     # The file as it stood before `tools:`, still holding `tool_policy:`.
     actor = Sanctum.Context.actor(ctx)
-    {:ok, bytes} = Arca.get(actor, Compendium.AquaPath.soul_file())
+    {:ok, bytes} = Arca.get(actor, Aqua.Files.Path.soul_file())
 
     held =
       String.replace(bytes, "title: Aqua\n", "title: Aqua\ntool_policy:\n  notes.keep: auto\n")
 
     refute held == bytes
-    :ok = Arca.put(actor, Compendium.AquaPath.soul_file(), held)
-    assert {:error, :tool_policy_retired} = Compendium.AgentIndex.snapshot(ctx, "aqua")
+    :ok = Arca.put(actor, Aqua.Files.Path.soul_file(), held)
+    assert {:error, :tool_policy_retired} = Aqua.Files.Index.snapshot(ctx, "aqua")
 
     unrun = post!(ctx, thread, "and now?")
     line = Prima.AgentRef.tool_policy_retired()
-    assert %{status: "failed", agent: "aqua", error: ^line, root_execution_id: nil} = unrun
+    assert %{status: "failed", agent: "aqua", error: ^line, athanor_generation: nil} = unrun
     turn_id = unrun.id
 
     assert for(%{turn_id: ^turn_id} = line <- lines(ctx, thread.id), do: line) == [
@@ -1027,17 +991,17 @@ defmodule Aqua.LoopTest do
     assert %{status: "completed", agent: "aqua"} = answered
 
     actor = Sanctum.Context.actor(ctx)
-    {:ok, bytes} = Arca.get(actor, Compendium.AquaPath.soul_file())
+    {:ok, bytes} = Arca.get(actor, Aqua.Files.Path.soul_file())
     held = String.replace(bytes, "tools:\n", "tools:\n  - storage.*\n", global: false)
     refute held == bytes
-    :ok = Arca.put(actor, Compendium.AquaPath.soul_file(), held)
+    :ok = Arca.put(actor, Aqua.Files.Path.soul_file(), held)
 
     assert {:error, {:tools_invalid_entry, "storage.*"}} =
-             Compendium.AgentIndex.snapshot(ctx, "aqua")
+             Aqua.Files.Index.snapshot(ctx, "aqua")
 
     unrun = post!(ctx, thread, "and now?")
     line = Prima.AgentRef.tools_entry_invalid("storage.*")
-    assert %{status: "failed", agent: "aqua", error: ^line, root_execution_id: nil} = unrun
+    assert %{status: "failed", agent: "aqua", error: ^line, athanor_generation: nil} = unrun
     turn_id = unrun.id
 
     assert for(%{turn_id: ^turn_id} = line <- lines(ctx, thread.id), do: line) == [
@@ -1061,8 +1025,7 @@ defmodule Aqua.LoopTest do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "tools" => nil})
 
-    consent!(ctx, "aqua")
-    {:ok, bytes} = Arca.get(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+    {:ok, bytes} = Arca.get(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
     refute bytes =~ "tools:"
 
     bare = accept!(ctx, thread, "@aqua hello again")
@@ -1152,31 +1115,21 @@ defmodule Aqua.LoopTest do
     child
   end
 
-  # The crew's one grant, Aqua's, walked again as a person walks it; it
-  # names no brain, whose own grant holds its key. A crew member holds no
-  # grant of its own, so there is none to walk for it.
-  defp consent!(ctx, name) do
-    if Prima.AgentRef.soul?(name),
-      do: walk!(ctx, %{ref: @soul}),
-      else: :ok
-  end
-
   # A crew member of the athanor's own, on the soul's brain.
   defp member!(ctx, name, title) do
     :ok =
       Arca.put(
         Sanctum.Context.actor(ctx),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{title}\ndescription: Reads and tidies.\nbrain_ref: #{@model}\n" <>
           "model: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    consent!(ctx, name)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   # A person's post into `room` through its runner, as the console sends
-  # it, in a filled athanor (`Sanctum.Provisioning.ready/1`): the turn it
+  # it, with Aqua's files seeded (`Aqua.Files.Seed.ensure/1`): the turn it
   # opened, once that turn has ended.
   defp post!(ctx, room, text), do: ended!(ctx, send!(ctx, room, text))
 
@@ -1287,10 +1240,8 @@ defmodule Aqua.LoopTest do
 
           %{
             status: turn.status,
-            paused_reason: turn.paused_reason,
             recovery_attempts: turn.recovery_attempts,
             recovery_limit: turn.recovery_limit,
-            launch_step_id: turn.launch_step_id,
             steps: steps,
             loop: holder,
             runner: live_pid(Aqua.Runner.whereis(Instances.a(), turn.thread_id)),
@@ -1477,7 +1428,6 @@ defmodule Aqua.LoopTest do
              files.write)
       })
 
-    consent!(ctx, "aqua")
     turn = accept!(ctx, thread, "@aqua read it")
     script!([calls([{"c1", "files.read", %{"path" => "data/storage/k.json"}}]), reply("done")])
     assert :completed = Task.await(run(ctx, turn), 60_000)
@@ -1543,48 +1493,30 @@ defmodule Aqua.LoopTest do
   end
 
   # A call that runs is still the chain's to admit (§5.4): it goes through
-  # the gate, in the chain, under the authority as it stands when the call
-  # is made, whatever the turn's offered set let run.
-  test "a call whose authority was withdrawn while the model answered is refused at the gate",
+  # the gate, in the chain, whatever the turn's offered set let run, with
+  # the lineage the host stamps, never one the model wrote. A turn has no
+  # admitting call, so the decision names no parent call.
+  test "a turn's catalog call is decided at the gate in the chain, its request-log row " <>
+         "carrying the turn's lineage and no execution's",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua keep a note")
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, admitted_before} = Arca.DecisionLog.list(actor, tool: "notes", admission: :admitted)
 
     script!([
-      {:hold, self()},
       calls([{"c1", "notes", %{"action" => "keep", "name" => "n", "content" => "remember"}}]),
-      reply("not kept")
+      reply("kept")
     ])
 
-    task = run(ctx, turn)
-    assert_receive {:scripted_probe, worker, _}, 30_000
-    {:ok, running} = Tape.turn(ctx, turn.id)
-    actor = Sanctum.Context.actor(ctx)
-    {:ok, refused_before} = Arca.DecisionLog.list(actor, tool: "notes", admission: :refused)
-
-    # The invoke budget the call needs is withdrawn: the turn's
-    # reservation admits no further charge.
-    {1, _} =
-      Arca.Repo.update_all(
-        from(r in Arca.Schemas.BudgetReservation, where: r.id == ^running.budget_id),
-        set: [cap: 0]
-      )
-
-    send(worker, :continue)
-    _ = Task.await(task, 60_000)
-
+    assert :completed = Task.await(run(ctx, turn), 60_000)
     {:ok, steps} = Tape.steps(ctx, turn)
 
-    assert %{dispatch_state: "closed", outcome: "denied"} =
-             Enum.find(steps, &(&1.action == "keep"))
+    assert %{dispatch_state: "closed", outcome: "ok"} =
+             keep = Enum.find(steps, &(&1.action == "keep"))
 
-    assert {:error, _} = Aqua.Notes.read(ctx, "n")
+    assert {:ok, %{content: "remember"}} = Aqua.Notes.read(ctx, "n")
 
-    # The refusal is the chain's: the one authority refusal of a notes call
-    # the turn made, decided in the chain. The turn's root records no
-    # admission call here, so the decision's parent is nil and names
-    # nothing; the call's request-log row carries the host-stamped lineage
-    # the gate judged it under, which names this turn's root and thread.
-    {:ok, refused} = Arca.DecisionLog.list(actor, tool: "notes", admission: :refused)
+    {:ok, admitted} = Arca.DecisionLog.list(actor, tool: "notes", admission: :admitted)
     user_id = ctx.user_id
 
     assert [
@@ -1593,16 +1525,22 @@ defmodule Aqua.LoopTest do
                plane: :in_chain,
                action: "keep",
                user_id: ^user_id,
-               refusal_class: :forbidden
+               parent_call_id: nil
              }
-           ] = refused -- refused_before
+           ] = admitted -- admitted_before
 
-    root = running.root_execution_id
-    thread_id = thread.id
-    assert is_binary(root) and is_binary(thread_id)
+    {:ok, %{fence: fence}} = Tape.turn(ctx, turn.id)
     %Arca.Schemas.McpLog{input: input} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
 
-    assert %{"root_execution_id" => ^root, "thread_id" => ^thread_id} = Jason.decode!(input)
+    assert Map.take(
+             Jason.decode!(input),
+             ~w(turn_id fence step_id thread_id root_execution_id parent_execution_id attempt)
+           ) == %{
+             "turn_id" => turn.id,
+             "fence" => fence,
+             "step_id" => keep.id,
+             "thread_id" => thread.id
+           }
   end
 
   test "a turn pins the brain release it runs on; its continuation runs only that release, and only one of Aqua's brains",
@@ -1624,17 +1562,12 @@ defmodule Aqua.LoopTest do
     # Aqua's brains: a release of the list not installed here, and an
     # installed reagent the list does not name, whatever it exports, are
     # refused.
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-
     for {ref, refusal} <- [
           {"r:local.openai:0.0.1", :brain_not_installed},
           {"r:local.files:1.0.0", :not_a_brain}
         ] do
       assert {:error, {^refusal, ^ref}} =
-               Aqua.Loop.Turn.build(ctx, %{paused | brain_ref: ref},
-                 authority: authority,
-                 excerpt?: false
-               )
+               Aqua.Loop.Turn.build(ctx, %{paused | brain_ref: ref}, excerpt?: false)
     end
 
     # The sender's next line continues it.
@@ -2196,7 +2129,7 @@ defmodule Aqua.LoopTest do
 
   test "a policy refusal is the call's own result; a dead worker stops the turn, and the sender's next line continues it with reads only",
        %{ctx: ctx, thread: thread} do
-    before = roots()
+    before = turn_slots()
     turn = accept!(ctx, thread, "@aqua do things")
 
     start_supervised!(
@@ -2212,11 +2145,8 @@ defmodule Aqua.LoopTest do
     ])
 
     assert {:paused, :uncertain} = Task.await(run(ctx, turn), 60_000)
-
-    assert {:ok, %{status: "paused", paused_reason: "uncertain"} = paused} =
-             Tape.turn(ctx, turn.id)
-
-    assert roots() == before
+    assert {:ok, %{status: "paused"} = paused} = Tape.turn(ctx, turn.id)
+    assert turn_slots() == before
 
     {:ok, steps} = Tape.steps(ctx, turn)
 
@@ -2269,7 +2199,7 @@ defmodule Aqua.LoopTest do
 
     assert {:ok, %{content: content}} = Tape.message(ctx, write.result_message_id)
     assert content =~ "outcome is unknown"
-    assert roots() == before
+    assert turn_slots() == before
   end
 
   test "the shared thread's excerpt reaches the model and never the retained input", %{
@@ -2708,27 +2638,29 @@ defmodule Aqua.LoopTest do
     refute Enum.any?(thread_events(drain()), &match?({:consent_required, _}, &1))
   end
 
-  test "a turn offers the provider's search only when its grant carries it, and its search " <>
-         "reads no thread",
+  test "a turn offers the provider's search only when the soul's list names it, and its " <>
+         "search reads no thread",
        %{ctx: ctx, thread: thread} do
     start_supervised!(
       {ScriptedWorker,
        ref: @model, script: [reply("searched"), reply("kept")], provider_tools: ["web_search"]}
     )
 
-    # The shipped soul turns search on, and its first fill's grant carries it.
+    # The shipped soul's list names the search, so the turn's authority
+    # carries it.
     searched = accept!(ctx, thread, "@aqua look it up")
     assert :completed = Task.await(run(ctx, searched), 30_000)
     assert chat_provider_tools() == [["web_search"]]
     assert read_threads(ctx, searched) == []
 
-    # The person narrows the soul's grant to every tool but the search; the
-    # soul's file and its tools are left as they were.
-    {_, head, _} = consent_head!(ctx, @soul)
-    {:ok, blob} = Prima.Authority.Blob.parse(head.resolved_policy)
-    {:ok, ingress} = Prima.Authority.Blob.ingress(blob, @soul)
-    assert "native_search" in ingress.tools
-    commit_soul!(ctx, ingress.tools -- ["native_search"])
+    # The person takes the search off the soul's list, every other tool
+    # left on it.
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "update",
+        "name" => "aqua",
+        "tools_remove" => ["native_search"]
+      })
 
     # A thread of its own, so nothing the first turn read is carried in.
     {:ok, fresh} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -2742,29 +2674,6 @@ defmodule Aqua.LoopTest do
     for %{input: %{"function" => @chat, "args" => %{"request" => params}}} <-
           ScriptedWorker.calls(),
         do: params["provider-tools"]
-  end
-
-  defp consent_head!(ctx, ref) do
-    {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
-    {:ok, row, refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile.id)
-    {profile, row, refs}
-  end
-
-  # The soul's grant committed again, its ingress narrowed to `tools`.
-  defp commit_soul!(ctx, tools) do
-    decisions = %{ref: @soul, subset: %{@soul => %{"tools" => tools}}}
-
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: @soul})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
   end
 
   test "the step cap ends a turn that never stops calling", %{ctx: ctx, thread: thread} do
@@ -2941,11 +2850,6 @@ defmodule Aqua.LoopTest do
     end
   end
 
-  defp turn_root(ctx, turn) do
-    {:ok, %{root_execution_id: root}} = Tape.turn(ctx, turn.id)
-    root
-  end
-
   # ---------------------------------------------------------------------------
   # Launches
   # ---------------------------------------------------------------------------
@@ -3026,7 +2930,15 @@ defmodule Aqua.LoopTest do
   end
 
   defp pins(turn),
-    do: Map.take(turn, [:profile_id, :consent_id, :agent_capability_digest, :root_execution_id])
+    do:
+      Map.take(turn, [
+        :agent_revision_digest,
+        :agent_capability_digest,
+        :athanor_generation,
+        :brain_ref,
+        :brain_profile_id,
+        :brain_consent_id
+      ])
 
   test "a named-account grant leaves the running turn pinned and only a new turn uses it", %{
     ctx: ctx,
@@ -3091,7 +3003,6 @@ defmodule Aqua.LoopTest do
     refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
 
     pinned = pins(ended)
-    {:ok, soul_before} = Opus.authority_for(ctx, {:id, ended.profile_id}, @soul)
 
     # The person grants "Supabase 2" on the app's own profile.
     supabase = disclosed_entry!(ctx, "#{app} supabase 2")
@@ -3104,15 +3015,11 @@ defmodule Aqua.LoopTest do
       ]
     })
 
-    # The ended turn's pinned authority is what it was: the grant is the
-    # app's, never the turn's.
+    # The ended turn's pins are what they were: the grant is the app's,
+    # never the turn's.
     {:ok, after_grant} = Tape.turn(ctx, first.id)
     assert pins(after_grant) == pinned
     assert after_grant.status == "failed"
-    {:ok, soul_after} = Opus.authority_for(ctx, {:id, ended.profile_id}, @soul)
-    assert soul_before.consent_id == ended.consent_id
-    assert soul_after.consent_id == ended.consent_id
-    assert soul_after.resources == soul_before.resources
 
     # The retry is a new turn: its launch is decided on the entry
     # "Supabase 2" resolves to now, and runs at once.
@@ -3415,8 +3322,8 @@ defmodule Aqua.LoopTest do
   end
 
   test "a launch runs at once, on the daily thread and in a workspace thread: " <>
-         "dispatched once, its step closed with the run's result, the root let go and taken " <>
-         "back around it",
+         "dispatched once, its step closed with the run's result, the turn running on its " <>
+         "slot beside it and going on only once it ended",
        %{ctx: ctx, thread: daily} do
     app = quiet_app!(ctx)
     {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "We are planning a trip.")
@@ -3433,7 +3340,7 @@ defmodule Aqua.LoopTest do
              "args" => %{}
            }}
         ]),
-        {:probe, self()},
+        {:hold, self()},
         {:output, %{"answered" => true}},
         reply("after the launch")
       ])
@@ -3442,12 +3349,21 @@ defmodule Aqua.LoopTest do
       turn = accept!(ctx, room, "@aqua run it")
       task = run(ctx, turn)
 
-      # While the app runs, the turn's root is let go around it.
+      # While the app runs, the turn runs on, the loop holding its slot,
+      # and asks its model nothing more.
       assert_receive {:scripted_probe, runner, root_id}, 30_000
-      assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
+      assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
+
+      assert Enum.any?(
+               Prima.Slots.status(Aqua.Slots).holders,
+               &(&1.pid == inspect(task.pid) and &1.class == :root)
+             )
+
+      {:ok, steps} = Tape.steps(ctx, turn)
+      assert Enum.count(steps, &(&1.kind == "model")) == 1
       send(runner, :continue)
 
-      # Taken back, the turn asks its model again and ends.
+      # The launch ended, the turn asks its model again and ends.
       assert :completed = Task.await(task, 60_000)
       {:ok, steps} = Tape.steps(ctx, turn)
       assert Enum.count(steps, &(&1.kind == "model")) == 2
@@ -3499,7 +3415,7 @@ defmodule Aqua.LoopTest do
     Process.exit(runner, :kill)
 
     assert {:paused, :uncertain} = Task.await(task, 60_000)
-    assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, turn.id)
+    assert {:ok, %{status: "paused"}} = Tape.turn(ctx, turn.id)
     {:ok, steps} = Tape.steps(ctx, turn)
 
     assert %{dispatch_state: "uncertain"} =
@@ -3511,8 +3427,7 @@ defmodule Aqua.LoopTest do
 
   test "a launch by a soul whose tools name no execution.run is refused as not offered",
        %{ctx: ctx, thread: thread} do
-    # The soul's own definition stops naming execution.run, and its grant
-    # is walked again for the shape that moved.
+    # The soul's own definition stops naming execution.run.
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{
         "action" => "update",
@@ -3520,7 +3435,6 @@ defmodule Aqua.LoopTest do
         "tools_remove" => ["execution.run"]
       })
 
-    consent!(ctx, "aqua")
     turn = accept!(ctx, thread, "@aqua launch the model")
 
     script!([
@@ -3566,7 +3480,7 @@ defmodule Aqua.LoopTest do
     Process.exit(runner, :kill)
 
     assert {:paused, :uncertain} = Task.await(task, 60_000)
-    assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, turn.id)
+    assert {:ok, %{status: "paused"}} = Tape.turn(ctx, turn.id)
     {:ok, steps} = Tape.steps(ctx, turn)
 
     assert %{dispatch_state: "uncertain", outcome: "uncertain"} =
@@ -3627,8 +3541,8 @@ defmodule Aqua.LoopTest do
     )
   end
 
-  test "a launch whose result could not be kept ends the loop unwritten, its root never taken " <>
-         "back",
+  test "a launch whose result could not be kept ends the loop unwritten, the turn left running " <>
+         "for its runner to settle",
        %{ctx: ctx, thread: thread} do
     %{turn: turn, result: result} =
       launch_through_loop!(ctx, thread, {:output, %{"answered" => true}}, fn _root_id ->
@@ -3639,30 +3553,7 @@ defmodule Aqua.LoopTest do
       end)
 
     assert {:unwritten, _} = result
-    assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
-  end
-
-  test "a launch whose root cannot be taken back stops the turn paused around it, and nothing after it runs",
-       %{ctx: ctx, thread: thread} do
-    # The athanor is archived while the launched app runs, and the app then
-    # fails on its own: its failure is known, and the turn's root no longer
-    # stands, so no try takes it back.
-    %{turn: turn, result: result} =
-      launch_through_loop!(ctx, thread, {:error, "the app failed"}, fn _root_id ->
-        assert %{status: "archived"} = Sanctum.TestContext.archive!(ctx.athanor_id)
-      end)
-
-    assert result == {:paused, :launch}
-    assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
-    {:ok, steps} = Tape.steps(ctx, turn)
-
-    assert %{dispatch_state: "closed", outcome: "error"} =
-             Enum.find(steps, &(&1.kind == "launch"))
-
-    assert Enum.count(steps, &(&1.kind == "model")) == 1
-
-    assert [_proposed_the_launch] =
-             Enum.filter(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
+    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
   end
 
   describe "a page's call the host proposes" do
@@ -3850,12 +3741,20 @@ defmodule Aqua.LoopTest do
       assert [%{kind: "page_call"}, %{kind: "page_result"}] = page_rows(ctx, thread)
     end
 
-    test "a page's launch told while the model answers waits for that answer, then runs " <>
-           "before the round's own calls with the root let go and taken back around it",
+    test "a page's launch told while the model answers runs at once beside it, the turn " <>
+           "running on, and the model is not asked again",
          %{ctx: ctx, thread: thread} do
       app = quiet_app!(ctx)
       start_supervised!({ScriptedWorker, ref: [@model, app], script: []})
-      ScriptedWorker.script([{:probe, self()}, reply("done"), {:output, %{"answered" => true}}])
+
+      # Items are taken as each run plays: the model's run holds at the
+      # first, the launched app's at the second.
+      ScriptedWorker.script([
+        {:hold, self()},
+        {:hold, self()},
+        {:output, %{"answered" => true}},
+        reply("done")
+      ])
 
       turn = accept!(ctx, thread, "@aqua show it")
       task = run(ctx, turn)
@@ -3868,15 +3767,16 @@ defmodule Aqua.LoopTest do
           "args" => %{}
         })
 
-      read = page!(ctx, turn, "entry.list", %{})
-
-      # The loop took the notice: the read ran, the launch did not, and
-      # the root was never let go under the model's run.
-      until!(fn -> step!(ctx, turn, read.id).dispatch_state == "closed" end)
-      assert %{dispatch_state: "proposed"} = step!(ctx, turn, launch.id)
+      # The loop took the notice: the app runs while the model's step is
+      # still open, and the turn runs on beside both.
+      assert_receive {:scripted_probe, runner, _root_id}, 30_000
+      assert %{dispatch_state: "dispatched"} = step!(ctx, turn, launch.id)
+      {:ok, [%{kind: "model", dispatch_state: "dispatched"} | _]} = Tape.steps(ctx, turn)
       assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
-      send(model, :continue)
+      send(runner, :continue)
 
+      until!(fn -> step!(ctx, turn, launch.id).dispatch_state == "closed" end)
+      send(model, :continue)
       assert :completed = Task.await(task, 60_000)
 
       assert %{outcome: "ok", kind: "launch", result_message_id: result} =
@@ -3926,7 +3826,7 @@ defmodule Aqua.LoopTest do
       Process.exit(runner, :kill)
 
       assert {:paused, :uncertain} = Task.await(task, 60_000)
-      assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, turn.id)
+      assert {:ok, %{status: "paused"}} = Tape.turn(ctx, turn.id)
       {:ok, steps} = Tape.steps(ctx, turn)
 
       assert [%{kind: "model", dispatch_state: "closed", outcome: "error"} = model, _page] =
@@ -4060,8 +3960,8 @@ defmodule Aqua.LoopTest do
       assert Enum.all?(ScriptedWorker.calls(), &(&1.input["function"] in [@describe, @chat]))
     end
 
-    test "a page's launch whose request ends while it waits for the model's answer is " <>
-           "skipped and runs nothing",
+    test "a page's launch whose request ends before the loop reads it is skipped and runs " <>
+           "nothing",
          %{ctx: ctx, thread: thread} do
       app = quiet_app!(ctx)
       start_supervised!({ScriptedWorker, ref: [@model, app], script: []})
@@ -4071,12 +3971,16 @@ defmodule Aqua.LoopTest do
       task = run(ctx, turn)
       assert_receive {:scripted_probe, model, _child}, 30_000
 
+      # Proposed with no word to the loop, it waits for the loop's next
+      # look, after the model's answer.
       launch =
-        page!(ctx, turn, "execution.run", %{
-          "reference" => app <> ":1.0.0",
-          "function" => "api#run",
-          "args" => %{}
-        })
+        page!(
+          ctx,
+          turn,
+          "execution.run",
+          %{"reference" => app <> ":1.0.0", "function" => "api#run", "args" => %{}},
+          false
+        )
 
       {:ok, %{client_id: request}} = Tape.message(ctx, launch.message_id)
       assert {:ok, %{turn_id: turn_id}} = Tape.end_call(ctx, thread.id, request, "ended")

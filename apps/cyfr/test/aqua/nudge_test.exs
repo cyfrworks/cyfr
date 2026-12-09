@@ -474,11 +474,7 @@ defmodule Aqua.NudgeTest do
     assert tick(ctx) == %{"reminded:opened" => 1}
     assert [%{turn_id: paused} = opened] = posts(ctx, today.id)
 
-    assert_receive %ThreadEvent{
-                     kind: :turn_paused,
-                     data: %{turn_id: ^paused, reason: :uncertain}
-                   },
-                   60_000
+    assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^paused}}, 60_000
 
     :ok = set!(second, waits_since: past())
     assert tick(ctx) == %{"reminded:opened" => 1}
@@ -486,10 +482,10 @@ defmodule Aqua.NudgeTest do
     assert one == opened.id
     refute own == paused
 
-    assert %{paused: true, paused_reason: :uncertain, turn_id: ^paused, queued: 1} =
+    assert %{paused: true, turn_id: ^paused, queued: 1} =
              Aqua.Runner.state(Instances.a(), today.id, ctx.athanor_id)
 
-    assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, paused)
+    assert {:ok, %{status: "paused"}} = Tape.turn(ctx, paused)
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, own)
   end
 
@@ -902,11 +898,11 @@ defmodule Aqua.NudgeTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
           "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 end

@@ -58,7 +58,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
     # land under the test.
     Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, _} = Bootstrap.run(ctx)
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @api, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@api])
@@ -109,7 +109,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
           "options" => %{"effort" => "high", "access" => "full-access"}
         })
 
-      {:ok, %{options: stored}} = Compendium.AquaAgent.get(ctx, "openai-codex")
+      {:ok, %{options: stored}} = Aqua.Files.Agent.get(ctx, "openai-codex")
       assert stored == %{"effort" => "high", "access" => "full-access"}
 
       row =
@@ -344,9 +344,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
              status: "completed",
              error: nil,
              brain_ref: nil,
-             program: row.id,
-             paused_reason: nil,
-             launch_step_id: nil
+             program: row.id
            }
 
     assert system_lines(ctx, thread, turn) == []
@@ -362,9 +360,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
         :status,
         :error,
         :brain_ref,
-        :program,
-        :paused_reason,
-        :launch_step_id
+        :program
       ])
 
   # The thread's rows of `turn` as a person reads them.

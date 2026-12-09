@@ -51,8 +51,7 @@ defmodule Aqua.Providers.CardTest do
     {:ok, ctx: ctx, room: room}
   end
 
-  # Aqua given its two tools of cards, as its page adds a tool, and its
-  # consent given again for the shape that moved, as the person gives it.
+  # Aqua given its two tools of cards, as its page adds a tool.
   defp writes_cards!(ctx) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{
@@ -61,20 +60,7 @@ defmodule Aqua.Providers.CardTest do
         "tools_add" => ["card.put", "card.read"]
       })
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    ref = Prima.AgentRef.soul_ref()
-    decisions = %{ref: ref, selections: []}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   # A crew member on the scripted model, as the crew's own test makes one.
@@ -82,12 +68,12 @@ defmodule Aqua.Providers.CardTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
           "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
@@ -132,15 +118,15 @@ defmodule Aqua.Providers.CardTest do
 
   defp agent_of(ctx, %{execution_id: id}) do
     case Arca.Execution.get_tenant(actor(ctx), id) do
-      %{root_execution_id: root} ->
+      %{turn_id: turn_id} when is_binary(turn_id) ->
         Arca.Repo.one(
           from(t in Arca.Schemas.Turn,
-            where: t.athanor_id == ^ctx.athanor_id and t.root_execution_id == ^(root || id),
+            where: t.athanor_id == ^ctx.athanor_id and t.id == ^turn_id,
             select: t.agent
           )
         )
 
-      _another_athanors ->
+      _another_athanors_or_no_turns ->
         nil
     end
   end
@@ -186,8 +172,8 @@ defmodule Aqua.Providers.CardTest do
     results
   end
 
-  # A running turn of `agent` in `thread` with its root, as the loop
-  # starts one: Aqua's on the person's line, or a crew member's.
+  # A running turn of `agent` in `thread` under its athanor's standing, as
+  # the loop starts one: Aqua's on the person's line, or a crew member's.
   defp running!(ctx, thread, agent \\ "aqua") do
     sent_by = if agent == "aqua", do: "person", else: "aqua"
     author = if agent == "aqua", do: ctx.user_id, else: "aqua"
@@ -198,50 +184,38 @@ defmodule Aqua.Providers.CardTest do
         turn: %{agent: agent, requested_by: ctx.user_id}
       })
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_card_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
     {:ok, turn} =
       Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        profile_id: "prof_x",
-        consent_id: "consent_x",
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 
     turn
   end
 
-  # A call of the turn's own root, with the lineage the gate stamps.
-  defp in_turn(ctx, turn, args) do
-    Card.handle(
-      "card",
-      Sanctum.Context.enter_guest(ctx),
-      Map.merge(
-        %{
-          "thread_id" => turn.thread_id,
-          "root_execution_id" => turn.root_execution_id,
-          "parent_execution_id" => turn.root_execution_id
-        },
-        args
-      )
-    )
-  end
+  # The lineage the gate stamps on a call the turn makes.
+  defp lineage(turn),
+    do: %{
+      "turn_id" => turn.id,
+      "fence" => turn.fence,
+      "step_id" => "step_of_#{turn.id}",
+      "thread_id" => turn.thread_id
+    }
+
+  # The lineage the gate stamps on a call of a reagent's run in the turn's
+  # thread: it names the run's chain and no turn.
+  defp by_reagent(turn),
+    do: %{
+      "thread_id" => turn.thread_id,
+      "root_execution_id" => "exec_a_reagents_root",
+      "parent_execution_id" => "exec_a_reagents_own",
+      "attempt" => "att_a_reagents_own"
+    }
+
+  # A call of the turn's own, with the lineage the gate stamps.
+  defp in_turn(ctx, turn, args), do: card(ctx, Map.merge(lineage(turn), args))
+
+  defp card(ctx, args), do: Card.handle("card", Sanctum.Context.enter_guest(ctx), args)
 
   defp put(ctx, turn, entries), do: in_turn(ctx, turn, %{"action" => "put", "cards" => entries})
   defp read(ctx, turn, args \\ %{}), do: in_turn(ctx, turn, Map.put(args, "action", "read"))
@@ -520,18 +494,16 @@ defmodule Aqua.Providers.CardTest do
       assert {:error, :cards_not_a_turn} = read(ctx, member)
 
       soul = running!(ctx, room)
-      page = %{"called_by_page" => true}
-      reagent = %{"parent_execution_id" => "exec_a_reagents_own"}
+      page = Map.put(lineage(soul), "called_by_page", true)
 
-      for marks <- [page, reagent] do
+      for chain <- [page, by_reagent(soul)] do
         assert {:error, :cards_not_a_turn} =
-                 in_turn(ctx, soul, Map.merge(%{"action" => "put", "cards" => entry}, marks))
+                 card(ctx, Map.merge(%{"action" => "put", "cards" => entry}, chain))
 
-        assert {:error, :cards_not_a_turn} =
-                 in_turn(ctx, soul, Map.merge(%{"action" => "read"}, marks))
+        assert {:error, :cards_not_a_turn} = card(ctx, Map.merge(%{"action" => "read"}, chain))
       end
 
-      forged = %{soul | root_execution_id: "exec_forged"}
+      forged = %{soul | id: "turn_forged"}
       assert {:error, :cards_not_a_turn} = put(ctx, forged, entry)
 
       assert keys(ctx, room.id) == []
@@ -760,7 +732,8 @@ defmodule Aqua.Providers.CardTest do
           "task" => "cook it",
           "card" => key,
           "thread_id" => room.id,
-          "root_execution_id" => soul.root_execution_id
+          "turn_id" => soul.id,
+          "fence" => soul.fence
         })
 
       %{card: %{id: card_id}} = card!(ctx, room.id, key)
@@ -793,7 +766,8 @@ defmodule Aqua.Providers.CardTest do
                  "task" => "cook it",
                  "card" => "C999",
                  "thread_id" => room.id,
-                 "root_execution_id" => soul.root_execution_id
+                 "turn_id" => soul.id,
+                 "fence" => soul.fence
                })
 
       refute Enum.any?(rows(ctx, room.id), &(&1.addressee == "planner"))
@@ -810,42 +784,35 @@ defmodule Aqua.Providers.CardTest do
         "data" => Base.encode64("PNG")
       }
 
-      post = fn turn, card, marks ->
+      post = fn chain, card ->
         Aqua.Providers.Thread.handle(
           "thread",
           Sanctum.Context.enter_guest(ctx),
-          Map.merge(
-            %{
-              "action" => "post",
-              "thread_id" => turn.thread_id,
-              "root_execution_id" => turn.root_execution_id,
-              "parent_execution_id" => turn.root_execution_id,
-              "text" => "Here it is",
-              "files" => [png],
-              "card" => card
-            },
-            marks
-          )
+          Map.merge(chain, %{
+            "action" => "post",
+            "text" => "Here it is",
+            "files" => [png],
+            "card" => card
+          })
         )
       end
 
-      assert {:ok, %{posted: posted}} = post.(soul, key, %{})
+      assert {:ok, %{posted: posted}} = post.(lineage(soul), key)
 
       assert %{files: [%{post: ^posted, name: "poster.png", media_type: "image/png"}]} =
                card!(ctx, room.id, key)
 
-      assert {:error, {:not_found, "card", "C999"}} = post.(soul, "C999", %{})
+      assert {:error, {:not_found, "card", "C999"}} = post.(lineage(soul), "C999")
 
-      for marks <- [
-            %{"called_by_page" => true},
-            %{"parent_execution_id" => "exec_a_reagents_own"}
-          ] do
-        assert {:error, :cards_not_a_turn} = post.(soul, key, marks)
-      end
+      assert {:error, :cards_not_a_turn} =
+               post.(Map.put(lineage(soul), "called_by_page", true), key)
+
+      # A reagent's run names no turn in its lineage, so it posts nothing.
+      assert {:error, :not_in_a_turn} = post.(by_reagent(soul), key)
 
       {:ok, crew} = Threads.crew_thread(actor(ctx), room.id, "planner")
       member = running!(ctx, crew, "planner")
-      assert {:error, :cards_not_a_turn} = post.(member, key, %{})
+      assert {:error, :cards_not_a_turn} = post.(lineage(member), key)
       assert %{files: [_one]} = card!(ctx, room.id, key)
     end
   end
@@ -1083,12 +1050,18 @@ defmodule Aqua.Providers.CardTest do
 
     test "a page's call naming a thread that is no string is refused at the gate, before " <>
            "any provider code runs; a string reaches the provider, which refuses the page",
-         %{ctx: ctx} do
-      auth = reading_cards()
+         %{ctx: ctx, room: daily} do
+      auth = Prima.Authority.turn(Prima.AgentRef.soul_ref(), ["card.read"], [])
       chain = Sanctum.Context.enter_guest(ctx)
+      turn = running!(ctx, daily)
 
-      lineage =
-        Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth, called_by_page: true})
+      lineage = %{
+        turn_id: turn.id,
+        fence: turn.fence,
+        step_id: "step_of_#{turn.id}",
+        thread_id: turn.thread_id,
+        called_by_page: true
+      }
 
       call = fn thread ->
         Sanctum.Gate.call_in_chain("card", chain, %{"action" => "read", "thread" => thread}, auth,
@@ -1161,12 +1134,9 @@ defmodule Aqua.Providers.CardTest do
 
       soul = running!(ctx, daily)
 
-      for marks <- [
-            %{"called_by_page" => true},
-            %{"parent_execution_id" => "exec_a_reagents_own"}
-          ] do
+      for chain <- [Map.put(lineage(soul), "called_by_page", true), by_reagent(soul)] do
         assert {:error, :cards_not_a_turn} =
-                 in_turn(ctx, soul, Map.merge(%{"action" => "read"}, Map.merge(named, marks)))
+                 card(ctx, Map.merge(%{"action" => "read"}, Map.merge(named, chain)))
       end
 
       assert read_threads(ctx, member) == []
@@ -1258,47 +1228,6 @@ defmodule Aqua.Providers.CardTest do
 
       assert read_threads(ctx, ended) == []
     end
-  end
-
-  # A chain authority granting `card.read` alone, as a turn's root holds
-  # one.
-  defp reading_cards do
-    node = "r:local.card-reader"
-
-    graph = %{
-      "canonical" => "jcs-1",
-      "nodes" => %{
-        node => %{
-          "limits" => %{
-            "timeout" => "1m",
-            "max_memory_bytes" => 67_108_864,
-            "max_request_size" => 1_048_576,
-            "max_response_size" => 5_242_880,
-            "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
-            "max_concurrent_tasks" => 10
-          },
-          "edges" => %{"@ingress" => %{"tools" => ["card.read"]}}
-        }
-      }
-    }
-
-    {:ok, blob} = Prima.Authority.Blob.parse(graph)
-
-    {:ok, auth} =
-      Prima.Authority.root(
-        %{
-          profile_id: "prof-card-reader",
-          consent_id: "consent-card-reader",
-          source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{node => "sha256:card-reader"}
-        },
-        blob,
-        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
-      )
-
-    auth
   end
 
   # The turn's read threads as its row records them.
@@ -1473,13 +1402,7 @@ defmodule Aqua.Providers.CardTest do
       Aqua.Providers.Workspace.handle(
         "workspace",
         Sanctum.Context.enter_guest(ctx),
-        %{
-          "action" => "canvas",
-          "canvas" => canvas,
-          "thread_id" => turn.thread_id,
-          "root_execution_id" => turn.root_execution_id,
-          "parent_execution_id" => turn.root_execution_id
-        }
+        Map.merge(lineage(turn), %{"action" => "canvas", "canvas" => canvas})
       )
   end
 

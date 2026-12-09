@@ -482,18 +482,23 @@ defmodule Aqua.ScheduleNotes do
   # ---- the run's read ------------------------------------------------------------
 
   @doc """
-  Record that the run under `root_execution_id` read `name` at `revision`
-  (0 for no note), when `name` is its schedule's note and the run has
-  read none before: the revision its outcome is published over. A read
-  that is not a scheduled run's first read of its schedule's note records
-  nothing. Answers `:ok`, or `{:error, :unavailable}` when the store could
-  not answer.
+  Record that the run `run` read `name` at `revision` (0 for no note),
+  when `name` is its schedule's note and the run has read none before:
+  the revision its outcome is published over. `run` is a reagent run's
+  root execution id, or `{:turn, turn_id}` for a turn an Aqua line's fire
+  started. A read that is not a scheduled run's first read of its
+  schedule's note records nothing. Answers `:ok`, or
+  `{:error, :unavailable}` when the store could not answer.
   """
-  @spec read_by_run(Prima.Actor.t(), String.t(), String.t(), non_neg_integer()) ::
-          :ok | {:error, :unavailable}
-  def read_by_run(%Prima.Actor{} = actor, root_execution_id, name, revision)
-      when is_binary(root_execution_id) and is_binary(name) and is_integer(revision) do
-    case ScheduleOccurrences.unread(actor, root_execution_id) do
+  @spec read_by_run(
+          Prima.Actor.t(),
+          String.t() | {:turn, String.t()},
+          String.t(),
+          non_neg_integer()
+        ) :: :ok | {:error, :unavailable}
+  def read_by_run(%Prima.Actor{} = actor, run, name, revision)
+      when is_binary(name) and is_integer(revision) do
+    case ScheduleOccurrences.unread(actor, run) do
       {:ok, %{id: occurrence_id, schedule_id: schedule_id, metadata: metadata}} ->
         note_name =
           case Prima.OutboxRecord.keep_pair(metadata) do
@@ -502,7 +507,7 @@ defmodule Aqua.ScheduleNotes do
           end
 
         if (note_name || schedule_id) == name do
-          case ScheduleOccurrences.note_read(actor, occurrence_id, root_execution_id, revision) do
+          case ScheduleOccurrences.note_read(actor, occurrence_id, run, revision) do
             recorded when recorded in [:ok, :unchanged] -> :ok
             {:error, _} -> {:error, :unavailable}
           end

@@ -3,14 +3,13 @@
 
 defmodule Aqua.Runner.RecoveryTableTest do
   @moduledoc """
-  A turn paused around a launch, found at recovery: a launch step already
-  dispatched is an unknown outcome, so the turn is stopped uncertain on
-  it and waits for its sender, the launch never dispatched again; a
-  launch step never dispatched leaves the turn to continue, and a turn
-  another process holds is left to it. A running turn whose take finds
-  this member's slot taken by a successor refuses the plan as a lost
-  slot, with nothing written: its turns are the slot holder's. A running
-  turn taken over, and carried on, says the restart happened during it.
+  A running turn a dead runner left with its launch dispatched, found at
+  recovery, is taken over like any running turn, the launch never
+  dispatched again by the plan, and a turn another process holds is left
+  to it. A running turn whose take finds this member's slot taken by a
+  successor refuses the plan as a lost slot, with nothing written: its
+  turns are the slot holder's. A running turn taken over, and carried on,
+  says the restart happened during it.
   """
 
   use ExUnit.Case, async: false
@@ -35,37 +34,18 @@ defmodule Aqua.Runner.RecoveryTableTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_rtable_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
     {:ok, turn} =
       Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: RecoveryPolicy.max_attempts()
       })
 
     turn
   end
 
-  # The turn as `Aqua.Loop`'s launch leaves it when the server stops: the
-  # launch step proposed by a model response, dispatched when `dispatch?`,
-  # and the turn paused around it with its root let go.
-  defp paused_on_launch!(ctx, turn, dispatch?) do
+  # The turn as a dead runner leaves it mid launch: the launch step a
+  # model response proposed, dispatched, the turn still running.
+  defp launch_dispatched!(ctx, turn) do
     {:ok, model} = Tape.record_model_intent(ctx, turn, %{})
 
     {:ok, %{asks: [%{step: proposed}]}} =
@@ -103,26 +83,8 @@ defmodule Aqua.Runner.RecoveryTableTest do
         }
       )
 
-    # The pause dispatches the launch in its own write
-    # (`Arca.TurnStorage.pause/3`); one that is not left dispatched closed
-    # before its turn was taken back.
-    {:ok, %{status: "paused", paused_reason: "launch"}} =
-      Arca.TurnStorage.pause(Sanctum.Context.actor(ctx), turn.id, %{
-        fence: turn.fence,
-        reason: "launch",
-        launch_step_id: proposed.id
-      })
-
-    {:ok, dispatched} = Tape.step(ctx, proposed.id)
-
-    if dispatch? do
-      dispatched
-    else
-      {:ok, %{step: closed}} =
-        Tape.close_step(ctx, turn, dispatched, "ok", %{result: %{content: "launched"}})
-
-      closed
-    end
+    {:ok, dispatched} = Tape.mark_dispatched(ctx, turn, proposed)
+    dispatched
   end
 
   # A running turn as a dead runner leaves it holding an unknown outcome:
@@ -179,66 +141,38 @@ defmodule Aqua.Runner.RecoveryTableTest do
         &(&1.kind == "turn_aborted")
       )
 
-  test "a launch already dispatched is paused uncertain at recovery, never replayed", %{ctx: ctx} do
+  test "a running turn left with its launch dispatched is taken over like any running turn, " <>
+         "the launch never dispatched again by the plan",
+       %{ctx: ctx} do
     turn = started!(ctx)
-    launch = paused_on_launch!(ctx, turn, true)
+    launch = launch_dispatched!(ctx, turn)
     assert launch.dispatch_state == "dispatched"
     turn_id = turn.id
     assert aborted(ctx, turn) == []
 
-    assert {:ok,
-            [
-              {:wait,
-               %{id: ^turn_id, status: "paused", paused_reason: "uncertain", launch_step_id: nil}}
-            ]} = RecoveryTable.plan(ctx, turn.thread_id)
+    assert {:ok, [{:adopt, %{id: ^turn_id, status: "running", recovery_attempts: 1} = taken}]} =
+             RecoveryTable.plan(ctx, turn.thread_id)
 
-    # The launch is closed uncertain in its own generation, not dispatched
-    # again, and the turn carries one row saying it stopped on it.
-    assert {:ok,
-            %{
-              dispatch_state: "uncertain",
-              outcome: "uncertain",
-              error: "the server stopped while the application was launched",
-              generation: generation
-            }} = Tape.step(ctx, launch.id)
+    assert taken.fence > turn.fence
+
+    # The launch is left as the dead runner left it, for the adopted loop
+    # to settle as an unknown outcome: the plan dispatches nothing again.
+    assert {:ok, %{dispatch_state: "dispatched", generation: generation}} =
+             Tape.step(ctx, launch.id)
 
     assert generation == launch.generation
     {:ok, steps} = Tape.steps(ctx, turn)
     assert [%{id: only}] = Enum.filter(steps, &(&1.kind == "launch"))
     assert only == launch.id
-    assert [_covering] = aborted(ctx, turn)
-
-    # Set down, not taken over: no recovery spent, the fence unmoved.
-    assert {:ok, %{status: "paused", paused_reason: "uncertain", recovery_attempts: 0} = paused} =
-             Tape.turn(ctx, turn_id)
-
-    assert paused.fence == turn.fence
-
-    # Planned again, it still waits on its sender, and nothing is settled twice.
-    assert {:ok, [{:wait, %{id: ^turn_id, paused_reason: "uncertain"}}]} =
-             RecoveryTable.plan(ctx, turn.thread_id)
-
-    assert [_covering] = aborted(ctx, turn)
-
-    assert {:ok, %{dispatch_state: "uncertain", generation: ^generation}} =
-             Tape.step(ctx, launch.id)
+    assert [row] = aborted(ctx, turn)
+    assert {row.turn_id, Threads.payload(row)} == {turn_id, %{"restarted" => true}}
   end
 
-  test "a launch that closed leaves the turn to continue", %{ctx: ctx} do
+  test "a running turn with its launch dispatched that another process holds is left to it", %{
+    ctx: ctx
+  } do
     turn = started!(ctx)
-    launch = paused_on_launch!(ctx, turn, false)
-    turn_id = turn.id
-
-    assert {:ok, [{:continue, %{id: ^turn_id, paused_reason: "launch"}}]} =
-             RecoveryTable.plan(ctx, turn.thread_id)
-
-    assert {:ok, %{dispatch_state: "closed"}} = Tape.step(ctx, launch.id)
-    assert aborted(ctx, turn) == []
-  end
-
-  test "a dispatched launch whose turn another process holds is left to it", %{ctx: ctx} do
-    turn = started!(ctx)
-    launch = paused_on_launch!(ctx, turn, true)
+    launch = launch_dispatched!(ctx, turn)
     turn_id = turn.id
     me = self()
 
@@ -246,7 +180,11 @@ defmodule Aqua.Runner.RecoveryTableTest do
 
     assert {:ok, [{:held, %{id: ^turn_id}, ^me}]} = RecoveryTable.plan(ctx, turn.thread_id)
     assert {:ok, %{dispatch_state: "dispatched"}} = Tape.step(ctx, launch.id)
-    assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn_id)
+
+    assert {:ok, %{status: "running", fence: fence, recovery_attempts: 0}} =
+             Tape.turn(ctx, turn_id)
+
+    assert fence == turn.fence
     assert aborted(ctx, turn) == []
   end
 

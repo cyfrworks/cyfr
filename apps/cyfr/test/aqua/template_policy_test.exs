@@ -22,7 +22,7 @@ defmodule Prism.AquaTemplatePolicyTest do
     assert refused?("storage.frobnicate")
 
     {:ok, soul} =
-      Compendium.AquaAgent.parse("aqua", File.read!(Path.join(@seed, "aqua.md")))
+      Aqua.Files.Agent.parse("aqua", File.read!(Path.join(@seed, "aqua.md")))
 
     assert soul.tools != []
     unreachable = soul.tools |> Enum.filter(&refused?/1) |> Enum.sort()

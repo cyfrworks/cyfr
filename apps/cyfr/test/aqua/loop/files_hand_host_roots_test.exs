@@ -16,12 +16,11 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
 
   use ExUnit.Case, async: false
 
+  alias Aqua.Files.Path, as: AquaPath
   alias Aqua.Tape
-  alias Compendium.AquaPath
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.Bootstrap
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @files "r:local.files"
 
@@ -42,9 +41,8 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
 
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _} = Bootstrap.run(ctx)
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, @files])
 

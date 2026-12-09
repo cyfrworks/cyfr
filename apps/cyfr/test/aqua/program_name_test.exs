@@ -44,8 +44,7 @@ defmodule Aqua.ProgramNameTest do
         "model" => "opus"
       })
 
-    # A member holds no consent of its own: it runs under the crew's one
-    # grant, Aqua's, which a program brain is no dependency of.
+    # A member holds no consent of its own, and a turn needs none.
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     {:ok, thread} = Threads.crew_thread(Sanctum.Context.actor(ctx), room.id, "coder")
@@ -179,16 +178,9 @@ defmodule Aqua.ProgramNameTest do
     Jason.decode!(line)
   end
 
-  # The turn built again as a resumed loop builds it: from its row, under
-  # the authority it pinned.
+  # The turn built again as a resumed loop builds it: from its row alone.
   defp build(ctx, turn) do
     {:ok, turn} = Tape.turn(ctx, turn.id)
-
-    {:ok, authority} =
-      Opus.authority_for(ctx, {:id, turn.profile_id}, Prima.AgentRef.soul_ref(),
-        budget_id: turn.budget_id
-      )
-
-    Aqua.Loop.Turn.build(ctx, turn, authority: authority, excerpt?: false)
+    Aqua.Loop.Turn.build(ctx, turn, excerpt?: false)
   end
 end

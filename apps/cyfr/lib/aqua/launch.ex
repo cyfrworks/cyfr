@@ -245,7 +245,7 @@ defmodule Aqua.Launch do
         {:ok,
          args
          |> Map.put("action", action)
-         |> Map.drop(["parent_execution_id", "root_execution_id", "thread_id"])}
+         |> Map.drop(~w(parent_execution_id root_execution_id thread_id turn_id fence step_id))}
     end
   end
 
