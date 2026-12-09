@@ -8,7 +8,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   # in one column at narrow width with its actions in one menu.
   use PrismWeb.ConnCase, async: false
 
-  alias Compendium.PackArchive
+  alias Aqua.Files.PackArchive
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "scrolls_page_#{:rand.uniform(1_000_000)}")
@@ -66,12 +66,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     servers = view |> element("#aqua-sheet-servers") |> render()
     for name <- ["inline-one", "from-file", "dot-mcp"], do: assert(servers =~ name)
 
-    {:ok, shown} = Compendium.Packs.sheet(ctx, servers_pack(), "srv.tar.gz")
+    {:ok, shown} = Aqua.Files.Packs.sheet(ctx, servers_pack(), "srv.tar.gz")
     view |> element("#aqua-sheet-confirm") |> render_click()
 
     settled(fn -> has_element?(view, "#aqua-pack-srv") end, "the brought pack's card")
     {:ok, raw} = Arca.get(actor, ~w(aqua scrolls srv .cyfr-pack.json))
-    assert {:ok, %{origin: "brought", agreed: agreed}} = Compendium.Packs.decode_record(raw)
+    assert {:ok, %{origin: "brought", agreed: agreed}} = Aqua.Files.Packs.decode_record(raw)
     assert agreed == shown.agreed
 
     # A scroll its author kept from the model is marked so on the card,
@@ -87,7 +87,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     refute has_element?(view, "#aqua-scroll-open button[phx-click=scroll_edit]")
 
     view |> element("#aqua-scroll-open button[phx-click=scroll_copy]") |> render_click()
-    assert {:ok, %{name: "mine:look"}} = Compendium.skill(ctx, "mine:look")
+    assert {:ok, %{name: "mine:look"}} = Aqua.skill(ctx, "mine:look")
   end
 
   test "a name taken while the New pack form was open is refused at Save", %{
@@ -114,7 +114,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     })
     |> render_submit()
 
-    assert {:error, :not_found} = Compendium.skill(ctx, "garden:roses")
+    assert {:error, :not_found} = Aqua.skill(ctx, "garden:roses")
   end
 
   test "a declaration the sheet cannot read is named by its key, never left out", %{conn: conn} do
@@ -154,8 +154,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
     settled(fn -> has_element?(view, "#aqua-pack-garden") end, "the new pack's card")
     {:ok, raw} = Arca.get(actor, ~w(aqua scrolls garden .cyfr-pack.json))
-    assert {:ok, %{origin: "own", on: true}} = Compendium.Packs.decode_record(raw)
-    assert {:ok, %{body: "Prune in March."}} = Compendium.skill(ctx, "garden:roses")
+    assert {:ok, %{origin: "own", on: true}} = Aqua.Files.Packs.decode_record(raw)
+    assert {:ok, %{body: "Prune in March."}} = Aqua.skill(ctx, "garden:roses")
 
     for {name, says} <- [
           {"garden", "already here"},
@@ -178,7 +178,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
       view |> section() |> render_click("editor_cancel", %{})
     end
 
-    assert {:error, :not_found} = Compendium.skill(ctx, "garden:more")
+    assert {:error, :not_found} = Aqua.skill(ctx, "garden:more")
 
     # New scroll and Edit in a pack of the person's own.
     view |> section() |> render_click("scroll_new", %{"pack" => "garden"})
@@ -191,7 +191,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     })
     |> render_submit()
 
-    assert {:ok, %{body: "Climb."}} = Compendium.skill(ctx, "garden:ivy")
+    assert {:ok, %{body: "Climb."}} = Aqua.skill(ctx, "garden:ivy")
 
     view |> section() |> render_click("scroll_open", %{"pack" => "garden", "folder" => "ivy"})
     view |> section() |> render_click("scroll_edit", %{})
@@ -200,7 +200,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     |> form("#aqua-scroll-editor", %{"description" => "d", "content" => "Climb higher."})
     |> render_submit()
 
-    assert {:ok, %{body: "Climb higher."}} = Compendium.skill(ctx, "garden:ivy")
+    assert {:ok, %{body: "Climb higher."}} = Aqua.skill(ctx, "garden:ivy")
 
     # Delete: asked first, then the scroll's folder goes, as Files deletes it.
     view |> section() |> render_click("scroll_open", %{"pack" => "garden", "folder" => "ivy"})
@@ -212,12 +212,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
              label: "Delete scroll"
            }
 
-    assert {:ok, %{body: "Climb higher."}} = Compendium.skill(ctx, "garden:ivy")
+    assert {:ok, %{body: "Climb higher."}} = Aqua.skill(ctx, "garden:ivy")
     answer_ask(view)
     # The act runs once the section has the answer; the open scroll then closes.
     refute has_element?(view, "#aqua-scroll-open")
     assert {:ok, []} = Arca.list_typed(actor, ~w(aqua scrolls garden skills ivy))
-    assert {:error, :not_found} = Compendium.skill(ctx, "garden:ivy")
+    assert {:error, :not_found} = Aqua.skill(ctx, "garden:ivy")
 
     # Remove: the pack's folder goes; CYFR's own refuses.
     view |> section() |> render_click("pack_remove", %{"pack" => "garden"})
@@ -226,7 +226,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert view |> section() |> render_click("pack_remove", %{"pack" => "cyfr"}) =~
              "cannot be deleted"
 
-    assert {:ok, %{name: "cyfr:research"}} = Compendium.skill(ctx, "cyfr:research")
+    assert {:ok, %{name: "cyfr:research"}} = Aqua.skill(ctx, "cyfr:research")
   end
 
   test "a switch takes a pack out of the index, and a scroll past the bound says why",
@@ -245,11 +245,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
              "Aqua does not use this scroll"
 
     view |> section() |> render_click("pack_switch", %{"pack" => "cyfr", "on" => "false"})
-    assert {:error, :not_found} = Compendium.skill(ctx, "cyfr:research")
+    assert {:error, :not_found} = Aqua.skill(ctx, "cyfr:research")
     assert has_element?(view, "#aqua-pack-cyfr [role=switch][aria-checked=false]")
 
     view |> section() |> render_click("pack_switch", %{"pack" => "cyfr", "on" => "true"})
-    assert {:ok, _} = Compendium.skill(ctx, "cyfr:research")
+    assert {:ok, _} = Aqua.skill(ctx, "cyfr:research")
   end
 
   test "the closed group meets the word with its plain sentence beside its title",

@@ -9,11 +9,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   too, and runs on the crew member whose row bears "Aqua runs on", chosen
   with another row's "Run Aqua on", whose brain, model and options it
   takes; while that member does not stand, the header says why in the
-  sentence Aqua's turn is refused with. Every member runs under the crew's one grant, Aqua's
-  (`Compendium.AgentSource`): choosing Aqua's member, making a member or
-  picking its brain or model asks nothing, and a member is ready once its
-  brain is connected. A crew member has a brain, what it is good at and
-  what to avoid, and no prompt: CYFR briefs it and the job says what to
+  sentence Aqua's turn is refused with. Choosing Aqua's member, making a
+  member or picking its brain or model asks nothing, and a member is
+  ready once its brain is connected. A crew member has a brain, what it
+  is good at and what to avoid, and no prompt: CYFR briefs it and the job says what to
   do. A crew member whose file still holds a prompt is
   refused, and the sentence that says what to change stands in place of
   its card.
@@ -69,12 +68,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   nobody for it: the servers' names come from their rows
   (`mcp_servers.list`); after the render each server that is on is asked
   once what it offers (`Aqua.offerings/3`), and its group fills in when
-  its own answer comes. Why a turn would not hand each entry, and whether
-  Aqua's grant covers the list as the next turn's start holds it to, is
-  judged from the answers held, again after every write of the list; the
-  grant, when the next turn would refuse for it, is said once at the
-  block's top. The Browser group's switch is the
-  person's browser setting, read and written through the `browser` tool
+  its own answer comes. Why a turn would not hand each entry is judged
+  from the answers held, again after every write of the list. The
+  Browser group's switch is the person's browser setting, read and written through the `browser` tool
   as the person: the browser's own actions follow it, so the group leaves
   them out. While either of Aqua's browsers, the person's or the second
   for work kept apart, is not added, the group offers to add it on the
@@ -129,9 +125,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:answers, %{})
      |> assign(:asking, MapSet.new())
      |> assign(:judgement, nil)
-     # What Aqua's grant leaves out of its list, from the page's one read of
-     # its consent, which the banner shows too.
-     |> assign(:left_out, %{actions: [], hands: %{}})
      |> assign(:browser, nil)
      |> assign(:canvases, nil)
      |> assign(:canvases_asked, false)
@@ -310,13 +303,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # name a member holds already is refused as a member that exists), on
   # the program or key chosen, with a model that one lists and each option
   # picked from that one's own listing and what the person wrote it is
-  # good at and should avoid. A member holds no grant of its own, so
-  # making one asks nothing. Each option must be one the brain declares
-  # for that model, cast to its kind and checked as a turn checks the
-  # options a member sets (`Prima.Model.check_chat_request/2`): an effort
-  # another model offered, an access its program does not list, or one
-  # asked before the brain's own choices answered, writes nothing, and the
-  # form then shows the brain's own choices.
+  # good at and should avoid. Making one asks nothing. Each option must
+  # be one the brain declares for that model, cast to its kind and checked
+  # as a turn checks the options a member sets
+  # (`Prima.Model.check_chat_request/2`): an effort another model offered,
+  # an access its program does not list, or one asked before the brain's
+  # own choices answered, writes nothing, and the form then shows the
+  # brain's own choices.
   def handle_event("make_member", params, socket) do
     name = String.trim(params["name"] || "")
     brain = params["brain"] || ""
@@ -653,8 +646,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  # The crew member Aqua runs on, or none: the crew's grant does not follow
-  # it, so choosing asks nothing.
+  # The crew member Aqua runs on, or none: choosing asks nothing.
   def handle_event("editor_set_member", %{"member" => value}, socket) when is_binary(value) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       member = if value == "", do: nil, else: value
@@ -773,8 +765,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # The servers' asks end with the batch; each answer came on its own.
   def handle_async(:offerings, _ended, socket), do: {:noreply, socket}
 
-  # Why a turn would not hand each entry, and whether the grant covers the
-  # list, judged from the answers held, in the focus it was asked in.
+  # Why a turn would not hand each entry, judged from the answers held, in
+  # the focus it was asked in.
   def handle_async(:judgement, {:ok, {tag, judgement}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
@@ -817,7 +809,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp load_agents(socket) do
     ctx = socket.assigns.context
     provenance = socket.assigns.provenance
-    types = [Compendium.agent_soul_type(), Compendium.agent_crew_type()]
+    types = [Aqua.agent_soul_type(), Aqua.agent_crew_type()]
 
     # One call: list with detail carries every field the cards show, and
     # the members set aside — `list` leaves them out of the crew; a member
@@ -859,11 +851,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           "disabled" => g.disabled == true,
           "member" => g[:member],
           "member_refusal" => g[:member_refusal],
-          "provenance" => Map.get(provenance, Enum.join(Compendium.agent_file_path(g.name), "/"))
+          "provenance" => Map.get(provenance, Enum.join(Aqua.agent_file_path(g.name), "/"))
         }
       end
 
-    soul_type = Compendium.agent_soul_type()
+    soul_type = Aqua.agent_soul_type()
     soul = Enum.find(agents, &(&1["type"] == soul_type))
     crew = agents |> Enum.reject(&(&1["type"] == soul_type)) |> Enum.sort_by(& &1["name"])
     status = Aqua.model_status(ctx, agents)
@@ -964,12 +956,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     update(socket, :answers, &Map.take(&1, on))
   end
 
-  # Why a turn would not hand each entry of the list, and whether the grant
-  # covers it, from the answers held: the answered servers read again,
-  # which answer from what they hold. A judgement asked while another
-  # reads replaces it: the other runs to its end, since it only reads and
-  # a kill landing in a read takes its connection with it, and LiveView
-  # drops a replaced task's result, so the page shows the newest.
+  # Why a turn would not hand each entry of the list, from the answers
+  # held: the answered servers read again, which answer from what they
+  # hold. A judgement asked while another reads replaces it: the other
+  # runs to its end, since it only reads and a kill landing in a read
+  # takes its connection with it, and LiveView drops a replaced task's
+  # result, so the page shows the newest.
   defp judge(%{assigns: %{soul: %{"tools" => tools}}} = socket) do
     %{context: ctx, answers: answers} = socket.assigns
     answered = for {name, %{}} <- answers, do: name
@@ -1171,7 +1163,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # for (`program_listings`). A brain that is not ready, or whose
   # `describe` or listing does not answer, offers none.
   defp load_brain_options(socket, agents, status) do
-    soul_type = Compendium.agent_soul_type()
+    soul_type = Aqua.agent_soul_type()
     refs = socket.assigns[:brain_refs] || %{}
     editing = socket.assigns.editing
 
@@ -1300,7 +1292,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def signed_out?(known, program), do: get_in(known, [program, :account]) == :signed_out
 
   # How a brain stands on its card: a program found signed out, whatever
-  # else it waits on (Aqua's grant, say), since what is known is a
+  # else it waits on, since what is known is a
   # standing row's alone; a ready key, connected; a ready program as the
   # page's ask was answered (`known/3`), and when it said neither,
   # needing no sign-in for a program that answers unsigned, else
@@ -1868,7 +1860,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # page could not read offers nothing either.
   defp removal(agent) do
     cond do
-      agent["type"] == Compendium.agent_soul_type() ->
+      agent["type"] == Aqua.agent_soul_type() ->
         nil
 
       agent["provenance"] == "user" ->
@@ -2069,8 +2061,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           pulling={@pulling}
           canvas_said={@said}
           athanor={@athanor}
-          grant={grant_shown(@soul_status, match?(%{grant: :to_give_again}, @judgement))}
-          left_out={@left_out}
           context={@context}
           provenance={@provenance}
           servers_read={@servers != nil}
@@ -2215,33 +2205,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp notice(assigns), do: ~H""
 
-  @grant_states [
-    :consent_absent,
-    :consent_revoked,
-    :consent_stale,
-    :consent_damaged,
-    :consent_unavailable
-  ]
-
-  # The states Aqua's own confirmation gives a grant for: never given,
-  # revoked by its person, or moved past.
-  @grantable [:consent_absent, :consent_revoked, :consent_stale]
-
   @doc """
-  The sentence for a state of the crew's grant, Aqua's
-  (`Aqua.Models.t:status/0`): never given, revoked by its person, stale,
-  damaged or unread; nil for any other state. The one wording of these states, on a
-  card, in the setup's step for Aqua and in the daily thread. A damaged
-  or unread brain's own grant reads the same, since neither is a key to
+  The sentence for a state of a brain's own grant (`Aqua.Models.t:status/0`):
+  damaged or unread; nil for any other state. The one wording of these
+  states, on a card and in a thread's pane, since neither is a key to
   connect.
   """
   @spec grant_sentence(atom()) :: String.t() | nil
-  def grant_sentence(:consent_absent), do: Prima.Refusal.message(:ungranted)
-
-  def grant_sentence(:consent_revoked), do: Prima.Refusal.message(:grant_revoked)
-
-  def grant_sentence(:consent_stale), do: Prima.Refusal.message(:agent_changed)
-
   def grant_sentence(:consent_damaged),
     do:
       "A consent this model runs under is damaged and cannot be used — " <>
@@ -2251,39 +2221,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     do: "A consent this model runs under cannot be read right now — try again."
 
   def grant_sentence(_state), do: nil
-
-  @doc """
-  The state of the crew's grant (`grant_sentence/1`) with what the page
-  can do about it: a grant never given, revoked, or one that moved, opens Aqua's
-  own confirmation (`open_consent`, handled by the Aqua page); damage or
-  an outage offers nothing to press, since connecting cannot repair a
-  grant that exists. Nothing for any other state.
-  """
-  attr :state, :atom, required: true
-
-  def grant_line(%{state: state} = assigns) when state in @grant_states do
-    ~H"""
-    <span
-      data-test="aqua-grant"
-      data-state={@state}
-      class={if @state == :consent_damaged, do: "text-red-300", else: "text-amber-300"}
-    >
-      {grant_sentence(@state)}
-    </span>
-    <button
-      :if={grantable?(@state)}
-      type="button"
-      phx-click="open_consent"
-      phx-value-ref={Prima.AgentRef.soul_ref()}
-      phx-value-source="true"
-      class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-1 text-[11px] font-medium text-white"
-    >
-      {if @state == :consent_absent, do: "Grant", else: "Grant again"}
-    </button>
-    """
-  end
-
-  def grant_line(assigns), do: ~H""
 
   attr :myself, :any, required: true
   attr :agent, :map, required: true
@@ -2688,11 +2625,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         Try again
       </button>
-      <%!-- The crew's grant, which a member holds none of its own of and
-            which names no brain, is said once at the top of what Aqua may
-            use. A member's brain's own grant damaged or unread is said
-            here the same way. --%>
-      <.grant_line :if={not @is_soul and @status} state={elem(@status, 0)} />
+      <%!-- A member's brain's own grant damaged or unread; Aqua runs on a
+            member, whose card says it. --%>
+      <span
+        :if={(not @is_soul and @status) && grant_sentence(elem(@status, 0))}
+        data-test="brain-grant"
+        data-state={elem(@status, 0)}
+        class={if elem(@status, 0) == :consent_damaged, do: "text-red-300", else: "text-amber-300"}
+      >
+        {grant_sentence(elem(@status, 0))}
+      </span>
       <span :if={match?({:needs_key, _}, @status)} class="text-amber-300">
         Not connected — the model has no key yet
       </span>
@@ -2779,16 +2721,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :pulling, :string, default: nil
   attr :canvas_said, :map, default: %{}
   attr :athanor, :any, default: nil
-  attr :grant, :atom, default: nil
-  attr :left_out, :map, default: %{actions: [], hands: %{}}
   attr :context, :any, required: true
   attr :provenance, :map, default: %{}
   attr :servers_read, :boolean, default: true
   attr :said, :any, default: nil
 
-  # What Aqua and every crew member may use: the grant any switch moves,
-  # said once, then CYFR's own groups, then the MCP servers', then the
-  # canvas settings, which are no tools.
+  # What Aqua and every crew member may use: CYFR's own groups, then the
+  # MCP servers', then the canvas settings, which are no tools.
   defp may_use(assigns) do
     {own, servers} = assigns.groups
 
@@ -2813,23 +2752,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           Offered to Aqua and every crew member.
         </p>
         <.notice said={@said} />
-      </div>
-
-      <%!-- Held at the top of the block while the person scrolls it, so a
-            switch pressed far down still shows what it asks. --%>
-      <div
-        :if={grant_state?(@grant)}
-        data-test="aqua-grant-held"
-        class="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-2 bg-gray-900 px-1 py-2 text-[11px]"
-      >
-        <.grant_line state={@grant} />
-        <span
-          :if={grantable?(@grant)}
-          data-test="aqua-grant-meanwhile"
-          class="text-gray-300"
-        >
-          Until you grant it, Aqua and its crew members take no turn: a message sent meanwhile is not answered.
-        </span>
       </div>
 
       <div class="space-y-1.5">
@@ -2889,14 +2811,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                   provenance={@provenance}
                   group={group}
                   tools={@tools}
-                  left_out={@left_out}
                   target={@myself}
                 />
               <% group.id == "family-browser" and @browser != nil -> %>
                 <.group
                   group={group}
                   tools={@tools}
-                  left_out={@left_out}
                   target={@myself}
                   agent={@agent["name"]}
                   switch={
@@ -2914,7 +2834,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                 <.group
                   group={group}
                   tools={@tools}
-                  left_out={@left_out}
                   target={@myself}
                   agent={@agent["name"]}
                 />
@@ -2935,16 +2854,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     """
   end
 
-  defp grant_state?(state), do: state in @grant_states
-  defp grantable?(state), do: state in @grantable
-
-  # The crew's grant as Aqua's next turn would meet it: its own state, or,
-  # on a brain that reads ready, a grant the list has moved past, which
-  # the turn's start refuses for (`Aqua.Loop.Turn.consented/4`).
-  defp grant_shown({:ready, _brain}, true), do: :consent_stale
-  defp grant_shown({state, _brain}, _moved), do: state
-  defp grant_shown(_none, _moved), do: nil
-
   @doc """
   One group of what Aqua may use (`t:PrismWeb.AquaLive.Catalog.group/0`): a
   disclosure whose summary names the group and how much of it is on, the
@@ -2957,7 +2866,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   """
   attr :group, :map, required: true
   attr :tools, :list, required: true
-  attr :left_out, :map, default: %{actions: [], hands: %{}}
   attr :target, :any, required: true
   attr :agent, :string, default: "aqua"
   attr :details_id, :string, default: nil
@@ -2981,8 +2889,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         )
       )
       |> assign(:server, server_of(assigns.group))
-      |> assign(:not_granted, on_and(assigns, :actions))
-      |> assign(:hand_short, on_and(assigns, :hands))
 
     ~H"""
     <div
@@ -2999,7 +2905,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         <summary class={[
           "flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 pl-3 hover:bg-gray-800/40 [&::-webkit-details-marker]:hidden",
-          if(wide_header?(@group, @switch, @not_granted, @hand_short), do: "pr-44", else: "pr-24")
+          if(wide_header?(@group, @switch), do: "pr-44", else: "pr-24")
         ]}>
           <span
             aria-hidden="true"
@@ -3027,13 +2933,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             </span>
             <span :if={@not_handed > 0} class="ml-1 text-[11px] text-amber-300 tabular-nums">
               {@not_handed} not handed
-            </span>
-            <span
-              :if={short?(@not_granted, @hand_short)}
-              data-test="aqua-not-granted"
-              class="block text-[11px] text-amber-300"
-            >
-              {not_granted_words(@not_granted, @hand_short)}
             </span>
           </span>
         </summary>
@@ -3093,14 +2992,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                   >
                     {entry.description}
                   </span>
-                  <%!-- An entry switched on that the grant leaves out. --%>
-                  <span
-                    :if={entry.key in @not_granted}
-                    data-test="aqua-entry-not-granted"
-                    class="block text-[11px] text-amber-300"
-                  >
-                    Not in your grant
-                  </span>
                   <%!-- Why a turn would not hand it, said of an entry that is on,
                         or of one the list can never hold. --%>
                   <span
@@ -3150,14 +3041,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           class={[
             "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 [&.phx-click-loading]:animate-pulse",
             cond do
-              short?(@not_granted, @hand_short) -> "bg-amber-800 text-white hover:bg-amber-700"
               @on == :on -> "bg-emerald-700 text-white hover:bg-emerald-600"
               @on == :some -> "bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800"
               true -> "bg-gray-800 text-gray-300 hover:bg-gray-700"
             end
           ]}
         >
-          {switch_words(@on)}{short_words(@not_granted, @hand_short)}
+          {switch_words(@on)}
         </button>
       </div>
     </div>
@@ -3204,48 +3094,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp switch_words(:off), do: "Off"
   defp switch_words(:some), do: "Some"
 
-  # A group's entries switched on that the grant leaves out (`actions`), or
-  # whose reagent's grant leaves part out (`hands`).
-  defp on_and(%{group: group, tools: tools, left_out: left_out}, :actions),
-    do: Enum.filter(group.keys, &(&1 in tools and &1 in left_out.actions))
-
-  defp on_and(%{group: group, tools: tools, left_out: left_out}, :hands),
-    do: for(key <- group.keys, key in tools, hand = left_out.hands[key], do: hand)
-
-  defp short?(not_granted, hand_short), do: not_granted != [] or hand_short != []
-
   # Whether the header leaves room for a wider control beside the switch:
-  # Ask again, a link, or a switch that says what is not granted.
-  defp wide_header?(group, switch, not_granted, hand_short),
-    do:
-      group.state == :silent or (switch || %{})[:link] != nil or
-        short?(not_granted, hand_short)
-
-  defp short_words([], []), do: nil
-  defp short_words([], _hand_short), do: ", not all granted"
-  defp short_words(_not_granted, _hand_short), do: ", not granted"
-
-  # What of a group's entries switched on the grant leaves out, and the way
-  # to grant it: the grant, opened again, opens it unticked.
-  defp not_granted_words([_one], _hand_short),
-    do:
-      "Switched on, not in your grant: to allow it, press Grant again and tick the box " <>
-        "marked not in your grant."
-
-  defp not_granted_words([], hand_short) do
-    names = hand_short |> Enum.uniq() |> Enum.map_join(" and ", &hand_name/1)
-
-    "Your grant leaves out part of what these run on, the reagent #{names}: to allow it, " <>
-      "press Grant again and tick the boxes marked not in your grant."
-  end
-
-  defp not_granted_words(keys, _hand_short),
-    do:
-      "#{length(keys)} switched on are not in your grant: to allow them, press Grant again " <>
-        "and tick the boxes marked not in your grant."
-
-  # A reagent by its own name, the last segment of its ref.
-  defp hand_name(ref), do: ref |> String.split(".") |> List.last()
+  # Ask again or a link.
+  defp wide_header?(group, switch),
+    do: group.state == :silent or (switch || %{})[:link] != nil
 
   defp server_of(%{id: "server-" <> name}), do: name
   defp server_of(_own), do: nil
