@@ -1505,9 +1505,13 @@ defmodule Opus.BrainTest do
     end
 
     defp ends_giving_back!(holder, reason, fake, ctx, row) do
+      ends!(holder, reason)
+      given_back!(fake, ctx, row)
+    end
+
+    defp ends!(holder, reason) do
       monitor = Process.monitor(holder)
       assert_receive {:DOWN, ^monitor, :process, ^holder, ^reason}, 1_000
-      given_back!(fake, ctx, row)
     end
 
     # Nothing of the row's is left once the controller's job out has
@@ -2919,7 +2923,10 @@ defmodule Opus.BrainTest do
                sent()
 
       say(fake, row, %{"t" => "accepted", "id" => id})
-      ends_giving_back!(holder, :normal, fake, ctx, row)
+      # The code's answer is read from a listing it starts as the login
+      # ends, which takes the row's claim again; what is given back is
+      # read once that listing has answered.
+      ends!(holder, :normal)
 
       # Whether it signed in is read from the program's own account answer.
       assert %{"t" => "models", "id" => listing} = once_driver!(fake, row)
@@ -2934,6 +2941,7 @@ defmodule Opus.BrainTest do
       })
 
       assert Task.await(task, 10_000) == {:ok, %{account: :signed_in, plan: "Max"}}
+      given_back!(fake, ctx, row)
       assert %{account: :signed_in, listing: %{plan: "Max"}} = Brain.known(ctx, row.id, row.epoch)
       assert signing(ctx, row) == nil
     end
@@ -2944,7 +2952,7 @@ defmodule Opus.BrainTest do
       task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
       %{"t" => "code", "id" => id} = sent()
       say(fake, row, %{"t" => "accepted", "id" => id})
-      ends_giving_back!(holder, :normal, fake, ctx, row)
+      ends!(holder, :normal)
       %{"t" => "models", "id" => listing} = once_driver!(fake, row)
       words = "Claude Code is not signed in."
 
@@ -2956,6 +2964,7 @@ defmodule Opus.BrainTest do
       })
 
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      given_back!(fake, ctx, row)
       assert Brain.known(ctx, row.id, row.epoch).account == :signed_out
     end
 
@@ -2965,10 +2974,11 @@ defmodule Opus.BrainTest do
       task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
       %{"t" => "code", "id" => id} = sent()
       say(fake, row, %{"t" => "accepted", "id" => id})
-      ends_giving_back!(holder, :normal, fake, ctx, row)
+      ends!(holder, :normal)
       %{"t" => "models", "id" => listing} = once_driver!(fake, row)
       say(fake, row, %{"t" => "models", "id" => listing, "models" => [], "access" => []})
       assert Task.await(task, 10_000) == {:error, :not_signed_in}
+      given_back!(fake, ctx, row)
       assert Brain.known(ctx, row.id, row.epoch).account == nil
     end
 
