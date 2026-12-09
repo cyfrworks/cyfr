@@ -696,8 +696,8 @@ defmodule Opus.ProviderTest do
       # The athanor's Aqua runs on the shipped openai, its key bound
       # (`Cyfr.Test.SeedBundle`).
       ctx = PrismWeb.ConnCase.ready_athanor!(athanor.id, user)
-      soul = Prima.AgentRef.soul_ref()
       brain = Cyfr.Test.SeedBundle.local_unit!("r", "openai")
+      {:ok, brain_name} = Prima.EntryRef.to_name_ref(brain.ref)
 
       agents = [
         %{
@@ -708,21 +708,20 @@ defmodule Opus.ProviderTest do
       ]
 
       assert %{"aqua" => {:ready, resolved}} = Aqua.model_status(ctx, agents)
-      assert {:ok, _authority} = Opus.authority_for(ctx, :default, soul)
+      assert {:ok, _authority} = Opus.authority_for(ctx, :default, brain_name)
 
       # The entry index falls behind once the model's own listing and
-      # plan have read ready, as the assistant's load reads its profiles.
-      behind_at_profiles!(ctx, soul, brain.rel)
+      # plan have read ready, as the brain's load reads its profiles.
+      behind_at_profiles!(ctx, brain_name, brain.rel)
 
       assert Aqua.model_status(ctx, agents) == %{
                "aqua" => {:consent_unavailable, resolved}
              }
 
-      # The crew's grant names the hands its tools need as the entry index
-      # holds them, so its graph is refused as any root's is while the
-      # index cannot catch up.
+      # The brain's grant is refused as any root's is while the index
+      # cannot catch up.
       assert {:error, {:unavailable, "The graph of reagents this run needs"}} =
-               Opus.authority_for(ctx, :default, soul)
+               Opus.authority_for(ctx, :default, brain_name)
     end
   end
 

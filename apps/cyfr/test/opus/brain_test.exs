@@ -711,8 +711,13 @@ defmodule Opus.BrainTest do
       ctx: ctx,
       turn: turn
     } do
+      # A stop retires the turn: it passes on the turn's stamp alone.
       {:ok, _turn} =
-        TurnStorage.supersede(Sanctum.Context.actor(ctx), turn.id, %{fence: turn.fence})
+        TurnStorage.supersede(Sanctum.Context.actor(ctx), turn.id, %{
+          fence: turn.fence,
+          grant: :stored,
+          verify: &Sanctum.ExecutionStanding.stamp_only/1
+        })
 
       {:ok, stopped} = TurnStorage.get(Sanctum.Context.actor(ctx), turn.id)
 
@@ -820,7 +825,9 @@ defmodule Opus.BrainTest do
 
         {:ok, _closed} =
           TurnStorage.close_step(Sanctum.Context.actor(ctx), step.id, outcome, %{
-            fence: turn.fence
+            fence: turn.fence,
+            grant: :stored,
+            verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
           })
 
         %{binding | step: step.id}
@@ -3267,9 +3274,9 @@ defmodule Opus.BrainTest do
         three_held!(fake, ctx, binding, thread)
 
       for turn <- [room_turn, read_turn], do: set_turn(turn, status: "completed")
-      # A running child turn ends only under the stamp its root's attempt
-      # stores, and the store holds none for this one.
-      set_turn(crew_turn, status: "running", attempt: "att_planner")
+      # A running child turn carries its standing's stamp and ends only
+      # under it, which this deletion does not carry.
+      running!(ctx, crew_turn)
 
       assert {:error, :missing_grant} = Aqua.Tape.delete_thread(ctx, thread.id)
 

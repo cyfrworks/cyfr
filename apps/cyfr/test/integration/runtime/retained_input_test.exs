@@ -3,7 +3,7 @@
 
 defmodule Cyfr.RetainedInputTest do
   @moduledoc """
-  A child run's `retained_input` rides the real path — `Opus`,
+  A turn's model call's `retained_input` rides the real path — `Opus`,
   admission, the worker service's runner, the record — to the payload
   store: the brain's reagent receives the call as sent, the store keeps
   the retained call, and the row's hash describes what was sent.
@@ -13,7 +13,6 @@ defmodule Cyfr.RetainedInputTest do
 
   alias Sanctum.Consent.{Bootstrap}
 
-  @soul "agent:local.aqua"
   @brain "r:local.openai"
   @describe "model:chat/chat@1.0.0#describe"
 
@@ -43,26 +42,27 @@ defmodule Cyfr.RetainedInputTest do
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    assert @brain in minted
+    Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, ctx: ctx}
   end
 
-  test "the store keeps the retained form of a child run's input", %{ctx: ctx} do
-    # The soul's edge selects the key bound on the brain's own profile; a
-    # child run needs one bound, even for a `describe` that reads no key.
+  test "the store keeps the retained form of a turn's model call's input", %{ctx: ctx} do
+    # A turn's model call is a root on the brain's own grant, the key
+    # bound on the brain's own profile.
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @brain, %{"OPENAI_API_KEY" => "sk-test-openai"})
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
+    {:ok, authority} = Opus.authority_for(ctx, :default, @brain)
     id = Prima.UUID7.execution_id()
 
     sent = %{"function" => @describe, "args" => %{"model" => "SENT-ONLY"}}
     kept = %{"function" => @describe, "args" => %{}}
 
     assert {:ok, _} =
-             Opus.run_child(authority, @brain, nil, sent,
-               ctx: Sanctum.Context.enter_guest(ctx),
+             Opus.run_root(ctx, {:id, authority.profile_id}, @brain, sent,
+               consent_id: authority.consent_id,
+               turn_id: "turn_retained",
                execution_id: id,
-               parent_execution_id: Cyfr.Test.AttemptFixtures.lineage!(ctx).parent_execution_id,
-               root_execution_id: "exec_root_#{System.unique_integer([:positive])}",
+               read_threads: [],
                retained_input: kept
              )
 

@@ -16,7 +16,6 @@ defmodule Opus.AgentAuthorityTest do
   alias Opus.Admission
   alias Sanctum.Consent.{Bootstrap}
 
-  @soul "agent:local.aqua"
   @openai "r:local.openai"
   @turn "turn_agent_authority"
   @openrouter "r:local.openrouter"
@@ -134,19 +133,12 @@ defmodule Opus.AgentAuthorityTest do
     assert {:error, _} = Admission.authority_for(ctx, :default, "agent:local.explorer")
   end
 
-  test "the soul's inspection names it by its versionless ref", %{ctx: ctx} do
-    {:ok, _} = Bootstrap.run(ctx)
-
-    assert {:ok, @soul, %{"entry_ref" => @soul}} = Admission.inspect_entry(ctx, @soul)
-  end
-
   # A brain's damage meets the brain's own grant.
   @tag :capture_log
   test "a model reagent whose stored manifest does not decode is its own grant's damage, " <>
          "never a setup to make",
        %{ctx: ctx} do
     {:ok, _} = Bootstrap.run(ctx)
-    assert {:ok, _} = Admission.authority_for(ctx, :default, @openai)
 
     {count, _} =
       Ecto.Query.from(c in Arca.Schemas.Entry,

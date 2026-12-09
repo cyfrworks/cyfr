@@ -67,7 +67,6 @@ defmodule Cyfr.TwoWorkersTest do
 
   @stub TwoServices.stub()
   @scripted TwoServices.scripted()
-  @soul "agent:local.aqua"
   @slots Opus.Slots
   @stub_text "The stub answers at once."
   @stub_deltas ["The stub ", "answers ", "at ", "once."]
@@ -114,7 +113,7 @@ defmodule Cyfr.TwoWorkersTest do
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
       {:ok, _} = Aqua.Files.Index.sync(ctx)
       {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      assert @soul in minted and @stub in minted
+      assert @stub in minted
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(
