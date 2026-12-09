@@ -48,8 +48,10 @@ defmodule Opus.DispatchTest do
          %{
            service: "wrk_dispatch_test",
            boot: "boot_dispatch_test",
-           runners: %{fresh: 0, idle: 0, busy: 0},
-           attempts: []
+           runners: %{fresh: 0, idle: 0, busy: 0, tainted: 0},
+           attempts: [],
+           memory_bytes: 402_653_184,
+           refusal: nil
          }}
   end
 
